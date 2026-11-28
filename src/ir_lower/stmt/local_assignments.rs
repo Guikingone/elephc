@@ -19,11 +19,26 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext<'_, '_>, name: &str, value:
     // checker injects the variable as `Void` and emits a warning. At the
     // lowering level, we must initialize the local slot to null/0 before
     // the compound read so the runtime does not read garbage from the stack.
+    // Only the first time control reaches it: a loop iteration must read what the previous one
+    // stored (`LoweringContext::emit_first_reach_local_init`).
     if is_compound_assignment_self_read(value, name, span) && !ctx.has_local_slot(name) {
-        let null_value = ctx.builder.emit_const_null();
-        let null_lowered = LoweredValue { value: null_value, ir_type: IrType::I64 };
-        ctx.store_local(name, null_lowered, PhpType::Void, Some(span));
-        ctx.mark_local_initialized(name);
+        // The undefined operand reads as null. For a local the checker types `string`, `int` or
+        // `float`, that type's zero gives every compound operator the same result as null
+        // (`null . $x`, `null + $x`, `null * $x`, ...) and keeps the slot at the type later
+        // iterations read it as; anything else starts as null.
+        let zero_ty = compound_zero_type(ctx, value);
+        ctx.emit_first_reach_local_init(name, span, |ctx| {
+            let (value, ir_type, php_type) = match zero_ty {
+                PhpType::Str => {
+                    let data = ctx.intern_string("");
+                    (ctx.builder.emit_const_str(data), IrType::Str, PhpType::Str)
+                }
+                PhpType::Int => (ctx.builder.emit_const_i64(0), IrType::I64, PhpType::Int),
+                PhpType::Float => (ctx.builder.emit_const_f64(0.0), IrType::F64, PhpType::Float),
+                _ => (ctx.builder.emit_const_null(), IrType::I64, PhpType::Void),
+            };
+            ctx.store_local(name, LoweredValue { value, ir_type }, php_type, Some(span));
+        });
     }
 
     if super::string_append::try_lower(ctx, name, value, span) {
@@ -443,5 +458,26 @@ pub(in crate::ir_lower) fn lower_ref_assign(ctx: &mut LoweringContext<'_, '_>, t
             // evaluate for side effects to keep lowering total.
             lower_expr(ctx, source);
         }
+    }
+}
+
+/// Returns the type whose zero a compound assignment on an undefined local can start from.
+///
+/// The operator decides the result type: `.=` always builds a string, and `+=`, `-=`, `*=`
+/// with an `int` or `float` operand keep that numeric type, exactly as from null. Any other
+/// shape starts from null (`Void`).
+fn compound_zero_type(ctx: &LoweringContext<'_, '_>, value: &Expr) -> PhpType {
+    use crate::parser::ast::BinOp;
+    let ExprKind::BinaryOp { op, right, .. } = &value.kind else { return PhpType::Void };
+    let operand = match &right.kind {
+        ExprKind::IntLiteral(_) => PhpType::Int,
+        ExprKind::FloatLiteral(_) => PhpType::Float,
+        ExprKind::Variable(source) if ctx.is_plain_frame_local(source) => ctx.local_type(source).codegen_repr(),
+        _ => PhpType::Void,
+    };
+    match op {
+        BinOp::Concat => PhpType::Str,
+        BinOp::Add | BinOp::Sub | BinOp::Mul if matches!(operand, PhpType::Int | PhpType::Float) => operand,
+        _ => PhpType::Void,
     }
 }

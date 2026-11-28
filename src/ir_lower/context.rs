@@ -1991,6 +1991,43 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         slot
     }
 
+    /// Runs `init` only the first time control reaches this point in a frame activation.
+    ///
+    /// A local first mentioned by a read-modify-write (`$a[] = ...`, `$n += 1`, `$s .= ...`) is
+    /// implicitly created by PHP the first time the statement runs. Lowering meets that statement
+    /// once, so an initialization emitted inline would run again on every iteration of an
+    /// enclosing loop and discard what the previous iterations stored. A hidden `Int` flag seeded
+    /// with 0 at the end of the entry block (like the array-pointer cursor) makes it run once;
+    /// later iterations see the value the statement itself stored. The local counts as
+    /// initialized after the merge, since either path leaves it holding a value.
+    pub(crate) fn emit_first_reach_local_init(
+        &mut self,
+        name: &str,
+        span: Span,
+        init: impl FnOnce(&mut Self),
+    ) {
+        // Every declaration grows the slot table, so its size names this flag uniquely.
+        let flag_name = format!("__elephc_first_reach_{}_{}", name, self.local_slots.len());
+        let flag = self.declare_local_with_kind(&flag_name, PhpType::Int, LocalKind::HiddenTemp);
+        self.builder.seed_entry_int_local(flag, 0);
+        self.initialized_slots.insert(flag);
+        let seen = self.emit_value(Op::LoadLocal, Vec::new(), Some(Immediate::LocalSlot(flag)),
+            PhpType::Int, Op::LoadLocal.default_effects(), Some(span));
+        let first = self.builder.create_named_block("first_reach.init", Vec::new());
+        let done = self.builder.create_named_block("first_reach.done", Vec::new());
+        self.builder.terminate(crate::ir::Terminator::CondBr { cond: seen.value, then_target: done,
+            then_args: Vec::new(), else_target: first, else_args: Vec::new() });
+        self.builder.position_at_end(first);
+        let one = self.emit_value(Op::ConstI64, Vec::new(), Some(Immediate::I64(1)), PhpType::Int,
+            Op::ConstI64.default_effects(), Some(span));
+        self.emit_void(Op::StoreLocal, vec![one.value], Some(Immediate::LocalSlot(flag)),
+            Op::StoreLocal.default_effects(), Some(span));
+        init(self);
+        self.builder.terminate(crate::ir::Terminator::Br { target: done, args: Vec::new() });
+        self.builder.position_at_end(done);
+        self.mark_local_initialized(name);
+    }
+
     /// Rewinds a local's internal-array-pointer cursor to the first element, if it has one.
     ///
     /// PHP resets the internal pointer whenever the variable is bound to a different array
