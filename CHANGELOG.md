@@ -4,6 +4,7 @@ All notable changes to elephc, a PHP-to-native compiler written in Rust.
 Releases are listed newest first.
 
 ## [Unreleased]
+- A generator that yields without an explicit key now reuses its previous integer key cell in place on x86_64 when nothing else holds it (a checked, uniquely owned heap cell), instead of boxing a fresh key and releasing the old one on every `yield`.
 - Fixed a local first created inside a loop by an append, a keyed write or a compound assignment (`$a[] = $i`, `$h[$k] = 1`, `$s .= "x"`, `$n += 2`) being reset to empty on every iteration, so only the last iteration's write survived; it is now created once, the first time the statement is reached, and later iterations keep every earlier write as in PHP.
 - Counter updates of an existing integer element in a local `array<..., mixed>` (`$h[$k] = $h[$k] + 1`, `$h[$k] += 1`, `-=` with an integer literal) now add in place on x86_64 when the hash and the element are uniquely owned and the sum does not overflow; every other case (missing key, shared hash, reference, non-integer, overflow) runs the ordinary statement unchanged, warnings included (wordcount benchmark 1.95G -> 955M instructions).
 - A `foreach` key that reuses the name of an earlier, finished live range (`foreach ($words as $w) { ... } foreach ($counts as $w => $c) { ... }`) now gets its own storage when nothing reads the name afterwards, so the earlier range keeps its precise type instead of a boxed `mixed` slot; destructor timing, unwinding order and diagnostics are unchanged (wordcount benchmark 3.1G -> 1.95G instructions).

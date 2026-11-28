@@ -235,6 +235,31 @@ fn emit_gen_suspend_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_gen_suspend_yield");                          // skip the auto-key path
 
     emitter.label("__rt_gen_suspend_auto_key");
+    // A previous auto key cell owned only by this generator is rewritten in place: nothing else
+    // can observe it, so storing the new integer is the same as releasing it and boxing anew.
+    emitter.instruction(&format!("mov rcx, QWORD PTR [r12 + {}]", GEN_LAST_KEY_OFFSET)); // rcx = previous last_key occupant
+    emitter.instruction("test rcx, rcx");                                       // is there a previous key cell?
+    emitter.instruction("jz __rt_gen_suspend_box_key");                         // the first yield boxes a fresh key
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
+    emitter.instruction("lea r11, [r10 + 16]");                                 // first payload address inside the heap arena
+    emitter.instruction("cmp rcx, r11");                                        // does the cell lie below the heap arena?
+    emitter.instruction("jb __rt_gen_suspend_box_key");                         // static cells are never rewritten
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_off");
+    emitter.instruction("add r10, QWORD PTR [r11]");                            // live end of the heap arena
+    emitter.instruction("cmp rcx, r10");                                        // does the cell lie past the live heap?
+    emitter.instruction("jae __rt_gen_suspend_box_key");                        // static cells are never rewritten
+    emitter.instruction("mov r10, QWORD PTR [rcx - 8]");                        // load the stamped heap kind word from the uniform header
+    emitter.instruction("shr r10, 32");                                         // isolate the heap wrapper marker
+    emitter.instruction(&format!("cmp r10d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // does the cell carry an elephc heap header?
+    emitter.instruction("jne __rt_gen_suspend_box_key");                        // foreign pointers are never rewritten
+    emitter.instruction("cmp DWORD PTR [rcx - 12], 1");                         // is the generator the cell's only owner?
+    emitter.instruction("jne __rt_gen_suspend_box_key");                        // a key handed out to PHP code must keep its value
+    emitter.instruction(&format!("cmp QWORD PTR [rcx], {}", INT_TAG));          // does the cell hold an integer?
+    emitter.instruction("jne __rt_gen_suspend_box_key");                        // other payloads need a release
+    emitter.instruction(&format!("mov rax, QWORD PTR [r12 + {}]", GEN_AUTO_KEY_OFFSET)); // rax = current auto-increment integer key payload
+    emitter.instruction("mov QWORD PTR [rcx + 8], rax");                        // rewrite the uniquely owned key cell
+    emitter.instruction("jmp __rt_gen_suspend_advance_key");                    // continue with the counter update
+    emitter.label("__rt_gen_suspend_box_key");
     emitter.instruction(&format!("mov rdi, QWORD PTR [r12 + {}]", GEN_AUTO_KEY_OFFSET)); // rdi = current auto-increment integer key payload
     emitter.instruction(&format!("mov rax, {}", INT_TAG));                      // runtime tag 0 = integer
     emitter.instruction("xor esi, esi");                                        // integer payload has no high word
@@ -243,6 +268,7 @@ fn emit_gen_suspend_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov QWORD PTR [r12 + {}], rax", GEN_LAST_KEY_OFFSET)); // store the freshly boxed auto key
     emitter.instruction("mov rax, rcx");                                        // move the previous key occupant into the decref argument register
     emitter.instruction("call __rt_decref_mixed");                              // release the previous last_key (NULL is safe)
+    emitter.label("__rt_gen_suspend_advance_key");
     emitter.instruction(&format!("mov rax, QWORD PTR [r12 + {}]", GEN_AUTO_KEY_OFFSET)); // rax = current auto-increment counter
     emitter.instruction("add rax, 1");                                          // advance the auto-increment counter
     emitter.instruction(&format!("mov QWORD PTR [r12 + {}], rax", GEN_AUTO_KEY_OFFSET)); // persist the advanced counter for the next bare yield
