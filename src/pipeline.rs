@@ -1037,6 +1037,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // Give a trailing `foreach` binding that starts a new live range of a reused local its own
     // name, so each range keeps its own type instead of sharing one boxed slot.
     let ast = if ir_opt { optimize::split_foreach_webs(ast) } else { ast };
+    // Replace local records read and written only through literal keys by one local per key.
+    let ast = if ir_opt { optimize::scalarize_local_records(ast) } else { ast };
 
     // Prove which integer `+`/`-`/`*`/`++`/`--` sites can never overflow, so the checker and EIR
     // lowering keep them as native ints instead of the boxed "int or float" form. PHP semantics

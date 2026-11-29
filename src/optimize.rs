@@ -27,6 +27,8 @@ mod return_boundaries;
 mod effects;
 mod exception_flow;
 mod foreach_webs;
+mod local_records;
+pub use local_records::scalarize_local_records;
 /// Suffix that marks a split `foreach` range's fresh local name.
 pub fn foreach_webs_suffix() -> &'static str { foreach_webs::WEB_SUFFIX }
 pub use foreach_webs::{

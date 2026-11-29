@@ -191,31 +191,41 @@ fn rename_trailing_foreach(stmt: &Stmt, index: usize, name: &str, quoted: &str) 
 pub(crate) const WEB_SUFFIX: &str = "__elephc_web";
 
 /// Returns the PHP-visible spelling of a local name, without a split range's suffix.
+///
+/// A scalarized record's field (`crate::optimize::local_records`) maps back to the record.
 pub fn source_variable_name(name: &str) -> &str {
-    match name.find(WEB_SUFFIX) {
-        Some(at) if name[at + WEB_SUFFIX.len()..].bytes().all(|byte| byte.is_ascii_digit()) => &name[..at],
-        _ => name,
+    for suffix in [WEB_SUFFIX, super::local_records::RECORD_SUFFIX] {
+        if let Some(at) = name.find(suffix) {
+            if name[at + suffix.len()..].bytes().all(|byte| byte.is_ascii_digit()) {
+                return &name[..at];
+            }
+        }
     }
+    name
 }
 
 /// Rewrites every split range's fresh name in a diagnostic message back to its PHP name.
 pub fn source_variable_message(message: &str) -> std::borrow::Cow<'_, str> {
-    if !message.contains(WEB_SUFFIX) {
-        return std::borrow::Cow::Borrowed(message);
-    }
-    let mut out = String::with_capacity(message.len());
-    let mut rest = message;
-    while let Some(at) = rest.find(WEB_SUFFIX) {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at + WEB_SUFFIX.len()..];
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            out.push_str(WEB_SUFFIX);
+    let mut current = std::borrow::Cow::Borrowed(message);
+    for suffix in [WEB_SUFFIX, super::local_records::RECORD_SUFFIX] {
+        if !current.contains(suffix) {
+            continue;
         }
-        rest = &tail[digits..];
+        let mut out = String::with_capacity(current.len());
+        let mut rest: &str = &current;
+        while let Some(at) = rest.find(suffix) {
+            out.push_str(&rest[..at]);
+            let tail = &rest[at + suffix.len()..];
+            let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                out.push_str(suffix);
+            }
+            rest = &tail[digits..];
+        }
+        out.push_str(rest);
+        current = std::borrow::Cow::Owned(out);
     }
-    out.push_str(rest);
-    std::borrow::Cow::Owned(out)
+    current
 }
 
 thread_local! {
