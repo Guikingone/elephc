@@ -4,6 +4,7 @@ All notable changes to elephc, a PHP-to-native compiler written in Rust.
 Releases are listed newest first.
 
 ## [Unreleased]
+- Fixed integer arithmetic stored into an element of an inferred local `array<int>` wrapping on overflow (`$r[0] = PHP_INT_MAX + 1` stored `PHP_INT_MIN`, `$r[0] += $a * $b` stored `0`): the element now keeps the float PHP produces.
 - A nested write or compound update `$b[$i][$k] op= v` into a local `array<array<int>>` or `array<array<float>>` built from a literal of literal rows now updates the element in place, instead of widening the whole table to boxed `array<mixed>` storage. This applies when the integer-range analysis proves both keys in range and the value has the element's type, and the local is otherwise only read in range, counted, printed or passed by value to such a function; any other use keeps the ordinary path. nbody benchmark: 15.6G -> 1.74G instructions.
 - A nested write or append whose root variable is not defined yet (`$g[$k][] = $v`, `$m[$k][$j] = $v` with no earlier `$g = []`) now creates the root as PHP does, once, the first time the statement is reached, so every loop iteration's rows survive; it used to fail to compile with `Cannot index non-array`.
 - A generator that yields without an explicit key now reuses its previous integer key cell in place on x86_64 when nothing else holds it (a checked, uniquely owned heap cell), instead of boxing a fresh key and releasing the old one on every `yield`.

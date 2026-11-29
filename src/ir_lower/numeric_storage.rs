@@ -212,6 +212,31 @@ pub(crate) fn is_checked_int_seed(ctx: &LoweringContext<'_, '_>, mut value: Valu
     false
 }
 
+/// Returns whether a lowered value is arithmetic whose PHP result may be a float although its
+/// operands are integers (overflowing `+`, `-`, `*`, `**`, or a boxed numeric operation),
+/// possibly behind the acquire, clone, move or borrow an assignment adds.
+pub(crate) fn may_promote_to_float(ctx: &LoweringContext<'_, '_>, mut value: ValueId) -> bool {
+    let function = ctx.builder.function();
+    for _ in 0..8 {
+        let Some(ValueDef::Instruction { inst, .. }) = function.value(value).map(|value| value.def) else {
+            return false;
+        };
+        let inst = &function.instructions[inst.as_raw() as usize];
+        match inst.op {
+            Op::Acquire | Op::MixedClone | Op::Move | Op::Borrow | Op::EnsureOwned => {
+                let Some(&source) = inst.operands.first() else {
+                    return false;
+                };
+                value = source;
+            }
+            Op::ICheckedAdd | Op::ICheckedSub | Op::ICheckedMul | Op::ICheckedPow
+                | Op::MixedNumericBinop => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Replays one body with a binding-scoped storage contract and the original call-site proofs.
 ///
 /// `int_seeds` names the counters whose checked seed the previous trial proved integer.

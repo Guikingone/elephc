@@ -725,7 +725,7 @@ fn lower_property_array_assign_value_direct(
         // the same source line.
         let index =
             coerce_array_key_to_int_at_span(ctx, index, Some(span), key_already_diagnosed);
-        let value = coerce_indexed_array_set_value(ctx, &property_ty, value, Some(span));
+        let value = coerce_fixed_indexed_array_set_value(ctx, &property_ty, value, Some(span));
         // The key and value conversions can warn, and a warning handler can replace the
         // property, so the container is fetched last, with nothing between it and the write.
         lower_property_element_write(ctx, object, property, &property_ty, value, span, |ctx, container| {

@@ -51,6 +51,7 @@ mod write_evaluation_order;
 mod float_key_diagnostics;
 mod float_key_compound_receivers;
 mod literal_element_types;
+mod overflowing_element_writes;
 mod mixed_receiver_builtins;
 mod object_element_literals;
 mod object_element_upcasts;

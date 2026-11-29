@@ -375,11 +375,36 @@ pub(super) fn prepare_indexed_array_local_set(
 }
 
 /// Coerces miss-capable scalar reads before writing them into a concrete indexed-array slot.
+///
+/// Integer arithmetic PHP may promote to a float on overflow (`$r[0] = $a + $b`) is no such
+/// read: the checker types it `mixed` and widens the element, so the value keeps its boxed
+/// form and the write converts the storage instead of truncating the float to an integer.
 pub(super) fn coerce_indexed_array_set_value(
     ctx: &mut LoweringContext<'_, '_>,
     array_ty: &PhpType,
     value: LoweredValue,
     span: Option<Span>,
+) -> LoweredValue {
+    coerce_indexed_array_set_value_with(ctx, array_ty, value, span, true)
+}
+
+/// [`coerce_indexed_array_set_value`] for a container whose storage the write cannot widen
+/// (a property or static property): the integer slot keeps receiving an integer.
+pub(super) fn coerce_fixed_indexed_array_set_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    array_ty: &PhpType,
+    value: LoweredValue,
+    span: Option<Span>,
+) -> LoweredValue {
+    coerce_indexed_array_set_value_with(ctx, array_ty, value, span, false)
+}
+
+fn coerce_indexed_array_set_value_with(
+    ctx: &mut LoweringContext<'_, '_>,
+    array_ty: &PhpType,
+    value: LoweredValue,
+    span: Option<Span>,
+    widens: bool,
 ) -> LoweredValue {
     match array_ty.codegen_repr() {
         PhpType::Array(elem_ty)
@@ -387,7 +412,8 @@ pub(super) fn coerce_indexed_array_set_value(
                 && matches!(
                     ctx.builder.value_php_type(value.value).codegen_repr(),
                     PhpType::Mixed | PhpType::TaggedScalar | PhpType::Union(_)
-                ) =>
+                )
+                && !(widens && crate::ir_lower::numeric_storage::may_promote_to_float(ctx, value.value)) =>
         {
             coerce_to_int(ctx, value, span)
         }
