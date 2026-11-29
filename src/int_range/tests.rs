@@ -1,5 +1,6 @@
 //! Purpose:
-//! Unit tests for the integer-range analysis: proven loop counters and masked accumulators,
+//! Unit tests for the integer-range analysis: proven loop counters, masked accumulators and
+//! in-range two-dimensional list writes,
 //! and every aliasing/control-flow shape that must keep the checked arithmetic.
 //!
 //! Called from:
@@ -270,4 +271,23 @@ fn native_callable_consumers_disable_parameter_seeding() {
         let src = format!("<?php\nfunction a(int $i, int $j): int {{\n  return $i + $j;\n}}\necho a(1, 2);\n{entry}");
         assert_not_proven(&src, 3, ArithKind::Add);
     }
+}
+
+#[test]
+fn nested_list_write_inside_count_bounded_loops_is_proven() {
+    let src = "<?php\n$b = [[1.0, 2.0], [3.0, 4.0]];\n$n = count($b);\nfor ($i = 0; $i < $n; $i++) {\n  for ($j = $i + 1; $j < $n; $j++) {\n    $b[$i][1] -= $b[$j][0];\n    $b[$j][0] = 2.0;\n  }\n}\n";
+    assert_proven(src, 6, ArithKind::NestedDim);
+    assert_proven(src, 7, ArithKind::NestedDim);
+}
+
+#[test]
+fn nested_list_write_that_may_autovivify_or_alias_stays_unproven() {
+    // A row past the end, a column past the shortest row, a list shrunk in the loop, a value
+    // that writes a local, and a reference into the list each leave the ordinary write path.
+    let src = "<?php\n$b = [[1.0, 2.0], [3.0]];\nfor ($i = 0; $i < 3; $i++) { $b[$i][0] = 1.0; }\nfor ($i = 0; $i < 2; $i++) { $b[$i][1] = 1.0; }\n$c = [[1.0], [2.0]];\nfor ($i = 0; $i < 2; $i++) { $c[$i][0] = 1.0; array_pop($c); }\n$d = [[1.0], [2.0]];\n$d[0][0] = ($k = 1.0);\n$e = [[1.0], [2.0]];\n$r = &$e[1];\n$e[0][0] = 3.0;\n";
+    assert_not_proven(src, 3, ArithKind::NestedDim);
+    assert_not_proven(src, 4, ArithKind::NestedDim);
+    assert_not_proven(src, 6, ArithKind::NestedDim);
+    assert_not_proven(src, 8, ArithKind::NestedDim);
+    assert_not_proven(src, 11, ArithKind::NestedDim);
 }

@@ -28,6 +28,7 @@ pub(super) fn lower_nested_array_assign(
     value: &Expr,
     span: Span,
 ) {
+    if super::nested_list_writes::lower(ctx, target, value, span) { return; }
     if super::native_reference_mutations::lower_target(ctx, target, span,
         |ctx| lower_nested_array_assign_dispatch(ctx, target, value, span)) { return; }
     lower_nested_array_assign_dispatch(ctx, target, value, span);

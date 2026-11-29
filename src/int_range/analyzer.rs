@@ -15,12 +15,19 @@
 //!   forgetting every variable written in the `try` body when entering a `catch`.
 //! - When two sibling operands write and read the same variable, that variable is forgotten
 //!   before evaluating them, so verdicts never depend on operand evaluation order.
+//! - In the separate list pass (`ProgramInfo::track_lists`), packed array literals produce
+//!   list-shape facts (`AbsVal::List`). Every element write forgets its root's fact except a
+//!   `$b[$i][$j] = ...` statement whose keys provably name an existing element, which is
+//!   recorded as an `ArithKind::NestedDim` verdict for lowering. With the flag off no list fact
+//!   exists, so every arithmetic verdict is exactly the one computed without list tracking.
 
 use std::collections::HashSet;
 
 use crate::parser::ast::{BinOp, CastType, ClassMethod, Expr, ExprKind, Stmt, StmtKind, TypeExpr};
 
-use super::domain::{join_opt, join_states, narrow, ops, widen_states, AbsVal, Env, State, MAX, MIN};
+use super::domain::{
+    join_opt, join_states, narrow, ops, widen_states, AbsVal, Env, ListShape, State, MAX, MIN,
+};
 use super::scan::{
     collect_reads_expr, collect_writes_expr, collect_writes_stmts, global_alias_target, root_variable,
     scan_body, symbol_key, walk_stmts, Node, Param, ProgramInfo,
@@ -117,6 +124,17 @@ impl<'a> Analyzer<'a> {
         let mut env = Env::default();
         for (index, (name, type_expr, default, by_ref)) in params.iter().enumerate() {
             let null_default = matches!(default.as_ref().map(|d| &d.kind), Some(ExprKind::Null));
+            let array_param = match type_expr {
+                None | Some(TypeExpr::Array(_)) => true,
+                Some(TypeExpr::Named(name)) => name.as_str().eq_ignore_ascii_case("array"),
+                _ => false,
+            };
+            if self.info.track_lists && !by_ref && default.is_none() && array_param {
+                // Every direct call passed a list of these lengths (see `next_param_seeds`).
+                if let Some(AbsVal::List(shape)) = seeds.and_then(|seeds| seeds.get(index)).copied() {
+                    env.set(name, AbsVal::List(shape));
+                }
+            }
             if !by_ref && !null_default && matches!(type_expr, Some(TypeExpr::Int)) {
                 let seeded = seeds.and_then(|seeds| seeds.get(index)).copied();
                 env.set(name, match seeded {
@@ -261,10 +279,15 @@ impl<'a> Analyzer<'a> {
 
     /// Records one arithmetic verdict.
     fn record(&mut self, state: &State, expr: &Expr, kind: ArithKind, safe: bool) {
-        if !self.recording || state.is_none() || expr.span.line == 0 {
+        self.record_span(state, expr.span, kind, safe);
+    }
+
+    /// Records one verdict keyed by an explicit span.
+    fn record_span(&mut self, state: &State, span: crate::span::Span, kind: ArithKind, safe: bool) {
+        if !self.recording || state.is_none() || span.line == 0 {
             return;
         }
-        let verdict = self.facts.entry((expr.span, kind)).or_insert(true);
+        let verdict = self.facts.entry((span, kind)).or_insert(true);
         *verdict &= safe;
     }
 
@@ -485,6 +508,12 @@ impl<'a> Analyzer<'a> {
                 state
             }
             StmtKind::NestedArrayAssign { target, value } => {
+                if let Some((root, row, column)) = two_dim_local_target(target) {
+                    if self.info.track_lists && !has_writes(value) {
+                        self.nested_dim_write(stmt.span, root, row, column, value, &mut state);
+                        return state;
+                    }
+                }
                 self.eval_operands(&[target, value], &mut state);
                 self.forget_root(&mut state, target);
                 state
@@ -584,6 +613,37 @@ impl<'a> Analyzer<'a> {
             | StmtKind::ExternFunctionDecl { .. }
             | StmtKind::ExternClassDecl { .. }
             | StmtKind::ExternGlobalDecl { .. } => state,
+        }
+    }
+
+    /// Executes `$root[$row][$column] = value` and records whether both keys name an element
+    /// that already exists.
+    ///
+    /// The keys are literals or plain locals and the value writes nothing, so every operand is
+    /// evaluated against the state the store itself sees (PHP reads a plain-variable key at
+    /// fetch time, after the value). An existing element is overwritten in place: the root and
+    /// the row keep their keys, so the root's list fact survives. Any other write forgets it.
+    fn nested_dim_write(
+        &mut self,
+        span: crate::span::Span,
+        root: &str,
+        row: &Expr,
+        column: &Expr,
+        value: &Expr,
+        state: &mut State,
+    ) {
+        let values = self.eval_operands(&[row, column, value], state);
+        let existing = match (self.read(state, root), values[0].bounds(), values[1].bounds()) {
+            (
+                AbsVal::List(ListShape { len, rows: Some(rows) }),
+                Some((row_lo, row_hi)),
+                Some((column_lo, column_hi)),
+            ) => row_lo >= 0 && row_hi < len.0 && column_lo >= 0 && column_hi < rows.0,
+            _ => false,
+        };
+        self.record_span(state, span, ArithKind::NestedDim, existing);
+        if !existing {
+            self.write(state, root, AbsVal::Top);
         }
     }
 
@@ -841,7 +901,7 @@ impl<'a> Analyzer<'a> {
                 let value = self.eval(inner, state);
                 match (target, value) {
                     (CastType::Int, AbsVal::Int(..)) => value,
-                    (CastType::Int, AbsVal::Top) => AbsVal::FULL_INT,
+                    (CastType::Int, AbsVal::Top | AbsVal::List(_)) => AbsVal::FULL_INT,
                     _ => AbsVal::Top,
                 }
             }
@@ -929,6 +989,47 @@ impl<'a> Analyzer<'a> {
                 result.unwrap_or(AbsVal::Top)
             }
             ExprKind::FunctionCall { name, args } => self.eval_function_call(name.as_str(), args, state),
+            ExprKind::ArrayLiteral(elements) if self.info.track_lists => {
+                let refs: Vec<&Expr> = elements.iter().collect();
+                let values = self.eval_operands(&refs, state);
+                if elements.iter().any(|element| matches!(element.kind, ExprKind::Spread(_))) {
+                    return AbsVal::Top;
+                }
+                let count = elements.len() as i64;
+                // Every element a list too: the rows bound is the hull of their lengths.
+                let mut rows: Option<(i64, i64)> = None;
+                for value in &values {
+                    let AbsVal::List(shape) = value else {
+                        rows = None;
+                        break;
+                    };
+                    rows = Some(match rows {
+                        Some((lo, hi)) => (lo.min(shape.len.0), hi.max(shape.len.1)),
+                        None => shape.len,
+                    });
+                }
+                AbsVal::List(ListShape { len: (count, count), rows })
+            }
+            ExprKind::ArrayAccess { array, index } if self.info.track_lists => {
+                let values = self.eval_operands(&[array, index], state);
+                if super::list_roots::is_two_level_local_read(expr) {
+                    // `$root[$i][$j]` names an existing element of an existing row.
+                    let existing = match (values[0], values[1].bounds()) {
+                        (AbsVal::List(row), Some((lo, hi))) => lo >= 0 && hi < row.len.0,
+                        _ => false,
+                    };
+                    self.record_span(state, expr.span, ArithKind::NestedDimRead, existing);
+                }
+                match (values[0], values[1].bounds()) {
+                    // An existing row of a list of lists is itself a list.
+                    (AbsVal::List(ListShape { len, rows: Some(rows) }), Some((lo, hi)))
+                        if lo >= 0 && hi < len.0 =>
+                    {
+                        AbsVal::List(ListShape { len: rows, rows: None })
+                    }
+                    _ => AbsVal::Top,
+                }
+            }
             ExprKind::Closure {
                 params,
                 body,
@@ -1050,6 +1151,10 @@ impl<'a> Analyzer<'a> {
                     ExprKind::Variable(var) => self.write(state, var, AbsVal::Top),
                     _ => {
                         self.eval(arg, state);
+                        // `unset($a[$k])` removes a key, so a list fact on `$a` no longer holds.
+                        if self.info.track_lists {
+                            self.forget_root(state, arg);
+                        }
                     }
                 }
             }
@@ -1066,7 +1171,10 @@ impl<'a> Analyzer<'a> {
         }
         let ints = || values.iter().map(|value| value.bounds()).collect::<Option<Vec<_>>>();
         match key.as_str() {
-            "count" | "sizeof" if positional && args.len() == 1 => AbsVal::Int(0, MEMORY_BOUND),
+            "count" | "sizeof" if positional && args.len() == 1 => match values[0] {
+                AbsVal::List(shape) => AbsVal::Int(shape.len.0, shape.len.1),
+                _ => AbsVal::Int(0, MEMORY_BOUND),
+            },
             "strlen" | "mb_strlen" if positional && args.len() == 1 => AbsVal::Int(0, MEMORY_BOUND),
             "ord" => AbsVal::Int(0, 255),
             "crc32" => AbsVal::Int(0, u32::MAX as i64),
@@ -1146,6 +1254,15 @@ fn nullsafe_rest(expr: &Expr) -> Vec<&Expr> {
         ExprKind::NullsafeDynamicPropertyAccess { property, .. } => vec![&**property],
         _ => Vec::new(),
     }
+}
+
+/// Splits `$root[$row][$column]` whose keys are integer literals or plain locals.
+pub(super) fn two_dim_local_target(target: &Expr) -> Option<(&str, &Expr, &Expr)> {
+    let ExprKind::ArrayAccess { array, index: column } = &target.kind else { return None };
+    let ExprKind::ArrayAccess { array: root, index: row } = &array.kind else { return None };
+    let ExprKind::Variable(root) = &root.kind else { return None };
+    let simple = |key: &Expr| matches!(key.kind, ExprKind::IntLiteral(_) | ExprKind::Variable(_));
+    (simple(row) && simple(column)).then_some((root.as_str(), &**row, &**column))
 }
 
 /// Returns `true` when evaluating `expr` may write a local.

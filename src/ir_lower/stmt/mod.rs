@@ -50,6 +50,7 @@ mod dimension_incdec_results;
 pub(crate) use dimension_incdec_results::{ValueIncDecLocals, value_incdec_locals, publish_value_incdec};
 mod buffer_element_updates;
 mod nested_array_writes;
+mod nested_list_writes;
 mod nested_property_updates;
 mod nested_runtime_property_updates;
 pub(crate) use nested_property_updates::lower_nested_property_compound_expression;

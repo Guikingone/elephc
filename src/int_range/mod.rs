@@ -16,9 +16,15 @@
 //!   includes, desugared nodes sharing a span, trait copies) only ever lose precision.
 //! - Facts are installed per thread; code paths that never install them (unit tests, tools)
 //!   see no proven site and keep the checked arithmetic.
+//! - The same interpreter tracks the lengths of list-shaped array locals, which proves a
+//!   two-dimensional element write (`$b[$i][$j] = ...`) lands on an element that already exists
+//!   ([`is_proven_nested_dim_write`]), so the write can neither autovivify a row nor promote one
+//!   to a hash. Those verdicts come from a separate pass, so the arithmetic verdicts are exactly
+//!   the ones computed without list-shape facts.
 
 mod analyzer;
 mod domain;
+mod list_roots;
 pub(crate) mod scan;
 
 use std::cell::RefCell;
@@ -41,6 +47,12 @@ pub enum ArithKind {
     Inc,
     /// `--$x` / `$x--`.
     Dec,
+    /// A `$local[$i][$j] = ...` statement whose two keys always name an existing element of an
+    /// existing row of a list of lists (not an arithmetic site; keyed by the statement span).
+    NestedDim,
+    /// A `$local[$i][$j]` read whose two keys always name an existing element (list pass only;
+    /// consumed by `list_roots` and never by lowering).
+    NestedDimRead,
 }
 
 /// Per-site verdicts: `true` when every analyzed occurrence is overflow-free.
@@ -91,6 +103,32 @@ pub fn analyze_program(program: &Program, web: bool) -> OverflowFacts {
         facts = Facts::new();
         analyzer::Analyzer::analyze_script(&info, &mut facts, program, web);
     }
+    // Nested-dim verdicts come from a second pass with list-shape facts, under the same final
+    // parameter seeds. Only its `NestedDim` entries are kept: a length fact can make a branch
+    // statically dead, and the arithmetic verdicts must not change because of it.
+    // Its own seeding rounds let a list argument seed an `array` parameter.
+    info.track_lists = true;
+    info.observed_args.borrow_mut().clear();
+    info.unmapped_calls.borrow_mut().clear();
+    let mut list_facts = Facts::new();
+    analyzer::Analyzer::analyze_script(&info, &mut list_facts, program, web);
+    for _ in 0..SEED_ROUNDS {
+        if info.seedable.is_empty() {
+            break;
+        }
+        let seeds = next_param_seeds(&info);
+        if seeds == info.param_seeds {
+            break;
+        }
+        info.param_seeds = seeds;
+        info.observed_args.borrow_mut().clear();
+        info.unmapped_calls.borrow_mut().clear();
+        list_facts = Facts::new();
+        analyzer::Analyzer::analyze_script(&info, &mut list_facts, program, web);
+    }
+    // A proven write is kept only where its root's every other use is typed-storage safe.
+    list_roots::restrict_to_clean_roots(program, &mut list_facts);
+    facts.extend(list_facts.into_iter().filter(|((_, kind), _)| *kind == ArithKind::NestedDim));
     OverflowFacts { facts }
 }
 
@@ -153,6 +191,12 @@ pub fn is_proven_step(expr: &crate::parser::ast::Expr) -> bool {
         _ => return false,
     };
     is_proven(expr.span, kind)
+}
+
+/// Returns `true` when the installed facts prove that the two keys of the nested element write
+/// statement at `span` always name an element that already exists.
+pub fn is_proven_nested_dim_write(span: Span) -> bool {
+    is_proven(span, ArithKind::NestedDim)
 }
 
 #[cfg(test)]

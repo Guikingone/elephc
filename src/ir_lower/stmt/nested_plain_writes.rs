@@ -43,6 +43,21 @@ fn lower_store_selected(
     super::nested_write_sources::retire(ctx, sources, span);
 }
 
+/// Stores an already computed value through the ordinary write-context traversal.
+///
+/// The target's keys must be literals or plain locals the value did not write, so reading
+/// them again here selects the same element the value was computed for.
+pub(super) fn lower_store_of_lowered_value(
+    ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: LoweredValue, span: Span,
+) {
+    let (value, value_owner) = super::nested_array_writes::root_static_update_receiver(ctx, value, span);
+    lower_captured_store(ctx, target, value, span);
+    if ctx.builder.insertion_block_is_terminated() {
+        return;
+    }
+    retire_owner(ctx, value_owner, span);
+}
+
 /// Writes one captured target without re-evaluating its receiver, keys, or RHS.
 fn lower_captured_store(
     ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: LoweredValue, span: Span,

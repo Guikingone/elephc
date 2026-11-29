@@ -74,6 +74,10 @@ impl RefShape {
 /// Program-wide facts shared by every analyzed body.
 #[derive(Debug, Default)]
 pub(crate) struct ProgramInfo {
+    /// Set only for the pass that proves `ArithKind::NestedDim` sites: array literals then
+    /// produce list-shape facts. Arithmetic verdicts always come from a pass without them, so a
+    /// branch a length fact makes dead never changes an overflow verdict.
+    pub(crate) track_lists: bool,
     functions: HashMap<String, RefShape>,
     methods: HashMap<String, RefShape>,
     classes: HashSet<String>,
@@ -531,7 +535,7 @@ pub(crate) fn collect_reads_expr(expr: &Expr, out: &mut HashSet<String>) {
 }
 
 /// Records the locals written by one statement node.
-fn stmt_writes(stmt: &Stmt, out: &mut HashSet<String>) {
+pub(crate) fn stmt_writes(stmt: &Stmt, out: &mut HashSet<String>) {
     match &stmt.kind {
         StmtKind::Assign { name, .. }
         | StmtKind::TypedAssign { name, .. }
@@ -567,7 +571,7 @@ fn stmt_writes(stmt: &Stmt, out: &mut HashSet<String>) {
 }
 
 /// Records the locals written by one expression node.
-fn expr_writes(expr: &Expr, out: &mut HashSet<String>) {
+pub(crate) fn expr_writes(expr: &Expr, out: &mut HashSet<String>) {
     match &expr.kind {
         ExprKind::Assignment {
             target,

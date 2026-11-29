@@ -8,6 +8,9 @@
 //! Key details:
 //! - `AbsVal::Int(lo, hi)` claims "this value is an `int` in `[lo, hi]`"; `AbsVal::Top` claims
 //!   nothing (the value may be any PHP value, including a float produced by an overflow).
+//! - `AbsVal::List(shape)` claims "this value is an array whose keys are exactly `0..n`", with
+//!   `n` inside `shape.len` and, when `shape.rows` is set, every element itself such a list. It
+//!   only ever bounds a key against an array's length; element VALUES are never tracked.
 //! - A `State` of `None` is unreachable code; inside a reachable state a variable that is absent
 //!   from the map is `Top`, so forgetting a fact is always the sound direction.
 //! - Interval arithmetic runs in `i128`, so detecting a result outside the `i64` range is exact.
@@ -24,8 +27,37 @@ pub(crate) const MAX: i64 = i64::MAX;
 pub(crate) enum AbsVal {
     /// A definite `int` within the inclusive bounds.
     Int(i64, i64),
+    /// A list-shaped array (keys exactly `0..n`) of the described lengths.
+    List(ListShape),
     /// Any PHP value (no claim).
     Top,
+}
+
+/// Length facts of a list-shaped array: its keys are exactly `0, 1, ..., n - 1`.
+///
+/// Packed literals (`[[1.0, 2.0], [3.0, 4.0]]`) produce one, and only a write the analysis
+/// proves lands on an existing element of an existing row keeps it, so `len.0` is a sound lower
+/// bound on the number of rows and `rows.0` on the length of every row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListShape {
+    /// Inclusive bounds on the element count.
+    pub(crate) len: (i64, i64),
+    /// Inclusive bounds on the element count of every element, when each one is a list too.
+    pub(crate) rows: Option<(i64, i64)>,
+}
+
+impl ListShape {
+    /// Least upper bound of two shapes.
+    fn join(self, other: ListShape) -> ListShape {
+        let hull = |a: (i64, i64), b: (i64, i64)| (a.0.min(b.0), a.1.max(b.1));
+        ListShape {
+            len: hull(self.len, other.len),
+            rows: match (self.rows, other.rows) {
+                (Some(left), Some(right)) => Some(hull(left, right)),
+                _ => None,
+            },
+        }
+    }
 }
 
 impl AbsVal {
@@ -49,7 +81,7 @@ impl AbsVal {
     pub(crate) fn bounds(self) -> Option<(i64, i64)> {
         match self {
             AbsVal::Int(lo, hi) => Some((lo, hi)),
-            AbsVal::Top => None,
+            AbsVal::List(_) | AbsVal::Top => None,
         }
     }
 
@@ -57,6 +89,7 @@ impl AbsVal {
     pub(crate) fn join(self, other: AbsVal) -> AbsVal {
         match (self, other) {
             (AbsVal::Int(a, b), AbsVal::Int(c, d)) => AbsVal::Int(a.min(c), b.max(d)),
+            (AbsVal::List(left), AbsVal::List(right)) => AbsVal::List(left.join(right)),
             _ => AbsVal::Top,
         }
     }
@@ -75,13 +108,18 @@ pub(crate) fn join_opt(left: Option<AbsVal>, right: Option<AbsVal>) -> Option<Ab
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Env {
     vars: BTreeMap<String, (i64, i64)>,
+    /// List-shaped array locals; a name is never in both maps.
+    lists: BTreeMap<String, ListShape>,
 }
 
 impl Env {
     /// Returns the abstract value of a local (absent means `Top`).
     pub(crate) fn get(&self, name: &str) -> AbsVal {
-        match self.vars.get(name) {
-            Some(&(lo, hi)) => AbsVal::Int(lo, hi),
+        if let Some(&(lo, hi)) = self.vars.get(name) {
+            return AbsVal::Int(lo, hi);
+        }
+        match self.lists.get(name) {
+            Some(&shape) => AbsVal::List(shape),
             None => AbsVal::Top,
         }
     }
@@ -90,15 +128,22 @@ impl Env {
     pub(crate) fn set(&mut self, name: &str, value: AbsVal) {
         match value {
             AbsVal::Int(lo, hi) => {
+                self.lists.remove(name);
                 self.vars.insert(name.to_string(), (lo, hi));
+            }
+            AbsVal::List(shape) => {
+                self.vars.remove(name);
+                self.lists.insert(name.to_string(), shape);
             }
             AbsVal::Top => {
                 self.vars.remove(name);
+                self.lists.remove(name);
             }
         }
     }
 
-    /// Pointwise join: a variable keeps a fact only when both sides know it is an int.
+    /// Pointwise join: a variable keeps a fact only when both sides know it is an int, or both
+    /// know it is a list.
     fn join(&self, other: &Env) -> Env {
         let mut vars = BTreeMap::new();
         for (name, &(lo, hi)) in &self.vars {
@@ -106,7 +151,13 @@ impl Env {
                 vars.insert(name.clone(), (lo.min(olo), hi.max(ohi)));
             }
         }
-        Env { vars }
+        let mut lists = BTreeMap::new();
+        for (name, shape) in &self.lists {
+            if let Some(other_shape) = other.lists.get(name) {
+                lists.insert(name.clone(), shape.join(*other_shape));
+            }
+        }
+        Env { vars, lists }
     }
 
     /// Widening with thresholds: every bound that grew since `old` jumps to the next value of
@@ -129,7 +180,18 @@ impl Env {
                 vars.insert(name.clone(), (lo, hi));
             }
         }
-        Env { vars }
+        // A list whose lengths still move is forgotten (a row bound alone is dropped first), so
+        // the lattice has finite height and the loop fixpoint terminates.
+        let mut lists = BTreeMap::new();
+        for (name, shape) in &new.lists {
+            let Some(old_shape) = old.lists.get(name) else { continue };
+            if shape.len != old_shape.len {
+                continue;
+            }
+            let rows = if shape.rows == old_shape.rows { shape.rows } else { None };
+            lists.insert(name.clone(), ListShape { len: shape.len, rows });
+        }
+        Env { vars, lists }
     }
 }
 
