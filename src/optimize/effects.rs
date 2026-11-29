@@ -36,12 +36,15 @@ pub(super) use calls::{
 /// safe keeps the expression pure so ordinary arithmetic is not pessimized.
 fn binary_op_may_throw(op: &BinOp, right: &Expr) -> bool {
     match op {
+        // `%` converts a float divisor to an integer first, and `0.5` or `2**64` become `0`.
         BinOp::Div | BinOp::Mod => !matches!(
             &right.kind,
             ExprKind::IntLiteral(value) if *value != 0
         ) && !matches!(
             &right.kind,
             ExprKind::FloatLiteral(value) if *value != 0.0
+                && (*op == BinOp::Div
+                    || (value.is_finite() && value.trunc() != 0.0 && value.abs() < 9.0e18))
         ),
         BinOp::ShiftLeft | BinOp::ShiftRight => !matches!(
             &right.kind,

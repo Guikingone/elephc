@@ -577,12 +577,23 @@ fn lower_expr_inner(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> LoweredVa
 /// the division opcodes keep exactly the impurity they had before the guards existed.
 fn arithmetic_effects(op: Op, right: &Expr) -> Effects {
     let cannot_raise = match op {
-        Op::IDiv | Op::ISDiv | Op::ISMod | Op::FDiv => matches!(
+        Op::FDiv => matches!(
             &right.kind,
             ExprKind::IntLiteral(value) if *value != 0
         ) || matches!(
             &right.kind,
             ExprKind::FloatLiteral(value) if *value != 0.0
+        ),
+        // An integer division or modulo converts a float divisor first, and `0.5`, `-0.9` or
+        // `2**64` (`PHP_INT_MAX * 2`) convert to `0`: only an in-range float whose truncation is
+        // non-zero cannot raise the zero-divisor error.
+        Op::IDiv | Op::ISDiv | Op::ISMod => matches!(
+            &right.kind,
+            ExprKind::IntLiteral(value) if *value != 0
+        ) || matches!(
+            &right.kind,
+            ExprKind::FloatLiteral(value)
+                if value.is_finite() && value.trunc() != 0.0 && value.abs() < 9.0e18
         ),
         Op::IShl | Op::IShrA => matches!(
             &right.kind,

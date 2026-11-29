@@ -1539,12 +1539,15 @@ fn binary_op_has_dynamic_throw(left: &Expr, op: &BinOp, right: &Expr) -> bool {
         BinOp::Eq | BinOp::NotEq => {
             !effects::literal_scalar_operand(left) || !effects::literal_scalar_operand(right)
         }
+        // `%` converts a float divisor to an integer first, and `0.5` or `2**64` become `0`.
         BinOp::Div | BinOp::Mod => !matches!(
             &right.kind,
             ExprKind::IntLiteral(value) if *value != 0
         ) && !matches!(
             &right.kind,
             ExprKind::FloatLiteral(value) if *value != 0.0
+                && (*op == BinOp::Div
+                    || (value.is_finite() && value.trunc() != 0.0 && value.abs() < 9.0e18))
         ) && binary_op_exact_throw_type(left, op, right).is_none(),
         BinOp::ShiftLeft | BinOp::ShiftRight => !matches!(
             &right.kind,
