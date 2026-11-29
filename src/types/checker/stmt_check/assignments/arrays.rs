@@ -452,6 +452,16 @@ pub(super) fn check_nested_array_assign(
     let ExprKind::ArrayAccess { array, index } = &target.kind else {
         return Err(CompileError::new(span, "Invalid assignment target"));
     };
+    // PHP auto-vivifies an undefined root on `$a[$i][$j] = ...` exactly as on `$a[$i] = ...`:
+    // the write starts from an empty array, so check it as if `$a = []` came first. Lowering
+    // creates that array the first time the statement runs.
+    if let Some(root) = nested_write_root_variable(array) {
+        if !env.contains_key(root) && root != "this" && !crate::superglobals::SUPERGLOBALS.contains(&root) {
+            let empty = Expr::new(ExprKind::ArrayLiteral(Vec::new()), span);
+            let empty_ty = checker.infer_type(&empty, env)?;
+            env.insert(root.to_string(), empty_ty);
+        }
+    }
 
     super::static_properties::promote_static_nested_write_root(checker, target, span)?;
     let arr_ty = checker.infer_nested_write_parent_with_effects(array, env)?;
@@ -489,6 +499,15 @@ pub(super) fn check_nested_array_assign(
             span,
             "Nested array assignment requires a Mixed or ArrayAccess target",
         )),
+    }
+}
+
+/// Returns the plain variable at the root of a chain of array accesses, if any.
+pub(crate) fn nested_write_root_variable(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Variable(name) => Some(name.as_str()),
+        ExprKind::ArrayAccess { array, .. } => nested_write_root_variable(array),
+        _ => None,
     }
 }
 

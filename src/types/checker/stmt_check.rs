@@ -81,6 +81,18 @@ impl Checker {
     ) -> Result<(), CompileError> {
         match &stmt.kind {
             StmtKind::Synthetic(stmts) => {
+                // `$a[$k][] = $v` on an undefined `$a` starts from an empty array, as PHP's
+                // auto-vivification does; lowering creates it the first time the group runs.
+                if let Some(root) = nested_append_root_variable(stmts) {
+                    if !env.contains_key(root) && root != "this"
+                        && !crate::superglobals::SUPERGLOBALS.contains(&root)
+                    {
+                        let empty = crate::parser::ast::Expr::new(
+                            crate::parser::ast::ExprKind::ArrayLiteral(Vec::new()), stmt.span);
+                        let empty_ty = self.infer_type(&empty, env)?;
+                        env.insert(root.to_string(), empty_ty);
+                    }
+                }
                 if self.check_empty_indexed_nested_append(stmts, env)? {
                     return Ok(());
                 }
@@ -356,5 +368,25 @@ impl Checker {
         };
         let local_target_depth = self.break_continue_depth - finally_base_depth;
         levels <= local_target_depth
+    }
+}
+
+/// Returns the plain root variable of a parser-generated nested-append group
+/// (`$tmp = $a[...]; $tmp[] = $v; $a[...] = $tmp;`), if the group has that shape.
+pub(crate) fn nested_append_root_variable(stmts: &[Stmt]) -> Option<&str> {
+    use crate::parser::ast::NESTED_APPEND_TEMP_PREFIX;
+    let read = stmts.get(stmts.len().checked_sub(3)?)?;
+    let StmtKind::Assign { name, value } = &read.kind else { return None };
+    if !name.starts_with(NESTED_APPEND_TEMP_PREFIX) {
+        return None;
+    }
+    let ExprKind::ArrayAccess { .. } = &value.kind else { return None };
+    let mut root = value;
+    while let ExprKind::ArrayAccess { array, .. } = &root.kind {
+        root = array;
+    }
+    match &root.kind {
+        ExprKind::Variable(variable) => Some(variable.as_str()),
+        _ => None,
     }
 }

@@ -115,6 +115,31 @@ array(4) {
 "#);
 }
 
+
+/// The undefined root of a nested write inside a loop is created once, so every iteration's row
+/// survives (`$g[$k][] = $v`, `$m[$k][$j] = $v`, string and integer outer keys).
+#[test]
+fn test_first_reach_nested_write_roots_accumulate_across_loop_iterations() {
+    assert_matches_php(r#"<?php
+function g1() { for ($i = 0; $i < 5; $i++) { $g[$i % 2][] = $i; } echo json_encode($g), "\n"; }
+function g2() { foreach (["b" => 2, "a" => 1, "c" => 3] as $k => $v) { $m[$v % 2][$k] = $v; } echo json_encode($m), "\n"; }
+function g3() { for ($i = 0; $i < 3; $i++) { $t["x"][$i] = $i * 2; } echo json_encode($t), "\n"; }
+g1(); g2(); g3();
+for ($i = 0; $i < 4; $i++) { $top[$i % 2]["n"] = $i; }
+echo json_encode($top), "\n";
+for ($i = 0; $i < 3; $i++) { $app[$i][] = "v$i"; $app[$i][] = "w$i"; }
+echo json_encode($app), "\n";
+for ($i = 0; $i < 3; $i++) { $q["k"][] = $i; }
+echo json_encode($q), "\n";
+"#, r#"[[0,2,4],[1,3]]
+[{"b":2},{"a":1,"c":3}]
+{"x":[0,2,4]}
+[{"n":2},{"n":3}]
+[["v0","w0"],["v1","w1"],["v2","w2"]]
+{"k":[0,1,2]}
+"#);
+}
+
 /// Generator auto keys keep PHP's values while the program holds earlier ones.
 #[test]
 fn test_generator_auto_keys_survive_in_place_key_reuse() {

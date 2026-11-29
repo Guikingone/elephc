@@ -239,6 +239,12 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
             lower_array_assign(ctx, array, index, value, stmt.span);
         }
         StmtKind::NestedArrayAssign { target, value } => {
+            // An undefined root starts as the empty array the checker assumed for it.
+            if let ExprKind::ArrayAccess { array, .. } = &target.kind {
+                if let Some(root) = nested_root_variable(array) {
+                    array_write_storage::autovivify_array_local(ctx, root, stmt.span);
+                }
+            }
             lower_nested_array_assign(ctx, target, value, stmt.span);
         }
         StmtKind::ArrayPush { array, value } => lower_array_push(ctx, array, value, stmt.span),
@@ -281,6 +287,10 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
         // shape so a missing inner bucket is auto-vivified and a local bucket can be detached
         // before mutation; every other synthetic group keeps ordinary block lowering.
         StmtKind::Synthetic(body) => {
+            // An undefined nested-append root starts as the empty array the checker assumed.
+            if let Some(root) = crate::types::checker::nested_append_root_variable(body) {
+                array_write_storage::autovivify_array_local(ctx, root, stmt.span);
+            }
             if let Some(boundary) = super::scoped_writes::begin_group(ctx, body) {
                 lower_block(ctx, body);
                 super::scoped_writes::finish(ctx, Some(boundary), stmt.span);
@@ -404,3 +414,12 @@ pub(in crate::ir_lower) fn local_slot_is_convertible_here(ctx: &LoweringContext<
 
 /// Exposes captured writable parent cells to compiler-generated append expressions.
 pub(crate) use nested_array_writes::lower_nested_assign_parent;
+
+/// Returns the plain variable at the root of a chain of array accesses, if any.
+fn nested_root_variable(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Variable(name) => Some(name.as_str()),
+        ExprKind::ArrayAccess { array, .. } => nested_root_variable(array),
+        _ => None,
+    }
+}

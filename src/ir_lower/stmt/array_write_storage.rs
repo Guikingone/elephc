@@ -156,6 +156,31 @@ pub(super) fn publish_current_auto_vivified_container(
     publish_auto_vivified_container(ctx, name, current, current_ty, span)
 }
 
+/// Creates the empty array PHP 8 auto-vivifies for a nested write to a still-undeclared root.
+///
+/// The checker admitted the write, so a generic boxed array local is declared. The empty array
+/// is stored only the first time control reaches the write (see
+/// `LoweringContext::emit_first_reach_local_init`): inside a loop, a later iteration must append
+/// to what the earlier ones built instead of starting over.
+pub(super) fn autovivify_array_local(ctx: &mut LoweringContext<'_, '_>, array: &str, span: Span) {
+    if ctx.has_local_slot(array) || ctx.is_ref_bound_local(array) {
+        return;
+    }
+    let array_ty = PhpType::Array(Box::new(PhpType::Mixed));
+    ctx.declare_local(array, array_ty.clone());
+    ctx.emit_first_reach_local_init(array, span, |ctx| {
+        let empty = ctx.emit_value(
+            Op::ArrayNew,
+            Vec::new(),
+            Some(crate::ir::Immediate::Capacity(0)),
+            array_ty.clone(),
+            Op::ArrayNew.default_effects(),
+            Some(span),
+        );
+        ctx.store_local(array, empty, array_ty, Some(span));
+    });
+}
+
 /// Lowers `$array[] = value`.
 pub(super) fn lower_array_push(ctx: &mut LoweringContext<'_, '_>, array: &str, value: &Expr, span: Span) {
     if super::native_reference_mutations::lower(ctx, array, span,

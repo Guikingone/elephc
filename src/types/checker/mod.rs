@@ -52,6 +52,7 @@ mod promotable_arrays;
 pub(crate) mod null_probe;
 mod schema;
 mod stmt_check;
+pub(crate) use stmt_check::nested_append_root_variable;
 mod type_compat;
 /// yield_validation
 pub(crate) mod yield_validation;
