@@ -4,6 +4,7 @@ All notable changes to elephc, a PHP-to-native compiler written in Rust.
 Releases are listed newest first.
 
 ## [Unreleased]
+- Fixed a local whose loop body stores the other numeric kind (`$t = 0; for (...) { $t += 1.25; }`, `$j = 1.5; ... $j = $n;`) or a boxed local narrowed to an integer before the loop being read back with its entry type on every later iteration (`1.25 + 1.25` printed `2.25`, a stored float came back as a truncated integer): the loop now enters with the storage every iteration reads.
 - Fixed a `%` whose divisor is a float that converts to `0` (`5 % 0.5`, `5 % (PHP_INT_MAX * 2)`) being treated as unable to throw, which removed the enclosing `try` and turned the catchable `DivisionByZeroError` into an uncaught fatal error.
 - Fixed integer arithmetic stored into an element of an inferred local `array<int>` wrapping on overflow (`$r[0] = PHP_INT_MAX + 1` stored `PHP_INT_MIN`, `$r[0] += $a * $b` stored `0`): the element now keeps the float PHP produces.
 - A nested write or compound update `$b[$i][$k] op= v` into a local `array<array<int>>` or `array<array<float>>` built from a literal of literal rows now updates the element in place, instead of widening the whole table to boxed `array<mixed>` storage. This applies when the integer-range analysis proves both keys in range and the value has the element's type, and the local is otherwise only read in range, counted, printed or passed by value to such a function; any other use keeps the ordinary path. nbody benchmark: 15.6G -> 1.74G instructions.

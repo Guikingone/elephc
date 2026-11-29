@@ -185,14 +185,30 @@ fn known_loop_closure_rejects_unproved_body_shapes() {
     }
 }
 
-/// A proved int|float backedge uses a direct Mixed call. The counter is not specialized to I64.
+/// An argument local that enters the loop as an integer and is stored a float in it takes the
+/// boxed `int|float` loop-entry contract, so every iteration reads the value the back edge
+/// stored (it used to read `1.5` back as `1`). The call then keeps the descriptor invoke.
 #[test]
-fn known_loop_closure_admits_proved_numeric_arguments_on_all_targets() {
+fn known_loop_closure_boxes_retyped_numeric_arguments_on_all_targets() {
     for loop_body in [
         "for($i=0;$i<2;$i++){$out=$f($value);$value=1.5;}",
         "$i=0;while($i<2){$out=$f($value);$value=1.5;$i++;}",
         "for($i=0;$i<2;$value=1.5){$out=$f($value);$i++;}",
         "for($i=0;$i<2;$i++){$out=$f($value);($value=1.5);}",
+    ] {
+        let source = format!("<?php $f=function($x){{return $x+1;}};$value=10;$out=0;{loop_body}echo$out;");
+        for target in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let module = super::lower_source_at_for_target(&source, std::path::Path::new("main.php"),
+                std::path::Path::new("."), crate::codegen::platform::Target::parse(target).unwrap());
+            assert_eq!(calls(&module), (0, 1), "{target}: {source}");
+        }
+    }
+}
+
+/// A proved int|float backedge uses a direct Mixed call. The counter is not specialized to I64.
+#[test]
+fn known_loop_closure_admits_proved_numeric_arguments_on_all_targets() {
+    for loop_body in [
         "for($i=0;$i<2;$i++){$out=$f($i);}",
         "$i=0;while($i<2){$out=$f($i);$i++;}",
         "for($i=0;$i<$argc+1;$i++){$out=$f($value);$value++;}",

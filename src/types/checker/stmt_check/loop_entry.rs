@@ -206,7 +206,29 @@ pub(super) fn stabilize_loop_storage(
             incoming.push((name.to_string(), PhpType::Void));
         }
     }
-    let contracts = analysis.contracts;
+    // A plain numeric local whose loop writes add the other numeric kind (`$t = 0; ... $t +=
+    // 1.25;`, `$j = 1.5; ... $j = $n;`) holds either one at the top of an iteration: the body is
+    // checked with both, so no read keeps the entry kind and truncates what the back edge stored.
+    // The widening is also a storage contract, so EIR lowering converts the entry value to the
+    // boxed numeric slot every iteration reads, as it does for the array contracts.
+    let mut numeric_contracts = Vec::new();
+    for (name, _) in &evidence.values {
+        if narrowed.contains(*name) { continue; }
+        let (Some(entry), Some(fixed)) = (snapshot.get(*name), analysis.fixed.get(*name)) else { continue; };
+        // A local DECLARED `mixed` stays boxed at the top of every iteration: lowering may have
+        // narrowed its entry value to the integer it was last assigned (`mixed $v = $n % 7;`).
+        // Inferred locals keep their own numeric storage proofs.
+        let declared_mixed = checker.typed_local_names.get(*name).is_some_and(|ty| *ty == PhpType::Mixed);
+        let widened = numeric_loop_widening(entry, fixed).or_else(|| {
+            (declared_mixed && *entry == PhpType::Mixed && *fixed == PhpType::Mixed)
+                .then_some(PhpType::Mixed)
+        });
+        if let Some(widened) = widened {
+            if !numeric_contracts.iter().any(|(existing, _): &(String, PhpType)| existing == name) {
+                numeric_contracts.push((name.to_string(), widened));
+            }
+        }
+    }
     // An update-only binding can be read by a later iteration before this source position.
     // Preserve the existing for-header visibility without applying its writes out of order.
     if let Some(update) = update {
@@ -218,12 +240,25 @@ pub(super) fn stabilize_loop_storage(
             }
         }
     }
+    let mut widened_scalars = Vec::new();
     for (name, ty) in incoming {
         let Some(current) = env.get(&name) else { continue; };
         let joined = checker.join_flow_views(current, &ty);
         if &joined != current {
             checker.record_local_storage_effect(&name, &joined);
+            // A scalar view the back edge widens is a storage contract too: EIR lowering tracks
+            // the entry kind flow-sensitively and would otherwise read the wider value back
+            // through it (`mixed $v = $n % 7;` then a float stored in the loop).
+            if is_scalar_view(current) && !is_array_like_view(&joined) {
+                widened_scalars.push((name.clone(), joined.clone()));
+            }
             env.insert(name, joined);
+        }
+    }
+    let mut contracts = analysis.contracts;
+    for (name, widened) in widened_scalars.into_iter().chain(numeric_contracts) {
+        if !contracts.iter().any(|(existing, _)| existing == &name) {
+            contracts.push((name, widened));
         }
     }
     let (scope, span) = key;
@@ -283,4 +318,36 @@ fn update_steps_are_proven(update: &Stmt, name: &str) -> bool {
         }
     }
     seen
+}
+
+/// Returns `int|float` when a local entering a loop as one numeric kind can come back around the
+/// back edge as the other, and `None` otherwise (including when it already holds both).
+fn numeric_loop_widening(entry: &PhpType, fixed: &PhpType) -> Option<PhpType> {
+    let members = |ty: &PhpType| match ty {
+        PhpType::Union(members) => members.clone(),
+        other => vec![other.clone()],
+    };
+    let entry_members = members(entry);
+    let all: Vec<PhpType> = entry_members.iter().cloned().chain(members(fixed)).collect();
+    if all.iter().any(|ty| !matches!(ty, PhpType::Int | PhpType::Float)) {
+        return None;
+    }
+    let both = all.contains(&PhpType::Int) && all.contains(&PhpType::Float);
+    let entry_both = entry_members.contains(&PhpType::Int) && entry_members.contains(&PhpType::Float);
+    (both && !entry_both).then(|| PhpType::Union(vec![PhpType::Int, PhpType::Float]))
+}
+
+/// Whether a flow view is a plain scalar (an integer, float, bool or string, or a union of them).
+fn is_scalar_view(ty: &PhpType) -> bool {
+    match ty {
+        PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str => true,
+        PhpType::Union(members) => members.iter().all(|member| matches!(member,
+            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str)),
+        _ => false,
+    }
+}
+
+/// Whether a flow view is any array shape.
+fn is_array_like_view(ty: &PhpType) -> bool {
+    matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. }) || ty.is_php_array()
 }

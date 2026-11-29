@@ -662,7 +662,21 @@ fn join_loop_flow_type(existing: PhpType, incoming: PhpType) -> PhpType {
             PhpType::AssocArray { key, value }
         }
         (left, right) if left.codegen_repr() == right.codegen_repr() => left,
+        // Integer and float stores join to the numeric union, which keeps "which kind" for the
+        // loop-entry widening (`stmt_check::loop_entry`) instead of erasing it to `mixed`.
+        (left, right) if numeric_only(&left) && numeric_only(&right) => {
+            PhpType::Union(vec![PhpType::Int, PhpType::Float])
+        }
         _ => PhpType::Mixed,
+    }
+}
+
+/// Whether a flow type holds only integers and floats.
+fn numeric_only(ty: &PhpType) -> bool {
+    match ty {
+        PhpType::Int | PhpType::Float => true,
+        PhpType::Union(members) => members.iter().all(|member| matches!(member, PhpType::Int | PhpType::Float)),
+        _ => false,
     }
 }
 
