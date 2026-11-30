@@ -4621,3 +4621,23 @@ echo "\n";
     assert_eq!(output.stdout, "q2p1r3,q2p1r3,q2p1r3,\n");
     assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
 }
+
+/// Verifies `gc_collect_cycles()` counts the array payload of an object cycle.
+///
+/// PHP returns the number of collected zvals: one object plus one array is 2.
+/// The branch briefly returned only the object count when any object was present,
+/// so the array node disappeared from the result.
+#[test]
+fn test_gc_collect_cycles_counts_array_payloads() {
+    let out = compile_and_run(
+        r#"<?php
+gc_disable();
+class A { public $b; }
+$a = new A; $a->b = $a; unset($a);
+var_dump(gc_collect_cycles());
+$o = new A; $o->b = []; $o->b['o'] = $o; unset($o);
+var_dump(gc_collect_cycles());
+"#,
+    );
+    assert_eq!(out, "int(1)\nint(2)\n");
+}
