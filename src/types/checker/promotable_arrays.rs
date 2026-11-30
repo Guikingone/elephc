@@ -441,6 +441,9 @@ impl Checker {
                     && candidates.read_only_clonable_param(&decl.params[position])
                     && !callee_has_closure
                     && float_args[position]
+                    && float_element_reads_are_null_neutral(
+                        &decl.body, &decl.params[position], &self.fn_decls,
+                    )
             })
             .map(|(position, _)| position)
             .collect();
@@ -807,6 +810,59 @@ fn promotable_clone_decl(
     decl.body = retag_body(decl.body, source_id);
     decl.span = retag_span(decl.span, source_id);
     decl
+}
+
+/// Returns whether every element read of `param` in `body` is an arithmetic operand whose other
+/// side is evidently a float.
+///
+/// An out-of-bounds read of a typed `array<float>` yields `0.0`, while PHP yields `null` for the
+/// bare `array` contract the clone replaces. With a float on the other side of `+`, `-`, `*`, `/`
+/// or `**`, `null` converts to `0` and the result is the same float (or the same division
+/// error). Any other context (a return, an echo, a comparison, an argument) observes the
+/// difference, so the parameter keeps its declared contract.
+fn float_element_reads_are_null_neutral(
+    body: &[Stmt],
+    param: &str,
+    decls: &HashMap<String, super::FnDecl>,
+) -> bool {
+    let is_param_read = |expr: &Expr| matches!(&expr.kind,
+        ExprKind::ArrayAccess { array, .. } if matches!(&array.kind, ExprKind::Variable(name) if name == param));
+    let mut reads = 0usize;
+    let mut neutral = 0usize;
+    crate::int_range::scan::walk_stmts(body, false, &mut |node| {
+        let crate::int_range::scan::Node::Expr(expr) = node else { return };
+        if is_param_read(expr) {
+            reads += 1;
+        }
+        if let ExprKind::BinaryOp { left, op, right } = &expr.kind {
+            if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow) {
+                if is_param_read(left) && float_evident(right, param, decls) {
+                    neutral += 1;
+                }
+                if is_param_read(right) && float_evident(left, param, decls) {
+                    neutral += 1;
+                }
+            }
+        }
+    });
+    reads == neutral
+}
+
+/// Returns whether `expr` syntactically always evaluates to a float.
+fn float_evident(expr: &Expr, param: &str, decls: &HashMap<String, super::FnDecl>) -> bool {
+    match &expr.kind {
+        ExprKind::FloatLiteral(_) => true,
+        ExprKind::Cast { target: CastType::Float, .. } => true,
+        ExprKind::FunctionCall { name, .. } => decls
+            .get(name.as_str())
+            .or_else(|| decls.get(&name.as_str().to_ascii_lowercase()))
+            .and_then(|decl| decl.return_type.as_ref())
+            .is_some_and(|ty| matches!(ty, crate::parser::ast::TypeExpr::Float)),
+        ExprKind::BinaryOp { left, op: BinOp::Add | BinOp::Sub | BinOp::Mul, right } => {
+            float_evident(left, param, decls) || float_evident(right, param, decls)
+        }
+        _ => false,
+    }
 }
 
 /// Returns whether a declared parameter type is the bare `array` keyword (no element contract).
