@@ -802,3 +802,21 @@ try { arsort($opts); } catch (TypeError $e) { echo "ars\n"; }
     );
     assert_eq!(out, "p\nks\nas\nkrs\nars\n");
 }
+
+/// `unset($m[$k])` on a boxed local (an array an offset write created, or a value of any runtime
+/// type) removes the element like PHP and raises PHP's error for a scalar receiver.
+#[test]
+fn test_unset_element_of_boxed_local_matches_php() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function f10() { for ($i = 0; $i < 3; $i++) { $m[$i] = $i * $i; unset($m[0]); } return $m; }
+function h10() { $m[5] = 1; unset($m[5]); return $m; }
+function j($x) { $m = $x; unset($m['a']); return $m; }
+var_dump(f10(), h10(), j(['a' => 1, 'b' => 2]), j(null));
+try { $s = j(5); var_dump($s); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+try { $s = j("abc"); var_dump($s); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out.stdout, "array(2) {\n  [1]=>\n  int(1)\n  [2]=>\n  int(4)\n}\narray(0) {\n}\narray(1) {\n  [\"b\"]=>\n  int(2)\n}\nNULL\nError: Cannot unset offset in a non-array variable\nError: Cannot unset string offsets\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

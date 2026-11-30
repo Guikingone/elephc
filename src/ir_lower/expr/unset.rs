@@ -121,7 +121,9 @@ pub(super) fn unset_array_access_has_local_array_receiver(
         return true;
     }
     match ctx.local_type(name).codegen_repr() {
-        PhpType::Mixed => ctx.is_ref_bound_local(name),
+        // A boxed local (an array an offset write created, a decoded value, ...) removes the
+        // element through the same runtime dispatch as a by-reference box.
+        PhpType::Mixed => true,
         PhpType::AssocArray { .. } => true,
         PhpType::Array(_) => !ctx.is_ref_bound_local(name),
         _ => false,
@@ -219,8 +221,7 @@ fn lower_unset_array_access_from_key(
     }
     if let ExprKind::Variable(name) = &array.kind {
         if ctx.local_type(name).is_php_array()
-            || (ctx.is_ref_bound_local(name)
-                && ctx.local_type(name).codegen_repr() == PhpType::Mixed)
+            || ctx.local_type(name).codegen_repr() == PhpType::Mixed
         {
             let removed = lower_unset_boxed_array_element(ctx, name, array.span, index, expr);
             return can_gate.then_some(removed);
