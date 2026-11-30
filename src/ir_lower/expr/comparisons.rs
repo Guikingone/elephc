@@ -17,19 +17,17 @@ pub(super) fn lower_compare(
     right: &Expr,
     expr: &Expr,
 ) -> LoweredValue {
-    let lhs = lower_expr(ctx, left);
-    let (lhs, left_pins) = object_operators::capture_left_operand(ctx, lhs, right, left.span);
-    let mut pending = [lhs];
-    let (rhs, pending_pins) = if left_pins.is_empty() {
-        lower_with_pending_owners(ctx, &mut pending, expr.span, |ctx| {
-            lower_expr(ctx, right)
-        })
+    let (lhs, rhs) = if super::numeric_binary::reads_variable_after_right(left, right) {
+        // The late read can warn and run an error handler, so the right value stays rooted.
+        let mut pending = [lower_expr(ctx, right)];
+        let (lhs, pins) = lower_with_pending_owners(ctx, &mut pending, right.span, |ctx| {
+            lower_expr(ctx, left)
+        });
+        unpin_in_flight_owners(ctx, pins, right.span);
+        (lhs, pending[0])
     } else {
-        (lower_expr(ctx, right), Vec::new())
+        lower_compare_operands_in_order(ctx, left, right, expr)
     };
-    let lhs = pending[0];
-    unpin_in_flight_owners(ctx, pending_pins, left.span);
-    unpin_in_flight_owners(ctx, left_pins, left.span);
     // A literal null never reaches a class comparison handler in PHP: object-versus-null
     // uses the engine's standard ordering. The checker already excludes it, but lowering
     // sees the boxed operand type, so gate on the source shapes as well.
@@ -324,4 +322,27 @@ fn truth_value(ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, span: Spa
         Op::IsTruthy.default_effects(),
         Some(span),
     )
+}
+
+/// Evaluates comparison operands left to right, keeping the left one alive across the right.
+fn lower_compare_operands_in_order(
+    ctx: &mut LoweringContext<'_, '_>,
+    left: &Expr,
+    right: &Expr,
+    expr: &Expr,
+) -> (LoweredValue, LoweredValue) {
+    let lhs = lower_expr(ctx, left);
+    let (lhs, left_pins) = object_operators::capture_left_operand(ctx, lhs, right, left.span);
+    let mut pending = [lhs];
+    let (rhs, pending_pins) = if left_pins.is_empty() {
+        lower_with_pending_owners(ctx, &mut pending, expr.span, |ctx| {
+            lower_expr(ctx, right)
+        })
+    } else {
+        (lower_expr(ctx, right), Vec::new())
+    };
+    let lhs = pending[0];
+    unpin_in_flight_owners(ctx, pending_pins, left.span);
+    unpin_in_flight_owners(ctx, left_pins, left.span);
+    (lhs, rhs)
 }

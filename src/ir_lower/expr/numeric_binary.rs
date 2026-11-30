@@ -124,12 +124,23 @@ pub(super) fn lower_numeric_binary(
     right: &Expr,
     expr: &Expr,
 ) -> LoweredValue {
+    if reads_variable_after_right(left, right) {
+        // The late read can warn and run an error handler, so the right value stays rooted.
+        let mut pending = [lower_expr(ctx, right)];
+        let (lhs, pins) = lower_with_pending_owners(ctx, &mut pending, right.span, |ctx| {
+            lower_expr(ctx, left)
+        });
+        unpin_in_flight_owners(ctx, pins, right.span);
+        return lower_numeric_binary_from_values(ctx, lhs, op, pending[0], left, right, expr);
+    }
     let lhs = lower_expr(ctx, left);
     let (lhs, left_pins) = object_operators::capture_left_operand(ctx, lhs, right, left.span);
     let rhs = lower_expr(ctx, right);
     unpin_in_flight_owners(ctx, left_pins, left.span);
     lower_numeric_binary_from_values(ctx, lhs, op, rhs, left, right, expr)
 }
+
+pub(super) use super::operand_order::reads_variable_after_right;
 
 /// Applies the ordinary object, dynamic and numeric paths to already evaluated operands.
 pub(super) fn lower_numeric_binary_from_values(

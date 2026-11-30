@@ -39,6 +39,8 @@ mod branch_join_locals;
 mod switch_initialization;
 #[path = "control_flow/loop_numeric_widening.rs"]
 mod loop_numeric_widening;
+#[path = "control_flow/operand_order.rs"]
+mod operand_order;
 
 
 /// Discarded `static function`/`static fn` statements are valid PHP no-ops.

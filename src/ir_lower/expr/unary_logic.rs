@@ -257,6 +257,13 @@ pub(super) fn lower_logical_xor(
         release_pinned_in_flight_owners(ctx, right_pins, right.span);
         release_pinned_in_flight_owners(ctx, left_pins, left.span);
         (lhs, rhs)
+    } else if super::numeric_binary::reads_variable_after_right(left, right) {
+        // PHP reads a plain variable operand after evaluating the right one.
+        let rhs = lower_expr(ctx, right);
+        let rhs = lower_truthy_bool(ctx, rhs, Some(right.span));
+        let lhs = lower_expr(ctx, left);
+        let lhs = lower_truthy_bool(ctx, lhs, Some(left.span));
+        (lhs, rhs)
     } else {
         let lhs = lower_expr(ctx, left);
         let lhs = lower_truthy_bool(ctx, lhs, Some(left.span));

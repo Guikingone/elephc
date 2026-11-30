@@ -11,10 +11,36 @@ use super::*;
 
 /// Lowers string concatenation.
 pub(super) fn lower_concat(ctx: &mut LoweringContext<'_, '_>, left: &Expr, right: &Expr, expr: &Expr) -> LoweredValue {
+    if super::numeric_binary::reads_variable_after_right(left, right) {
+        // The right operand runs first; its string is persisted like a left operand would be
+        // when the other side can reset the concat scratch storage.
+        let rhs = lower_expr(ctx, right);
+        let rhs = coerce_to_string(ctx, rhs, expr);
+        let rhs = crate::ir_lower::ownership::persist_string_byte_view(ctx, rhs, Some(right.span));
+        let rhs = persist_concat_lhs_if_rhs_can_reset(ctx, rhs, left, expr.span);
+        let mut pending = [rhs];
+        let (lhs, rhs_pins) = lower_with_pending_owners(ctx, &mut pending, right.span, |ctx| {
+            let lhs = lower_expr(ctx, left);
+            let lhs = coerce_to_string(ctx, lhs, expr);
+            crate::ir_lower::ownership::persist_string_byte_view(ctx, lhs, Some(left.span))
+        });
+        let rhs = pending[0];
+        unpin_in_flight_owners(ctx, rhs_pins, right.span);
+        return emit_concat_values(ctx, lhs, rhs, expr);
+    }
     let lhs = lower_expr(ctx, left);
     let lhs = coerce_to_string(ctx, lhs, expr);
     let lhs = crate::ir_lower::ownership::persist_string_byte_view(ctx, lhs, Some(left.span));
     let lhs = persist_concat_lhs_if_rhs_can_reset(ctx, lhs, right, expr.span);
+    // An assignment's result is a copy in PHP, but here it reads the assigned variable's string,
+    // which a right operand writing that variable would release.
+    let lhs = if matches!(left.kind, ExprKind::Assignment { .. })
+        && lhs.ir_type == IrType::Str
+        && ctx.builder.value_ownership(lhs.value) != Ownership::Owned
+        && !super::operand_order::is_inert_operand(right)
+    {
+        persist_pending_string(ctx, lhs, left.span)
+    } else { lhs };
     let mut pending = [lhs];
     let (rhs, lhs_pins) = lower_with_pending_owners(ctx, &mut pending, left.span, |ctx| {
         let rhs = lower_expr(ctx, right);
