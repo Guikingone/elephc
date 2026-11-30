@@ -402,13 +402,17 @@ fn sink_integer_slots(function: &mut Function) -> bool {
         return false;
     }
     let mut changed = false;
+    // Committing one retype rewrites operands the next proof reads, so the use graph is
+    // rebuilt after each committed specialization, and only then.
+    let mut graph: Option<(HashMap<ValueId, Vec<InstId>>, HashSet<ValueId>)> = None;
     for slot in candidates {
-        // Recomputed per slot: committing one retype rewrites operands the next proof reads.
-        let uses = instruction_uses(function);
-        let terminator_uses = terminator_used_values(function);
-        let Some(plan) = plan_slot_specialization(function, slot, &uses, &terminator_uses) else {
+        let (uses, terminator_uses) = graph.get_or_insert_with(|| {
+            (instruction_uses(function), terminator_used_values(function))
+        });
+        let Some(plan) = plan_slot_specialization(function, slot, uses, terminator_uses) else {
             continue;
         };
+        graph = None;
         apply_slot_specialization(function, slot, plan);
         changed = true;
     }

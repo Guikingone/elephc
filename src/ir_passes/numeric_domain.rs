@@ -99,6 +99,12 @@ impl<'a> NumericInputs<'a> {
         self.query(values, true)
     }
 
+    /// Answers one query against the cached facts without publishing its provisional successes,
+    /// exactly as [`inputs`] does on a fresh analysis.
+    pub(crate) fn holds(&mut self, values: &[ValueId]) -> bool {
+        self.query(values, false)
+    }
+
     /// Avoids retaining a second value set when the caller needs only one query.
     fn query(&mut self, values: &[ValueId], retain: bool) -> bool {
         self.working.clear();

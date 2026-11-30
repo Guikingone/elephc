@@ -305,6 +305,9 @@ struct ConcatInertAnalysis<'a> {
     alloc_value_deps: Vec<Vec<ValueId>>,
     block_param_disqualified: Vec<bool>,
     block_param_incoming: Vec<Vec<ValueId>>,
+    /// Numeric-origin facts shared by every query over this function, so its slot accesses,
+    /// escapes and dominance are computed once rather than once per query.
+    numeric: super::numeric_domain::NumericInputs<'a>,
 }
 
 /// Collects a dense boolean mask of block identifiers targeted by `Op::TryPushHandler` tokens.
@@ -896,6 +899,7 @@ impl<'a> ConcatInertAnalysis<'a> {
             alloc_value_deps,
             block_param_disqualified,
             block_param_incoming,
+            numeric: super::numeric_domain::NumericInputs::new(function),
         }
     }
 
@@ -931,15 +935,15 @@ impl<'a> ConcatInertAnalysis<'a> {
             }
             Op::Cast => return self.cast_is_concat_inert(inst),
             Op::StrIncDec if super::numeric_domain::increment(inst) => {
-                return super::numeric_domain::inputs(self.function, &inst.operands);
+                return self.numeric.holds(&inst.operands);
             }
             Op::PhpRelCmp if super::numeric_domain::comparison(inst) => {
-                return super::numeric_domain::inputs(self.function, &inst.operands);
+                return self.numeric.holds(&inst.operands);
             }
             // Two numeric operands compare without the number-to-string leg, so the selection
             // only allocates its result cell and never touches concat scratch.
             Op::MixedMinMax if super::numeric_domain::min_max(inst) => {
-                return super::numeric_domain::inputs(self.function, &inst.operands);
+                return self.numeric.holds(&inst.operands);
             }
             Op::IterStart
             | Op::IterNext
@@ -1239,7 +1243,7 @@ impl<'a> ConcatInertAnalysis<'a> {
             }
         }
 
-        if super::numeric_domain::inputs(self.function, &[value]) {
+        if self.numeric.holds(&[value]) {
             self.value_state[idx] = VisitState::Done(true);
             return true;
         }
