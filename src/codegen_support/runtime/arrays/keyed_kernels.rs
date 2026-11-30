@@ -216,6 +216,9 @@ fn emit_map_sum_add_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_array_map_sum_add_body");                     // share the kernel body with the boxed entry
     emitter.label_global("__rt_array_map_sum_add");
     emitter.instruction("pxor xmm7, xmm7");                                     // boxed result mode
+    // An explicit jump, not a fall-through: runtime dead-stripping keeps the body only when a
+    // reference names it, and a stripped body let the boxed entry run into the next helper.
+    emitter.instruction("jmp __rt_array_map_sum_add_body");                     // share the kernel body with the raw entry
     emitter.label_global("__rt_array_map_sum_add_body");
     emitter.instruction("mov r10, QWORD PTR [rdi]");                            // load the packed element count
     emitter.instruction("lea r9, [rdi + 24]");                                  // skip the indexed-array header to the payload base
