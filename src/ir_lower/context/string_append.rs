@@ -22,10 +22,24 @@ impl LoweringContext<'_, '_> {
         let invalidated_append = self.builder.function().instructions.iter().any(|inst| {
             if inst.op != Op::StrAppend { return false; }
             let Some(Immediate::LocalSlot(slot)) = inst.immediate else { return true; };
-            !self.builder.function().locals.get(slot.as_raw() as usize).is_some_and(|local| {
-                local.kind == LocalKind::PhpLocal && local.ir_type == IrType::Str
-                    && local.php_type == PhpType::Str
-            })
+            let plain_string_slot = |slot: LocalSlotId| {
+                self.builder.function().locals.get(slot.as_raw() as usize).is_some_and(|local| {
+                    local.kind == LocalKind::PhpLocal && local.ir_type == IrType::Str
+                        && local.php_type == PhpType::Str
+                })
+            };
+            // The RHS local was proved a plain string slot when the append was lowered; a later
+            // store or `unset` can still widen it to Mixed storage, whose load copies an owner
+            // the append never releases.
+            let rhs_widened = inst.operands.get(1).is_some_and(|operand| {
+                self.builder.value_defining_instruction(*operand).is_some_and(|source| {
+                    source.op == Op::LoadLocal && match source.immediate {
+                        Some(Immediate::LocalSlot(rhs_slot)) => !plain_string_slot(rhs_slot),
+                        _ => true,
+                    }
+                })
+            });
+            !plain_string_slot(slot) || rhs_widened
         });
         let invalidated_read = self.borrowed_string_call_operands.iter().any(|value| {
             let Some(inst) = self.builder.value_defining_instruction(*value) else { return false; };

@@ -139,3 +139,10 @@ fn test_consuming_string_append_recursive_frames() {
     let source = "<?php function buildDepth(int $depth):string{$s='';if($depth>0){$piece=buildDepth($depth-1);$s.=$piece;}$s.='x';return$s;}echo buildDepth($argc+2);";
     check_append(source, "xxxx");
 }
+
+/// A plain string RHS local later widened by `unset` or a retype releases its loaded copy.
+#[test]
+fn test_consuming_string_append_rhs_widened_after_append() {
+    let source = "<?php function l(int $n):string{$s='p';for($i=0;$i<$n;$i++){$t=str_repeat('a',40).$i;$s.=$t;}unset($t);return $s;}echo strlen(l($argc+1)),'|';$s='p';for($i=0;$i<2;$i++){$t='b'.$i;$s.=$t;}unset($t);echo $s,'|';$u='q';for($i=0;$i<2;$i++){$w='c'.$i;$u.=$w;}$w=5;echo $u;";
+    check_append(source, "83|pb0b1|qc0c1");
+}
