@@ -45,6 +45,8 @@ mod guarded_interface_receivers;
 mod guarded_interface_mutations;
 #[path = "types/param_coercion.rs"]
 mod param_coercion;
+#[path = "types/mixed_scalar_params.rs"]
+mod mixed_scalar_params;
 #[path = "types/implicit_nullable_params.rs"]
 mod implicit_nullable_params;
 #[path = "types/mixed_scalar_param_guards.rs"]
