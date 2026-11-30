@@ -1285,3 +1285,49 @@ echo "n=$n\n";
          n=3\n"
     );
 }
+
+/// A throw can leave a scalar local holding an earlier value than the body's end, and the code
+/// after the statement is reached from the body and from every catch: int, bool, null and float
+/// locals the body or a catch retypes keep self-describing storage across those edges.
+#[test]
+fn test_try_catch_scalar_retypes_follow_every_exceptional_edge() {
+    let source = r#"<?php
+function f($x) { if ($x) throw new Exception("e"); return 7; }
+function g($x) { $r = 1; try { $r = f($x); } catch (Exception $e) { $r = false; } var_dump($r); }
+g(0); g(1);
+function h($x) { $r = 1.5; try { $r = f($x); } catch (Exception $e) { } var_dump($r); }
+h(0); h(1);
+function k($x) { $r = null; try { $r = f($x); } catch (Exception $e) { echo "c\n"; } var_dump($r); }
+k(0); k(1);
+function m($x) { $r = true; try { $r = 2; $r = f($x); } catch (Exception $e) { } var_dump($r); }
+m(0); m(1);
+function n($x) { $r = 1; try { $r = false; $r = f($x); } catch (Exception $e) { } var_dump($r); }
+n(0); n(1);
+function p($x) { $r = 1.5; try { $r = f($x); } finally { echo "f\n"; } var_dump($r); }
+p(0); try { p(1); } catch (Exception $e) { echo "out\n"; }
+class A extends Exception {} class B extends Exception {}
+function f2($x) { if ($x == 1) throw new A("a"); if ($x == 2) throw new B("b"); return 7; }
+function multi($x) { $r = 1.5; try { $r = f2($x); } catch (A $e) { $r = false; } catch (B $e) { $r = null; } var_dump($r); }
+multi(0); multi(1); multi(2);
+function nested($x) { $r = true; try { try { $r = 3; $r = f2($x) + 0.5; } catch (A $e) { var_dump($r); } } catch (B $e) { var_dump($r); } var_dump($r); }
+nested(0); nested(1); nested(2);
+function loop() { $r = 0; for ($i = 0; $i < 4; $i++) { try { $r = $i % 2 ? false : $i; f2($i); } catch (Exception $e) { echo get_class($e), " "; var_dump($r); } } var_dump($r); }
+loop();
+function fin($x) { $r = 1; try { $r = 2.5; f2($x); } finally { var_dump($r); $r = false; } var_dump($r); }
+fin(0); try { fin(1); } catch (A $e) { echo "outer\n"; }
+function rethrow($x) { $r = null; try { try { $r = f2($x); } catch (A $e) { $r = 1.25; throw $e; } } catch (A $e) { var_dump($r); } }
+rethrow(1);
+function gen($x) { $r = 1; try { $r = yield 5; f2($x); } catch (A $e) { var_dump($r); } }
+$g = gen(1); $g->current(); $g->send(false);
+function inc($x) { $c = 0; try { $c++; $c += f2($x); $c = $c * 1.5; } catch (A $e) {} var_dump($c); }
+inc(0); inc(1);
+$top = false; try { $top = f2(0); $top = f2(1); } catch (A $e) {} var_dump($top);
+$t2 = 1; try { $t2 = null; f2(1); } catch (A $e) {} var_dump($t2);
+"#;
+    let expected = "int(7)\nbool(false)\nint(7)\nfloat(1.5)\nint(7)\nc\nNULL\nint(7)\nint(2)\nint(7)\nbool(false)\nf\nint(7)\nf\nout\nint(7)\nbool(false)\nNULL\nfloat(7.5)\nint(3)\nint(3)\nint(3)\nint(3)\nA bool(false)\nB int(2)\nbool(false)\nfloat(2.5)\nbool(false)\nfloat(2.5)\nouter\nfloat(1.25)\nbool(false)\nfloat(12)\nint(1)\nint(7)\nNULL\n";
+    for out in [compile_and_run_with_heap_debug(source), without_ir_opt(|| compile_and_run_with_heap_debug(source))] {
+        assert!(out.success, "{}", out.stderr);
+        assert_eq!(out.stdout, expected);
+        assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+    }
+}

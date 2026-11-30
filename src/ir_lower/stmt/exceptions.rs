@@ -8,6 +8,7 @@
 //! - Preserves statement ordering, CFG shape, EIR effects, and ownership contracts.
 
 use super::*;
+use crate::types::TypeEnv;
 
 /// Lowers a throwing statement into a terminator.
 pub(super) fn lower_throw(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) {
@@ -31,6 +32,14 @@ pub(super) fn lower_throw(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) {
 }
 
 /// Lowers a `try`/`catch` statement into a runtime handler and explicit catch-dispatch blocks.
+///
+/// A throw can reach the handler from any point of the body, and the code after the statement is
+/// reached from the body's end and from every catch, so a scalar local the body or a catch
+/// retypes (`$r = false; try { $r = f(); } catch (E $e) {}`) has no single representation those
+/// edges agree on: int, bool and null share one raw slot word, and a float slot holds a different
+/// payload. The statement is first lowered speculatively to find such locals; they are then given
+/// self-describing `Mixed` storage from the statement's entry and read as `Mixed` in the handler
+/// and after the statement, exactly as a loop boxes a local whose entry and latch facts disagree.
 pub(super) fn lower_try(
     ctx: &mut LoweringContext<'_, '_>,
     try_body: &[Stmt],
@@ -38,12 +47,95 @@ pub(super) fn lower_try(
     finally_body: Option<&[Stmt]>,
     span: Span,
 ) {
-    if let Some(finally_body) = finally_body {
-        lower_try_with_finally(ctx, try_body, catches, finally_body, span);
+    let candidates = try_scalar_candidates(ctx, try_body, catches, finally_body);
+    if ctx.is_speculating() || candidates.is_empty() {
+        lower_try_once(ctx, try_body, catches, finally_body, span, &[]);
         return;
     }
+    let entry_types = ctx.local_types_snapshot();
+    let snapshot = ctx.snapshot();
+    let outer = ctx.set_speculating(true);
+    let try_exit_types = lower_try_once(ctx, try_body, catches, finally_body, span, &[]);
+    ctx.set_speculating(outer);
+    let after_types = ctx.local_types_snapshot();
+    let boxed = candidates
+        .into_iter()
+        .filter(|name| {
+            let entry = entry_types.get(name).map(PhpType::codegen_repr);
+            let storage_is_boxed = ctx.local_slots.get(name).is_some_and(|slot| {
+                matches!(ctx.builder.local_php_type(*slot).codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+            });
+            let differs = |types: &TypeEnv| types.get(name).map(PhpType::codegen_repr) != entry;
+            storage_is_boxed || differs(&try_exit_types) || differs(&after_types)
+        })
+        .collect::<Vec<_>>();
+    ctx.restore(snapshot);
+    for name in &boxed {
+        ctx.set_local_type(name, PhpType::Mixed);
+    }
+    lower_try_once(ctx, try_body, catches, finally_body, span, &boxed);
+    if !boxed.is_empty() {
+        relax_to_mixed(ctx, &boxed);
+    }
+}
 
-    lower_try_catch(ctx, try_body, catches, span);
+/// Lowers one `try` statement and returns the local facts at the end of its body.
+fn lower_try_once(
+    ctx: &mut LoweringContext<'_, '_>,
+    try_body: &[Stmt],
+    catches: &[CatchClause],
+    finally_body: Option<&[Stmt]>,
+    span: Span,
+    boxed: &[String],
+) -> TypeEnv {
+    if let Some(finally_body) = finally_body {
+        return lower_try_catch_finally(ctx, try_body, catches, finally_body, span, boxed);
+    }
+    lower_try_catch(ctx, try_body, catches, span, boxed)
+}
+
+/// Returns initialized scalar frame locals the statement may retype, in a deterministic order.
+fn try_scalar_candidates(
+    ctx: &LoweringContext<'_, '_>,
+    try_body: &[Stmt],
+    catches: &[CatchClause],
+    finally_body: Option<&[Stmt]>,
+) -> Vec<String> {
+    let mut assigned = crate::types::checker::loop_assigned_local_names(None, try_body, None);
+    for catch in catches {
+        assigned.extend(crate::types::checker::loop_assigned_local_names(None, &catch.body, None));
+    }
+    if let Some(finally_body) = finally_body {
+        assigned.extend(crate::types::checker::loop_assigned_local_names(None, finally_body, None));
+    }
+    let mut names = assigned
+        .into_iter()
+        .filter(|name| {
+            // A slot an enclosing statement already boxed is a candidate whatever its fact: the
+            // body can narrow that fact (`$r = 3.5`) while a throw still leaves an earlier value.
+            let storage_is_boxed = ctx.local_slots.get(name).is_some_and(|slot| {
+                matches!(ctx.builder.local_php_type(*slot).codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+            });
+            (storage_is_boxed || ctx.local_type_fact(name).is_some_and(|ty| {
+                matches!(ty.codegen_repr(), PhpType::Int | PhpType::Bool | PhpType::Float | PhpType::Void)
+            })) && ctx.local_is_plain_frame_slot(name)
+                && !crate::names::is_generated_local_name(name)
+                && ctx.local_slots.get(name).is_some_and(|slot| ctx.slot_is_initialized(*slot))
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// Reads boxed locals as `Mixed` without widening their storage again.
+fn relax_to_mixed(ctx: &mut LoweringContext<'_, '_>, boxed: &[String]) {
+    let mut types = ctx.local_types_snapshot();
+    for name in boxed {
+        if types.contains_key(name) {
+            types.insert(name.clone(), PhpType::Mixed);
+        }
+    }
+    ctx.restore_local_types(types);
 }
 
 /// Lowers a `try`/`catch` statement without a `finally` block.
@@ -52,7 +144,8 @@ pub(super) fn lower_try_catch(
     try_body: &[Stmt],
     catches: &[CatchClause],
     span: Span,
-) {
+    boxed: &[String],
+) -> TypeEnv {
     let handler_block = ctx
         .builder
         .create_named_block("try.catch_dispatch", Vec::new());
@@ -81,6 +174,7 @@ pub(super) fn lower_try_catch(
     lower_block(ctx, try_body);
     ctx.pop_try_loop_depth();
     pop_finally_frame_if_active(ctx, depth);
+    let try_exit_types = ctx.local_types_snapshot();
     if !ctx.builder.insertion_block_is_terminated() {
         emit_try_pop_handler(ctx, handler_token, span);
         branch_to(ctx, after_block);
@@ -88,6 +182,7 @@ pub(super) fn lower_try_catch(
     }
 
     ctx.builder.position_at_end(handler_block);
+    relax_to_mixed(ctx, boxed);
     ctx.clear_static_callable_locals();
     emit_try_pop_handler(ctx, handler_token, span);
     after_reachable |= lower_catch_dispatch(ctx, catches, after_block, span);
@@ -96,31 +191,7 @@ pub(super) fn lower_try_catch(
         ctx.builder.terminate(Terminator::Unreachable);
     }
     ctx.clear_static_callable_locals();
-}
-
-/// Lowers `try`/`catch`/`finally` using duplicated finalizer bodies for explicit exits.
-pub(super) fn lower_try_with_finally(
-    ctx: &mut LoweringContext<'_, '_>,
-    try_body: &[Stmt],
-    catches: &[CatchClause],
-    finally_body: &[Stmt],
-    span: Span,
-) {
-    if catches.is_empty() {
-        lower_try_finally_without_catches(ctx, try_body, finally_body, span);
-    } else {
-        lower_try_catch_finally(ctx, try_body, catches, finally_body, span);
-    }
-}
-
-/// Lowers `try`/`finally` with a runtime handler so call-induced throws run the finalizer.
-pub(super) fn lower_try_finally_without_catches(
-    ctx: &mut LoweringContext<'_, '_>,
-    try_body: &[Stmt],
-    finally_body: &[Stmt],
-    span: Span,
-) {
-    lower_try_catch_finally(ctx, try_body, &[], finally_body, span);
+    try_exit_types
 }
 
 /// Lowers a `try`/`catch`/`finally` statement while preserving catch-before-finally order.
@@ -130,7 +201,8 @@ pub(super) fn lower_try_catch_finally(
     catches: &[CatchClause],
     finally_body: &[Stmt],
     span: Span,
-) {
+    boxed: &[String],
+) -> TypeEnv {
     let handler_block = ctx
         .builder
         .create_named_block("try.catch_dispatch", Vec::new());
@@ -171,7 +243,8 @@ pub(super) fn lower_try_catch_finally(
     }
 
     ctx.builder.position_at_end(handler_block);
-    ctx.restore_local_types(handler_types);
+    ctx.restore_local_types(handler_types.clone());
+    relax_to_mixed(ctx, boxed);
     ctx.restore_initialized_slots(handler_initialized);
     ctx.clear_static_callable_locals();
     emit_try_pop_handler(ctx, handler_token, span);
@@ -182,6 +255,7 @@ pub(super) fn lower_try_catch_finally(
         ctx.builder.terminate(Terminator::Unreachable);
     }
     ctx.clear_static_callable_locals();
+    handler_types
 }
 
 /// Emits the runtime cleanup for a pushed try/catch handler.
