@@ -50,6 +50,13 @@ fn emit_property_not_unset_bool(ctx: &mut FunctionContext<'_>, slot: &PropertySl
     let done = ctx.next_label("lazy_not_unset_done");
     let x86 = ctx.emitter.target.arch == Arch::X86_64;
     let result = abi::int_result_reg(ctx.emitter);
+    if slot.is_reference {
+        // A reference-cell slot keeps the marker in cell[0] and the unset payload in cell[8].
+        let cell_reg = reference_pointer_reg(ctx, object_reg);
+        abi::emit_load_from_address(ctx.emitter, cell_reg, object_reg, slot.offset);
+        emit_reference_cell_not_unset(ctx, cell_reg, &present, &done);
+        return;
+    }
     abi::emit_load_from_address(ctx.emitter, marker_reg, object_reg, slot.offset + 8);
     abi::emit_load_int_immediate(ctx.emitter, sentinel_reg, UNINITIALIZED_TYPED_PROPERTY_SENTINEL);
     ctx.emitter.instruction(&format!("cmp {marker_reg}, {sentinel_reg}"));     // marked uninitialized or unset?
@@ -62,6 +69,34 @@ fn emit_property_not_unset_bool(ctx: &mut FunctionContext<'_>, slot: &PropertySl
     ctx.emitter.label(&present);
     abi::emit_load_int_immediate(ctx.emitter, result, 1);
     ctx.emitter.label(&done);
+}
+
+/// Materializes the not-unset flag of a typed reference-cell slot whose cell pointer is in
+/// `cell_reg`: the cell marker (cell[0]) tells uninitialized from live, and the payload word beside
+/// it (cell[8]) tells the explicit `unset()` from a property nothing initialized.
+pub(super) fn emit_reference_cell_not_unset(
+    ctx: &mut FunctionContext<'_>,
+    cell_reg: &str,
+    present: &str,
+    done: &str,
+) {
+    let marker_reg = abi::secondary_scratch_reg(ctx.emitter);
+    let sentinel_reg = abi::tertiary_scratch_reg(ctx.emitter);
+    let result = abi::int_result_reg(ctx.emitter);
+    let x86 = ctx.emitter.target.arch == Arch::X86_64;
+    let payload = super::known_property_reads::UNSET_TYPED_PROPERTY_PAYLOAD;
+    abi::emit_load_from_address(ctx.emitter, sentinel_reg, cell_reg, 8);
+    ctx.emitter.instruction(&if x86 { format!("cmp {sentinel_reg}, {payload}") } else { format!("cmp {sentinel_reg}, #{payload}") }); // the explicit-unset payload?
+    ctx.emitter.instruction(&if x86 { format!("jne {present}") } else { format!("b.ne {present}") }); // another payload: it holds a value
+    abi::emit_load_from_address(ctx.emitter, marker_reg, cell_reg, 0);
+    abi::emit_load_int_immediate(ctx.emitter, sentinel_reg, UNINITIALIZED_TYPED_PROPERTY_SENTINEL);
+    ctx.emitter.instruction(&format!("cmp {marker_reg}, {sentinel_reg}"));     // marked uninitialized or unset?
+    ctx.emitter.instruction(&if x86 { format!("jne {present}") } else { format!("b.ne {present}") }); // a value that merely ends in the payload word
+    abi::emit_load_int_immediate(ctx.emitter, result, 0);
+    abi::emit_jump(ctx.emitter, done);
+    ctx.emitter.label(present);
+    abi::emit_load_int_immediate(ctx.emitter, result, 1);
+    ctx.emitter.label(done);
 }
 
 /// Reads an emptied slot through `__get`; the returned label follows the slot read.

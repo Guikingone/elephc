@@ -1277,3 +1277,71 @@ echo json_encode(read(new Child())), "\n";
         )
     );
 }
+
+/// A class whose typed property is reference-promoted (some function binds `&$o->groups`) and then
+/// unset by the constructor, like Symfony's `Constraint::$groups` once a hydrator binds it.
+const LAZY_UNSET_REFERENCE_PROPERTY_CLASS: &str = r#"<?php
+class P {
+    public ?array $groups = null;
+    public function __construct() { unset($this->groups); }
+    public function __get(string $o): mixed { echo "get($o)\n"; $this->groups = ['D']; return $this->groups; }
+    public function __isset(string $o): bool { echo "isset($o)\n"; return false; }
+    public function __set(string $o, mixed $v): void { echo "set($o)\n"; $this->groups = (array) $v; }
+}
+function bindRef(P $o) { $r = &$o->groups; $r[] = 'ref'; return $r; }
+$w = new P(); $w->groups = ['w'];
+echo json_encode(bindRef($w)), "\n";
+"#;
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_read_goes_to_get() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$a = new P();
+echo json_encode($a->groups), "\n";
+echo json_encode($a->groups), "\n";
+"#));
+    assert_eq!(out, "set(groups)\n[\"w\",\"ref\"]\nget(groups)\nset(groups)\n[\"D\"]\n[\"D\"]\n");
+}
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_isset_and_write() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$b = new P();
+var_dump(isset($b->groups));
+$c = new P();
+$c->groups = ['c'];
+echo json_encode($c->groups), "\n";
+"#));
+    assert_eq!(out, "set(groups)\n[\"w\",\"ref\"]\nisset(groups)\nbool(false)\nset(groups)\n[\"c\"]\n");
+}
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_clone_and_absent_views() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$d = new P();
+$e = clone $d;
+echo json_encode($e->groups), "\n";
+$f = new P();
+var_dump((array) $f);
+echo json_encode($f), "\n";
+print_r(get_object_vars($f));
+"#));
+    assert_eq!(
+        out,
+        concat!(
+            "set(groups)\n[\"w\",\"ref\"]\n",
+            "get(groups)\nset(groups)\n[\"D\"]\n",
+            "array(0) {\n}\n{}\nArray\n(\n)\n",
+        )
+    );
+}
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_rebound_after_reassignment() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$g = new P();
+$g->groups = ['again'];
+echo json_encode(bindRef($g)), "\n";
+"#));
+    assert_eq!(out, "set(groups)\n[\"w\",\"ref\"]\nset(groups)\n[\"again\",\"ref\"]\n");
+}

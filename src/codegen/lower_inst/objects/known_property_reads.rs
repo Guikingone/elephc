@@ -873,7 +873,7 @@ fn lower_prop_not_unset(
         PhpType::Object(_) => resolve_property_slot(ctx, object, property, inst).ok(),
         _ => None,
     };
-    let Some(slot) = slot.filter(|slot| !slot.is_packed && !slot.is_reference) else {
+    let Some(slot) = slot.filter(|slot| !slot.is_packed) else {
         abi::emit_load_int_immediate(ctx.emitter, result, 1);
         return store_if_result(ctx, inst);
     };
@@ -881,6 +881,17 @@ fn lower_prop_not_unset(
     let done = ctx.next_label("prop_not_unset_done");
     let base_reg = abi::symbol_scratch_reg(ctx.emitter);
     ctx.load_value_to_reg(object, base_reg)?;
+    if slot.is_reference {
+        // An untyped reference slot has no unset marker to tell.
+        if !slot.is_declared {
+            abi::emit_load_int_immediate(ctx.emitter, result, 1);
+            return store_if_result(ctx, inst);
+        }
+        let cell_reg = abi::secondary_scratch_reg(ctx.emitter);
+        abi::emit_load_from_address(ctx.emitter, cell_reg, base_reg, slot.offset);
+        super::typed_property_guards::emit_reference_cell_not_unset(ctx, cell_reg, &present, &done);
+        return store_if_result(ctx, inst);
+    }
     let marker_reg = abi::secondary_scratch_reg(ctx.emitter);
     let sentinel_reg = abi::tertiary_scratch_reg(ctx.emitter);
     abi::emit_load_from_address(ctx.emitter, marker_reg, base_reg, slot.offset + 8);
