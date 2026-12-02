@@ -32,7 +32,16 @@ pub(super) fn lower_closure(scope: &Scope<'_>, expr: Expr) -> Option<EvalExpr> {
         return None;
     };
 
-    let signature = lower_signature(scope, params, variadic, variadic_by_ref, variadic_type, return_type, false)?;
+    let signature = lower_signature(
+        scope,
+        super::implicit_nullable::SignatureOwner::Closure(i64::from(expr.span.line)),
+        params,
+        variadic,
+        variadic_by_ref,
+        variadic_type,
+        return_type,
+        false,
+    )?;
     let mut lowered_captures: Vec<EvalClosureCapture> = Vec::with_capacity(captures.len());
     for name in captures {
         if signature.names.contains(&name) || lowered_captures.iter().any(|capture| capture.name() == name) {
