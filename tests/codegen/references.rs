@@ -1739,3 +1739,37 @@ $b->show();
     );
     assert_eq!(out, "int(8)\nstring(3) \"old\"\n");
 }
+
+/// A local bound to a concrete scalar by-reference parameter and later widened to boxed
+/// storage (`$i + null`, an overflowing `$i++`) keeps the callee's writes, like PHP.
+///
+/// The binding used to hand the callee the boxed slot as raw scalar storage, which crashed
+/// or read the raw payload back as a pointer. Expected output comes from PHP 8.
+#[test]
+fn test_typed_scalar_ref_binding_of_a_later_widened_local() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function setr(int &$x): int { $x = 77; return 1; }
+function inc(int &$x): void { $x++; }
+function fl(float &$f): void { $f = $f * 2; }
+function t(int $n) { $i = $n; setr($i); $i = $i + null; var_dump($i); }
+t(5);
+function u() { $i = PHP_INT_MAX - 1; inc($i); var_dump($i); $i++; var_dump($i); }
+u();
+function v() { $k = 3; for ($j = 0; $j < 3; $j++) { inc($k); } $k = $k + null; var_dump($k); }
+v();
+function w() { $f = 1.5; fl($f); $f = $f + null; var_dump($f); $c = 0; $r = setr($c) + $c; var_dump($r, $c); $c = $c + null; }
+w();
+function named() { $i = 1; setr(x: $i); $i = $i + null; var_dump($i); }
+named();
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "int(77)\nint(9223372036854775807)\nfloat(9.223372036854776E+18)\n\
+int(6)\nfloat(3)\nint(78)\nint(77)\nint(77)\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// The widened-local binding keeps PHP's results with IR optimization disabled too.
+#[test]
+fn test_typed_scalar_ref_binding_of_a_later_widened_local_no_ir_opt() {
+    without_ir_opt(test_typed_scalar_ref_binding_of_a_later_widened_local);
+}

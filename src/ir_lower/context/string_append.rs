@@ -11,6 +11,8 @@
 //! - Final slot widening retries the body with ordinary argument and assignment ownership.
 //! - A `(string)` cast that borrowed a local is retried the same way when that slot
 //!   ends up freeing the load. The retry copies only those locals.
+//! - A local bound in place to an `int`/`float`/`bool` by-reference parameter whose slot ends
+//!   up boxed is retried through a typed temporary (`ref_place_args`).
 
 use super::*;
 
@@ -55,13 +57,17 @@ impl LoweringContext<'_, '_> {
             ).then_some(*span)
         }).collect();
         let widened_casts = self.widened_borrowed_string_cast_locals();
-        if invalidated_append || invalidated_read || !owned_offsets.is_empty() || !widened_casts.is_empty() {
+        let widened_typed_refs = self.widened_typed_ref_locals();
+        if invalidated_append || invalidated_read || !owned_offsets.is_empty() || !widened_casts.is_empty()
+            || !widened_typed_refs.is_empty()
+        {
             // Replay the existing ownership path instead of repairing a consuming
             // store piecemeal: widened loads, acquires and old-owner releases must agree.
             // The cast replay copies only locals whose finished slot frees the load.
             self.restore(checkpoint);
             self.owned_string_offset_sites.extend(owned_offsets);
             self.owned_string_cast_locals = widened_casts;
+            self.typed_ref_temp_locals.extend(widened_typed_refs);
             if invalidated_append { self.consuming_string_append_enabled = false; }
             if invalidated_read { self.borrowed_string_calls_enabled = false; }
             lower(self);
@@ -87,6 +93,23 @@ impl LoweringContext<'_, '_> {
                 owns |= crate::ir::local_load_coercion_owns_result(&local.php_type, &PhpType::Str);
             }
             !found || owns
+        }).cloned().collect()
+    }
+
+    /// Returns locals bound to a concrete scalar by-reference parameter whose finished slot is
+    /// boxed Mixed storage.
+    ///
+    /// The call hands the callee the slot's address as raw scalar storage, so a later store
+    /// that widens the slot would leave the callee writing a raw payload over a boxed cell.
+    /// The replay passes those locals through a typed temporary and assigns it back.
+    fn widened_typed_ref_locals(&self) -> HashSet<String> {
+        self.provisional_typed_ref_locals.iter().filter(|name| {
+            !self.typed_ref_temp_locals.contains(*name)
+                && self.builder.function().locals.iter().any(|local| {
+                    local.name.as_deref().is_some_and(|stored| {
+                        stored.strip_suffix("#cow").unwrap_or(stored) == name.as_str()
+                    }) && local.php_type.codegen_repr() == PhpType::Mixed
+                })
         }).cloned().collect()
     }
 

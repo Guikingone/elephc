@@ -338,6 +338,10 @@ pub(crate) struct LoweringSnapshot {
     owned_string_cast_locals: HashSet<String>,
     /// Casts that borrowed a concrete string local inside this speculative state.
     provisional_borrowed_string_casts: HashSet<String>,
+    /// Replay set of locals passed through a typed temporary. See `typed_ref_temp_locals`.
+    typed_ref_temp_locals: HashSet<String>,
+    /// Locals bound to a concrete scalar by-reference parameter inside this speculative state.
+    provisional_typed_ref_locals: HashSet<String>,
     append_update_cell_aliases: HashSet<String>,
     pending_static_callable_result: Option<StaticCallableBinding>,
     closure_counter: usize,
@@ -475,6 +479,12 @@ pub(crate) struct LoweringContext<'m, 'f> {
     pub(crate) owned_string_cast_locals: HashSet<String>,
     /// Locals a `(string)` cast borrowed because the slot was still a concrete string.
     pub(crate) provisional_borrowed_string_casts: HashSet<String>,
+    /// Locals whose concrete scalar by-reference binding goes through a typed temporary.
+    ///
+    /// Filled after the first body lower when the finished slot is boxed Mixed storage.
+    pub(crate) typed_ref_temp_locals: HashSet<String>,
+    /// Locals bound in place to a concrete scalar by-reference parameter.
+    pub(crate) provisional_typed_ref_locals: HashSet<String>,
     /// Whole-body proof that an instance method cannot widen its immutable this slot.
     /// Set before body lowering and preserved across speculative snapshots.
     pub(crate) this_storage_stays_concrete: bool,
@@ -890,6 +900,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             borrowed_string_calls_enabled: true,
             owned_string_cast_locals: HashSet::new(),
             provisional_borrowed_string_casts: HashSet::new(),
+            typed_ref_temp_locals: HashSet::new(),
+            provisional_typed_ref_locals: HashSet::new(),
             this_storage_stays_concrete: false,
             eval_reference_snapshots: false,
             append_update_cell_aliases: HashSet::new(),
@@ -975,6 +987,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             borrowed_string_calls_enabled: self.borrowed_string_calls_enabled,
             owned_string_cast_locals: self.owned_string_cast_locals.clone(),
             provisional_borrowed_string_casts: self.provisional_borrowed_string_casts.clone(),
+            typed_ref_temp_locals: self.typed_ref_temp_locals.clone(),
+            provisional_typed_ref_locals: self.provisional_typed_ref_locals.clone(),
             append_update_cell_aliases: self.append_update_cell_aliases.clone(),
             argument_guards: self.argument_guards.clone(),
             argument_guard_scopes: self.argument_guard_scopes.clone(),
@@ -1091,6 +1105,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.borrowed_string_calls_enabled = snapshot.borrowed_string_calls_enabled;
         self.owned_string_cast_locals = snapshot.owned_string_cast_locals;
         self.provisional_borrowed_string_casts = snapshot.provisional_borrowed_string_casts;
+        self.typed_ref_temp_locals = snapshot.typed_ref_temp_locals;
+        self.provisional_typed_ref_locals = snapshot.provisional_typed_ref_locals;
         self.append_update_cell_aliases = snapshot.append_update_cell_aliases;
         self.argument_guards = snapshot.argument_guards;
         self.argument_guard_scopes = snapshot.argument_guard_scopes;
@@ -2873,7 +2889,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     }
 
     /// Returns true when a variable write should be stored into the eval scope handle.
-    fn should_store_to_eval_scope(&self, name: &str) -> bool {
+    pub(crate) fn should_store_to_eval_scope(&self, name: &str) -> bool {
         let Some(scope_param) = &self.eval_scope_read_param else {
             return false;
         };

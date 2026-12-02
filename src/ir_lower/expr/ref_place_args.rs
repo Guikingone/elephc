@@ -30,6 +30,10 @@
 //!   the place's scalar type cannot represent a builtin that re-types its argument. A property
 //!   whose receiver has widened to Mixed is the exception: its read is Mixed, so the temp can
 //!   carry any by-reference parameter and the rewrite is what keeps the place writable at all.
+//! - A plain local bound to an `int`/`float`/`bool` by-reference parameter of a user call
+//!   takes the same temporary when the function-body replay found its slot widened to boxed
+//!   storage; the write-back is a plain local assignment. Like the property places, the
+//!   write-back runs on the normal return path only.
 //! - Place types are resolved statically (no IR is emitted before the decision), so a shape
 //!   this module cannot resolve falls through to the pre-existing lowering unchanged.
 
@@ -169,6 +173,56 @@ fn rewrite_property_ref_args(
             );
             continue;
         }
+        if let ExprKind::Variable(local) = &place_arg.kind {
+            if regular_reference && typed_ref_temp_candidate(ctx, local, &expected_ty) {
+                if !ctx.typed_ref_temp_locals.contains(local) {
+                    // Bound in place; the function-body replay revisits it if the slot widens.
+                    ctx.provisional_typed_ref_locals.insert(local.clone());
+                    continue;
+                }
+                let temp_type = expected_ty.codegen_repr();
+                let temp = ctx.declare_synthetic_php_local(temp_type.clone());
+                // The checker bound the local's value as the parameter's type, but a loop may
+                // already read it from the widened boxed slot: the cast keeps the temporary
+                // in the parameter's raw storage without changing that value.
+                let target = match temp_type {
+                    PhpType::Float => crate::parser::ast::CastType::Float,
+                    PhpType::Bool => crate::parser::ast::CastType::Bool,
+                    _ => crate::parser::ast::CastType::Int,
+                };
+                let typed_value = Expr::new(
+                    ExprKind::Cast { target, expr: Box::new(place_arg.clone()) },
+                    place_arg.span,
+                );
+                let assignment = Expr::new(
+                    ExprKind::Assignment {
+                        target: Box::new(Expr::new(ExprKind::Variable(temp.clone()), place_arg.span)),
+                        value: Box::new(typed_value),
+                        result_target: None,
+                        prelude: Vec::new(),
+                        conditional_value_temp: None,
+                    },
+                    arg.span,
+                );
+                call_args[index] = match &arg.kind {
+                    ExprKind::NamedArg { name, .. } => Expr::new(
+                        ExprKind::NamedArg { name: name.clone(), value: Box::new(assignment) },
+                        arg.span,
+                    ),
+                    _ => assignment,
+                };
+                plans.push(RefPlacePlan {
+                    index,
+                    place_label: format!("${}", local),
+                    place: place_arg.clone(),
+                    temp,
+                    temp_type,
+                    promoted: false,
+                    snapshot: None,
+                });
+                continue;
+            }
+        }
         match &place_arg.kind {
             // `stabilize_place` retains a nested receiver in a synthetic local, so the
             // rewrite targets the same object PHP resolved when it bound the reference.
@@ -294,6 +348,25 @@ fn rewrite_property_ref_args(
         args: call_args,
         plans,
     })
+}
+
+/// Accepts a plain local bound to a concrete scalar by-reference parameter.
+///
+/// Such a binding hands the callee the slot as raw scalar storage. When a later store widens
+/// the slot to boxed Mixed storage (`$i = $i + null`, an overflowing `$i++`), the function body
+/// is lowered again and the binding goes through a temporary of the parameter's type, which is
+/// assigned back to the local after the call: the local is an ordinary variable again once the
+/// call returns, exactly as PHP drops the reference. Locals another frame can reach (references,
+/// globals, statics, eval scopes) never reach this path.
+fn typed_ref_temp_candidate(ctx: &LoweringContext<'_, '_>, name: &str, expected: &PhpType) -> bool {
+    matches!(expected.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Bool)
+        && name != "this"
+        && ctx.has_local_slot(name)
+        && !ctx.is_ref_bound_local(name)
+        && !ctx.local_uses_global_storage(name)
+        && !ctx.extern_globals.contains_key(name)
+        && !ctx.should_store_to_eval_scope(name)
+        && !ctx.has_eval_barrier()
 }
 
 /// Accepts `$object->prop[$key]`, `Class::$prop[$key]` and ref-bound `$local[$key]` places (at
@@ -525,6 +598,13 @@ pub(super) fn finish_ref_place_rewrite(
             release_writeback(ctx);
             super::merge_temps::branch_to(ctx, merge);
             ctx.builder.position_at_end(merge);
+        } else if let ExprKind::Variable(local) = &plan.place.kind {
+            let assign = crate::parser::ast::Stmt::new(
+                crate::parser::ast::StmtKind::Assign { name: local.clone(), value },
+                plan.place.span,
+            );
+            crate::ir_lower::stmt::lower_stmt(ctx, &assign);
+            release_writeback(ctx);
         } else {
             lower_non_local_assignment_write(ctx, &plan.place, &value, plan.place.span);
             release_writeback(ctx);
