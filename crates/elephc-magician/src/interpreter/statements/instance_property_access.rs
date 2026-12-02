@@ -1835,7 +1835,7 @@ pub(super) fn eval_magic_property_get(
 /// compiled class declares, so every other name read as null here: Laravel's
 /// `$this->app->config['view']` (the container answers `config` through `__get()`) found nothing
 /// once the reading closure carried an eval context. Returns `None` when no `__get()` exists.
-fn eval_aot_magic_property_get(
+pub(super) fn eval_aot_magic_property_get(
     object: RuntimeCellHandle,
     class_name: &str,
     property_name: &str,

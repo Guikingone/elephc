@@ -264,16 +264,27 @@ macro_rules! impl_collection_call_ops {
         property: &str,
     ) -> Result<bool, EvalStatus> {
         let (scope_ptr, scope_len) = self.current_class_scope_abi();
-        let initialized = unsafe {
+        let state = unsafe {
             __elephc_eval_value_property_is_initialized(
-                object.as_ptr(),
-                property.as_ptr(),
-                property.len() as u64,
-                scope_ptr,
-                scope_len,
+                object.as_ptr(), property.as_ptr(), property.len() as u64, scope_ptr, scope_len,
             )
         };
-        Ok(initialized != 0)
+        Ok(state == 1)
+    }
+
+    /// The helper answers 2 for a typed slot `unset()` emptied, 1 for a value, 0 otherwise.
+    fn property_was_unset(
+        &mut self,
+        object: RuntimeCellHandle,
+        property: &str,
+    ) -> Result<bool, EvalStatus> {
+        let (scope_ptr, scope_len) = self.current_class_scope_abi();
+        let state = unsafe {
+            __elephc_eval_value_property_is_initialized(
+                object.as_ptr(), property.as_ptr(), property.len() as u64, scope_ptr, scope_len,
+            )
+        };
+        Ok(state == 2)
     }
 
     /// Writes a boxed Mixed object property through the generated user helper.

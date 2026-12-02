@@ -858,11 +858,7 @@ pub(super) fn lower_mixed_load_prop_ref_cell(
     store_ref_cell_pointer_result(ctx, inst)
 }
 
-/// The payload word an explicit `unset()` leaves in a typed property slot beside the uninitialized
-/// marker. A never-initialized slot keeps payload zero, so the two states differ in this word
-/// alone: every consumer that reads only the marker is unaffected, and a small non-heap value is
-/// skipped by every release helper.
-pub(super) const UNSET_TYPED_PROPERTY_PAYLOAD: i64 = 1;
+pub(super) use crate::codegen::UNSET_TYPED_PROPERTY_PAYLOAD;
 
 /// Lowers `PropNotUnset`: false only when the slot was emptied by `unset()`, true for a slot that
 /// holds a value and for a typed slot nothing initialized yet.

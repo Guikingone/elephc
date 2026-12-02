@@ -107,6 +107,20 @@ pub(super) fn eval_native_property_get_for_container(
     let initialized = eval_with_native_bridge_scope(declaring_class, context, values, |values| {
         values.property_is_initialized(object, property)
     })?;
+    // A typed slot `unset()` emptied is `__get()`'s, as in compiled code: Symfony's
+    // `Constraint::$groups` is unset by its constructor and filled lazily by `__get()`.
+    if !initialized
+        && eval_with_native_bridge_scope(declaring_class, context, values, |values| {
+            values.property_was_unset(object, property)
+        })?
+    {
+        let class_name = eval_runtime_object_class_name(object, values)?;
+        if let Some(value) = super::instance_property_access::eval_aot_magic_property_get(
+            object, &class_name, property, context, values,
+        )? {
+            return Ok(value);
+        }
+    }
     if !initialized && quiet { return values.null(); }
     if !initialized && context.native_property_type(declaring_class, property).is_some() {
         return eval_throw_uninitialized_property_error(

@@ -598,6 +598,16 @@ pub trait RuntimeValueOps {
         property: &str,
     ) -> Result<bool, EvalStatus>;
 
+    /// Checks whether `unset()` emptied a generated/AOT typed property, the state php answers
+    /// through `__get()`. A slot nothing initialized yet is not in it.
+    fn property_was_unset(
+        &mut self,
+        _object: RuntimeCellHandle,
+        _property: &str,
+    ) -> Result<bool, EvalStatus> {
+        Ok(false)
+    }
+
     /// Writes a named property while borrowing both boxed operands.
     /// Stored values acquire an independent reference; callers still own their input leases.
     fn property_set(

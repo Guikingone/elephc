@@ -199,3 +199,44 @@ try {
         "A\nB x\nB\nC\nCannot access private property Dc\\D::$class\n"
     );
 }
+
+/// An interpreted read of a compiled object's typed property that `unset()` emptied is answered
+/// by `__get()`, like Symfony's `Constraint::$groups`; a never-initialized slot still raises.
+///
+/// `php -n` 8.5.6 prints the expected text below.
+#[test]
+fn test_eval_read_of_a_compiled_unset_typed_property_is_answered_by_get() {
+    let out = compile_and_run(
+        r#"<?php
+abstract class Base {
+    public mixed $payload;
+    public ?array $groups = null;
+    public function __construct(?array $groups = null, mixed $payload = null) {
+        unset($this->groups);
+        if (null !== $groups) { $this->groups = $groups; }
+        $this->payload = $payload;
+    }
+    public function __set(string $o, mixed $v): void { echo "set($o)\n"; if ('groups' === $o) { $this->groups = (array) $v; } }
+    public function __get(string $o): mixed { echo "get($o)\n"; if ('groups' === $o) { $this->groups = ['Default']; return $this->groups; } return null; }
+}
+class Child extends Base {
+    public string $message = 'm';
+    public int $never;
+    public function __construct(?array $groups = null) { parent::__construct($groups); }
+}
+$code = $argc > 1 ? $argv[1] : <<<'CODE'
+$a = new Child();
+echo json_encode($a->groups), "\n";
+echo json_encode($a->groups), "\n";
+$b = new Child(['G']);
+echo json_encode($b->groups), "\n";
+try { echo $b->never; } catch (Error $e) { echo $e->getMessage(), "\n"; }
+CODE;
+eval($code);
+"#,
+    );
+    assert_eq!(
+        out,
+        "get(groups)\nset(groups)\n[\"Default\"]\n[\"Default\"]\nset(groups)\n[\"G\"]\nTyped property Child::$never must not be accessed before initialization\n"
+    );
+}

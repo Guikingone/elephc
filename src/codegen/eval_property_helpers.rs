@@ -22,7 +22,7 @@ use crate::codegen::eval_callable_helpers::{
 use crate::codegen::emit::Emitter;
 use crate::codegen::platform::Arch;
 use crate::codegen::runtime_value_tag;
-use crate::codegen::UNINITIALIZED_TYPED_PROPERTY_SENTINEL;
+use crate::codegen::{UNINITIALIZED_TYPED_PROPERTY_SENTINEL, UNSET_TYPED_PROPERTY_PAYLOAD};
 use crate::codegen::{abi, emit_box_current_value_as_mixed};
 use super::class_id_dispatch::{emit_class_id_switch, ClassIdSwitch};
 use crate::ir::Module;
@@ -1204,6 +1204,16 @@ fn emit_aarch64_property_initialized_flag(emitter: &mut Emitter, slot: &EvalProp
     abi::emit_load_int_immediate(emitter, "x12", UNINITIALIZED_TYPED_PROPERTY_SENTINEL);
     emitter.instruction("cmp x11, x12");                                        // compare the property marker against the uninitialized sentinel
     emitter.instruction("cset x0, ne");                                         // materialize true when the instance property is initialized
+    if slot.is_declared && !slot.is_reference {
+        // A typed slot that `unset()` emptied answers 2: its payload word carries the unset state.
+        let done = format!("{}_flag", slot_body_label_raw(slot, "is_initialized"));
+        emitter.instruction(&format!("cbnz x0, {}", done));                     // an initialized slot answers 1
+        emitter.instruction(&format!("ldr x11, [x10, #{}]", slot.offset));      // load the payload word beside the marker
+        emitter.instruction(&format!("cmp x11, #{}", UNSET_TYPED_PROPERTY_PAYLOAD)); // did unset() leave its payload?
+        emitter.instruction("mov x13, #2");                                     // the explicitly-unset answer
+        emitter.instruction("csel x0, x13, xzr, eq");                           // 2 for unset, 0 for never initialized
+        emitter.label(&done);
+    }
 }
 
 /// Emits an x86_64 boolean for one declared property's initialized state.
@@ -1221,6 +1231,17 @@ fn emit_x86_64_property_initialized_flag(emitter: &mut Emitter, slot: &EvalPrope
     emitter.instruction("cmp rax, r10");                                        // compare the property marker against the uninitialized sentinel
     emitter.instruction("setne al");                                            // materialize true when the instance property is initialized
     emitter.instruction("movzx rax, al");                                       // widen the initialization flag into the return register
+    if slot.is_declared && !slot.is_reference {
+        // A typed slot that `unset()` emptied answers 2: its payload word carries the unset state.
+        let done = format!("{}_flag", slot_body_label_raw(slot, "is_initialized"));
+        emitter.instruction("test rax, rax");                                   // an initialized slot answers 1
+        emitter.instruction(&format!("jnz {}", done));                          // keep the initialized answer
+        emitter.instruction("mov r11, QWORD PTR [rbp - 24]");                   // reload the unboxed object pointer
+        emitter.instruction(&format!("cmp QWORD PTR [r11 + {}], {}", slot.offset, UNSET_TYPED_PROPERTY_PAYLOAD)); // did unset() leave its payload?
+        emitter.instruction("mov r10d, 2");                                     // the explicitly-unset answer
+        emitter.instruction("cmove eax, r10d");                                 // 2 for unset, 0 for never initialized
+        emitter.label(&done);
+    }
 }
 
 /// Emits an ARM64 removed-state guard before boxing an eval bridge property read.

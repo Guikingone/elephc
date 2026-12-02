@@ -107,7 +107,7 @@ pub(crate) use crate::codegen_support::collect_constants;
 pub use crate::codegen_support::platform;
 pub use crate::codegen_support::sentinels::{set_null_repr, NullRepr};
 pub(crate) use crate::codegen_support::sentinels::{
-    NULL_SENTINEL, UNINITIALIZED_TYPED_PROPERTY_SENTINEL,
+    NULL_SENTINEL, UNINITIALIZED_TYPED_PROPERTY_SENTINEL, UNSET_TYPED_PROPERTY_PAYLOAD,
 };
 pub(crate) use crate::codegen_support::{
     abi, bcmath, callable_descriptor, callable_dispatch, callable_invoker_args, cdylib,
