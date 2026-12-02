@@ -102,6 +102,7 @@ mod scalar_param_guards;
 pub(crate) use scalar_param_guards::{emit_scalar_guard, variant_public_name, ScalarGuardEmit};
 pub(crate) use unary_logic::lower_truthy_bool;
 mod operand_order;
+pub(crate) use operand_order::is_inert_operand;
 mod positional_spreads;
 mod dynamic_spreads;
 mod dynamic_constructors;

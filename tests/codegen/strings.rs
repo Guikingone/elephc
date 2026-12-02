@@ -52,6 +52,8 @@ mod formatting;
 mod interpolation_and_hashes;
 #[path = "strings/misc.rs"]
 mod misc;
+#[path = "strings/append_chains.rs"]
+mod append_chains;
 #[path = "strings/transient_string_ownership.rs"]
 mod transient_string_ownership;
 #[path = "strings/openssl.rs"]
