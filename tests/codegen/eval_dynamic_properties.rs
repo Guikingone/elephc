@@ -240,3 +240,40 @@ eval($code);
         "get(groups)\nset(groups)\n[\"Default\"]\n[\"Default\"]\nset(groups)\n[\"G\"]\nTyped property Child::$never must not be accessed before initialization\n"
     );
 }
+
+/// An `unset()` run by the interpreter on a compiled typed property leaves the same unset state a
+/// compiled `unset()` does, so a later write answers to `__set()` and a read, from interpreted or
+/// compiled code, to `__get()` (Symfony's deepclone hydrator unsets `Constraint::$groups` this way).
+///
+/// `php -n` 8.5.6 prints the expected text below.
+#[test]
+fn test_eval_unset_of_a_compiled_typed_property_leaves_the_state_get_and_set_answer() {
+    let out = compile_and_run(
+        r#"<?php
+class Lazy {
+    public ?array $groups = null;
+    public function __construct(bool $lazy = false) { if ($lazy) { unset($this->groups); } }
+    public function __get(string $o): mixed { echo "get($o)\n"; if ('groups' === $o) { $this->groups = ['Default']; return $this->groups; } return null; }
+    public function __set(string $o, mixed $v): void { echo "set($o)\n"; $this->$o = $v; }
+}
+$code = $argc > 1 ? $argv[1] : <<<'CODE'
+$o = new Lazy();
+unset($o->groups);
+echo json_encode($o->groups), "\n";
+$p = new Lazy();
+unset($p->groups);
+$p->groups = ['X'];
+echo json_encode($p->groups), "\n";
+$r = new Lazy();
+unset($r->groups);
+echo json_encode(read($r)), "\n";
+CODE;
+function read(Lazy $l) { return $l->groups; }
+eval($code);
+"#,
+    );
+    assert_eq!(
+        out,
+        "get(groups)\nset(groups)\n[\"Default\"]\nset(groups)\n[\"X\"]\nget(groups)\nset(groups)\n[\"Default\"]\n"
+    );
+}

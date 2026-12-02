@@ -155,6 +155,15 @@ pub(in crate::interpreter) fn eval_native_property_set_authorized(
     if native_property_is_virtual(declaring_class, property, values)? {
         return eval_throw_property_hook_readonly_error(declaring_class, property, context, values);
     }
+    // A typed slot `unset()` emptied is `__set()`'s, as in compiled code.
+    if eval_with_native_bridge_scope(declaring_class, context, values, |values| {
+        values.property_was_unset(object, property)
+    })? {
+        let class_name = eval_runtime_object_class_name(object, values)?;
+        if eval_native_magic_property_set(object, &class_name, property, value, context, values)? {
+            return Ok(());
+        }
+    }
     eval_with_native_bridge_scope(declaring_class, context, values, |values| {
         values.property_set(object, property, value)
     })
