@@ -1500,7 +1500,11 @@ fn assert_nullable_flow_cli_heap_output_with_native(source: &str, expected: &str
         let mut command = if managed_pcre2 {
             elephc_cli_command_with_managed_pcre2(&directory.0)
         } else { elephc_cli_command(&directory.0) };
-        let compiled = command.args(["--heap-debug", &format!("--ir-opt={mode}")])
+        // The assertions read the program's stdout apart from its diagnostics; php's default
+        // stdout display is pinned by `tests/display_errors_tests.rs`.
+        let compiled = command
+            .args(["--ini", "display_errors=stderr"])
+            .args(["--heap-debug", &format!("--ir-opt={mode}")])
             .arg(&path).output().unwrap();
         assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
         let output = run_binary(&path.with_extension(""), &directory.0);

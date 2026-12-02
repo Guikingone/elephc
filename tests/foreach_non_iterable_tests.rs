@@ -89,6 +89,9 @@ fn compile(dir: &Path, source: &str, stem: &str) -> (PathBuf, String) {
     let mut cmd = Command::new(elephc_bin());
     cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
     cmd.current_dir(dir);
+    // The assertions tell diagnostics from program output by stream; php's default stdout
+    // display is pinned by `tests/display_errors_tests.rs`.
+    cmd.args(["--ini", "display_errors=stderr"]);
     cmd.arg(&php);
     let output = cmd.output().expect("failed to spawn elephc");
     let raw_stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -486,6 +489,7 @@ fn opcache_restricted_configuration_repro_exits_zero() {
     let mut cmd = Command::new(elephc_bin());
     cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
     cmd.current_dir(&dir);
+    cmd.args(["--ini", "display_errors=stderr"]);
     cmd.arg("--ini").arg("opcache.restrict_api=/nowhere").arg(&php);
     let output = cmd.output().expect("failed to spawn elephc");
     assert!(
