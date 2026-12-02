@@ -4757,8 +4757,11 @@ fn var_dump_descriptor_rows(
     class_info: &ClassInfo,
     class_name: &str,
 ) -> Vec<VarDumpRow> {
-    let projection = builtin_reflection_dump_projection(class_info, class_name)
-        .or_else(|| var_dump_debug_info_projection(class_info));
+    // The builtin Reflection projection names the private backing slot on purpose (`name` is read
+    // from `__name`); only a USER `__debugInfo()` that reads one is refused below.
+    let builtin_projection = builtin_reflection_dump_projection(class_info, class_name);
+    let from_builtin = builtin_projection.is_some();
+    let projection = builtin_projection.or_else(|| var_dump_debug_info_projection(class_info));
     if let Some(projection) = projection {
         return projection
             .into_iter()
@@ -4770,7 +4773,7 @@ fn var_dump_descriptor_rows(
                 );
                 // Resolve the physical slot before filtering: a user property can shadow an
                 // inherited Reflection backing name without exposing the backing slot itself.
-                if is_reflection_backing_slot(metadata, owner_name, &prop_name) {
+                if !from_builtin && is_reflection_backing_slot(metadata, owner_name, &prop_name) {
                     return None;
                 }
                 Some(VarDumpRow {
@@ -4799,6 +4802,22 @@ fn var_dump_descriptor_rows(
             );
             if is_reflection_backing_slot(metadata, owner_name, prop_name) {
                 return None;
+            }
+            // A user subclass of a Reflection class inherits the public `name`/`class` whose value
+            // lives in the hidden `__name`/`__class` slot (the constructor writes only that one):
+            // the row reads the backing slot, as the serialize and cast tables do.
+            if let Some(backing) =
+                reflection_public_backing_index(classes, class_info, class_name, layout_index)
+            {
+                let (backing_name, backing_ty) = &class_info.properties[backing];
+                return Some(VarDumpRow {
+                    key: var_dump_property_slot_key(class_info, class_name, layout_index),
+                    print_r_key: print_r_property_slot_key(class_info, class_name, layout_index),
+                    plain_key: prop_name.clone(),
+                    offset: class_info.property_slot_offset(backing),
+                    tag: prop_value_tag(class_info, backing_name, backing_ty, backing),
+                    type_name: var_dump_property_type_name(prop_ty),
+                });
             }
             Some(VarDumpRow {
                 key: var_dump_property_slot_key(class_info, class_name, layout_index),
@@ -4841,7 +4860,9 @@ fn reflection_public_backing_index(
         prop_name,
         |c| classes.get(c).and_then(|info| info.parent.clone()),
     )?;
-    class_info.visible_property_index(backing)
+    // The first slot of that name is the builtin ancestor's: a user property that shadows the
+    // backing name appends a later slot and must not stand in for it.
+    class_info.properties.iter().position(|(name, _)| name == backing)
 }
 
 /// Returns whether `prop_name` is one of the compiler-only private backing slots elephc
