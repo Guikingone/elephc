@@ -624,8 +624,10 @@ pub use foreach_non_iterable_warning::{
 };
 /// Emit the PHP `foreach()` non-iterable-argument warning helper.
 pub use nan_bool_coercion_warning::{
-    emit_nan_bool_coercion_probe, emit_nan_bool_coercion_probe_leaf,
+    emit_nan_bool_coercion_probe, emit_nan_bool_coercion_probe_call,
+    emit_nan_bool_coercion_probe_guard, emit_nan_bool_coercion_probe_leaf,
     emit_nan_bool_coercion_warning, emit_nan_string_coercion_probe,
+    emit_nan_string_coercion_probe_call, emit_nan_string_coercion_probe_guard,
     nan_bool_coercion_warning_enabled,
     NAN_BOOL_COERCION_MESSAGES,
 };

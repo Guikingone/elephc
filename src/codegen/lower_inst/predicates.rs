@@ -497,7 +497,28 @@ pub(super) fn emit_nan_bool_coercion_probe(ctx: &mut FunctionContext<'_>) {
         return;
     }
     let skip_label = ctx.next_label("nan_bool_warn_skip");
-    crate::codegen_support::runtime::emit_nan_bool_coercion_probe(ctx.emitter, &skip_label);
+    crate::codegen_support::runtime::emit_nan_bool_coercion_probe_guard(ctx.emitter, &skip_label);
+    emit_publish_location_preserving_scratch(ctx);
+    crate::codegen_support::runtime::emit_nan_bool_coercion_probe_call(ctx.emitter, &skip_label);
+}
+
+/// Publishes this site's `FILE`/`LINE` for the NAN warning about to be raised, on the NAN path
+/// only. The shared warning helper has no source position of its own, and the last published
+/// call site is not the coercion's line (`echo f()` reported the line of the previous call).
+///
+/// The location stores borrow two scratch registers the surrounding lowering may keep values in,
+/// so both are saved around them; the float being coerced stays in `d0` / `xmm0`.
+fn emit_publish_location_preserving_scratch(ctx: &mut FunctionContext<'_>) {
+    // The publication clobbers the integer result register and the two store scratches.
+    let (result, first, second) = match ctx.emitter.target.arch {
+        Arch::AArch64 => ("x0", "x9", "x10"),
+        Arch::X86_64 => ("rax", "r10", "r11"),
+    };
+    abi::emit_push_reg(ctx.emitter, result);
+    abi::emit_push_reg_pair(ctx.emitter, first, second);
+    super::core_builtins::publish_current_site(ctx);
+    abi::emit_pop_reg_pair(ctx.emitter, first, second);
+    abi::emit_pop_reg(ctx.emitter, result);
 }
 
 /// Emits PHP 8.5's `unexpected NAN value was coerced to string` probe ahead of a float's
@@ -508,7 +529,9 @@ pub(super) fn emit_nan_string_coercion_probe(ctx: &mut FunctionContext<'_>) {
         return;
     }
     let skip_label = ctx.next_label("nan_string_warn_skip");
-    crate::codegen_support::runtime::emit_nan_string_coercion_probe(ctx.emitter, &skip_label);
+    crate::codegen_support::runtime::emit_nan_string_coercion_probe_guard(ctx.emitter, &skip_label);
+    emit_publish_location_preserving_scratch(ctx);
+    crate::codegen_support::runtime::emit_nan_string_coercion_probe_call(ctx.emitter, &skip_label);
 }
 
 /// Emits PHP string truthiness, where `""` and `"0"` are false.

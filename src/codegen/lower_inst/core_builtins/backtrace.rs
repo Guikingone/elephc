@@ -123,11 +123,35 @@ pub(in crate::codegen::lower_inst) fn site_record_label(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Option<String> {
-    if !inst.span.is_some_and(|span| span.is_from_source()) {
+    span_site_record_label(ctx, inst.span)
+}
+
+/// Publishes the `{file, line}` site record of the instruction being lowered in `_php_site`, for
+/// a lowering whose cold path raises a warning although the instruction's effects do not say so
+/// (the NAN-to-string and NAN-to-bool coercion warnings of a float echo or truthiness test).
+///
+/// Clobbers the integer result register and the store scratch registers.
+pub(in crate::codegen::lower_inst) fn publish_current_site(ctx: &mut FunctionContext<'_>) {
+    let span = ctx.current_instruction_span();
+    let Some(record) = span_site_record_label(ctx, span) else {
+        return;
+    };
+    let scratch = abi::int_result_reg(ctx.emitter);
+    abi::emit_symbol_address(ctx.emitter, scratch, &record);
+    let site = abi::php_site_symbol(&ctx.emitter.target);
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, &site, 0);
+}
+
+/// `site_record_label` over a bare span.
+fn span_site_record_label(
+    ctx: &mut FunctionContext<'_>,
+    span: Option<crate::span::Span>,
+) -> Option<String> {
+    if !span.is_some_and(|span| span.is_from_source()) {
         return None;
     }
-    let span_file = ctx.span_source_file(inst.span).map(str::to_string);
-    let line = u64::from(inst.span.map_or(0, |span| span.line));
+    let span_file = ctx.span_source_file(span).map(str::to_string);
+    let line = u64::from(span.map_or(0, |span| span.line));
     let descriptor = match &span_file {
         None if crate::eval_aot::is_eir_fragment_function_name(&ctx.function.name) => {
             crate::codegen_support::data_section::DataWord::Symbol("_rt_eval_site_file".to_string())

@@ -105,6 +105,9 @@ fn compile(dir: &Path, source: &str, stem: &str, php_version: Option<&str>) -> P
     let mut cmd = Command::new(elephc_bin());
     cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
     cmd.current_dir(dir);
+    // The assertions tell diagnostics from program output by stream; php's default stdout
+    // display is pinned by `tests/display_errors_tests.rs`.
+    cmd.args(["--ini", "display_errors=stderr"]);
     if let Some(version) = php_version {
         cmd.args(["--php-version", version]);
     }
@@ -456,8 +459,17 @@ var_dump(empty(f()));
 // NAN coerced to string (AIC #219, illegalstudio/elephc#1354)
 // ---------------------------------------------------------------------------
 
-/// The exact stderr line elephc emits for one NAN-to-string coercion.
-const NAN_STRING_WARNING: &str = "Warning: unexpected NAN value was coerced to string\n";
+/// The text of the warning for one NAN-to-string coercion, before its ` in <file> on line <n>` tail.
+const NAN_STRING_WARNING: &str = "Warning: unexpected NAN value was coerced to string";
+
+/// The whole stderr of a program that coerced a NAN to string once on each listed line, with the
+/// location php appends (`display_errors=stderr` keeps the diagnostics apart from the stdout).
+fn string_warnings_at(lines: &[u32]) -> String {
+    lines
+        .iter()
+        .map(|line| format!("{NAN_STRING_WARNING} in {{file}} on line {line}\n"))
+        .collect()
+}
 
 /// Every string coercion of a NAN warns once: `(string)`, `echo`, concatenation, interpolation,
 /// `strval()`, a builtin's string parameter, `implode()`, `settype()`, `printf("%s")`, and a boxed
@@ -483,7 +495,7 @@ echo (string) m(), "\n";
 echo m(), "\n";
 "#,
         "NAN\nNAN\ni:NAN\ns:NAN\nNAN\nNAN*\nNAN\nNAN\nNAN\nNAN\nNAN\n",
-        &NAN_STRING_WARNING.repeat(11),
+        &string_warnings_at(&[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]),
     );
 }
 
@@ -538,7 +550,7 @@ fn nan_string_additional_aot_sites_warn_once() {
         "nan_string_additional",
         NAN_STRING_ADDITIONAL_SITES,
         "NAN\nNULL\nNAN\n",
-        &NAN_STRING_WARNING.repeat(3),
+        &string_warnings_at(&[3, 4, 5]),
     );
 }
 
@@ -555,7 +567,7 @@ function comparison_nan(): mixed { return json_decode('[1]', true) ? NAN : 0; }
 var_dump(comparison_nan() == "text", comparison_nan() < "text");
 "#,
         "bool(false)\nbool(false)\nbool(false)\nbool(false)\n",
-        NAN_STRING_WARNING,
+        &string_warnings_at(&[3]),
     );
 }
 
@@ -566,7 +578,12 @@ fn nan_string_dynamic_eval_cast_warns_once() {
 $code = $argc > 0 ? 'echo (string) NAN, "\n";' : '';
 eval($code);
 "#;
-    assert_run("nan_string_eval", source, "NAN\n", NAN_STRING_WARNING);
+    assert_run(
+        "nan_string_eval",
+        source,
+        "NAN\n",
+        &format!("{NAN_STRING_WARNING} in {{file}}(3) : eval()'d code on line 1\n"),
+    );
     for version in ["8.2", "8.3", "8.4"] {
         assert_run_for_version("nan_string_eval_old", source, Some(version), "NAN\n", "");
     }
@@ -579,12 +596,13 @@ fn nan_string_pcntl_exec_arguments_and_environment_warn_once() {
 function f(): float { return NAN; }
 var_dump(pcntl_exec('/definitely/missing/elephc-nan', [f()], ['VALUE' => f()]));
 "#;
-    let exec_warning = "Warning: pcntl_exec(): Error has occurred: (errno 2) No such file or directory\n";
+    let exec_warning =
+        "Warning: pcntl_exec(): Error has occurred: (errno 2) No such file or directory in {file} on line 3\n";
     assert_run(
         "nan_string_exec",
         source,
         "bool(false)\n",
-        &(NAN_STRING_WARNING.repeat(2) + exec_warning),
+        &(string_warnings_at(&[3, 3]) + exec_warning),
     );
     for version in ["8.2", "8.3", "8.4"] {
         assert_run_for_version("nan_string_exec_old", source, Some(version), "bool(false)\n", exec_warning);
@@ -669,6 +687,6 @@ caught-negation:unexpected NAN value was coerced to string:2\n\
 caught-float-cast:unexpected NAN value was coerced to string:2\n\
 caught-constant:unexpected NAN value was coerced to string:2\n\
 caught-class-constant:unexpected NAN value was coerced to string:2\n",
-        &NAN_STRING_WARNING.repeat(2),
+        &string_warnings_at(&[2, 5]),
     );
 }
