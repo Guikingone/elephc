@@ -1198,3 +1198,82 @@ try { var_dump((new B)->i); } catch (TypeError $e) { echo $e->getMessage(), "\n"
     );
 }
 
+
+/// Verifies the lazy-initialization idiom (a constructor `unset()`s a typed property that `__get`/`__set`
+/// fill) works for a receiver typed as the base class but built as a subclass with more properties, in a
+/// program whose dynamic-name writes make every class hash name-addressable: the guarded `__set` call must
+/// find the instance's own dynamic-property hash from its class, not from the static class's property count.
+/// Expected output is `php -n` 8.5.
+#[test]
+fn test_lazy_unset_typed_property_through_base_class_receiver_with_subclass_layout() {
+    let out = compile_and_run(
+        r#"<?php
+abstract class Base {
+    public mixed $payload;
+    public ?array $groups = null;
+    public function __construct(?array $groups = null, mixed $payload = null) {
+        unset($this->groups);
+        if (null !== $groups) { $this->groups = $groups; }
+        $this->payload = $payload;
+    }
+    public function __set(string $o, mixed $v): void { echo "set($o)\n"; if ('groups' === $o) { $this->groups = (array) $v; } }
+    public function __get(string $o): mixed { echo "get($o)\n"; if ('groups' === $o) { $this->groups = ['Default']; return $this->groups; } return null; }
+    public function __isset(string $o): bool { echo "isset($o)\n"; return 'groups' === $o; }
+    public function add(string $g): void {
+        if (null === $this->groups && \array_key_exists('groups', (array) $this)) { echo "null\n"; }
+        if (\in_array('Default', $this->groups) && !\in_array($g, $this->groups, true)) { $this->groups[] = $g; }
+    }
+}
+class Child extends Base {
+    public int $first = 4660;
+    public string $message = 'm';
+    public bool $flag = false;
+    public $extra;
+    public function __construct(?string $message = null, ?array $groups = null) {
+        parent::__construct($groups);
+        $this->message = $message ?? $this->message;
+    }
+}
+// Dynamic-name accesses make every class's property hash name-addressable, like a hydrator does.
+function hydrate(object $obj, array $props): void { $h = \Closure::bind(static function ($properties, $object) {
+    foreach ($properties as $name => $value) {
+        if (null === $value && 'message' === $name) { unset($object->$name); continue; }
+        $object->$name = $value;
+    }
+}, null, get_class($obj)); $h($props, $obj); }
+$a = new Child();
+$a->add('X');
+echo json_encode($a->groups), "\n";
+$b = new Child('hi', ['G']);
+$b->add('X');
+echo json_encode($b->groups), "\n";
+$c = new Child();
+hydrate($c, ['flag' => true]);
+echo json_encode($c->groups), json_encode($c->flag), "\n";
+$d = clone new Child();
+$d->add('Y');
+echo json_encode($d->groups), "\n";
+function read($o) { return $o->groups; }
+echo json_encode(read(new Child())), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        concat!(
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\",\"X\"]\n",
+            "set(groups)\n",
+            "[\"G\"]\n",
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\"]true\n",
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\",\"Y\"]\n",
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\"]\n",
+        )
+    );
+}

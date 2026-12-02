@@ -191,6 +191,19 @@ fn lower_const_dynamic_prop_set_unpacked(
             let class_name = class_name.trim_start_matches('\\').to_string();
             let hash_offset = dynamic_property_hash_offset_for_class(ctx, &class_name, "")?;
             let recursive_refusal = magic_set_recursive_refusal(ctx, &class_name, property);
+            // The static class names the receiver only up to its subclasses, whose extra
+            // properties move the per-instance hash: the receiver's own `_class_dyn_hash_rows`
+            // row, not this class's offset, says where it is.
+            if recursive_refusal.is_none() && receiver_hash_layout_varies(ctx, &class_name) {
+                return lower_direct_magic_set_by_class_row(
+                    ctx,
+                    object,
+                    property_value,
+                    value,
+                    &class_name,
+                    inst.span.map_or(0, |span| span.line),
+                );
+            }
             return lower_direct_magic_set(
                 ctx,
                 object,
@@ -1568,6 +1581,71 @@ pub(super) fn lower_direct_magic_set(
         32,
         line,
     )
+}
+
+/// Whether a receiver typed as `class_name` can be an instance whose dynamic-property hash sits
+/// elsewhere (or nowhere) than the static class's own: some descendant has a different property
+/// count or a different hash addressability, while the static class or a descendant has a hash.
+fn receiver_hash_layout_varies(ctx: &FunctionContext<'_>, class_name: &str) -> bool {
+    let Some(own) = ctx.module.class_infos.get(class_name) else {
+        return false;
+    };
+    let own_addressable = own.dynamic_property_hash_is_name_addressable();
+    let own_count = own.properties.len();
+    let mut any_hash = own_addressable;
+    let mut differs = false;
+    for (name, info) in &ctx.module.class_infos {
+        if name == class_name
+            || !super::property_resolution::class_is_same_or_descendant_of(ctx, name, class_name)
+        {
+            continue;
+        }
+        let addressable = info.dynamic_property_hash_is_name_addressable();
+        any_hash |= addressable;
+        differs |= addressable != own_addressable || info.properties.len() != own_count;
+    }
+    any_hash && differs
+}
+
+/// `lower_direct_magic_set` for a receiver whose runtime class fixes the hash offset: the entry
+/// probe, the guarded `__set` call and the recursion fallback all read the receiver's
+/// `_class_dyn_hash_rows` row, the way the Mixed-receiver write does.
+fn lower_direct_magic_set_by_class_row(
+    ctx: &mut FunctionContext<'_>,
+    object: ValueId,
+    property_value: ValueId,
+    value: ValueId,
+    class_name: &str,
+    line: u32,
+) -> Result<()> {
+    let object_reg = abi::int_result_reg(ctx.emitter);
+    ctx.load_value_to_reg(object, object_reg)?;
+    abi::emit_push_reg(ctx.emitter, object_reg);
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    ctx.load_string_value_to_regs(property_value, ptr_reg, len_reg)?;
+    abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    let target = resolve_method_call_target(ctx, class_name, "__set", 3)?;
+    let arms = [RuntimeMagicSetArm {
+        class_id: 0,
+        class_name: class_name.to_string(),
+        hash_offset: None,
+        target,
+    }];
+    let group = MagicSetGroup {
+        entry: ctx.next_label("direct_magic_set_row_entry"),
+        members: vec![0],
+    };
+    let write_label = ctx.next_label("direct_magic_set_row_write");
+    let refuse_label = ctx.next_label("direct_magic_set_row_refuse");
+    let done_label = ctx.next_label("direct_magic_set_row_done");
+    emit_runtime_magic_set_group(ctx, object, property_value, value, &arms, &group, &done_label, &write_label)?;
+    ctx.emitter.label(&write_label);
+    emit_table_runtime_dynamic_hash_write(ctx, value, &refuse_label, line)?;
+    abi::emit_jump(ctx.emitter, &done_label);
+    ctx.emitter.label(&refuse_label);
+    emit_dynamic_creation_refusal(ctx);
+    ctx.emitter.label(&done_label);
+    Ok(())
 }
 
 /// Invokes `__set` unless this receiver/name pair is already active.
