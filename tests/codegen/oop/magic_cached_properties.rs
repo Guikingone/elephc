@@ -319,3 +319,31 @@ string(11) \"ArrayObject\"\nNULL\nbool(true)\nstring(4) \"s-zz\"\nstring(3) \"s-
 fn test_magic_get_leaf_reads_keep_values_and_null_receivers_no_ir_opt() {
     without_ir_opt(test_magic_get_leaf_reads_keep_values_and_null_receivers);
 }
+
+/// A property only `__get` answers, passed to a by-reference parameter, binds a temporary
+/// holding the accessor's result: the callee's writes stay off the object, and the temporary is
+/// released when the callee throws.
+#[test]
+fn test_magic_get_by_ref_argument_binds_a_released_temporary() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class M { private array $d = ["n" => 1]; public function __get($k) { echo "get $k\n"; return $this->d[$k]; } }
+function ti(int &$r, int $i): void { $r += $i; echo $r, "\n"; if ($i == 2) throw new Exception("x$i"); }
+function t() {
+  $m = new M;
+  for ($i = 0; $i < 4; $i++) {
+    try { ti($m->n, $i); } catch (Throwable $e) { echo $e->getMessage(), "\n"; }
+  }
+  echo $m->n, "\n";
+}
+t();
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "get n\n1\nget n\n2\nget n\n3\nx2\nget n\n4\nget n\n1\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// The `__get` by-reference temporary is released with IR optimization disabled too.
+#[test]
+fn test_magic_get_by_ref_argument_binds_a_released_temporary_no_ir_opt() {
+    without_ir_opt(test_magic_get_by_ref_argument_binds_a_released_temporary);
+}

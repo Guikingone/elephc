@@ -277,6 +277,9 @@ fn lower_signature_argument(
         }
         return value;
     }
+    if let Some(value) = lower_by_ref_magic_get_arg(ctx, sig, index, place_arg) {
+        return value;
+    }
     if let Some(value) = lower_by_ref_array_element_arg_with_signature(ctx, sig, index, place_arg) {
         return value;
     }
@@ -2996,4 +2999,43 @@ fn lower_runtime_spread_args(
     let mut operands = coerce_operands_to_params_guarded(ctx, sig, operands, Some(&sources), false);
     operands.extend(rest);
     operands
+}
+
+/// Binds a by-reference parameter to a property only `__get` answers. PHP hands the callee a
+/// temporary holding the accessor's result (the callee's writes do not reach the object), so the
+/// result lives in a frame temporary the unwind path releases if the callee throws.
+fn lower_by_ref_magic_get_arg(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    place_arg: &Expr,
+) -> Option<crate::ir::ValueId> {
+    if !sig.ref_params.get(index).copied().unwrap_or(false) {
+        return None;
+    }
+    let ExprKind::PropertyAccess { object, property } = &place_arg.kind else {
+        return None;
+    };
+    let class = receiver_class_name(ctx, object)?;
+    if !super::property_access::class_reads_through_magic_get(ctx, &class, property) {
+        return None;
+    }
+    let read = lower_expr(ctx, place_arg);
+    let temp_ty = if sig.declared_params.get(index).copied().unwrap_or(true) {
+        match sig.params.get(index).map(|(_, ty)| ty.codegen_repr()) {
+            Some(PhpType::Mixed | PhpType::Union(_)) | None => PhpType::Mixed,
+            Some(concrete) => concrete,
+        }
+    } else {
+        PhpType::Mixed
+    };
+    let read = if temp_ty.codegen_repr() == PhpType::Bool {
+        super::unary_logic::lower_truthy_bool(ctx, read, Some(place_arg.span))
+    } else {
+        super::merge_temps::coerce_value_for_temp(ctx, read, &temp_ty, place_arg.span)
+    };
+    let temp = ctx.declare_synthetic_php_local(temp_ty.clone());
+    ctx.store_local(&temp, read, temp_ty, Some(place_arg.span));
+    let variable = Expr::new(ExprKind::Variable(temp), place_arg.span);
+    Some(lower_arg_with_signature(ctx, sig, index, &variable))
 }

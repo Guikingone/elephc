@@ -1682,6 +1682,11 @@ pub(crate) fn static_property_word_type(
 /// the class's own `__get` the ordinary read keeps its undefined-property path.
 fn reads_through_magic_get(ctx: &LoweringContext<'_, '_>, object: crate::ir::ValueId, property: &str) -> bool {
     let PhpType::Object(class) = ctx.builder.value_php_type(object).codegen_repr() else { return false; };
+    class_reads_through_magic_get(ctx, &class, property)
+}
+
+/// Whether reading `property` on an instance of `class` is answered by `__get` alone.
+pub(super) fn class_reads_through_magic_get(ctx: &LoweringContext<'_, '_>, class: &str, property: &str) -> bool {
     let class = class.trim_start_matches('\\');
     let Some(info) = ctx.classes.get(class) else { return false; };
     let in_own_getter = ctx.builder.function().name.to_ascii_lowercase().ends_with("::__get");
