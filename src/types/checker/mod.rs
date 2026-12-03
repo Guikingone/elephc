@@ -1813,7 +1813,9 @@ impl Checker {
         {
             return PhpType::Mixed;
         }
-        inferred
+        // A global or by-reference captured variable is a boxed cell other code can replace:
+        // lowering appends it as the box, so the container's element type is `mixed` here too.
+        self.element_storage_type(value, inferred)
     }
 
     /// Opens a region in which `name` is viewed as `view` through a flow guard's narrowing,
