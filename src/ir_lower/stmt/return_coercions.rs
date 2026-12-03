@@ -461,6 +461,12 @@ fn guard_generic_object_nominal_return(
     return_type: &PhpType,
     span: Option<Span>,
 ) -> LoweredValue {
+    // An inferred return type is no contract: a lazy merge over a possibly missing element
+    // (`match (...) { true => $boxes[$key], default => new Box() }`) returns null where the
+    // inferred class type says `Box`, and php has nothing to refuse.
+    if !ctx.return_type_is_declared {
+        return value;
+    }
     let source_type = ctx.builder.value_php_type(value.value).codegen_repr();
     let needs_object_guard = matches!(source_type, PhpType::Object(_))
         || crate::types::param_binding::gradual_object_requires_runtime_nominal_guard(
