@@ -43,8 +43,14 @@ pub(super) fn lower_closure_capture(_ctx: &mut FunctionContext<'_>, _inst: &Inst
 }
 
 /// Lowers an automatic cycle-collection safe point through the heap-proportional scan budget.
-pub(super) fn lower_gc_collect(ctx: &mut FunctionContext<'_>) -> Result<()> {
-    abi::emit_call_label(ctx.emitter, "__rt_gc_collect_cycles_budgeted");
+pub(super) fn lower_gc_collect(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    // `Bool(true)` marks a removal that cannot strand a cycle: it earns no scan credit.
+    let label = if matches!(inst.immediate, Some(Immediate::Bool(true))) {
+        "__rt_gc_collect_cycles_live_checked"
+    } else {
+        "__rt_gc_collect_cycles_budgeted"
+    };
+    abi::emit_call_label(ctx.emitter, label);
     Ok(())
 }
 

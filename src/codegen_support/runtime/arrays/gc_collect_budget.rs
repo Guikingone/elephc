@@ -26,6 +26,7 @@ pub(crate) const GC_SAFE_POINT_SCAN_CREDIT: u64 = 64 * 1024;
 
 /// Emits `__rt_gc_collect_cycles_budgeted` for the target architecture.
 pub(super) fn emit_gc_collect_budget(emitter: &mut Emitter) {
+    emit_gc_collect_live_checked(emitter);
     emitter.blank();
     emitter.comment("--- runtime: gc_collect_cycles_budgeted ---");
     emitter.label_global("__rt_gc_collect_cycles_budgeted");
@@ -50,6 +51,7 @@ pub(super) fn emit_gc_collect_budget(emitter: &mut Emitter) {
             emitter.instruction(&format!("add r10, {GC_SAFE_POINT_SCAN_CREDIT}")); // add this safe point's credit to the saved budget
         }
     }
+    emitter.label("__rt_gc_collect_cycles_budget_heap_check");
     super::gc_candidates::load(emitter, "x9", "r8", "_heap_off");
     match emitter.target.arch {
         Arch::AArch64 => {
@@ -198,6 +200,37 @@ mod tests {
                     "{target:?}: {line}"
                 );
             }
+        }
+    }
+}
+
+/// Emits `__rt_gc_collect_cycles_live_checked`: the budgeted safe point without the credit.
+///
+/// A removal that cannot strand a cycle (a scalar local) reaches the same checks as a budgeted
+/// safe point, so saved credit or garbage that outgrew the live heap still collects, but it
+/// adds no credit of its own and so never schedules a heap walk by itself.
+fn emit_gc_collect_live_checked(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: gc_collect_cycles_live_checked ---");
+    emitter.label_global("__rt_gc_collect_cycles_live_checked");
+    super::gc_candidates::load(emitter, "x9", "r8", "_gc_candidates_enabled");
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("cbz x9, __rt_gc_collect_cycles_live_check");   // check the live limit only outside candidate mode
+            emitter.instruction("b __rt_gc_collect_cycles");                    // candidate collections already scale with the owners that changed
+            emitter.label("__rt_gc_collect_cycles_live_check");
+            abi::emit_symbol_address(emitter, "x10", "_gc_safe_point_credit");
+            emitter.instruction("ldr x11, [x10]");                              // keep the saved credit unchanged: this removal earns none
+            emitter.instruction("b __rt_gc_collect_cycles_budget_heap_check");  // share the budget and live-limit checks
+        }
+        Arch::X86_64 => {
+            emitter.instruction("test r8, r8");                                 // test whether candidate collection is active
+            emitter.instruction("jz __rt_gc_collect_cycles_live_check");        // check the live limit only outside candidate mode
+            emitter.instruction("jmp __rt_gc_collect_cycles");                  // candidate collections already scale with the owners that changed
+            emitter.label("__rt_gc_collect_cycles_live_check");
+            abi::emit_symbol_address(emitter, "r9", "_gc_safe_point_credit");
+            emitter.instruction("mov r10, QWORD PTR [r9]");                     // keep the saved credit unchanged: this removal earns none
+            emitter.instruction("jmp __rt_gc_collect_cycles_budget_heap_check"); // share the budget and live-limit checks
         }
     }
 }

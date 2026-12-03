@@ -11,7 +11,7 @@
 
 #![allow(dead_code)]
 
-use crate::ir::{Op, Ownership};
+use crate::ir::{Immediate, Op, Ownership};
 use crate::ir_lower::context::{LoweredValue, LoweringContext};
 use crate::span::Span;
 
@@ -156,6 +156,20 @@ pub(crate) fn collect_cycles(ctx: &mut LoweringContext<'_, '_>, span: Option<Spa
         Op::GcCollect,
         Vec::new(),
         None,
+        Op::GcCollect.default_effects(),
+        span,
+    );
+}
+
+/// Emits a safe point that collects only once stranded garbage has outgrown the live heap.
+///
+/// A removal that cannot strand a cycle itself earns no scan credit, so it never pays for a
+/// heap walk on its own; the live-bytes limit still bounds garbage stranded by earlier drops.
+pub(crate) fn collect_cycles_if_garbage_outgrew_live(ctx: &mut LoweringContext<'_, '_>, span: Option<Span>) {
+    ctx.emit_void(
+        Op::GcCollect,
+        Vec::new(),
+        Some(Immediate::Bool(true)),
         Op::GcCollect.default_effects(),
         span,
     );

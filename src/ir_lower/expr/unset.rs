@@ -31,10 +31,23 @@ pub(super) fn lower_unset_locals(
     let null = lower_null(ctx, expr);
     let mut changed = None;
     let mut unconditional = false;
+    let mut live_check = false;
     for arg in args {
         let removal = match &arg.kind {
             ExprKind::Variable(name) => {
+                // A local holding only a scalar cannot strand a cycle, as PHP's root buffer never
+                // records one. A reference binding only drops its alias: the referenced cell's
+                // other owner keeps it, and the rare cycle it does strand waits, as in PHP, for a
+                // later collection. Their safe point only checks that garbage stranded elsewhere
+                // has not outgrown the live heap.
+                let scalar = local_holds_only_scalars(ctx, name)
+                    || ctx.is_ref_bound_local(name)
+                        && ctx.local_type(name).codegen_repr() == PhpType::Mixed;
                 ctx.unset_local(name, null, Some(arg.span));
+                if scalar {
+                    live_check = true;
+                    continue;
+                }
                 None
             }
             ExprKind::ArrayAccess { array, index } => {
@@ -57,10 +70,22 @@ pub(super) fn lower_unset_locals(
             unconditional = true;
         }
     }
+    if live_check && !unconditional {
+        crate::ir_lower::ownership::collect_cycles_if_garbage_outgrew_live(ctx, Some(expr.span));
+    }
     if unconditional || changed.is_some() {
         super::unset_collection::collect_after_unset(ctx, changed, unconditional, expr.span);
     }
     Some(null)
+}
+
+/// Returns true when a local's checked storage can only hold scalars (or null).
+fn local_holds_only_scalars(ctx: &LoweringContext<'_, '_>, name: &str) -> bool {
+    matches!(
+        ctx.local_type(name).codegen_repr(),
+        PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False | PhpType::Str
+            | PhpType::Void | PhpType::TaggedScalar
+    )
 }
 
 /// Returns true when an `unset(...)` target has direct EIR lowering.
