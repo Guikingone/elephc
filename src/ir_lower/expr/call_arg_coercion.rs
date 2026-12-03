@@ -1513,6 +1513,10 @@ pub(crate) fn coerce_scalar_arg_to_param_storage(
     // operand shape the builtin-specific passes match (the boxed `sqrt($i + c)` range reducer).
     let builtin_argument = ctx.builtin_arg_sig == Some(sig as *const FunctionSig as usize)
         && !sig.declared_params.get(index).copied().unwrap_or(false);
+    // The PCNTL/POSIX lowerings run php's `int` parameter check on the boxed operand itself.
+    if builtin_argument && ctx.builtin_guards_raw_operands && param_ty == PhpType::Int {
+        return value;
+    }
     if builtin_argument
         && param_ty == PhpType::Float
         && super::integer_destinations::checked_integer_tree(ctx, value.value)

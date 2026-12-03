@@ -642,7 +642,26 @@ fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, name: &Name, 
         let previous_builtin_sig = ctx.builtin_arg_sig.replace(
             sig.as_ref().map_or(0, |signature| signature as *const FunctionSig as usize),
         );
+        let raw_guard = crate::builtins::registry::lookup(&php_symbol_key(
+            canonical.trim_start_matches('\\'),
+        ))
+        .is_some_and(|def| {
+            matches!(
+                def.spec.semantics.lowering,
+                crate::builtins::semantics::BuiltinLowering::Runtime(
+                    crate::ir::RuntimeCallTarget::Pcntl(
+                        crate::ir::PcntlRuntime::StrError
+                            | crate::ir::PcntlRuntime::PosixStrError
+                            | crate::ir::PcntlRuntime::PosixKill
+                            | crate::ir::PcntlRuntime::PosixIsatty
+                    )
+                )
+            )
+        });
+        let previous_raw_guard =
+            std::mem::replace(&mut ctx.builtin_guards_raw_operands, raw_guard);
         let mut operands = lower_builtin_call_args(ctx, canonical, sig.as_ref(), args);
+        ctx.builtin_guards_raw_operands = previous_raw_guard;
         ctx.builtin_arg_sig = previous_builtin_sig;
         narrow_single_array_min_max_operand(ctx, canonical, &mut operands, expr.span);
         operands
