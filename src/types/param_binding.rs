@@ -1086,6 +1086,16 @@ pub(crate) fn scalar_param_cast(expected: &PhpType, actual: &PhpType) -> Option<
         // metadata, which is not available at this stage.
         return Some(CastType::String);
     }
+    // php coerces a scalar only when no member accepts it as it is: `return false;` from
+    // `string|bool` is `false`, not the string cast of it.
+    if let PhpType::Union(members) = expected {
+        if members
+            .iter()
+            .any(|member| member == actual || (*actual == PhpType::False && *member == PhpType::Bool))
+        {
+            return None;
+        }
+    }
     let placeholder = Expr::new(ExprKind::Null, crate::span::Span::dummy());
     match classify_param_binding(expected, actual, &placeholder) {
         ParamBinding::Cast(target) => Some(target),
