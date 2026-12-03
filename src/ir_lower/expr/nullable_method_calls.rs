@@ -370,7 +370,7 @@ pub(in crate::ir_lower) fn lower_dynamic_method_call_with_receiver(
     // The hidden slot is an owner, not a borrow of the caller's variable. Keep
     // the source representation so boxed nullable receivers are not moved as raw objects.
     let retained = crate::ir_lower::ownership::acquire_if_refcounted(ctx, object, Some(expr.span));
-    ctx.store_local(&receiver_name, retained, receiver_type, Some(expr.span));
+    ctx.store_local(&receiver_name, retained, receiver_type.clone(), Some(expr.span));
     if ctx.value_is_owning_temporary(object) {
         crate::ir_lower::ownership::release_if_owned(ctx, object, Some(expr.span));
     }
@@ -389,7 +389,34 @@ pub(in crate::ir_lower) fn lower_dynamic_method_call_with_receiver(
             Op::MethodLookup.default_effects(), Some(expr.span));
         (Expr::new(ExprKind::Variable(method_name), expr.span), Some(method_slot))
     } else { (method.clone(), None) };
-    let receiver = Expr::new(ExprKind::Variable(receiver_name), expr.span);
+    let plan = method_slot.is_none().then(|| {
+        super::dynamic_method_dispatch::direct_dispatch_plan(ctx, &receiver_type, &method, args)
+    }).flatten();
+    let result = match (plan, &method.kind) {
+        (Some(plan), ExprKind::Variable(method_local)) => {
+            super::dynamic_method_dispatch::lower_direct_dynamic_method_call(
+                ctx, plan, &receiver_name, method_local, args, expr,
+                |ctx: &mut LoweringContext<'_, '_>| {
+                    lower_generic_dynamic_method_call(ctx, &receiver_name, method.clone(), args, expr)
+                },
+            )
+        }
+        _ => lower_generic_dynamic_method_call(ctx, &receiver_name, method.clone(), args, expr),
+    };
+    if let Some(slot) = method_slot { retire_owned_call_operand(ctx, slot, expr.span); }
+    retire_owned_call_operand(ctx, receiver_slot, expr.span);
+    result
+}
+
+/// Invokes `[$receiver, $method](...)` through the runtime callable descriptor.
+fn lower_generic_dynamic_method_call(
+    ctx: &mut LoweringContext<'_, '_>,
+    receiver_name: &str,
+    method: Expr,
+    args: &[Expr],
+    expr: &Expr,
+) -> LoweredValue {
+    let receiver = Expr::new(ExprKind::Variable(receiver_name.to_string()), expr.span);
     let callback = Expr::new(
         ExprKind::ArrayLiteral(vec![receiver, method]),
         Span::dummy(),
@@ -398,17 +425,14 @@ pub(in crate::ir_lower) fn lower_dynamic_method_call_with_receiver(
     // must keep their caller cells instead of taking the call_user_func by-value path.
     let sig = super::descriptor_invoke::callable_descriptor_signature_for_expr(ctx, &callback);
     let callback = lower_expr(ctx, &callback);
-    let result = super::descriptor_invoke::lower_call_user_func_descriptor_invoke_from_value(
+    super::descriptor_invoke::lower_call_user_func_descriptor_invoke_from_value(
         ctx,
         callback,
         args,
         sig.as_ref(),
         expr,
         false,
-    );
-    if let Some(slot) = method_slot { retire_owned_call_operand(ctx, slot, expr.span); }
-    retire_owned_call_operand(ctx, receiver_slot, expr.span);
-    result
+    )
 }
 
 /// Releases normalized call arguments that cannot be returned by this call.
