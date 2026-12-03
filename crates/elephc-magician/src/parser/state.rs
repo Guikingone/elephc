@@ -107,7 +107,15 @@ impl NamespaceImports {
 impl FragmentInput {
     /// Creates a parser over tokens produced from a source fragment.
     pub(super) fn new(tokens: Vec<Token>, source_len: usize) -> Self {
-        let tokens = super::docblocks::apply(tokens);
+        Self::from_rewritten(super::docblocks::apply(tokens), source_len)
+    }
+
+    /// Creates a parser over tokens whose docblock annotations were already rewritten.
+    ///
+    /// A retained template replays tokens captured after the rewrite, with the template's own
+    /// slots substituted by concrete types. Rewriting them again would read the unchanged
+    /// `@template`/`@param` text and make the specialization generic once more.
+    pub(super) fn from_rewritten(tokens: Vec<Token>, source_len: usize) -> Self {
         let token_phpdoc = tokens.iter().map(Token::phpdoc).collect();
         let token_lines = tokens.iter().map(Token::line).collect();
         let tokens = tokens.into_iter().map(Token::into_kind).collect();

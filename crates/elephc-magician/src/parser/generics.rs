@@ -70,7 +70,7 @@ fn specialization_parser(template: &EvalGenericTemplate, bindings: &Bindings, na
         tokens.push(token.clone());
     }
     tokens.push(Token::new(TokenKind::Eof, template.tokens.last().map_or(1, Token::line)));
-    let mut parser = FragmentInput::new(tokens, 0);
+    let mut parser = FragmentInput::from_rewritten(tokens, 0);
     parser.namespace = template.namespace.clone();
     parser.imports = template.imports.clone();
     parser.strict_types = template.strict_types;
@@ -121,7 +121,7 @@ fn lower_specialized_method(
         .map(|((kind, line), phpdoc)| Token::new(kind.clone(), *line).with_phpdoc(*phpdoc)));
     let end = *parser.token_lines.last()?;
     source.extend([Token::new(TokenKind::RBrace, end), Token::new(TokenKind::Eof, end)]);
-    let mut wrapped = FragmentInput::new(source, parser.source_len);
+    let mut wrapped = FragmentInput::from_rewritten(source, parser.source_len);
     wrapped.namespace = parser.namespace.clone();
     wrapped.imports = parser.imports.clone();
     wrapped.strict_types = parser.strict_types;
