@@ -89,6 +89,11 @@ fn constant_value_is_folded(value: &ExprKind) -> bool {
         ExprKind::Negate(inner) => {
             matches!(inner.kind, ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_))
         }
+        // `const PROGRAM_BINARY = PHP_BINARY;` stays a reference to the running executable's
+        // path, which `emit_boxed_constant_value` materializes through `__rt_php_binary`.
+        ExprKind::ConstRef(name) => {
+            elephc_builtin_contract::canonical_constant_name(name.as_str()) == "PHP_BINARY"
+        }
         ExprKind::ArrayLiteral(items) => items.iter().all(|item| constant_value_is_folded(&item.kind)),
         ExprKind::ArrayLiteralAssoc(items) => items
             .iter()
