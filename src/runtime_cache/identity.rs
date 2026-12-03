@@ -66,7 +66,13 @@ pub(super) fn runtime_cache_key_with_build_identity_and_boundary(
     // owns the layout, and a feature that gates emission but is missing from this key would name
     // two different runtime objects with one key. Relocation and boundary modes
     // ride in the high bits so appending a feature never shifts them.
+    //
+    // The boxed-Throwable-message layout is a per-program fact the checker decides, not a feature,
+    // and it gates the `__rt_throwable_message_box` routine: without it in the key a program that
+    // boxes the message linked the object a program that does not had published
+    // ("Undefined symbols: __rt_throwable_message_box"), whichever compiled first.
     let feature_bits = features.cache_key_bits()
+        | ((crate::codegen_support::throwable_message_boxed() as u64) << 61)
         | ((library_boundary as u64) << 62)
         | ((pic as u64) << 63);
     let mut identity = format!(
