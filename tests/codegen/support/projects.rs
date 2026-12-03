@@ -51,6 +51,10 @@ fn generate_project_asm(
     let mut ir_module = lower_and_validate_ir_for_codegen_fixture(
         program, check_result, source_path, source_catalog,
     );
+    // Like the in-process harness (`compiler.rs`), keep the runtime's diagnostics on stderr so an
+    // assertion can tell them from program output; the shipped default is php CLI's stdout.
+    ir_module.display_errors_startup =
+        Some(elephc::codegen_support::startup_display_errors().unwrap_or(2));
     // `get_included_files()` lists the entry file first, then every statically resolved include.
     ir_module.included_files = std::iter::once(source_path)
         .chain(included_files.iter().map(std::path::PathBuf::as_path))

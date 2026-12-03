@@ -1111,6 +1111,9 @@ fn test_filter_default_deprecation_is_emitted_by_cli_builds() {
     fs::write(&php, "<?php echo \"ok\\n\";").unwrap();
     let output = elephc_cli_command(&directory)
         .args(["--ini", "filter.default=special_chars"])
+        // php writes this startup diagnostic to stdout; the test splits the streams like the
+        // codegen harness does, so the deprecation is observable on stderr.
+        .args(["--ini", "display_errors=stderr"])
         .arg(&php)
         .output()
         .unwrap();
