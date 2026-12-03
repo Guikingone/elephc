@@ -115,6 +115,8 @@ fn compile_with_flags(dir: &Path, ini: &[&str], flags: &[&str]) -> PathBuf {
     for flag in flags {
         cmd.arg(flag);
     }
+    // The fixtures read stdout and stderr apart: diagnostics go to stderr unless one overrides it.
+    cmd.arg("--ini").arg("display_errors=stderr");
     for assignment in ini {
         cmd.arg("--ini").arg(assignment);
     }
