@@ -3030,7 +3030,8 @@ echo $p["a.txt"]->getContent();
         path.display()
     );
 
-    let strict = compile_and_run_capture(&source);
+    // php prints the uncaught report on stdout; the default harness keeps it on stderr.
+    let strict = compile_and_run_capture_php_stdout(&source);
     let relaxed = compile_and_run_capture_with_env(
         &source,
         &[("ELEPHC_PHAR_REQUIRE_HASH", std::ffi::OsStr::new("0"))],
