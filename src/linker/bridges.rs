@@ -1464,6 +1464,10 @@ impl BridgeStaticlib {
         if release {
             command.arg("--release");
         }
+        // The rebuild must write the directory `rebuild_output_dir` compared the archive with.
+        if let Some(root) = rebuild_target_root() {
+            command.env("CARGO_TARGET_DIR", root);
+        }
         let _ = command.current_dir(workspace).status();
     }
 }
@@ -1483,10 +1487,37 @@ fn compiler_runs_from_release_profile() -> bool {
 fn rebuild_output_dir(workspace: &Path) -> PathBuf {
     cargo_output_dir(
         workspace,
-        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        rebuild_target_root().as_deref(),
         std::env::var_os("CARGO_BUILD_TARGET").as_deref(),
         compiler_runs_from_release_profile(),
     )
+}
+
+/// Returns the Cargo target root a bridge rebuild writes into, when it is not the default.
+///
+/// `CARGO_TARGET_DIR` wins when set. Otherwise a compiler that sits in `<root>/debug` or
+/// `<root>/release` was built into `<root>`, and the archives it links sit beside it: a checkout
+/// built with a private target directory (`cargo build` run with `CARGO_TARGET_DIR` set, then
+/// `elephc` run directly) has no variable in this process, so assuming `<workspace>/target` made
+/// every archive look like one the rebuild "cannot replace" and linked it stale without a word.
+/// `build_staticlib` hands the same root to Cargo, so the rebuild lands on the archive it checked.
+fn rebuild_target_root() -> Option<std::ffi::OsString> {
+    if let Some(target_dir) = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
+        return Some(target_dir);
+    }
+    if std::env::var_os("CARGO_BUILD_TARGET").is_some_and(|target| !target.is_empty()) {
+        return None;
+    }
+    target_root_beside_compiler(&std::env::current_exe().ok()?).map(PathBuf::into_os_string)
+}
+
+/// Returns `<root>` for a compiler executable at `<root>/debug/<name>` or `<root>/release/<name>`.
+fn target_root_beside_compiler(executable: &Path) -> Option<PathBuf> {
+    let profile_dir = executable.parent()?;
+    if !profile_dir.file_name().is_some_and(|name| name == "debug" || name == "release") {
+        return None;
+    }
+    profile_dir.parent().map(Path::to_path_buf)
 }
 
 /// Returns Cargo's output directory for a build run in `workspace`.
@@ -1700,6 +1731,78 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// A chopper edit makes the tokenizer archive stale, and a tokenizer-only edit does not.
+    ///
+    /// The tokenizer archive embeds its own copy of `elephc-chopper`, and wins the duplicate
+    /// symbols against every other archive, so a stale one runs the old parser in compiled
+    /// programs even though the eval bridge was rebuilt.
+    #[test]
+    fn a_chopper_edit_makes_the_tokenizer_archive_stale() {
+        let bridge = bridge_for_library("elephc_tokenizer").expect("tokenizer bridge");
+        let workspace = scratch("staleness_tokenizer_chopper");
+        let bridge_dir = workspace.join("crates").join(bridge.crate_name);
+        let chopper_dir = workspace.join("crates/elephc-chopper");
+        let chopper_source = chopper_dir.join("src/lib.rs");
+        std::fs::create_dir_all(bridge_dir.join("src")).expect("create tokenizer crate");
+        std::fs::create_dir_all(chopper_dir.join("src")).expect("create chopper crate");
+        std::fs::write(
+            bridge_dir.join("Cargo.toml"),
+            "[package]\nname = \"elephc-tokenizer\"\n\n\
+             [dependencies]\nelephc-chopper = { path = \"../elephc-chopper\" }\n",
+        )
+        .expect("write tokenizer manifest");
+        std::fs::write(bridge_dir.join("src/lib.rs"), "// tokenizer").expect("write tokenizer");
+        std::fs::write(&chopper_source, "// chopper").expect("write chopper");
+        let archive = workspace.join("libelephc_tokenizer.a");
+        std::fs::write(&archive, "archive").expect("write archive");
+        let archive_time = std::fs::metadata(&archive)
+            .and_then(|metadata| metadata.modified())
+            .expect("read archive mtime");
+        assert!(!bridge.sources_are_newer_than(&workspace, &archive));
+
+        std::fs::write(&chopper_source, "// chopper, edited").expect("rewrite chopper");
+        std::fs::File::options()
+            .write(true)
+            .open(&chopper_source)
+            .and_then(|source| {
+                source.set_times(
+                    std::fs::FileTimes::new()
+                        .set_modified(archive_time + std::time::Duration::from_secs(1)),
+                )
+            })
+            .expect("set edited source mtime");
+        assert!(
+            bridge.sources_are_newer_than(&workspace, &archive),
+            "a chopper edit must make the tokenizer archive stale"
+        );
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// A compiler built into a private target directory rebuilds the archives beside it.
+    ///
+    /// Regression for the silent stale link: with no `CARGO_TARGET_DIR` in the compiler's own
+    /// environment the rebuild directory was assumed to be `<workspace>/target`, so an archive
+    /// beside a compiler in `<private>/debug` was never "replaceable" and was linked stale.
+    #[test]
+    fn the_rebuild_target_follows_the_compiler_directory() {
+        assert_eq!(
+            target_root_beside_compiler(Path::new("/work/.elephc-work/target/debug/elephc")),
+            Some(PathBuf::from("/work/.elephc-work/target"))
+        );
+        assert_eq!(
+            target_root_beside_compiler(Path::new("/work/target/release/elephc")),
+            Some(PathBuf::from("/work/target"))
+        );
+        assert_eq!(target_root_beside_compiler(Path::new("/usr/local/bin/elephc")), None);
+        let output = cargo_output_dir(
+            Path::new("/work"),
+            Some(OsStr::new("/work/.elephc-work/target")),
+            None,
+            false,
+        );
+        assert_eq!(output, PathBuf::from("/work/.elephc-work/target/debug"));
     }
 
     /// Only an archive in the directory the rebuild writes to is ever rebuilt.
