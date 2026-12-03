@@ -176,7 +176,12 @@ fn bind_call_user_func_args_by_value(
         }
         _ => None,
     };
-    let (Some(signature), ExprKind::StringLiteral(callee)) = (signature, &callback_expr.kind) else {
+    let callee = match &callback_expr.kind {
+        ExprKind::StringLiteral(callee) => callee.clone(),
+        ExprKind::FirstClassCallable(CallableTarget::Function(name)) => name.as_str().to_string(),
+        _ => return callback_args.to_vec(),
+    };
+    let Some(signature) = signature else {
         return callback_args.to_vec();
     };
     if crate::types::call_args::has_named_args(callback_args) || callback_args.iter().any(is_spread_arg) {

@@ -405,7 +405,15 @@ pub(super) fn call_user_func_should_use_descriptor(
     if call_user_func_has_incompatible_ref_marker_arg(ctx, args, sig) {
         return false;
     }
-    if sig.is_some_and(|sig| sig.ref_params.iter().any(|is_ref| *is_ref)) {
+    // `call_user_func()` never passes a reference: a by-reference parameter of a callback known
+    // here takes a copy after php's "must be passed by reference, value given" warning, which the
+    // direct lowering raises (`bind_call_user_func_args_by_value`). Only a callback decided at run
+    // time keeps the descriptor path.
+    let statically_known = matches!(
+        &callback.kind,
+        ExprKind::StringLiteral(_) | ExprKind::FirstClassCallable(CallableTarget::Function(_))
+    );
+    if !statically_known && sig.is_some_and(|sig| sig.ref_params.iter().any(|is_ref| *is_ref)) {
         return true;
     }
     match &callback.kind {
