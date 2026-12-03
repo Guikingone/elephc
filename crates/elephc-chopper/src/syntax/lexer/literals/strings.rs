@@ -134,6 +134,9 @@ fn interpolate(
     let mut tokens: Vec<SpannedToken> = Vec::new();
     let mut current = String::new();
     let mut has_interpolation = false;
+    // Interpolated parts and whether any literal text sits between or around them.
+    let mut parts = 0usize;
+    let mut has_literal_text = false;
 
     loop {
         match input.peek_escape() {
@@ -169,6 +172,8 @@ fn interpolate(
                 let mut part = vec![spanned(Token::LParen, span)];
                 part.extend(fragment);
                 part.push(spanned(Token::RParen, span));
+                parts += 1;
+                has_literal_text |= !current.is_empty();
                 push_interp_part(&mut tokens, &mut current, part, span);
             }
             Some('$') => {
@@ -186,6 +191,8 @@ fn interpolate(
                     let mut part = vec![spanned(Token::LParen, span)];
                     part.extend(fragment);
                     part.push(spanned(Token::RParen, span));
+                    parts += 1;
+                    has_literal_text |= !current.is_empty();
                     push_interp_part(&mut tokens, &mut current, part, span);
                     continue;
                 }
@@ -205,6 +212,8 @@ fn interpolate(
                     has_interpolation = true;
                     let mut part = vec![spanned(Token::Variable(name), span)];
                     append_simple_access(input, &mut part, span)?;
+                    parts += 1;
+                    has_literal_text |= !current.is_empty();
                     push_interp_part(&mut tokens, &mut current, part, span);
                 }
             }
@@ -220,8 +229,16 @@ fn interpolate(
     }
 
     if !current.is_empty() {
+        has_literal_text = true;
         tokens.push(spanned(Token::Dot, span));
         tokens.push(spanned(Token::StringLiteral(current), span));
+    }
+    // PHP compiles exactly two parts with no literal text as one `CONCAT`, which fetches a plain
+    // variable operand after evaluating the other part (`"$a{$f()}"` sees what `f()` stored);
+    // longer lists build a rope that reads its parts in order. The leading empty literal would
+    // turn that concat into a two-step chain whose left side is read first, so drop it.
+    if parts == 2 && !has_literal_text {
+        tokens.drain(..2);
     }
 
     let mut result = vec![spanned(Token::LParen, span)];

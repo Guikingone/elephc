@@ -58,3 +58,39 @@ fn is_literal(expr: &Expr) -> bool {
     matches!(expr.kind, ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_)
         | ExprKind::StringLiteral(_) | ExprKind::BoolLiteral(_) | ExprKind::Null)
 }
+
+/// Whether evaluating `right` may run user code or write a place, given the locals' types: a
+/// syntactically inert operand still converts an object variable through `__toString` (or
+/// compares it), which may overwrite a place the left operand borrows.
+pub(crate) fn operand_may_run_code(ctx: &crate::ir_lower::expr::LoweringContext<'_, '_>, right: &Expr) -> bool {
+    !is_inert_operand(right) || mentions_object_variable(ctx, right)
+}
+
+fn mentions_object_variable(ctx: &crate::ir_lower::expr::LoweringContext<'_, '_>, expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Variable(name) => {
+            super::object_operators::can_contain_object(&ctx.local_type(name))
+        }
+        ExprKind::Negate(inner) | ExprKind::Not(inner) | ExprKind::BitNot(inner) => {
+            mentions_object_variable(ctx, inner)
+        }
+        ExprKind::BinaryOp { left, right, .. } => {
+            mentions_object_variable(ctx, left) || mentions_object_variable(ctx, right)
+        }
+        _ => false,
+    }
+}
+
+/// Returns whether a left operand borrows a PHP place a reentrant right operand could rewrite:
+/// a property, a static property, an element, or an assignment's result. PHP fetches these into
+/// their own temporary before the right operand runs; locals are CVs and stay late reads.
+pub(crate) fn left_borrows_rewritable_place(left: &Expr) -> bool {
+    matches!(left.kind,
+        ExprKind::Assignment { .. }
+        | ExprKind::ArrayAccess { .. }
+        | ExprKind::PropertyAccess { .. }
+        | ExprKind::DynamicPropertyAccess { .. }
+        | ExprKind::NullsafePropertyAccess { .. }
+        | ExprKind::NullsafeDynamicPropertyAccess { .. }
+        | ExprKind::StaticPropertyAccess { .. })
+}

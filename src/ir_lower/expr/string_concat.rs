@@ -32,12 +32,14 @@ pub(super) fn lower_concat(ctx: &mut LoweringContext<'_, '_>, left: &Expr, right
     let lhs = coerce_to_string(ctx, lhs, expr);
     let lhs = crate::ir_lower::ownership::persist_string_byte_view(ctx, lhs, Some(left.span));
     let lhs = persist_concat_lhs_if_rhs_can_reset(ctx, lhs, right, expr.span);
-    // An assignment's result is a copy in PHP, but here it reads the assigned variable's string,
-    // which a right operand writing that variable would release.
-    let lhs = if matches!(left.kind, ExprKind::Assignment { .. })
+    // PHP fetches a non-variable left operand into its own temporary. Here an assignment's
+    // result, a property, a static property or an element borrows the place's string, which a
+    // right operand writing that place would release (`self::$s . (self::$s = "x")`).
+    let lhs = if super::operand_order::left_borrows_rewritable_place(left)
         && lhs.ir_type == IrType::Str
         && ctx.builder.value_ownership(lhs.value) != Ownership::Owned
-        && !super::operand_order::is_inert_operand(right)
+        && ctx.builder.value_defining_op(lhs.value) != Some(Op::ConstStr)
+        && super::operand_order::operand_may_run_code(ctx, right)
     {
         persist_pending_string(ctx, lhs, left.span)
     } else { lhs };

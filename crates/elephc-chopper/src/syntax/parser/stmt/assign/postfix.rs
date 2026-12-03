@@ -194,7 +194,7 @@ pub(in crate::syntax::parser::stmt) fn try_parse_postfix_assignment(
         (hoisted.stabilize_array_base(lhs_expr), rhs)
     } else {
         let rhs = if matches!(op, AssignmentOperator::Compound(_))
-            && compound_rhs_can_disturb_index(&lhs_expr, &rhs)
+            && compound_rhs_settles_first(&lhs_expr, &rhs)
         {
             hoisted.stabilize_unconditionally(rhs)
         } else {
@@ -275,27 +275,30 @@ pub(in crate::syntax::parser::stmt) fn try_parse_postfix_assignment(
     Ok(Some(hoisted.finish_if_used(stmt, span)))
 }
 
-/// True when `target` writes an element at a plain-VARIABLE index and `rhs` can reassign
-/// that variable before the write lands.
+/// True when a compound update of the non-local place `target` must settle `rhs` into a
+/// temporary before reading the place.
 ///
-/// A replay-safe right-hand side has no effects at all, so it can disturb nothing — which is
-/// what keeps `$counts[$k]++` and `$sums[$k] += $n` on the existing path, emitting no temporary.
-/// Every other right-hand side is settled first.
+/// PHP's `ASSIGN_DIM_OP`/`ASSIGN_OBJ_OP`/`ASSIGN_STATIC_PROP_OP` evaluate the right-hand side
+/// before reading the element, property or static property, so `$o->p = 1; $o->p += ($o->p = 5);`
+/// and `$a[0] += ($a[0] = 5);` both leave 10, and a right-hand side reassigning a plain-variable
+/// index decides which element is read: `$c[$k] += (function() use (&$k) { $k = 1; return 1; })();`
+/// answers `10,21`.
 ///
-/// The gate used to also require the right-hand side to MENTION the index by name, which was
-/// unsound: `$c[$k] += (function() use (&$k) { $k = 1; return 1; })();` answered `10,11` where
-/// PHP answers `10,21`, because the mention sits in a closure the call expression does not scan.
-/// Widening it costs a temporary on shapes like `$sums[$k] += f()` and costs no correctness:
-/// PHP evaluates a compound assignment's right-hand side BEFORE reading the element, so settling
-/// it early is what the language does anyway.
-fn compound_rhs_can_disturb_index(target: &Expr, rhs: &Expr) -> bool {
-    let ExprKind::ArrayAccess { index, .. } = &target.kind else {
-        return false;
-    };
-    if !matches!(index.kind, ExprKind::Variable(_)) {
-        return false;
-    }
-    !can_replay_assignment_target(rhs)
+/// A replay-safe right-hand side has no effects at all, which keeps `$counts[$k]++` and
+/// `$sums[$k] += $n` on the existing path, emitting no temporary. Every other right-hand side
+/// costs one temporary and is settled first, which is what the language does anyway.
+fn compound_rhs_settles_first(target: &Expr, rhs: &Expr) -> bool {
+    !matches!(target.kind, ExprKind::Variable(_)) && !can_replay_assignment_target(rhs)
+}
+
+/// Builds a non-local update value after settling a right-hand side PHP evaluates first.
+fn settled_assignment_value(
+    lowerer: &mut EffectfulTargetLowerer, target: Expr, op: AssignmentOperator, rhs: Expr, span: Span,
+) -> Expr {
+    let rhs = if matches!(op, AssignmentOperator::Compound(_))
+        && compound_rhs_settles_first(&target, &rhs)
+    { lowerer.stabilize_unconditionally(rhs) } else { rhs };
+    assignment_value(target, op, rhs, span)
 }
 
 /// Lowers an append through a nested array target (`$a[0][] = $value`) into a
@@ -598,7 +601,7 @@ pub(in crate::syntax::parser::stmt) fn try_parse_scoped_property_assignment(
     let mut hoisted = EffectfulTargetLowerer::new(span);
     let (lhs_expr, rhs) = if matches!(op, AssignmentOperator::Compound(_)) {
         let rhs = if matches!(lhs_expr.kind, ExprKind::StaticPropertyAccess { .. })
-            || compound_rhs_can_disturb_index(&lhs_expr, &rhs)
+            || compound_rhs_settles_first(&lhs_expr, &rhs)
         {
             // Bare static reads also follow the RHS, including hooks and exceptions.
             hoisted.stabilize_unconditionally(rhs)
@@ -1052,7 +1055,7 @@ fn lower_effectful_postfix_assignment(
                     },
                     span,
                 );
-                let value = assignment_value(target, op, rhs, span);
+                let value = settled_assignment_value(&mut lowerer, target, op, rhs, span);
                 StmtKind::ArrayAssign {
                     array,
                     index,
@@ -1075,7 +1078,7 @@ fn lower_effectful_postfix_assignment(
                     },
                     span,
                 );
-                let value = assignment_value(target, op, rhs, span);
+                let value = settled_assignment_value(&mut lowerer, target, op, rhs, span);
                 StmtKind::PropertyArrayAssign {
                     object,
                     property,
@@ -1088,7 +1091,7 @@ fn lower_effectful_postfix_assignment(
                     ExprKind::ArrayAccess { array, index },
                     span,
                 ));
-                let value = assignment_value(target.clone(), op, rhs, span);
+                let value = settled_assignment_value(&mut lowerer, target.clone(), op, rhs, span);
                 StmtKind::NestedArrayAssign { target, value }
             }
         },
@@ -1101,7 +1104,7 @@ fn lower_effectful_postfix_assignment(
                 },
                 span,
             );
-            let value = assignment_value(target, op, rhs, span);
+            let value = settled_assignment_value(&mut lowerer, target, op, rhs, span);
             StmtKind::PropertyAssign {
                 object,
                 property,
@@ -1121,7 +1124,7 @@ fn lower_computed_property_element_update(
     lowerer.scoped = true;
     let target = lowerer.stabilize_array_base(target);
     let rhs = if matches!(op, AssignmentOperator::Compound(_))
-        && compound_rhs_can_disturb_index(&target, &rhs)
+        && compound_rhs_settles_first(&target, &rhs)
     { lowerer.stabilize_unconditionally(rhs) } else { rhs };
     // This writer lowers one shared key after receiver handoff. A user variable must
     // remain live until then, since a temporary parent's destructor can change it.
@@ -1270,7 +1273,7 @@ fn lower_effectful_static_assignment(
                     },
                     span,
                 );
-                let value = assignment_value(target, op, rhs, span);
+                let value = settled_assignment_value(&mut lowerer, target, op, rhs, span);
                 StmtKind::StaticPropertyArrayAssign {
                     receiver,
                     property,
@@ -1283,7 +1286,7 @@ fn lower_effectful_static_assignment(
                     ExprKind::ArrayAccess { array, index },
                     span,
                 ));
-                let value = assignment_value(target.clone(), op, rhs, span);
+                let value = settled_assignment_value(&mut lowerer, target.clone(), op, rhs, span);
                 StmtKind::NestedArrayAssign { target, value }
             }
         },
@@ -1295,7 +1298,7 @@ fn lower_effectful_static_assignment(
                 },
                 span,
             );
-            let value = assignment_value(target, op, rhs, span);
+            let value = settled_assignment_value(&mut lowerer, target, op, rhs, span);
             StmtKind::StaticPropertyAssign {
                 receiver,
                 property,

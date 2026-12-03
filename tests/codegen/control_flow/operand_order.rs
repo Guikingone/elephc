@@ -6,6 +6,8 @@
 //! - `cargo test` through Rust's test harness.
 //!
 //! Key details:
+//! - Property, element and static-property updates (`$o->p += rhs`) read their place after the
+//!   right operand too, while a non-variable left operand of a binary is fetched before it.
 //! - PHP reads a plain variable operand after evaluating the right operand, in statements and
 //!   in expressions alike, so the value an
 //!   assignment, a by-reference argument, a `global` import or a by-reference closure capture
@@ -77,6 +79,76 @@ $u = "x"; echo ($u = "y") . ($u = "w"), "\n";
 echo "end\n";
 "#;
     let expected = "ctor 1\ndtor 1\nafter1 a!D1\nstring(2) \"yy\"\nint(14)\nint(3)\nint(101)\nstring(6) \"100<1>\"\nint(101)\nbool(false)\nyw\nend\n";
+    for out in [compile_and_run_with_heap_debug(source), without_ir_opt(|| compile_and_run_with_heap_debug(source))] {
+        assert!(out.success, "{}", out.stderr);
+        assert_eq!(out.stdout, expected);
+        assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+    }
+}
+
+/// Property, element and static-property updates read their place after the right operand,
+/// a non-variable left operand is fetched before it, and a two-part interpolation is one concat.
+#[test]
+fn test_place_updates_and_two_part_interpolation_follow_php_operand_order() {
+    let source = r#"<?php
+class P { public $p = 1; public $s = "ps"; public static $sp = 1; public static $ss = "ss"; public $arr = [1];
+  function t(int $n) {
+    $this->p += ($this->p = 5); echo $this->p, "\n";
+    $this->s = "a" . $n; $this->s .= ($this->s = "b" . $n); echo $this->s, "\n";
+    $this->arr[0] += ($this->arr[0] = 5); echo $this->arr[0], "\n";
+    echo self::$sp + (self::$sp = 5), "\n";
+    self::$sp = 1; self::$sp += (self::$sp = 5); echo self::$sp, "\n";
+    self::$ss = "ss" . $n; echo self::$ss . (self::$ss = "tt" . $n), "\n";
+    self::$ss = "ss" . $n; self::$ss .= (self::$ss = "tt" . $n); echo self::$ss, "\n";
+    $this->s = "ps" . $n; echo $this->s . ($this->s = "x" . $n), "\n";
+  }
+}
+(new P)->t(1);
+function f(int $n) {
+  $arr = [1, 2]; $arr[0] += ($arr[0] = 5); echo $arr[0], "\n";
+  $h = ["k" => "a" . $n]; $h["k"] .= ($h["k"] = "b" . $n); echo $h["k"], "\n";
+  $i = 0; $arr[$i] *= ($arr[$i] = 3); echo $arr[0], "\n";
+  $a = "old" . $n; $g = function () use (&$a, $n) { $a = "new" . $n; return "F"; };
+  echo "$a{$g()}", "\n";
+  $a = "old" . $n; echo "{$a}-{$g()}", "\n";
+  $a = "old" . $n; echo "pre $a{$g()}", "\n";
+  $a = "old" . $n; echo "$a{$g()}$a", "\n";
+  $s = "q" . $n; echo "$s$s", "|$s", "\n";
+}
+f(1);
+"#;
+    let expected = "10\nb1b1\n10\n6\n10\nss1tt1\ntt1tt1\nps1x1\n10\nb1b1\n9\nnew1F\nold1-F\npre old1F\nold1Fnew1\nq1q1|q1\n";
+    for out in [compile_and_run_with_heap_debug(source), without_ir_opt(|| compile_and_run_with_heap_debug(source))] {
+        assert!(out.success, "{}", out.stderr);
+        assert_eq!(out.stdout, expected);
+        assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+    }
+}
+
+/// An object variable's `__toString` on the right may overwrite the place a property, static
+/// property or element left operand borrows; the left value must survive it.
+#[test]
+fn test_borrowed_place_left_operand_survives_right_object_conversion() {
+    let source = r#"<?php
+class H { public static string $s = "ss"; public static $m = "mm"; public static array $a = ["e"]; public string $p = "pp"; }
+class TS { public $h; public int $n;
+  function __construct(H $h, int $n) { $this->h = $h; $this->n = $n; }
+  function __toString(): string { H::$s = "S" . $this->n; H::$m = "M" . $this->n; H::$a[0] = "A" . $this->n; $this->h->p = "P" . $this->n; return "T"; } }
+function t(int $n) {
+  $h = new H; $o = new TS($h, $n);
+  for ($r = 0; $r < 3; $r++) {
+    H::$s = "s" . $n; echo H::$s . $o, "\n";
+    H::$m = "m" . $n; echo H::$m . $o, "\n";
+    H::$a[0] = "a" . $n; echo H::$a[0] . $o, "\n";
+    $h->p = "p" . $n; echo $h->p . $o, "\n";
+    H::$s = "s" . $n; var_dump(H::$s == $o);
+    H::$s = "s" . $n; H::$s .= $o; echo H::$s, "\n";
+    $h->p = "p" . $n; $h->p .= $o; echo $h->p, "\n";
+  }
+}
+t(1);
+"#;
+    let expected = "s1T\nm1T\na1T\np1T\nbool(false)\ns1T\np1T\ns1T\nm1T\na1T\np1T\nbool(false)\ns1T\np1T\ns1T\nm1T\na1T\np1T\nbool(false)\ns1T\np1T\n";
     for out in [compile_and_run_with_heap_debug(source), without_ir_opt(|| compile_and_run_with_heap_debug(source))] {
         assert!(out.success, "{}", out.stderr);
         assert_eq!(out.stdout, expected);

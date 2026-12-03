@@ -22,7 +22,7 @@ pub(super) fn can_contain_object(ty: &PhpType) -> bool {
 
 /// Captures a by-value left operand before later source expressions can replace its storage.
 pub(super) fn capture_left_operand(
-    ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, right: &Expr, span: Span,
+    ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, left: &Expr, right: &Expr, span: Span,
 ) -> (LoweredValue, Vec<super::call_operand_owners::PinnedInFlightOwner>) {
     if ctx.builder.value_defining_op(value.value) == Some(Op::StrCharAt) {
         let captured = crate::ir_lower::ownership::persist_string_byte_view(ctx, value, Some(span));
@@ -40,7 +40,18 @@ pub(super) fn capture_left_operand(
     {
         return (value, Vec::new());
     }
-    if ctx.classes.keys().any(|name| elephc_builtin_contract::lookup_class(name).is_some_and(|class| class.operators.is_some())) {
+    // A right operand that runs code, or merely converts an object (`__toString`, a warning
+    // handler), may overwrite the property, static property or element the left value borrows
+    // (`self::$p + (self::$p = 5)`), freeing it before the operator reads. Locals are PHP CVs
+    // the operator reads late, so they keep their ordinary lowering.
+    let right_runs_code = super::operand_order::left_borrows_rewritable_place(left)
+        && super::operand_order::operand_may_run_code(ctx, right);
+    let reentrant_right_releases_borrow = right_runs_code
+        && !ctx.value_is_owning_temporary(value)
+        && (value.ir_type.is_refcounted_storage() || Ownership::php_type_needs_lifetime_tracking(&ty));
+    if reentrant_right_releases_borrow
+        || ctx.classes.keys().any(|name| elephc_builtin_contract::lookup_class(name).is_some_and(|class| class.operators.is_some()))
+    {
         let captured = if matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
             ctx.emit_owned_value(Op::MixedClone, vec![value.value], None, ty,
                 Op::MixedClone.default_effects(), Some(span))
