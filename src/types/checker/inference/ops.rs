@@ -674,6 +674,10 @@ impl Checker {
             &mut self.current_capture_refs,
             capture_refs.iter().cloned().collect(),
         );
+        let saved_ref_variadic = std::mem::replace(
+            &mut self.current_ref_variadic,
+            variadic.clone().filter(|_| variadic_by_ref),
+        );
         self.current_loop_storage_scope = loop_storage_scope;
         // The storage this closure's frame ALREADY holds on entry: its by-VALUE captures, each
         // with the type it arrives with, read from the ENCLOSING environment. Deliberately not
@@ -720,6 +724,7 @@ impl Checker {
         }
         self.current_loop_storage_scope = previous_loop_storage_scope;
         self.current_capture_refs = saved_capture_refs;
+        self.current_ref_variadic = saved_ref_variadic;
         self.current_by_ref_return = prev_by_ref_return;
         self.closure_depth -= 1;
         self.callable_param_names = saved_callable_param_names;

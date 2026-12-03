@@ -222,6 +222,7 @@ impl Checker {
             non_variable_ref_targets: HashSet::default(),
             cell_birth_types: HashMap::default(),
             current_capture_refs: HashSet::default(),
+            current_ref_variadic: None,
             capture_links: HashSet::default(),
             ref_param_escaping_callees: HashSet::default(),
             property_bound_ref_params: HashSet::default(),

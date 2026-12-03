@@ -472,6 +472,10 @@ impl Checker {
                     let cell_shapes = cell_widening::body_has_cell_shapes(&method.body);
                     let method_entry_env = cell_shapes.then(|| method_env.clone());
                     let mut cell_walk = self.begin_cell_walk(cell_shapes);
+                    let saved_ref_variadic = std::mem::replace(
+                        &mut self.current_ref_variadic,
+                        method.variadic.clone().filter(|_| method.variadic_by_ref),
+                    );
                     let body_walk = loop {
                     let body_walk = crate::optimize::with_return_boundary_facts(Some(&return_facts), || self.with_local_storage_context(
                         method_ref_params.clone(),
@@ -539,6 +543,7 @@ impl Checker {
                     break body_walk;
                     };
                     self.end_cell_walk(cell_walk);
+                    self.current_ref_variadic = saved_ref_variadic;
                     let method_scope = self.current_loop_storage_scope.clone();
                     self.end_promotable_walk(&method_scope);
                     self.callable_param_names = saved_callable_param_names;

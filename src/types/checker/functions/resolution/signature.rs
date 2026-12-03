@@ -248,6 +248,10 @@ impl Checker {
         param_types: Vec<(String, PhpType)>,
     ) -> Result<PhpType, CompileError> {
         let mut walk = self.begin_cell_walk(super::super::super::cell_widening::body_has_cell_shapes(&decl.body));
+        let saved_ref_variadic = std::mem::replace(
+            &mut self.current_ref_variadic,
+            decl.variadic.clone().filter(|_| decl.variadic_by_ref),
+        );
         let result = loop {
             let result = self.resolve_function_signature_once(name, decl, param_types.clone());
             if !self.cell_walk_repeats(&mut walk) {
@@ -255,6 +259,7 @@ impl Checker {
             }
         };
         self.end_cell_walk(walk);
+        self.current_ref_variadic = saved_ref_variadic;
         result
     }
 
