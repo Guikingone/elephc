@@ -359,6 +359,13 @@ pub(super) fn read_arm_dynamic_refusal(
     )
 }
 
+/// Whether the shared arm owned by `owner` is reached: some member of its group is not answered from
+/// the row table, so it dispatches to the owner's label, and the owner's body must be emitted even
+/// when the owner itself is rowed.
+pub(super) fn arm_group_dispatched(arm_owner: &[usize], owner: usize, is_rowed: &dyn Fn(usize) -> bool) -> bool {
+    arm_owner.iter().enumerate().any(|(member, o)| *o == owner && !is_rowed(member))
+}
+
 /// For each read arm, the index of the arm whose code it shares.
 ///
 /// Slot reads that run the same code share the first one's label and body: a subclass that
@@ -861,7 +868,7 @@ pub(super) fn lower_runtime_dynamic_mixed_prop_get(
         emit_get_row_bodies(ctx, plan, inst, mode, &row_found_label, &done_label)?;
     }
     for (index, (candidate, label)) in candidates.iter().zip(match_labels.iter()).enumerate() {
-        if arm_owner[index] != index || is_rowed(index) {
+        if arm_owner[index] != index || !arm_group_dispatched(&arm_owner, index, &is_rowed) {
             continue;
         }
         ctx.emitter.label(label);

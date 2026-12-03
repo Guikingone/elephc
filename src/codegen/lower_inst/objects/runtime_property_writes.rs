@@ -4245,7 +4245,7 @@ fn lower_runtime_mixed_prop_unset(
         emit_unset_row_bodies(ctx, plan, &row_found_label, &done_label)?;
     }
     for (index, (candidate, label)) in candidates.iter().zip(match_labels.iter()).enumerate() {
-        if arm_owner[index] != index || is_rowed(index) {
+        if arm_owner[index] != index || !super::dynamic_property_read_entry::arm_group_dispatched(&arm_owner, index, &is_rowed) {
             continue;
         }
         ctx.emitter.label(label);
