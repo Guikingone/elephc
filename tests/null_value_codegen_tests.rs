@@ -547,31 +547,30 @@ var_dump(allNull(1));
     );
 }
 
-/// NEGATIVE CONTROL: the checker must still REJECT a statically wrong program.
+/// NEGATIVE CONTROL: a statically wrong argument still fails, the way php fails it.
 ///
-/// Widening a runtime null predicate and a return-type fold must not soften the checker:
-/// passing an array where a `string` is declared is still a compile error.
+/// Widening a runtime null predicate and a return-type fold must not soften the check: passing an
+/// array where a `string` is declared is a `TypeError` naming the callee. php raises it at run
+/// time (`php -n` compiles nothing ahead), so the program builds and the binary dies with php's
+/// own message and a non-zero exit.
 #[test]
 fn checker_still_rejects_mistyped_argument() {
     let dir = make_test_dir("null_value_negative_checker");
-    let output = compile_raw(
+    let bin = compile_with_flags(
         &dir,
         r#"<?php
 function want(string $s): string { return $s; }
 echo want(["a" => true]);
 "#,
         "null_value_negative_checker",
-        &[],
+        &["--ini", "display_errors=stderr"],
     );
-    let raw = String::from_utf8_lossy(&output.stderr).into_owned();
+    let run = Command::new(&bin).output().expect("failed to run compiled binary");
+    assert!(!run.status.success(), "the mistyped call must fail at run time");
+    let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
     assert!(
-        !output.status.success(),
-        "elephc compile unexpectedly SUCCEEDED — the checker over-accepted:\n{raw}"
-    );
-    let diagnostics = elephc_diagnostics(&raw);
-    assert!(
-        diagnostics.contains("want"),
-        "expected a checker diagnostic naming the callee, got:\n{diagnostics}"
+        stderr.contains("Uncaught TypeError: want(): Argument #1 ($s) must be of type string, array given"),
+        "expected php's TypeError naming the callee, got:\n{stderr}"
     );
     let _ = fs::remove_dir_all(&dir);
 }
