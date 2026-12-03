@@ -193,14 +193,14 @@ pub(in crate::syntax::parser::stmt) fn try_parse_postfix_assignment(
         hoisted.scoped = true;
         (hoisted.stabilize_array_base(lhs_expr), rhs)
     } else {
-        let rhs = if matches!(op, AssignmentOperator::Compound(_))
+        if matches!(op, AssignmentOperator::Compound(_))
             && compound_rhs_settles_first(&lhs_expr, &rhs)
         {
-            hoisted.stabilize_unconditionally(rhs)
+            let lhs_expr = settle_compound_target(&mut hoisted, lhs_expr);
+            (lhs_expr, hoisted.stabilize_unconditionally(rhs))
         } else {
-            rhs
-        };
-        (lhs_expr, rhs)
+            (lhs_expr, rhs)
+        }
     };
     // A compound operation reads and writes one dimension. Capture a mutable index after
     // any eager RHS evaluation, before a diagnostic handler can change its source variable.
@@ -299,6 +299,47 @@ fn settled_assignment_value(
         && compound_rhs_settles_first(&target, &rhs)
     { lowerer.stabilize_unconditionally(rhs) } else { rhs };
     assignment_value(target, op, rhs, span)
+}
+
+/// Whether PHP reads this target operand when the update executes rather than up front: a
+/// compiled variable (CV), `$this` or a literal. Any other index or receiver expression is
+/// evaluated into a temporary before the right-hand side runs (`$a[$k + 0] += f()` reads
+/// `$k` before `f()` reassigns it).
+fn is_late_read_operand(expr: &Expr) -> bool {
+    matches!(expr.kind,
+        ExprKind::Variable(_) | ExprKind::This | ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_)
+        | ExprKind::StringLiteral(_) | ExprKind::BoolLiteral(_) | ExprKind::Null
+        | ExprKind::ConstRef(_) | ExprKind::ClassConstant { .. } | ExprKind::ScopedConstantAccess { .. }
+        | ExprKind::MagicConstant(_))
+}
+
+/// Captures the computed indexes and receivers of a compound target whose right-hand side is
+/// settled first, keeping the array bases themselves writable places.
+fn settle_compound_target(lowerer: &mut EffectfulTargetLowerer, target: Expr) -> Expr {
+    let span = target.span;
+    let previous = std::mem::replace(&mut lowerer.settle_target_operands, true);
+    let settled = match target.kind {
+        ExprKind::ArrayAccess { array, index } => ExprKind::ArrayAccess {
+            array: Box::new(settle_compound_base(lowerer, *array)),
+            index: Box::new(lowerer.stabilize(*index)),
+        },
+        ExprKind::PropertyAccess { object, property } => ExprKind::PropertyAccess {
+            object: Box::new(settle_compound_base(lowerer, *object)),
+            property,
+        },
+        kind => kind,
+    };
+    lowerer.settle_target_operands = previous;
+    Expr::new(settled, span)
+}
+
+/// Settles a nested array base or receiver chain without reading the place it names.
+fn settle_compound_base(lowerer: &mut EffectfulTargetLowerer, base: Expr) -> Expr {
+    if matches!(base.kind, ExprKind::ArrayAccess { .. } | ExprKind::PropertyAccess { .. }) {
+        settle_compound_target(lowerer, base)
+    } else {
+        base
+    }
 }
 
 /// Lowers an append through a nested array target (`$a[0][] = $value`) into a
@@ -600,13 +641,14 @@ pub(in crate::syntax::parser::stmt) fn try_parse_scoped_property_assignment(
     // exactly as `try_parse_postfix_assignment` does for local and property targets.
     let mut hoisted = EffectfulTargetLowerer::new(span);
     let (lhs_expr, rhs) = if matches!(op, AssignmentOperator::Compound(_)) {
-        let rhs = if matches!(lhs_expr.kind, ExprKind::StaticPropertyAccess { .. })
+        let (lhs_expr, rhs) = if matches!(lhs_expr.kind, ExprKind::StaticPropertyAccess { .. })
             || compound_rhs_settles_first(&lhs_expr, &rhs)
         {
             // Bare static reads also follow the RHS, including hooks and exceptions.
-            hoisted.stabilize_unconditionally(rhs)
+            let lhs_expr = settle_compound_target(&mut hoisted, lhs_expr);
+            (lhs_expr, hoisted.stabilize_unconditionally(rhs))
         } else {
-            rhs
+            (lhs_expr, rhs)
         };
         (hoisted.snapshot_update_dimension(lhs_expr), rhs)
     } else {
@@ -1044,6 +1086,8 @@ fn lower_effectful_postfix_assignment(
         return Ok(Stmt::new(StmtKind::ExprStmt(Expr::new(ExprKind::Null, span)), span));
     }
     let mut lowerer = EffectfulTargetLowerer::new(span);
+    lowerer.settle_target_operands = matches!(op, AssignmentOperator::Compound(_))
+        && compound_rhs_settles_first(&lhs_expr, &rhs);
     let lowered = match lhs_expr.kind {
         ExprKind::ArrayAccess { array, index } => match array.kind {
             ExprKind::Variable(array) => {
@@ -1122,7 +1166,10 @@ fn lower_computed_property_element_update(
 ) -> Result<Stmt, CompileError> {
     let mut lowerer = EffectfulTargetLowerer::new(span);
     lowerer.scoped = true;
+    lowerer.settle_target_operands = matches!(op, AssignmentOperator::Compound(_))
+        && compound_rhs_settles_first(&target, &rhs);
     let target = lowerer.stabilize_array_base(target);
+    lowerer.settle_target_operands = false;
     let rhs = if matches!(op, AssignmentOperator::Compound(_))
         && compound_rhs_settles_first(&target, &rhs)
     { lowerer.stabilize_unconditionally(rhs) } else { rhs };
@@ -1256,6 +1303,8 @@ fn lower_effectful_static_assignment(
         return Ok(Stmt::new(StmtKind::ExprStmt(Expr::new(ExprKind::Null, span)), span));
     }
     let mut lowerer = EffectfulTargetLowerer::new(span);
+    lowerer.settle_target_operands = matches!(op, AssignmentOperator::Compound(_))
+        && compound_rhs_settles_first(&lhs_expr, &rhs);
     let lowered = match lhs_expr.kind {
         ExprKind::ArrayAccess { array, index } => match array.kind {
             ExprKind::StaticPropertyAccess { receiver, property } => {
@@ -1320,6 +1369,9 @@ struct EffectfulTargetLowerer {
     /// Whether a subscript key that reads an array element is moved into a temporary although
     /// it is replay-safe as a value: its missing-key warning is not.
     hoist_element_read_keys: bool,
+    /// Whether every computed target operand is captured although it is replay-safe: a
+    /// right-hand side settled first must not change the index or receiver PHP already read.
+    settle_target_operands: bool,
 }
 
 impl EffectfulTargetLowerer {
@@ -1332,6 +1384,7 @@ impl EffectfulTargetLowerer {
             next_temp: 0,
             stmts: Vec::new(),
             hoist_element_read_keys: false,
+            settle_target_operands: false,
         }
     }
 
@@ -1339,7 +1392,9 @@ impl EffectfulTargetLowerer {
     /// statement to a uniquely-named temporary and returns a `Variable` reference to it.
     /// Increments `next_temp` to keep temporary names unique across the same statement.
     fn stabilize(&mut self, expr: Expr) -> Expr {
-        if can_replay_assignment_target(&expr) {
+        if can_replay_assignment_target(&expr)
+            && !(self.settle_target_operands && !is_late_read_operand(&expr))
+        {
             return expr;
         }
         let name = self.next_temp_name();

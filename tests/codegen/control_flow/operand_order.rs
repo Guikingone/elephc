@@ -155,3 +155,39 @@ t(1);
         assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
     }
 }
+
+/// A compound target's computed index or receiver is read before a right-hand side that PHP
+/// settles first, while a plain variable index stays a late read.
+#[test]
+fn test_compound_target_computed_operands_are_read_before_the_right_operand() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function f() { global $k; $k = 1; return 1; }
+class VM {
+    public $st = [1, 2, 3]; public $sp = 2; public $arr = [5, 6, 7]; public $k = 0;
+    function pop() { return $this->st[$this->sp--]; }
+    function add() { $this->st[$this->sp - 1] += $this->pop(); }
+}
+class O { public static $sa = [1, 2, 3]; public static $sk = 0; }
+$k = 0; $a = [10, 20];
+$a[$k + 0] += f(); echo json_encode($a), "\n";
+$vm = new VM; $vm->add(); echo json_encode($vm->st), "\n";
+$s = "ab"; $parts = ["a" => "x", "b" => "y"];
+$parts[$s[0]] .= ($s = strrev($s)); echo json_encode($parts), "\n";
+$i = 0; $v = [5, 5]; $v[$i * 1] += ++$i; echo json_encode($v), "\n";
+$k = 0; $o = new VM; $o->arr[$k + 1] += f(); echo json_encode($o->arr), "\n";
+$k = 0; O::$sa[$k * 1] += f(); echo json_encode(O::$sa), "\n";
+$k = 0; $m = [[1, 2], [3, 4]]; $m[$k + 0][$k + 0] += f(); echo json_encode($m), "\n";
+$k = 0; $objs = [new VM, new VM]; $objs[$k + 0]->k += f(); echo $objs[0]->k, $objs[1]->k, "\n";
+$k = 0; $c = [10, 20]; $c[$k] += f(); echo json_encode($c), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "[11,20]\n[1,5,3]\n{\"a\":\"xba\",\"b\":\"y\"}\n[6,5]\n[5,7,7]\n[2,2,3]\n\
+[[2,2],[3,4]]\n10\n[10,21]\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// The computed target operands keep PHP's order with IR optimization disabled too.
+#[test]
+fn test_compound_target_computed_operands_are_read_before_the_right_operand_no_ir_opt() {
+    without_ir_opt(test_compound_target_computed_operands_are_read_before_the_right_operand);
+}
