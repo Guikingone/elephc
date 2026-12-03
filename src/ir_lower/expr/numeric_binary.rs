@@ -181,6 +181,7 @@ fn lower_numeric_binary_values(
             return result;
         }
     }
+    let (lhs, rhs) = narrow_tagged_scalar_arithmetic_operands(ctx, op, lhs, rhs, expr);
     let numeric_ty = numeric_binary_result_type(
         op,
         lhs.ir_type,
@@ -517,6 +518,43 @@ fn narrow_tagged_scalar_numeric_operand(
         return operand;
     }
     super::unary_logic::lower_tagged_scalar_to_int(ctx, operand, span)
+}
+
+/// Narrows `int|null` TaggedScalar operands of `+`, `-` and `*` against a native number.
+///
+/// PHP's arithmetic reads null as `0` without a diagnostic, so a nullable-int pair (typically
+/// a typed array read that may miss) meeting an `int`, a `float` or another nullable int is the
+/// same computation on the null-as-zero integer. Narrowing it first keeps the native integer
+/// path (and its overflow checks) instead of boxing both operands into Mixed cells for the
+/// runtime numeric dispatcher.
+fn narrow_tagged_scalar_arithmetic_operands(
+    ctx: &mut LoweringContext<'_, '_>,
+    op: &BinOp,
+    lhs: LoweredValue,
+    rhs: LoweredValue,
+    expr: &Expr,
+) -> (LoweredValue, LoweredValue) {
+    if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
+        return (lhs, rhs);
+    }
+    let native_or_tagged = |ty: IrType| matches!(ty, IrType::I64 | IrType::F64 | IrType::TaggedScalar);
+    if !native_or_tagged(lhs.ir_type)
+        || !native_or_tagged(rhs.ir_type)
+        || (lhs.ir_type != IrType::TaggedScalar && rhs.ir_type != IrType::TaggedScalar)
+    {
+        return (lhs, rhs);
+    }
+    let narrow = |ctx: &mut LoweringContext<'_, '_>, value: LoweredValue| {
+        if value.ir_type == IrType::TaggedScalar {
+            super::unary_logic::lower_tagged_scalar_to_int(ctx, value, Some(expr.span))
+        } else {
+            value
+        }
+    };
+    let same = lhs.value == rhs.value;
+    let lhs = narrow(ctx, lhs);
+    let rhs = if same { lhs } else { narrow(ctx, rhs) };
+    (lhs, rhs)
 }
 
 /// Emits a mixed-numeric EIR opcode with the operation immediate required by the backend.
