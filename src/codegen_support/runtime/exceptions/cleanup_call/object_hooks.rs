@@ -15,6 +15,8 @@
 //! - A native release dispatcher whose validated payload still has another owner (refcount of
 //!   at least two, no destruction guard bit) only decrements and notes a collector candidate;
 //!   no storage is freed, so no PHP cleanup can run and it also takes the direct stub.
+//! - On x86_64, the final release of a Mixed cell is admitted too when its child is a scalar, a
+//!   string, or a heap value that keeps another owner: the release frees plain storage only.
 //! - Anything else, including a class with `__destruct`, keeps the protected boundary.
 
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
@@ -179,8 +181,67 @@ fn emit_x86(emitter: &mut Emitter, protected: &str, direct: &str) {
     emitter.label(SHARED);
     emitter.instruction("mov r10d, DWORD PTR [rsi - 12]");                      // borrow the owner count without changing it
     emitter.instruction("cmp r10d, 2");                                         // the releasing owner must not be the last one
-    emitter.instruction(&format!("jb {protected}"));                            // a final release may run destructors
+    emitter.instruction(&format!("jb {LAST_MIXED_OWNER}"));                     // a final release may still be provably inert for a Mixed cell
     emitter.instruction("test r10d, 0x80000000");                               // is a destruction in progress on this payload?
     emitter.instruction(&format!("jnz {protected}"));                           // keep that protocol on the protected path
     emitter.instruction(&format!("jmp {direct}"));                              // a plain decrement cannot run PHP code
+    emit_x86_last_mixed_owner(emitter, protected, direct);
+}
+
+/// Entry for the final release of a validated Mixed cell.
+const LAST_MIXED_OWNER: &str = "__rt_cleanup_invoke_last_mixed_owner";
+
+/// Admits the final release of a Mixed cell whose child cannot run PHP code (x86_64).
+///
+/// Releasing the last owner of a Mixed cell frees the cell and releases its child once. A
+/// scalar or string child owns nothing that can call PHP, and a heap child that keeps another
+/// owner (refcount of at least two, no destruction guard bit) is only decremented, so the whole
+/// release returns without user code. Only the two native dispatchers that free a Mixed cell
+/// this way qualify; resources and callables keep the protected path. Inputs as `SHARED`, with
+/// r10d holding the cell's owner count.
+fn emit_x86_last_mixed_owner(emitter: &mut Emitter, protected: &str, direct: &str) {
+    let dispatcher = "__rt_cleanup_invoke_last_mixed_owner_dispatcher";
+    emitter.label(LAST_MIXED_OWNER);
+    emitter.instruction("cmp r10d, 1");                                         // exactly one real owner is releasing the cell
+    emitter.instruction(&format!("jne {protected}"));                           // freed or doomed cells keep the original handling
+    for entry in ["__rt_decref_any", "__rt_decref_mixed"] {
+        abi::emit_symbol_address(emitter, "r9", entry);
+        emitter.instruction("cmp rdi, r9");                                     // does this dispatcher free a Mixed cell by its tag?
+        emitter.instruction(&format!("je {dispatcher}"));                       // validate the cell and its child next
+    }
+    emitter.instruction(&format!("jmp {protected}"));                           // other dispatchers keep their own release protocol
+    emitter.label(dispatcher);
+    emitter.instruction("mov r10, QWORD PTR [rsi - 8]");                        // load the stamped storage kind word
+    emitter.instruction("and r10d, 0xff");                                      // ignore collector metadata in the upper kind bits
+    emitter.instruction("cmp r10d, 5");                                         // only Mixed storage begins with a runtime value tag
+    emitter.instruction(&format!("jne {protected}"));                           // arrays, hashes and objects may run destructors
+    emitter.instruction("mov r10, QWORD PTR [rsi]");                            // borrow the boxed runtime value tag
+    emitter.instruction("cmp r10, 1");                                          // a string child is plain storage
+    emitter.instruction(&format!("je {direct}"));                               // freeing it cannot run PHP code
+    emitter.instruction("cmp r10, 4");                                          // tags 0, 2 and 3 are int, float and bool
+    emitter.instruction(&format!("jb {direct}"));                               // scalar payloads own no child
+    emitter.instruction("cmp r10, 8");                                          // tag 8 is null
+    emitter.instruction(&format!("je {direct}"));                               // a null payload owns no child
+    emitter.instruction("cmp r10, 7");                                          // tags 4 to 7 hold a refcounted heap child
+    emitter.instruction(&format!("ja {protected}"));                            // resources and callables keep their release protocol
+    // -- heap child: it must keep another owner after this release --
+    emitter.instruction("mov r11, QWORD PTR [rsi + 8]");                        // borrow the boxed child pointer
+    abi::emit_symbol_address(emitter, "r9", "_heap_buf");
+    emitter.instruction("lea r10, [r9 + 16]");                                  // locate the first valid managed payload
+    emitter.instruction("cmp r11, r10");                                        // reject null, static and sentinel children
+    emitter.instruction(&format!("jb {protected}"));                            // leave foreign children on the protected path
+    abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_off", 0);
+    emitter.instruction("add r10, r9");                                         // derive the current heap end from its bump offset
+    emitter.instruction("cmp r11, r10");                                        // require a child inside allocated storage
+    emitter.instruction(&format!("jae {protected}"));                           // out-of-range children cannot qualify
+    emitter.instruction("mov r10, QWORD PTR [r11 - 8]");                        // load the child's stamped kind word
+    emitter.instruction("shr r10, 32");                                         // isolate the x86 managed-heap marker
+    emitter.instruction(&format!("cmp r10, {}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // reject foreign headers inside the managed range
+    emitter.instruction(&format!("jne {protected}"));                           // only stamped native children can qualify
+    emitter.instruction("mov r10d, DWORD PTR [r11 - 12]");                      // borrow the child's owner count
+    emitter.instruction("cmp r10d, 2");                                         // the cell must not hold the child's last owner
+    emitter.instruction(&format!("jb {protected}"));                            // a final child release may run destructors
+    emitter.instruction("test r10d, 0x80000000");                               // is the child being destroyed?
+    emitter.instruction(&format!("jnz {protected}"));                           // keep that protocol on the protected path
+    emitter.instruction(&format!("jmp {direct}"));                              // freeing the cell only decrements its child
 }

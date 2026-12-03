@@ -141,23 +141,34 @@ fn emit_scalar_cell_cache_push_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r10, 8");                                          // tag 8 is null
     emitter.instruction("jne __rt_decref_mixed_cache_skip");                    // every other tag may own a child
     emitter.label("__rt_decref_mixed_cache_scalar");
+    emit_mixed_cell_cache_park_x86_64(emitter, "__rt_decref_mixed_cache_skip");
+    emitter.instruction("ret");                                                 // the cell is retired without an allocator call
+    emitter.label("__rt_decref_mixed_cache_skip");
+}
+
+/// Parks a Mixed cell that no longer owns a child in the reuse cache (x86_64).
+///
+/// Shared by the scalar fast path of `__rt_decref_mixed` and by `__rt_mixed_free_deep` once it
+/// has released the cell's child. Input: rax = the dead cell. Jumps to `skip` with rax intact when
+/// the cell must go back to the allocator; falls through once it is parked. Clobbers r10, r11.
+pub(super) fn emit_mixed_cell_cache_park_x86_64(emitter: &mut Emitter, skip: &str) {
     emitter.instruction("cmp DWORD PTR [rax - 16], 24");                        // only complete three-word cells are reusable
-    emitter.instruction("jb __rt_decref_mixed_cache_skip");                     // short storage goes back to the allocator
+    emitter.instruction(&format!("jb {skip}"));                     // short storage goes back to the allocator
     emitter.instruction(&format!("mov r10, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(5))); // the plain stamped Mixed kind word
     emitter.instruction("cmp QWORD PTR [rax - 8], r10");                        // any collector metadata bit set?
-    emitter.instruction("jne __rt_decref_mixed_cache_skip");                    // leave marked cells to the ordinary free
+    emitter.instruction(&format!("jne {skip}"));                    // leave marked cells to the ordinary free
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_debug_enabled");
     emitter.instruction("cmp QWORD PTR [r11], 0");                              // heap-debug builds keep exact allocation accounting
-    emitter.instruction("jne __rt_decref_mixed_cache_skip");                    // free normally under --heap-debug
+    emitter.instruction(&format!("jne {skip}"));                    // free normally under --heap-debug
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_elephc_eval_array_reference_retire_fn");
     emitter.instruction("cmp QWORD PTR [r11], 0");                              // eval may track array-reference metadata by cell address
-    emitter.instruction("jne __rt_decref_mixed_cache_skip");                    // let heap_free run its retirement callback
+    emitter.instruction(&format!("jne {skip}"));                    // let heap_free run its retirement callback
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_gc_freeing_unreachable");
     emitter.instruction("cmp QWORD PTR [r11], 0");                              // is the collector freeing an unreachable graph?
-    emitter.instruction("jne __rt_decref_mixed_cache_skip");                    // its sweep owns every block it frees
+    emitter.instruction(&format!("jne {skip}"));                    // its sweep owns every block it frees
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_mixed_cell_cache_count");
     emitter.instruction(&format!("cmp QWORD PTR [r11], {MIXED_CELL_CACHE_LIMIT}")); // is the reuse cache full?
-    emitter.instruction("jae __rt_decref_mixed_cache_skip");                    // a full cache frees the cell normally
+    emitter.instruction(&format!("jae {skip}"));                    // a full cache frees the cell normally
     emitter.instruction("add QWORD PTR [r11], 1");                              // account for the parked cell
     // -- keep the allocator's accounting exact: a parked cell counts as freed --
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_gc_frees");
@@ -167,13 +178,12 @@ fn emit_scalar_cell_cache_push_x86_64(emitter: &mut Emitter) {
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_gc_live");
     emitter.instruction("sub QWORD PTR [r11], r10");                            // the parked block no longer counts as live
     emitter.instruction("mov QWORD PTR [rax - 8], 0");                          // unstamp it so stale releases treat it as foreign
+    emitter.instruction("mov DWORD PTR [rax - 12], 0");                         // a parked cell has no owner, whatever path released it
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_mixed_cell_cache_head");
     emitter.instruction("mov r10, QWORD PTR [r11]");                            // current cache head
     emitter.instruction("mov QWORD PTR [rax], r10");                            // thread the list through the first payload word
     emitter.instruction("mov QWORD PTR [r11], rax");                            // publish the parked cell as the new head
-    emitter.instruction("ret");                                                 // the cell is retired without an allocator call
-    emitter.label("__rt_decref_mixed_cache_skip");
 }
 
-/// Upper bound on scalar Mixed cells parked for reuse (see `emit_scalar_cell_cache_push_x86_64`).
+/// Upper bound on dead Mixed cells parked for reuse (see `emit_mixed_cell_cache_park_x86_64`).
 pub(crate) const MIXED_CELL_CACHE_LIMIT: u32 = 64;

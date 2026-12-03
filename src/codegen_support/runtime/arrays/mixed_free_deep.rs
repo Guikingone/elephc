@@ -454,8 +454,14 @@ fn emit_mixed_free_deep_linux_x86_64(emitter: &mut Emitter, features: RuntimeFea
 
     emitter.label("__rt_mixed_free_deep_box");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the mixed pointer after the optional child release helper call
-
+    emitter.instruction("cmp QWORD PTR [rax], 9");                              // resource cells carry an inventory identity
+    emitter.instruction("je __rt_mixed_free_deep_box_free");                    // give resource cells back to the allocator
+    // -- the child is released, so the bare cell can be reused by the next boxing --
+    super::decref_mixed::emit_mixed_cell_cache_park_x86_64(emitter, "__rt_mixed_free_deep_box_free");
+    emitter.instruction("jmp __rt_mixed_free_deep_box_released");               // the parked cell skips the allocator free
+    emitter.label("__rt_mixed_free_deep_box_free");
     emitter.instruction("call __rt_heap_free");                                 // release the mixed box storage itself through the shared x86_64 heap wrapper
+    emitter.label("__rt_mixed_free_deep_box_released");
     CLEANUP.finish(emitter);
 
     super::deep_cleanup::finish(emitter, "__rt_mixed_free_deep_return");
