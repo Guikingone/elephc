@@ -163,7 +163,7 @@ fn test_mbstring_startup_mime_configuration() {
         ("[", r"^(text/|application/xhtml\+xml)", true),
     ] {
         let output = run("<?php echo mb_get_info('http_output_conv_mimetypes');",
-            &[&format!("mbstring.http_output_conv_mimetypes={pattern}")], None);
+            &[&format!("mbstring.http_output_conv_mimetypes={pattern}"), "display_errors=stderr"], None);
         assert_eq!(output.0, expected);
         let diagnostic = "Warning: PHP Startup: [ (offset=1): missing terminating ] for character class\n";
         assert_eq!(output.1.matches(diagnostic).count(), usize::from(warning), "{}", output.1);

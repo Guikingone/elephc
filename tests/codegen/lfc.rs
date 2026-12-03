@@ -89,7 +89,13 @@ fn compile_lfc_eval_project_and_run(
         const_introspection: false,
         class_introspection: false,
         class_relation_introspection: false,
-        class_methods_introspection: false,
+        // The source-unit include lookup and the callable wrappers of an eval program probe
+        // `__rt_member_exists`, restore handler state and clone objects; this hand-built set
+        // has to carry what the generated code names (an unused family only leaves a
+        // declaration unused, a missing one fails to link).
+        class_methods_introspection: true,
+        handler_state: true,
+        object_clone: true,
         eval_bridge: true,
         eval_scope: true,
         web: false,
@@ -111,11 +117,17 @@ fn compile_lfc_eval_project_and_run(
         diag_user_handler: false,
         ..elephc::codegen::RuntimeFeatures::none()
     };
+    // The CLI compiled the program out of process, and its eval prelude stores a non-string
+    // Throwable message, so the generated code boxes the message slot: the runtime built here
+    // must carry the routine that boxes it (the layout is decided per compilation, not per
+    // process).
+    elephc::codegen_support::set_throwable_message_boxed(true);
     let runtime_asm =
         elephc::codegen::generate_runtime_with_features(8_388_608, target(), runtime_features);
+    elephc::codegen_support::set_throwable_message_boxed(false);
     // Opaque eval retains timezone, tokenizer and compression-backed Phar methods.
     let mut checker_libraries = vec![
-        "elephc_tz".to_string(), "elephc_tokenizer".to_string(),
+        "elephc_tz".to_string(), "elephc_tokenizer".to_string(), "elephc_web".to_string(),
         "z".to_string(), "bz2".to_string(),
     ];
     if target().platform == Platform::MacOS {
