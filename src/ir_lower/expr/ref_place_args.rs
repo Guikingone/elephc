@@ -64,7 +64,8 @@ struct RefPlacePlan {
     promoted: bool,
     /// `Class::$property` label used by PHP's typed-reference assignment diagnostic.
     place_label: String,
-    /// Pre-call snapshot taken at the argument's source position, for typed property places.
+    /// Pre-call snapshot taken at the argument's source position, for typed property places
+    /// and shared by-reference cells.
     snapshot: Option<String>,
 }
 
@@ -174,8 +175,9 @@ fn rewrite_property_ref_args(
             continue;
         }
         if let ExprKind::Variable(local) = &place_arg.kind {
-            if regular_reference && typed_ref_temp_candidate(ctx, local, &expected_ty) {
-                if !ctx.typed_ref_temp_locals.contains(local) {
+            let boxed_cell = regular_reference && boxed_ref_cell_temp_candidate(ctx, local, &expected_ty);
+            if boxed_cell || (regular_reference && typed_ref_temp_candidate(ctx, local, &expected_ty)) {
+                if !boxed_cell && !ctx.typed_ref_temp_locals.contains(local) {
                     // Bound in place; the function-body replay revisits it if the slot widens.
                     ctx.provisional_typed_ref_locals.insert(local.clone());
                     continue;
@@ -188,18 +190,48 @@ fn rewrite_property_ref_args(
                 let target = match temp_type {
                     PhpType::Float => crate::parser::ast::CastType::Float,
                     PhpType::Bool => crate::parser::ast::CastType::Bool,
+                    PhpType::Str => crate::parser::ast::CastType::String,
                     _ => crate::parser::ast::CastType::Int,
                 };
                 let typed_value = Expr::new(
-                    ExprKind::Cast { target, expr: Box::new(place_arg.clone()) },
+                    ExprKind::Cast { target: target.clone(), expr: Box::new(place_arg.clone()) },
                     place_arg.span,
                 );
+                // A shared cell stays reachable from other frames while the callee runs (a
+                // closure or an error handler may write it). PHP coerces the referenced value
+                // in place when the reference binds; the snapshot of that coerced value lets the
+                // write-back keep a later write made through the cell itself.
+                let snapshot = boxed_cell.then(|| ctx.declare_synthetic_php_local(temp_type.clone()));
+                let (value, prelude) = match &snapshot {
+                    Some(snapshot) => {
+                        let span = place_arg.span;
+                        let coerced = Expr::new(
+                            ExprKind::Cast {
+                                target: target.clone(),
+                                expr: Box::new(Expr::new(ExprKind::Variable(local.clone()), span)),
+                            },
+                            span,
+                        );
+                        let prelude = vec![
+                            crate::parser::ast::Stmt::new(
+                                crate::parser::ast::StmtKind::Assign { name: local.clone(), value: typed_value },
+                                span,
+                            ),
+                            crate::parser::ast::Stmt::new(
+                                crate::parser::ast::StmtKind::Assign { name: snapshot.clone(), value: coerced },
+                                span,
+                            ),
+                        ];
+                        (Expr::new(ExprKind::Variable(snapshot.clone()), span), prelude)
+                    }
+                    None => (typed_value, Vec::new()),
+                };
                 let assignment = Expr::new(
                     ExprKind::Assignment {
                         target: Box::new(Expr::new(ExprKind::Variable(temp.clone()), place_arg.span)),
-                        value: Box::new(typed_value),
+                        value: Box::new(value),
                         result_target: None,
-                        prelude: Vec::new(),
+                        prelude,
                         conditional_value_temp: None,
                     },
                     arg.span,
@@ -218,7 +250,7 @@ fn rewrite_property_ref_args(
                     temp,
                     temp_type,
                     promoted: false,
-                    snapshot: None,
+                    snapshot,
                 });
                 continue;
             }
@@ -358,6 +390,24 @@ fn rewrite_property_ref_args(
 /// assigned back to the local after the call: the local is an ordinary variable again once the
 /// call returns, exactly as PHP drops the reference. Locals another frame can reach (references,
 /// globals, statics, eval scopes) never reach this path.
+/// Accepts a reference-bound local (a by-reference closure capture) whose shared cell already
+/// holds boxed Mixed storage, bound to a concrete scalar or string by-reference parameter.
+///
+/// The callee expects raw typed storage, so the call would otherwise receive a converted copy
+/// and drop its write. The temporary carries the value in the parameter's type and its
+/// assignment back stores through the shared cell, where the closure sees it.
+fn boxed_ref_cell_temp_candidate(ctx: &LoweringContext<'_, '_>, name: &str, expected: &PhpType) -> bool {
+    matches!(expected.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str)
+        && name != "this"
+        && ctx.is_ref_bound_local(name)
+        && ctx.local_slots.get(name).and_then(|slot| ctx.builder.function().locals.get(slot.as_raw() as usize))
+            .is_some_and(|local| local.php_type.codegen_repr() == PhpType::Mixed)
+        && !ctx.local_uses_global_storage(name)
+        && !ctx.extern_globals.contains_key(name)
+        && !ctx.should_store_to_eval_scope(name)
+        && !ctx.has_eval_barrier()
+}
+
 fn typed_ref_temp_candidate(ctx: &LoweringContext<'_, '_>, name: &str, expected: &PhpType) -> bool {
     matches!(expected.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Bool)
         && name != "this"
@@ -591,7 +641,15 @@ pub(super) fn finish_ref_place_rewrite(
                 else_args: Vec::new(),
             });
             ctx.builder.position_at_end(write);
-            lower_non_local_assignment_write(ctx, &plan.place, &value, plan.place.span);
+            if let ExprKind::Variable(local) = &plan.place.kind {
+                let assign = crate::parser::ast::Stmt::new(
+                    crate::parser::ast::StmtKind::Assign { name: local.clone(), value },
+                    plan.place.span,
+                );
+                crate::ir_lower::stmt::lower_stmt(ctx, &assign);
+            } else {
+                lower_non_local_assignment_write(ctx, &plan.place, &value, plan.place.span);
+            }
             release_writeback(ctx);
             super::merge_temps::branch_to(ctx, merge);
             ctx.builder.position_at_end(skip);

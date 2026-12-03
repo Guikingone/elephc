@@ -1773,3 +1773,40 @@ int(6)\nfloat(3)\nint(78)\nint(77)\nint(77)\n");
 fn test_typed_scalar_ref_binding_of_a_later_widened_local_no_ir_opt() {
     without_ir_opt(test_typed_scalar_ref_binding_of_a_later_widened_local);
 }
+
+/// A by-reference closure capture whose shared cell holds boxed storage keeps a typed
+/// by-reference callee's write, and the closure sees it.
+#[test]
+fn test_typed_by_ref_param_writes_through_a_boxed_closure_capture() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function sets(string &$r, string $nv): void { $r = $nv; }
+function seti(int &$r): void { $r += 5; }
+function setf(float &$r): void { $r *= 2; }
+function setb(bool &$r): void { $r = !$r; }
+function thrower(string &$r): void { $r = "half"; throw new Exception("x"); }
+function t(int $n) {
+  $a = "old" . $n; $f = function () use (&$a) { $a = "new"; };
+  sets($a, 'set' . $n); echo $a, "\n";
+  $f(); echo $a, "\n";
+  sets($a, 'again'); echo $a, "\n";
+  $i = $n; $g = function () use (&$i) { $i = $i + 1; };
+  $g(); seti($i); echo $i, "\n";
+  $x = 1.5; $h = function () use (&$x) { $x = $x + 1; };
+  $h(); setf($x); echo $x, "\n";
+  $b = true; $k = function () use (&$b) { $b = !$b; };
+  $k(); setb($b); var_dump($b);
+  $s = "q"; $m = function () use (&$s) { $s .= "!"; return $s; };
+  sets($s, "w"); echo $m(), "\n";
+}
+t(1);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "set1\nnew\nagain\n7\n5\nbool(true)\nw!\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// The boxed closure capture keeps the callee's write with IR optimization disabled too.
+#[test]
+fn test_typed_by_ref_param_writes_through_a_boxed_closure_capture_no_ir_opt() {
+    without_ir_opt(test_typed_by_ref_param_writes_through_a_boxed_closure_capture);
+}
