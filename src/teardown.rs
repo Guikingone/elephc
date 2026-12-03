@@ -1,55 +1,45 @@
-//! Releasing build-wide structures when the process is about to exit anyway.
+//! Purpose:
+//! Trace marks for the end of a CLI build, behind `ELEPHC_TEARDOWN_TRACE=1`.
 //!
-//! The CLI compiles one program and exits. Dropping the codegen state at the end of that build
-//! walks millions of heap nodes (types, signatures, the module copy the shared state keeps, the
-//! data section) only to hand pages back to an allocator the exit returns to the system at once:
-//! about 7 s of the Symfony demo's single-core build. The CLI entry declares that the process ends
-//! with the compile ([`process_exits_after_compile`]); [`release`] then forgets the value instead
-//! of dropping it. A library caller (tests, the REPL, `elephc test`) compiles many programs in one
-//! process and keeps the ordinary drop.
+//! The CLI compiles one program and exits, so what a build still holds at its end is time between
+//! "the output is written" and "the process is gone". The large codegen state (the shared wrapper
+//! module copy, the data section, the module) is therefore freed early, before the late passes,
+//! where the pages feed the passes that follow; nothing is left for the end of the build to walk.
+//! The marks print one `[elephc-teardown] <label> at=<microseconds>` line each so a test can pin
+//! both facts: the early frees come before the "late passes" mark, and the time from "output
+//! written" to "compiler thread joined" stays small.
+//!
+//! Called from:
+//! - `crate::codegen` (the early frees and the start of the late passes).
+//! - `crate::pipeline::backend` (output written) and `crate::cli_entry` (compile returned, thread
+//!   joined).
+//!
+//! Key details:
+//! - Inert unless the variable is set: an unset variable costs one cached flag read per mark.
+//! - Times are measured from the first mark, which the CLI entry takes before the compile.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::OnceLock;
+use std::time::Instant;
 
-static EXITS_AFTER_COMPILE: AtomicBool = AtomicBool::new(false);
-static FORGOTTEN: AtomicUsize = AtomicUsize::new(0);
-
-/// Declares that this process exits once the current compile ends (the `elephc` CLI's compile
-/// command), so build-wide structures need not be torn down.
-pub fn process_exits_after_compile() {
-    EXITS_AFTER_COMPILE.store(true, Ordering::Relaxed);
+/// Whether `ELEPHC_TEARDOWN_TRACE` asks for the marks.
+fn enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ELEPHC_TEARDOWN_TRACE").is_some())
 }
 
-/// Drops `value`, or forgets it when the process exits after this compile.
-pub(crate) fn release<T>(value: T) {
-    if EXITS_AFTER_COMPILE.load(Ordering::Relaxed) {
-        FORGOTTEN.fetch_add(1, Ordering::Relaxed);
-        std::mem::forget(value);
-    } else {
-        drop(value);
+/// Prints one trace line for `label` when the trace is on.
+pub fn mark(label: &str) {
+    if !enabled() {
+        return;
     }
+    static START: OnceLock<Instant> = OnceLock::new();
+    let start = START.get_or_init(Instant::now);
+    eprintln!("[elephc-teardown] {label} at={}", start.elapsed().as_micros());
 }
 
-/// How many values [`release`] forgot in this process (the regression tests' counter).
-pub fn forgotten_count() -> usize {
-    FORGOTTEN.load(Ordering::Relaxed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    /// A library caller keeps the ordinary drop: the value's destructor runs and nothing is
-    /// counted as forgotten.
-    #[test]
-    fn a_library_caller_drops_what_it_releases() {
-        if EXITS_AFTER_COMPILE.load(Ordering::Relaxed) {
-            return;
-        }
-        let shared = Arc::new(());
-        let before = forgotten_count();
-        release(Arc::clone(&shared));
-        assert_eq!(Arc::strong_count(&shared), 1);
-        assert_eq!(forgotten_count(), before);
-    }
+/// Drops `value` now, then marks `label`: the mark is emitted by the drop site itself, so moving
+/// the drop later in the build moves the mark with it.
+pub(crate) fn drop_marked<T>(label: &str, value: T) {
+    drop(value);
+    mark(label);
 }

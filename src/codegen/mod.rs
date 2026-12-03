@@ -896,6 +896,7 @@ fn finalize_user_asm(
     // Rendered while its entries are freed as they are written: the section is not read again.
     let data_output = data.emit_and_release(module.target);
     crate::mem_stats::mark("codegen: data section rendered");
+    crate::teardown::mark("data section released");
     // The emitted text is the whole program (1.5 GB on the Symfony build). Everything below is
     // appended to a separate, small tail: pushing it onto the text reallocated that buffer, and
     // the realloc briefly held two copies of it.
@@ -977,9 +978,10 @@ fn finalize_user_asm(
     // The shared state (the wrapper module copy and every per-class cache) is read for one fact,
     // then freed for the same reason.
     let generated_runtime_features = shared.generated_runtime_features();
-    drop(shared);
+    crate::teardown::drop_marked("shared state released", shared);
     crate::mem_stats::purge_freed_pages();
     crate::mem_stats::mark("codegen: module released");
+    crate::teardown::mark("late passes");
     // The late passes read the spilled prefix through a clean, file-backed mapping.
     let prefix = user_assembly::PrefixView::open(spilled.as_ref())
         .map_err(|error| CodegenIrError::io("cannot read the spilled user assembly", error))?;

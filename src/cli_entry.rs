@@ -36,7 +36,9 @@ mod tests {
 ///   ([`emit_ini_override_warnings`]) for compile commands.
 /// - May create temporary files during assembly and linking.
 pub fn run() {
-    compiler_stack::with_compiler_stack(run_inner)
+    crate::teardown::mark("start");
+    compiler_stack::with_compiler_stack(run_inner);
+    crate::teardown::mark("compiler thread joined");
 }
 
 /// The real entry point, running on the stack established by
@@ -51,11 +53,8 @@ fn run_inner() {
         cli::Command::Compile(mut config) => {
             apply_project_ini(&mut config);
             emit_ini_override_warnings(&config);
-            crate::teardown::process_exits_after_compile();
             pipeline::compile(config);
-            if std::env::var_os("ELEPHC_TEARDOWN_TRACE").is_some() {
-                eprintln!("[elephc-teardown] forgotten={}", crate::teardown::forgotten_count());
-            }
+            crate::teardown::mark("compile returned");
         }
         cli::Command::Native(command) => run_native(command),
         cli::Command::PhpExt(command) => run_php_ext(command),
