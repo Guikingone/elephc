@@ -41,4 +41,5 @@ mod codegen {
     mod misc;
     mod optimizer;
     mod perf_regressions;
+    mod hot_path_semantics;
 }
