@@ -12,7 +12,7 @@
 use super::*;
 
 /// Selects an inaccessible or missing ordinary name whose read invokes __get.
-pub(super) fn is_candidate(
+pub(crate) fn is_candidate(
     ctx: &LoweringContext<'_, '_>, class: &str, info: &crate::types::ClassInfo, property: &str,
 ) -> bool {
     info.methods.contains_key("__get")

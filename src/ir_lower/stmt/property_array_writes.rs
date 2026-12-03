@@ -12,7 +12,7 @@ use crate::parser::ast::BinOp;
 
 mod native_xml;
 mod native_property_children;
-mod magic_append;
+pub(crate) mod magic_append;
 mod magic_index;
 mod compound;
 mod incdec;

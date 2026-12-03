@@ -6,6 +6,7 @@
 //!
 //! Key details:
 //! - Hash presence, runtime subclass layouts and independent result owners match PHP.
+//! - A leaf class read that only `__get` can answer is lowered as the call, so its result is owned.
 
 use crate::support::*;
 
@@ -245,4 +246,76 @@ run_void();
 #[test]
 fn test_magic_coalesce_void_isset_answers_default_no_ir_opt() {
     without_ir_opt(test_magic_coalesce_void_isset_answers_default);
+}
+
+/// Reads answered by `__get` on classes no subclass can shadow release each returned value.
+#[test]
+fn test_magic_get_results_on_leaf_classes_are_released() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class Bag {
+    private $secret = "hidden";
+    public $real = "r";
+    public function __get($name) { return strtoupper($name) . ":" . strlen($name); }
+}
+final class Ext { public function __get($name) { return [$name, 2]; } }
+#[AllowDynamicProperties]
+class Dyn { private $p = 1; public function __get($name) { return "dyn-" . $name; } }
+function run(): void {
+    $b = new Bag();
+    echo $b->missing, " ", $b->secret, " ", $b->real, "\n";
+    $s = "";
+    for ($i = 0; $i < 3; $i++) { $s .= $b->k; }
+    echo $s, "\n";
+    $e = new Ext();
+    echo implode(",", $e->items), "\n";
+    $d = new Dyn();
+    $d->extra = "x";
+    echo $d->p, " ", $d->extra, " ", $d->gone, "\n";
+}
+run();
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "MISSING:7 SECRET:6 r\nK:1K:1K:1\nitems,2\ndyn-p x dyn-gone\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// The released `__get` results are independent of EIR optimization.
+#[test]
+fn test_magic_get_results_on_leaf_classes_are_released_no_ir_opt() {
+    without_ir_opt(test_magic_get_results_on_leaf_classes_are_released);
+}
+
+/// `__get` answers of every value kind keep their value and are released, and a null receiver
+/// typed as the class keeps PHP's warning and null result instead of calling the accessor.
+#[test]
+fn test_magic_get_leaf_reads_keep_values_and_null_receivers() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class T {
+    private $p = 0;
+    public function __get($n) {
+        return match ($n) { "i" => 42, "f" => 1.5, "a" => [1, "x"], "o" => new ArrayObject([1]), "n" => null, "b" => true, default => "s-" . $n };
+    }
+}
+final class U { public function __get(string $n): string { return str_repeat($n, 2); } }
+class M { public function __get(string $name): mixed { echo "bad"; return $name; } }
+function run(T $t, U $u): void {
+    var_dump($t->i, $t->f, $t->a, get_class($t->o), $t->n, $t->b, $t->zz, $t->p);
+    echo $u->ab, strlen($u->q), "\n";
+    for ($k = 0; $k < 1000; $k++) { $s = $u->k . $t->zz; }
+    echo $s, "\n";
+}
+run(new T, new U);
+$a = [new M()];
+var_dump(@$a[7]->value);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "int(42)\nfloat(1.5)\narray(2) {\n  [0]=>\n  int(1)\n  [1]=>\n  string(1) \"x\"\n}\n\
+string(11) \"ArrayObject\"\nNULL\nbool(true)\nstring(4) \"s-zz\"\nstring(3) \"s-p\"\nabab2\nkks-zz\nNULL\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// The value kinds and null receivers keep PHP's results with IR optimization disabled too.
+#[test]
+fn test_magic_get_leaf_reads_keep_values_and_null_receivers_no_ir_opt() {
+    without_ir_opt(test_magic_get_leaf_reads_keep_values_and_null_receivers);
 }

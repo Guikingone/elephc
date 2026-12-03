@@ -665,6 +665,9 @@ fn lower_property_get_without_runtime_hooks(
         let result = lower_property_get_without_native_dispatch(ctx, receiver, property, op, expr);
         return stabilize_borrowed_result_and_release_receiver(ctx, object, result, expr.span);
     }
+    if op == Op::PropGet && reads_through_magic_get(ctx, object.value, property) {
+        return lower_magic_get_read(ctx, object, property, expr);
+    }
     let data = ctx.intern_string(property);
     let result_type = property_get_result_type(ctx, object.value, property, op, expr);
     let reads_extern_cstr = op == Op::PropGet
@@ -1672,4 +1675,68 @@ pub(crate) fn static_property_word_type(
 ) -> Option<PhpType> {
     let loaded = static_property_result_type(ctx, receiver, property, expr);
     matches!(loaded.codegen_repr(), PhpType::Buffer(_) | PhpType::Pointer(_)).then_some(loaded)
+}
+
+/// Whether a named read on an exact class without dynamic storage always answers from `__get`:
+/// the name is missing or inaccessible here, and no stored entry can shadow the accessor. Inside
+/// the class's own `__get` the ordinary read keeps its undefined-property path.
+fn reads_through_magic_get(ctx: &LoweringContext<'_, '_>, object: crate::ir::ValueId, property: &str) -> bool {
+    let PhpType::Object(class) = ctx.builder.value_php_type(object).codegen_repr() else { return false; };
+    let class = class.trim_start_matches('\\');
+    let Some(info) = ctx.classes.get(class) else { return false; };
+    let in_own_getter = ctx.builder.function().name.to_ascii_lowercase().ends_with("::__get");
+    // A subclass may declare the name (or redeclare an inaccessible parent property) and answer
+    // the read itself, so only a class no compiled or `eval()` class can extend qualifies.
+    let class_is_leaf = info.is_final || (!crate::ir_lower::program_eval::contains_eval()
+        && !ctx.classes.values().any(|other| other.parent.as_deref()
+            .is_some_and(|parent| parent.trim_start_matches('\\').eq_ignore_ascii_case(class))));
+    !in_own_getter
+        && class_is_leaf
+        && crate::ir_lower::stmt::property_array_writes::magic_append::is_candidate(ctx, class, info, property)
+        // A declared but inaccessible name always reaches `__get`; a missing name could instead
+        // live in the dynamic property hash.
+        && (info.visible_property(property).is_some() || !info.dynamic_property_hash_is_name_addressable())
+        && !crate::types::checker::builtin_stdclass::is_stdclass(class)
+}
+
+/// Reads a property only `__get` can answer as the accessor call, so the caller owns the result
+/// a borrowed property slot would never release. A null receiver (an array miss typed as the
+/// class) keeps the ordinary read and its "Attempt to read property on null" warning.
+fn lower_magic_get_read(
+    ctx: &mut LoweringContext<'_, '_>, object: LoweredValue, property: &str, expr: &Expr,
+) -> LoweredValue {
+    let name = Expr::new(ExprKind::StringLiteral(property.into()), expr.span);
+    let result_type = PhpType::Mixed;
+    let absent = ctx.builder.create_named_block("magic_get.null", vec![]);
+    let present = ctx.builder.create_named_block("magic_get.call", vec![]);
+    let merge = ctx.builder.create_named_block("magic_get.merge", vec![]);
+    let temp = ctx.declare_owned_hidden_temp(result_type.clone());
+    let slot = ctx.local_slots[&temp];
+    register_owned_call_operand(ctx, slot, expr.span);
+    let initial = ctx.initialized_slots_snapshot();
+    let condition = ctx.emit_value(Op::IsNull, vec![object.value], None, PhpType::Bool,
+        Op::IsNull.default_effects(), Some(expr.span));
+    ctx.builder.terminate(Terminator::CondBr { cond: condition.value,
+        then_target: absent, then_args: vec![], else_target: present, else_args: vec![] });
+    ctx.builder.position_at_end(absent);
+    let data = ctx.intern_string(property);
+    let missing = ctx.emit_value(Op::PropGet, vec![object.value], Some(Immediate::Data(data)),
+        result_type.clone(), Op::PropGet.default_effects(), Some(expr.span));
+    store_value_into_temp(ctx, &temp, result_type.clone(), missing, expr.span);
+    branch_to(ctx, merge);
+    let absent_slots = ctx.initialized_slots_snapshot();
+    ctx.builder.position_at_end(present);
+    ctx.restore_initialized_slots(initial.clone());
+    let receiver = crate::ir_lower::ownership::acquire_lifetime_pin_if_refcounted(ctx, object, Some(expr.span));
+    let value = lower_method_call_with_receiver(ctx, receiver, "__get", &[name], Op::MethodCall, expr);
+    store_value_into_temp(ctx, &temp, result_type, value, expr.span);
+    branch_to(ctx, merge);
+    let present_slots = ctx.initialized_slots_snapshot();
+    ctx.builder.position_at_end(merge);
+    ctx.restore_initialized_slots(merge_initialized_slots_for_expr(&initial,
+        absent_slots, true, present_slots, true));
+    unregister_owned_call_operand(ctx, slot, expr.span);
+    let result = take_owned_temp(ctx, &temp, expr.span);
+    crate::ir_lower::ownership::release_if_owned(ctx, object, Some(expr.span));
+    result
 }
