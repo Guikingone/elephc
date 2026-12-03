@@ -161,6 +161,25 @@ pub(super) fn referenced_builtin_spl_methods(
     let mut methods = Vec::new();
     if !progress.bridge_pushed {
         push_eval_bridge_builtin_spl_methods(&mut methods, module);
+        // `clone()` is a builtin a callable can name (`call_user_func('clone', $e)`, an open
+        // `callable` parameter): its wrapper is built into the callable table during codegen with no
+        // EIR instruction naming it, and its clone-hook dispatch calls the Throwable `__clone()`
+        // body that raises php's uncloneable-object `Error`. The same two facts that link the
+        // clone runtime for it decide here: `object_clone` (set by an open callable site, whose
+        // ladder wraps every dynamic builtin, or by a `clone_with` call) and a literal `clone`
+        // naming it from a closed site. A program with neither keeps the bodies out.
+        let names_clone = module.required_runtime_features.object_clone
+            || module.data.strings.iter().any(|name| name.trim_start_matches('\\').eq_ignore_ascii_case("clone"));
+        if names_clone {
+            for class_name in ["Exception", "Error"] {
+                push_supported_builtin_spl_method_for_receiver(
+                    &mut methods,
+                    module,
+                    class_name,
+                    &php_method_key("__clone"),
+                );
+            }
+        }
         progress.bridge_pushed = true;
     }
     // Answered once per scan instead of once per instruction: each walks every class.
