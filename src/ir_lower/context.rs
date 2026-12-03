@@ -1966,7 +1966,6 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 && matches!(
                     php_type.codegen_repr(),
                     PhpType::Int
-                        | PhpType::Bool
                         | PhpType::Void
                         | PhpType::Never
                         | PhpType::TaggedScalar
@@ -1975,6 +1974,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 // A conditional store into one branch of a nullable-scalar CFG must not make
                 // later merged reads forget the tag word. Keep the original semantic union so
                 // skipped branches still decode null rather than reading the payload as a scalar.
+                // Not a `bool`: the tag word has no bool, so `$v = true` into an `int|null` slot
+                // read back as `int(1)`; that store widens the slot to boxed storage instead.
                 return current.clone();
             }
         }
