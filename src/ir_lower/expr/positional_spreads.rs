@@ -120,7 +120,20 @@ pub(super) fn lower_positional_spread_args_with_signature(
                     ctx, sig, spread, inner.span, spread_idx, regular_param_count,
                 ) {
                     Some((values, list)) => (values, Some(list), false),
-                    None if known_spread_type.is_none() => (spread, None, may_carry_names),
+                    // No checker record: an object source (a generator, an `iterable` the checker
+                    // left untyped) unpacks the values it yields, so it is read as that array
+                    // before the unbox that would take it for array storage.
+                    None if known_spread_type.is_none() => {
+                        let source_type = ctx.builder.value_php_type(spread.value).codegen_repr();
+                        if matches!(source_type, PhpType::Object(_) | PhpType::Iterable) {
+                            let list = super::indexed_array_literals::iterable_spread_source_to_array(
+                                ctx, spread, true, args[spread_idx].span,
+                            );
+                            (list, None, may_carry_names)
+                        } else {
+                            (spread, None, may_carry_names)
+                        }
+                    }
                     None => {
                         // A `callable` source is a DESCRIPTOR, not an array. Boxing it hands the
                         // element reads to the gradual path, which rebuilds slot 0 (the bound
@@ -134,7 +147,17 @@ pub(super) fn lower_positional_spread_args_with_signature(
                         let iterable_source = matches!(known_spread_type, Some(PhpType::Iterable));
                         let keyed_hash_source = may_carry_names
                             && ctx.builder.value_type(spread.value) == IrType::Heap(IrHeapKind::Hash);
-                        let spread = if callable_source || iterable_source || keyed_hash_source {
+                        // An `iterable` is an array or a Traversable (a generator): both unpack as
+                        // the values they yield, so it becomes that array here rather than a boxed
+                        // cell the array narrowing below would read a generator object through.
+                        let spread = if iterable_source {
+                            super::indexed_array_literals::iterable_spread_source_to_array(
+                                ctx, spread, true, args[spread_idx].span,
+                            )
+                        } else {
+                            spread
+                        };
+                        let spread = if callable_source || keyed_hash_source {
                             ctx.box_value_as_mixed(spread, PhpType::Mixed, Some(args[spread_idx].span))
                         } else {
                             spread
