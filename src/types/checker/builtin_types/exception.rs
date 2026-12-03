@@ -47,16 +47,21 @@ pub(super) fn builtin_exception_message_property() -> ClassProperty {
 /// argument was passed (the native initializer keeps the receiver's message when it was not).
 fn constructor_prologue(class_name: &str) -> Vec<Stmt> {
     use crate::parser::ast::{BinOp, CastType};
-    use crate::synthetic_class::{e_binop, e_cast, e_index, e_int, e_new_fq, e_str, e_var, s_assign, s_if, s_throw};
+    use crate::synthetic_class::{e_binop, e_call, e_cast, e_index, e_int, e_new_fq, e_str, e_var, s_assign, s_if, s_throw};
     let argc = "__elephc_ctor_argc#gen";
     vec![
         s_assign(argc, e_cast(CastType::Int, e_index(e_var(crate::func_args::HIDDEN_ARGS_PARAM), e_int(0)))),
         s_if(
             e_binop(e_var(argc), BinOp::Gt, e_int(3)),
-            vec![s_throw(e_new_fq("ArgumentCountError", vec![e_binop(
-                e_str(&format!("{class_name}::__construct() expects at most 3 arguments, ")),
-                BinOp::Concat,
-                e_binop(e_var(argc), BinOp::Concat, e_str(" given")),
+            // One `sprintf` call, not a concat chain: each concat leaves a transient string whose
+            // release is a `__rt_heap_kind` probe, which this body (emitted into every program)
+            // would then carry.
+            vec![s_throw(e_new_fq("ArgumentCountError", vec![e_call(
+                "sprintf",
+                vec![
+                    e_str(&format!("{class_name}::__construct() expects at most 3 arguments, %d given")),
+                    e_var(argc),
+                ],
             )]))],
             vec![],
             None,
@@ -440,7 +445,7 @@ pub(super) fn builtin_exception_to_string_method() -> ClassMethod {
 /// instead of minting a second exception with the same trace, file and line. The body is the
 /// guard the other uncloneable builtins (PDO, XMLWriter) use.
 pub(super) fn builtin_exception_clone_method() -> ClassMethod {
-    use crate::synthetic_class::{e_call, e_concat, e_new_fq, e_str, e_this, s_throw};
+    use crate::synthetic_class::{e_call, e_new_fq, e_str, e_this, s_throw};
     let mut method = concrete_throwable_method("__clone", TypeExpr::Void, e_str(""));
     // php declares it `private`, so `get_class_methods()` outside the class does not list it; the
     // clone hook dispatch treats a Throwable's hook as reachable from anywhere, because php's
@@ -448,9 +453,13 @@ pub(super) fn builtin_exception_clone_method() -> ClassMethod {
     method.visibility = Visibility::Private;
     method.body = vec![s_throw(e_new_fq(
         "Error",
-        vec![e_concat(
-            e_str("Trying to clone an uncloneable object of class "),
-            e_call("get_class", vec![e_this()]),
+        // `sprintf`, not a concat: the concat's transient release is a `__rt_heap_kind` probe.
+        vec![e_call(
+            "sprintf",
+            vec![
+                e_str("Trying to clone an uncloneable object of class %s"),
+                e_call("get_class", vec![e_this()]),
+            ],
         )],
     ))];
     method
