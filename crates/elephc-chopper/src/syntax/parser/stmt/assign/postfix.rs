@@ -101,6 +101,17 @@ pub(in crate::syntax::parser::stmt) fn try_parse_postfix_assignment(
     if lhs_pos != lhs_expr_tokens.len() {
         return Err(CompileError::new(span, "Invalid assignment target"));
     }
+    // `$a->d . $a->s ??= "x";` -- the text before the assignment token is an operator chain, not
+    // a target: php binds the assignment to the adjacent operand (`$a->d . ($a->s ??= "x")`),
+    // which the expression parser does and this statement form cannot express.
+    if !is_append
+        && matches!(
+            lhs_expr.kind,
+            ExprKind::BinaryOp { .. } | ExprKind::NullCoalesce { .. } | ExprKind::Ternary { .. }
+        )
+    {
+        return Ok(None);
+    }
     // `f()[] = $v;` and `$obj->get()['k'] = $v;` write to the call's RESULT. The expression
     // parser binds that result to a hidden local first (php's "evaluate once, write to the
     // value"), so the statement is left to it instead of being refused here.
