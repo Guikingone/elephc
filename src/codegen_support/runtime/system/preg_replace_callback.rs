@@ -37,6 +37,19 @@
 
 use crate::codegen_support::{emit::Emitter, platform::Arch};
 
+/// Loads the null-string sentinel pair a rejected pattern returns instead of a result string.
+fn emit_preg_replace_callback_null(emitter: &mut Emitter, ptr_reg: &str, len_reg: &str) {
+    crate::codegen_support::abi::emit_load_int_immediate(
+        emitter,
+        ptr_reg,
+        crate::codegen_support::sentinels::NULL_SENTINEL,
+    );
+    match emitter.target.arch {
+        Arch::AArch64 => emitter.instruction(&format!("mov {}, #0", len_reg)),  // null has no string bytes
+        Arch::X86_64 => emitter.instruction(&format!("xor {}, {}", len_reg, len_reg)), // null has no string bytes
+    }
+}
+
 /// __rt_preg_replace_callback: replace regex matches with a callback result.
 /// Input:  x1=pattern ptr, x2=pattern len, x3=callback ptr, x4=callback env ptr,
 ///         x5=subject ptr, x6=subject len, x7=replacement limit
@@ -370,17 +383,19 @@ pub(crate) fn emit_preg_replace_callback(emitter: &mut Emitter) {
     emitter.instruction("sub x2, x11, x1");                                     // compute output byte length
     emitter.instruction("b __rt_preg_replace_callback_ret");                    // share common epilogue
 
-    // -- failure: the subject comes back unchanged; php's reason is already recorded in the shim --
+    // -- failure: php returns null for a rejected or uncompilable pattern; the call site boxes --
+    // -- the null sentinel as a null Mixed cell and records the error --
     emitter.label("__rt_preg_replace_callback_fail");
-    emitter.instruction(&format!("ldr x1, [sp, #{}]", subject_ptr_off));        // result = the original subject pointer
-    emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // result = the original subject length
-    emitter.instruction("b __rt_preg_replace_callback_ret");                    // return through the common epilogue
+    emit_preg_replace_callback_null(emitter, "x1", "x2");
+    emitter.instruction("b __rt_preg_replace_callback_ret_null");               // skip the result copy: the sentinel is not a string
 
     emitter.label("__rt_preg_replace_callback_malloc_fail");
     emitter.instruction(&format!("ldr x0, [sp, #{}]", handle_off));             // reload opaque handle after capture-buffer allocation failed
-    emitter.bl_c("elephc_pcre2_v1_free");                                       // free compiled regex resources before returning the subject
-    emitter.instruction(&format!("ldr x1, [sp, #{}]", subject_ptr_off));        // result = the original subject pointer
-    emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // result = the original subject length
+    emitter.bl_c("elephc_pcre2_v1_free");                                       // free compiled regex resources before returning null
+    emit_preg_replace_callback_null(emitter, "x1", "x2");
+    emitter.label("__rt_preg_replace_callback_ret_null");
+    emitter.instruction(&format!("ldr x3, [sp, #{}]", count_off));              // return the replacement count beside the null sentinel
+    emitter.instruction("b __rt_preg_replace_callback_boxed");                  // restore registers and return through the shared epilogue
 
     // -- the result is a COPY in concat scratch (or an owned block when it is large), like every --
     // -- other string result: returning the output block itself would alias storage freed below, --
@@ -756,17 +771,19 @@ fn emit_preg_replace_callback_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("sub rdx, rax");                                        // compute output byte length
     emitter.instruction("jmp __rt_preg_replace_callback_ret_linux_x86_64");     // share common epilogue
 
-    // -- failure: the subject comes back unchanged; php's reason is already recorded in the shim --
+    // -- failure: php returns null for a rejected or uncompilable pattern; the call site boxes --
+    // -- the null sentinel as a null Mixed cell and records the error --
     emitter.label("__rt_preg_replace_callback_fail_linux_x86_64");
-    emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", subject_ptr_off)); // result = the original subject pointer
-    emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // result = the original subject length
-    emitter.instruction("jmp __rt_preg_replace_callback_ret_linux_x86_64");     // return through the common epilogue
+    emit_preg_replace_callback_null(emitter, "rax", "rdx");
+    emitter.instruction("jmp __rt_preg_replace_callback_ret_null_linux_x86_64"); // skip the result copy: the sentinel is not a string
 
     emitter.label("__rt_preg_replace_callback_malloc_fail_linux_x86_64");
     emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", handle_off)); // reload opaque handle after capture-buffer allocation failed
-    emitter.bl_c("elephc_pcre2_v1_free");                                       // free compiled regex resources before returning the subject
-    emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", subject_ptr_off)); // result = the original subject pointer
-    emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // result = the original subject length
+    emitter.bl_c("elephc_pcre2_v1_free");                                       // free compiled regex resources before returning null
+    emit_preg_replace_callback_null(emitter, "rax", "rdx");
+    emitter.label("__rt_preg_replace_callback_ret_null_linux_x86_64");
+    emitter.instruction(&format!("mov rcx, QWORD PTR [rsp + {}]", count_off));  // return the replacement count beside the null sentinel
+    emitter.instruction("jmp __rt_preg_replace_callback_boxed_linux_x86_64");   // restore registers and return through the shared epilogue
 
     // -- the result is a COPY in concat scratch (or an owned block when it is large); see the AArch64 variant --
     emitter.label("__rt_preg_replace_callback_ret_linux_x86_64");

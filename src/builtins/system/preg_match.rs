@@ -73,12 +73,14 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
 /// result: the compiler has no PCRE of its own to reject an invalid literal with, so such a call
 /// warns and returns the empty result at run time.
 pub(crate) fn preg_pattern_can_fail(pattern: &crate::parser::ast::Expr) -> bool {
-    match &pattern.kind {
-        crate::parser::ast::ExprKind::StringLiteral(literal) => {
-            literal_pattern_is_utf8(pattern) || literal_pattern_is_malformed(literal.as_bytes())
-        }
-        _ => true,
-    }
+    // PCRE2 compiles the pattern at run time and the compiler has no PCRE of its own, so no
+    // literal is known to compile: a lookbehind it rejects, a quantifier it cannot repeat, a
+    // `(*VERB)` it does not know. php answers false (null for the replace family) for each, and
+    // `preg_match_all()` with an `$offset` past the subject answers false too, so every call is
+    // typed for the failure value instead of keeping a narrow result that would hand back the
+    // subject, an empty array or a raw error count.
+    let _ = pattern;
+    true
 }
 
 /// Returns whether php rejects this literal pattern before compiling it: empty, an alphanumeric,
