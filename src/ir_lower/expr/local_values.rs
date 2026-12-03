@@ -18,8 +18,13 @@ pub(crate) fn lower_local_value(
     // A branch-local view must not reinterpret a two-word frame slot as a raw scalar.
     let checked = ctx.local_value_read_types.get(&(ctx.loop_storage_scope.clone(), span, name.to_string()));
     let boxed_read = checked == Some(&PhpType::Mixed);
+    // A reference cell whose storage is boxed `Mixed` (a by-reference call into a `mixed &$v`
+    // parameter widened it) holds whatever the callee wrote: the checker's `?int` view of the read
+    // does not describe it, and loading the cell as a tagged scalar echoed its pointer as a number.
+    let boxed_cell = ctx.local_slots.get(name).is_some_and(|slot|
+        ctx.builder.function().locals[slot.as_raw() as usize].php_type.codegen_repr() == PhpType::Mixed);
     let reference_view = checked.filter(|ty| ty.codegen_repr() == PhpType::TaggedScalar
-        && ctx.is_ref_bound_local(name)).cloned();
+        && ctx.is_ref_bound_local(name) && !boxed_cell).cloned();
     let physical = reference_view.or_else(|| ctx.local_slots.get(name).and_then(|slot| {
         let local = &ctx.builder.function().locals[slot.as_raw() as usize];
         (local.ir_type == IrType::TaggedScalar).then(|| local.php_type.clone())
