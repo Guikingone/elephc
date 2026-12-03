@@ -433,6 +433,7 @@ fn emit_user_function(
         false,
         Some(epilogue_label),
     );
+    frame::drop_inert_cleanup_activation(&mut ctx);
     frame::emit_function_prologue_with_label(&mut ctx, &entry_label)?;
     emit_blocks(&mut ctx)?;
     frame::emit_function_epilogue(&mut ctx);
@@ -600,6 +601,7 @@ fn emit_class_method(
         false,
         Some(epilogue_label),
     );
+    frame::drop_inert_cleanup_activation(&mut ctx);
     frame::emit_function_prologue_with_label(&mut ctx, &entry_label)?;
     emit_blocks(&mut ctx)?;
     frame::emit_function_epilogue(&mut ctx);

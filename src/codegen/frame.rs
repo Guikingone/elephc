@@ -785,6 +785,43 @@ pub(super) fn emit_exception_cleanup_callback(
     ctx.unwinding_cleanup = false;
 }
 
+/// Drops the exceptional-cleanup activation of a frame whose cleanup callback would be empty.
+///
+/// Publishing an activation costs a handful of stores and two global writes per call, which
+/// dominates small recursive functions. A frame that owns no refcounted local, reference cell,
+/// hash-entry reference or eval scope has nothing for the unwinder to release, so it does not
+/// need to sit on the activation chain: a throw simply walks past it. Destructors, coroutine
+/// modules (whose collector visits frame owners), instrumented builds and frames that publish a
+/// backtrace reader keep their activation.
+pub(super) fn drop_inert_cleanup_activation(ctx: &mut FunctionContext<'_>) {
+    if !ctx.exception_cleanup_activation
+        || ctx.is_main
+        || is_destructor(ctx.function)
+        || ctx.module.required_runtime_features.fiber
+        || ctx.module.required_runtime_features.generator
+        || ctx.shared.instrument.is_on()
+    {
+        return;
+    }
+    let has_hash_entry_refs = ctx
+        .function
+        .locals
+        .iter()
+        .any(|local| ctx.local_slot_ever_stores_ref_cell_pointer(local.id));
+    if has_hash_entry_refs
+        || !function_cleanup_locals(ctx, None).is_empty()
+        || !ref_cell_owner_locals(ctx).is_empty()
+        || !eval_scope_locals(ctx).is_empty()
+        || !eval_context_locals(ctx).is_empty()
+    {
+        return;
+    }
+    ctx.exception_cleanup_activation = false;
+    if !ctx.backtrace_activation {
+        ctx.exception_activation_offset = None;
+    }
+}
+
 /// Retains a mutable by-value parameter so its frame slot has one callee-owned reference.
 fn retain_owned_parameter_local(emitter: &mut Emitter, offset: usize, ty: &PhpType) {
     abi::emit_load(emitter, ty, offset);
