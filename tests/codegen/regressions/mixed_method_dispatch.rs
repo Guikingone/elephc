@@ -112,7 +112,7 @@ echo receiver()->accept(dependency());
 /// boxed non-object before exposing an invalid payload through the object ABI.
 #[test]
 fn test_mixed_receiver_rejects_non_object_for_typed_method_parameter() {
-    let out = compile_and_run_capture(
+    let out = compile_and_run_capture_php_stdout(
         r#"<?php
 class Dependency {}
 class Consumer {

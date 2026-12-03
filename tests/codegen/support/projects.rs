@@ -57,6 +57,11 @@ fn generate_project_asm(
         .map(|path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
         .map(|path| path.display().to_string())
         .collect();
+    // Like the single-file harness: runtime diagnostics stay on stderr so assertions can tell them
+    // from program output (the shipped default is php CLI's stdout; `--ini display_errors=...`
+    // through `set_ini_overrides` names another mode).
+    ir_module.display_errors_startup =
+        Some(elephc::codegen_support::startup_display_errors().unwrap_or(2));
     ir_module.declared_class_source_files = sources.autoload.class_likes;
     ir_module.declared_function_source_files = sources.autoload.functions;
     ir_module.declared_class_source_files.extend(sources.included.class_likes);

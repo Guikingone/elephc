@@ -494,7 +494,7 @@ sum3(...first(), ...second(), c: last());
 /// fires after the spread and named args are evaluated; stdout is "sc" and stderr names the duplicate.
 #[test]
 fn test_named_arguments_after_spread_evaluate_later_named_before_runtime_error() {
-    let out = compile_and_run_capture(
+    let out = compile_and_run_capture_php_stdout(
         r#"<?php
 function args() {
     echo "s";
