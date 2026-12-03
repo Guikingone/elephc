@@ -209,7 +209,10 @@ fn lower_type_variant(
                 "object" => EvalParameterTypeVariant::Object,
                 "mixed" => EvalParameterTypeVariant::Mixed,
                 "null" => return Some(None),
-                "true" => EvalParameterTypeVariant::Class(scope.class_name(&name)),
+                // The mirror of `TypeExpr::False` above: the standalone `true` type is the generic
+                // atom, so the shared value check accepts only the boolean `true`, not a class
+                // named "true".
+                "true" => EvalParameterTypeVariant::Generic(elephc_generics::Type::atom("true")),
                 name @ ("self" | "parent") if relative != RelativeTypes::None => {
                     EvalParameterTypeVariant::Class(name.to_owned())
                 }
