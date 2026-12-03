@@ -973,6 +973,15 @@ impl Checker {
             (PhpType::Union(_), _) | (_, PhpType::Union(_)) => {
                 normalize_union_members(vec![a.clone(), b.clone()])
             }
+            // A string beside an int or a float is two distinct values, not a width: php returns
+            // `5` as `int(5)` from a function whose other return is a string, and `"5"` is a
+            // different value. Folding them into `string` turned `ZipArchive::$numFiles` (an
+            // untyped `__get` that answers ints and strings) into `"2"`. Same carrying shape as
+            // the `false`/`bool` arms above: a boxed union keeps each arm's own tag.
+            (PhpType::Str, member @ (PhpType::Int | PhpType::Float))
+            | (member @ (PhpType::Int | PhpType::Float), PhpType::Str) => {
+                union_return_type(&PhpType::Str, member.clone())
+            }
             // `string`/`float` absorb only the SCALARS they can stand for. An array, object,
             // callable, `mixed` or union is not a string: `if (is_array($x)) { return [1]; }
             // return "x";` inferred `string` and returned "Array" (with a conversion warning) for
