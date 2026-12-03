@@ -272,6 +272,15 @@ fn property_exists_for_class(
     class_info: &ClassInfo,
     property_name: &str,
 ) -> bool {
+    // Compiler-owned slots are not part of the PHP surface: the same answer
+    // `static_property_exists_on_class_info` gives for a class known at compile time.
+    if property_name.starts_with("__elephc_cursor_")
+        || elephc_builtin_contract::lookup_class(class_name)
+            .is_some_and(|class| class.property_is_hidden(property_name))
+        || super::is_uri_opaque_handle(class_name, property_name)
+    {
+        return false;
+    }
     property_visible_from_class_string(
         class_name,
         property_name,
