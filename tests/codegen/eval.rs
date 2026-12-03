@@ -36797,3 +36797,85 @@ echo json_encode($d), "|", json_encode($c), "\n";');
     );
     assert_eq!(out, "{\"x\":[]}|[]\n{\"x\":{\"y\":1}}|{\"y\":1}\n");
 }
+
+/// The standalone `true` and `false` types accept only their own boolean, in a parameter and a
+/// return, in weak mode; `?true` adds null and the unions coerce like their other member (php -n).
+#[test]
+fn test_eval_standalone_true_and_false_types_follow_php() {
+    let out = compile_and_run(
+        r#"<?php
+eval('
+function t1(): true { return true; }
+function f1(): false { return false; }
+function tp(true $v): string { return "t"; }
+function fp(false $v): string { return "f"; }
+function nt(?true $v): string { return var_export($v, true); }
+function ti(true|int $v) { return var_export($v, true); }
+function fs(false|string $v) { return var_export($v, true); }
+echo var_export(t1(), true), var_export(f1(), true), tp(true), fp(false), nt(null), "|";
+foreach ([["tp", 1], ["tp", "1"], ["fp", 0], ["fp", null], ["tp", false], ["nt", 1]] as [$f, $a]) {
+    try { echo $f($a); } catch (TypeError $e) { echo "TE:", $f, ";"; }
+}
+echo "|", ti("1"), ti(true), ti(0.0), "|", fs(5), fs(false), fs("a");
+');
+"#,
+    );
+    assert_eq!(
+        out,
+        "truefalsetfNULL|TE:tp;TE:tp;TE:fp;TE:fp;TE:tp;TE:nt;|1true0|'5'false'a'"
+    );
+}
+
+/// Arrow functions parse and run in eval: plain, by-value capture, nested, static, typed.
+#[test]
+fn test_eval_arrow_functions_plain_capturing_nested_static_and_typed() {
+    let out = compile_and_run(
+        r#"<?php
+eval('
+$plain = function (int $n) { return $n + 1; };
+$captured = 5;
+$cap = fn ($x) => $x + $captured;
+$nested = fn ($x) => fn ($y) => $x * $y;
+$static = static fn (int $x): int => $x * 2;
+$typed = fn (string $s): string => strtoupper($s);
+echo $plain(1), "|", $cap(2), "|", $nested(3)(4), "|", $static(21), "|", $typed("ab"), "|", implode(",", array_map(fn ($v) => $v * $captured, [1, 2])), "\n";
+$captured = 100;
+echo $cap(1), "|", (fn () => 7)(), "|", (new ReflectionFunction($static))->isStatic() ? "s" : "n", "\n";
+');
+"#,
+    );
+    assert_eq!(out, "2|7|12|42|AB|5,10\n6|7|s\n");
+}
+
+/// A literal eval fragment that calls `preg_*` links the regex runtime on its own; no compiled
+/// call names it (php -n prints `1|34|a_b_c|x,y,z`).
+#[test]
+fn test_eval_only_preg_builtins_link_the_regex_runtime() {
+    let out = compile_and_run(
+        r#"<?php
+eval('echo preg_match("/(\d+)-(\d+)/", "ab 12-34", $m), "|", $m[2], "|", preg_replace("/\s+/", "_", "a b  c"), "|", implode(",", preg_split("/,/", "x,y,z"));');
+"#,
+    );
+    assert_eq!(out, "1|34|a_b_c|x,y,z");
+}
+
+/// A constructor-only PHPDoc template written over several lines specializes the class: the
+/// replay must not read the unchanged docblock again and turn the specialization generic.
+#[test]
+fn test_eval_constructor_docblock_template_specializes_the_class() {
+    let out = compile_and_run(
+        r#"<?php
+eval('
+class DocCtorItem {
+    /**
+     * @template U
+     * @param U $value
+     */
+    public function __construct(public $value) {}
+}
+echo (new DocCtorItem("a"))->value, (new DocCtorItem(3))->value;
+');
+"#,
+    );
+    assert_eq!(out, "a3");
+}
