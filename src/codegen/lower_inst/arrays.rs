@@ -805,7 +805,7 @@ fn lower_hash_elem_ref_cell_aarch64(
     let done = ctx.next_label("hash_elem_ref_done");
     receiver.prepare_consuming_storeback(ctx, hash)?;
     ctx.load_value_to_reg(hash, "x0")?;
-    abi::emit_call_label(ctx.emitter, "__rt_hash_to_mixed");
+    abi::emit_call_label(ctx.emitter, "__rt_hash_to_mixed_once");
     ctx.store_result_value(hash)?;
     receiver.store_back_container_writeback(ctx, hash)?;
     super::hashes::materialize_hash_key_aarch64(ctx, key)?;
@@ -855,7 +855,7 @@ fn lower_hash_elem_ref_cell_x86_64(
     let done = ctx.next_label("hash_elem_ref_done");
     receiver.prepare_consuming_storeback(ctx, hash)?;
     ctx.load_value_to_reg(hash, "rdi")?;
-    abi::emit_call_label(ctx.emitter, "__rt_hash_to_mixed");
+    abi::emit_call_label(ctx.emitter, "__rt_hash_to_mixed_once");
     ctx.store_result_value(hash)?;
     receiver.store_back_container_writeback(ctx, hash)?;
     super::hashes::materialize_hash_key_x86_64(ctx, key)?;

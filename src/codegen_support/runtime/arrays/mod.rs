@@ -534,7 +534,7 @@ pub use hash_spread::emit_hash_spread;
 /// Emit hash spread (array-literal flatten) helper.
 pub use hash_sum_mixed::emit_hash_sum_mixed;
 /// Emit boxed-Mixed associative-array sum helper.
-pub use hash_to_mixed::emit_hash_to_mixed;
+pub use hash_to_mixed::{emit_hash_to_mixed, emit_hash_to_mixed_once};
 /// Emit hash-to-Mixed conversion helper.
 pub use hash_union::emit_hash_union;
 /// Emit hash union helper.

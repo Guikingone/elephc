@@ -20,6 +20,46 @@ use crate::codegen_support::platform::Arch;
 use crate::codegen_support::sentinels::{emit_branch_if_null_container, POINTER_ARRAY_VALUE_TYPE};
 
 
+/// Emits `__rt_hash_to_mixed_once`, which widens a hash only while its header is not Mixed yet.
+///
+/// A by-reference element binding (`$r = &$map[$k]`) needs a unique hash whose values are boxed
+/// Mixed, and `__rt_hash_entry_make_reference` boxes the one entry it promotes whatever its tag.
+/// Once the header carries value_type 7, a whole-table pass would only revisit entries the first
+/// pass already converted, making every repeated binding O(n). This entry splits a shared table
+/// like the full converter and skips the walk when the header is already Mixed.
+pub fn emit_hash_to_mixed_once(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: hash_to_mixed_once ---");
+    emitter.label_global("__rt_hash_to_mixed_once");
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("stp x29, x30, [sp, #-16]!");                   // save frame pointer and return address around the split
+            emitter.instruction("mov x29, sp");                                 // establish the helper frame
+            emitter.instruction("bl __rt_hash_ensure_unique");                  // split a shared hash before any entry can be rewritten
+            emitter.instruction("ldp x29, x30, [sp], #16");                     // restore frame pointer and return address
+            emit_branch_if_null_container(emitter, "x0", "x9", "__rt_hash_to_mixed_once_done");
+            emitter.instruction("ldr x9, [x0, #16]");                           // read the hash header value_type
+            emitter.instruction("cmp x9, #7");                                  // was the table already widened to boxed Mixed values?
+            emitter.instruction("b.ne __rt_hash_to_mixed");                     // widen every entry of a still-typed table
+            emitter.label("__rt_hash_to_mixed_once_done");
+            emitter.instruction("ret");                                         // return the unique, already-Mixed hash
+        }
+        Arch::X86_64 => {
+            emitter.instruction("push rbp");                                    // preserve the caller frame pointer and align the stack
+            emitter.instruction("mov rbp, rsp");                                // establish the helper frame
+            emitter.instruction("call __rt_hash_ensure_unique");                // split a shared hash before any entry can be rewritten
+            emitter.instruction("pop rbp");                                     // restore the caller frame pointer
+            emit_branch_if_null_container(emitter, "rax", "r10", "__rt_hash_to_mixed_once_done");
+            emitter.instruction("cmp QWORD PTR [rax + 16], 7");                 // was the table already widened to boxed Mixed values?
+            emitter.instruction("je __rt_hash_to_mixed_once_done");             // keep the converted table as it is
+            emitter.instruction("mov rdi, rax");                                // pass the unique hash to the full converter
+            emitter.instruction("jmp __rt_hash_to_mixed");                      // widen every entry of a still-typed table
+            emitter.label("__rt_hash_to_mixed_once_done");
+            emitter.instruction("ret");                                         // return the unique, already-Mixed hash
+        }
+    }
+}
+
 /// Emits the `__rt_hash_to_mixed` runtime helper.
 /// Converts all entry payloads of an associative array to boxed Mixed cells.
 /// COW is enforced first via `__rt_hash_ensure_unique` so entries can be safely rewritten.
