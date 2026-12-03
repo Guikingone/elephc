@@ -550,7 +550,7 @@ fn test_error_call_user_func_ref_param_requires_variable() {
 /// A descriptor call cannot preserve an array element's writable reference identity yet.
 #[test]
 fn test_error_call_user_func_ref_param_rejects_array_element() {
-    expect_error(
+    expect_php_accepts(
         "<?php function bump(mixed &$value): void {} $a = [\"k\" => 1]; call_user_func(bump(...), $a[\"k\"]);",
         "cannot bind an array element by reference through callable descriptor dispatch",
     );
@@ -559,7 +559,7 @@ fn test_error_call_user_func_ref_param_rejects_array_element() {
 /// An instance-method first-class callable uses descriptor dispatch and applies the same guard.
 #[test]
 fn test_error_instance_method_fcc_ref_param_rejects_array_element() {
-    expect_error(
+    expect_php_accepts(
         "<?php class Writer { public function write(mixed &$value): void {} } $writer = new Writer(); $a = [\"k\" => 1]; ($writer->write(...))($a[\"k\"]);",
         "cannot bind an array element by reference through callable descriptor dispatch",
     );
@@ -568,7 +568,7 @@ fn test_error_instance_method_fcc_ref_param_rejects_array_element() {
 /// Branch-selected callable descriptors cannot serialize an array-element reference as a value.
 #[test]
 fn test_error_branch_selected_descriptor_ref_param_rejects_array_element() {
-    expect_error(
+    expect_php_accepts(
         "<?php class Writer { public function write(mixed &$value): void {} } $left = new Writer(); $right = new Writer(); $a = [\"k\" => 1]; ($argc > 1 ? $left->write(...) : $right->write(...))($a[\"k\"]);",
         "cannot bind an array element by reference through callable descriptor dispatch",
     );
@@ -577,7 +577,7 @@ fn test_error_branch_selected_descriptor_ref_param_rejects_array_element() {
 /// Array-loaded callable descriptors apply the same by-reference element restriction.
 #[test]
 fn test_error_array_loaded_descriptor_ref_param_rejects_array_element() {
-    expect_error(
+    expect_php_accepts(
         "<?php class Writer { public function write(mixed &$value): void {} } $writer = new Writer(); $callbacks = [$writer->write(...)]; $a = [\"k\" => 1]; $callbacks[0]($a[\"k\"]);",
         "cannot bind an array element by reference through callable descriptor dispatch",
     );
@@ -1093,7 +1093,7 @@ fn test_error_cufa_builtin_ref_argument_rejects_array_access_value() {
 /// A stored instance FCC with a runtime named spread takes the descriptor path too.
 #[test]
 fn test_error_instance_fcc_runtime_spread_rejects_array_access_ref_argument() {
-    expect_error(
+    expect_php_accepts(
         "<?php class FccSpreadWriter { public function write(mixed &$value, mixed $tail): void {} } $writer = new FccSpreadWriter(); $callback = $writer->write(...); $values = ['k' => 1]; $tail = ['tail' => 2]; $callback($values['k'], ...$tail);",
         "cannot bind an array element by reference through callable descriptor dispatch",
     );
@@ -1106,7 +1106,7 @@ fn test_error_returned_callable_ref_argument_rejects_array_access_value() {
         "<?php function target(&$value): void {} function make(): callable { return target(...); } $callback = make(); $items = ['k' => 1]; $callback($items['k']);",
         "<?php class ReturnedCallable { public function target(&$value): void {} public function make(): callable { return $this->target(...); } } $factory = new ReturnedCallable(); $callback = $factory->make(); $items = ['k' => 1]; $callback($items['k']);",
     ] {
-        expect_error(
+        expect_php_accepts(
             source,
             "cannot bind an array element by reference through callable descriptor dispatch",
         );
@@ -1122,7 +1122,7 @@ fn test_error_ref_cell_capturing_closure_rejects_array_access_ref_argument() {
         "<?php $state = 0; $items = ['k' => 1]; (function (&$value) use (&$state): void {})($items['k']);",
         "<?php $state = 0; $items = ['k' => 1]; ($callback = function (&$value) use (&$state): void {})($items['k']);",
     ] {
-        expect_error(
+        expect_php_accepts(
             source,
             "cannot bind an array element by reference through callable descriptor dispatch",
         );

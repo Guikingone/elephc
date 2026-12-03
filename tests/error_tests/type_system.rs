@@ -303,7 +303,7 @@ fn test_foreach_accepts_plain_objects_and_namespaced_traversable_lookalikes() {
 /// Input: `function f(Iterator $items) { foreach ($items as &$value) {} }`
 #[test]
 fn test_error_by_reference_foreach_rejects_iterator_object_type() {
-    expect_error(
+    expect_php_accepts(
         "<?php function f(Iterator $items) { foreach ($items as &$value) {} }",
         "by-reference foreach over Iterator/IteratorAggregate objects",
     );
@@ -313,7 +313,7 @@ fn test_error_by_reference_foreach_rejects_iterator_object_type() {
 /// Uses a `Counter` class that implements Iterator with an int counter field.
 #[test]
 fn test_error_by_reference_foreach_rejects_concrete_iterator_object() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php
 class Counter implements Iterator {
     private int $i = 0;
@@ -333,7 +333,7 @@ foreach (new Counter() as &$value) {}
 /// Uses a `Counters` class that returns a `Counter` iterator via `getIterator()`.
 #[test]
 fn test_error_by_reference_foreach_rejects_iterator_aggregate_object() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php
 class Counter implements Iterator {
     private int $i = 0;
