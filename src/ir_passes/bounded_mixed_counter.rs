@@ -375,6 +375,14 @@ impl CounterProof {
                     // the same fast path the explicit-cast form already produces. Keeping the
                     // counter scalar avoids boxing every loop iteration just to unbox it again.
                     Op::RuntimeCall if runtime_call_accepts_integer_counter(inst, value) => {}
+                    // `$i % 97` over a boxed counter checks both operands first, so the lowering
+                    // trial holds a `mixed_arith_operands` call that only inspects them. The replay
+                    // lowers the proven integer operand without it (no boxed operand is left to
+                    // check); the IR rewrite has no such lowering, so only the trial accepts it.
+                    Op::RuntimeCall
+                        if pass.lowering_trial
+                            && is_mixed_arith_operands_check(inst)
+                            && inst.operands.get(2) != Some(&value) => {}
                     _ if readonly_calls.is_some_and(|calls| {
                         calls.get(&id).is_some_and(|positions| {
                             inst.operands.iter().enumerate()
@@ -935,6 +943,18 @@ fn runtime_call_accepts_integer_counter(inst: &Instruction, value: ValueId) -> b
     inst.operands.iter().enumerate().all(|(index, operand)| {
         *operand != value || (index < allowed_position && (target != crate::ir::RuntimeFnId::Sprintf || index >= 1))
     })
+}
+
+/// Returns whether an instruction is the operand check `%`, `<<` and `>>` run beside a boxed operand.
+fn is_mixed_arith_operands_check(inst: &Instruction) -> bool {
+    use crate::ir::RuntimeCallTarget;
+    matches!(
+        &inst.immediate,
+        Some(Immediate::RuntimeCall(
+            RuntimeCallTarget::Function(crate::ir::RuntimeFnId::MixedArithOperands)
+                | RuntimeCallTarget::ProfiledFunction { target: crate::ir::RuntimeFnId::MixedArithOperands, .. }
+        ))
+    )
 }
 
 /// Maps a counter seed producer to the checked integer opcode its trial must prove unchecked.
