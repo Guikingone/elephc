@@ -221,7 +221,7 @@ pub(super) fn lower_null_coalesce_value(ctx: &mut LoweringContext<'_, '_>, value
             ExprKind::PropertyAccess { object: inner, property: inner_property }
                 if matches!(
                     super::native_isset::property_isset_action(ctx, inner, inner_property, receiver_expr),
-                    Some(super::native_isset::IssetPropertyAction::Fallback)
+                    Some(super::native_isset::IssetPropertyAction::Fallback | super::native_isset::IssetPropertyAction::HashProbe)
                 ) =>
             {
                 let receiver = super::array_access::lower_subscript_receiver_silently(ctx, receiver_expr);

@@ -452,7 +452,7 @@ pub(super) fn lower_subscript_receiver_silently(
     if let ExprKind::PropertyAccess { object, property } = &array.kind {
         if matches!(
             super::native_isset::property_isset_action(ctx, object, property, array),
-            Some(super::native_isset::IssetPropertyAction::Fallback)
+            Some(super::native_isset::IssetPropertyAction::Fallback | super::native_isset::IssetPropertyAction::HashProbe)
         ) {
             let receiver = lower_subscript_receiver_silently(ctx, object);
             let probed = super::property_access::lower_property_fetch_mode_from_value(

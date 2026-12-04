@@ -1028,6 +1028,7 @@ pub(super) fn unset_property_access_has_direct_lowering(
                 | UnsetPropertyAction::ClearSlot
                 | UnsetPropertyAction::RemoveDynamic
                 | UnsetPropertyAction::RuntimeClass
+                | UnsetPropertyAction::Fallback
         )
     ) || unset_property_receiver_is_gradual(ctx, object, property, member)
 }
@@ -1130,11 +1131,53 @@ pub(super) fn lower_unset_property_access(
                 );
             });
         }
+        // A class that keeps undeclared names in a per-instance hash AND declares `__unset`: php
+        // removes a name the hash holds and only asks `__unset` for one it does not. The runtime
+        // name ladder cannot reach the accessor, so the presence probe decides here. A receiver
+        // that is not a plain local is not evaluated twice: it goes straight to the accessor.
+        Some(UnsetPropertyAction::Fallback) => {
+            if !matches!(object.kind, ExprKind::Variable(_)) {
+                let receiver = lower_unset_member_receiver(ctx, object, expr);
+                lower_magic_property_unset(ctx, receiver, property, expr);
+                return;
+            }
+            let name = Expr::new(ExprKind::StringLiteral(property.to_string()), expr.span);
+            let probed = super::property_access::lower_dynamic_property_fetch(
+                ctx, object, &name, PropertyFetchMode::Isset, expr,
+            );
+            let present = super::lazy_isset::probe_value_is_set(ctx, probed, expr);
+            let remove = ctx.builder.create_named_block("unset.hash_or_magic.remove", Vec::new());
+            let magic = ctx.builder.create_named_block("unset.hash_or_magic.magic", Vec::new());
+            let merge = ctx.builder.create_named_block("unset.hash_or_magic.merge", Vec::new());
+            ctx.builder.terminate(Terminator::CondBr {
+                cond: present.value,
+                then_target: remove,
+                then_args: Vec::new(),
+                else_target: magic,
+                else_args: Vec::new(),
+            });
+            ctx.builder.position_at_end(remove);
+            let receiver = lower_unset_member_receiver(ctx, object, expr);
+            let data = ctx.intern_string(property);
+            ctx.emit_void(
+                Op::PropUnset,
+                vec![receiver.value],
+                Some(Immediate::Data(data)),
+                Op::PropUnset.default_effects(),
+                Some(expr.span),
+            );
+            branch_to(ctx, merge);
+            ctx.builder.position_at_end(magic);
+            let receiver = lower_unset_member_receiver(ctx, object, expr);
+            lower_magic_property_unset(ctx, receiver, property, expr);
+            branch_to(ctx, merge);
+            ctx.builder.position_at_end(merge);
+        }
         Some(UnsetPropertyAction::RuntimeClass) => {
             let name = Expr::new(ExprKind::StringLiteral(property.to_string()), expr.span);
             lower_unset_dynamic_property_access(ctx, object, &name, expr);
         }
-        Some(UnsetPropertyAction::Fallback) | None => {}
+        None => {}
     }
 }
 
@@ -1167,10 +1210,17 @@ pub(super) fn unset_dynamic_property_access_has_direct_lowering(
     // keeps non-objects out and then dispatches on the runtime class id, so both are lowerable.
     // So does a receiver typed only `object`: its class is unknown, and the backend dispatches it
     // on the runtime class id like a boxed one (`function f(object $o, string $n) { unset($o->$n); }`).
-    matches!(
-        unset_operand_type(ctx, object).codegen_repr(),
-        PhpType::Mixed | PhpType::Union(_) | PhpType::Object(_)
-    )
+    let receiver_ty = unset_operand_type(ctx, object).codegen_repr();
+    // An untyped property holding the default null (`public $resource;`) reads as `null` here, yet
+    // its runtime value is whatever was stored: `unset($this->resource->{$key})` dispatches on it
+    // like a boxed receiver.
+    let untyped_property_receiver = receiver_ty == PhpType::Void
+        && matches!(
+            object.kind,
+            ExprKind::PropertyAccess { .. } | ExprKind::NullsafePropertyAccess { .. }
+        );
+    untyped_property_receiver
+        || matches!(receiver_ty, PhpType::Mixed | PhpType::Union(_) | PhpType::Object(_))
 }
 
 /// Predicts unset receiver/member results while preserving narrow builtin name hints.

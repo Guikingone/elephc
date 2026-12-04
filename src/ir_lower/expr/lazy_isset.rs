@@ -455,7 +455,7 @@ pub(super) fn lower_lazy_empty_without_native(
         // dynamic properties): `empty()` is a silent fetch there too, never `Undefined property`.
         if matches!(
             property_isset_action(ctx, object, property, &args[0]),
-            Some(IssetPropertyAction::Fallback)
+            Some(IssetPropertyAction::Fallback | IssetPropertyAction::HashProbe)
         ) {
             // The fetch is quiet in php, so an eval-owned receiver's uninitialized typed property
             // must read as empty here too: the bridge raises for it unless the mode is on.
