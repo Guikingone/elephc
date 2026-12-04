@@ -1925,7 +1925,21 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
 
     /// Records a runtime layout change independently of the frame slot's storage metadata.
     fn record_array_storage_conversion(&mut self, name: &str, ty: &PhpType) {
-        if let Some(target) = array_storage_conversion(self.local_types.get(name), ty) {
+        // A concrete array local that becomes boxed `Mixed` (php's `$a = $a ?? []` vivification
+        // of a reference root) is a representation change of the same kind as becoming a PHP
+        // `array`: record it as that, so the enclosing region boxes the local at its entry and a
+        // sibling branch that never executes the conversion reads the same representation.
+        let boxed_array = ty.codegen_repr() == PhpType::Mixed
+            && matches!(
+                self.local_types.get(name).map(PhpType::codegen_repr),
+                Some(PhpType::Array(_) | PhpType::AssocArray { .. })
+            );
+        let conversion = if boxed_array {
+            Some(PhpType::php_array())
+        } else {
+            array_storage_conversion(self.local_types.get(name), ty)
+        };
+        if let Some(target) = conversion {
             let joined = self.array_conversions.get(name).map_or(target.clone(), |previous| {
                 join_array_storage_conversion(previous, &target)
             });
