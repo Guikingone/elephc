@@ -161,10 +161,19 @@ var_dump(setlocale(LC_CTYPE, "0"));
 /// `array|string|null` contract (issue #2404).
 #[test]
 fn test_setlocale_strict_rejects_scalar_locale_arguments() {
+    // A directly written call throws php's TypeError at run time (php -n 8.5 prints
+    // `Fatal error: Uncaught TypeError: setlocale(): Argument #2 ($locales) must be of type
+    // array|string|null, <int|float|true> given`), so the program compiles and runs.
+    for (literal, given) in [("0", "int"), ("1.5", "float"), ("true", "true")] {
+        let source = format!("<?php declare(strict_types=1); setlocale(LC_ALL, {literal});");
+        let out = compile_and_run_capture(&source);
+        assert!(!out.success, "{source}");
+        let expected = format!(
+            "setlocale(): Argument #2 ($locales) must be of type array|string|null, {given} given"
+        );
+        assert!(out.stderr.contains(&expected) || out.stdout.contains(&expected), "{source}: {}", out.stderr);
+    }
     for source in [
-        "<?php declare(strict_types=1); setlocale(LC_ALL, 0);",
-        "<?php declare(strict_types=1); setlocale(LC_ALL, 1.5);",
-        "<?php declare(strict_types=1); setlocale(LC_ALL, true);",
         "<?php declare(strict_types=1); $f = setlocale(...); $f(LC_ALL, 0);",
         "<?php declare(strict_types=1); $f = setlocale(...); ($f)(LC_ALL, 0);",
         "<?php declare(strict_types=1); (setlocale(...))(LC_ALL, 0);",
@@ -194,6 +203,26 @@ fn test_setlocale_strict_rejects_scalar_locale_arguments() {
         let error = compile_expect_type_error(source);
         assert!(error.contains("$rest"), "{source}: {error}");
     }
+}
+
+/// Verifies a user function declared `array|string|null` rejects an int under strict types the
+/// way php does (`f(): Argument #1 ($x) must be of type array|string|null, int given`) and
+/// still accepts a string, an array and null.
+#[test]
+fn test_strict_array_string_null_union_rejects_scalars_that_are_not_members() {
+    let out = compile_and_run_capture(
+        r#"<?php
+declare(strict_types=1);
+function f(array|string|null $x): string { return gettype($x); }
+echo f("a"), f([1]), f(null), "\n";
+try { echo f(5); } catch (TypeError $e) { echo strstr($e->getMessage(), ", called", true), "\n"; }
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "stringarrayNULL\nf(): Argument #1 ($x) must be of type array|string|null, int given\n"
+    );
 }
 
 /// Verifies a literal unpack keeps the strict check a directly written argument gets for

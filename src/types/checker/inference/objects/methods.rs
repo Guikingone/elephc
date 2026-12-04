@@ -3165,6 +3165,10 @@ pub(crate) fn php_declared_type_spelling(ty: &PhpType) -> String {
                 .filter(|member| !matches!(member, PhpType::Void))
                 .map(php_declared_type_spelling)
                 .collect();
+            // A packed and a hash array are one `array` to php: `array|string|null` is stored as
+            // both array storage kinds plus the scalars and must not print `array|array|...`.
+            let mut seen = std::collections::HashSet::new();
+            named.retain(|name| seen.insert(name.clone()));
             let nullable = members.iter().any(|member| matches!(member, PhpType::Void));
             match (named.len(), nullable) {
                 (1, true) => format!("?{}", named.remove(0)),
