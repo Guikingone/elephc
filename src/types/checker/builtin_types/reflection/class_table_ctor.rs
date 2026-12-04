@@ -365,8 +365,8 @@ fn missing_class_exception() -> Stmt {
 pub(super) fn table_constructor(kind: TableConstructor) -> ClassMethod {
     let mut body: Vec<Stmt> = Vec::new();
     if kind == TableConstructor::Object {
-        body.push(s_assign("name", e_call("get_class", vec![e_var("class_name")])));
-        body.push(s_prop_assign(e_this(), "__object", e_var("class_name")));
+        body.push(s_assign("name", e_call("get_class", vec![e_var("object")])));
+        body.push(s_prop_assign(e_this(), "__object", e_var("object")));
     } else {
         body.push(s_if(
             e_call("is_object", vec![e_var("class_name")]),
@@ -450,7 +450,7 @@ pub(super) fn table_constructor(kind: TableConstructor) -> ClassMethod {
         None,
     ));
     let (param, ty) = match kind {
-        TableConstructor::Object => ("class_name", Some(super::ast_literals::object_type())),
+        TableConstructor::Object => ("object", Some(super::ast_literals::object_type())),
         _ => ("class_name", Some(super::ast_literals::mixed_type())),
     };
     ClassMethod {
