@@ -55,12 +55,14 @@ pub fn emit_elem_ref_cell(emitter: &mut Emitter) {
         emit_elem_ref_cell_x86_64(emitter);
         emit_ref_copy_slot_x86_64(emitter);
         emit_mixed_elem_ref_cell_x86_64(emitter);
+        emit_ref_marker_from_hash_cell_x86_64(emitter);
         return;
     }
     emit_ref_slot_cell_aarch64(emitter);
     emit_elem_ref_cell_aarch64(emitter);
     emit_ref_copy_slot_aarch64(emitter);
     emit_mixed_elem_ref_cell_aarch64(emitter);
+    emit_ref_marker_from_hash_cell_aarch64(emitter);
 }
 
 /// `__rt_mixed_elem_ref_cell`: `__rt_elem_ref_cell` for a container held in a Mixed box.
@@ -442,6 +444,9 @@ fn emit_elem_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x2, [sp, #16]");                                   // reload key_hi
     emitter.instruction("bl __rt_hash_get");                                    // x0=found, x1=value_lo, x2=value_hi, x3=value_tag
     emitter.instruction("cbz x0, __rt_elem_ref_cell_hash_null");                // a missing key becomes a reference to null
+    emitter.instruction("ldr x9, [x4, #40]");                                   // the matching entry's own value tag (hash_get dereferences a reference entry)
+    emitter.instruction("cmp x9, #11");                                         // does the entry already join a PHP reference set?
+    emitter.instruction("b.eq __rt_elem_ref_cell_hash_entry_cell");             // share the entry's managed cell, never a copy of its value
     emitter.instruction("cmp x3, #7");                                          // is the entry a box?
     emitter.instruction("b.ne __rt_elem_ref_cell_hash_typed");                  // a raw entry is boxed first
     emitter.instruction("cbz x1, __rt_elem_ref_cell_hash_null");                // a legacy null box pointer is null
@@ -489,6 +494,19 @@ fn emit_elem_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_hash_set");                                    // splits a shared hash, releases the replaced value
     emitter.instruction("str x0, [sp, #0]");                                    // the container to store back
     emitter.instruction("ldr x0, [sp, #32]");                                   // the cell
+    emitter.instruction("bl __rt_incref");                                      // the caller's share
+    emitter.instruction("b __rt_elem_ref_cell_return");                         // done
+    emitter.label("__rt_elem_ref_cell_hash_entry_cell");
+    emitter.instruction("ldr x1, [x4, #24]");                                   // the entry's reference cell
+    emitter.instruction("str x1, [sp, #24]");                                   // keep it across the split
+    emitter.instruction("ldr x0, [sp, #0]");                                    // reload the hash
+    emitter.instruction("bl __rt_hash_ensure_unique");                          // split a shared hash as the setter path does, consuming one owner
+    emitter.instruction("ldr x9, [sp, #0]");                                    // the hash before the split
+    emitter.instruction("str x0, [sp, #0]");                                    // the container to store back
+    emitter.instruction("cmp x0, x9");                                          // did the split hand back a private copy?
+    emitter.instruction("b.ne __rt_elem_ref_cell_dispatch");                    // look the element up again there: an orphaned reference was separated
+    emitter.instruction("ldr x0, [sp, #24]");                                   // the entry's cell
+    emitter.instruction("str x0, [sp, #32]");                                   // keep it for the return
     emitter.instruction("bl __rt_incref");                                      // the caller's share
     emitter.instruction("b __rt_elem_ref_cell_return");                         // done
     emitter.label("__rt_elem_ref_cell_hash_existing");
@@ -639,6 +657,8 @@ fn emit_elem_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_hash_get");                                  // rax=found, rdi=value_lo, rsi=value_hi, rcx=value_tag
     emitter.instruction("test rax, rax");                                       // is the key present?
     emitter.instruction("jz __rt_elem_ref_cell_hash_null");                     // a missing key becomes a reference to null
+    emitter.instruction("cmp QWORD PTR [r8 + 40], 11");                         // the matching entry's own value tag (hash_get dereferences a reference entry)
+    emitter.instruction("je __rt_elem_ref_cell_hash_entry_cell");               // share the entry's managed cell, never a copy of its value
     emitter.instruction("cmp rcx, 7");                                          // is the entry a box?
     emitter.instruction("jne __rt_elem_ref_cell_hash_typed");                   // a raw entry is boxed first
     emitter.instruction("test rdi, rdi");                                       // a legacy null box pointer is null
@@ -689,6 +709,19 @@ fn emit_elem_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [rbp - 40]");                       // the cell
     emitter.instruction("call __rt_incref");                                    // the caller's share
     emitter.instruction("jmp __rt_elem_ref_cell_return");                       // done
+    emitter.label("__rt_elem_ref_cell_hash_entry_cell");
+    emitter.instruction("mov rdi, QWORD PTR [r8 + 24]");                        // the entry's reference cell
+    emitter.instruction("mov QWORD PTR [rbp - 32], rdi");                       // keep it across the split
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the hash
+    emitter.instruction("call __rt_hash_ensure_unique");                        // split a shared hash as the setter path does, consuming one owner
+    emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // the hash before the split
+    emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // the container to store back
+    emitter.instruction("cmp rax, r10");                                        // did the split hand back a private copy?
+    emitter.instruction("jne __rt_elem_ref_cell_dispatch");                     // look the element up again there: an orphaned reference was separated
+    emitter.instruction("mov rax, QWORD PTR [rbp - 32]");                       // the entry's cell
+    emitter.instruction("mov QWORD PTR [rbp - 40], rax");                       // keep it for the return
+    emitter.instruction("call __rt_incref");                                    // the caller's share
+    emitter.instruction("jmp __rt_elem_ref_cell_return");                       // done
     emitter.label("__rt_elem_ref_cell_hash_existing");
     emitter.instruction("mov QWORD PTR [rbp - 32], rdi");                       // keep the marker box across the split
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the hash
@@ -707,4 +740,64 @@ fn emit_elem_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rdx, QWORD PTR [rbp - 40]");                       // return the cell
     emitter.instruction("leave");                                               // release the helper frame
     emitter.instruction("ret");                                                 // return (rax = container, rdx = cell)
+}
+
+/// `__rt_ref_marker_from_hash_cell`: the list element a hash entry's reference cell becomes when
+/// its value is copied into an indexed container (`array_values`, `array_unique`, `array_pad`).
+///
+/// A hash entry that joins a reference set stores value tag 11 over a managed reference cell; a
+/// list element stores the marker `{13, cell, 7}` over the SAME kind of cell, so the copy wraps the
+/// cell itself and the two containers stay one PHP reference. A reference only the hash holds is
+/// no reference at all (php copies its value), so a singleton cell hands back a clone of its value.
+/// - in `x0`/`rdi` = the entry's cell (borrowed); out `x0`/`rax` = an owned Mixed box for the slot.
+fn emit_ref_marker_from_hash_cell_aarch64(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: ref_marker_from_hash_cell ---");
+    emitter.label_global("__rt_ref_marker_from_hash_cell");
+    emitter.instruction("sub sp, sp, #32");                                     // reserve the helper frame
+    emitter.instruction("stp x29, x30, [sp, #16]");                             // save frame pointer and return address
+    emitter.instruction("add x29, sp, #16");                                    // establish the helper frame pointer
+    emitter.instruction("str x0, [sp, #0]");                                    // keep the cell across the calls
+    emitter.instruction("ldr w9, [x0, #-12]");                                  // how many holders the reference has
+    emitter.instruction("cmp w9, #1");                                          // only the hash entry?
+    emitter.instruction("b.ne __rt_ref_marker_from_hash_cell_share");           // a bound reference stays one in the list
+    emitter.instruction("ldr x0, [x0]");                                        // the singleton's value box
+    emitter.instruction("bl __rt_mixed_clone");                                 // copy the PHP value, detached from the cell
+    emitter.instruction("b __rt_ref_marker_from_hash_cell_done");               // hand back the owned clone
+    emitter.label("__rt_ref_marker_from_hash_cell_share");
+    emitter.instruction("bl __rt_incref");                                      // the marker owns one share of the cell
+    emitter.instruction("ldr x1, [sp, #0]");                                    // the marker's payload is the cell
+    emitter.instruction(&format!("mov x0, #{}", ARRAY_LOCAL_REF_CELL_TAG));     // marker tag: the element owns a share of a cell
+    emitter.instruction("mov x2, #7");                                          // the cell's value is a boxed Mixed handle
+    emitter.instruction("bl __rt_mixed_from_value");                            // x0 = the marker box (tag 13 retains nothing)
+    emitter.label("__rt_ref_marker_from_hash_cell_done");
+    emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #32");                                     // release the helper frame
+    emitter.instruction("ret");                                                 // return the owned box in x0
+}
+
+fn emit_ref_marker_from_hash_cell_x86_64(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: ref_marker_from_hash_cell ---");
+    emitter.label_global("__rt_ref_marker_from_hash_cell");
+    emitter.instruction("push rbp");                                            // preserve the caller frame pointer
+    emitter.instruction("mov rbp, rsp");                                        // establish a stable frame base
+    emitter.instruction("sub rsp, 16");                                         // reserve the cell slot (keeps the stack aligned)
+    emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // keep the cell across the calls
+    emitter.instruction("cmp DWORD PTR [rdi - 12], 1");                         // is the hash entry the reference's only holder?
+    emitter.instruction("jne __rt_ref_marker_from_hash_cell_share");            // a bound reference stays one in the list
+    emitter.instruction("mov rax, QWORD PTR [rdi]");                            // the singleton's value box
+    emitter.instruction("call __rt_mixed_clone");                               // copy the PHP value, detached from the cell
+    emitter.instruction("jmp __rt_ref_marker_from_hash_cell_done");             // hand back the owned clone
+    emitter.label("__rt_ref_marker_from_hash_cell_share");
+    emitter.instruction("mov rax, rdi");                                        // the marker owns one share of the cell
+    emitter.instruction("call __rt_incref");                                    // retain the cell
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // the marker's payload is the cell
+    emitter.instruction(&format!("mov eax, {}", ARRAY_LOCAL_REF_CELL_TAG));     // marker tag: the element owns a share of a cell
+    emitter.instruction("mov esi, 7");                                          // the cell's value is a boxed Mixed handle
+    emitter.instruction("call __rt_mixed_from_value");                          // rax = the marker box (tag 13 retains nothing)
+    emitter.label("__rt_ref_marker_from_hash_cell_done");
+    emitter.instruction("add rsp, 16");                                         // release the cell slot
+    emitter.instruction("pop rbp");                                             // restore the caller frame pointer
+    emitter.instruction("ret");                                                 // return the owned box in rax
 }
