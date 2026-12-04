@@ -526,6 +526,16 @@ pub(crate) fn html_errors_enabled() -> bool {
         .is_some_and(|(_, value)| ini_truthy(value))
 }
 
+/// Reports whether fatal errors such as the memory-limit one print their `Stack trace:` block.
+///
+/// php 8.5's `fatal_error_backtraces` defaults to on; php-src's run-tests passes `=0`. The last
+/// directive wins.
+pub(crate) fn fatal_error_backtraces_enabled() -> bool {
+    ini_overrides().iter().rev()
+        .find(|(name, _)| name.eq_ignore_ascii_case("fatal_error_backtraces"))
+        .is_none_or(|(_, value)| ini_truthy(value))
+}
+
 /// Returns the compiled binary's nonempty `open_basedir` roots, unparsed.
 ///
 /// PHP applies the last `open_basedir` directive, and the message it prints repeats the value

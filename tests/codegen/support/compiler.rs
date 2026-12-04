@@ -1682,6 +1682,18 @@ pub(crate) fn compile_and_run_capture_with_ini(
     compile_and_run_capture(source)
 }
 
+/// Compiles and runs a fixture with compiler-level INI overrides and an explicit heap capacity.
+pub(crate) fn compile_and_run_capture_with_ini_and_heap_size(
+    source: &str,
+    ini: &[(String, String)],
+    heap_size: usize,
+) -> ProgramOutput {
+    TEST_INI_OVERRIDES.with(|slot| *slot.borrow_mut() = ini.to_vec());
+    elephc::codegen::set_ini_overrides(ini.to_vec());
+    let _guard = IniOverrideGuard;
+    compile_and_run_capture_with_heap_size(source, heap_size)
+}
+
 /// Compiles and runs a fixture with the same explicit regex capability as `--with-regex`.
 pub(crate) fn compile_and_run_with_regex(source: &str) -> String {
     compile_and_run_with_heap_size_and_optional_regex(source, 8_388_608, true)

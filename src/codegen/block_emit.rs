@@ -2183,6 +2183,12 @@ fn emit_main_function(
         abi::emit_load_int_immediate(ctx.emitter, result, encoded);
         abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_display_errors", 0);
     }
+    if !crate::codegen_support::fatal_error_backtraces_enabled() {
+        // `fatal_error_backtraces=0`: the memory-limit fatal omits php 8.5's `Stack trace:` block.
+        let result = abi::int_result_reg(ctx.emitter);
+        abi::emit_load_int_immediate(ctx.emitter, result, 1);
+        abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_fatal_backtraces_off", 0);
+    }
     if module.required_runtime_features.mbstring || module.required_runtime_features.eval_bridge {
         if module.mbstring_startup.is_some() {
             abi::emit_call_label(ctx.emitter, "__rt_mbstring_startup");

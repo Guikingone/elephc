@@ -627,7 +627,23 @@ fn emit_fatal_memory_limit(emitter: &mut Emitter) {
     emit_fatal_call(emitter, "__rt_fatal_raw_site_file");
     emit_fatal_piece(emitter, "_fatal_on_line", 2);
     emit_fatal_call(emitter, "__rt_fatal_raw_site_line");
+    // `fatal_error_backtraces=0` ends the report at the line number, with just the newline.
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_fatal_backtraces_off", 0);
+            emitter.instruction("cbnz x9, __rt_fatal_memory_limit_no_trace");   // the trace block is switched off
+        }
+        Arch::X86_64 => {
+            abi::emit_load_symbol_to_reg(emitter, "r9", "_rt_fatal_backtraces_off", 0);
+            emitter.instruction("test r9, r9");                                 // is the trace block switched off?
+            emitter.instruction("jnz __rt_fatal_memory_limit_no_trace");        // yes: write only the line break
+        }
+    }
     emit_fatal_piece(emitter, "_fatal_trace_tail", 2);
+    abi::emit_jump(emitter, "__rt_fatal_memory_limit_trace_done");
+    emitter.label("__rt_fatal_memory_limit_no_trace");
+    emit_fatal_piece(emitter, "_fatal_nl", 2);
+    emitter.label("__rt_fatal_memory_limit_trace_done");
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction("ldp x29, x30, [sp], #32");                     // release the frame

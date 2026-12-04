@@ -787,6 +787,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // 2 stderr, 3 off. Zero-initialized, so a program that never configures it displays on
     // stdout; `display_errors_startup` and `ini_set('display_errors')` write it.
     out.push_str(&comm_directive("_rt_display_errors", 8, target));
+    // Non-zero when `fatal_error_backtraces=0` was configured: the memory-limit fatal then ends
+    // at its line number instead of printing php 8.5's `Stack trace:` block.
+    out.push_str(&comm_directive("_rt_fatal_backtraces_off", 8, target));
     // One engine diagnostic, accumulated as rendered bytes so it can be offered WHOLE to a
     // `set_error_handler()` callback. Raise sites deliver a diagnostic in fragments — the
     // undefined-array-key warning is prefix, key, newline, three `__rt_diag_warning` calls —
@@ -2219,6 +2222,8 @@ pub(crate) fn emit_runtime_data_fixed(
     // label above: PHP 8.5.6 answers "resource (stream)" while the handle is open and
     // "resource (closed)" once it is closed, where `get_resource_type()` answers "Unknown".
     out.push_str(".globl _resource_debug_type_stream\n_resource_debug_type_stream:\n    .ascii \"resource (stream)\"\n");
+    out.push_str(".globl _resource_debug_type_stream_context\n_resource_debug_type_stream_context:\n    .ascii \"resource (stream-context)\"\n");
+    out.push_str(".globl _resource_debug_type_stream_filter\n_resource_debug_type_stream_filter:\n    .ascii \"resource (stream filter)\"\n");
     out.push_str(".globl _resource_debug_type_closed\n_resource_debug_type_closed:\n    .ascii \"resource (closed)\"\n");
     out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n");
     out.push_str(".globl _fmt_star_e\n_fmt_star_e:\n    .asciz \"%.*e\"\n");
