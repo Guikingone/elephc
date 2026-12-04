@@ -55,7 +55,12 @@ fn literal_site(function: &Function, inst: &Instruction) -> Option<(DataId, Valu
     if function.params.iter().any(|param| {
         param.name == crate::names::CLOSURE_SCOPE_LOCAL || param.name == crate::names::ERASED_WRITE_SCOPE_LOCAL
     }) { return None; }
+    // Any shared helper body is exempt, not only this pass's own: the keyed named-property setter
+    // (`_eir_shared_named_prop_set_*`) stores the literal property itself, and routing that store
+    // back through this pass made the two helpers call each other until the stack guard fired
+    // (the ZipArchive progress bridge writing `$this->__elephc_pending_error`).
     if function.name.starts_with(PREFIX)
+        || function.name.starts_with("_eir_shared_")
         || function.name.contains("::__propget_") || function.name.contains("::__propset_")
         // A body with a RUNTIME scope (the hidden scope capture) resolves names as the declaring
         // class would and gates the access on the stamped scope; the helper has neither.
@@ -367,6 +372,22 @@ mod tests {
                 assert!(!adopts_owned_box(&function, value, inst_id), "an EIR release keeps the retain body");
             }
         }
+    }
+
+    /// A store inside another shared helper body (the keyed `_eir_shared_named_prop_set_*`) never
+    /// routes back through this pass: the two helpers called each other until the stack guard
+    /// fired.
+    #[test]
+    fn stores_inside_other_shared_helpers_are_not_shared_again() {
+        let mut module = Module::new(Target::parse("linux-x86_64").unwrap());
+        let data = module.data.intern_string("value");
+        let key = WriteKey { scope: None, property: "value".into(), dynamic: false,
+            value_type: PhpType::Mixed, value_ir: IrType::Heap(IrHeapKind::Mixed), adopt: false };
+        let mut function = helper_function(&key, data, "write_site");
+        let inst = function.instructions.iter().find(|inst| inst.op == Op::PropSet).unwrap().clone();
+        assert!(literal_site(&function, &inst).is_some());
+        function.name = "_eir_shared_named_prop_set_0".into();
+        assert!(literal_site(&function, &inst).is_none());
     }
 
     /// Shared literal write helpers keep their keys and emit on Linux x86_64.
