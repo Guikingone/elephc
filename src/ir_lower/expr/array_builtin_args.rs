@@ -620,6 +620,13 @@ fn lower_planned_builtin_call_args(
         crate::builtins::semantics::BuiltinArgumentLowering::PreserveUncoerced => {
             let storage = sig.cloned().map(|mut sig| {
                 sig.declared_params.fill(false);
+                // The builtin reads the original value (a dynamic flag must reach its own type
+                // check): a declared scalar parameter type would convert it at the call.
+                for (_, ty) in &mut sig.params {
+                    if *ty == PhpType::Bool {
+                        *ty = PhpType::Mixed;
+                    }
+                }
                 sig
             });
             lower_args_with_signature_options(ctx, storage.as_ref(), args, true, false)

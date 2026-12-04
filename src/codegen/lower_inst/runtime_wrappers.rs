@@ -923,6 +923,12 @@ fn coerce_gradual_wrapper_operands(
     let Some(declared) = crate::types::first_class_callable_builtin_sig(name) else {
         return operands;
     };
+    // A builtin that reads its operands uncoerced validates the dynamic value itself
+    // (`memory_get_usage()` rejects an array flag); a cast here would truthiness-convert it first.
+    let uncoerced = crate::builtins::registry::lookup(name).is_some_and(|def| matches!(
+        def.spec.semantics.argument_lowering,
+        crate::builtins::semantics::BuiltinArgumentLowering::PreserveUncoerced
+    ));
     operands
         .into_iter()
         .enumerate()
@@ -935,7 +941,8 @@ fn coerce_gradual_wrapper_operands(
             if !matches!(
                 target,
                 PhpType::Str | PhpType::Int | PhpType::Float | PhpType::Bool
-            ) {
+            ) || (uncoerced && target == PhpType::Bool)
+            {
                 return operand;
             }
             builder
