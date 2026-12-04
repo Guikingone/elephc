@@ -6,7 +6,7 @@
 //!
 //! Key details:
 //! - Collector run counts distinguish absent keys from actual removals without timing assertions.
-//! - A removing `unset()` reaches `__rt_gc_safepoint`, which collects once per
+//! - Removing a value that may own a graph (an array, an object) reaches `__rt_gc_safepoint`, which collects once per
 //!   `GC_SAFEPOINT_THRESHOLD` (10,000) safe points, like php-src's root buffer. The fixture
 //!   therefore parks the throttle one safe point short of a collection: the next counted
 //!   `unset()` runs exactly one collection and an absent key runs none.
@@ -20,17 +20,17 @@ fn compile_unset_gc_fixture(source: &str) -> ProgramOutput {
 class UnsetGarbageCycle { public $next = null; }
 function parkUnsetSafepoint(): void {
     $runs = gc_status()["runs"];
-    $slot = [0];
+    $slot = [[0]];
     for ($i = 0; $i <= 10000 && gc_status()["runs"] === $runs; $i++) {
         $cycle = new UnsetGarbageCycle();
         $cycle->next = $cycle;
         $cycle = null;
         unset($slot[0]);
-        $slot[0] = 0;
+        $slot[0] = [0];
     }
     for ($i = 1; $i < 10000; $i++) {
         unset($slot[0]);
-        $slot[0] = 0;
+        $slot[0] = [0];
     }
 }
 function leaveUnsetGarbage(): void {
