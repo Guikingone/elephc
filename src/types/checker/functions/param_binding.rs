@@ -349,9 +349,10 @@ impl Checker {
             self.record_binding_callee_declaration(context, arg);
         } else if !by_ref
             && (matches!(expected, PhpType::Object(name) if !name.is_empty())
-                || matches!(expected, PhpType::Union(members) if members.len() == 2
-                    && members.contains(&PhpType::Void)
-                    && members.iter().any(|m| matches!(m, PhpType::Object(n) if !n.is_empty()))))
+                || matches!(expected, PhpType::Union(members)
+                    if members.iter().any(|m| matches!(m, PhpType::Object(n) if !n.is_empty()))
+                    && members.iter().all(|m| matches!(m, PhpType::Void)
+                        || matches!(m, PhpType::Object(n) if !n.is_empty()))))
             && matches!(actual, PhpType::Object(_) | PhpType::Union(_) | PhpType::Mixed)
             && !self.type_accepts(expected, actual)
         {
@@ -953,6 +954,31 @@ impl Checker {
                 if (actual_is_array
                     || (actual_is_object && !matches!(expected, PhpType::Str)))
                     && !literal_null =>
+            {
+                Some(given)
+            }
+            // A named class at a union of unrelated plain classes (`A|B` given `C`): a certain
+            // run-time `TypeError`, as at a single class.
+            PhpType::Union(members)
+                if !literal_null
+                    && matches!(actual, PhpType::Object(actual_name)
+                        if self.classes.contains_key(actual_name.as_str())
+                            && !self.interfaces.contains_key(actual_name.as_str())
+                            && !actual_name.contains('<'))
+                    && members.iter().any(|member| matches!(member, PhpType::Object(_)))
+                    && members.iter().all(|member| match member {
+                        PhpType::Void => true,
+                        PhpType::Object(name) => {
+                            let PhpType::Object(actual_name) = actual else { return false };
+                            self.classes.contains_key(name.as_str())
+                                && !self.interfaces.contains_key(name.as_str())
+                                && !name.contains('<')
+                                && !(self.is_subclass_of(name, actual_name)
+                                    || self.is_subclass_of(actual_name, name)
+                                    || name == actual_name)
+                        }
+                        _ => false,
+                    }) =>
             {
                 Some(given)
             }

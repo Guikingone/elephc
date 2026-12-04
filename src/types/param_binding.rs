@@ -324,6 +324,19 @@ pub(crate) fn classify_param_binding(
             }
         }
     }
+    // A union of classes (`A|B`, `?A|B`) takes a value of unknown class (`mixed`, plain `object`)
+    // through the run-time class guard; php decides when the call runs.
+    if let PhpType::Union(members) = expected {
+        let class_union = members.iter().any(|member| matches!(member, PhpType::Object(name) if !name.is_empty()))
+            && members.iter().all(|member| matches!(member, PhpType::Void)
+                || matches!(member, PhpType::Object(name) if !name.is_empty()));
+        if class_union
+            && (matches!(actual, PhpType::Mixed)
+                || matches!(actual, PhpType::Object(name) if name.is_empty()))
+        {
+            return ParamBinding::ObjectGuard;
+        }
+    }
     if weak_binding_selects_string_for_all_variants(expected, actual) {
         return ParamBinding::Cast(CastType::String);
     }

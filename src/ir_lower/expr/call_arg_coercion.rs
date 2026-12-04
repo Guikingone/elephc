@@ -1269,16 +1269,17 @@ fn guard_object_class_union_param(
     index: usize,
     arg: &Expr,
 ) -> LoweredValue {
-    let PhpType::Object(source_class) = ctx.builder.value_php_type(value.value).codegen_repr()
-    else {
-        return value;
+    // A value of unknown class (`mixed`, plain `object`, a boxed union) is probed too: php decides
+    // when the call runs, and the runtime class names the failure.
+    let (source_class, boxed_source) = match ctx.builder.value_php_type(value.value).codegen_repr() {
+        PhpType::Object(source_class) => (source_class.trim_start_matches('\\').to_string(), false),
+        PhpType::Mixed | PhpType::Union(_) => (String::new(), true),
+        _ => return value,
     };
-    let source_class = source_class.trim_start_matches('\\').to_string();
     let PhpType::Union(members) = expected else {
         return value;
     };
-    if source_class.is_empty()
-        || !members
+    if !members
             .iter()
             .all(|member| matches!(member, PhpType::Object(name) if !name.is_empty()) || *member == PhpType::Void)
     {
@@ -1294,14 +1295,38 @@ fn guard_object_class_union_param(
     // A member the source's own class satisfies needs no probe; a single class is the nominal
     // guard's.
     if classes.len() < 2
-        || classes.iter().any(|class| {
-            class.eq_ignore_ascii_case(&source_class)
-                || nominal_class_implements_or_extends(ctx, &source_class, class)
-        })
+        || (!source_class.is_empty()
+            && classes.iter().any(|class| {
+                class.eq_ignore_ascii_case(&source_class)
+                    || nominal_class_implements_or_extends(ctx, &source_class, class)
+            }))
     {
         return value;
     }
     let span = Some(arg.span);
+    let nullable = members.contains(&PhpType::Void);
+    let initialized = ctx.initialized_slots_snapshot();
+    let accepted = ctx.builder.create_named_block("object.union.accepted", Vec::new());
+    let rejected = ctx.builder.create_named_block("object.union.rejected", Vec::new());
+    if nullable && boxed_source {
+        let is_null = ctx.emit_value(
+            Op::IsNull,
+            vec![value.value],
+            None,
+            PhpType::Bool,
+            Op::IsNull.default_effects(),
+            span,
+        );
+        let probe = ctx.builder.create_named_block("object.union.probe", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: is_null.value,
+            then_target: accepted,
+            then_args: Vec::new(),
+            else_target: probe,
+            else_args: Vec::new(),
+        });
+        ctx.builder.position_at_end(probe);
+    }
     let answers: Vec<LoweredValue> = classes
         .iter()
         .map(|class| {
@@ -1316,9 +1341,6 @@ fn guard_object_class_union_param(
             )
         })
         .collect();
-    let initialized = ctx.initialized_slots_snapshot();
-    let accepted = ctx.builder.create_named_block("object.union.accepted", Vec::new());
-    let rejected = ctx.builder.create_named_block("object.union.rejected", Vec::new());
     for (position, answer) in answers.iter().enumerate() {
         let next = if position + 1 == answers.len() {
             rejected
@@ -1338,6 +1360,14 @@ fn guard_object_class_union_param(
     }
     ctx.builder.position_at_end(rejected);
     ctx.restore_initialized_slots(initialized.clone());
+    if let (Some(decl), Some(callable)) = (argument_declaration_span(ctx, arg), ctx.call_description.clone()) {
+        if !call_description_is_internal_method(ctx) {
+            throw_runtime_class_binding_error(ctx, value, expected, &callable, sig, index, arg, decl);
+            ctx.builder.position_at_end(accepted);
+            ctx.restore_initialized_slots(initialized);
+            return value;
+        }
+    }
     if ctx.value_needs_release_after_use(value) {
         crate::ir_lower::ownership::release_if_owned(ctx, value, span);
     }
@@ -2212,6 +2242,25 @@ fn precheck_nominal_object_param(
     });
     ctx.builder.position_at_end(rejected);
     ctx.restore_initialized_slots(initialized.clone());
+    throw_runtime_class_binding_error(ctx, value, expected, &callable, sig, index, arg, decl);
+    ctx.builder.position_at_end(accepted);
+    ctx.restore_initialized_slots(initialized);
+}
+
+/// Raises, from the callee's frame, php's binding `TypeError` for a class-typed parameter whose
+/// argument failed its run-time class probe (`f(): Argument #1 ($x) must be of type B, C given,
+/// called in F on line L`); the runtime type word names the value that was refused.
+fn throw_runtime_class_binding_error(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    expected: &PhpType,
+    callable: &str,
+    sig: &FunctionSig,
+    index: usize,
+    arg: &Expr,
+    decl: Span,
+) {
+    let span = Some(arg.span);
     let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
     let source = ctx.source_path().unwrap_or("unknown").to_string();
     let prefix = format!(
@@ -2228,12 +2277,10 @@ fn precheck_nominal_object_param(
     }
     let operand = definite_argument_errors::root_thunk_operand(ctx, boxed, arg.span);
     let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
-        ctx, &callable, &prefix, &tail, decl,
+        ctx, callable, &prefix, &tail, decl,
     );
     definite_argument_errors::call_registered_binding_error_thunk(ctx, arg.span, &thunk, &[operand]);
     ctx.builder.terminate(Terminator::Unreachable);
-    ctx.builder.position_at_end(accepted);
-    ctx.restore_initialized_slots(initialized);
 }
 
 /// Inserts the runtime class guard required by a declared object parameter.

@@ -3005,3 +3005,26 @@ for ($i = 0; $i < 2; $i++) { promoted(null); promoted(6); required(null); requir
 "#;
     assert_nullable_flow_cli_heap_output(source, &"nN[]|vV[]|n[null]1|v[6]1|[null][null,7],7|[6][6,7]6,7|nN[[null]][[null]][[]]|vV[[6]][[6]][[]]|\n".repeat(2));
 }
+
+/// A value of unknown class (`object`, `mixed`) or an unrelated named class bound to a union of
+/// classes (`A|B`, `A|B|null`) compiles, and php's `TypeError` names the callee, the runtime class
+/// and the union when the call runs (`php -n` output).
+#[test]
+fn test_nullable_fallback_flow_class_union_parameter_binds_at_run_time() {
+    let source = r#"<?php
+class A {} class B {} class C {}
+function two(A|B $o): void { echo "ok\n"; }
+function three(A|B|null $o): void { echo "ok\n"; }
+function go(object $v, mixed $m): void {
+    foreach ([fn() => two($v), fn() => three($v), fn() => three($m), fn() => two($m), fn() => two(new C)] as $f) {
+        try { $f(); } catch (TypeError $e) { echo explode(', called in', $e->getMessage())[0], "|", count($e->getTrace()), "\n"; }
+    }
+}
+go(new C, null);
+go(new B, new A);
+"#;
+    assert_eq!(
+        compile_and_run(source),
+        "two(): Argument #1 ($o) must be of type A|B, C given|3\nthree(): Argument #1 ($o) must be of type A|B|null, C given|3\nok\ntwo(): Argument #1 ($o) must be of type A|B, null given|3\ntwo(): Argument #1 ($o) must be of type A|B, C given|3\nok\nok\nok\nok\ntwo(): Argument #1 ($o) must be of type A|B, C given|3\n"
+    );
+}
