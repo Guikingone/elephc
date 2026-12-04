@@ -2377,7 +2377,11 @@ impl<'a> FunctionContext<'a> {
             // A string the lowering still releases after this use (a rooted call operand) keeps
             // its owner: absorbing it into the box freed the bytes the box then pointed at --
             // `array_push($this->untyped, $key, $value)` pushed garbage for `$key`.
-            if self.value_uses().is_released(value) {
+            // Only a release AFTER this use matters: the rejected-write branches release the
+            // string earlier in creation order and never reach this box, so counting them made
+            // the accepted write copy the string while lowering assumed it was absorbed
+            // (`$items[] = userCall()` over a widened local leaked the call's string).
+            if self.value_uses().is_released_after(value, self.current_position()) {
                 return Ok(false);
             }
             return self.value_is_heap_owned_string_for_mixed_box(value);
