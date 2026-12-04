@@ -90,7 +90,14 @@ pub(in crate::codegen::lower_inst) fn lower_instanceof(ctx: &mut FunctionContext
     // the single largest remaining category, against targets like `Request`, `RequestStack` and
     // `ContainerInterface` that the receiver's own declaration already answers.
     if static_type_satisfies_instanceof(ctx, &value_ty, &class_name) {
-        emit_receiver_is_non_null(ctx, value)?;
+        // A caught value may be the internal forced-unwind marker of a cancelled coroutine
+        // (class sentinel -3): it is no PHP object, so no catch clause matches it, `Throwable`
+        // included.
+        if matches!(value_ty, PhpType::Object(_)) && is_catch_current_value(ctx, value) {
+            emit_catch_value_is_php_object(ctx, value)?;
+        } else {
+            emit_receiver_is_non_null(ctx, value)?;
+        }
         return store_if_result(ctx, inst);
     }
     // Not for `Closure`: the bridge answers from objects it can see, and a native closure is a
@@ -342,6 +349,43 @@ fn static_type_satisfies_instanceof(
     crate::codegen::lower_inst::array_access_runtime::class_implements_interface(
         ctx, class_name, target,
     )
+}
+
+/// Whether `value` is the exception a `catch` clause just fetched.
+fn is_catch_current_value(ctx: &FunctionContext<'_>, value: ValueId) -> bool {
+    let Some(value_ref) = ctx.function.value(value) else {
+        return false;
+    };
+    let ValueDef::Instruction { inst, .. } = value_ref.def else {
+        return false;
+    };
+    ctx.function
+        .instruction(inst)
+        .is_some_and(|inst| inst.op == Op::CatchCurrent)
+}
+
+/// Answers a caught value's `instanceof` from its declared type: non-null, and not the internal
+/// forced-unwind marker (class sentinel -3) a cancelled coroutine unwinds with.
+fn emit_catch_value_is_php_object(ctx: &mut FunctionContext<'_>, value: ValueId) -> Result<()> {
+    ctx.load_value_to_result(value)?;
+    let done = ctx.next_label("instanceof_marker_done");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbz x0, {done}"));                 // a null receiver is already the false answer
+            ctx.emitter.instruction("ldr x9, [x0]");                            // the receiver's class identity word
+            ctx.emitter.instruction("cmn x9, #3");                              // is it the forced-unwind marker sentinel?
+            ctx.emitter.instruction("cset x0, ne");                             // a marker answers false, any other object true
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("test rax, rax");                           // is the receiver a live object pointer?
+            ctx.emitter.instruction(&format!("je {done}"));                     // a null receiver is already the false answer
+            ctx.emitter.instruction("cmp QWORD PTR [rax], -3");                 // is it the forced-unwind marker sentinel?
+            ctx.emitter.instruction("setne al");                                // a marker answers false, any other object true
+            ctx.emitter.instruction("movzx rax, al");                           // widen the boolean byte into the result register
+        }
+    }
+    ctx.emitter.label(&done);
+    Ok(())
 }
 
 /// Materializes `receiver != null` as the `instanceof` result.
