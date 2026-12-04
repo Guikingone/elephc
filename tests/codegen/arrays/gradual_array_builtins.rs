@@ -408,6 +408,25 @@ echo json_encode($d($p, $q)), json_encode($i($p, $q)), "\n";
     );
 }
 
+/// `array_diff()` / `array_intersect()` over string-keyed arrays keep the first array's keys and
+/// compare by value, in a direct call and through `call_user_func()` (php -n output).
+#[test]
+fn test_array_diff_and_intersect_over_hashes() {
+    assert_matches_php(
+        r##"<?php
+$a = ['x' => 1, 'y' => 2, 'z' => 3, 'w' => '9'];
+$b = ['p' => 2, 'q' => '3', 'r' => 7];
+$d = array_diff($a, $b);
+echo json_encode($d), ' ', $d['x'] + 10, "\n";
+$i = array_intersect($a, $b);
+echo json_encode($i), ' ', $i['y'] + 10, "\n";
+echo json_encode(call_user_func('array_diff', $a, $b)), json_encode(call_user_func('array_intersect', $a, $b)), "\n";
+echo json_encode(array_diff([1, 2, 3], ['k' => 2])), json_encode(array_intersect(['k' => 2, 'm' => 5], [5, 6])), "\n";
+"##,
+        "{\"x\":1,\"w\":\"9\"} 11\n{\"y\":2,\"z\":3} 12\n{\"x\":1,\"w\":\"9\"}{\"y\":2,\"z\":3}\n{\"0\":1,\"2\":3}{\"m\":5}\n",
+    );
+}
+
 /// A non-array operand raises php's own TypeError when the call runs, not a compile-time refusal.
 #[test]
 fn test_gradual_array_operand_errors_are_phps() {
