@@ -200,6 +200,7 @@ pub fn emit_str_persist(emitter: &mut Emitter, mbstring: bool) {
     emit_str_claim(emitter, mbstring);
     if emitter.target.arch == Arch::X86_64 {
         emit_str_persist_linux_x86_64(emitter, mbstring);
+        emit_str_adopt_linux_x86_64(emitter);
         return;
     }
 
@@ -371,6 +372,43 @@ fn emit_str_persist_linux_x86_64(emitter: &mut Emitter, mbstring: bool) {
 
     emitter.label("__rt_str_persist_done");
     emitter.instruction("ret");                                                 // return to the caller with rax=owned_ptr and rdx=length
+}
+
+/// x86_64 Linux `__rt_str_adopt`: give a string that its producer would release one new owner.
+///
+/// Input:  rax=ptr, rdx=len. Output: the owned pointer and the same length.
+/// The producer's release is `__rt_heap_free_safe`, so the pointers that call would free are the
+/// ones it owns: those are kept (a transient block is retagged as owned through `__rt_str_claim`)
+/// and every other pointer (scratch, literals, sentinels) is persisted as `acquire` would.
+fn emit_str_adopt_linux_x86_64(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: str_adopt ---");
+    emitter.label_global("__rt_str_adopt");
+    emitter.instruction("test rax, rax");                                       // a null pointer owns no heap block
+    emitter.instruction("jz __rt_str_persist");                                 // persist it exactly as an ordinary acquire would
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
+    emitter.instruction("lea r10, [r10 + 16]");                                 // first valid user payload begins after the initial heap header
+    emitter.instruction("cmp rax, r10");                                        // is the pointer below the first heap payload?
+    emitter.instruction("jb __rt_str_persist");                                 // static or scratch storage is copied into an owned block
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_off");
+    emitter.instruction("mov r11, QWORD PTR [r11]");                            // load the current heap bump offset
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
+    emitter.instruction("add r11, r10");                                        // r11 = live heap end
+    emitter.instruction("cmp rax, r11");                                        // is the pointer at or beyond the live heap end?
+    emitter.instruction("jae __rt_str_persist");                                // foreign storage is copied into an owned block
+    emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the candidate live refcount
+    emitter.instruction("test r10d, r10d");                                     // a freed block is not owned by the producer
+    emitter.instruction("jz __rt_str_persist");                                 // copy instead of adopting a dead block
+    emitter.instruction("mov r10d, DWORD PTR [rax - 16]");                      // load the candidate payload byte size
+    emitter.instruction("cmp r10, 8");                                          // can the candidate block hold the minimum heap payload?
+    emitter.instruction("jb __rt_str_persist");                                 // an interior pointer is copied, never adopted
+    emitter.instruction("add r10, rax");                                        // compute the candidate payload end address
+    emitter.instruction("cmp r10, r11");                                        // does the payload overrun the live heap?
+    emitter.instruction("ja __rt_str_persist");                                 // an implausible block is copied, never adopted
+    emitter.instruction("mov r10d, DWORD PTR [rax - 4]");                       // load the high word of the stamped heap kind header
+    emitter.instruction(&format!("cmp r10d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // does the block carry the live x86_64 heap marker?
+    emitter.instruction("jne __rt_str_persist");                                // an unmarked interior pointer is copied, never adopted
+    emitter.instruction("jmp __rt_str_claim");                                  // keep the producer's block, retagging a transient one as owned
 }
 
 #[cfg(test)]

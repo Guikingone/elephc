@@ -76,6 +76,10 @@ pub(super) fn lower_acquire(ctx: &mut FunctionContext<'_>, inst: &Instruction) -
         return store_if_result(ctx, inst);
     }
     match ty {
+        // The converted block moves into this owner; its own release was dropped with it.
+        PhpType::Str if ctx.current_acquire_adopts_string() => {
+            abi::emit_call_label(ctx.emitter, "__rt_str_adopt");
+        }
         PhpType::Str => {
             persist_loaded_string(ctx, value)?;
         }
@@ -287,6 +291,9 @@ pub(super) fn lower_ensure_owned(ctx: &mut FunctionContext<'_>, inst: &Instructi
 /// Lowers a release only for values that own or may own runtime-managed storage.
 pub(super) fn lower_release(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     let value = expect_operand(inst, 0)?;
+    if ctx.current_release_adopted() {
+        return Ok(());
+    }
     release_value_if_owned(ctx, value)
 }
 

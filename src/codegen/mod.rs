@@ -62,6 +62,7 @@ mod shared_mbstring_callable;
 mod shared_state;
 pub(crate) mod stack_guard;
 pub(crate) mod stack_numeric;
+mod string_adoption;
 pub mod value_placement;
 mod web;
 use runtime_metadata::*;

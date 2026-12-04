@@ -89,6 +89,8 @@ pub(crate) struct FunctionContext<'a> {
     /// Typed EIR adopters identify calls whose result remains a transferred reference cell.
     raw_reference_call_results: HashSet<ValueId>,
     current_inst: Option<InstId>,
+    /// Argument strings converted from `mixed` that move into their owner (see `string_adoption`).
+    string_adoptions: super::string_adoption::StringAdoptions,
     current_inst_promoted_ref_cells: HashSet<LocalSlotId>,
     try_handler_offsets: HashMap<i64, usize>,
     exception_guard_offsets: HashMap<ValueId, usize>,
@@ -228,6 +230,7 @@ impl<'a> FunctionContext<'a> {
                 )
             })
             .collect();
+        let string_adoptions = super::string_adoption::StringAdoptions::plan(function, emitter.target.arch);
         Self {
             module,
             function,
@@ -255,6 +258,7 @@ impl<'a> FunctionContext<'a> {
                 .filter(|inst| inst.op == Op::AdoptRefCellPtr)
                 .filter_map(|inst| inst.operands.first().copied()).collect(),
             current_inst: None,
+            string_adoptions,
             current_inst_promoted_ref_cells: HashSet::new(),
             try_handler_offsets: layout.try_handler_offsets,
             exception_guard_offsets: layout.exception_guard_offsets,
@@ -651,6 +655,16 @@ impl<'a> FunctionContext<'a> {
             slot,
             slot_may_hold_ref_cell,
         )
+    }
+
+    /// Reports whether the current `acquire` takes over its converted string operand.
+    pub(super) fn current_acquire_adopts_string(&self) -> bool {
+        self.current_inst.is_some_and(|inst| self.string_adoptions.adopts(inst))
+    }
+
+    /// Reports whether the current `release` was handed to an adopting `acquire`.
+    pub(super) fn current_release_adopted(&self) -> bool {
+        self.current_inst.is_some_and(|inst| self.string_adoptions.released_by_adoption(inst))
     }
 
     /// Selects the EIR instruction whose CFG-local representation facts codegen must use.
