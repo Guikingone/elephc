@@ -697,6 +697,41 @@ pub(super) fn lower_backend_gap_builtin_shape(
             expr,
         ));
     }
+    // The native two-array sorter takes two integer lists, or two boxed values it validates at run
+    // time; a hash, a string or float list, or an integer flag goes through the helper that
+    // implements php's whole `array_multisort()` (`crate::array_gradual_prelude`).
+    if builtin == "array_multisort"
+        && args.len() == 2
+        && !args.iter().any(is_spread_arg)
+        && !crate::types::call_args::has_named_args(args)
+    {
+        let first = materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr();
+        let second = materialized_expr_type_for_merge(ctx, &args[1]).codegen_repr();
+        let int_list = |ty: &PhpType| {
+            matches!(ty, PhpType::Array(element) if element.codegen_repr() == PhpType::Int)
+        };
+        let native = (int_list(&first) && int_list(&second))
+            || (first == PhpType::Mixed && second == PhpType::Mixed);
+        if !native {
+            let span = expr.span;
+            let mut helper_args = vec![Expr::new(
+                ExprKind::ArrayLiteral(vec![
+                    Expr::new(ExprKind::Null, span),
+                    Expr::new(ExprKind::Null, span),
+                ]),
+                span,
+            )];
+            helper_args.extend(args.iter().cloned());
+            return Some(lower_function_call(
+                ctx,
+                &crate::names::Name::unqualified(
+                    crate::array_gradual_prelude::ARRAY_MULTISORT_NAME,
+                ),
+                &helper_args,
+                expr,
+            ));
+        }
+    }
     // The native pad helper copies 8-byte slots of a list and fills with a value of the list's
     // own representation; anything else goes through `crate::array_pad_prelude`.
     if builtin == "array_pad"

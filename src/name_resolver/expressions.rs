@@ -836,9 +836,14 @@ fn rewrite_array_multisort(name: &str, args: &[Expr]) -> Option<ExprKind> {
                 | ExprKind::StaticPropertyAccess { .. }
         )
     };
-    // The native helper sorts two local variables in place; an element or property has no lowered
-    // local storage for it.
-    if args.len() == 2 && args.iter().all(|arg| matches!(arg.kind, ExprKind::Variable(_))) {
+    // Two variables or properties go to the builtin, which sorts them natively when both are
+    // integer arrays (or both boxed) and otherwise redirects to the helper once their types are
+    // known (`compat_preludes`). An element has no local storage the native helper could rewrite.
+    if args.len() == 2
+        && args.iter().all(|arg| {
+            matches!(arg.kind, ExprKind::Variable(_) | ExprKind::PropertyAccess { .. })
+        })
+    {
         return None;
     }
     let span = args[0].span;
