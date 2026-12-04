@@ -242,7 +242,9 @@ fn test_named_mixed_property_writes_share_one_helper_per_name() {
         let defs = count_definitions(&asm, "_eir_shared_named_prop_set_");
         // A write through an untyped receiver is an erased write: each site calls the shared
         // erased-write function of its name, which calls that name's helper once.
-        let site_calls = count_calls(&asm, "erased_u_write");
+        // Only the per-name assign functions: every site also calls the one shared
+        // `erased_write@receiver_error` exit (non-object receiver), a different function.
+        let site_calls = count_calls(&asm, "erased_u_write_x40_assign");
         let helper_calls = count_calls(&asm, "_eir_shared_named_prop_set_");
         assert_eq!(defs, 2, "{target}: expected one helper per name, found {defs}");
         assert_eq!(site_calls, 8, "{target}: expected every site to call a shared function, found {site_calls}");
