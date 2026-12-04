@@ -458,7 +458,10 @@ fn lower_concrete_array_reference_bind(
     auto_viv: Option<PhpType>,
 ) {
     ctx.promote_local_mixed_ref_cell(source_name, Some(span));
-    let Some(owner_slot) = ctx.ref_cell_owner_slot(source_name) else {
+    // The local's own slot holds the cell pointer once it is reference-bound; the owner slot is
+    // empty for a binding another instruction made (a by-reference foreach value, an incoming
+    // by-reference parameter).
+    let Some(owner_slot) = ctx.local_slots.get(source_name).copied() else {
         return;
     };
     let cell = ctx.emit_value(
