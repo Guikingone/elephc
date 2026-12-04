@@ -3058,3 +3058,35 @@ t(fn() => f4(g(null), g(3)));
         "eval B\neval 2\nf1(): Argument #1 ($a) must be of type A, B given|B,2\neval A\neval 'zz'\nf1(): Argument #2 ($b) must be of type int, string given|A,'zz'\neval 'q'\neval 5\neval NULL\nf2(): Argument #1 ($a) must be of type ?int, string given|'q',5,NULL\neval '12'\neval '7'\nin f4 12 7\neval '12'\neval '7x'\nf4(): Argument #2 ($b) must be of type int, string given|12,'7x'\neval NULL\neval 3\nf4(): Argument #1 ($a) must be of type int, null given|NULL,3\n"
     );
 }
+
+/// The callee's frame lists every argument however many there are (past the register count), and
+/// a scalar-union parameter's refusal is raised from the callee's frame too (`php -n` output).
+#[test]
+fn test_nullable_fallback_flow_callee_frame_lists_every_argument_and_union_refusals() {
+    let source = r#"<?php
+class A {}
+function g($x) { echo "eval ", is_object($x) ? get_class($x) : var_export($x, true), "\n"; return $x; }
+function f8(int $a, int $b, string $c, int $d, int $e, int $f, int $g, int $h) { echo "in f8\n"; }
+function f3(float $a, int|string $b) { echo "in f3\n"; }
+function f5(int|float $a, int $b) { echo "in f5\n"; }
+function f6(int|string $a, int|string $b, int|string $c) { echo "in f6\n"; }
+function t($f) {
+    try { $f(); } catch (TypeError $e) {
+        $args = array_map(fn($v) => is_object($v) ? get_class($v) : (is_array($v) ? 'array' : var_export($v, true)), $e->getTrace()[0]['args']);
+        echo explode(', called in', $e->getMessage())[0], "|", count($e->getTrace()), "|", implode(",", $args), "\n";
+    }
+}
+t(fn() => f8(g(1), g(2), g("c"), g(4), g(5), g(6), g(7), g("bad")));
+t(fn() => f8(g("x"), g(2), g("c"), g(4), g(5), g(6), g(7), g(8)));
+t(fn() => f3(g(1.5), g(new A)));
+t(fn() => f3(g(1.5), g(null)));
+t(fn() => f3(g(1.5), g("ok")));
+t(fn() => f5(g("abc"), g(3)));
+t(fn() => f5(g(2), g("z")));
+t(fn() => f6(g(1), g(new A), g("s")));
+"#;
+    assert_eq!(
+        compile_and_run(source),
+        "eval 1\neval 2\neval 'c'\neval 4\neval 5\neval 6\neval 7\neval 'bad'\nf8(): Argument #8 ($h) must be of type int, string given|3|1,2,'c',4,5,6,7,'bad'\neval 'x'\neval 2\neval 'c'\neval 4\neval 5\neval 6\neval 7\neval 8\nf8(): Argument #1 ($a) must be of type int, string given|3|'x',2,'c',4,5,6,7,8\neval 1.5\neval A\nf3(): Argument #2 ($b) must be of type string|int, A given|3|1.5,A\neval 1.5\neval NULL\nf3(): Argument #2 ($b) must be of type string|int, null given|3|1.5,NULL\neval 1.5\neval 'ok'\nin f3\neval 'abc'\neval 3\nf5(): Argument #1 ($a) must be of type int|float, string given|3|'abc',3\neval 2\neval 'z'\nf5(): Argument #2 ($b) must be of type int, string given|3|2,'z'\neval 1\neval A\neval 's'\nf6(): Argument #2 ($b) must be of type string|int, A given|3|1,A,'s'\n"
+    );
+}

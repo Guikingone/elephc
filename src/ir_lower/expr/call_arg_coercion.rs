@@ -182,7 +182,7 @@ fn binding_may_throw(
     if sig.ref_params.get(index).copied().unwrap_or(false)
         || !sig.declared_params.get(index).copied().unwrap_or(false)
         || index >= crate::types::call_args::regular_param_count(sig)
-        || matches!(param_ty.codegen_repr(), PhpType::Mixed)
+        || *param_ty == PhpType::Mixed
     {
         return false;
     }
@@ -200,15 +200,16 @@ fn lower_arg_deferring_binding(
     later_args_run_code: bool,
 ) -> (crate::ir::ValueId, bool) {
     let by_value = !sig.ref_params.get(index).copied().unwrap_or(false);
-    ctx.defer_arg_binding = later_args_run_code && by_value;
+    ctx.defer_arg_binding = by_value;
     ctx.pending_arg_binding = None;
     let value = lower_arg_with_signature_options(ctx, sig, index, arg, false);
     ctx.defer_arg_binding = false;
     match ctx.pending_arg_binding.take() {
         Some(pending) => {
-            // The unbound value must survive the later arguments' evaluation.
+            // The unbound value must survive the later arguments' evaluation and the code of
+            // the bindings applied before its own (a string result is not stable across them).
+            let _ = later_args_run_code;
             let rooted = root_evaluated_call_argument(ctx, pending, arg.span);
-            let _ = value;
             (rooted.value, true)
         }
         None => (value, false),
@@ -229,14 +230,19 @@ fn bind_deferred_arguments(
             continue;
         }
         let lowered = lowered_value_from_id(ctx, operands[index]);
-        // php prints every argument in the callee's frame; the thunk call convention passes at
-        // most six operands in registers.
-        // Only the arguments the caller wrote appear: omitted defaults and the hidden tail do not.
+        // php prints every argument in the callee's frame. Only the arguments the caller wrote
+        // appear: omitted defaults and the hidden tail do not.
         let written = deferred.len();
-        ctx.binding_trace = (written > 1 && written <= 6)
-            .then(|| (operands[..written].to_vec(), index));
-        operands[index] = coerce_scalar_arg_to_param_storage(ctx, sig, index, lowered, &args[index]).value;
+        ctx.binding_trace = (written > 1).then(|| (operands[..written].to_vec(), index));
+        let bound = coerce_scalar_arg_to_param_storage(ctx, sig, index, lowered, &args[index]);
         ctx.binding_trace = None;
+        // A later binding's failure lists this bound value in the frame: keep it alive until
+        // the call (a converted string may borrow storage the conversion released).
+        operands[index] = if written > 1 && index + 1 < written {
+            root_evaluated_call_argument(ctx, bound, args[index].span).value
+        } else {
+            bound.value
+        };
     }
 }
 
@@ -1735,11 +1741,14 @@ fn bind_boxed_value_to_weak_union_param(
     } else {
         value
     };
-    let message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, arg);
     let data = ctx.intern_string(&message);
+    let mut op_operands = vec![boxed.value];
+    op_operands.extend(trace_operands);
     let bound = ctx.emit_owned_value(
         Op::ArgumentMixedToUnion,
-        vec![boxed.value],
+        op_operands,
         Some(Immediate::Data(data)),
         target,
         Op::ArgumentMixedToUnion.default_effects(),
@@ -1765,6 +1774,45 @@ fn bind_boxed_value_to_weak_union_param(
     )
 }
 
+/// php binds the argument inside the callee, so a refusal raises from the callee's frame: names
+/// the callee-framed thunk (and, for a deferred binding, the failing index) at the end of an
+/// argument-binding op's message immediate, and returns the call's other arguments, boxed, for
+/// the op to carry after the failing operand so the frame lists them all.
+fn attach_callee_frame_thunk(
+    ctx: &mut LoweringContext<'_, '_>,
+    message: &mut String,
+    arg: &Expr,
+) -> Vec<crate::ir::ValueId> {
+    let mut trace_operands: Vec<crate::ir::ValueId> = Vec::new();
+    let Some(decl) = argument_declaration_span(ctx, arg) else {
+        return trace_operands;
+    };
+    let mut parts = message.split('\u{1}');
+    let prefix = parts.next().unwrap_or("").to_string();
+    let tail = parts.next().unwrap_or("").to_string();
+    let Some((callee_label, _)) = prefix.split_once("(): ") else {
+        return trace_operands;
+    };
+    let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+        ctx, callee_label, &prefix, &tail, decl,
+    );
+    message.push('\u{1}');
+    message.push_str(&thunk);
+    if let Some((all, failing)) = ctx.binding_trace.clone() {
+        message.push('\u{1}');
+        message.push_str(&failing.to_string());
+        for (position, other) in all.iter().enumerate() {
+            if position == failing {
+                continue;
+            }
+            let lowered = lowered_value_from_id(ctx, *other);
+            let boxed_other = ctx.box_value_as_mixed(lowered, PhpType::Mixed, Some(arg.span));
+            trace_operands.push(definite_argument_errors::root_thunk_operand(ctx, boxed_other, arg.span));
+        }
+    }
+    trace_operands
+}
+
 /// Binds a boxed value to a declared `int` or `float` parameter with php's coercive-mode rules
 /// (`Op::ArgumentMixedToInt` / `Op::ArgumentMixedToFloat`), naming the callee, the parameter and
 /// the call site in the `TypeError` the way the null guard does.
@@ -1788,37 +1836,7 @@ fn bind_boxed_value_to_scalar_param(
         value
     };
     let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
-    let mut trace_operands: Vec<crate::ir::ValueId> = Vec::new();
-    // php binds the argument inside the callee, so a refusal raises from the callee's frame: the
-    // op calls this thunk (named last in the message) instead of throwing in the caller.
-    if let Some(decl) = argument_declaration_span(ctx, arg) {
-        let mut parts = message.split('\u{1}');
-        let prefix = parts.next().unwrap_or("").to_string();
-        let tail = parts.next().unwrap_or("").to_string();
-        if let Some((callee_label, _)) = prefix.split_once("(): ") {
-            let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
-                ctx, callee_label, &prefix, &tail, decl,
-            );
-            message.push('\u{1}');
-            message.push_str(&thunk);
-            // A deferred binding lists every argument in the callee's frame: the op carries the
-            // others (boxed) after the failing operand and its message names the failing index.
-            if let Some((all, failing)) = ctx.binding_trace.clone() {
-                message.push('\u{1}');
-                message.push_str(&failing.to_string());
-                for (position, other) in all.iter().enumerate() {
-                    if position == failing {
-                        continue;
-                    }
-                    let lowered = lowered_value_from_id(ctx, *other);
-                    let boxed_other = ctx.box_value_as_mixed(lowered, PhpType::Mixed, span);
-                    trace_operands.push(
-                        definite_argument_errors::root_thunk_operand(ctx, boxed_other, arg.span),
-                    );
-                }
-            }
-        }
-    }
+    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, arg);
     let data = ctx.intern_string(&message);
     let (op, result_type) = if *target == PhpType::Int {
         (Op::ArgumentMixedToInt, PhpType::Int)
@@ -3924,9 +3942,11 @@ pub(super) fn lower_args_with_signature_options_for_capture(
                 && index + 1 < args.len()
                 && !arguments_run_no_code(&args[index + 1..]);
             // Bindings run in parameter order: once one is deferred, every later one follows it.
-            let defer_wanted = !capture_values && (later_run_code || deferred.contains(&true));
+            // The frame php raises a binding error from lists every argument: with more than one,
+            // each is bound once all of them are evaluated.
+            let defer_wanted = !capture_values && args.len() > 1;
             let (value, was_deferred) = if defer_wanted && previous.is_none() {
-                lower_arg_deferring_binding(ctx, sig, index, arg, true)
+                lower_arg_deferring_binding(ctx, sig, index, arg, later_run_code)
             } else {
                 (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
             };
@@ -3955,9 +3975,9 @@ pub(super) fn lower_args_with_signature_options_for_capture(
             && sig.defaults.iter().take(regular_param_count).skip(fixed_arg_count)
                 .flatten().any(crate::types::deferred_defaults::contains_deferred_error);
         let later_args_run_code = index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..]);
-        let defer_wanted = !capture_values && (later_args_run_code || deferred.contains(&true));
+        let defer_wanted = !capture_values && args.len() > 1;
         let (value, was_deferred) = if defer_wanted && previous.is_none() {
-            lower_arg_deferring_binding(ctx, sig, index, arg, true)
+            lower_arg_deferring_binding(ctx, sig, index, arg, later_args_run_code || deferred_default)
         } else {
             (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
         };

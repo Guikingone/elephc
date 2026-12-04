@@ -822,6 +822,43 @@ fn argument_message_thunk(ctx: &FunctionContext<'_>, inst: &Instruction) -> Opti
         .map(str::to_string)
 }
 
+/// Whether an argument-binding op's message immediate names a callee-framed thunk.
+pub(in crate::codegen) fn argument_binding_has_thunk(
+    ctx: &FunctionContext<'_>,
+    inst: &Instruction,
+) -> bool {
+    argument_message_thunk(ctx, inst).is_some()
+}
+
+/// Raises a refused union-parameter binding from the callee's frame (the shared guard helper only
+/// judged the value: see `lower_argument_mixed_to_union`).
+pub(in crate::codegen) fn emit_union_binding_refusal(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    prefix: &str,
+    tail: &str,
+    declaration: Option<&(String, u64)>,
+    site_symbol: &str,
+) -> Result<()> {
+    let input = *inst.operands.first().ok_or_else(|| {
+        CodegenIrError::unsupported("argument_mixed_to_union without operand".to_string())
+    })?;
+    let (prefix_label, prefix_len) = ctx.data.add_string(prefix.as_bytes());
+    let failure = BindingFailure {
+        input,
+        thunk: argument_message_thunk(ctx, inst),
+        site_symbol: site_symbol.to_string(),
+        call_site_record: super::core_builtins::site_record_label(ctx, inst),
+        declaration: declaration.cloned(),
+        prefix_label,
+        prefix_len,
+        trace_operands: inst.operands.iter().skip(1).copied().collect(),
+        failing_index: argument_message_failing_index(ctx, inst),
+    };
+    emit_binding_failure(ctx, &failure, Some("mixed"), tail);
+    Ok(())
+}
+
 /// Raises the binding `TypeError` of a refused argument. With a thunk the callee's own frame
 /// raises it (php binds inside the callee), over the boxed operand, once the caller's php site is
 /// back; otherwise the caller throws `prefix + word + " given" + tail`, `word` being `None` for an
@@ -841,21 +878,40 @@ fn emit_binding_failure(
             abi::emit_store_reg_to_symbol(ctx.emitter, scratch, &failure.site_symbol, 0);
         }
         // The frame lists every argument: the others (already boxed) sit in their own positions.
-        let mut loaded = true;
         let total = failure.trace_operands.len() + 1;
-        let mut others = failure.trace_operands.iter();
-        for position in 0..total {
-            let value = if position == failure.failing_index.min(total - 1) {
-                failure.input
-            } else {
-                *others.next().expect("one trace operand per other position")
-            };
-            let reg = abi::int_arg_reg_name(ctx.emitter.target, position);
-            loaded &= ctx.load_value_to_reg(value, reg).is_ok();
-        }
-        if loaded {
-            abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(thunk));
-            return;
+        if total > 1 {
+            // The ordinary direct-call argument staging: registers first, then the stack, so the
+            // number of arguments is not bounded by the register count.
+            let mut others = failure.trace_operands.iter();
+            let ordered = (0..total)
+                .map(|position| {
+                    if position == failure.failing_index.min(total - 1) {
+                        failure.input
+                    } else {
+                        *others.next().expect("one trace operand per other position")
+                    }
+                })
+                .collect::<Vec<_>>();
+            let types = vec![PhpType::Mixed; total];
+            let refs = vec![false; total];
+            if let Ok(call_args) =
+                super::direct_calls::materialize_direct_call_args_with_refs_and_borrowed_options(
+                    ctx, &ordered, &types, &refs, true, &[],
+                    super::method_call_types::RefArgCellLifetime::CallOnly,
+                )
+            {
+                let pad = super::call_operands::direct_call_stack_pad_bytes(ctx, call_args.overflow_bytes);
+                abi::emit_reserve_temporary_stack(ctx.emitter, pad);
+                abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(thunk));
+                abi::emit_release_temporary_stack(ctx.emitter, pad + call_args.overflow_bytes);
+                return;
+            }
+        } else {
+            let reg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+            if ctx.load_value_to_reg(failure.input, reg).is_ok() {
+                abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(thunk));
+                return;
+            }
         }
     }
     match word {
