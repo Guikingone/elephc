@@ -2626,3 +2626,34 @@ put(null, true);
     assert_eq!(out.stdout, "{\"\":1,\"1\":2}{\"\":3}\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// An untyped static array slot receiving a local array as its element keeps the element boxed:
+/// the local is widened by later writes (a `mixed` key/value), so a slot typed from the first
+/// write's shape used to refuse the store-back (`static::$classes[$key] = $classes`). php -n: `21`.
+#[test]
+fn test_untyped_static_array_slot_takes_a_widened_local_array_as_element() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class K {
+    protected static $classes = [];
+    protected static $functions = [];
+
+    public static function run($key, $n) {
+        $classes = [];
+        $classes[] = ['a' => $n];
+        $classes['x'] = ['b' => 'str'];
+        $functions = [];
+        $functions[$n] = 'f';
+        static::$classes[$key] = $classes;
+        static::$functions[$key] = $functions;
+        return count(static::$classes[$key]) . count(static::$functions[$key]);
+    }
+}
+echo K::run('k', 1), "\n";
+echo json_encode(K::run('j', 'z')), "\n";
+"#,
+    );
+    assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "21\n\"21\"\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

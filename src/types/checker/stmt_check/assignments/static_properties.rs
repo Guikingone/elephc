@@ -286,6 +286,20 @@ pub(super) fn check_static_property_array_assign(
     }
 
     let declared_prop_ty = target.prop_ty.clone();
+    // An UNTYPED slot that receives an array as its element keeps that element boxed: the
+    // writer's local array is widened by later writes (a `mixed` key or value turns its
+    // `array<int, string>` into a Mixed-keyed Mixed-valued hash), so a slot typed from the first
+    // write's shape could not take the container back (`static::$classes[$key] = $classes`).
+    // Instance properties get the same boxed layout from `untyped_array_property_storage`.
+    let val_ty = if !target.property_has_declared_type
+        && matches!(
+            val_ty.codegen_repr(),
+            PhpType::Array(_) | PhpType::AssocArray { .. }
+        ) {
+        PhpType::Mixed
+    } else {
+        val_ty
+    };
     // A string key (or a non-sequential literal key on `[]`) promotes the slot to hash storage
     // exactly as an instance property does; keeping the indexed slot lowered the write as an
     // `ArraySet` that dropped the key, so `C::$map['k'] = 6` printed `[6]`.
