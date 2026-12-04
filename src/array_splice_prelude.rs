@@ -103,9 +103,9 @@ fn splice_gradual() -> Stmt {
     let keep_entry = |target: &str| {
         s_if(
             e_call("is_string", vec![e_var("key")]),
-            vec![s_array_assign(target, e_var("key"), crate::synthetic_class::e_ref(crate::synthetic_class::e_index(e_var("array"), e_var("key"))))],
+            vec![crate::synthetic_class::s_bind_or_copy(target, Some(e_var("key")), "array", e_var("key"))],
             Vec::new(),
-            Some(vec![s_array_push(target, crate::synthetic_class::e_ref(crate::synthetic_class::e_index(e_var("array"), e_var("key"))))]),
+            Some(vec![crate::synthetic_class::s_bind_or_copy(target, None, "array", e_var("key"))]),
         )
     };
     function(ARRAY_SPLICE_GRADUAL_NAME)
@@ -115,6 +115,7 @@ fn splice_gradual() -> Stmt {
         .param_default("replacement", t_mixed(), e_array(Vec::new()))
         .returns(t_mixed())
         .body(vec![
+            crate::synthetic_class::s_has_refs_flag("array"),
             s_assign("count", e_call("count", vec![e_var("array")])),
             normalize_offset,
             normalize_length,

@@ -41,7 +41,8 @@ use crate::synthetic_class::{
     e_index,
     e_int,
     e_neg,
-    e_ref,
+    s_bind_or_copy,
+    s_has_refs_flag,
     e_new,
     e_not,
     e_null,
@@ -402,6 +403,7 @@ fn decl_fn_elephc_array_unique_flags() -> Stmt {
         .returns(t_array())
         .body(vec![
             s_expr(e_call("__elephc_require_array", vec![e_var("array"), e_str("array_unique"), e_int(1), e_str("array")])),
+            s_has_refs_flag("array"),
             s_assign("result", e_array(vec![])),
             s_if(
                 e_binop(e_var("flags"), BinOp::StrictEq, e_int(2)),
@@ -413,7 +415,7 @@ fn decl_fn_elephc_array_unique_flags() -> Stmt {
                             e_not(e_call("isset", vec![e_index(e_var("seen"), e_var("text"))])),
                             vec![
                                 s_array_assign("seen", e_var("text"), e_bool(true)),
-                                s_array_assign("result", e_var("key"), e_ref(e_index(e_var("array"), e_var("key")))),
+                                s_bind_or_copy("result", Some(e_var("key")), "array", e_var("key")),
                             ],
                             vec![],
                             None,
@@ -442,7 +444,7 @@ fn decl_fn_elephc_array_unique_flags() -> Stmt {
                     e_not(e_var("duplicate")),
                     vec![
                         s_array_push("kept", e_var("value")),
-                        s_array_assign("result", e_var("key"), e_ref(e_index(e_var("array"), e_var("key")))),
+                        s_bind_or_copy("result", Some(e_var("key")), "array", e_var("key")),
                     ],
                     vec![],
                     None,
@@ -519,10 +521,11 @@ fn decl_fn_elephc_array_reverse_preserve_gradual() -> Stmt {
                 vec![],
                 None,
             ),
+            s_has_refs_flag("array"),
             s_assign("keys", e_call("array_keys", vec![e_var("array")])),
             s_assign("result", e_array(vec![])),
             s_for(Some(s_assign("index", e_binop(e_call("count", vec![e_var("keys")]), BinOp::Sub, e_int(1)))), Some(e_binop(e_var("index"), BinOp::GtEq, e_int(0))), Some(s_assign("index", e_binop(e_var("index"), BinOp::Sub, e_int(1)))), vec![
-                s_array_assign("result", e_index(e_var("keys"), e_var("index")), e_ref(e_index(e_var("array"), e_index(e_var("keys"), e_var("index"))))),
+                s_bind_or_copy("result", Some(e_index(e_var("keys"), e_var("index"))), "array", e_index(e_var("keys"), e_var("index"))),
             ]),
             s_return(e_var("result")),
         ])
@@ -580,15 +583,16 @@ fn decl_fn_elephc_array_pad_gradual() -> Stmt {
                 vec![],
                 None,
             ),
+            s_has_refs_flag("array"),
             s_foreach(e_var("array"), Some("key"), "item", vec![
                 s_if(
                     e_call("is_int", vec![e_var("key")]),
                     vec![
-                        s_array_push("result", e_ref(e_index(e_var("array"), e_var("key")))),
+                        s_bind_or_copy("result", None, "array", e_var("key")),
                     ],
                     vec![],
                     Some(vec![
-                    s_array_assign("result", e_var("key"), e_ref(e_index(e_var("array"), e_var("key")))),
+                    s_bind_or_copy("result", Some(e_var("key")), "array", e_var("key")),
                 ]),
                 ),
             ]),

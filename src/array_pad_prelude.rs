@@ -71,15 +71,26 @@ fn pad() -> Stmt {
                 Vec::new(),
                 None,
             ),
+            s_assign("byref", e_call("__elephc_array_has_refs", vec![e_var("array")])),
             s_foreach(
                 e_var("array"),
                 Some("key"),
                 "item",
                 vec![s_if(
                     e_call("is_int", vec![e_var("key")]),
-                    vec![s_array_push("out", e_ref(e_index(e_var("array"), e_var("key"))))],
+                    vec![s_if(
+                        e_var("byref"),
+                        vec![s_array_push("out", e_ref(e_index(e_var("array"), e_var("key"))))],
+                        Vec::new(),
+                        Some(vec![s_array_push("out", e_var("item"))]),
+                    )],
                     Vec::new(),
-                    Some(vec![s_array_assign("out", e_var("key"), e_ref(e_index(e_var("array"), e_var("key"))))]),
+                    Some(vec![s_if(
+                        e_var("byref"),
+                        vec![s_array_assign("out", e_var("key"), e_ref(e_index(e_var("array"), e_var("key"))))],
+                        Vec::new(),
+                        Some(vec![s_array_assign("out", e_var("key"), e_var("item"))]),
+                    )]),
                 )],
             ),
             s_if(

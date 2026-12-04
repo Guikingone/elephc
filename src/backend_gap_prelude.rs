@@ -746,8 +746,13 @@ function __elephc_uasort_mixed(array &$values, callable $callback): bool {
     // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
     unset($sorted["__elephc_seed"]);
+    $byref = __elephc_array_has_refs($values);
     foreach ($keys as $key) {
-        $sorted[$key] = &$values[$key];
+        if ($byref) {
+            $sorted[$key] = &$values[$key];
+        } else {
+            $sorted[$key] = $values[$key];
+        }
     }
     $values = $sorted;
     return true;
@@ -777,8 +782,13 @@ function __elephc_usort_mixed(array &$values, callable $callback): bool {
     // Binding by reference moves each element's reference cell to its new place; swapping the
     // values in `$values` would write through the cells instead.
     $sorted = [];
+    $byref = __elephc_array_has_refs($values);
     foreach ($order as $index) {
-        $sorted[] = &$values[$index];
+        if ($byref) {
+            $sorted[] = &$values[$index];
+        } else {
+            $sorted[] = $values[$index];
+        }
     }
     $values = $sorted;
     return true;
@@ -808,8 +818,13 @@ function __elephc_uksort_mixed(array &$values, callable $callback): bool {
     // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
     unset($sorted["__elephc_seed"]);
+    $byref = __elephc_array_has_refs($values);
     foreach ($keys as $key) {
-        $sorted[$key] = &$values[$key];
+        if ($byref) {
+            $sorted[$key] = &$values[$key];
+        } else {
+            $sorted[$key] = $values[$key];
+        }
     }
     $values = $sorted;
     return true;

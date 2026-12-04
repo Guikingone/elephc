@@ -108,6 +108,7 @@ pub enum RuntimeFnId {
     ArrayIntersect,
     ArrayIntersectAssoc,
     ArrayIntersectKey,
+    ArrayHasRefs,
     ArrayIsList,
     ArrayKeyExists,
     ArrayKeyFirst,
@@ -1679,6 +1680,7 @@ impl RuntimeFnId {
             RuntimeFnId::ArrayIntersect |
             RuntimeFnId::ArrayIntersectAssoc |
             RuntimeFnId::ArrayIntersectKey |
+            RuntimeFnId::ArrayHasRefs |
             RuntimeFnId::ArrayIsList |
             RuntimeFnId::ArrayKeyExists |
             RuntimeFnId::ArrayKeys |
@@ -3835,6 +3837,7 @@ impl RuntimeFnId {
             RuntimeFnId::ArrayIntersect => "array_intersect",
             RuntimeFnId::ArrayIntersectAssoc => "array_intersect_assoc",
             RuntimeFnId::ArrayIntersectKey => "array_intersect_key",
+            RuntimeFnId::ArrayHasRefs => "__elephc_array_has_refs",
             RuntimeFnId::ArrayIsList => "array_is_list",
             RuntimeFnId::ArrayKeyExists => "array_key_exists",
             RuntimeFnId::ArrayKeyFirst => "array_key_first",

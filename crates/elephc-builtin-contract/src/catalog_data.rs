@@ -16,6 +16,36 @@ use crate::{
 
 pub(crate) static CONTRACTS: &[BuiltinContract] = &[
     BuiltinContract {
+        id: BuiltinId::from_canonical_name("__elephc_array_has_refs"),
+        name: "__elephc_array_has_refs",
+        area: Area::Array,
+        module: PhpModule::Elephc,
+        since: None,
+        kind: BuiltinKind::Function,
+        params: &[
+            ParamSpec {
+                name: "array",
+                ty: TypeSpec::Mixed,
+                default: None,
+                by_ref: false,
+            },
+        ],
+        variadic: None,
+        min_args: None,
+        max_args: None,
+        arity_error: None,
+        returns: TypeSpec::Bool,
+        by_ref_return: false,
+        summary: "Reports whether an array holds at least one element that is a PHP reference. The array preludes bind their result entries by reference only when it does.",
+        examples: &[
+        ],
+        php_manual: None,
+        deprecation: None,
+        extension: false,
+        internal: true,
+        requirements: &[],
+    },
+    BuiltinContract {
         id: BuiltinId::from_canonical_name("__elephc_array_rand"),
         name: "__elephc_array_rand",
         area: Area::Random,

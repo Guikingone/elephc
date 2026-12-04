@@ -60,6 +60,7 @@ mod array_internal_pointer;
 mod array_intersect;
 mod array_intersect_refcounted;
 mod array_intersect_key;
+mod array_has_refs;
 mod array_is_list;
 mod array_unbox_slots;
 mod array_key_exists;
@@ -362,6 +363,7 @@ pub use array_intersect_refcounted::emit_array_intersect_refcounted;
 /// Emit array intersection by key helper.
 pub use array_intersect_key::emit_array_intersect_key;
 /// Emit array list-shape predicate helper (array_is_list).
+pub use array_has_refs::emit_array_has_refs;
 pub use array_is_list::emit_array_is_list;
 /// Emit the boxed-slot to raw-slot indexed array conversion helper.
 pub use array_unbox_slots::emit_array_unbox_slots;

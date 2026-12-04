@@ -344,6 +344,17 @@ pub(crate) fn lower_array_is_list(ctx: &mut FunctionContext<'_>, inst: &Instruct
     store_if_result(ctx, inst)
 }
 
+/// Lowers the internal `__elephc_array_has_refs()`: does the array hold a reference element?
+pub(crate) fn lower_array_has_refs(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    super::super::ensure_arg_count(inst, "__elephc_array_has_refs", 1)?;
+    let array = expect_operand(inst, 0)?;
+    require_array_like_operand(ctx.value_php_type(array)?, "__elephc_array_has_refs")?;
+    let arg0 = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    ctx.load_value_to_reg(array, arg0)?;
+    abi::emit_call_label(ctx.emitter, "__rt_array_has_refs");
+    store_if_result(ctx, inst)
+}
+
 /// Lowers `array_key_first()` through the shared edge-key helper with selector `0`.
 pub(crate) fn lower_array_key_first(
     ctx: &mut FunctionContext<'_>,
