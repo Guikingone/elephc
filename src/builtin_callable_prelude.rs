@@ -38,6 +38,21 @@ const WRAPPER_PREFIX: &str = "__elephc_callable_";
 const LITERAL_ARGUMENT_BUILTINS: [&str; 6] =
     ["array_chunk", "array_reverse", "array_slice", "class_implements", "class_parents", "class_uses"];
 
+/// Variadic set operations that fold left over their operands: `f($a, $b, $c)` is
+/// `f(f($a, $b), $c)`, so a wrapper over the packed operands is a loop of two-array calls.
+const FOLDED_SET_BUILTINS: [&str; 7] = [
+    "array_diff",
+    "array_diff_assoc",
+    "array_diff_key",
+    "array_intersect",
+    "array_intersect_assoc",
+    "array_intersect_key",
+    "array_replace",
+];
+
+/// The loop variable of a folded wrapper.
+const FOLD_OPERAND: &str = "__elephc_fold_operand";
+
 /// Builtins that read their CALLER's frame or class scope. A wrapper has a frame and scope of its
 /// own, so its answer would be the wrapper's: `get_called_class` even fails the checker there,
 /// since the wrapper sits outside any class -- a bare `'get_called_class'` string in a program
@@ -190,12 +205,35 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
         args.push(variable(param.name));
     }
     let variadic = contract.variadic.map(|variadic| variadic.name.to_string());
+    let mut folded_body = None;
     if let Some(rest) = &variadic {
-        // A spread into a builtin is not lowered. `min` and `max` have an array form that means
-        // the same; any other variadic builtin keeps no wrapper.
-        if !matches!(name, "min" | "max") {
+        if FOLDED_SET_BUILTINS.contains(&name) {
+            // `f($a, $b, $c)` is `f(f($a, $b), $c)` for these: the wrapper walks the packed
+            // operands and applies the two-array call, which every lowering takes.
+            let first = contract.params.first()?.name;
+            let step = Expr::new(
+                ExprKind::FunctionCall {
+                    name: global_name(name),
+                    args: vec![variable(first), variable(FOLD_OPERAND)],
+                },
+                span,
+            );
+            folded_body = Some(vec![
+                crate::synthetic_class::s_foreach(
+                    variable(rest),
+                    None,
+                    FOLD_OPERAND,
+                    vec![crate::synthetic_class::s_assign(first, step)],
+                ),
+                Stmt::new(StmtKind::Return(Some(variable(first))), span),
+            ]);
+        } else if !matches!(name, "min" | "max") {
+            // A spread into a builtin is not lowered. `min` and `max` have an array form that
+            // means the same; any other variadic builtin keeps no wrapper.
             return None;
         }
+    }
+    if let (Some(rest), None) = (&variadic, &folded_body) {
         let first = args.pop()?;
         let call = |target: &str, args: Vec<Expr>| {
             Expr::new(ExprKind::FunctionCall { name: global_name(target), args }, span)
@@ -221,10 +259,14 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
             span,
         ));
     }
-    let call = Expr::new(
-        ExprKind::FunctionCall { name: global_name(name), args },
-        span,
-    );
+    let folded = folded_body.is_some();
+    let body = folded_body.unwrap_or_else(|| {
+        let call = Expr::new(
+            ExprKind::FunctionCall { name: global_name(name), args },
+            span,
+        );
+        vec![Stmt::new(StmtKind::Return(Some(call)), span)]
+    });
     Some(Stmt::new(
         StmtKind::FunctionDecl {
             type_params: Vec::new(),
@@ -233,10 +275,10 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
             param_attributes: Vec::new(),
             variadic,
             variadic_by_ref: false,
-            variadic_type: None,
+            variadic_type: folded.then(|| crate::parser::ast::TypeExpr::Named(Name::from("mixed"))),
             return_type: None,
             by_ref_return: false,
-            body: vec![Stmt::new(StmtKind::Return(Some(call)), span)],
+            body,
         },
         span,
     ))
@@ -276,5 +318,23 @@ mod tests {
             assert!(wrapper_of(name).is_none(), "{name} must keep no wrapper");
         }
         assert!(["ucfirst", "str_pad", "lcfirst", "nl2br", "abs", "hypot"].iter().any(|name| wrapper_of(name).is_some()));
+    }
+
+    /// The variadic set operations fold left, so a name held in a string reaches a wrapper that
+    /// loops over the packed operands; a variadic builtin with no such rule keeps none.
+    #[test]
+    fn variadic_set_operations_get_a_folding_wrapper() {
+        for name in FOLDED_SET_BUILTINS {
+            let Some(Stmt { kind: StmtKind::FunctionDecl { variadic, body, .. }, .. }) =
+                wrapper_of(name)
+            else {
+                panic!("{name} must get a wrapper");
+            };
+            assert!(variadic.is_some(), "{name} wrapper keeps its variadic parameter");
+            assert!(
+                matches!(body.first().map(|stmt| &stmt.kind), Some(StmtKind::Foreach { .. })),
+                "{name} wrapper loops over the operands"
+            );
+        }
     }
 }
