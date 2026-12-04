@@ -272,6 +272,22 @@ fn emit_refusal(
     refuse: &str,
 ) {
     let payload = crate::codegen_support::mixed_unbox_payload_reg(emitter.target);
+    if guards.callee.is_none()
+        && matches!(parameter.declared, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+    {
+        // The message prefix sits in the invoker's name table, so the body holds no parameter
+        // name and signatures differing only in names keep sharing one body.
+        emitter.label(refuse);
+        abi::emit_load_temporary_stack_slot(emitter, abi::int_result_reg(emitter), 0);
+        abi::emit_call_label(emitter, "__rt_mixed_unbox");
+        abi::emit_load_int_immediate(
+            emitter,
+            super::invoker_table_reg(emitter.target.arch),
+            parameter.index as i64,
+        );
+        abi::emit_call_label(emitter, crate::codegen::lower_inst::DECLARED_PARAMETER_REFUSAL);
+        return;
+    }
     let prefix = format!(
         "{}(): Argument #{} (${}) must be of type {}, ",
         guards.callee.as_deref().unwrap_or(""),

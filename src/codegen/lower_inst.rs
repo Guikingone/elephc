@@ -95,7 +95,7 @@ mod string_write_offsets;
 mod runtime_class_messages;
 mod literal_parameter_guards;
 pub(in crate::codegen) use literal_parameter_guards::{
-    declared_parameter_contract, emit_boxed_declared_parameter_guard, emit_boxed_literal_parameter_guard,
+    declared_parameter_contract, DECLARED_PARAMETER_REFUSAL, emit_boxed_declared_parameter_guard, emit_boxed_literal_parameter_guard,
     emit_boxed_variadic_parameter_guard, emit_declared_parameter_refusal, emit_invoker_class_name_lookup,
     emit_throw_persisted_message, refuse_invoker_argument_loaded, refuse_invoker_argument_static,
 };
