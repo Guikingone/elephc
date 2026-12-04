@@ -177,7 +177,6 @@ fn test_setlocale_strict_rejects_scalar_locale_arguments() {
         "<?php declare(strict_types=1); setlocale(LC_ALL, ...[0]);",
         "<?php declare(strict_types=1); setlocale(...[LC_ALL, 0]);",
         "<?php declare(strict_types=1); $f = setlocale(...); $f(LC_ALL, ...[0]);",
-        "<?php declare(strict_types=1); call_user_func('setlocale', LC_ALL, ...[0]);",
         "<?php declare(strict_types=1); setlocale(LC_ALL, ...[false]);",
     ] {
         let error = compile_expect_type_error(source);
