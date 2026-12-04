@@ -178,6 +178,32 @@ echo count($c);
     assert_eq!(out, "3");
 }
 
+/// `array_chunk()` over an indexed STRING array (16-byte slots) renumbers every chunk, copies the
+/// strings, clamps an oversized length, and keeps the key-preserving form working. The expected
+/// output is `php -n`'s. A refused construct league/uri's `ExtractedValue` uses.
+#[test]
+fn test_array_chunk_indexed_string_array() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+$parts = explode(',', 'a,1,bb,22,ccc');
+$parts = [...$parts, ''];
+foreach (array_chunk($parts, 2) as [$k, $v]) { echo "[$k=$v]"; }
+echo "\n";
+$s = array_map('strval', [1, 2, 3, 4, 5, 6, 7]);
+$c = array_chunk($s, 3);
+echo count($c), ":", implode("|", array_map(fn($x) => implode(",", $x), $c)), "\n";
+echo count(array_chunk($s, 100)), count(array_chunk([], 3)), "\n";
+$p = array_chunk(['x', 'y', 'z'], 2, true);
+echo json_encode($p), "\n";
+"#,
+    );
+    assert!(
+        out.stdout.starts_with("[a=1][bb=22][ccc=]\n3:1,2,3|4,5,6|7\n10\n[[\"x\",\"y\"],{\"2\":\"z\"}]\n"),
+        "{}",
+        out.stdout
+    );
+}
+
 /// Verifies `array_chunk()` and `array_merge()` carry their element SHAPE, not just their size.
 ///
 /// Both allocate through the shared array constructor, which leaves the `value_type` lane of

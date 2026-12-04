@@ -330,10 +330,6 @@ pub(super) fn lower_builtin_call_args(
     {
         replace_int_keyed_hash_operand_with_packed_values(ctx, sig, args, &mut operands);
     }
-    if let Some(def) = def {
-        validate_array_chunk_element_layout(ctx, def, &operands,
-            args.first().map_or_else(Span::dummy, |arg| arg.span));
-    }
     let span = ctx.call_site_span.unwrap_or_else(|| args.first().map_or_else(Span::dummy, |arg| arg.span));
     super::int_keyed_hash_adapters::adapt_operands(ctx, &canonical, &mut operands, span);
     normalize_invokable_object_callbacks(ctx, sig, args, operands)
@@ -395,23 +391,6 @@ fn normalize_invokable_object_callbacks(
         *operand = descriptor.value;
     }
     operands
-}
-
-/// Reports the existing indexed-string chunking limitation before target codegen.
-fn validate_array_chunk_element_layout(
-    ctx: &LoweringContext<'_, '_>, def: &crate::builtins::registry::BuiltinDef,
-    operands: &[crate::ir::ValueId], span: Span,
-) {
-    if !matches!(def.spec.semantics.lowering,
-        crate::builtins::semantics::BuiltinLowering::Runtime(
-            crate::ir::RuntimeCallTarget::Function(crate::ir::RuntimeFnId::ArrayChunk)))
-    { return; }
-    if operands.first().is_some_and(|value| matches!(ctx.builder.value_php_type(*value),
-        PhpType::Array(element) if element.codegen_repr() == PhpType::Str))
-    {
-        crate::ir_lower::diagnostics::refuse(span,
-            "array_chunk() on indexed string arrays is not supported in AOT mode");
-    }
 }
 
 /// Wraps a declared-`callable` value at a builtin callback position in

@@ -478,7 +478,12 @@ pub(super) fn require_array_slice_element_layout(elem: &PhpType) -> Result<()> {
 pub(super) fn require_array_chunk_element_layout(elem: &PhpType) -> Result<()> {
     if matches!(
         elem,
-        PhpType::Int | PhpType::Bool | PhpType::Float | PhpType::Callable | PhpType::Void
+        PhpType::Int
+            | PhpType::Bool
+            | PhpType::Float
+            | PhpType::Callable
+            | PhpType::Void
+            | PhpType::Str
     ) || elem.is_refcounted()
     {
         return Ok(());

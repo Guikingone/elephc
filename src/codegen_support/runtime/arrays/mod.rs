@@ -19,6 +19,7 @@ mod overwrite_order_tests;
 
 mod array_chunk;
 mod array_chunk_refcounted;
+mod array_chunk_str;
 mod array_chunk_to_hash;
 mod call_argument_unpack;
 mod container_refusal_owner;
@@ -281,6 +282,8 @@ pub(super) mod value_error;
 pub use array_chunk::emit_array_chunk;
 /// Emit array chunk helper (split array into chunks).
 pub use array_chunk_refcounted::emit_array_chunk_refcounted;
+/// Emit string array chunk helper.
+pub use array_chunk_str::emit_array_chunk_str;
 /// Emit refcounted array chunk helper.
 pub use array_chunk_to_hash::emit_array_chunk_to_hash;
 pub use call_argument_unpack::emit_call_argument_unpack;
