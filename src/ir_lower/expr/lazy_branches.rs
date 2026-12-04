@@ -219,9 +219,8 @@ pub(super) fn lower_null_coalesce_value(ctx: &mut LoweringContext<'_, '_>, value
             }
             // A link on a dynamic-hash class (stdClass, `AllowDynamicProperties`) is a silent fetch.
             ExprKind::PropertyAccess { object: inner, property: inner_property }
-                if matches!(
-                    super::native_isset::property_isset_action(ctx, inner, inner_property, receiver_expr),
-                    Some(super::native_isset::IssetPropertyAction::Fallback | super::native_isset::IssetPropertyAction::HashProbe)
+                if super::native_isset::property_probe_is_silent_hash_fetch(
+                    ctx, inner, inner_property, receiver_expr,
                 ) =>
             {
                 let receiver = super::array_access::lower_subscript_receiver_silently(ctx, receiver_expr);

@@ -450,10 +450,7 @@ pub(super) fn lower_subscript_receiver_silently(
     // allowing dynamic properties): every link of an `isset()`/`empty()`/`??` chain is a silent
     // fetch in php, so a name nothing created never reports `Undefined property` mid-chain.
     if let ExprKind::PropertyAccess { object, property } = &array.kind {
-        if matches!(
-            super::native_isset::property_isset_action(ctx, object, property, array),
-            Some(super::native_isset::IssetPropertyAction::Fallback | super::native_isset::IssetPropertyAction::HashProbe)
-        ) {
+        if super::native_isset::property_probe_is_silent_hash_fetch(ctx, object, property, array) {
             let receiver = lower_subscript_receiver_silently(ctx, object);
             let probed = super::property_access::lower_property_fetch_mode_from_value(
                 ctx, receiver, property, PropertyFetchMode::Coalesce, array,

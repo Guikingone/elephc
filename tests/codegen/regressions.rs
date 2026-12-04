@@ -89,6 +89,8 @@ mod agent_backend_deferrals;
 mod closed_world_refusals;
 #[path = "regressions/dyn_prop_tables.rs"]
 mod dyn_prop_tables;
+#[path = "regressions/unset_hash_or_magic.rs"]
+mod unset_hash_or_magic;
 #[path = "regressions/frame_slot_base.rs"]
 mod frame_slot_base;
 #[path = "regressions/invoker_name_tables.rs"]
