@@ -13,7 +13,32 @@
 
 use crate::support::*;
 
-/// A plain write to an element that is a reference changes the referenced variable, and the 
+/// An undeclared (dynamic) stdClass property passed by reference: `inc($p->n)` printed 0 because
+/// the staged `$p->n ?? null` read folded to null (the class declares no `n`), `gather($p->n)` of a
+/// by-reference variadic never wrote back, and `array_multisort()` over two dynamic properties took
+/// the native sorter that has no slot for them. `php -n` prints the text asserted here.
+#[test]
+fn test_by_reference_passing_of_dynamic_stdclass_properties() {
+    let out = compile_and_run(
+        r#"<?php
+function inc(&$x) { $x = $x * 2; }
+function gather(&...$refs) { foreach ($refs as &$r) { $r = $r * 2; } }
+$p = new stdClass; $p->n = 4;
+echo $p->n ?? "d", "\n";
+inc($p->n);
+echo $p->n, "\n";
+gather($p->n);
+echo $p->n, "\n";
+$o = new stdClass; $o->a = [3, 1]; $o->b = ["y", "x"];
+sort($o->a);
+array_multisort($o->b, $o->a);
+echo json_encode($o), "\n";
+"#,
+    );
+    assert_eq!(out, "4\n8\n16\n{\"a\":[3,1],\"b\":[\"x\",\"y\"]}\n");
+}
+
+/// A plain write to an element that is a reference changes the referenced variable, and the
 /// variable's writes show in the element. The array used to be cast back to `int` elements, so 
 /// the reference was never stored.
 #[test]

@@ -569,6 +569,13 @@ fn lower_known_missing_property_probe(
             // property).
             || info.dynamic_property_hash_is_name_addressable()
     };
+    // stdClass (and any class inheriting it) carries a dynamic-property hash by the engine's
+    // own rule, not through `#[AllowDynamicProperties]`, so any name may be present at run time.
+    if class_name.eq_ignore_ascii_case("stdClass")
+        || crate::types::class_inherits_from(ctx.classes, class_name, "stdClass")
+    {
+        return None;
+    }
     let class_info = ctx.classes.get(class_name)?;
     if supplies_name(class_info)
         || ctx.classes.iter().any(|(candidate, info)| {

@@ -186,7 +186,21 @@ fn rewrite_property_ref_args(
         if super::call_arg_coercion::property_cell_serves_param(ctx, place_arg, &expected_ty) {
             continue;
         }
-        let Some(place_ty) = static_place_type(ctx, place_arg) else {
+        // An undeclared (dynamic) property of a stdClass has no declared type: it holds whatever
+        // was stored, so a variadic tail carries it as a boxed Mixed cell and the write-back
+        // creates or replaces the entry, as php binds `f($o->dynamic)` by reference.
+        let dynamic_stdclass_property = variadic_by_ref
+            && index >= regular_count
+            && matches!(&place_arg.kind, ExprKind::PropertyAccess { object, property }
+                if place_object_class_name(ctx, object).is_some_and(|class| {
+                    (class.eq_ignore_ascii_case("stdClass")
+                        || crate::types::class_inherits_from(ctx.classes, &class, "stdClass"))
+                        && ctx.classes.get(class.as_str())
+                            .is_none_or(|info| info.visible_property(property).is_none())
+                }));
+        let Some(place_ty) = static_place_type(ctx, place_arg)
+            .or_else(|| dynamic_stdclass_property.then_some(PhpType::Mixed))
+        else {
             continue;
         };
         // The call ABI boxes typed references as Mixed; the write-back narrows the cell back
