@@ -711,7 +711,8 @@ pub fn s_has_refs_flag(array: &str) -> Stmt {
 
 /// Stores `$array[$src_key]` into `$target` (at `key`, or appended when `key` is `None`): bound by
 /// reference when `$byref` is set (the cell travels with the element), copied otherwise.
-pub fn s_bind_or_copy(target: &str, key: Option<Expr>, array: &str, src_key: Expr) -> Stmt {
+/// `copy` is the value the loop already holds (`$value`), so the by-value branch costs no lookup.
+pub fn s_bind_or_copy(target: &str, key: Option<Expr>, array: &str, src_key: Expr, copy: Expr) -> Stmt {
     let place = |value: Expr| match &key {
         Some(key) => s_array_assign(target, key.clone(), value),
         None => s_array_push(target, value),
@@ -720,7 +721,7 @@ pub fn s_bind_or_copy(target: &str, key: Option<Expr>, array: &str, src_key: Exp
         e_var("byref"),
         vec![place(e_ref(e_index(e_var(array), src_key.clone())))],
         Vec::new(),
-        Some(vec![place(e_index(e_var(array), src_key))]),
+        Some(vec![place(copy)]),
     )
 }
 
