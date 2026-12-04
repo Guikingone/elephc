@@ -60,6 +60,7 @@ pub(super) fn bind_current(
         ctx.emit_void(Op::IterCurrentValueRef, vec![iterator.value],
             Some(Immediate::LocalSlot(slot)), Op::IterCurrentValueRef.default_effects(), Some(span));
         ctx.mark_ref_bound_local(value_name);
+        ctx.mark_foreach_ref_local(value_name);
         ctx.mark_local_initialized(value_name);
     } else if let Some((value, owner)) = value {
         // The store can consume an owning operand, including a boxed-to-reference conversion.

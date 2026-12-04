@@ -382,7 +382,7 @@ pub(super) fn bind_reference_literal_entry(
             // so `LoadLocal` would project the payload. `LoadLocalRefCellPtr` reads the raw
             // managed-cell pointer without boxing the slot word.
             let slot = ctx
-                .ref_cell_owner_slot(name)
+                .ref_cell_ptr_slot(name)
                 .or_else(|| ctx.local_slots.get(name).copied());
             if let Some(slot) = slot {
                 let cell = ctx.emit_value(

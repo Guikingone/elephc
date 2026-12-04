@@ -37,7 +37,42 @@ function f() { $x = 1; $a = [0, 0]; $a[1] = &$x; $a[1] = 2; echo $x, "\n"; $x = 
     );
 }
 
-/// The same through a hash of strings: the write used to replace the reference with the plain 
+/// Binding each by-reference `foreach` element into another array read a null cell: the loop
+/// rebinds its variable every iteration and clears the hidden owner slot, which the entry bind read.
+/// `php -n` prints `{"a":9,"b":2} {"a":1,"b":2}` for the hash and `1,20,3 1,20,3` for the list,
+/// where a write through the collected references reaches the iterated list (the function's by-value
+/// copy of the hash stays unchanged).
+#[test]
+fn test_foreach_by_reference_elements_bound_into_another_array() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function collect(array $input) {
+    $refs = [];
+    foreach ($input as $key => &$item) { $refs[$key] = &$item; }
+    return $refs;
+}
+$data = ["a" => 1, "b" => 2];
+$r = collect($data);
+$r["a"] = 9;
+echo json_encode($r), " ", json_encode($data), "\n";
+$list = [1, 2, 3];
+$z = [];
+foreach ($list as $i => &$it) { $z[$i] = &$it; }
+unset($it);
+$z[1] = 20;
+echo implode(",", $z), " ", implode(",", $list), "\n";
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "{\"a\":9,\"b\":2} {\"a\":1,\"b\":2}\n1,20,3 1,20,3\n");
+    assert!(
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected a clean heap, got: {}",
+        out.stderr
+    );
+}
+
+/// The same through a hash of strings: the write used to replace the reference with the plain
 /// value.
 #[test]
 fn test_a_hash_element_bound_to_a_string_is_written_through() {
