@@ -23,3 +23,23 @@ echo (new ReflectionObject(object: new A))->name, "\n";
     );
     assert_eq!(out, "A\n");
 }
+
+/// `class_name:` is not a parameter of `ReflectionObject::__construct`: php raises the `Error` when
+/// the call runs (php 8.5.10 prints `Error: Unknown named parameter $class_name`), so the program
+/// compiles and the `Error` is catchable.
+#[test]
+fn test_reflection_object_unknown_named_argument_is_a_runtime_error() {
+    let out = compile_and_run(
+        r#"<?php
+class A {}
+try {
+    new ReflectionObject(class_name: new A);
+    echo "no error\n";
+} catch (Error $e) {
+    echo get_class($e), ": ", $e->getMessage(), "\n";
+}
+echo "after\n";
+"#,
+    );
+    assert_eq!(out, "Error: Unknown named parameter $class_name\nafter\n");
+}
