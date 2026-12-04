@@ -184,7 +184,9 @@ pub(super) fn lower_variadic_tail_array(
             }
         }
         if any_keyed {
-            return lower_array_literal_as_hash_from_lowered(ctx, tail, &lowered, &tail[0]);
+            let entries: Vec<(crate::span::Span, SpreadItem)> =
+                tail.iter().map(|item| item.span).zip(lowered).collect();
+            return lower_unpack_walk_variadic_tail(ctx, entries, span);
         }
         prelowered = Some(lowered);
     }
@@ -531,4 +533,41 @@ pub(super) fn expand_static_indexed_spread_args(args: &[Expr]) -> Vec<Expr> {
         }
     }
     expanded
+}
+
+/// Builds a keyed variadic tail through the call's own unpack walk, not the array literal's.
+///
+/// A positional entry after a named one is php's "Cannot use positional argument after named
+/// argument during unpacking" Error, and a repeated name is "Named parameter overwrites".
+pub(super) fn lower_unpack_walk_variadic_tail(
+    ctx: &mut LoweringContext<'_, '_>,
+    entries: Vec<(crate::span::Span, SpreadItem)>,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let hash_ty = PhpType::AssocArray {
+        key: Box::new(PhpType::Mixed),
+        value: Box::new(PhpType::Mixed),
+    };
+    let hash = ctx.emit_value(
+        Op::HashNew,
+        Vec::new(),
+        Some(Immediate::Capacity(entries.len() as u32)),
+        hash_ty.clone(),
+        Op::HashNew.default_effects(),
+        Some(span),
+    );
+    let owner = publish_constructed_container(ctx, hash, span);
+    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), span);
+    for (item_span, entry) in entries {
+        match entry {
+            SpreadItem::Spread(source) => {
+                reset_descriptor_unpack_named(ctx, &state, item_span);
+                lower_descriptor_unpack_source(ctx, &state, source, item_span, None, 0);
+            }
+            SpreadItem::Element(value) => {
+                bind_descriptor_unpack_positional(ctx, &state, value, None, item_span);
+            }
+        }
+    }
+    take_published_container(ctx, owner, hash_ty, span)
 }

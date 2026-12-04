@@ -569,6 +569,21 @@ fn lower_positional_spread_tail(
     span: crate::span::Span,
 ) -> LoweredValue {
     let source = lower_expr(ctx, spread);
+    // A source that may hold a hash binds its string keys by name: the unpack walk rejects a
+    // positional entry after a named one, which a plain slice would carry into the collector.
+    if offset == 0
+        && super::variadic_args::variadic_param_is_iterable(sig)
+        && matches!(
+            ctx.builder.value_php_type(source.value).codegen_repr(),
+            PhpType::AssocArray { .. } | PhpType::Iterable | PhpType::Mixed | PhpType::Union(_)
+        )
+    {
+        return super::variadic_args::lower_unpack_walk_variadic_tail(
+            ctx,
+            vec![(span, super::indexed_array_literals::SpreadItem::Spread(source))],
+            span,
+        );
+    }
     let offset = emit_i64_at_span(ctx, offset as i64, span);
     let target = crate::ir::RuntimeFnId::ArraySlice;
     // The slice copies the SOURCE's slot layout. A gradual source (a declared `: array` return,
@@ -667,6 +682,7 @@ fn coerce_spread_variadic_array(
     let expected = variadic_array_type(sig);
     let actual = ctx.builder.value_php_type(tail.value).codegen_repr();
     let needs_mixed = matches!(expected.codegen_repr(), PhpType::Array(element) if element.codegen_repr() == PhpType::Mixed)
+        && !matches!(&actual, PhpType::AssocArray { .. })
         && !matches!(actual, PhpType::Array(element) if element.codegen_repr() == PhpType::Mixed);
     if !needs_mixed {
         return tail;

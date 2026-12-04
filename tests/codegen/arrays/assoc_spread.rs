@@ -94,6 +94,27 @@ echo h(...n()), h(0, ...n()), "\n";
     assert_eq!(out, "{\"a\":1,\"b\":2}\n1-2\n{\"0\":1,\"a\":2}\n[1,2][0,1,2]\n");
 }
 
+/// A positional entry after a named one is php's unpack Error for an array and a Traversable
+/// alike (it used to bind silently as `{"a":1,"0":2}`); a named entry after positionals binds.
+#[test]
+fn test_positional_after_named_spread_into_a_variadic_throws() {
+    let out = compile_and_run(
+        r#"<?php
+function h(...$v) { return json_encode($v); }
+function g2() { yield 'a' => 1; yield 2; }
+$bad = ['a' => 1, 2];
+$ok = [1, 'b' => 2];
+foreach ([fn() => h(...$bad), fn() => h(...$ok), fn() => h(...g2()), fn() => h(7, ...$ok)] as $f) {
+    try { echo $f(), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "Error: Cannot use positional argument after named argument during unpacking\n{\"0\":1,\"b\":2}\nError: Cannot use positional argument after named argument during unpacking\n{\"0\":7,\"1\":1,\"b\":2}\n"
+    );
+}
+
 /// `var_dump(...$list)` dumps every unpacked element, not the list as one array operand.
 #[test]
 fn test_var_dump_spread_dumps_each_element() {
