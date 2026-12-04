@@ -601,9 +601,17 @@ pub(super) fn lower_call_user_func_descriptor_invoke_from_value(
 /// an unreachable `[$object, 'method']` is a `TypeError` that names the builtin rather than the
 /// `Error` a direct `$callable()` call raises. The backend needs the name to word that message.
 pub(super) fn callback_validating_builtin(expr: &Expr) -> Option<&'static str> {
-    let ExprKind::FunctionCall { name, .. } = &expr.kind else {
+    let ExprKind::FunctionCall { name, args } = &expr.kind else {
         return None;
     };
+    // The parser spells `$object->$method(...)` as `call_user_func([$object, $method], ...)` over
+    // the call's own span: that call is an ordinary dynamic method call, which binds by reference
+    // and is not the by-value builtin.
+    if args.first().is_some_and(|callback| {
+        callback.span == expr.span && matches!(callback.kind, ExprKind::ArrayLiteral(_))
+    }) {
+        return None;
+    }
     match php_symbol_key(name.as_str().trim_start_matches('\\')).as_str() {
         "call_user_func" => Some("call_user_func"),
         "call_user_func_array" => Some("call_user_func_array"),
