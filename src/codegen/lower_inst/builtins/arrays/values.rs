@@ -255,7 +255,9 @@ fn lower_assoc_array_values_aarch64(ctx: &mut FunctionContext<'_>, value_ty: &Ph
     ctx.emitter.label(&loop_label);
     ctx.emitter.instruction("ldr x0, [sp, #32]");                               // load the associative-array hash-table pointer for the next iteration step
     ctx.emitter.instruction("ldr x1, [sp]");                                    // load the current associative-array iterator cursor
-    abi::emit_call_label(ctx.emitter, "__rt_hash_iter_next_value");
+    // a Mixed result keeps a reference entry as its cell (the append wraps it in a marker)
+    let walker = if matches!(value_ty, PhpType::Mixed) { "__rt_hash_iter_next" } else { "__rt_hash_iter_next_value" };
+    abi::emit_call_label(ctx.emitter, walker);
     ctx.emitter.instruction("cmn x0, #1");                                      // has associative-array iteration reached the done sentinel?
     ctx.emitter.instruction(&format!("b.eq {}", end_label));                    // stop once every associative-array value has been collected
     ctx.emitter.instruction("str x0, [sp]");                                    // save the updated associative-array iterator cursor for the next loop step
@@ -286,7 +288,9 @@ fn lower_assoc_array_values_x86_64(ctx: &mut FunctionContext<'_>, value_ty: &Php
     ctx.emitter.label(&loop_label);
     ctx.emitter.instruction("mov rdi, QWORD PTR [rsp + 32]");                   // load the associative-array hash-table pointer for the next iteration step
     ctx.emitter.instruction("mov rsi, QWORD PTR [rsp]");                        // load the current associative-array iterator cursor
-    abi::emit_call_label(ctx.emitter, "__rt_hash_iter_next_value");
+    // a Mixed result keeps a reference entry as its cell (the append wraps it in a marker)
+    let walker = if matches!(value_ty, PhpType::Mixed) { "__rt_hash_iter_next" } else { "__rt_hash_iter_next_value" };
+    abi::emit_call_label(ctx.emitter, walker);
     ctx.emitter.instruction("cmp rax, -1");                                     // has associative-array iteration reached the done sentinel?
     ctx.emitter.instruction(&format!("je {}", end_label));                      // stop once every associative-array value has been collected
     ctx.emitter.instruction("mov QWORD PTR [rsp], rax");                        // save the updated associative-array iterator cursor for the next loop step
@@ -391,13 +395,31 @@ fn emit_assoc_array_native_append_aarch64(ctx: &mut FunctionContext<'_>, value_t
         PhpType::Mixed => {
             let reuse_box = ctx.next_label("avals_assoc_reuse_mixed");
             let store_box = ctx.next_label("avals_assoc_store_mixed");
+            let plain_entry = ctx.next_label("avals_assoc_plain_entry");
+            let store_box_clone = ctx.next_label("avals_assoc_clone_box");
+            ctx.emitter.instruction("cmp x5, #11");                             // does this entry join a PHP reference set?
+            ctx.emitter.instruction(&format!("b.ne {}", plain_entry));          // plain values copy as before
+            ctx.emitter.instruction("mov x0, x3");                              // pass the entry's reference cell
+            abi::emit_call_label(ctx.emitter, "__rt_ref_marker_from_hash_cell");
+            ctx.emitter.instruction(&format!("b {}", store_box));               // the list slot holds the marker over the same cell
+            ctx.emitter.label(&plain_entry);
             ctx.emitter.instruction("cmp x5, #7");                              // does this associative-array entry already store a boxed mixed value?
             ctx.emitter.instruction(&format!("b.eq {}", reuse_box));            // reuse existing mixed boxes instead of nesting them
             crate::codegen::emit_box_runtime_payload_as_mixed(ctx.emitter, "x5", "x3", "x4");
             ctx.emitter.instruction(&format!("b {}", store_box));               // skip the mixed-box reuse path once boxing is done
             ctx.emitter.label(&reuse_box);
+            let share_marker = ctx.next_label("avals_assoc_share_marker");
             ctx.emitter.instruction("mov x0, x3");                              // move the existing mixed box pointer into the zval-clone helper input register
+            ctx.emitter.instruction(&format!("cbz x0, {}", store_box_clone));   // a legacy null box clones as null
+            ctx.emitter.instruction("ldr x9, [x0]");                            // the box's runtime tag
+            ctx.emitter.instruction("sub x9, x9, #12");                         // tags 12 and 13 are the array reference markers
+            ctx.emitter.instruction("cmp x9, #1");                              // is this box a reference marker?
+            ctx.emitter.instruction(&format!("b.ls {}", share_marker));         // a marker stays one reference in the list
+            ctx.emitter.label(&store_box_clone);
             abi::emit_call_label(ctx.emitter, "__rt_mixed_clone");              // detach ordinary values while preserving shared resource identity
+            ctx.emitter.instruction(&format!("b {}", store_box));               // store the detached value
+            ctx.emitter.label(&share_marker);
+            abi::emit_call_label(ctx.emitter, "__rt_ref_copy_slot");            // share the marker (a singleton reference copies its value)
             ctx.emitter.label(&store_box);
             emit_append_word_value_aarch64(ctx, "x0");
         }
@@ -511,13 +533,32 @@ fn emit_assoc_array_native_append_x86_64(ctx: &mut FunctionContext<'_>, value_ty
         PhpType::Mixed => {
             let reuse_box = ctx.next_label("avals_assoc_reuse_mixed");
             let store_box = ctx.next_label("avals_assoc_store_mixed");
+            let plain_entry = ctx.next_label("avals_assoc_plain_entry");
+            let store_box_clone = ctx.next_label("avals_assoc_clone_box");
+            ctx.emitter.instruction("cmp r9, 11");                              // does this entry join a PHP reference set?
+            ctx.emitter.instruction(&format!("jne {}", plain_entry));           // plain values copy as before
+            ctx.emitter.instruction("mov rdi, rcx");                            // pass the entry's reference cell
+            abi::emit_call_label(ctx.emitter, "__rt_ref_marker_from_hash_cell");
+            ctx.emitter.instruction(&format!("jmp {}", store_box));             // the list slot holds the marker over the same cell
+            ctx.emitter.label(&plain_entry);
             ctx.emitter.instruction("cmp r9, 7");                               // does this associative-array entry already store a boxed mixed value?
             ctx.emitter.instruction(&format!("je {}", reuse_box));              // reuse existing mixed boxes instead of nesting them
             crate::codegen::emit_box_runtime_payload_as_mixed(ctx.emitter, "r9", "rcx", "r8");
             ctx.emitter.instruction(&format!("jmp {}", store_box));             // skip the mixed-box reuse path once boxing is done
             ctx.emitter.label(&reuse_box);
+            let share_marker = ctx.next_label("avals_assoc_share_marker");
             ctx.emitter.instruction("mov rax, rcx");                            // move the existing mixed box pointer into the zval-clone helper input register
+            ctx.emitter.instruction("test rax, rax");                           // a legacy null box clones as null
+            ctx.emitter.instruction(&format!("jz {}", store_box_clone));        // clone it
+            ctx.emitter.instruction("mov r10, QWORD PTR [rax]");                // the box's runtime tag
+            ctx.emitter.instruction("sub r10, 12");                             // tags 12 and 13 are the array reference markers
+            ctx.emitter.instruction("cmp r10, 1");                              // is this box a reference marker?
+            ctx.emitter.instruction(&format!("jbe {}", share_marker));          // a marker stays one reference in the list
+            ctx.emitter.label(&store_box_clone);
             abi::emit_call_label(ctx.emitter, "__rt_mixed_clone");              // detach ordinary values while preserving shared resource identity
+            ctx.emitter.instruction(&format!("jmp {}", store_box));             // store the detached value
+            ctx.emitter.label(&share_marker);
+            abi::emit_call_label(ctx.emitter, "__rt_ref_copy_slot");            // share the marker (a singleton reference copies its value)
             ctx.emitter.label(&store_box);
             emit_append_word_value_x86_64(ctx, "rax");
         }
