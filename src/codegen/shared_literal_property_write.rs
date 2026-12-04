@@ -55,7 +55,9 @@ fn literal_site(function: &Function, inst: &Instruction) -> Option<(DataId, Valu
     if function.params.iter().any(|param| {
         param.name == crate::names::CLOSURE_SCOPE_LOCAL || param.name == crate::names::ERASED_WRITE_SCOPE_LOCAL
     }) { return None; }
-    if function.name.starts_with(PREFIX)
+    // A shared helper body (this one, or the named outlined write holding its one `PropSet`) is
+    // the callee of such a site: routing its own store back through a helper is a call cycle.
+    if function.name.starts_with("_eir_shared_")
         || function.name.contains("::__propget_") || function.name.contains("::__propset_")
         // A body with a RUNTIME scope (the hidden scope capture) resolves names as the declaring
         // class would and gates the access on the stamped scope; the helper has neither.
