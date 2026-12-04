@@ -196,7 +196,9 @@ retireR52Reference();
     assert_nullable_flow_cli_heap_output(source, "7\n7\nint(7)\n7:v\n3:v\n9\nint(9)\n");
 }
 
-/// The production CLI refuses a stale subclass contract before native property access.
+/// A foreach binding retiring a subclass instance compiles and the stale `D` contract throws at run
+/// time, as php does (`php -n`: `Fatal error: Uncaught TypeError: needD(): Argument #1 ($x) must be
+/// of type D, Base given`).
 #[test]
 fn test_nullable_fallback_flow_r51_foreach_retirement_cli_refusal() {
     /// Owns compiler artifacts from this source-level refusal regression.
@@ -209,12 +211,14 @@ fn test_nullable_fallback_flow_r51_foreach_retirement_cli_refusal() {
     let path = directory.0.join("main.php");
     std::fs::write(&path, "<?php class Base {} class D extends Base { public int $n = 5; public function __destruct() { throw new Exception('d'); } } function needD(D $x): void { echo $x->n; } function run(): void { $e = new D(); try { foreach ([new Base()] as $e) { break; } } catch (Exception $c) { needD($e); } } run();").unwrap();
     for mode in ["on", "off"] {
-        let output = elephc_cli_command(&directory.0).arg(format!("--ir-opt={mode}"))
-            .arg(&path).output().unwrap();
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success(), "stale subclass property access was accepted");
-        assert!(error.contains("expects D") && error.contains("Base"), "{error}");
-        assert!(!error.contains("EIR backend error"), "{error}");
+        let compiled = elephc_cli_command(&directory.0).args(["--ini", "display_errors=stderr"])
+            .arg(format!("--ir-opt={mode}")).arg(&path).output().unwrap();
+        assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+        let run = run_binary(&path.with_extension(""), &directory.0);
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+        let error = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success(), "stale subclass property access was accepted");
+        assert!(error.contains("Uncaught TypeError: needD(): Argument #1 ($x) must be of type D, Base given"), "{error}");
     }
 }
 
@@ -287,7 +291,9 @@ echo "global end\n";
             "d:LoopCatchException:a1\nend\n".repeat(2)));
 }
 
-/// The production CLI rejects object-to-integer backedge projections in both IR modes.
+/// An exception object reaching an integer-only call through a loop backedge compiles and throws the
+/// TypeError at run time in both IR modes, as php does (`php -n`: `int(1)` then `Fatal error: Uncaught
+/// TypeError: need(): Argument #1 ($e) must be of type int, Exception given`).
 #[test]
 fn test_nullable_fallback_flow_r47_catch_cli_rejection() {
     /// Owns only the temporary compiler artifacts from these refusal fixtures.
@@ -305,11 +311,15 @@ fn test_nullable_fallback_flow_r47_catch_cli_rejection() {
         let source = format!("<?php function need(int $e): void {{ var_dump($e); }} function run(?int $e): void {{ $e ??= 1; {body} }} run(null);");
         std::fs::write(&path, source).unwrap();
         for mode in ["on", "off"] {
-            let output = elephc_cli_command(&directory.0)
-                .args(["--heap-debug", &format!("--ir-opt={mode}")]).arg(&path).output().unwrap();
-            let error = String::from_utf8_lossy(&output.stderr);
-            assert!(!output.status.success(), "an exception object reached an integer-only call");
-            assert!(error.contains("expects int"), "{error}");
+            let compiled = elephc_cli_command(&directory.0)
+                .args(["--ini", "display_errors=stderr", "--heap-debug", &format!("--ir-opt={mode}")])
+                .arg(&path).output().unwrap();
+            assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+            let run = run_binary(&path.with_extension(""), &directory.0);
+            assert_eq!(String::from_utf8_lossy(&run.stdout), "int(1)\n");
+            assert!(!run.status.success(), "an exception object reached an integer-only call");
+            let error = String::from_utf8_lossy(&run.stderr);
+            assert!(error.contains("Uncaught TypeError: need(): Argument #1 ($e) must be of type int, Exception given"), "{error}");
         }
     }
 }
