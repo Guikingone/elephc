@@ -770,6 +770,9 @@ fn lower_iterable_spread_into_hash(
         Op::HashSet.default_effects(),
         Some(span),
     );
+    // The hash keeps its own key (an integer or a string copy), so the iterator's boxed key is
+    // done with: three leaked boxes per spread of a sorted mixed array.
+    crate::ir_lower::ownership::release_if_owned(ctx, key, Some(span));
     ctx.builder.terminate(Terminator::Br {
         target: header,
         args: Vec::new(),
