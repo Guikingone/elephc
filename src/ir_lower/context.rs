@@ -298,6 +298,7 @@ pub(crate) struct ReferenceCallContext {
 /// unchanged. elephc hands the callee a boxed `Mixed` temporary instead (the property's own
 /// slot has a different representation), so the caller records the temporary, the stabilized
 /// property target, and its declared type here and validates plus writes back after the call.
+#[derive(Clone)]
 pub(crate) struct ReferencePropertyGuard {
     /// Synthetic `Mixed` local handed to the callee in place of the property.
     pub temp: String,
@@ -428,6 +429,8 @@ pub(crate) struct LoweringSnapshot {
     provisional_borrowed_string_casts: HashSet<String>,
     append_update_cell_aliases: HashSet<String>,
     typed_property_cell_aliases: HashSet<String>,
+    /// Guards a rolled-back attempt pushed would otherwise be drained by the enclosing call.
+    reference_property_guards: Vec<ReferencePropertyGuard>,
     pending_static_callable_result: Option<StaticCallableBinding>,
     closure_counter: usize,
     hidden_temp_counter: usize,
@@ -1466,6 +1469,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             provisional_borrowed_string_casts: self.provisional_borrowed_string_casts.clone(),
             append_update_cell_aliases: self.append_update_cell_aliases.clone(),
             typed_property_cell_aliases: self.typed_property_cell_aliases.clone(),
+            reference_property_guards: self.reference_property_guards.clone(),
             argument_guards: self.argument_guards.clone(),
             argument_guard_scopes: self.argument_guard_scopes.clone(),
             eval_barrier_active: self.eval_barrier_active,
@@ -1593,6 +1597,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.provisional_borrowed_string_casts = snapshot.provisional_borrowed_string_casts;
         self.append_update_cell_aliases = snapshot.append_update_cell_aliases;
         self.typed_property_cell_aliases = snapshot.typed_property_cell_aliases;
+        self.reference_property_guards = snapshot.reference_property_guards;
         self.argument_guards = snapshot.argument_guards;
         self.argument_guard_scopes = snapshot.argument_guard_scopes;
         self.eval_barrier_active = snapshot.eval_barrier_active;

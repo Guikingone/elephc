@@ -3360,6 +3360,36 @@ var_dump($c->n);
     );
 }
 
+/// A by-reference property argument nested inside another call's arguments binds the property of
+/// the object that was there: php -n prints "after|after", "before", "after|after" for this program.
+#[test]
+fn test_nested_by_reference_property_arguments_do_not_leak_a_discarded_guard() {
+    let out = compile_and_run(
+        r#"<?php
+class P { public mixed $value = 'before'; }
+function w(mixed &$value, P $copy): void {
+    $value = 'after'; echo $copy->value, '|';
+}
+function n(mixed &$value, P $object): P {
+    return clone $object;
+}
+function m(mixed &$value, P $object): P {
+    unset($value); return clone $object;
+}
+$a = new P();
+w($a->value, n($a->value, $a));
+echo $a->value, "\n";
+$b = new P();
+$c = m($b->value, $b);
+echo $b->value, "\n";
+$d = new P();
+w($d->value, m($d->value, $d));
+echo $d->value, "\n";
+"#,
+    );
+    assert_eq!(out, "after|after\nbefore\nafter|after\n");
+}
+
 /// The same rule holds when the reference is a by-reference argument bound to the typed
 /// property: php -n prints "TypeError: Cannot assign string to reference held by property C::$n
 /// of type int", leaves `$c->n` at 0 and lets a numeric string coerce to 42.
