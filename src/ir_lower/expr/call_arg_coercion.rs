@@ -1176,7 +1176,13 @@ pub(crate) fn coerce_scalar_arg_to_param_storage(
         return value;
     }
     let value = if bindable {
-        guard_nominal_object_param(ctx, value, declared_param_ty, Some(arg.span))
+        guard_nominal_object_param(
+            ctx,
+            value,
+            declared_param_ty,
+            Some(arg.span),
+            Some((sig, index, arg)),
+        )
     } else {
         value
     };
@@ -1555,14 +1561,7 @@ fn argument_binding_message(
     );
     // php binds the argument inside the callee, so a deprecation the binding prints names the
     // callee's declaration line: the op publishes that site around its arms.
-    let declaration = match ctx
-        .throw_access_sites
-        .get(&(ctx.loop_storage_scope.clone(), arg.span))
-        .map(|info| &info.kind)
-    {
-        Some(crate::types::ThrowAccessKind::CallArgumentDeclaration { decl }) => Some(*decl),
-        _ => None,
-    };
+    let declaration = argument_declaration_span(ctx, arg);
     let mut message = message;
     if let Some(decl) = declaration {
         let file = definite_argument_errors::call_site_file(ctx, decl);
@@ -1677,7 +1676,21 @@ fn bind_boxed_value_to_scalar_param(
     } else {
         value
     };
-    let message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    // php binds the argument inside the callee, so a refusal raises from the callee's frame: the
+    // op calls this thunk (named last in the message) instead of throwing in the caller.
+    if let Some(decl) = argument_declaration_span(ctx, arg) {
+        let mut parts = message.split('\u{1}');
+        let prefix = parts.next().unwrap_or("").to_string();
+        let tail = parts.next().unwrap_or("").to_string();
+        if let Some((callee_label, _)) = prefix.split_once("(): ") {
+            let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+                ctx, callee_label, &prefix, &tail, decl,
+            );
+            message.push('\u{1}');
+            message.push_str(&thunk);
+        }
+    }
     let data = ctx.intern_string(&message);
     let (op, result_type) = if *target == PhpType::Int {
         (Op::ArgumentMixedToInt, PhpType::Int)
@@ -1992,6 +2005,19 @@ fn guard_null_for_int_param(
         source,
         arg.span.line
     );
+    // php binds inside the callee: a user function's refusal is raised from its own frame.
+    if let (Some(decl), Some((callee_label, _))) =
+        (argument_declaration_span(ctx, arg), message.split_once("(): "))
+    {
+        let callee_label = callee_label.to_string();
+        let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, span);
+        definite_argument_errors::call_binding_error_thunk(
+            ctx, arg.span, &callee_label, &message, decl, &[boxed.value],
+        );
+        ctx.builder.terminate(Terminator::Unreachable);
+        ctx.builder.position_at_end(accepted);
+        return;
+    }
     let exception = lower_expr(
         ctx,
         &Expr::new(
@@ -2105,6 +2131,111 @@ fn plan_nominal_object_guard(
     Some(NominalGuardPlan { target_name, gradual_source })
 }
 
+/// Probes a user function's class-typed argument and raises php's binding `TypeError` from the
+/// callee's frame when it is refused (`f(): Argument #1 ($x) must be of type B, C given, called
+/// in F on line L`). Does nothing without the callee's declaration, for an internal method, or
+/// for a statically known class (the guard op alone answers those).
+fn precheck_nominal_object_param(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    expected: &PhpType,
+    target_name: &str,
+    sig: &FunctionSig,
+    index: usize,
+    arg: &Expr,
+) {
+    let Some(decl) = argument_declaration_span(ctx, arg) else {
+        return;
+    };
+    // Only a single class (nullable or not): a union of classes answers through its own guard.
+    let single_class = match expected {
+        PhpType::Object(_) => true,
+        PhpType::Union(members) => {
+            members.len() == 2
+                && members.iter().filter(|member| matches!(member, PhpType::Object(_))).count() == 1
+                && members.contains(&PhpType::Void)
+        }
+        _ => false,
+    };
+    if !single_class
+        || call_description_is_internal_method(ctx)
+        || !matches!(
+            ctx.builder.value_type(value.value),
+            IrType::Heap(IrHeapKind::Mixed | IrHeapKind::Union | IrHeapKind::Object)
+        )
+    {
+        return;
+    }
+    let Some(callable) = ctx.call_description.clone() else {
+        return;
+    };
+    let span = Some(arg.span);
+    let nullable = matches!(expected, PhpType::Union(members) if members.contains(&PhpType::Void));
+    let boxed_source = !matches!(ctx.builder.value_type(value.value), IrType::Heap(IrHeapKind::Object));
+    let class_data = ctx.intern_class_name(target_name);
+    let initialized = ctx.initialized_slots_snapshot();
+    let accepted = ctx.builder.create_named_block("object.param.accepted", Vec::new());
+    let rejected = ctx.builder.create_named_block("object.param.rejected", Vec::new());
+    if nullable && boxed_source {
+        let is_null = ctx.emit_value(
+            Op::IsNull,
+            vec![value.value],
+            None,
+            PhpType::Bool,
+            Op::IsNull.default_effects(),
+            span,
+        );
+        let probe = ctx.builder.create_named_block("object.param.probe", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: is_null.value,
+            then_target: accepted,
+            then_args: Vec::new(),
+            else_target: probe,
+            else_args: Vec::new(),
+        });
+        ctx.builder.position_at_end(probe);
+    }
+    let is_instance = ctx.emit_value(
+        Op::InstanceOf,
+        vec![value.value],
+        Some(Immediate::Data(class_data)),
+        PhpType::Bool,
+        Op::InstanceOf.default_effects(),
+        span,
+    );
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_instance.value,
+        then_target: accepted,
+        then_args: Vec::new(),
+        else_target: rejected,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(rejected);
+    ctx.restore_initialized_slots(initialized.clone());
+    let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
+    let source = ctx.source_path().unwrap_or("unknown").to_string();
+    let prefix = format!(
+        "{}(): Argument #{} (${}) must be of type {}, ",
+        callable,
+        index + 1,
+        param_name,
+        crate::types::diagnostic_names::php_type_name(expected)
+    );
+    let tail = format!(", called in {} on line {}", source, arg.span.line);
+    let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, span);
+    if boxed.value != value.value && ctx.value_is_owning_temporary(value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
+    }
+    let operand = definite_argument_errors::root_thunk_operand(ctx, boxed, arg.span);
+    let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+        ctx, &callable, &prefix, &tail, decl,
+    );
+    definite_argument_errors::call_registered_binding_error_thunk(ctx, arg.span, &thunk, &[operand]);
+    ctx.builder.terminate(Terminator::Unreachable);
+    ctx.builder.position_at_end(accepted);
+    ctx.restore_initialized_slots(initialized);
+}
+
 /// Inserts the runtime class guard required by a declared object parameter.
 ///
 /// The checker only admits this path for by-value source declarations. Nullable target storage
@@ -2114,11 +2245,17 @@ fn guard_nominal_object_param(
     value: LoweredValue,
     expected: &PhpType,
     span: Option<crate::span::Span>,
+    binding: Option<(&FunctionSig, usize, &Expr)>,
 ) -> LoweredValue {
     let Some(plan) = plan_nominal_object_guard(ctx, value.value, expected) else {
         return value;
     };
     let NominalGuardPlan { target_name, gradual_source } = plan;
+    // php raises the refusal inside the callee, naming the function and the parameter: a user
+    // function's argument is probed first, and a rejected one reaches the callee-framed thunk.
+    if let Some((sig, index, arg)) = binding {
+        precheck_nominal_object_param(ctx, value, expected, &target_name, sig, index, arg);
+    }
     let target_data = ctx.intern_class_name(&target_name);
     let guarded_type = if gradual_source {
         expected.clone()
@@ -2536,9 +2673,6 @@ fn guard_union_object_param(
         else_args: Vec::new(),
     });
     ctx.builder.position_at_end(rejected);
-    if ctx.value_needs_release_after_use(value) {
-        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
-    }
     let param_name = sig
         .params
         .get(index)
@@ -2558,11 +2692,42 @@ fn guard_union_object_param(
     );
     // php names no call site for a method it implements internally
     // (`ReflectionClass::isInstance(5)`).
-    let suffix = if call_description_is_internal_method(ctx) {
+    let internal_callee = call_description_is_internal_method(ctx);
+    let suffix = if internal_callee {
         " given".to_string()
     } else {
         format!(" given, called in {} on line {}", source, arg.span.line)
     };
+    // php binds inside the callee: a user function's refusal is raised from its own frame, over
+    // the rejected value (rooted so the unwinder releases it).
+    if let (false, Some(decl), Some((callee_label, _))) = (
+        internal_callee,
+        argument_declaration_span(ctx, arg),
+        prefix.split_once("(): "),
+    ) {
+        let callee_label = callee_label.to_string();
+        let operand = definite_argument_errors::root_thunk_operand(ctx, value, arg.span);
+        match given {
+            Some(word) => {
+                let message = format!("{prefix}{word}{suffix}");
+                definite_argument_errors::call_binding_error_thunk(
+                    ctx, arg.span, &callee_label, &message, decl, &[operand],
+                );
+            }
+            None => {
+                let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+                    ctx, &callee_label, &prefix, suffix.strip_prefix(" given").unwrap_or(&suffix), decl,
+                );
+                definite_argument_errors::call_registered_binding_error_thunk(
+                    ctx, arg.span, &thunk, &[operand],
+                );
+            }
+        }
+        ctx.builder.terminate(Terminator::Unreachable);
+    } else {
+    if ctx.value_needs_release_after_use(value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
+    }
     let given = match given {
         Some(text) => Expr::new(ExprKind::StringLiteral(text.to_string()), arg.span),
         None => super::enum_argument_guards::runtime_debug_type(arg, arg.span),
@@ -2597,6 +2762,7 @@ fn guard_union_object_param(
     ctx.builder.terminate(Terminator::Throw {
         value: exception.value,
     });
+    }
     ctx.builder.position_at_end(accepted);
     let object_ty = PhpType::Object(class_name.to_string());
     let result = ctx.emit_owned_value(
@@ -2786,7 +2952,7 @@ pub(super) fn coerce_operands_to_params(
             guard_nominal_object_param(ctx, LoweredValue {
                 value,
                 ir_type: ctx.builder.value_type(value),
-            }, declared_param_ty, None)
+            }, declared_param_ty, None, None)
         } else {
             LoweredValue {
                 value,
@@ -3700,4 +3866,16 @@ fn class_descends_from(ctx: &LoweringContext<'_, '_>, class_name: &str, ancestor
             .and_then(|class_info| class_info.parent.clone());
     }
     false
+}
+
+/// The callee's declaration span the checker recorded for this argument's binding, if any.
+fn argument_declaration_span(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> Option<Span> {
+    match ctx
+        .throw_access_sites
+        .get(&(ctx.loop_storage_scope.clone(), arg.span))
+        .map(|info| &info.kind)
+    {
+        Some(crate::types::ThrowAccessKind::CallArgumentDeclaration { decl }) => Some(*decl),
+        _ => None,
+    }
 }
