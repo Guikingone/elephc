@@ -491,6 +491,20 @@ pub(super) fn lower_const_null(ctx: &mut FunctionContext<'_>, inst: &Instruction
     store_if_result(ctx, inst)
 }
 
+/// Loads an operand and leaves it boxed as an owned Mixed in the result register, whatever its
+/// storage: the cold-path counterpart of an explicit `MixedBox` (a binding refusal boxes the
+/// call's other arguments here instead of the hot path paying for the boxes).
+pub(super) fn load_value_boxed_as_mixed(
+    ctx: &mut FunctionContext<'_>,
+    value: crate::ir::ValueId,
+) -> Result<()> {
+    let source_ty = ctx.load_value_to_result(value)?;
+    let raw_source_ty = ctx.raw_value_php_type(value)?;
+    let box_ty = mixed_box_payload_type(source_ty, raw_source_ty);
+    box_loaded_value_as_mixed(ctx, value, &box_ty);
+    Ok(())
+}
+
 /// Lowers explicit Mixed boxing for scalar, string, object, and existing Mixed operands.
 pub(super) fn lower_mixed_box(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     if let Some(cell) = inst.result.and_then(|value| ctx.numeric_cell_offsets.get(&value).copied()) {

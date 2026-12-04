@@ -1805,9 +1805,9 @@ fn attach_callee_frame_thunk(
             if position == failing {
                 continue;
             }
-            let lowered = lowered_value_from_id(ctx, *other);
-            let boxed_other = ctx.box_value_as_mixed(lowered, PhpType::Mixed, Some(arg.span));
-            trace_operands.push(definite_argument_errors::root_thunk_operand(ctx, boxed_other, arg.span));
+            // Carried as they are: codegen boxes them on the refusal path only, so a call whose
+            // arguments bind pays nothing for the trace (no box, no owner record, no release).
+            trace_operands.push(*other);
         }
     }
     trace_operands

@@ -886,24 +886,39 @@ fn emit_binding_failure(
             let ordered = (0..total)
                 .map(|position| {
                     if position == failure.failing_index.min(total - 1) {
-                        failure.input
+                        (failure.input, true)
                     } else {
-                        *others.next().expect("one trace operand per other position")
+                        (*others.next().expect("one trace operand per other position"), false)
                     }
                 })
                 .collect::<Vec<_>>();
+            // Each argument is staged as a boxed Mixed: the failing operand already is one, the
+            // others are boxed here, on the failure path only, so a call that binds pays nothing
+            // for the trace. The staged words then go out through the ordinary outgoing-argument
+            // assignment (registers, then the stack).
             let types = vec![PhpType::Mixed; total];
-            let refs = vec![false; total];
-            if let Ok(call_args) =
-                super::direct_calls::materialize_direct_call_args_with_refs_and_borrowed_options(
-                    ctx, &ordered, &types, &refs, true, &[],
-                    super::method_call_types::RefArgCellLifetime::CallOnly,
-                )
-            {
-                let pad = super::call_operands::direct_call_stack_pad_bytes(ctx, call_args.overflow_bytes);
+            let mut staged = true;
+            for (value, is_input) in &ordered {
+                let loaded = if *is_input {
+                    ctx.load_value_to_result(*value).map(|_| ())
+                } else {
+                    super::globals_constants::load_value_boxed_as_mixed(ctx, *value)
+                };
+                if loaded.is_err() {
+                    staged = false;
+                    break;
+                }
+                abi::emit_push_result_value(ctx.emitter, &PhpType::Mixed);
+            }
+            if staged {
+                let assignments = abi::build_outgoing_arg_assignments_for_target(
+                    ctx.emitter.target, &types, 0,
+                );
+                let overflow_bytes = abi::materialize_outgoing_args(ctx.emitter, &assignments);
+                let pad = super::call_operands::direct_call_stack_pad_bytes(ctx, overflow_bytes);
                 abi::emit_reserve_temporary_stack(ctx.emitter, pad);
                 abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(thunk));
-                abi::emit_release_temporary_stack(ctx.emitter, pad + call_args.overflow_bytes);
+                abi::emit_release_temporary_stack(ctx.emitter, pad + overflow_bytes);
                 return;
             }
         } else {

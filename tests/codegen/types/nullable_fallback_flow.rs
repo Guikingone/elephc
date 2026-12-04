@@ -3090,3 +3090,24 @@ t(fn() => f6(g(1), g(new A), g("s")));
         "eval 1\neval 2\neval 'c'\neval 4\neval 5\neval 6\neval 7\neval 'bad'\nf8(): Argument #8 ($h) must be of type int, string given|3|1,2,'c',4,5,6,7,'bad'\neval 'x'\neval 2\neval 'c'\neval 4\neval 5\neval 6\neval 7\neval 8\nf8(): Argument #1 ($a) must be of type int, string given|3|'x',2,'c',4,5,6,7,8\neval 1.5\neval A\nf3(): Argument #2 ($b) must be of type string|int, A given|3|1.5,A\neval 1.5\neval NULL\nf3(): Argument #2 ($b) must be of type string|int, null given|3|1.5,NULL\neval 1.5\neval 'ok'\nin f3\neval 'abc'\neval 3\nf5(): Argument #1 ($a) must be of type int|float, string given|3|'abc',3\neval 2\neval 'z'\nf5(): Argument #2 ($b) must be of type int, string given|3|2,'z'\neval 1\neval A\neval 's'\nf6(): Argument #2 ($b) must be of type string|int, A given|3|1,A,'s'\n"
     );
 }
+
+/// A deferred binding that accepts its argument leaves nothing behind: a million calls binding a
+/// boxed value to an `int` parameter keep the call-operand owner stack flat (a leaked owner
+/// record per call overflowed the stack), and the trace boxes are built on the refusal path
+/// only (`php -n` prints 500004500000 and 500007500000).
+#[test]
+fn test_nullable_fallback_flow_accepted_deferred_binding_leaves_nothing_behind() {
+    let source = r#"<?php
+function f3(int $a, int $b, int $c): int { return $a + $b + $c; }
+function run(mixed $m): int {
+    $s = 0;
+    for ($i = 0; $i < 1000000; $i++) {
+        $s += f3($i, $m, 3);
+    }
+    return $s;
+}
+echo run(2), "\n";
+echo run("5"), "\n";
+"#;
+    assert_eq!(compile_and_run(source), "500004500000\n500007500000\n");
+}
