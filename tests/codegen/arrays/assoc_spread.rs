@@ -115,6 +115,29 @@ foreach ([fn() => h(...$bad), fn() => h(...$ok), fn() => h(...g2()), fn() => h(7
     );
 }
 
+/// Unpacked sources contribute their positional entries first and their names after, as php
+/// collects them; a hash source ahead of a variadic binds its names; a literal with a positional
+/// entry after a name is php's run-time Error rather than a compile refusal.
+#[test]
+fn test_cross_source_spread_order_hash_source_and_literal_error() {
+    let out = compile_and_run(
+        r#"<?php
+function h(...$v) { return json_encode($v); }
+function k($a, ...$v) { return json_encode([$a, $v]); }
+$x = ['a' => 1]; $y = [2]; $ok = [1, 'b' => 2]; $hh = ['a' => 1, 'b' => 2];
+echo h(...$x, ...$y), "\n";
+echo h(...$y, ...$x, ...[3]), "\n";
+echo k(...$ok), "\n";
+echo k(...$hh), "\n";
+try { echo h(...['a' => 1, 2]); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "{\"0\":2,\"a\":1}\n{\"0\":2,\"1\":3,\"a\":1}\n[1,{\"b\":2}]\n[1,{\"b\":2}]\nError: Cannot use positional argument after named argument during unpacking\n"
+    );
+}
+
 /// `var_dump(...$list)` dumps every unpacked element, not the list as one array operand.
 #[test]
 fn test_var_dump_spread_dumps_each_element() {

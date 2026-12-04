@@ -93,7 +93,16 @@ pub(super) fn lower_positional_spread_args_with_signature(
     ctx.scalar_guard_deferral = previous_deferral;
     let prefix_object_checks = super::call_arg_coercion::finish_deferred_object_param_checks(ctx);
 
-    let known_spread_type = indexed_spread_source_type(ctx, inner);
+    // A hash-typed variable spread ahead of a variadic reads like a gradual source: its string
+    // keys name parameters, which an indexed reading would drop (`k(...$hash)` into
+    // `k($a, ...$v)` reached codegen with one operand for two parameters).
+    let known_spread_type = indexed_spread_source_type(ctx, inner).or_else(|| {
+        let ExprKind::Variable(name) = &inner.kind else { return None };
+        (sig.variadic.is_some()
+            && regular_param_count > 0
+            && matches!(ctx.local_type(name).codegen_repr(), PhpType::AssocArray { .. }))
+        .then_some(PhpType::Mixed)
+    });
     let converts = spread_scalar_element(sig, spread_idx, regular_param_count)
         .is_some_and(|element| proven_scalar_hash(ctx, inner, &element));
     if known_spread_type.is_none()
@@ -777,8 +786,13 @@ pub(super) fn materialize_traversable_spreads(
     let mut rewritten: Option<Vec<Expr>> = None;
     for index in 0..args.len() {
         let ExprKind::Spread(inner) = &args[index].kind else { continue };
-        if indexed_spread_source_type(ctx, inner).is_some()
-            || !matches!(array_literal_element_type_for_ir(ctx, inner).codegen_repr(), PhpType::Object(_))
+        // A literal whose positional entry follows a name is no static expansion: it is read
+        // like a variable, and the call's runtime unpack walk throws php's Error for it.
+        let rejected_literal = elephc_chopper::syntax::call_args::validate_static_unpack_order(
+            std::slice::from_ref(&args[index]),
+        ).is_err();
+        if !rejected_literal && (indexed_spread_source_type(ctx, inner).is_some()
+            || !matches!(array_literal_element_type_for_ir(ctx, inner).codegen_repr(), PhpType::Object(_)))
             || !args[..index].iter().all(|arg| matches!(arg.kind,
                 ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
                 | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::Variable(_)))
@@ -793,6 +807,17 @@ pub(super) fn materialize_traversable_spreads(
         let array_type = ctx.builder.value_php_type(array.value);
         let temp = ctx.declare_hidden_temp(array_type.clone());
         store_value_into_temp(ctx, &temp, array_type, array, span);
+        if rejected_literal {
+            // php evaluates the literal's entries, then throws when the call unpacks it. The
+            // code after this point is unreachable but still has to be well-formed.
+            let error = Expr::new(ExprKind::NewObject {
+                class_name: Name::unqualified("Error"),
+                args: vec![Expr::new(ExprKind::StringLiteral(
+                    "Cannot use positional argument after named argument during unpacking".to_string(),
+                ), span)],
+            }, span);
+            lower_expr(ctx, &Expr::new(ExprKind::Throw(Box::new(error)), span));
+        }
         rewritten.get_or_insert_with(|| args.to_vec())[index] = Expr::new(
             ExprKind::Spread(Box::new(Expr::new(ExprKind::Variable(temp), span))), span,
         );
