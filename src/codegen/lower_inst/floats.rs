@@ -11,7 +11,7 @@
 
 use crate::codegen::abi;
 use crate::codegen::platform::Arch;
-use crate::ir::{CmpPredicate, Immediate, InstId, Instruction};
+use crate::ir::{CmpPredicate, Immediate, InstId, Instruction, ValueId};
 use crate::types::PhpType;
 
 use super::super::context::FunctionContext;
@@ -198,6 +198,11 @@ pub(super) fn lower_float_binop(
 ) -> Result<()> {
     let lhs = expect_operand(inst, 0)?;
     let rhs = expect_operand(inst, 1)?;
+    if matches!(ctx.emitter.target.arch, Arch::X86_64)
+        && lower_float_binop_into_home_x86_64(ctx, inst, lhs, rhs, x86_64_mnemonic)?
+    {
+        return Ok(());
+    }
     let lhs_reg = secondary_float_reg(ctx.emitter.target.arch);
     let rhs_reg = abi::float_result_reg(ctx.emitter);
     require_float(ctx.load_value_to_reg(lhs, lhs_reg)?, inst)?;
@@ -215,6 +220,56 @@ pub(super) fn lower_float_binop(
         }
     }
     store_if_result(ctx, inst)
+}
+
+/// Computes an x86_64 float binop directly in the result's allocated register.
+///
+/// The generic path funnels every operand through the two scratch registers and then copies
+/// the result into its home, which costs three moves per operation in float-heavy loops. When
+/// the result has a register home that does not hold the right operand, the left operand is
+/// moved there (if it is not already) and the two-operand instruction updates it in place. A
+/// right operand with a float home is read where it lives; anything else goes through the
+/// float result scratch, which is never an allocatable home. Returns false, emitting nothing,
+/// when the fast path does not apply.
+fn lower_float_binop_into_home_x86_64(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    lhs: ValueId,
+    rhs: ValueId,
+    mnemonic: &str,
+) -> Result<bool> {
+    let Some(home) = inst.result.and_then(|result| ctx.allocation.register_of(result)) else {
+        return Ok(false);
+    };
+    if !home.starts_with("xmm") {
+        return Ok(false);
+    }
+    let rhs_home = ctx
+        .allocation
+        .register_of(rhs)
+        .filter(|reg| reg.starts_with("xmm"));
+    if rhs_home == Some(home) {
+        return Ok(false);
+    }
+    let scratch = abi::float_result_reg(ctx.emitter);
+    if home == scratch {
+        return Ok(false);
+    }
+    require_float(ctx.value_php_type(lhs)?, inst)?;
+    require_float(ctx.value_php_type(rhs)?, inst)?;
+    let rhs_reg = match rhs_home {
+        Some(reg) => reg,
+        None => {
+            ctx.load_value_to_reg(rhs, scratch)?;
+            scratch
+        }
+    };
+    if ctx.allocation.register_of(lhs) != Some(home) {
+        ctx.load_value_to_reg(lhs, home)?;
+    }
+    let assembly = format!("{} {}, {}", mnemonic, home, rhs_reg);
+    ctx.emitter.instruction(&assembly);                                         // update the result's allocated float register in place
+    Ok(true)
 }
 
 /// Lowers floating-point exponentiation through libc `pow`.
