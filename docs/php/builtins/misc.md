@@ -16,6 +16,7 @@ sidebar:
 | [`define()`](./misc/define.md) | `(string $constant_name, mixed $value): bool` | `bool` | ✓ | ✓ |
 | [`defined()`](./misc/defined.md) | `(string $constant_name): bool` | `bool` | ✓ | ✓ |
 | [`empty()`](./misc/empty.md) | `(mixed $value): bool` | `bool` | ✓ | ✓ |
+| [`error_log()`](./misc/error_log.md) | `(string $message, int $message_type = 0, string $destination = '', string $additional_headers = ''): bool` | `bool` | ✓ | ✓ |
 | [`error_reporting()`](./misc/error_reporting.md) | `(mixed $error_level = null): int` | `int` | ✓ | ✓ |
 | [`extension_loaded()`](./misc/extension_loaded.md) | `(string $extension): bool` | `bool` | ✓ | ✓ |
 | [`func_get_arg()`](./misc/func_get_arg.md) | `(int $position): mixed` | `mixed` | ✓ | ✓ |
@@ -27,6 +28,7 @@ sidebar:
 | [`gc_enabled()`](./misc/gc_enabled.md) | `(): bool` | `bool` | ✓ | ✓ |
 | [`gc_mem_caches()`](./misc/gc_mem_caches.md) | `(): int` | `int` | ✓ | ✓ |
 | [`gc_status()`](./misc/gc_status.md) | `(): mixed` | `mixed` | ✓ | ✓ |
+| [`get_cfg_var()`](./misc/get_cfg_var.md) | `(string $option): mixed` | `mixed` | ✓ | ✓ |
 | [`get_defined_constants()`](./misc/get_defined_constants.md) | `(bool $categorize = false): array` | `array` | ✓ | ✓ |
 | [`get_defined_functions()`](./misc/get_defined_functions.md) | `(bool $exclude_disabled = true): array` | `array` | ✓ | ✓ |
 | [`get_defined_vars()`](./misc/get_defined_vars.md) | `(): array` | `array` | ✓ | ✓ |
@@ -40,6 +42,9 @@ sidebar:
 | [`get_resources()`](./misc/get_resources.md) | `(mixed $type = null): array` | `array` | ✓ | ✓ |
 | [`getmypid()`](./misc/getmypid.md) | `(): int` | `int` | ✓ | ✓ |
 | [`header()`](./misc/header.md) | `(string $header, bool $replace = true, int $response_code = 0): void` | `void` | ✓ | ✓ |
+| [`header_remove()`](./misc/header_remove.md) | `(string $name = null): void` | `void` | ✓ | ✓ |
+| [`headers_list()`](./misc/headers_list.md) | `(): array` | `array` | ✓ | ✓ |
+| [`headers_sent()`](./misc/headers_sent.md) | `(mixed $filename = null, mixed $line = null): bool` | `bool` | ✓ | ✓ |
 | [`http_response_code()`](./misc/http_response_code.md) | `(int $response_code = 0): int` | `int` | ✓ | ✓ |
 | [`ini_restore()`](./misc/ini_restore.md) | `(string $option): void` | `void` | ✓ | - |
 | [`isset()`](./misc/isset.md) | `(mixed $var, ...$vars): bool` | `bool` | ✓ | ✓ |
@@ -102,13 +107,23 @@ sidebar:
 | [`posix_setpgid()`](./misc/posix_setpgid.md) | `(int $process_id, int $process_group_id): bool` | `bool` | ✓ | ✓ |
 | [`posix_setsid()`](./misc/posix_setsid.md) | `(): int` | `int` | ✓ | ✓ |
 | [`posix_strerror()`](./misc/posix_strerror.md) | `(int $error_code): string` | `string` | ✓ | ✓ |
+| [`preg_filter()`](./misc/preg_filter.md) | `(mixed $pattern, mixed $replacement, mixed $subject, int $limit = -1, mixed $count = null): mixed` | `mixed` | ✓ | ✓ |
+| [`preg_replace_callback_array()`](./misc/preg_replace_callback_array.md) | `(array $pattern, mixed $subject, int $limit = -1, mixed $count = null, int $flags = 0): mixed` | `mixed` | ✓ | ✓ |
 | [`print_r()`](./misc/print_r.md) | `(mixed $value, bool $return = false): mixed` | `mixed` | ✓ | ✓ |
+| [`proc_close()`](./misc/proc_close.md) | `(mixed $process): int` | `int` | ✓ | ✓ |
+| [`proc_get_status()`](./misc/proc_get_status.md) | `(mixed $process): array` | `array` | ✓ | ✓ |
+| [`proc_nice()`](./misc/proc_nice.md) | `(int $priority): bool` | `bool` | ✓ | ✓ |
+| [`proc_open()`](./misc/proc_open.md) | `(array|string $command, array $descriptor_spec, mixed $pipes, ?string $cwd = null, ?array $env_vars = null, ?array $options = null): mixed` | `mixed` | ✓ | ✓ |
+| [`proc_terminate()`](./misc/proc_terminate.md) | `(mixed $process, int $signal = 15): bool` | `bool` | ✓ | ✓ |
+| [`register_tick_function()`](./misc/register_tick_function.md) | `(mixed $callback, ...$args): bool` | `bool` | - | ✓ |
 | [`restore_error_handler()`](./misc/restore_error_handler.md) | `(): bool` | `bool` | ✓ | ✓ |
 | [`restore_exception_handler()`](./misc/restore_exception_handler.md) | `(): bool` | `bool` | ✓ | ✓ |
 | [`serialize()`](./misc/serialize.md) | `(mixed $value): string` | `string` | ✓ | ✓ |
 | [`set_error_handler()`](./misc/set_error_handler.md) | `(mixed $callback, int $error_levels = E_ALL): mixed` | `mixed` | ✓ | ✓ |
 | [`set_exception_handler()`](./misc/set_exception_handler.md) | `(mixed $callback): mixed` | `mixed` | ✓ | ✓ |
+| [`set_time_limit()`](./misc/set_time_limit.md) | `(int $seconds): bool` | `bool` | ✓ | ✓ |
 | [`trigger_error()`](./misc/trigger_error.md) | `(string $message, int $error_level = E_USER_NOTICE): bool` | `bool` | ✓ | ✓ |
+| [`unregister_tick_function()`](./misc/unregister_tick_function.md) | `(mixed $callback): void` | `void` | - | ✓ |
 | [`unserialize()`](./misc/unserialize.md) | `(string $data, mixed $options = []): mixed` | `mixed` | ✓ | ✓ |
 | [`unset()`](./misc/unset.md) | `(mixed $var, ...$vars): void` | `void` | ✓ | ✓ |
 | [`user_error()`](./misc/user_error.md) | `(string $message, int $error_level = 1024): bool` | `bool` | ✓ | ✓ |

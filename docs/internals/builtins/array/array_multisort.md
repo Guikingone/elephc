@@ -37,13 +37,14 @@ description: "Compiler internals for array_multisort(): lowering path, type chec
 ## Signature summary
 
 ```php
-function array_multisort(array $array1, array $array2): bool
+function array_multisort(array $array1, ...$rest): bool
 ```
 
 ## What the type checker enforces
 
-- **Arity**: takes exactly 2 arguments.
-- **By-reference parameters**: `$array1`, `$array2`.
+- **Arity**: takes exactly 1 argument.
+- **By-reference parameters**: `$array1`.
+- **Variadic**: collects excess arguments into `$rest`.
 
 ## Eval interpreter (magician)
 
