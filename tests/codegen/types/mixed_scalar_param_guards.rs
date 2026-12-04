@@ -2063,6 +2063,36 @@ try { echo implode(",", array_map($f, [$v])), "\n"; } catch (TypeError $e) { sho
     assert_eq!(out, "side\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 14\nside\nA::m(): Argument #1 ($s) must be of type string, null given, called in F on line 15\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 16\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given, called in F on line 18\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given\n");
 }
 
+/// An open callable (`$cb($v)` on an untyped parameter) and `call_user_func*()` name the call site
+/// in an argument `TypeError` like every call written in the program; `array_map()` does not.
+/// Expected output is `php -n` 8.5's.
+#[test]
+fn test_open_callable_and_call_user_func_name_the_call_site() {
+    let out = compile_and_run(
+        r#"<?php
+function need(int $n) { return $n; }
+class K { public function m(int $n) { return $n; } }
+function show(TypeError $e): void { echo str_replace(__FILE__, "F", $e->getMessage()), "\n"; }
+function run($cb, $v) { try { return $cb($v); } catch (TypeError $e) { show($e); } }
+function viaUser($cb, $v) { try { return call_user_func($cb, $v); } catch (TypeError $e) { show($e); } }
+function viaArray($cb, $v) { try { return call_user_func_array($cb, [$v]); } catch (TypeError $e) { show($e); } }
+function viaMap($cb, $v) { try { return array_map($cb, [$v]); } catch (TypeError $e) { show($e); } }
+$x = $argc > 5 ? 1 : "x";
+run('need', $x);
+run([new K, 'm'], $x);
+run(fn(int $n) => $n, $x);
+viaUser('need', $x);
+viaArray('need', $x);
+viaMap('need', $x);
+"#,
+    );
+    let tail = ", called in F on line";
+    let expected = format!(
+        "need(): Argument #1 ($n) must be of type int, string given{tail} 5\nK::m(): Argument #1 ($n) must be of type int, string given{tail} 5\n{{closure:F:12}}(): Argument #1 ($n) must be of type int, string given{tail} 5\nneed(): Argument #1 ($n) must be of type int, string given{tail} 6\nneed(): Argument #1 ($n) must be of type int, string given{tail} 7\nneed(): Argument #1 ($n) must be of type int, string given\n"
+    );
+    assert_eq!(out, expected);
+}
+
 /// A property write through an interface-typed receiver resolves on the object behind it, as php
 /// does: a class that lacks the name gets the deprecated dynamic property (or its `__set`, or the
 /// readonly class's `Error`), and a declared typed slot still checks the value.

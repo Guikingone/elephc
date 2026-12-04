@@ -741,6 +741,9 @@ const CALLBACK_KIND_DIRECT: i64 = 0;
 const CALLBACK_KIND_CALL_USER_FUNC: i64 = 1;
 /// Callback kind of `call_user_func_array($callable, $args)`.
 const CALLBACK_KIND_CALL_USER_FUNC_ARRAY: i64 = 2;
+/// Callback kind of a plain `$callback(...)` call written in the program (a builtin's prelude
+/// invoking its callback keeps [`CALLBACK_KIND_DIRECT`]).
+const CALLBACK_KIND_DIRECT_WRITTEN: i64 = 3;
 /// php's wording of a rejected `call_user_func()` callback, up to the reason.
 const CALL_USER_FUNC_CALLBACK_PREFIX: &str =
     "call_user_func(): Argument #1 ($callback) must be a valid callback";
@@ -754,7 +757,13 @@ const CALL_USER_FUNC_ARRAY_CALLBACK_PREFIX: &str =
 /// immediate; every other invocation is a direct call of the callable.
 fn callback_kind_of(ctx: &FunctionContext<'_>, inst: &Instruction) -> i64 {
     let Some(Immediate::ProfiledData { data, .. }) = inst.immediate else {
-        return CALLBACK_KIND_DIRECT;
+        // A plain call of the callable: written in the program, or invoked by a builtin's
+        // prelude (the helper's `__elephc_*` bodies), which has no call site to name.
+        let written = inst.op == Op::CallableDescriptorInvoke
+            && ctx.function.has_source_identity()
+            && !ctx.function.name.starts_with("__elephc_")
+            && !ctx.function.name.starts_with("_eir_");
+        return if written { CALLBACK_KIND_DIRECT_WRITTEN } else { CALLBACK_KIND_DIRECT };
     };
     match ctx
         .module
@@ -7002,15 +7011,26 @@ fn emit_owned_descriptor_args_boundary(ctx: &mut FunctionContext<'_>, owns_descr
         let kind_reg = abi::int_arg_reg_name(ctx.emitter.target, 5);
         ctx.load_value_to_reg(crate::codegen::shared_mixed_callable::kind_value(), kind_reg)?;
         let direct = ctx.next_label("shared_invoke_direct_kind");
+        let warn = super::super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF;
+        let language = super::super::runtime_callable_invoker::CALLABLE_PROFILE_LANGUAGE_CALL;
+        // Kind 0 is a callback a builtin's prelude invokes (`array_map()`): no call site, no
+        // warning. Kinds 1 and 2 are `call_user_func*()` (a call written in the program, by-value
+        // warning); kind 3 is `$callback(...)` written in the program (binds by reference).
         match ctx.emitter.target.arch {
             Arch::AArch64 => {
-                ctx.emitter.instruction(&format!("cbz {kind_reg}, {direct}"));  // a direct call binds by reference: no warning
-                ctx.emitter.instruction(&format!("orr {profile_reg}, {profile_reg}, #{}", super::super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF)); // call_user_func*() requests the by-value warning
+                ctx.emitter.instruction(&format!("cbz {kind_reg}, {direct}"));  // a builtin-invoked callback names no call site
+                ctx.emitter.instruction(&format!("orr {profile_reg}, {profile_reg}, #{language}")); // a call written in the program
+                ctx.emitter.instruction(&format!("cmp {kind_reg}, #{CALLBACK_KIND_DIRECT_WRITTEN}")); // is it a plain `$callback(...)`?
+                ctx.emitter.instruction(&format!("b.eq {direct}"));             // a direct call binds by reference: no warning
+                ctx.emitter.instruction(&format!("orr {profile_reg}, {profile_reg}, #{warn}")); // call_user_func*() requests the by-value warning
             }
             Arch::X86_64 => {
-                ctx.emitter.instruction(&format!("test {kind_reg}, {kind_reg}")); // is the site a direct call?
-                ctx.emitter.instruction(&format!("jz {direct}"));               // a direct call binds by reference: no warning
-                ctx.emitter.instruction(&format!("or {profile_reg}, {}", super::super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF)); // call_user_func*() requests the by-value warning
+                ctx.emitter.instruction(&format!("test {kind_reg}, {kind_reg}")); // is the callback invoked by a builtin?
+                ctx.emitter.instruction(&format!("jz {direct}"));               // a builtin-invoked callback names no call site
+                ctx.emitter.instruction(&format!("or {profile_reg}, {language}")); // a call written in the program
+                ctx.emitter.instruction(&format!("cmp {kind_reg}, {CALLBACK_KIND_DIRECT_WRITTEN}")); // is it a plain `$callback(...)`?
+                ctx.emitter.instruction(&format!("je {direct}"));               // a direct call binds by reference: no warning
+                ctx.emitter.instruction(&format!("or {profile_reg}, {warn}"));  // call_user_func*() requests the by-value warning
             }
         }
         ctx.emitter.label(&direct);

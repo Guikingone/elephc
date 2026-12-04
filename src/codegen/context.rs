@@ -302,7 +302,10 @@ impl<'a> FunctionContext<'a> {
         // the negative weak/strict scope ids, whose sign extension sets every high bit.
         let encoded = profile << 2;
         if warn_by_ref {
-            encoded | super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF
+            // `call_user_func*()` is a call written in the program as well: php names its line.
+            encoded
+                | super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF
+                | super::runtime_callable_invoker::CALLABLE_PROFILE_LANGUAGE_CALL
         } else if self.current_inst.and_then(|id| self.function.instruction(id))
             .is_some_and(|inst| inst.op == Op::CallableDescriptorInvoke)
             && !crate::codegen::shared_mixed_callable::is_shared_helper_name(&self.function.name)
