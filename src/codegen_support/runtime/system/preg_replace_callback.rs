@@ -174,8 +174,7 @@ pub(crate) fn emit_preg_replace_callback(emitter: &mut Emitter) {
     emitter.instruction("b __rt_preg_replace_callback_subject_copy");           // continue copying subject bytes
     emitter.label("__rt_preg_replace_callback_subject_copy_done");
     emitter.instruction("strb wzr, [x9, x11]");                                 // terminate the private subject copy
-    emitter.instruction(&format!("ldr x0, [sp, #{}]", subject_cstr_off));       // pass the private subject copy to strlen
-    emitter.bl_c("strlen");                                                     // retain the established C-string subject boundary
+    super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_end_off));        // save the subject end offset for every exec range
 
     // -- allocate a dedicated output buffer that callback scratch cannot clobber --
@@ -571,8 +570,7 @@ fn emit_preg_replace_callback_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_preg_replace_callback_subject_copy_linux_x86_64"); // continue copying subject bytes
     emitter.label("__rt_preg_replace_callback_subject_copy_done_linux_x86_64");
     emitter.instruction("mov BYTE PTR [rdi + rdx], 0");                         // terminate the private subject copy
-    emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", subject_cstr_off)); // pass the private subject copy to strlen
-    emitter.bl_c("strlen");                                                     // retain the established C-string subject boundary
+    super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_end_off)); // save the subject end offset for every exec range
 
     // -- allocate a dedicated output buffer that callback scratch cannot clobber --
