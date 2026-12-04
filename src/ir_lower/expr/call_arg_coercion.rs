@@ -3926,6 +3926,11 @@ pub(super) fn coerce_boxed_operands_to_params(
             continue;
         }
         let value = lowered_value_from_id(ctx, operands[index]);
+        // The ordered pass may already have converted the operand to the declared class (a
+        // statically known object keeps its raw representation): only a box needs unboxing.
+        if !matches!(value.ir_type, IrType::Heap(IrHeapKind::Mixed | IrHeapKind::Union)) {
+            continue;
+        }
         let unboxed = ctx.emit_owned_value(Op::MixedUnbox, vec![value.value], None, param_ty.clone(),
             Op::mixed_unbox_effects(&param_ty), Some(span));
         release_coerced_source_if_owned(ctx, value, Some(span));
