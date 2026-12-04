@@ -759,6 +759,26 @@ echo get_debug_type($d);
     assert_eq!(out, "resource (stream)|resource (stream)|resource (closed)");
 }
 
+/// Verifies `get_debug_type()` shows a context and a filter by their display type, unboxed and
+/// boxed: `php -n` prints `resource (stream-context)|resource (stream filter)|...` for both.
+#[test]
+fn test_get_debug_type_names_stream_contexts_and_filters() {
+    let out = compile_and_run(
+        r#"<?php
+$c = stream_context_create();
+$f = fopen("php://memory", "r+");
+$sf = stream_filter_append($f, "string.rot13");
+echo get_debug_type($c), "|", get_debug_type($sf), "|", get_debug_type($f), "|";
+$m = ["s" => $sf, "f" => $f];
+echo get_debug_type($m["s"]), "|", get_debug_type($m["f"]);
+"#,
+    );
+    assert_eq!(
+        out,
+        "resource (stream-context)|resource (stream filter)|resource (stream)|resource (stream filter)|resource (stream)"
+    );
+}
+
 /// Verifies compiled PHP keeps stream and stream-filter resources distinct.
 #[test]
 fn test_get_resource_type_returns_stream_filter() {

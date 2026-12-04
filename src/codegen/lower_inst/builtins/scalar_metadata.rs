@@ -234,6 +234,16 @@ pub(crate) fn lower_get_debug_type(
     // to be read off the payload at runtime like `get_resource_type()` already does.
     if matches!(ty, PhpType::Resource(_)) {
         ctx.load_value_to_result(value)?;
+        // Stream filters carry subtype 9, as `get_resource_type()` reads it.
+        let subtype = match ty {
+            PhpType::Resource(Some(ref kind)) if kind == "stream filter" => 9,
+            _ => 0,
+        };
+        let subtype_reg = match ctx.emitter.target.arch {
+            Arch::AArch64 => "x3",
+            Arch::X86_64 => "rcx",
+        };
+        abi::emit_load_int_immediate(ctx.emitter, subtype_reg, subtype);
         abi::emit_call_label(ctx.emitter, "__rt_resource_debug_type_name");
         return store_if_result(ctx, inst);
     }
@@ -393,9 +403,11 @@ fn emit_mixed_resource_debug_type_case(
     ctx.emitter.label(label);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
+            ctx.emitter.instruction("mov x3, x2");                              // preserve the resource subtype for the name resolver
             ctx.emitter.instruction("mov x0, x1");                              // move the unboxed resource payload into the name resolver's input
         }
         Arch::X86_64 => {
+            ctx.emitter.instruction("mov rcx, rdx");                            // preserve the resource subtype for the name resolver
             ctx.emitter.instruction("mov rax, rdi");                            // move the unboxed resource payload into the name resolver's input
         }
     }
