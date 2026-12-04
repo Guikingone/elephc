@@ -51,6 +51,8 @@ mod array_filter_count_hoist;
 mod array_read_match;
 #[path = "optimizer/leaf_runtime_calls.rs"]
 mod leaf_runtime_calls;
+#[path = "optimizer/bool_list_false_writes.rs"]
+mod bool_list_false_writes;
 #[path = "optimizer/switch_fallthrough.rs"]
 mod switch_fallthrough;
 #[path = "optimizer/bcmath_number.rs"]

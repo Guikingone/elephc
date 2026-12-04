@@ -455,6 +455,9 @@ impl Checker {
 
         match (existing, new_ty) {
             (PhpType::Object(left), PhpType::Object(right)) => self.common_object_type(left, right),
+            // A `false` literal is a bool value: `$a[$i] = true;` in a loop followed by
+            // `$a[0] = false;` keeps the raw bool slots instead of boxing every element.
+            (PhpType::Bool, PhpType::False) | (PhpType::False, PhpType::Bool) => Some(PhpType::Bool),
             // Pointers and `null` share the pointer word (`?ptr<T>` elements).
             _ => crate::types::merge_pointer_elements(existing, new_ty),
         }
