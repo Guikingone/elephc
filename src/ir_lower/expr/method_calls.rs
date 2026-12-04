@@ -978,6 +978,20 @@ pub(super) fn lower_runtime_spread_method_call(
     {
         return None;
     }
+    // A method no class overrides binds every receiver's arguments through the one signature the
+    // call site knows, so the call binds in place like a function call's and a refused argument
+    // names the call site (`, called in FILE on line N`), which the shared invoker cannot.
+    if signature.is_some_and(|sig| !sig.params.is_empty()) && !spreads_into_reference {
+        if let Some(class_name) =
+            crate::types::checker::single_object_class_name(&ctx.builder.value_php_type(object.value))
+        {
+            let description =
+                super::scalar_param_guards::method_guard_description(ctx, &class_name, method, false);
+            if super::scalar_param_guards::method_binds_exactly(ctx, &description) {
+                return None;
+            }
+        }
+    }
     // `Fiber::start()` has no emitted method body to build a descriptor over: its callback-shaped
     // signature (see `ir_lower::fibers`) places named and spread arguments statically instead.
     if signature.is_some() && method_is_fiber_start(ctx, object.value, method) {

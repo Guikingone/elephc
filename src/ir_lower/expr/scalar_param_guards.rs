@@ -322,6 +322,32 @@ fn overrides_keep_scalar_param(
     })
 }
 
+/// Returns whether no class the call can see overrides the method `description` names
+/// (`Declaring::method`): every receiver binds its arguments through this very signature.
+pub(super) fn method_binds_exactly(ctx: &LoweringContext<'_, '_>, description: &str) -> bool {
+    let Some((declaring, method)) = description.rsplit_once("::") else {
+        return true;
+    };
+    let declaring_key = crate::names::php_symbol_key(declaring);
+    let method_key = crate::names::php_symbol_key(method);
+    let is_declaring = |class: &str| crate::names::php_symbol_key(class) == declaring_key;
+    ctx.classes.iter().all(|(class_name, info)| {
+        let related = super::property_access::class_extends_class(ctx, class_name, declaring)
+            || info.interfaces.iter().any(|interface| is_declaring(interface));
+        if !related {
+            return true;
+        }
+        [
+            (info.methods.get(&method_key), info.method_impl_classes.get(&method_key)),
+            (info.static_methods.get(&method_key), info.static_method_impl_classes.get(&method_key)),
+        ]
+        .into_iter()
+        .all(|(sig, implementation)| {
+            sig.is_none() || implementation.map_or(is_declaring(class_name), |class| is_declaring(class))
+        })
+    })
+}
+
 /// Returns whether positional argument lowering at the current depth leaves guarded operands
 /// boxed for `coerce_operands_to_params_guarded`, and with which source policy.
 ///
