@@ -212,6 +212,20 @@ impl Checker {
         }
     }
 
+    /// Whether `arg` names a local whose frame storage is forced to boxed `Mixed` in this scope.
+    fn forced_boxed_by_ref_local(&self, arg: &Expr) -> bool {
+        let mut arg = arg;
+        while let ExprKind::NamedArg { value, .. } | ExprKind::ErrorSuppress(value) = &arg.kind {
+            arg = value;
+        }
+        let ExprKind::Variable(name) = &arg.kind else {
+            return false;
+        };
+        self.by_ref_local_storage_types
+            .get(&(self.current_loop_storage_scope.clone(), name.clone()))
+            == Some(&PhpType::Mixed)
+    }
+
     /// Records a local whose reference binding requires canonical boxed storage after the call.
     ///
     /// A `null` local bound to a `?ptr<T>` parameter leaves the call as that `?ptr<T>`: the
@@ -263,6 +277,12 @@ impl Checker {
             promoted
         } else if let Some(storage) = guarded_storage {
             storage
+        } else if expected.codegen_repr() == PhpType::Mixed && self.forced_boxed_by_ref_local(arg) {
+            // The call's own storage preparation already boxed this local (`env` reads `Mixed`
+            // here), but lowering may still see a narrower flow view of it: an `instanceof`
+            // branch types the read `R58Flag` while the cell is `Mixed`. Authorize the promotion
+            // at this argument so lowering gives the callee the cell, not the narrowed value.
+            PhpType::Mixed
         } else {
             return Ok(());
         };
