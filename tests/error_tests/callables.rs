@@ -510,7 +510,6 @@ fn test_error_unresolved_member_and_expression_call_argument_order() {
         for (args, detail) in [
             ("...[], 1", "positional arguments after spread arguments"),
             ("value: 1, 2", "positional arguments after named arguments"),
-            ("...[\"value\" => 1, 0 => 2]", "positional argument after named argument during unpacking"),
         ] {
             expect_error(&format!("<?php {}", call.replace("ARGS", args)),
                 &format!("cannot use {detail}"));

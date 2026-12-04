@@ -130,26 +130,20 @@ show(...[0 => 10, "b" => 20]);
     assert_eq!(out, "10:20");
 }
 
-/// Verifies that an integer key after a string key in one unpacked array is refused, as php refuses
-/// it with "Cannot use positional argument after named argument during unpacking".
-///
-/// This test used to pin `1:2`, the planner reordering the numeric key ahead of the named one;
-/// php 8.5 throws for `show(...["a" => 1, 1 => 2])` instead.
+/// An integer key after a string key in one unpacked literal throws php's Error at RUN time
+/// (`php -n`: "Error: Cannot use positional argument after named argument during unpacking");
+/// the compiler used to refuse the program at compile time instead.
 #[test]
 fn test_assoc_spread_literal_rejects_numeric_after_string_key() {
-    let error = compile_cli_file_with_flags_expect_failure(
+    let out = compile_and_run(
         r#"<?php
 function show($a, $b) {
     echo $a . ":" . $b;
 }
-show(...["a" => 1, 1 => 2]);
+try { show(...["a" => 1, 1 => 2]); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(); }
 "#,
-        &[],
     );
-    assert!(
-        error.contains("cannot use positional argument after named argument during unpacking"),
-        "{error}"
-    );
+    assert_eq!(out, "Error: Cannot use positional argument after named argument during unpacking");
 }
 
 /// Verifies that duplicate string keys in an assoc spread literal use the last value (PHP behavior);
