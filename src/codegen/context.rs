@@ -786,6 +786,23 @@ impl<'a> FunctionContext<'a> {
             .ok_or_else(|| CodegenIrError::missing_entry("local slot", slot.as_raw()))
     }
 
+    /// Reports whether `load_local_to_result` hands back a freshly boxed Mixed cell the caller owns.
+    ///
+    /// A Mixed-typed slot normally yields a borrowed box. A by-reference parameter whose
+    /// ref cell holds a concrete payload (a `bool &$flag` widened to Mixed) is coerced on load,
+    /// which boxes the payload anew: that cell has one owner, the caller, and must be released.
+    pub(super) fn local_load_yields_owned_mixed_box(&self, slot: LocalSlotId) -> Result<bool> {
+        let storage_ty = self.local_php_type(slot)?.codegen_repr();
+        if !matches!(storage_ty, PhpType::Mixed) {
+            return Ok(false);
+        }
+        if self.local_slot_representation(slot) != LocalSlotRepresentation::RefCell {
+            return Ok(false);
+        }
+        let payload_ty = self.ref_cell_payload_type(slot)?.codegen_repr();
+        Ok(!crate::ir::local_load_types_share_storage(&payload_ty, &storage_ty))
+    }
+
     /// Returns the type a local slot's value is boxed into `mixed` as.
     ///
     /// Like `mixed_box_type`, the slot's codegen type except for a `?ptr<T>` slot, which keeps

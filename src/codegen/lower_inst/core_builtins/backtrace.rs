@@ -1007,6 +1007,12 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
             append_box_to_saved_array(ctx, true);
             continue;
         }
+        // A by-reference parameter widened to Mixed over a concrete ref-cell payload is boxed
+        // afresh by the load itself: append that cell and drop the loader's own reference.
+        if borrowed_box && ctx.local_load_yields_owned_mixed_box(slot)? {
+            append_box_to_saved_array(ctx, true);
+            continue;
+        }
         if !borrowed_box {
             emit_box_current_value_as_mixed(ctx.emitter, &box_ty);
             append_box_to_saved_array(ctx, true);
