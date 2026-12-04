@@ -21,6 +21,20 @@ pub(super) fn lower_indexed_array_set_op(
     super::super::ensure_arg_count(inst, name, 2)?;
     let first = expect_operand(inst, 0)?;
     let second = expect_operand(inst, 1)?;
+    // A `mixed`/union operand (what a runtime-selected callable wrapper receives) is only known
+    // to be an array when the call runs: both operands become owned Mixed hashes (php's
+    // TypeError for a non-array) and the hash helper keeps first-array entries by value alone.
+    let boxed_operand = |ty: PhpType| matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
+    if boxed_operand(ctx.value_php_type(first)?) || boxed_operand(ctx.value_php_type(second)?) {
+        let mode = if name == "array_diff" { 2 } else { 3 };
+        return lower_gradual_two_hash_arg_builtin(
+            ctx,
+            inst,
+            name,
+            "__rt_assoc_diff_intersect",
+            Some(mode),
+        );
+    }
     let first_elem_ty = set_op_indexed_array_element_type(ctx.value_php_type(first)?, name)?;
     let second_elem_ty = set_op_indexed_array_element_type(ctx.value_php_type(second)?, name)?;
     require_set_op_compatible_element_types(name, &first_elem_ty, &second_elem_ty)?;

@@ -808,14 +808,33 @@ pub(crate) fn lower_array_diff_assoc(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {
-    lower_two_hash_arg_builtin(
-        ctx,
-        inst,
-        "array_diff_assoc",
-        "__rt_assoc_diff_intersect",
-        Some(0),
-        false,
-    )
+    lower_assoc_set_builtin(ctx, inst, "array_diff_assoc", 0)
+}
+
+/// Lowers `array_diff_assoc()` / `array_intersect_assoc()` (mode 0 / 1): a `mixed` or union
+/// operand -- what a runtime-selected callable wrapper receives -- goes through owned Mixed hash
+/// snapshots that raise php's TypeError for a non-array; hash/scalar operands keep the direct path.
+fn lower_assoc_set_builtin(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    name: &str,
+    mode: i64,
+) -> Result<()> {
+    let gradual = inst.operands.iter().any(|operand| {
+        ctx.value_php_type(*operand).is_ok_and(|ty| {
+            matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+        })
+    });
+    if gradual {
+        return lower_gradual_two_hash_arg_builtin(
+            ctx,
+            inst,
+            name,
+            "__rt_assoc_diff_intersect",
+            Some(mode),
+        );
+    }
+    lower_two_hash_arg_builtin(ctx, inst, name, "__rt_assoc_diff_intersect", Some(mode), false)
 }
 
 /// Lowers `array_intersect_assoc()` via the shared associative diff/intersect helper (mode 1 = intersect).
@@ -823,14 +842,7 @@ pub(crate) fn lower_array_intersect_assoc(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {
-    lower_two_hash_arg_builtin(
-        ctx,
-        inst,
-        "array_intersect_assoc",
-        "__rt_assoc_diff_intersect",
-        Some(1),
-        false,
-    )
+    lower_assoc_set_builtin(ctx, inst, "array_intersect_assoc", 1)
 }
 
 /// Lowers `array_merge_recursive()` (recursive merge with scalar collisions combined into lists).

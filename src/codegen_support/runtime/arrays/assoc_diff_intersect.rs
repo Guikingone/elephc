@@ -12,7 +12,8 @@ use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
 /// assoc_diff_intersect: filter hash1 entries by (key, value) membership in hash2.
-/// Input:  x0 = hash1, x1 = hash2, x2 = mode (0 = diff, 1 = intersect)
+/// Input:  x0 = hash1, x1 = hash2, x2 = mode (0 = diff, 1 = intersect by key and value; 2 / 3 = the
+/// same by value alone, whatever the key: `array_diff()` / `array_intersect()` over hashes)
 /// Output: x0 = new owned hash with the kept entries (keys/values retained for the result)
 ///
 /// For each hash1 entry, looks up the key in hash2 and compares the values with PHP
@@ -28,9 +29,9 @@ pub fn emit_assoc_diff_intersect(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: assoc_diff_intersect ---");
     emitter.label_global("__rt_assoc_diff_intersect");
-    emitter.instruction("sub sp, sp, #160");                                    // allocate the diff/intersect stack frame
-    emitter.instruction("stp x29, x30, [sp, #144]");                            // save frame pointer and return address
-    emitter.instruction("add x29, sp, #144");                                   // set up the new frame pointer
+    emitter.instruction("sub sp, sp, #176");                                    // allocate the diff/intersect stack frame
+    emitter.instruction("stp x29, x30, [sp, #160]");                            // save frame pointer and return address
+    emitter.instruction("add x29, sp, #160");                                   // set up the new frame pointer
     emitter.instruction("str x0, [sp, #0]");                                    // save hash1 pointer
     emitter.instruction("str x1, [sp, #8]");                                    // save hash2 pointer
     emitter.instruction("str x2, [sp, #24]");                                   // save mode (0 = diff, 1 = intersect)
@@ -52,6 +53,9 @@ pub fn emit_assoc_diff_intersect(emitter: &mut Emitter) {
     emitter.instruction("str x3, [sp, #56]");                                   // save hash1 value low word
     emitter.instruction("str x4, [sp, #64]");                                   // save hash1 value high word
     emitter.instruction("str x5, [sp, #72]");                                   // save hash1 value runtime tag
+    emitter.instruction("ldr x9, [sp, #24]");                                                        // reload the mode selector
+    emitter.instruction("cmp x9, #2");                                                               // modes 2 and 3 compare values only, whatever the key
+    emitter.instruction("b.ge __rt_assoc_diff_intersect_values");                                    // scan hash2 for an equal value
     emitter.instruction("ldr x0, [sp, #8]");                                    // x0 = hash2 pointer
     emitter.instruction("ldr x1, [sp, #40]");                                   // x1 = key low word (key pointer or integer key)
     emitter.instruction("ldr x2, [sp, #48]");                                   // x2 = key high word (-1 marks an integer key)
@@ -77,20 +81,73 @@ pub fn emit_assoc_diff_intersect(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_mixed_cast_string");                           // cast box2 to string: x1=ptr, x2=len
     emitter.instruction("mov x3, x1");                                          // move the hash2 string pointer into the str_eq right operand
     emitter.instruction("mov x4, x2");                                          // move the hash2 string length into the str_eq right operand
+    emitter.instruction("str x3, [sp, #88]");                                                        // keep the hash2 cast string to release it after the comparison
     emitter.instruction("ldr x1, [sp, #120]");                                  // reload the hash1 string pointer as the str_eq left operand
     emitter.instruction("ldr x2, [sp, #128]");                                  // reload the hash1 string length as the str_eq left operand
     emitter.instruction("bl __rt_str_eq");                                      // compare the two cast strings, x0 = equal
     emitter.instruction("str x0, [sp, #136]");                                  // save the value-equality result across the box releases
+    emitter.instruction("ldr x0, [sp, #88]");                                                        // hash2 cast string
+    emitter.instruction("bl __rt_heap_free");                                                        // release an owned cast copy and ignore borrowed scratch
+    emitter.instruction("ldr x0, [sp, #120]");                                                       // hash1 cast string
+    emitter.instruction("bl __rt_heap_free");                                                        // release an owned cast copy and ignore borrowed scratch
     emitter.instruction("ldr x0, [sp, #104]");                                  // reload box1 for release
     emitter.instruction("bl __rt_decref_mixed");                                // release the temporary hash1 value box
     emitter.instruction("ldr x0, [sp, #112]");                                  // reload box2 for release
     emitter.instruction("bl __rt_decref_mixed");                                // release the temporary hash2 value box
     emitter.instruction("ldr x0, [sp, #136]");                                  // x0 = pair matches (found and string-equal values)
     emitter.instruction("b __rt_assoc_diff_intersect_decide");                  // decide whether to keep this entry
+    emitter.label("__rt_assoc_diff_intersect_values");
+    emitter.comment("-- value-only membership (array_diff / array_intersect over hashes): scan hash2 --");
+    emitter.instruction("ldr x0, [sp, #72]");                                                        // hash1 value runtime tag
+    emitter.instruction("ldr x1, [sp, #56]");                                                        // hash1 value low word
+    emitter.instruction("ldr x2, [sp, #64]");                                                        // hash1 value high word
+    emitter.instruction("bl __rt_mixed_from_value");                                                 // box the hash1 value, x0 = box1
+    emitter.instruction("str x0, [sp, #104]");                                                       // save box1 for later release
+    emitter.instruction("bl __rt_mixed_cast_string");                                                // cast box1 to string: x1=ptr, x2=len
+    emitter.instruction("str x1, [sp, #120]");                                                       // save the hash1 value string pointer
+    emitter.instruction("str x2, [sp, #128]");                                                       // save the hash1 value string length
+    emitter.instruction("str xzr, [sp, #144]");                                                      // hash2 scan cursor = 0
+    emitter.instruction("str xzr, [sp, #136]");                                                      // match flag = 0
+    emitter.label("__rt_assoc_diff_intersect_vloop");
+    emitter.instruction("ldr x0, [sp, #8]");                                                         // x0 = hash2 pointer
+    emitter.instruction("ldr x1, [sp, #144]");                                                       // x1 = hash2 scan cursor
+    emitter.instruction("bl __rt_hash_iter_next_value");                                             // next hash2 entry: x0=cursor,x3=vlo,x4=vhi,x5=vtag
+    emitter.instruction("cmn x0, #1");                                                               // has the hash2 scan reached the end?
+    emitter.instruction("b.eq __rt_assoc_diff_intersect_vend");                                      // no equal value found
+    emitter.instruction("str x0, [sp, #144]");                                                       // save the next hash2 scan cursor
+    emitter.instruction("mov x0, x5");                                                               // hash2 value runtime tag
+    emitter.instruction("mov x1, x3");                                                               // hash2 value low word
+    emitter.instruction("mov x2, x4");                                                               // hash2 value high word
+    emitter.instruction("bl __rt_mixed_from_value");                                                 // box the hash2 value, x0 = box2
+    emitter.instruction("str x0, [sp, #112]");                                                       // save box2 for later release
+    emitter.instruction("bl __rt_mixed_cast_string");                                                // cast box2 to string: x1=ptr, x2=len
+    emitter.instruction("mov x3, x1");                                                               // hash2 string pointer as the str_eq right operand
+    emitter.instruction("mov x4, x2");                                                               // hash2 string length as the str_eq right operand
+    emitter.instruction("str x3, [sp, #88]");                                                        // keep the hash2 cast string to release it after the comparison
+    emitter.instruction("ldr x1, [sp, #120]");                                                       // hash1 string pointer as the str_eq left operand
+    emitter.instruction("ldr x2, [sp, #128]");                                                       // hash1 string length as the str_eq left operand
+    emitter.instruction("bl __rt_str_eq");                                                           // compare the two cast strings, x0 = equal
+    emitter.instruction("str x0, [sp, #96]");                                                        // save the comparison across the box release
+    emitter.instruction("ldr x0, [sp, #88]");                                                        // hash2 cast string
+    emitter.instruction("bl __rt_heap_free");                                                        // release an owned cast copy and ignore borrowed scratch
+    emitter.instruction("ldr x0, [sp, #112]");                                                       // reload box2 for release
+    emitter.instruction("bl __rt_decref_mixed");                                                     // release the temporary hash2 value box
+    emitter.instruction("ldr x0, [sp, #96]");                                                        // reload the comparison result
+    emitter.instruction("cbz x0, __rt_assoc_diff_intersect_vloop");                                  // not equal: keep scanning
+    emitter.instruction("mov x9, #1");                                                               // an equal value exists in hash2
+    emitter.instruction("str x9, [sp, #136]");                                                       // record the match
+    emitter.label("__rt_assoc_diff_intersect_vend");
+    emitter.instruction("ldr x0, [sp, #120]");                                                       // hash1 cast string
+    emitter.instruction("bl __rt_heap_free");                                                        // release an owned cast copy and ignore borrowed scratch
+    emitter.instruction("ldr x0, [sp, #104]");                                                       // reload box1 for release
+    emitter.instruction("bl __rt_decref_mixed");                                                     // release the temporary hash1 value box
+    emitter.instruction("ldr x0, [sp, #136]");                                                       // x0 = value found in hash2
+    emitter.instruction("b __rt_assoc_diff_intersect_decide");                                       // decide whether to keep this entry
     emitter.label("__rt_assoc_diff_intersect_nomatch");
     emitter.instruction("mov x0, #0");                                          // the pair does not match (key absent from hash2)
     emitter.label("__rt_assoc_diff_intersect_decide");
     emitter.instruction("ldr x9, [sp, #24]");                                   // reload the mode selector
+    emitter.instruction("and x9, x9, #1");                                                           // modes 2/3 select diff/intersect like 0/1
     emitter.instruction("cbz x9, __rt_assoc_diff_intersect_diff");              // mode 0 selects difference semantics
     emitter.instruction("cbz x0, __rt_assoc_diff_intersect_skip");              // intersect drops entries whose pair is not in hash2
     emitter.instruction("b __rt_assoc_diff_intersect_keep");                    // intersect keeps matching pairs
@@ -126,8 +183,8 @@ pub fn emit_assoc_diff_intersect(emitter: &mut Emitter) {
     emitter.instruction("b __rt_assoc_diff_intersect_loop");                    // continue with the next hash1 entry
     emitter.label("__rt_assoc_diff_intersect_done");
     emitter.instruction("ldr x0, [sp, #16]");                                   // x0 = result hash pointer
-    emitter.instruction("ldp x29, x30, [sp, #144]");                            // restore frame pointer and return address
-    emitter.instruction("add sp, sp, #160");                                    // deallocate the stack frame
+    emitter.instruction("ldp x29, x30, [sp, #160]");                            // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #176");                                    // deallocate the stack frame
     emitter.instruction("ret");                                                 // return the result hash in x0
 }
 
@@ -162,6 +219,8 @@ fn emit_assoc_diff_intersect_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 64], rcx");                       // save hash1 value low word
     emitter.instruction("mov QWORD PTR [rbp - 72], r8");                        // save hash1 value high word
     emitter.instruction("mov QWORD PTR [rbp - 80], r9");                        // save hash1 value runtime tag
+    emitter.instruction("cmp QWORD PTR [rbp - 32], 2");                                              // modes 2 and 3 compare values only, whatever the key
+    emitter.instruction("jge __rt_assoc_diff_intersect_values");                                     // scan hash2 for an equal value
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // rdi = hash2 pointer
     emitter.instruction("mov rsi, QWORD PTR [rbp - 48]");                       // rsi = key low word
     emitter.instruction("mov rdx, QWORD PTR [rbp - 56]");                       // rdx = key high word (-1 marks an integer key)
@@ -190,20 +249,75 @@ fn emit_assoc_diff_intersect_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_mixed_cast_string");                         // cast box2 to string: rax=ptr, rdx=len
     emitter.instruction("mov rcx, rdx");                                        // move the hash2 string length into the str_eq right length
     emitter.instruction("mov rdx, rax");                                        // move the hash2 string pointer into the str_eq right pointer
+    emitter.instruction("mov QWORD PTR [rbp - 96], rdx");                                            // keep the hash2 cast string to release it after the comparison
     emitter.instruction("mov rdi, QWORD PTR [rbp - 128]");                      // reload the hash1 string pointer as the str_eq left pointer
     emitter.instruction("mov rsi, QWORD PTR [rbp - 136]");                      // reload the hash1 string length as the str_eq left length
     emitter.instruction("call __rt_str_eq");                                    // compare the two cast strings, rax = equal
     emitter.instruction("mov QWORD PTR [rbp - 144], rax");                      // save the value-equality result across the box releases
+    emitter.instruction("mov rax, QWORD PTR [rbp - 96]");                                            // hash2 cast string
+    emitter.instruction("call __rt_heap_free");                                                      // release an owned cast copy and ignore borrowed scratch
+    emitter.instruction("mov rax, QWORD PTR [rbp - 128]");                                           // hash1 cast string
+    emitter.instruction("call __rt_heap_free");                                                      // release an owned cast copy and ignore borrowed scratch
     emitter.instruction("mov rax, QWORD PTR [rbp - 112]");                      // reload box1 for release
     emitter.instruction("call __rt_decref_mixed");                              // release the temporary hash1 value box
     emitter.instruction("mov rax, QWORD PTR [rbp - 120]");                      // reload box2 for release
     emitter.instruction("call __rt_decref_mixed");                              // release the temporary hash2 value box
     emitter.instruction("mov rax, QWORD PTR [rbp - 144]");                      // rax = pair matches (found and string-equal values)
     emitter.instruction("jmp __rt_assoc_diff_intersect_decide");                // decide whether to keep this entry
+    emitter.label("__rt_assoc_diff_intersect_values");
+    emitter.comment("-- value-only membership (array_diff / array_intersect over hashes): scan hash2 --");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 80]");                                            // hash1 value runtime tag
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 64]");                                            // hash1 value low word
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 72]");                                            // hash1 value high word
+    emitter.instruction("call __rt_mixed_from_value");                                               // box the hash1 value, rax = box1
+    emitter.instruction("mov QWORD PTR [rbp - 112], rax");                                           // save box1 for later release
+    emitter.instruction("mov rdi, rax");                                                             // pass box1 to the string cast helper
+    emitter.instruction("call __rt_mixed_cast_string");                                              // cast box1 to string: rax=ptr, rdx=len
+    emitter.instruction("mov QWORD PTR [rbp - 128], rax");                                           // save the hash1 value string pointer
+    emitter.instruction("mov QWORD PTR [rbp - 136], rdx");                                           // save the hash1 value string length
+    emitter.instruction("mov QWORD PTR [rbp - 152], 0");                                             // hash2 scan cursor = 0
+    emitter.instruction("mov QWORD PTR [rbp - 144], 0");                                             // match flag = 0
+    emitter.label("__rt_assoc_diff_intersect_vloop");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                                            // rdi = hash2 pointer
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 152]");                                           // rsi = hash2 scan cursor
+    emitter.instruction("call __rt_hash_iter_next_value");                                           // next hash2 entry: rax=cursor,rcx=vlo,r8=vhi,r9=vtag
+    emitter.instruction("cmp rax, -1");                                                              // has the hash2 scan reached the end?
+    emitter.instruction("je __rt_assoc_diff_intersect_vend");                                        // no equal value found
+    emitter.instruction("mov QWORD PTR [rbp - 152], rax");                                           // save the next hash2 scan cursor
+    emitter.instruction("mov rax, r9");                                                              // hash2 value runtime tag
+    emitter.instruction("mov rdi, rcx");                                                             // hash2 value low word
+    emitter.instruction("mov rsi, r8");                                                              // hash2 value high word
+    emitter.instruction("call __rt_mixed_from_value");                                               // box the hash2 value, rax = box2
+    emitter.instruction("mov QWORD PTR [rbp - 120], rax");                                           // save box2 for later release
+    emitter.instruction("mov rdi, rax");                                                             // pass box2 to the string cast helper
+    emitter.instruction("call __rt_mixed_cast_string");                                              // cast box2 to string: rax=ptr, rdx=len
+    emitter.instruction("mov rcx, rdx");                                                             // hash2 string length as the str_eq right length
+    emitter.instruction("mov rdx, rax");                                                             // hash2 string pointer as the str_eq right pointer
+    emitter.instruction("mov QWORD PTR [rbp - 96], rdx");                                            // keep the hash2 cast string to release it after the comparison
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 128]");                                           // hash1 string pointer as the str_eq left pointer
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 136]");                                           // hash1 string length as the str_eq left length
+    emitter.instruction("call __rt_str_eq");                                                         // compare the two cast strings, rax = equal
+    emitter.instruction("mov QWORD PTR [rbp - 88], rax");                                            // save the comparison across the box release
+    emitter.instruction("mov rax, QWORD PTR [rbp - 96]");                                            // hash2 cast string
+    emitter.instruction("call __rt_heap_free");                                                      // release an owned cast copy and ignore borrowed scratch
+    emitter.instruction("mov rax, QWORD PTR [rbp - 120]");                                           // reload box2 for release
+    emitter.instruction("call __rt_decref_mixed");                                                   // release the temporary hash2 value box
+    emitter.instruction("mov rax, QWORD PTR [rbp - 88]");                                            // reload the comparison result
+    emitter.instruction("test rax, rax");                                                            // were the values equal?
+    emitter.instruction("je __rt_assoc_diff_intersect_vloop");                                       // not equal: keep scanning
+    emitter.instruction("mov QWORD PTR [rbp - 144], 1");                                             // an equal value exists in hash2
+    emitter.label("__rt_assoc_diff_intersect_vend");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 128]");                                           // hash1 cast string
+    emitter.instruction("call __rt_heap_free");                                                      // release an owned cast copy and ignore borrowed scratch
+    emitter.instruction("mov rax, QWORD PTR [rbp - 112]");                                           // reload box1 for release
+    emitter.instruction("call __rt_decref_mixed");                                                   // release the temporary hash1 value box
+    emitter.instruction("mov rax, QWORD PTR [rbp - 144]");                                           // rax = value found in hash2
+    emitter.instruction("jmp __rt_assoc_diff_intersect_decide");                                     // decide whether to keep this entry
     emitter.label("__rt_assoc_diff_intersect_nomatch");
     emitter.instruction("xor eax, eax");                                        // the pair does not match (key absent from hash2)
     emitter.label("__rt_assoc_diff_intersect_decide");
     emitter.instruction("mov r10, QWORD PTR [rbp - 32]");                       // reload the mode selector
+    emitter.instruction("and r10, 1");                                                               // modes 2/3 select diff/intersect like 0/1
     emitter.instruction("test r10, r10");                                       // is the mode difference (0)?
     emitter.instruction("je __rt_assoc_diff_intersect_diff");                   // mode 0 selects difference semantics
     emitter.instruction("test rax, rax");                                       // did the pair match for intersect?

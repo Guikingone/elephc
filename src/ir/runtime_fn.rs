@@ -3455,6 +3455,14 @@ impl RuntimeFnId {
                 | RuntimeFnId::ArrayColumn
                 | RuntimeFnId::ArrayCombine
                 | RuntimeFnId::ArrayDiff
+                // `__rt_assoc_diff_intersect` starts from `__rt_hash_new` and retains each kept
+                // pair, so the answer is never one of its arguments; without this the callable
+                // wrapper of `array_diff_assoc` / `array_intersect_assoc` had no ownership.
+                | RuntimeFnId::ArrayDiffAssoc
+                | RuntimeFnId::ArrayIntersectAssoc
+                // `__rt_array_merge_recursive` builds its hash with `__rt_hash_new` and retains or
+                // copies every heap-backed entry, so it never hands back an operand.
+                | RuntimeFnId::ArrayMergeRecursive
                 // The key-set helpers build their result with `__rt_hash_new` and retain each
                 // copied value, so the hash is never an argument. Left in the default
                 // `MayAliasArguments` bucket, the result of `array_diff_key($h, $g)` and

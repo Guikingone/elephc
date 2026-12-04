@@ -387,6 +387,27 @@ echo count((new PadHolder([1]))->pad(1200000)), "\n";
     assert_eq!(out, "1200000\n");
 }
 
+/// First-class callables of `array_diff_assoc` / `array_intersect_assoc` / `array_diff` /
+/// `array_intersect` called with `mixed` operands: the wrapper's result is a fresh hash and the
+/// value-only pair compares by value whatever the key (php -n output).
+#[test]
+fn test_assoc_set_builtins_have_callable_wrappers() {
+    assert_matches_php(
+        r##"<?php
+function pair(mixed $a, mixed $b) { return [$a, $b]; }
+[$x, $y] = pair(['x' => 1, 'y' => 2, 'z' => 3], ['x' => 1, 'y' => 9]);
+$da = array_diff_assoc(...);
+$ia = array_intersect_assoc(...);
+$d = array_diff(...);
+$i = array_intersect(...);
+echo json_encode($da($x, $y)), json_encode($ia($x, $y)), "\n";
+[$p, $q] = pair([1, 2, 3, 4], ['3', 4, 5]);
+echo json_encode($d($p, $q)), json_encode($i($p, $q)), "\n";
+"##,
+        "{\"y\":2,\"z\":3}{\"x\":1}\n[1,2]{\"2\":3,\"3\":4}\n",
+    );
+}
+
 /// A non-array operand raises php's own TypeError when the call runs, not a compile-time refusal.
 #[test]
 fn test_gradual_array_operand_errors_are_phps() {
