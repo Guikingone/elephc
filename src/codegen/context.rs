@@ -104,6 +104,16 @@ enum LocalSlotRepresentation {
     Dynamic,
 }
 
+/// Who owns the Mixed box a local load returns.
+pub(super) enum MixedLoadOwnership {
+    /// The slot's own box, lent to the caller.
+    Borrowed,
+    /// A box created by the load itself.
+    Owned,
+    /// Owned when the frame offset holds a non-zero ref-cell flag, borrowed otherwise.
+    OwnedWhenRefCell(usize),
+}
+
 /// Mutable backend state for one EIR function.
 pub(crate) struct FunctionContext<'a> {
     pub(super) module: &'a Module,
@@ -786,21 +796,31 @@ impl<'a> FunctionContext<'a> {
             .ok_or_else(|| CodegenIrError::missing_entry("local slot", slot.as_raw()))
     }
 
-    /// Reports whether `load_local_to_result` hands back a freshly boxed Mixed cell the caller owns.
+    /// Reports who owns the Mixed box `load_local_to_result` hands back for the slot.
     ///
-    /// A Mixed-typed slot normally yields a borrowed box. A by-reference parameter whose
-    /// ref cell holds a concrete payload (a `bool &$flag` widened to Mixed) is coerced on load,
-    /// which boxes the payload anew: that cell has one owner, the caller, and must be released.
-    pub(super) fn local_load_yields_owned_mixed_box(&self, slot: LocalSlotId) -> Result<bool> {
+    /// A Mixed-typed slot normally yields a borrowed box. A slot read through a ref cell whose
+    /// payload is concrete (a `bool &$flag` widened to Mixed) is coerced on load, which boxes the
+    /// payload anew: that cell has one owner, the caller, and must be released. A slot whose
+    /// representation is decided at run time (`Dynamic`) is owned only on its ref-cell path.
+    pub(super) fn local_load_mixed_ownership(&self, slot: LocalSlotId) -> Result<MixedLoadOwnership> {
         let storage_ty = self.local_php_type(slot)?.codegen_repr();
         if !matches!(storage_ty, PhpType::Mixed) {
-            return Ok(false);
+            return Ok(MixedLoadOwnership::Borrowed);
         }
-        if self.local_slot_representation(slot) != LocalSlotRepresentation::RefCell {
-            return Ok(false);
+        let representation = self.local_slot_representation(slot);
+        if representation == LocalSlotRepresentation::Raw {
+            return Ok(MixedLoadOwnership::Borrowed);
         }
         let payload_ty = self.ref_cell_payload_type(slot)?.codegen_repr();
-        Ok(!crate::ir::local_load_types_share_storage(&payload_ty, &storage_ty))
+        if crate::ir::local_load_types_share_storage(&payload_ty, &storage_ty) {
+            return Ok(MixedLoadOwnership::Borrowed);
+        }
+        Ok(match representation {
+            LocalSlotRepresentation::Dynamic => {
+                MixedLoadOwnership::OwnedWhenRefCell(self.dynamic_ref_cell_state_offset(slot)?)
+            }
+            _ => MixedLoadOwnership::Owned,
+        })
     }
 
     /// Returns the type a local slot's value is boxed into `mixed` as.

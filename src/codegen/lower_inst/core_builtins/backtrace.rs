@@ -19,7 +19,7 @@ use crate::ir::Instruction;
 use crate::ir::Op;
 use crate::types::PhpType;
 
-use super::super::super::context::FunctionContext;
+use super::super::super::context::{FunctionContext, MixedLoadOwnership};
 use super::super::expect_operand;
 
 const DEBUG_BACKTRACE_IGNORE_ARGS: i64 = 2;
@@ -1007,18 +1007,35 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
             append_box_to_saved_array(ctx, true);
             continue;
         }
-        // A by-reference parameter widened to Mixed over a concrete ref-cell payload is boxed
-        // afresh by the load itself: append that cell and drop the loader's own reference.
-        if borrowed_box && ctx.local_load_yields_owned_mixed_box(slot)? {
-            append_box_to_saved_array(ctx, true);
-            continue;
-        }
         if !borrowed_box {
             emit_box_current_value_as_mixed(ctx.emitter, &box_ty);
             append_box_to_saved_array(ctx, true);
             continue;
         }
-        emit_append_boxed_parameter_or_null(ctx);
+        // A by-reference parameter widened to Mixed over a concrete ref-cell payload is boxed
+        // afresh by the load itself: append that cell and drop the loader's own reference.
+        match ctx.local_load_mixed_ownership(slot)? {
+            MixedLoadOwnership::Borrowed => emit_append_boxed_parameter_or_null(ctx),
+            MixedLoadOwnership::Owned => append_box_to_saved_array(ctx, true),
+            MixedLoadOwnership::OwnedWhenRefCell(state_offset) => {
+                let borrowed = ctx.next_label("debug_backtrace_param_borrowed");
+                let appended = ctx.next_label("debug_backtrace_param_done");
+                let state_reg = abi::secondary_scratch_reg(ctx.emitter);
+                abi::load_at_offset(ctx.emitter, state_reg, state_offset);
+                match ctx.emitter.target.arch {
+                    Arch::AArch64 => ctx.emitter.instruction(&format!("cbz {state_reg}, {borrowed}")), // a raw slot lends its own box
+                    Arch::X86_64 => {
+                        ctx.emitter.instruction(&format!("test {state_reg}, {state_reg}")); // inspect the slot's run-time representation flag
+                        ctx.emitter.instruction(&format!("je {borrowed}")); // a raw slot lends its own box
+                    }
+                }
+                append_box_to_saved_array(ctx, true);
+                abi::emit_jump(ctx.emitter, &appended);
+                ctx.emitter.label(&borrowed);
+                emit_append_boxed_parameter_or_null(ctx);
+                ctx.emitter.label(&appended);
+            }
+        }
     }
     // php lists a variadic's surplus arguments as ordinary entries after the fixed ones, so a
     // frame `f($a, ...$tail)` called `f(1, $x, $y)` reports `[1, $x, $y]`. Leaving them out also
