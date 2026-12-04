@@ -365,6 +365,14 @@ impl CounterProof {
                     Op::ArrayGetMixedKey | Op::ArrayGetMixedKeySilent
                         if pass.lowering_trial && inst.operands.get(1) == Some(&value)
                             && inst.operands.first() != Some(&value) => {}
+                    // `$y = $i` copies the counter into another local. Once the range proof holds the
+                    // replay lowers that store of a proven integer into the other local's own
+                    // storage (boxing it for a Mixed slot), so only the trial may accept it: the
+                    // IR rewrite has no such conversion.
+                    Op::StoreLocal
+                        if pass.lowering_trial
+                            && matches!(inst.immediate, Some(Immediate::LocalSlot(_)))
+                            && inst.operands.first() == Some(&value) => {}
                     // Numeric helpers borrow their inputs. The unchanged opcode accepts
                     // a raw integer after the recurrence's complete range proof succeeds.
                     Op::MixedNumericBinop if matches!(inst.immediate,
