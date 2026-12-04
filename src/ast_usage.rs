@@ -773,11 +773,15 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         | ExprKind::Clone(inner)
         | ExprKind::ErrorSuppress(inner)
         | ExprKind::Print(inner)
-        | ExprKind::Spread(inner)
         | ExprKind::Reference(inner)
         | ExprKind::Cast { expr: inner, .. }
         | ExprKind::PtrCast { expr: inner, .. }
         | ExprKind::YieldFrom(inner) => scan_expr(inner, usage),
+        // A call argument spread over a Traversable is read through the spread helper.
+        ExprKind::Spread(inner) => {
+            record_name(usage, crate::spread_prelude::SPREAD_SOURCE_NAME);
+            scan_expr(inner, usage);
+        }
         ExprKind::Runtime(runtime) => {
             for value in runtime.exprs() {
                 scan_expr(value, usage);

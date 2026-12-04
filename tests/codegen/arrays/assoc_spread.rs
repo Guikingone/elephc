@@ -74,6 +74,26 @@ var_dump(call_user_func_array("label", ["name" => "items", ...$rest]));
     assert_eq!(out, "string(7) \"items:7\"\n");
 }
 
+/// A Traversable spread into a call is walked: its string keys bind parameters or the variadic
+/// collector by name, its integer keys bind by position (it used to unpack as an empty tail).
+#[test]
+fn test_generator_spread_into_a_call_binds_by_key() {
+    let out = compile_and_run(
+        r#"<?php
+function g() { yield 'a' => 1; yield 'b' => 2; }
+function h(...$v) { return json_encode($v); }
+function k($a, $b) { return "$a-$b"; }
+function m() { yield 1; yield 'a' => 2; }
+function n() { yield 1; yield 2; }
+echo h(...g()), "\n";
+echo k(...g()), "\n";
+echo h(...m()), "\n";
+echo h(...n()), h(0, ...n()), "\n";
+"#,
+    );
+    assert_eq!(out, "{\"a\":1,\"b\":2}\n1-2\n{\"0\":1,\"a\":2}\n[1,2][0,1,2]\n");
+}
+
 /// `var_dump(...$list)` dumps every unpacked element, not the list as one array operand.
 #[test]
 fn test_var_dump_spread_dumps_each_element() {

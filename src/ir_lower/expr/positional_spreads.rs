@@ -747,6 +747,43 @@ pub(super) fn single_trailing_indexed_spread_arg(
     Some(*spread_idx)
 }
 
+/// Walks each Traversable spread source (`f(...gen())`) into an array before the call binds it.
+///
+/// A source object is no array: the positional tail slices its boxed object and binds nothing.
+/// The array-literal spread already walks a Traversable in php's way (a string key is kept, an
+/// integer key renumbered), so the source is read through `[...$source]` into a hidden temporary
+/// and the call spreads that array, which every array path binds by name and position. The walk
+/// happens ahead of the arguments before it, so only literal and variable prefixes qualify.
+pub(super) fn materialize_traversable_spreads(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+) -> Option<Vec<Expr>> {
+    let mut rewritten: Option<Vec<Expr>> = None;
+    for index in 0..args.len() {
+        let ExprKind::Spread(inner) = &args[index].kind else { continue };
+        if indexed_spread_source_type(ctx, inner).is_some()
+            || !matches!(array_literal_element_type_for_ir(ctx, inner).codegen_repr(), PhpType::Object(_))
+            || !args[..index].iter().all(|arg| matches!(arg.kind,
+                ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
+                | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::Variable(_)))
+        {
+            continue;
+        }
+        let span = args[index].span;
+        let literal = Expr::new(ExprKind::ArrayLiteral(vec![
+            Expr::new(ExprKind::Spread(inner.clone()), span),
+        ]), span);
+        let array = lower_expr(ctx, &literal);
+        let array_type = ctx.builder.value_php_type(array.value);
+        let temp = ctx.declare_hidden_temp(array_type.clone());
+        store_value_into_temp(ctx, &temp, array_type, array, span);
+        rewritten.get_or_insert_with(|| args.to_vec())[index] = Expr::new(
+            ExprKind::Spread(Box::new(Expr::new(ExprKind::Variable(temp), span))), span,
+        );
+    }
+    rewritten
+}
+
 /// Returns the indexed-array source type for spread-only EIR lowering.
 pub(super) fn indexed_spread_source_type(
     ctx: &LoweringContext<'_, '_>,
