@@ -4101,6 +4101,21 @@ fn lower_runtime_string_callable_array_descriptor_invoke(
     arg_mixed: ValueId,
     op_name: &str,
 ) -> Result<()> {
+    // A class named at run time can be one the eval bridge declared (`$class::method()` on a
+    // class an `eval()` fragment or a runtime-loaded file defines, trait methods included): the
+    // compiled static tables cannot name it, so the mixed array dispatcher, whose miss path asks
+    // the interpreter, serves the call.
+    if ctx.module.required_runtime_features.eval_bridge {
+        normalize_typed_callable_array_to_mixed(ctx, callable)?;
+        lower_runtime_mixed_callable_array_descriptor_invoke(
+            ctx,
+            inst,
+            callable,
+            arg_mixed,
+            op_name,
+        )?;
+        return restore_typed_callable_array_after_mixed_use(ctx, callable);
+    }
     let (_, static_cases) = scoped_array_descriptor_inventory(ctx);
     if static_cases.is_empty() {
         return Err(CodegenIrError::unsupported(
