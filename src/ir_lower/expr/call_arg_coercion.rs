@@ -1640,16 +1640,14 @@ fn guard_object_class_union_param(
     }
     let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
     let callable = ctx.call_description.as_deref().unwrap_or("call");
-    let source = ctx.source_path().unwrap_or("unknown");
     let message = format!(
-        "{}(): Argument #{} (${}) must be of type {}, {} given, called in {} on line {}",
+        "{}(): Argument #{} (${}) must be of type {}, {} given{}",
         callable,
         index + 1,
         param_name,
         crate::types::diagnostic_names::php_type_name(expected),
         source_class,
-        source,
-        arg.span.line
+        called_in_clause(ctx, arg.span.line),
     );
     let exception = lower_expr(
         ctx,
@@ -1670,14 +1668,27 @@ fn guard_object_class_union_param(
 /// Whether the call being lowered is a method of a class php implements internally, whose
 /// argument errors carry no `, called in FILE on line N` clause.
 fn call_description_is_internal_method(ctx: &LoweringContext<'_, '_>) -> bool {
-    ctx.call_description
-        .as_deref()
-        .and_then(|callable| callable.split_once("::"))
-        .is_some_and(|(class, _)| {
-            ctx.classes
-                .get(class.trim_start_matches('\\'))
-                .is_some_and(|info| info.is_internal)
-        })
+    let Some(callable) = ctx.call_description.as_deref() else {
+        return false;
+    };
+    match callable.split_once("::") {
+        Some((class, _)) => ctx
+            .classes
+            .get(class.trim_start_matches('\\'))
+            .is_some_and(|info| info.is_internal),
+        // An internal function supplied as injected PHP (`curl_exec()`) is no user callee either.
+        None => super::scalar_param_guards::is_prelude_function(callable),
+    }
+}
+
+/// The `, called in FILE on line N` clause of a runtime binding `TypeError`, or nothing when the
+/// callee is one php implements internally (an internal method, or a prelude-provided function
+/// such as `curl_exec()`): php names no call site for those.
+fn called_in_clause(ctx: &LoweringContext<'_, '_>, line: u32) -> String {
+    if call_description_is_internal_method(ctx) {
+        return String::new();
+    }
+    format!(", called in {} on line {}", ctx.source_path().unwrap_or("unknown"), line)
 }
 
 /// Whether class or interface `source` is `target`, extends it or implements it.
@@ -1841,12 +1852,7 @@ fn argument_binding_message(
 ) -> String {
     let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
     let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
-    let tail = if call_description_is_internal_method(ctx) {
-        String::new()
-    } else {
-        let file = ctx.source_path().unwrap_or("unknown");
-        format!(", called in {} on line {}", file, arg.span.line)
-    };
+    let tail = called_in_clause(ctx, arg.span.line);
     let type_word = crate::types::diagnostic_names::php_type_name(declared_param_ty);
     let message = format!(
         "{}(): Argument #{} (${}) must be of type {}, \u{1}{}",
@@ -2286,14 +2292,12 @@ fn guard_null_for_int_param(
     ctx.builder.position_at_end(rejected);
     let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
     let callable = ctx.call_description.as_deref().unwrap_or("call");
-    let source = ctx.source_path().unwrap_or("unknown");
     let message = format!(
-        "{}(): Argument #{} (${}) must be of type int, null given, called in {} on line {}",
+        "{}(): Argument #{} (${}) must be of type int, null given{}",
         callable,
         index + 1,
         param_name,
-        source,
-        arg.span.line
+        called_in_clause(ctx, arg.span.line),
     );
     let exception = lower_expr(
         ctx,
@@ -2628,13 +2632,12 @@ fn param_error_text(
 ) -> (String, String) {
     let param_name = &sig.params[index].0;
     let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
-    let source = ctx.source_path().unwrap_or("unknown").to_string();
     let prefix = format!(
         "{callable}(): Argument #{} (${param_name}) must be of type {}, ",
         index + 1,
         crate::types::diagnostic_names::php_type_name(declared),
     );
-    (prefix, format!(" given, called in {source} on line {}", span.line))
+    (prefix, format!(" given{}", called_in_clause(ctx, span.line)))
 }
 
 /// The check a caller runs for a `mixed` local bound to a by-reference parameter.

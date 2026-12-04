@@ -764,7 +764,9 @@ impl Checker {
             return self.classes.get(class_name).is_some_and(|info| info.is_internal);
         }
         self.internal_function_decls.contains(&crate::names::php_symbol_key(callee))
-            && elephc_builtin_contract::lookup(callee).is_some_and(|contract| {
+            // A surface the contract crate publishes only under a cargo feature (`curl_*`) has no
+            // contract in a build without it, yet its injected declarations are internal all the same.
+            && elephc_builtin_contract::lookup(callee).is_none_or(|contract| {
                 contract.kind == elephc_builtin_contract::BuiltinKind::PreludeProvided
                     && !contract.internal
             })
