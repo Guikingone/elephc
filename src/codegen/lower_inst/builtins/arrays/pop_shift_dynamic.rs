@@ -22,12 +22,14 @@ pub(super) fn lower_shuffle_dynamic(
     array: ValueId,
 ) -> Result<()> {
     super::super::ensure_arg_count(inst, "shuffle", 1)?;
-    let source_local = source_load_local_slot(ctx, array)?.ok_or_else(|| {
-        CodegenIrError::unsupported(
+    let source_local = source_load_local_slot(ctx, array)?;
+    let ref_cell_slot = by_ref_receiver_slot(ctx, array)?;
+    if source_local.is_none() && ref_cell_slot.is_none() {
+        return Err(CodegenIrError::unsupported(
             "shuffle for a gradual by-reference receiver that is not a local variable slot"
                 .to_string(),
-        )
-    })?;
+        ));
+    }
 
     ctx.load_value_to_result(array)?;                                          // load the borrowed boxed Mixed cell
     let old_cell_reg = abi::int_result_reg(ctx.emitter);
@@ -110,7 +112,13 @@ pub(super) fn lower_shuffle_dynamic(
 
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_result_reg(ctx.emitter), 16);
     ctx.store_result_value(array)?;
-    ctx.store_value_to_local(source_local, array)?;
+    if let Some(slot) = ref_cell_slot {
+        // A by-reference parameter: the old cell share was released above, so the store only
+        // publishes (a plain local store would release it a second time).
+        publish_cell_through_by_ref_slot(ctx, slot, array)?;
+    } else if let Some(slot) = source_local {
+        ctx.store_value_to_local(slot, array)?;
+    }
     abi::emit_release_temporary_stack(ctx.emitter, 32);
     abi::emit_load_int_immediate(
         ctx.emitter,
