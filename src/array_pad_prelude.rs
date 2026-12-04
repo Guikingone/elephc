@@ -20,7 +20,7 @@
 
 use crate::parser::ast::{BinOp, Program, Stmt};
 use crate::synthetic_class::{
-    e_binop, e_call, e_int, e_var, function, php_semantics_declarations, s_array_assign,
+    e_binop, e_call, e_index, e_int, e_ref, e_var, function, php_semantics_declarations, s_array_assign,
     s_array_push, s_assign, s_for, s_foreach, s_if, s_return, t_array, t_mixed,
 };
 
@@ -77,9 +77,9 @@ fn pad() -> Stmt {
                 "item",
                 vec![s_if(
                     e_call("is_int", vec![e_var("key")]),
-                    vec![s_array_push("out", e_var("item"))],
+                    vec![s_array_push("out", e_ref(e_index(e_var("array"), e_var("key"))))],
                     Vec::new(),
-                    Some(vec![s_array_assign("out", e_var("key"), e_var("item"))]),
+                    Some(vec![s_array_assign("out", e_var("key"), e_ref(e_index(e_var("array"), e_var("key"))))]),
                 )],
             ),
             s_if(

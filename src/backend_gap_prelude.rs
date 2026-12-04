@@ -407,13 +407,15 @@ const ARRAY_UNIQUE_ASSOC_MIXED_SRC: &str = r#"<?php
 function __elephc_array_unique_assoc_mixed(array $values): array {
     $seen = ["__elephc_seed" => true];
     unset($seen["__elephc_seed"]);
-    $result = ["__elephc_seed" => null];
-    unset($result["__elephc_seed"]);
+    // The result starts as a copy and drops the repeats: the copy moves every reference cell of
+    // a kept element with it, where `$result[$key] = $value` would copy the value out of its cell.
+    $result = $values;
     foreach ($values as $key => $value) {
         $comparison = (string) $value;
-        if (!isset($seen[$comparison])) {
+        if (isset($seen[$comparison])) {
+            unset($result[$key]);
+        } else {
             $seen[$comparison] = true;
-            $result[$key] = $value;
         }
     }
     return $result;
@@ -740,10 +742,12 @@ function __elephc_uasort_mixed(array &$values, callable $callback): bool {
         }
         $outer--;
     }
+    // Binding by reference moves each element's reference cell with its key; a plain copy would
+    // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
     unset($sorted["__elephc_seed"]);
     foreach ($keys as $key) {
-        $sorted[$key] = $values[$key];
+        $sorted[$key] = &$values[$key];
     }
     $values = $sorted;
     return true;
@@ -752,20 +756,31 @@ function __elephc_uasort_mixed(array &$values, callable $callback): bool {
 function __elephc_usort_mixed(array &$values, callable $callback): bool {
     $values = array_values($values);
     $count = count($values);
+    $order = [];
+    for ($index = 0; $index < $count; $index++) {
+        $order[] = $index;
+    }
     $outer = $count;
     while ($outer > 1) {
         $inner = 0;
         while ($inner + 1 < $outer) {
             $next = $inner + 1;
-            if ($callback($values[$inner], $values[$next]) > 0) {
-                $temporary = $values[$inner];
-                $values[$inner] = $values[$next];
-                $values[$next] = $temporary;
+            if ($callback($values[$order[$inner]], $values[$order[$next]]) > 0) {
+                $temporary = $order[$inner];
+                $order[$inner] = $order[$next];
+                $order[$next] = $temporary;
             }
             $inner++;
         }
         $outer--;
     }
+    // Binding by reference moves each element's reference cell to its new place; swapping the
+    // values in `$values` would write through the cells instead.
+    $sorted = [];
+    foreach ($order as $index) {
+        $sorted[] = &$values[$index];
+    }
+    $values = $sorted;
     return true;
 }
 
@@ -789,10 +804,12 @@ function __elephc_uksort_mixed(array &$values, callable $callback): bool {
         }
         $outer--;
     }
+    // Binding by reference moves each element's reference cell with its key; a plain copy would
+    // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
     unset($sorted["__elephc_seed"]);
     foreach ($keys as $key) {
-        $sorted[$key] = $values[$key];
+        $sorted[$key] = &$values[$key];
     }
     $values = $sorted;
     return true;
