@@ -3028,3 +3028,33 @@ go(new B, new A);
         "two(): Argument #1 ($o) must be of type A|B, C given|3\nthree(): Argument #1 ($o) must be of type A|B|null, C given|3\nok\ntwo(): Argument #1 ($o) must be of type A|B, null given|3\ntwo(): Argument #1 ($o) must be of type A|B, C given|3\nok\nok\nok\nok\ntwo(): Argument #1 ($o) must be of type A|B, C given|3\n"
     );
 }
+
+/// php evaluates every argument first and binds them in the callee, in parameter order: a later
+/// argument's side effect happens before an earlier one's `TypeError`, and the callee's frame
+/// lists every argument as converted so far (`php -n` output).
+#[test]
+fn test_nullable_fallback_flow_arguments_evaluate_before_any_binding_throws() {
+    let source = r#"<?php
+class A {} class B {}
+function g($x) { echo "eval ", is_object($x) ? get_class($x) : var_export($x, true), "\n"; return $x; }
+function f1(A $a, int $b) { echo "in f1\n"; }
+function f2(?int $a, string $b, int $c) { echo "in f2\n"; }
+function f4(int $a, int $b) { echo "in f4 $a $b\n"; }
+function t($f) {
+    try { $f(); } catch (TypeError $e) {
+        $args = array_map(fn($v) => is_object($v) ? get_class($v) : var_export($v, true), $e->getTrace()[0]['args']);
+        echo explode(', called in', $e->getMessage())[0], "|", implode(",", $args), "\n";
+    }
+}
+t(fn() => f1(g(new B), g(2)));
+t(fn() => f1(g(new A), g("zz")));
+t(fn() => f2(g("q"), g(5), g(null)));
+t(fn() => f4(g("12"), g("7")));
+t(fn() => f4(g("12"), g("7x")));
+t(fn() => f4(g(null), g(3)));
+"#;
+    assert_eq!(
+        compile_and_run(source),
+        "eval B\neval 2\nf1(): Argument #1 ($a) must be of type A, B given|B,2\neval A\neval 'zz'\nf1(): Argument #2 ($b) must be of type int, string given|A,'zz'\neval 'q'\neval 5\neval NULL\nf2(): Argument #1 ($a) must be of type ?int, string given|'q',5,NULL\neval '12'\neval '7'\nin f4 12 7\neval '12'\neval '7x'\nf4(): Argument #2 ($b) must be of type int, string given|12,'7x'\neval NULL\neval 3\nf4(): Argument #1 ($a) must be of type int, null given|NULL,3\n"
+    );
+}

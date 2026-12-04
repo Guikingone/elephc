@@ -64,6 +64,8 @@ fn define_by_ref_bound_variable(ctx: &mut LoweringContext<'_, '_>, arg: &Expr) {
 fn lower_signature_argument(
     ctx: &mut LoweringContext<'_, '_>, sig: &FunctionSig, index: usize, arg: &Expr,
 ) -> crate::ir::ValueId {
+    // Taken first: only this argument's own binding may be deferred, never a nested call's.
+    let defer_binding = std::mem::take(&mut ctx.defer_arg_binding);
     if sig.ref_params.get(index).copied().unwrap_or(false)
         && index < crate::types::call_args::regular_param_count(sig)
         && ctx.call_argument_evaluation_scopes.last().is_some_and(|scope|
@@ -156,7 +158,86 @@ fn lower_signature_argument(
         None => lower_expr(ctx, arg),
     });
     record_pointer_reference_argument(ctx, sig, index, arg);
+    if defer_binding && binding_may_throw(ctx, sig, index, lowered) {
+        // php evaluates every argument first and binds them in the callee: the caller binds this
+        // one after the last argument (see `bind_deferred_arguments`).
+        ctx.pending_arg_binding = Some(lowered);
+        return lowered.value;
+    }
     coerce_scalar_arg_to_param_storage(ctx, sig, index, lowered, arg).value
+}
+
+/// Whether binding `value` to the declared by-value parameter `index` can raise a `TypeError`
+/// at run time: a declared parameter whose type differs from the value's own. A value that
+/// already has the parameter's type (every well-typed call) binds without a check.
+fn binding_may_throw(
+    ctx: &LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    value: LoweredValue,
+) -> bool {
+    let Some((_, param_ty)) = sig.params.get(index) else {
+        return false;
+    };
+    if sig.ref_params.get(index).copied().unwrap_or(false)
+        || !sig.declared_params.get(index).copied().unwrap_or(false)
+        || index >= crate::types::call_args::regular_param_count(sig)
+        || matches!(param_ty.codegen_repr(), PhpType::Mixed)
+    {
+        return false;
+    }
+    ctx.builder.value_php_type(value.value) != *param_ty
+}
+
+/// Lowers one by-value argument of a call whose later arguments run code: when its binding can
+/// throw, the binding is split off and returned with the evaluated (rooted) value, to be applied
+/// by [`bind_deferred_arguments`] once every argument has been evaluated.
+fn lower_arg_deferring_binding(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    arg: &Expr,
+    later_args_run_code: bool,
+) -> (crate::ir::ValueId, bool) {
+    let by_value = !sig.ref_params.get(index).copied().unwrap_or(false);
+    ctx.defer_arg_binding = later_args_run_code && by_value;
+    ctx.pending_arg_binding = None;
+    let value = lower_arg_with_signature_options(ctx, sig, index, arg, false);
+    ctx.defer_arg_binding = false;
+    match ctx.pending_arg_binding.take() {
+        Some(pending) => {
+            // The unbound value must survive the later arguments' evaluation.
+            let rooted = root_evaluated_call_argument(ctx, pending, arg.span);
+            let _ = value;
+            (rooted.value, true)
+        }
+        None => (value, false),
+    }
+}
+
+/// Binds the arguments whose binding was deferred, in parameter order, once every argument has
+/// been evaluated.
+fn bind_deferred_arguments(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    args: &[Expr],
+    operands: &mut [crate::ir::ValueId],
+    deferred: &[bool],
+) {
+    for (index, is_deferred) in deferred.iter().enumerate() {
+        if !*is_deferred {
+            continue;
+        }
+        let lowered = lowered_value_from_id(ctx, operands[index]);
+        // php prints every argument in the callee's frame; the thunk call convention passes at
+        // most six operands in registers.
+        // Only the arguments the caller wrote appear: omitted defaults and the hidden tail do not.
+        let written = deferred.len();
+        ctx.binding_trace = (written > 1 && written <= 6)
+            .then(|| (operands[..written].to_vec(), index));
+        operands[index] = coerce_scalar_arg_to_param_storage(ctx, sig, index, lowered, &args[index]).value;
+        ctx.binding_trace = None;
+    }
 }
 
 /// Shares the checker's XML selection classification before any argument is evaluated.
@@ -1707,6 +1788,7 @@ fn bind_boxed_value_to_scalar_param(
         value
     };
     let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let mut trace_operands: Vec<crate::ir::ValueId> = Vec::new();
     // php binds the argument inside the callee, so a refusal raises from the callee's frame: the
     // op calls this thunk (named last in the message) instead of throwing in the caller.
     if let Some(decl) = argument_declaration_span(ctx, arg) {
@@ -1719,6 +1801,22 @@ fn bind_boxed_value_to_scalar_param(
             );
             message.push('\u{1}');
             message.push_str(&thunk);
+            // A deferred binding lists every argument in the callee's frame: the op carries the
+            // others (boxed) after the failing operand and its message names the failing index.
+            if let Some((all, failing)) = ctx.binding_trace.clone() {
+                message.push('\u{1}');
+                message.push_str(&failing.to_string());
+                for (position, other) in all.iter().enumerate() {
+                    if position == failing {
+                        continue;
+                    }
+                    let lowered = lowered_value_from_id(ctx, *other);
+                    let boxed_other = ctx.box_value_as_mixed(lowered, PhpType::Mixed, span);
+                    trace_operands.push(
+                        definite_argument_errors::root_thunk_operand(ctx, boxed_other, arg.span),
+                    );
+                }
+            }
         }
     }
     let data = ctx.intern_string(&message);
@@ -1727,9 +1825,11 @@ fn bind_boxed_value_to_scalar_param(
     } else {
         (Op::ArgumentMixedToFloat, PhpType::Float)
     };
+    let mut op_operands = vec![boxed.value];
+    op_operands.extend(trace_operands);
     let bound = ctx.emit_value(
         op,
-        vec![boxed.value],
+        op_operands,
         Some(Immediate::Data(data)),
         result_type,
         op.default_effects(),
@@ -3813,52 +3913,64 @@ pub(super) fn lower_args_with_signature_options_for_capture(
         args.len()
     };
     if sig.variadic.is_none() && fixed_arg_count >= regular_param_count {
-        let operands = args
-            .iter()
-            .enumerate()
-            .map(|(index, arg)| {
-                let previous = capture_output_index.as_ref().filter(|(output, _)| *output == index)
-                    .and_then(|(_, ty)| if capture_values {
-                        promote_captured_reference_argument(ctx, arg); None
-                    } else { prepare_captured_output_argument(ctx, arg, ty) });
-                let value = lower_arg_with_signature_options(ctx, sig, index, arg, capture_values);
-                if let Some((name, ty)) = previous { ctx.set_local_logical_type(&name, ty); }
-                if !capture_values && index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..]) {
-                    root_prior_argument_preserving_reference_place(
-                        ctx, sig, index, arg, value,
-                    )
-                } else {
-                    value
-                }
-            })
-            .collect();
-        return coerce_operands_to_params(ctx, sig, operands);
-    }
-    let mut operands: Vec<crate::ir::ValueId> = args[..fixed_arg_count]
-        .iter()
-        .enumerate()
-        .map(|(index, arg)| {
+        let mut deferred = vec![false; args.len()];
+        let mut operands: Vec<crate::ir::ValueId> = Vec::with_capacity(args.len());
+        for (index, arg) in args.iter().enumerate() {
             let previous = capture_output_index.as_ref().filter(|(output, _)| *output == index)
                 .and_then(|(_, ty)| if capture_values {
                     promote_captured_reference_argument(ctx, arg); None
                 } else { prepare_captured_output_argument(ctx, arg, ty) });
-            let value = lower_arg_with_signature_options(ctx, sig, index, arg, capture_values);
+            let later_run_code = !capture_values
+                && index + 1 < args.len()
+                && !arguments_run_no_code(&args[index + 1..]);
+            // Bindings run in parameter order: once one is deferred, every later one follows it.
+            let defer_wanted = !capture_values && (later_run_code || deferred.contains(&true));
+            let (value, was_deferred) = if defer_wanted && previous.is_none() {
+                lower_arg_deferring_binding(ctx, sig, index, arg, true)
+            } else {
+                (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
+            };
+            deferred[index] = was_deferred;
             if let Some((name, ty)) = previous { ctx.set_local_logical_type(&name, ty); }
-            // Omitted defaults execute after every caller expression, including the last one.
-            let deferred_default = !trim_trailing_defaults
-                && sig.defaults.iter().take(regular_param_count).skip(fixed_arg_count)
-                    .flatten().any(crate::types::deferred_defaults::contains_deferred_error);
-            if !capture_values
-                && ((index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..])) || deferred_default)
-            {
-                root_prior_argument_preserving_reference_place(
-                    ctx, sig, index, arg, value,
-                )
+            operands.push(if was_deferred {
+                value
+            } else if later_run_code {
+                root_prior_argument_preserving_reference_place(ctx, sig, index, arg, value)
             } else {
                 value
-            }
-        })
-        .collect();
+            });
+        }
+        bind_deferred_arguments(ctx, sig, args, &mut operands, &deferred);
+        return coerce_operands_to_params(ctx, sig, operands);
+    }
+    let mut deferred = vec![false; fixed_arg_count];
+    let mut operands: Vec<crate::ir::ValueId> = Vec::with_capacity(fixed_arg_count);
+    for (index, arg) in args[..fixed_arg_count].iter().enumerate() {
+        let previous = capture_output_index.as_ref().filter(|(output, _)| *output == index)
+            .and_then(|(_, ty)| if capture_values {
+                promote_captured_reference_argument(ctx, arg); None
+            } else { prepare_captured_output_argument(ctx, arg, ty) });
+        // Omitted defaults execute after every caller expression, including the last one.
+        let deferred_default = !trim_trailing_defaults
+            && sig.defaults.iter().take(regular_param_count).skip(fixed_arg_count)
+                .flatten().any(crate::types::deferred_defaults::contains_deferred_error);
+        let later_args_run_code = index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..]);
+        let defer_wanted = !capture_values && (later_args_run_code || deferred.contains(&true));
+        let (value, was_deferred) = if defer_wanted && previous.is_none() {
+            lower_arg_deferring_binding(ctx, sig, index, arg, true)
+        } else {
+            (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
+        };
+        deferred[index] = was_deferred;
+        if let Some((name, ty)) = previous { ctx.set_local_logical_type(&name, ty); }
+        operands.push(if was_deferred {
+            value
+        } else if !capture_values && (later_args_run_code || deferred_default) {
+            root_prior_argument_preserving_reference_place(ctx, sig, index, arg, value)
+        } else {
+            value
+        });
+    }
     if !trim_trailing_defaults {
         for idx in fixed_arg_count..regular_param_count {
             let Some(Some(default)) = sig.defaults.get(idx) else {
@@ -3878,6 +3990,7 @@ pub(super) fn lower_args_with_signature_options_for_capture(
         }
         operands.push(lower_variadic_tail_array(ctx, sig, tail, args.len()).value);
     }
+    bind_deferred_arguments(ctx, sig, args, &mut operands, &deferred);
     coerce_operands_to_params(ctx, sig, operands)
 }
 

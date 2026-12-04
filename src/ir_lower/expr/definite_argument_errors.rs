@@ -200,6 +200,25 @@ pub(super) fn register_binding_error_thunk(
     decl: Span,
     param_count: usize,
 ) -> String {
+    // A deferred binding lists every argument of the call in the callee's frame.
+    let param_count = match (&ctx.binding_trace, param_count) {
+        (Some((operands, _)), 1) => operands.len(),
+        _ => param_count,
+    };
+    // The thunk's own body lowering must not see the call's trace.
+    let trace = ctx.binding_trace.take();
+    let name = register_binding_error_thunk_body(ctx, callee_label, message_expr, decl, param_count);
+    ctx.binding_trace = trace;
+    name
+}
+
+fn register_binding_error_thunk_body(
+    ctx: &mut LoweringContext<'_, '_>,
+    callee_label: &str,
+    message_expr: Expr,
+    decl: Span,
+    param_count: usize,
+) -> String {
     let site = Span::new_in_source(decl.line, decl.col.max(1), decl.source_id());
     let params: Vec<(String, Option<crate::parser::ast::TypeExpr>, Option<Expr>, bool)> =
         (0..param_count)
@@ -251,9 +270,25 @@ pub(super) fn call_registered_binding_error_thunk(
     operands: &[crate::ir::ValueId],
 ) -> LoweredValue {
     let data = ctx.intern_function_name(name);
+    let operands = match ctx.binding_trace.clone() {
+        Some((all, failing)) if operands.len() == 1 => {
+            // Every other argument, boxed on this failure path only, in parameter order.
+            (0..all.len())
+                .map(|index| {
+                    if index == failing {
+                        return operands[0];
+                    }
+                    let lowered = lowered_value_from_id(ctx, all[index]);
+                    let boxed = ctx.box_value_as_mixed(lowered, PhpType::Mixed, Some(call_span));
+                    root_thunk_operand(ctx, boxed, call_span)
+                })
+                .collect::<Vec<_>>()
+        }
+        _ => operands.to_vec(),
+    };
     ctx.emit_void(
         Op::Call,
-        operands.to_vec(),
+        operands,
         Some(Immediate::Data(data)),
         Op::Call.default_effects(),
         Some(call_span),
@@ -344,10 +379,11 @@ pub(super) fn register_runtime_type_binding_thunk(
     decl: Span,
 ) -> String {
     use crate::synthetic_class::{e_call, e_concat_all, e_index, e_int, e_str, e_var};
+    let failing = ctx.binding_trace.as_ref().map_or(0, |(_, failing)| *failing);
     let given = e_index(
         e_call(
             "explode",
-            vec![e_str(" "), e_call("get_debug_type", vec![e_var("arg0")])],
+            vec![e_str(" "), e_call("get_debug_type", vec![e_var(&format!("arg{failing}"))])],
         ),
         e_int(0),
     );

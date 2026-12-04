@@ -649,6 +649,14 @@ pub(crate) struct LoweringContext<'m, 'f> {
     taken_owned_temp_values: HashSet<ValueId>,
     /// Nested owner ledgers for source-order call argument evaluation.
     pub(crate) call_argument_evaluation_scopes: Vec<CallArgumentEvaluationScope>,
+    /// Set by a call-argument loop for the next by-value argument: its parameter binding is
+    /// deferred until every argument has been evaluated (php binds inside the callee).
+    pub(crate) defer_arg_binding: bool,
+    /// The evaluated, not yet bound value of the argument that took the deferral.
+    pub(crate) pending_arg_binding: Option<LoweredValue>,
+    /// While a deferred binding is applied: every operand of the call and the index being bound,
+    /// so a binding `TypeError` raised from the callee's frame lists all arguments (php's trace).
+    pub(crate) binding_trace: Option<(Vec<ValueId>, usize)>,
     /// String subjects borrowed through read-only builtin calls whose result must be detached.
     pub(crate) borrowed_string_call_operands: HashSet<ValueId>,
     /// User call results that hand back an argument the caller only lent; see
@@ -1189,6 +1197,9 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             scoped_write_scopes: Vec::new(),
             taken_owned_temp_values: HashSet::default(),
             call_argument_evaluation_scopes: Vec::new(),
+            defer_arg_binding: false,
+            pending_arg_binding: None,
+            binding_trace: None,
             borrowed_string_call_operands: HashSet::default(),
             borrowed_call_results: HashSet::default(),
             live_native_mutation_locals: HashMap::default(),

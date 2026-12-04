@@ -625,6 +625,8 @@ pub(super) fn lower_argument_mixed_to_scalar(
         declaration: declaration.clone(),
         prefix_label: prefix_label.clone(),
         prefix_len,
+        trace_operands: inst.operands.iter().skip(1).copied().collect(),
+        failing_index: argument_message_failing_index(ctx, inst),
     };
     let done = ctx.next_label("arg_mixed_scalar_done");
     let l_int = ctx.next_label("arg_mixed_scalar_int");
@@ -787,6 +789,24 @@ struct BindingFailure {
     declaration: Option<(String, u64)>,
     prefix_label: String,
     prefix_len: usize,
+    /// The call's other arguments (boxed) the thunk's frame lists, in parameter order without
+    /// the failing one, and the failing operand's own position among them.
+    trace_operands: Vec<crate::ir::ValueId>,
+    failing_index: usize,
+}
+
+/// The position of the failing operand in a call-wide trace (field 6 of the message immediate).
+fn argument_message_failing_index(ctx: &FunctionContext<'_>, inst: &Instruction) -> usize {
+    let Some(crate::ir::Immediate::Data(data_id)) = inst.immediate.clone() else {
+        return 0;
+    };
+    ctx.module
+        .data
+        .strings
+        .get(data_id.as_raw() as usize)
+        .and_then(|message| message.split('\u{1}').nth(5))
+        .and_then(|index| index.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The binding-error thunk named after the declaration site in an argument message immediate.
@@ -820,8 +840,20 @@ fn emit_binding_failure(
             abi::emit_symbol_address(ctx.emitter, scratch, record);
             abi::emit_store_reg_to_symbol(ctx.emitter, scratch, &failure.site_symbol, 0);
         }
-        let reg = abi::int_arg_reg_name(ctx.emitter.target, 0);
-        if ctx.load_value_to_reg(failure.input, reg).is_ok() {
+        // The frame lists every argument: the others (already boxed) sit in their own positions.
+        let mut loaded = true;
+        let total = failure.trace_operands.len() + 1;
+        let mut others = failure.trace_operands.iter();
+        for position in 0..total {
+            let value = if position == failure.failing_index.min(total - 1) {
+                failure.input
+            } else {
+                *others.next().expect("one trace operand per other position")
+            };
+            let reg = abi::int_arg_reg_name(ctx.emitter.target, position);
+            loaded &= ctx.load_value_to_reg(value, reg).is_ok();
+        }
+        if loaded {
             abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(thunk));
             return;
         }
