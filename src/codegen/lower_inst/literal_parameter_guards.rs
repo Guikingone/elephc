@@ -172,6 +172,7 @@ pub(in crate::codegen) fn refuse_invoker_argument_loaded(
             abi::emit_symbol_address(emitter, right_ptr, &given);
             abi::emit_load_int_immediate(emitter, right_len, given_len as i64);
             abi::emit_call_label(emitter, "__rt_concat");
+            emit_called_in_clause(emitter);
             let (prefix_label, prefix_len) = data.add_string(prefix.as_bytes());
             abi::emit_reg_move(emitter, right_ptr, ptr);
             abi::emit_reg_move(emitter, right_len, len);
@@ -196,6 +197,83 @@ pub(in crate::codegen) fn emit_invoker_class_name_lookup(
     super::runtime_class_messages::emit_class_name_lookup(
         emitter, object_reg, fallback, fallback_label, done_label,
     );
+}
+
+/// Shared routine appending `, called in FILE on line N` to the argument diagnostic in the string
+/// result registers, when the invocation was a call written in the program.
+///
+/// The caller loads the invocation-profile word into the symbol scratch register; a callback a
+/// builtin invokes has the language-call bit clear and leaves the message as it is (php names no
+/// call site for it). The site is the one the call published through `php_site` before the
+/// invoke: a `{file descriptor, line}` record. It returns to its caller.
+pub(in crate::codegen) const INVOKER_CALLED_IN: &str = "_eir_invoker_called_in";
+
+/// Emits [`INVOKER_CALLED_IN`], once per program.
+pub(in crate::codegen) fn emit_invoker_called_in_routine(emitter: &mut Emitter, data: &mut DataSection) {
+    let flag = abi::symbol_scratch_reg(emitter);
+    let (ptr, len) = abi::string_result_regs(emitter);
+    let (right_ptr, right_len) = super::runtime_class_messages::concat_right_operand_regs(emitter);
+    let done = format!("{INVOKER_CALLED_IN}_done");
+    emitter.blank();
+    emitter.comment("shared ', called in FILE on line N' clause of an invoker argument error");
+    emitter.label_global(INVOKER_CALLED_IN);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("tbz {flag}, #0, {done}"));            // a builtin-invoked callback names no call site
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("test {flag}, 1"));                    // a builtin-invoked callback names no call site
+            emitter.instruction(&format!("jz {done}"));                         // leave the message as it is
+        }
+    }
+    abi::emit_frame_prologue(emitter, 32);
+    // -- decode the published site into the diagnostic file/line words (zero names the entry file) --
+    let scratch = abi::symbol_scratch_reg(emitter);
+    abi::emit_push_reg_pair(emitter, ptr, len);
+    abi::emit_call_label(emitter, "__rt_diag_resolve_site");
+    abi::emit_pop_reg_pair(emitter, ptr, len);
+    // -- no published site (the initial record has no file): no clause --
+    let restore = format!("{INVOKER_CALLED_IN}_restore");
+    abi::emit_load_symbol_to_reg(emitter, scratch, "_php_diagnostic_file_len", 0);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cbz {scratch}, {restore}"));          // nothing to name
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("test {scratch}, {scratch}"));         // nothing to name
+            emitter.instruction(&format!("jz {restore}"));                      // leave the message as it is
+        }
+    }
+    let (head, head_len) = data.add_string(b", called in ");
+    abi::emit_symbol_address(emitter, right_ptr, &head);
+    abi::emit_load_int_immediate(emitter, right_len, head_len as i64);
+    abi::emit_call_label(emitter, "__rt_concat");
+    abi::emit_load_symbol_to_reg(emitter, right_ptr, "_php_diagnostic_file", 0);
+    abi::emit_load_symbol_to_reg(emitter, right_len, "_php_diagnostic_file_len", 0);
+    abi::emit_call_label(emitter, "__rt_concat");
+    let (tail, tail_len) = data.add_string(b" on line ");
+    abi::emit_symbol_address(emitter, right_ptr, &tail);
+    abi::emit_load_int_immediate(emitter, right_len, tail_len as i64);
+    abi::emit_call_label(emitter, "__rt_concat");
+    // -- the line, converted while the message waits on the temporary stack --
+    abi::emit_push_reg_pair(emitter, ptr, len);
+    abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), "_php_diagnostic_line", 0);
+    abi::emit_call_label(emitter, "__rt_itoa");
+    abi::emit_reg_move(emitter, right_ptr, ptr);
+    abi::emit_reg_move(emitter, right_len, len);
+    abi::emit_pop_reg_pair(emitter, ptr, len);
+    abi::emit_call_label(emitter, "__rt_concat");
+    emitter.label(&restore);
+    abi::emit_frame_restore(emitter, 32);
+    emitter.label(&done);
+    abi::emit_return(emitter);
+}
+
+/// Appends the call-site clause when the invocation was a call written in the program.
+fn emit_called_in_clause(emitter: &mut Emitter) {
+    let flag = abi::symbol_scratch_reg(emitter);
+    abi::load_at_offset(emitter, flag, super::super::runtime_callable_invoker::INVOKER_SCOPE_OFFSET);
+    abi::emit_call_label(emitter, INVOKER_CALLED_IN);
 }
 
 /// Starts an argument error with a statically known PHP type name.
@@ -226,6 +304,7 @@ fn refuse_loaded_type(
     abi::emit_symbol_address(emitter, right_ptr, &given);
     abi::emit_load_int_immediate(emitter, right_len, given_len as i64);
     abi::emit_call_label(emitter, "__rt_concat");
+    emit_called_in_clause(emitter);
 
     abi::emit_reg_move(emitter, right_ptr, ptr);
     abi::emit_reg_move(emitter, right_len, len);

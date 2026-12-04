@@ -2032,3 +2032,33 @@ foreach ([true, 1.5, "ok", 3] as $v) {
          string|integer|"
     );
 }
+
+/// A runtime spread into a method an override replaces binds through the descriptor invoker,
+/// which names the call site php names (`, called in F on line N`) for a call written in the
+/// program, and none for a callback a builtin invokes. Expected output is `php -n` 8.5's.
+#[test]
+fn test_runtime_spread_into_an_overridden_method_names_the_call_site() {
+    let out = compile_and_run(
+        r#"<?php
+function box(mixed $v): mixed { return $v; }
+function side(): array { echo "side\n"; return [2]; }
+class A {
+    public function m(string $s, int ...$rest): string { return "A:" . $s; }
+}
+class B extends A {
+    public function m(string $s, int ...$rest): string { return "B:" . $s; }
+}
+function show(TypeError $e): void { echo str_replace(__FILE__, "F", $e->getMessage()), "\n"; }
+$o = new B();
+$a = new A();
+$v = box(null);
+try { echo $o->m($v, ...side()), "\n"; } catch (TypeError $e) { show($e); }
+try { echo $a->m($v, ...side()), "\n"; } catch (TypeError $e) { show($e); }
+try { echo array_map(fn($x) => $o->m($x), [$v])[0], "\n"; } catch (TypeError $e) { show($e); }
+$f = fn(string $s) => $s;
+try { echo $f($v), "\n"; } catch (TypeError $e) { show($e); }
+try { echo implode(",", array_map($f, [$v])), "\n"; } catch (TypeError $e) { show($e); }
+"#,
+    );
+    assert_eq!(out, "side\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 14\nside\nA::m(): Argument #1 ($s) must be of type string, null given, called in F on line 15\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 16\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given, called in F on line 18\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given\n");
+}

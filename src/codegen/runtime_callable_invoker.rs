@@ -84,12 +84,18 @@ use crate::types::{FunctionSig, PhpType};
 /// without colliding with the negative scope ids.
 pub(super) const CALLABLE_PROFILE_WARN_BY_REF: i64 = 2;
 
+/// Bit 0 of the invocation-profile word: the invocation is a call written in the program
+/// (`$f($x)`, a spread into a method), whose argument errors end `, called in FILE on line N`
+/// with the site the call published. A callback a builtin invokes leaves it clear: php names no
+/// call site for those.
+pub(in crate::codegen) const CALLABLE_PROFILE_LANGUAGE_CALL: i64 = 1;
+
 pub(in crate::codegen) const INVOKER_DESCRIPTOR_OFFSET: usize = 8;
 const INVOKER_CONCAT_OFFSET: usize = 16;
 /// Spill slot for the boxed argument container across the eval exception-boundary `setjmp`.
 const INVOKER_ARG_ARRAY_OFFSET: usize = 24;
 /// Invocation profile: weak class id/global -1, or strict -class_id-3/global -2.
-const INVOKER_SCOPE_OFFSET: usize = 32;
+pub(in crate::codegen) const INVOKER_SCOPE_OFFSET: usize = 32;
 /// Pointer to this signature's parameter-name table (see [`emit_invoker_name_table`]), or zero.
 ///
 /// The stub that jumps to a shared body leaves it in [`invoker_table_reg`]; the body parks it
