@@ -179,7 +179,12 @@ fn union_member_method_signature(
             }
             // `null`, `false` and friends can hold no method; PHP fatals on the receiver before
             // the signature matters, so they do not constrain it.
-            PhpType::Void | PhpType::Bool | PhpType::Int | PhpType::Float | PhpType::Str => {}
+            PhpType::Void
+            | PhpType::False
+            | PhpType::Bool
+            | PhpType::Int
+            | PhpType::Float
+            | PhpType::Str => {}
             _ => return None,
         }
     }
