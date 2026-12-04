@@ -882,6 +882,43 @@ fn guard_property_reference_store(
     // The store target is always addressable here, including a raw stack slot, so loading the
     // slot word gives either the frame address or the managed cell pointer without dereferencing.
     let offset = ctx.local_offset(slot)?;
+    // Inline pre-filter: the routine only ever acts on a typed-property reference cell, which
+    // is a heap reference-cell allocation carrying the property flag. A stack address, a global
+    // or an ordinary cell leaves here after a bounds test and two header tests, without the
+    // call, its frame or the allocator-identity lookup, so a plain `$r =& $x` write stays cheap.
+    let skip = ctx.next_label("property_ref_guard_skip");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            abi::load_at_offset(ctx.emitter, "x10", offset);
+            abi::emit_symbol_address(ctx.emitter, "x11", "_heap_buf");
+            ctx.emitter.instruction("sub x12, x10, x11");                       // derive the cell's offset into the managed heap
+            ctx.emitter.instruction("cmp x12, #16");                            // exclude addresses below the first managed payload
+            ctx.emitter.instruction(&format!("b.lo {skip}"));                   // stack and global addresses carry no property guard
+            abi::emit_load_symbol_to_reg(ctx.emitter, "x11", "_heap_off", 0);
+            ctx.emitter.instruction("cmp x12, x11");                            // bound the offset by the allocator's current extent
+            ctx.emitter.instruction(&format!("b.hs {skip}"));                   // beyond the arena is not a managed cell
+            ctx.emitter.instruction("ldrb w11, [x10, #-8]");                    // read the allocation kind
+            ctx.emitter.instruction(&format!("cmp w11, #{}", crate::codegen_support::sentinels::REFERENCE_CELL_HEAP_KIND)); // is it a reference cell?
+            ctx.emitter.instruction(&format!("b.ne {skip}"));                   // other allocations have no typed-property metadata
+            ctx.emitter.instruction("ldr x11, [x10, #-8]");                     // reload the full cell header
+            ctx.emitter.instruction(&format!("tbz x11, #19, {skip}"));          // ordinary cells keep the fast path
+        }
+        Arch::X86_64 => {
+            abi::load_at_offset(ctx.emitter, "r11", offset);
+            abi::emit_symbol_address(ctx.emitter, "r10", "_heap_buf");
+            ctx.emitter.instruction("mov r9, r11");                             // keep the cell address for the header tests
+            ctx.emitter.instruction("sub r9, r10");                             // derive the cell's offset into the managed heap
+            ctx.emitter.instruction("cmp r9, 16");                              // exclude addresses below the first managed payload
+            ctx.emitter.instruction(&format!("jb {skip}"));                     // stack and global addresses carry no property guard
+            abi::emit_load_symbol_to_reg(ctx.emitter, "r10", "_heap_off", 0);
+            ctx.emitter.instruction("cmp r9, r10");                             // bound the offset by the allocator's current extent
+            ctx.emitter.instruction(&format!("jae {skip}"));                    // beyond the arena is not a managed cell
+            ctx.emitter.instruction(&format!("cmp BYTE PTR [r11 - 8], {}", crate::codegen_support::sentinels::REFERENCE_CELL_HEAP_KIND)); // is it a reference cell?
+            ctx.emitter.instruction(&format!("jne {skip}"));                    // other allocations have no typed-property metadata
+            ctx.emitter.instruction("test DWORD PTR [r11 - 8], 0x80000");       // does the cell carry the typed-property marker?
+            ctx.emitter.instruction(&format!("je {skip}"));                     // ordinary cells keep the fast path
+        }
+    }
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
@@ -897,6 +934,7 @@ fn guard_property_reference_store(
             abi::emit_call_label(ctx.emitter, "__rt_property_reference_store_guard");
         }
     }
+    ctx.emitter.label(&skip);
     ctx.load_value_to_result(value).map(|_| ())
 }
 
