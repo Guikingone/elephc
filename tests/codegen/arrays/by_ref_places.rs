@@ -832,6 +832,36 @@ echo maybe(false)[0], ",", maybe(false)[1], "|", maybe(true)[0];
     assert_eq!(out, "5,20|10,20|5");
 }
 
+/// A list element bound to a scalar reference encodes, copies and serializes like php's (it used
+/// to read the reference marker as a box).
+#[test]
+fn test_list_element_bound_to_scalar_references_encodes_and_copies() {
+    let out = compile_and_run(
+        r#"<?php
+$int = 5;
+$l = [1, 2, 3];
+$l[1] =& $int;
+$m = $l;
+$int = 7;
+echo json_encode($m), json_encode($l), "\n";
+$h = ['k' => 1, 'j' => 2];
+$h['j'] =& $int;
+echo json_encode($h), "\n";
+$s = "str";
+$l[0] =& $s;
+$f = 1.5;
+$l[2] =& $f;
+echo json_encode($l), "\n";
+echo serialize($l), "\n";
+echo implode(",", $l), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "[1,7,3][1,7,3]\n{\"k\":1,\"j\":7}\n[\"str\",7,1.5]\na:3:{i:0;s:3:\"str\";i:1;i:7;i:2;d:1.5;}\nstr,7,1.5\n"
+    );
+}
+
 /// `var_dump` prints PHP's `&` only while the reference cell has another owner.
 #[test]
 fn test_var_dump_marks_shared_references_only() {
