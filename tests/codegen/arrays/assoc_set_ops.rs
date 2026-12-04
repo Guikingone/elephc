@@ -696,6 +696,41 @@ $st = ["b", "a"]; $it = [1, 2]; array_multisort($st, $it); echo json_encode($st)
     );
 }
 
+/// Array elements as by-reference arguments: `array_multisort($m[0], $m[1])` and a user
+/// `function gather(&...$refs)` called with `$items['k']`. php binds each element by reference (the
+/// calls used to be refused); `php -n` prints the text asserted here.
+#[test]
+fn test_array_multisort_and_by_ref_variadic_element_arguments_as_php() {
+    let out = compile_and_run(
+        r#"<?php
+function gather(&...$refs) { foreach ($refs as &$r) { $r = $r * 2; } }
+$m = [[3, 1, 2], ["c", "a", "b"]];
+array_multisort($m[0], $m[1]);
+echo json_encode($m), "\n";
+$items = ['k' => 5, 'j' => 7];
+gather($items['k'], $items['j']);
+echo json_encode($items), "\n";
+"#,
+    );
+    assert_eq!(out, "[[1,2,3],[\"a\",\"b\",\"c\"]]\n{\"k\":10,\"j\":14}\n");
+}
+
+/// Hashes, which the old checker refused as "arguments must be indexed arrays": php sorts them,
+/// keeps string keys and renumbers integer keys. `php -n` prints the text asserted here.
+#[test]
+fn test_array_multisort_hash_operands_as_php() {
+    let out = compile_and_run(
+        r#"<?php
+$a = ['k' => 1]; $b = ['j' => 2]; var_dump(array_multisort($a, $b)); echo json_encode($a), json_encode($b), "\n";
+$h = ["b" => 2, "a" => 1]; $t = ["x" => "B", "y" => "A"]; array_multisort($h, $t); echo json_encode($h), json_encode($t), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\n{\"k\":1}{\"j\":2}\n{\"a\":1,\"b\":2}{\"y\":\"A\",\"x\":\"B\"}\n"
+    );
+}
+
 /// `array_multisort($a)` with one array: php returns true and sorts it (it was a compile error
 /// "takes exactly 2 arguments"). `php -n` prints `bool(true)` then `[1, 2]`.
 #[test]
