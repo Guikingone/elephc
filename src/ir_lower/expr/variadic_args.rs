@@ -334,6 +334,18 @@ pub(super) fn lower_variadic_tail_source_value(
             );
             return lower_invoker_ref_variadic_arg_marker(ctx, &alias, expr.span);
         }
+        // An array element binds by reference like `$alias = &$items['k']`; the collector then
+        // transports the alias, so the callee's write reaches the element.
+        if matches!(expr.kind, ExprKind::ArrayAccess { .. }) {
+            let alias = crate::names::generated_local_name(&format!(
+                "by_ref_variadic_element_arg_{}_{}",
+                expr.span.line, expr.span.col
+            ));
+            crate::ir_lower::expr::property_access::lower_ref_assign_array_elem(
+                ctx, &alias, expr, expr.span,
+            );
+            return lower_invoker_ref_variadic_arg_marker(ctx, &alias, expr.span);
+        }
         if let ExprKind::Variable(name) = &expr.kind {
             if ctx.boxed_reference_promotion_is_authorized(name, expr.span)
                 && !ctx.is_ref_bound_local(name)

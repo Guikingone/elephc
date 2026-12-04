@@ -5415,7 +5415,7 @@ pub(super) fn emit_property_type_guard(
 /// Declared properties, `mixed`/union storage, and an untyped property with a recorded
 /// call-boundary type guard all need that temporary; an untyped property without a guard keeps
 /// its ordinary storage path.
-fn property_argument_is_declared(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
+pub(super) fn property_argument_is_declared(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
     let ExprKind::PropertyAccess { object, property } = &arg.kind else {
         return false;
     };

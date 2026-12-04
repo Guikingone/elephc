@@ -661,19 +661,14 @@ impl Checker {
         // A descriptor call binds the element through the callable's own run-time passing mode
         // (the lowering binds `$alias = &<element>` on the by-reference edge), so only a direct
         // by-reference variadic call still refuses an element here.
+        // An element is a place php binds by reference (`gather($items['k'])`): the lowering binds
+        // a hidden alias to the element (`lower_ref_assign_array_elem`, as `$r = &$items['k']`
+        // does) and the collector transports that alias.
         if !descriptor_invocation && matches!(storage_arg.kind, ExprKind::ArrayAccess { .. }) {
-            let detail = if descriptor_invocation {
-                "through callable descriptor dispatch"
-            } else {
-                "for a by-reference variadic call"
-            };
-            return Err(CompileError::new(
-                storage_arg.span,
-                &format!(
-                    "{} variadic parameter ${} cannot bind an array element by reference {}; bind the element to a reference variable first",
-                    callee_desc, variadic_name, detail
-                ),
-            ));
+            if self.is_by_ref_argument_lvalue(storage_arg, caller_env)? {
+                self.record_reference_alias_root(arg);
+                return Ok(());
+            }
         }
         if self.by_ref_property_place(storage_arg, &PhpType::Mixed, caller_env)? {
             // The property rewrite stages the place at its source position and writes it back

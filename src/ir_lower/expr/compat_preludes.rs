@@ -710,8 +710,15 @@ pub(super) fn lower_backend_gap_builtin_shape(
         let int_list = |ty: &PhpType| {
             matches!(ty, PhpType::Array(element) if element.codegen_repr() == PhpType::Int)
         };
-        let native = (int_list(&first) && int_list(&second))
-            || (first == PhpType::Mixed && second == PhpType::Mixed);
+        // A property that is not declared (a dynamic `stdClass` member) has no storage slot the
+        // native sorter can rewrite.
+        let storage_ok = args.iter().all(|arg| {
+            !matches!(arg.kind, ExprKind::PropertyAccess { .. })
+                || super::call_arg_coercion::property_argument_is_declared(ctx, arg)
+        });
+        let native = storage_ok
+            && ((int_list(&first) && int_list(&second))
+                || (first == PhpType::Mixed && second == PhpType::Mixed));
         if !native {
             let span = expr.span;
             let mut helper_args = vec![Expr::new(
