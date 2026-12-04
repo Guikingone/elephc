@@ -655,7 +655,7 @@ fn buffer_receiver_type_for_ir(ctx: &LoweringContext<'_, '_>, receiver: &Expr) -
 ///
 /// Covers a packed buffer element, a nested packed field read, a `ptr<T>` to a packed record or
 /// an extern struct returned by a call, and a local holding any of them.
-fn record_class_of_expr(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> Option<String> {
+pub(in crate::ir_lower) fn record_class_of_expr(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> Option<String> {
     let ty = match &expr.kind {
         ExprKind::ArrayAccess { array, .. } => array_access_expr_value_type_for_ir(ctx, array),
         ExprKind::PropertyAccess { object, property } => {

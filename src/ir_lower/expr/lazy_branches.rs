@@ -137,6 +137,11 @@ pub(super) fn lower_null_coalesce_value(ctx: &mut LoweringContext<'_, '_>, value
         return lower_array_access_with_missing_warning(ctx, array, index, value, false);
     }
     if let ExprKind::PropertyAccess { object, property } = &value.kind {
+        // A packed record is addressed in place: none of its fields can be missing or
+        // uninitialized, so `??` over one is the plain read.
+        if super::assoc_array_literals::record_class_of_expr(ctx, object).is_some() {
+            return lower_expr(ctx, value);
+        }
         if super::lazy_isset::object_chain_reads_an_element(object) {
             return super::array_access::lower_quiet_element_property(ctx, object, property, value);
         }
