@@ -107,6 +107,18 @@ impl Checker {
         {
             property_place = value;
         }
+        // An UNTYPED slot holds whatever its last write left, and the flow type of the read
+        // (`$o->p = 42` narrows it to `int`) says nothing about a write a call in between made
+        // through a reference: php judges its CURRENT value at the call boundary every time.
+        let untyped_property_slot = by_ref
+            && matches!(
+                property_place.kind,
+                crate::parser::ast::ExprKind::PropertyAccess { .. }
+            )
+            && !matches!(expected, PhpType::Mixed)
+            && crate::types::param_binding::by_ref_property_writeback_supported(expected)
+            && crate::types::param_binding::by_ref_property_writeback_supported(actual)
+            && self.by_ref_property_slot_is_untyped(property_place, env)?;
         if by_ref
             && matches!(
                 property_place.kind,
@@ -115,7 +127,8 @@ impl Checker {
             && !matches!(expected, PhpType::Mixed)
             && crate::types::param_binding::by_ref_property_writeback_supported(expected)
             && crate::types::param_binding::by_ref_property_writeback_supported(actual)
-            && (matches!(actual, PhpType::Union(_) | PhpType::Mixed)
+            && (untyped_property_slot
+                || matches!(actual, PhpType::Union(_) | PhpType::Mixed)
                 || !Self::types_compatible(expected, actual)
                 || !self.type_accepts(expected, actual))
         {
@@ -138,7 +151,7 @@ impl Checker {
             let param_name = context.rsplit(" parameter $").next().unwrap_or("arg");
             // The current value decides the `given` type when the storage can hold a compatible
             // member; a concrete disjoint type always throws and reports its declared type.
-            let coerces_weakly = self.by_ref_property_slot_is_untyped(property_place, env)?;
+            let coerces_weakly = untyped_property_slot;
             // An untyped slot's current value decides the weak acceptance, even when its
             // flow-inferred type is one concrete member.
             let conditional = coerces_weakly
