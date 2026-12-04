@@ -969,6 +969,16 @@ fn prepare_ref_place_args_for(
         } else {
             read
         };
+        // A variable another reference alias can reach (a closure's `use (&$v)`, a handler the
+        // callee triggers) may change while the adapted copy is live; php's single reference
+        // keeps that write, so the copy is written back only while the variable still holds
+        // what the call started with.
+        let snapshot = (needs_adapter && matches!(place.kind, ExprKind::Variable(_))).then(|| {
+            let snapshot = ctx.declare_synthetic_php_local(value_type.clone());
+            let copy = crate::ir_lower::ownership::acquire_if_refcounted(ctx, read, Some(place_arg.span));
+            ctx.store_local(&snapshot, copy, value_type.clone(), Some(place_arg.span));
+            snapshot
+        });
         let temp = ctx.declare_synthetic_php_local(value_type.clone());
         ctx.store_local(&temp, read, value_type.clone(), Some(place_arg.span));
         let variable = Expr::new(ExprKind::Variable(temp.clone()), place_arg.span);
@@ -989,7 +999,7 @@ fn prepare_ref_place_args_for(
             temp,
             temp_type: value_type,
             promoted: false,
-            snapshot: None,
+            snapshot,
         });
     }
     // Every rewritten argument now names a plain local, directly or as a named argument's

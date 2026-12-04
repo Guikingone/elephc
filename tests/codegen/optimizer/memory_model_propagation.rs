@@ -139,11 +139,9 @@ echo $x + 1;
     assert_eq!(out, "6");
 }
 
-/// `call_user_func` forwards the caller's variable to a by-ref parameter; the
-/// mutation must be visible in the read after the call. (elephc preserves
-/// by-ref through `call_user_func` — locked by the descriptor-invoker suite —
-/// where PHP 8 would coerce to by-value with a warning; the propagation must
-/// match elephc's own runtime.)
+/// `call_user_func` passes its arguments by value: php 8 warns ("must be passed by reference,
+/// value given") and the caller's variable keeps its value, whatever the callee writes to its
+/// by-ref parameter (`php -n` prints `5`).
 #[test]
 fn test_callback_builtin_by_ref_forwarding_observed() {
     let out = compile_and_run(
@@ -156,7 +154,7 @@ call_user_func('add3', $v);
 echo $v;
 "#,
     );
-    assert_eq!(out, "8");
+    assert_eq!(out, "5");
 }
 
 /// `unset($a[0])` removes one element; unrelated scalars keep folding and the
