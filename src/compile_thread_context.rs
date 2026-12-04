@@ -36,6 +36,10 @@ pub(crate) struct CompileThreadContext {
     compiling_for_web: bool,
     entry_script: String,
     throwable_message_boxed: bool,
+    ini_overrides: Vec<(String, String)>,
+    opcache_manifest_len: usize,
+    opcache_api_restricted: bool,
+    compile_target: crate::codegen_support::platform::Target,
 }
 
 impl CompileThreadContext {
@@ -57,6 +61,10 @@ impl CompileThreadContext {
             compiling_for_web: crate::superglobals::compiling_for_web(),
             entry_script: crate::superglobals::entry_script(),
             throwable_message_boxed: compilation_context::throwable_message_boxed(),
+            ini_overrides: compilation_context::ini_overrides(),
+            opcache_manifest_len: compilation_context::opcache_manifest_len(),
+            opcache_api_restricted: compilation_context::opcache_api_restricted(),
+            compile_target: compilation_context::compile_target(),
         }
     }
 
@@ -78,6 +86,10 @@ impl CompileThreadContext {
         crate::superglobals::set_compiling_for_web(self.compiling_for_web);
         crate::superglobals::set_entry_script(&self.entry_script);
         compilation_context::set_throwable_message_boxed(self.throwable_message_boxed);
+        compilation_context::set_ini_overrides(self.ini_overrides.clone());
+        compilation_context::set_opcache_manifest_len(self.opcache_manifest_len);
+        compilation_context::set_opcache_api_restricted(self.opcache_api_restricted);
+        compilation_context::set_compile_target(self.compile_target);
     }
 }
 
@@ -93,6 +105,7 @@ mod tests {
         sentinels::set_null_repr(sentinels::NullRepr::Sentinel);
         crate::superglobals::set_compiling_for_web(true);
         crate::strict_php::set_enabled(true);
+        compilation_context::set_ini_overrides(vec![("html_errors".to_string(), "1".to_string())]);
         let context = CompileThreadContext::capture();
         let seen = std::thread::spawn(move || {
             let before = compilation_context::compile_is_web_sapi();
@@ -104,6 +117,7 @@ mod tests {
                 sentinels::null_repr(),
                 crate::superglobals::compiling_for_web(),
                 crate::strict_php::is_requested(),
+                compilation_context::html_errors_enabled(),
             )
         })
         .join()
@@ -114,5 +128,7 @@ mod tests {
         assert_eq!(seen.3, sentinels::NullRepr::Sentinel);
         assert!(seen.4);
         assert!(seen.5);
+        assert!(seen.6, "the --ini overrides reach a codegen worker");
+        compilation_context::set_ini_overrides(Vec::new());
     }
 }
