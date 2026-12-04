@@ -820,7 +820,12 @@ fn lower_assoc_set_builtin(
     name: &str,
     mode: i64,
 ) -> Result<()> {
-    let gradual = inst.operands.iter().any(|operand| {
+    // A call through a name held in a variable answers `mixed`: the result must be boxed, which
+    // only the gradual path does (as `array_replace` already routes).
+    let gradual = matches!(
+        inst.result_php_type.codegen_repr(),
+        PhpType::Mixed | PhpType::Union(_)
+    ) || inst.operands.iter().any(|operand| {
         ctx.value_php_type(*operand).is_ok_and(|ty| {
             matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
         })

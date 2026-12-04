@@ -31,7 +31,10 @@ pub(super) fn lower_indexed_array_set_op(
             PhpType::Mixed | PhpType::Union(_) | PhpType::AssocArray { .. }
         )
     };
-    if boxed_operand(ctx.value_php_type(first)?) || boxed_operand(ctx.value_php_type(second)?) {
+    if boxed_operand(ctx.value_php_type(first)?)
+        || boxed_operand(ctx.value_php_type(second)?)
+        || matches!(inst.result_php_type.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+    {
         let mode = if name == "array_diff" { 2 } else { 3 };
         return lower_gradual_two_hash_arg_builtin(
             ctx,

@@ -427,6 +427,27 @@ echo json_encode(array_diff([1, 2, 3], ['k' => 2])), json_encode(array_intersect
     );
 }
 
+/// A set operation named by a string held in a variable answers `mixed`, so its hash result is
+/// boxed: it printed a hash pointer as a float (php -n output).
+#[test]
+fn test_set_operations_called_through_a_name_in_a_variable() {
+    assert_matches_php(
+        r##"<?php
+$a = ['x' => 1, 'y' => 2, 'z' => 3];
+$b = ['x' => 1, 'y' => 9];
+foreach (['array_diff_assoc', 'array_intersect_assoc', 'array_diff', 'array_intersect', 'array_diff_key', 'array_intersect_key', 'array_replace'] as $n) {
+    echo $n, ' ', json_encode($n($a, $b)), "\n";
+}
+$n = 'array_diff_assoc';
+$r = $n($a, $b);
+var_dump($r);
+function fold(string $fn, array $x, array $y, array $z) { return $fn($x, $y, $z); }
+echo json_encode(fold('array_diff_key', $a, ['x' => 0], ['z' => 0])), "\n";
+"##,
+        "array_diff_assoc {\"y\":2,\"z\":3}\narray_intersect_assoc {\"x\":1}\narray_diff {\"y\":2,\"z\":3}\narray_intersect {\"x\":1}\narray_diff_key {\"z\":3}\narray_intersect_key {\"x\":1,\"y\":2}\narray_replace {\"x\":1,\"y\":9,\"z\":3}\narray(2) {\n  [\"y\"]=>\n  int(2)\n  [\"z\"]=>\n  int(3)\n}\n{\"y\":2}\n",
+    );
+}
+
 /// A non-array operand raises php's own TypeError when the call runs, not a compile-time refusal.
 #[test]
 fn test_gradual_array_operand_errors_are_phps() {
