@@ -2062,3 +2062,28 @@ try { echo implode(",", array_map($f, [$v])), "\n"; } catch (TypeError $e) { sho
     );
     assert_eq!(out, "side\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 14\nside\nA::m(): Argument #1 ($s) must be of type string, null given, called in F on line 15\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 16\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given, called in F on line 18\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given\n");
 }
+
+/// A property write through an interface-typed receiver resolves on the object behind it, as php
+/// does: a class that lacks the name gets the deprecated dynamic property (or its `__set`, or the
+/// readonly class's `Error`), and a declared typed slot still checks the value.
+/// Expected output is `php -n` 8.5's.
+#[test]
+fn test_interface_receiver_write_to_a_property_the_object_lacks_follows_php() {
+    let out = compile_and_run_capture(
+        r#"<?php
+interface Root {}
+class Plain implements Root { public int $value = 1; }
+#[AllowDynamicProperties]
+class Dyn implements Root {}
+class Magic implements Root { public function __set($n, $v) { echo "set $n\n"; } }
+readonly class Frozen implements Root { public function __construct(public int $value = 1) {} }
+function write(Root $r): void { $r->extra = 5; echo isset($r->extra) ? "has\n" : "no\n"; }
+function writeTyped(Root $r): void { $r->value = "x"; }
+foreach ([new Plain, new Dyn, new Magic] as $o) { write($o); }
+try { write(new Frozen); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+try { writeTyped(new Plain); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert!(out.stdout.contains("has\nhas\nset extra\nno\nError: Cannot create dynamic property Frozen::$extra\nCannot assign string to property Plain::$value of type int\n"), "{}", out.stdout);
+    assert!(out.stderr.contains("Deprecated: Creation of dynamic property Plain::$extra is deprecated"), "{}", out.stderr);
+}
