@@ -1360,6 +1360,11 @@ pub(super) fn array_literal_element_type_for_ir(
 /// boxed `mixed` cell, which carries the tag and reads back as the int or the null it holds,
 /// the way `[$c ? $n : null]` was built before the merge kept its tag word (#1944).
 pub(in crate::ir_lower) fn box_tagged_scalar_element(element: PhpType) -> PhpType {
+    // A resource's storage representation is a bare integer, which a table would stamp with the
+    // integer tag and read back as `int(N)`: the boxed cell is what carries the resource tag.
+    if matches!(element, PhpType::Resource(_)) {
+        return PhpType::Mixed;
+    }
     // Other kinds cannot become tagged scalars. Inspect them without cloning nested metadata.
     if matches!(element, PhpType::TaggedScalar | PhpType::Union(_))
         && element.codegen_repr() == PhpType::TaggedScalar {

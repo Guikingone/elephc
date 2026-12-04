@@ -779,6 +779,40 @@ echo get_debug_type($m["s"]), "|", get_debug_type($m["f"]);
     );
 }
 
+/// Verifies a resource stored in an array keeps its resource identity: it is not turned into the
+/// integer payload (the default context's payload read back as `int(4611686018427387903)`), and
+/// the dumpers render it the way `php -n` does (ids normalized: php counts them differently).
+#[test]
+fn test_resources_stored_in_arrays_stay_resources() {
+    let out = compile_and_run(
+        r#"<?php
+$c = stream_context_create();
+$f = fopen("php://memory", "r+");
+$list = [$c, $f];
+$map = ["c" => $c];
+$push = [];
+$push[] = $c;
+echo gettype($list[0]), "|", gettype($list[1]), "|", gettype($map["c"]), "|", gettype($push[0]), "|";
+var_dump(is_resource($list[0]), is_resource($map["c"]));
+echo preg_replace('/\d+/', 'N', print_r($list, true)), "\n";
+ob_start();
+var_dump($list);
+var_dump($map);
+echo preg_replace('/\d+/', 'N', ob_get_clean());
+var_export($list);
+echo "\n";
+$path = sys_get_temp_dir() . "/elephc_ctx_in_array_" . getmypid() . ".txt";
+file_put_contents($path, "hi");
+echo file_get_contents($path, false, $map["c"]), "\n";
+unlink($path);
+"#,
+    );
+    assert_eq!(
+        out,
+        "resource|resource|resource|resource|bool(true)\nbool(true)\nArray\n(\n    [N] => Resource id #N\n    [N] => Resource id #N\n)\n\narray(N) {\n  [N]=>\n  resource(N) of type (stream-context)\n  [N]=>\n  resource(N) of type (stream)\n}\narray(N) {\n  [\"c\"]=>\n  resource(N) of type (stream-context)\n}\narray (\n  0 => NULL,\n  1 => NULL,\n)\nhi\n"
+    );
+}
+
 /// Verifies compiled PHP keeps stream and stream-filter resources distinct.
 #[test]
 fn test_get_resource_type_returns_stream_filter() {

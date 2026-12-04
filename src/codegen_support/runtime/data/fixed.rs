@@ -2042,6 +2042,8 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _vd_bool_false_line\n_vd_bool_false_line:\n    .ascii \"bool(false)\\n\"\n");
     out.push_str(".globl _vd_float_prefix\n_vd_float_prefix:\n    .ascii \"float(\"\n");
     out.push_str(".globl _vd_null_line\n_vd_null_line:\n    .ascii \"NULL\\n\"\n");
+    out.push_str(".globl _vd_resource_prefix\n_vd_resource_prefix:\n    .ascii \"resource(\"\n");
+    out.push_str(".globl _vd_resource_mid\n_vd_resource_mid:\n    .ascii \") of type (\"\n");
     // var_dump hash (associative array) string-key delimiters: `["` before the
     // key bytes and `"]=>\n` after, matching PHP's `["key"]=>` line format.
     out.push_str(".globl _vd_str_key_open\n_vd_str_key_open:\n    .ascii \"[\\\"\"\n");
@@ -2112,6 +2114,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _pr_arrow\n_pr_arrow:\n    .ascii \"] => \"\n");
     out.push_str(".globl _pr_nl\n_pr_nl:\n    .ascii \"\\n\"\n");
     out.push_str(".globl _pr_one\n_pr_one:\n    .ascii \"1\"\n");
+    out.push_str(".globl _pr_resource_id\n_pr_resource_id:\n    .ascii \"Resource id #\"\n");
     // print_r object literals: the header suffix PHP writes after the class name
     // (`C Object`, and `C Enum` / `C Enum:int` / `C Enum:string` for an enum case),
     // and the ` *RECURSION*` marker a revisited instance renders instead of a body.

@@ -43,8 +43,8 @@
 //! - Objects (tag 6) render their full body — see `super::var_dump_object` for
 //!   the per-class descriptor, the initialized-property count, and the
 //!   `*RECURSION*` guard, plus why PHP's `#id` handle is deliberately absent.
-//! - REMAINING GAP: resources (tag 9) nested inside a container render as
-//!   `NULL` rather than PHP's `resource(N) of type (...)`.
+//! - Resources (tag 9) nested inside a container render through
+//!   `__rt_var_dump_emit_resource_line` as `resource(N) of type (...)`.
 
 use crate::codegen_support::{emit::Emitter, platform::Arch, ref_markers};
 use crate::codegen_support::abi;
@@ -757,6 +757,70 @@ pub fn emit_var_dump_emit_null_line(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // return to caller
 }
 
+/// `__rt_var_dump_emit_resource_line`: emit `<indent>resource(ID) of type (NAME)\n` for a
+/// resource element of a container. Input: AArch64 x0 = payload, x3 = subtype / x86_64
+/// rax = payload, rcx = subtype (the registers `__rt_resource_type_name` reads).
+pub fn emit_var_dump_emit_resource_line(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: var_dump_emit_resource_line ---");
+    emitter.label_global("__rt_var_dump_emit_resource_line");
+    if emitter.target.arch == Arch::X86_64 {
+        emitter.instruction("push rbp");                                        // save caller frame pointer
+        emitter.instruction("mov rbp, rsp");                                    // establish runtime frame pointer
+        emitter.instruction("sub rsp, 16");                                     // spill slots for the payload and subtype
+        emitter.instruction("mov QWORD PTR [rbp - 8], rax");                    // keep the resource payload across the formatting calls
+        emitter.instruction("mov QWORD PTR [rbp - 16], rcx");                   // keep the resource subtype across the formatting calls
+        emitter.instruction("call __rt_vd_pad");                                // write `_vd_indent` spaces before the value
+        abi::emit_symbol_address(emitter, "rsi", "_vd_resource_prefix");        // load runtime data address
+        emitter.instruction("mov edx, 9");                                      // len("resource(") = 9
+        emitter.instruction("call __rt_vd_write");                              // write rsi/rdx through the ob/web-aware stdout sink
+        emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                    // reload the payload for the id registry
+        emitter.instruction("call __rt_resource_id_of");                        // the PHP-visible resource id
+        emitter.instruction("call __rt_itoa");                                  // format the id
+        emitter.instruction("mov rsi, rax");                                    // string pointer for the sink
+        emitter.instruction("call __rt_vd_write");                              // write the id
+        abi::emit_symbol_address(emitter, "rsi", "_vd_resource_mid");           // load runtime data address
+        emitter.instruction("mov edx, 11");                                     // len(") of type (") = 11
+        emitter.instruction("call __rt_vd_write");                              // write the separator
+        emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                    // reload the payload for the type name
+        emitter.instruction("mov rcx, QWORD PTR [rbp - 16]");                   // reload the subtype for the type name
+        emitter.instruction("call __rt_resource_type_name");                    // stream, stream-context, stream filter or Unknown
+        emitter.instruction("mov rsi, rax");                                    // string pointer for the sink
+        emitter.instruction("call __rt_vd_write");                              // write the type name
+        abi::emit_symbol_address(emitter, "rsi", "_vd_close_paren");            // load runtime data address
+        emitter.instruction("mov edx, 2");                                      // len(")\n") = 2
+        emitter.instruction("call __rt_vd_write");                              // close the line
+        emitter.instruction("add rsp, 16");                                     // release runtime stack frame
+        emitter.instruction("pop rbp");                                         // restore caller frame pointer
+        emitter.instruction("ret");                                             // return to caller
+        return;
+    }
+    emitter.instruction("sub sp, sp, #32");                                     // allocate runtime stack frame
+    emitter.instruction("stp x29, x30, [sp, #16]");                             // save frame pointer and return address
+    emitter.instruction("add x29, sp, #16");                                    // establish runtime frame pointer
+    emitter.instruction("stp x0, x3, [sp, #0]");                                // keep the payload and subtype across the formatting calls
+    emitter.instruction("bl __rt_vd_pad");                                      // write `_vd_indent` spaces before the value
+    abi::emit_symbol_address(emitter, "x1", "_vd_resource_prefix");
+    emitter.instruction("mov x2, #9");                                          // len("resource(") = 9
+    emitter.instruction("bl __rt_vd_write");                                    // write x1/x2 through the ob/web-aware stdout sink
+    emitter.instruction("ldr x0, [sp, #0]");                                    // reload the payload for the id registry
+    emitter.instruction("bl __rt_resource_id_of");                              // the PHP-visible resource id
+    emitter.instruction("bl __rt_itoa");                                        // format the id
+    emitter.instruction("bl __rt_vd_write");                                    // write the id
+    abi::emit_symbol_address(emitter, "x1", "_vd_resource_mid");
+    emitter.instruction("mov x2, #11");                                         // len(") of type (") = 11
+    emitter.instruction("bl __rt_vd_write");                                    // write the separator
+    emitter.instruction("ldp x0, x3, [sp, #0]");                                // reload the payload and subtype for the type name
+    emitter.instruction("bl __rt_resource_type_name");                          // stream, stream-context, stream filter or Unknown
+    emitter.instruction("bl __rt_vd_write");                                    // write the type name
+    abi::emit_symbol_address(emitter, "x1", "_vd_close_paren");
+    emitter.instruction("mov x2, #2");                                          // len(")\n") = 2
+    emitter.instruction("bl __rt_vd_write");                                    // close the line
+    emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #32");                                     // release runtime stack frame
+    emitter.instruction("ret");                                                 // return to caller
+}
+
 /// Emits a callable descriptor as an empty PHP `Closure` object with its shared object handle.
 ///
 /// Input: AArch64 x0 / x86_64 rdi = callable descriptor pointer.
@@ -1181,6 +1245,8 @@ pub fn emit_var_dump_value(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_vd_val_hash");                               // recurse into the hash walker
     emitter.instruction("cmp x0, #6");                                          // tag 6 = object
     emitter.instruction("b.eq __rt_vd_val_obj");                                // recurse into the object walker
+    emitter.instruction("cmp x0, #9");                                          // tag 9 = resource
+    emitter.instruction("b.eq __rt_vd_val_resource");                           // render the `resource(N) of type (T)` line
     emitter.instruction("cmp x0, #10");                                         // tag 10 = callable descriptor
     emitter.instruction("b.eq __rt_vd_val_callable");                           // render the descriptor as a Closure object
     emit_flag_shared_reference_aarch64(emitter);
@@ -1196,6 +1262,12 @@ pub fn emit_var_dump_value(emitter: &mut Emitter) {
     emitter.instruction("str x1, [sp, #0]");                                    // save the referenced value's low word
     emitter.instruction("str x2, [sp, #8]");                                    // save the referenced value's high word
     emitter.instruction("b __rt_vd_val_dispatch");                              // render the referenced value
+
+    emitter.label("__rt_vd_val_resource");
+    emitter.instruction("ldr x0, [sp, #0]");                                    // reload the resource payload
+    emitter.instruction("ldr x3, [sp, #8]");                                    // reload the resource subtype
+    emitter.instruction("bl __rt_var_dump_emit_resource_line");                 // emit `<indent>resource(N) of type (T)\n`
+    emitter.instruction("b __rt_vd_val_done");                                  // value rendered
 
     emitter.label("__rt_vd_val_int");
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the integer payload
@@ -1350,6 +1422,8 @@ fn emit_var_dump_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_vd_val_hash_x86");                             // recurse into the hash walker
     emitter.instruction("cmp rax, 6");                                          // tag 6 = object
     emitter.instruction("je __rt_vd_val_obj_x86");                              // recurse into the object walker
+    emitter.instruction("cmp rax, 9");                                          // tag 9 = resource
+    emitter.instruction("je __rt_vd_val_resource_x86");                         // render the `resource(N) of type (T)` line
     emitter.instruction("cmp rax, 10");                                         // tag 10 = callable descriptor
     emitter.instruction("je __rt_vd_val_callable_x86");                         // render the descriptor as a Closure object
     emit_flag_shared_reference_x86_64(emitter);
@@ -1365,6 +1439,12 @@ fn emit_var_dump_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 8], rsi");                        // save the referenced value's low word
     emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // save the referenced value's high word
     emitter.instruction("jmp __rt_vd_val_dispatch_x86");                        // render the referenced value
+
+    emitter.label("__rt_vd_val_resource_x86");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the resource payload
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 16]");                       // reload the resource subtype
+    emitter.instruction("call __rt_var_dump_emit_resource_line");               // emit `<indent>resource(N) of type (T)\n`
+    emitter.instruction("jmp __rt_vd_val_done_x86");                            // value rendered
 
     emitter.label("__rt_vd_val_int_x86");
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the integer payload
