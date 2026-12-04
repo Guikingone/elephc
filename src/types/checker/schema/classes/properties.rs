@@ -22,44 +22,6 @@ use super::super::interfaces::{build_property_contract, merge_property_contract}
 use super::state::ClassBuildState;
 use super::{collect_attribute_args, collect_attribute_names};
 
-/// Returns whether `class` descends from a builtin whose `__unserialize()` restores member
-/// properties without checking their declared types (`ArrayObject`, `ArrayIterator`).
-fn extends_internal_unserializer(class: &FlattenedClass, class_map: &HashMap<String, FlattenedClass>) -> bool {
-    let mut current = class.extends.as_deref();
-    let mut hops = 0;
-    while let Some(name) = current {
-        let bare = name.trim_start_matches('\\');
-        if bare.eq_ignore_ascii_case("ArrayObject") || bare.eq_ignore_ascii_case("ArrayIterator") {
-            return true;
-        }
-        hops += 1;
-        if hops > 64 {
-            return false;
-        }
-        current = class_map.get(name).and_then(|parent| parent.extends.as_deref());
-    }
-    false
-}
-
-/// Lets a declared property hold the object php's internal unserializer can store in it.
-///
-/// php writes an unserialized `ArrayObject` subclass's members straight into the property
-/// table, ignoring the declared type, so `public array $a` can hold a `stdClass`. The slot's
-/// representation must be able to hold the real value; a plain `array` slot would read it
-/// back as an array pointer.
-fn widen_for_internal_unserialize(ty: PhpType) -> PhpType {
-    match ty {
-        PhpType::Mixed | PhpType::Object(_) | PhpType::Iterable => ty,
-        PhpType::Union(mut members) => {
-            if !members.iter().any(|member| matches!(member, PhpType::Object(_) | PhpType::Mixed)) {
-                members.push(PhpType::Object(String::new()));
-            }
-            PhpType::Union(members)
-        }
-        other => PhpType::Union(vec![other, PhpType::Object(String::new())]),
-    }
-}
-
 /// Returns whether an inherited property of the same name is an ANCESTOR's private one.
 ///
 /// A private property is not inherited in PHP, so a subclass may declare its own property of
@@ -419,12 +381,7 @@ fn apply_instance_property(
         )?;
         state.declared_properties.insert(prop.name.clone());
         is_declared_slot = true;
-        let refined = refine_declared_array_type_from_default(declared_ty, prop.default.as_ref());
-        if extends_internal_unserializer(class, class_map) && !prop.readonly && !class.is_readonly_class {
-            widen_for_internal_unserialize(refined)
-        } else {
-            refined
-        }
+        refine_declared_array_type_from_default(declared_ty, prop.default.as_ref())
     } else if let Some(default) = &prop.default {
         infer_untyped_property_default_type(checker, class, default)
     } else {
