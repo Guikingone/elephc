@@ -69,7 +69,14 @@ pub(super) fn coerce_to_return_type(
         ),
         None => value,
     };
-    let value = if int_boundary_owns_it {
+    // An inferred object return is no contract: the null arm of a lazy merge (`match`/ternary over
+    // a possibly missing element) must reach the caller instead of failing the class guard.
+    let lazy_merge_object_return = !ctx.return_type_is_declared
+        && matches!(return_php_type.codegen_repr(), PhpType::Object(_))
+        && matches!(ctx.builder.value_php_type(value.value),
+            PhpType::Union(members) if members.iter().all(|member|
+                matches!(member, PhpType::Void | PhpType::Never | PhpType::Object(_))));
+    let value = if int_boundary_owns_it || lazy_merge_object_return {
         value
     } else {
         crate::ir_lower::gradual_coercions::coerce_gradual_value_to_boundary(
