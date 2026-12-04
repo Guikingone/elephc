@@ -194,14 +194,22 @@ pub fn emit_new_by_name(emitter: &mut Emitter, native_validation: bool) {
     emitter.instruction("ldr x10, [sp, #48]");                                  // reload the reference-slot count
     emitter.instruction("cmp x11, x10");                                        // has every reference slot been given a cell?
     emitter.instruction("b.ge __rt_nbn_ref_cells_done");                        // continue once every cell exists
-    emitter.instruction("ldr x9, [sp, #24]");                                   // reload the slot-row table (three words per row)
-    emitter.instruction("mov x12, #24");                                        // row stride in bytes
+    emitter.instruction("ldr x9, [sp, #24]");                                   // reload the slot-row table (six words per row)
+    emitter.instruction("mov x12, #48");                                        // row stride in bytes
     emitter.instruction("madd x9, x11, x12, x9");                               // x9 = this reference property's row
     emitter.instruction("ldr x0, [x9, #8]");                                    // argument 1 = the payload descriptor tag of the slot's type
+    emitter.instruction("ldr x3, [x9, #40]");                                   // the typed-reference acceptance code (0 = an ordinary cell)
+    emitter.instruction("cbz x3, __rt_nbn_ref_cell_plain");                     // an untyped slot keeps the ordinary cell
+    emitter.instruction("ldr x1, [x9, #24]");                                   // the diagnostic suffix pointer
+    emitter.instruction("ldr x2, [x9, #32]");                                   // the diagnostic suffix length
+    emitter.instruction("bl __rt_property_reference_cell_new");                 // x0 = a cell carrying the property's typed-reference guard
+    emitter.instruction("b __rt_nbn_ref_cell_built");                           // join the ordinary cell path
+    emitter.label("__rt_nbn_ref_cell_plain");
     emitter.instruction("bl __rt_reference_cell_new");                          // x0 = managed reference cell, as the direct allocator builds it
+    emitter.label("__rt_nbn_ref_cell_built");
     emitter.instruction("ldr x9, [sp, #24]");                                   // reload the slot-row table
     emitter.instruction("ldr x11, [sp, #56]");                                  // reload the reference-slot index
-    emitter.instruction("mov x12, #24");                                        // row stride in bytes
+    emitter.instruction("mov x12, #48");                                        // row stride in bytes
     emitter.instruction("madd x9, x11, x12, x9");                               // x9 = this reference property's row
     emitter.instruction("ldr x14, [x9]");                                       // load this reference property's slot offset
     emitter.instruction("ldr x15, [x9, #16]");                                  // does the slot start typed-uninitialized?
@@ -399,13 +407,24 @@ fn emit_new_by_name_linux_x86_64(emitter: &mut Emitter, native_validation: bool)
     emitter.instruction("mov r10, QWORD PTR [rbp - 48]");                       // reload the reference-slot index
     emitter.instruction("cmp r10, QWORD PTR [rbp - 24]");                       // has every reference slot been given a cell?
     emitter.instruction("jge __rt_nbn_ref_cells_done_x86");                     // continue once every cell exists
-    emitter.instruction("mov r8, QWORD PTR [rbp - 16]");                        // reload the slot-row table (three words per row)
-    emitter.instruction("lea r11, [r10 + r10*2]");                              // word index of this reference property's row
+    emitter.instruction("mov r8, QWORD PTR [rbp - 16]");                        // reload the slot-row table (six words per row)
+    emitter.instruction("lea r11, [r10 + r10*2]");                              // three times the row index
+    emitter.instruction("add r11, r11");                                        // word index of this reference property's row
     emitter.instruction("mov rdi, QWORD PTR [r8 + r11*8 + 8]");                 // argument 1 = the payload descriptor tag of the slot's type
+    emitter.instruction("mov rcx, QWORD PTR [r8 + r11*8 + 40]");                // the typed-reference acceptance code (0 = an ordinary cell)
+    emitter.instruction("test rcx, rcx");                                       // an untyped slot keeps the ordinary cell
+    emitter.instruction("jz __rt_nbn_ref_cell_plain_x86");                      // build the ordinary cell
+    emitter.instruction("mov rsi, QWORD PTR [r8 + r11*8 + 24]");                // the diagnostic suffix pointer
+    emitter.instruction("mov rdx, QWORD PTR [r8 + r11*8 + 32]");                // the diagnostic suffix length
+    emitter.instruction("call __rt_property_reference_cell_new");               // rax = a cell carrying the property's typed-reference guard
+    emitter.instruction("jmp __rt_nbn_ref_cell_built_x86");                     // join the ordinary cell path
+    emitter.label("__rt_nbn_ref_cell_plain_x86");
     emitter.instruction("call __rt_reference_cell_new");                        // rax = managed reference cell, as the direct allocator builds it
+    emitter.label("__rt_nbn_ref_cell_built_x86");
     emitter.instruction("mov r8, QWORD PTR [rbp - 16]");                        // reload the slot-row table
     emitter.instruction("mov r10, QWORD PTR [rbp - 48]");                       // reload the reference-slot index
-    emitter.instruction("lea r11, [r10 + r10*2]");                              // word index of this reference property's row
+    emitter.instruction("lea r11, [r10 + r10*2]");                              // three times the row index
+    emitter.instruction("add r11, r11");                                        // word index of this reference property's row
     emitter.instruction("mov rdx, QWORD PTR [r8 + r11*8]");                     // load this reference property's slot offset
     emitter.instruction("mov rsi, QWORD PTR [r8 + r11*8 + 16]");                // does the slot start typed-uninitialized?
     emitter.instruction("test rsi, rsi");                                       // initialized slots keep the zeroed cell

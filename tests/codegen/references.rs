@@ -3335,3 +3335,48 @@ $b->show();
     );
     assert_eq!(out, "int(8)\nstring(3) \"old\"\n");
 }
+
+/// A reference bound to a declared typed property judges every write through it against the
+/// property's type, as php-src does for a reference with typed sources (`ZEND_REF_HAS_TYPE_SOURCES`).
+/// php -n prints, for the rejected write, "Cannot assign string to reference held by property
+/// C::$n of type int", and a numeric string is coerced to the property's `int`.
+#[test]
+fn test_alias_of_a_typed_property_checks_every_write_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $n = 0; }
+$c = new C();
+$x =& $c->n;
+try { $x = "abc"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+$x = "42";
+var_dump($c->n);
+"#,
+    );
+    assert_eq!(
+        out,
+        "Cannot assign string to reference held by property C::$n of type int\nint(42)\n"
+    );
+}
+
+/// The same rule holds when the reference is a by-reference argument bound to the typed
+/// property: php -n prints "TypeError: Cannot assign string to reference held by property C::$n
+/// of type int", leaves `$c->n` at 0 and lets a numeric string coerce to 42.
+#[test]
+fn test_by_reference_argument_of_a_typed_property_checks_every_write_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $n = 0; }
+function w(int &$x, mixed $v): void { $x = $v; }
+$c = new C();
+try { w($c->n, "abc"); } catch (TypeError $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+var_dump($c->n);
+$d = new C();
+w($d->n, "42");
+var_dump($d->n);
+"#,
+    );
+    assert_eq!(
+        out,
+        "TypeError: Cannot assign string to reference held by property C::$n of type int\nint(0)\nint(42)\n"
+    );
+}

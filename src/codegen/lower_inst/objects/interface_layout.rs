@@ -103,6 +103,6 @@ pub(super) fn uninitialized_property_marker_offsets(class_info: &ClassInfo) -> V
 /// object allocates at construction and releases on destruction.
 pub(super) fn owned_reference_property_offsets(
     class_info: &ClassInfo,
-) -> Vec<(usize, PhpType, bool)> {
+) -> Vec<crate::types::OwnedReferenceSlot> {
     class_info.owned_reference_property_slots()
 }

@@ -427,6 +427,7 @@ pub(crate) struct LoweringSnapshot {
     /// Casts that borrowed a concrete string local inside this speculative state.
     provisional_borrowed_string_casts: HashSet<String>,
     append_update_cell_aliases: HashSet<String>,
+    typed_property_cell_aliases: HashSet<String>,
     pending_static_callable_result: Option<StaticCallableBinding>,
     closure_counter: usize,
     hidden_temp_counter: usize,
@@ -809,6 +810,9 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// This sealed replay proof survives speculative rollback, unlike provisional value IDs.
     pub(crate) owned_string_offset_sites: HashSet<Span>,
     pub(crate) append_update_cell_aliases: HashSet<String>,
+    /// Locals bound by `=&` to a declared typed property's own cell: a store of another static
+    /// type travels boxed so the typed-reference guard judges it.
+    pub(crate) typed_property_cell_aliases: HashSet<String>,
     initialized_slots: HashSet<LocalSlotId>,
     /// Run-time definedness of the locals a read may find unassigned (`local_definedness`).
     ///
@@ -1360,6 +1364,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             provisional_borrowed_string_casts: HashSet::default(),
             this_storage_stays_concrete: false,
             append_update_cell_aliases: HashSet::default(),
+            typed_property_cell_aliases: HashSet::default(),
             argument_guards: HashMap::default(),
             argument_guard_scopes: Vec::new(),
             write_operand_is_borrowed: false,
@@ -1460,6 +1465,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             owned_string_cast_locals: self.owned_string_cast_locals.clone(),
             provisional_borrowed_string_casts: self.provisional_borrowed_string_casts.clone(),
             append_update_cell_aliases: self.append_update_cell_aliases.clone(),
+            typed_property_cell_aliases: self.typed_property_cell_aliases.clone(),
             argument_guards: self.argument_guards.clone(),
             argument_guard_scopes: self.argument_guard_scopes.clone(),
             eval_barrier_active: self.eval_barrier_active,
@@ -1586,6 +1592,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.owned_string_cast_locals = snapshot.owned_string_cast_locals;
         self.provisional_borrowed_string_casts = snapshot.provisional_borrowed_string_casts;
         self.append_update_cell_aliases = snapshot.append_update_cell_aliases;
+        self.typed_property_cell_aliases = snapshot.typed_property_cell_aliases;
         self.argument_guards = snapshot.argument_guards;
         self.argument_guard_scopes = snapshot.argument_guard_scopes;
         self.eval_barrier_active = snapshot.eval_barrier_active;
@@ -4287,6 +4294,45 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         } else {
             value
         };
+        // A store whose static type is not the cell's own representation may land in the cell of a
+        // declared typed property (`$x = &$c->n; $x = "abc"`): php judges the value against the
+        // property's type at run time, as it does for every write through such a reference. The
+        // checker keeps the alias's declared representation, so the value travels boxed and the
+        // reference-store guard (a no-op for every ordinary cell) decides before the narrowing.
+        let typed_cell_repr = ref_cell_store_type
+            .as_ref()
+            .map(PhpType::codegen_repr)
+            .filter(|repr| {
+                matches!(
+                    repr,
+                    PhpType::Int
+                        | PhpType::Float
+                        | PhpType::Str
+                        | PhpType::Bool
+                        | PhpType::Array(_)
+                        | PhpType::AssocArray { .. }
+                )
+            });
+        let boxes_for_typed_cell = typed_cell_repr.as_ref().is_some_and(|repr| {
+            let source = self.builder.value_php_type(value.value).codegen_repr();
+            self.typed_property_cell_aliases.contains(name)
+                && source != PhpType::Mixed
+                && source != *repr
+        });
+        let value = if boxes_for_typed_cell {
+            let boxed = self.emit_value(
+                Op::MixedBox,
+                vec![value.value],
+                None,
+                PhpType::Mixed,
+                Op::MixedBox.default_effects(),
+                span,
+            );
+            crate::ir_lower::ownership::release_if_owned(self, value, span);
+            boxed
+        } else {
+            value
+        };
         let previous_kind = self
             .local_kinds
             .get(name)
@@ -4295,6 +4341,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         let uses_global = self.uses_global_storage(name, previous_kind);
         let php_type = if uses_global {
             self.global_alias_type(name)
+        } else if boxes_for_typed_cell {
+            previous_type.clone()
         } else if ref_cell_store_type
             .as_ref()
             .is_some_and(|store_type| matches!(store_type.codegen_repr(), PhpType::Object(_)))

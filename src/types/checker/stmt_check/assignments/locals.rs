@@ -612,10 +612,27 @@ pub(super) fn check_ref_assign(
                 })
             });
             let typed_key = (checker.current_loop_storage_scope.clone(), target.to_string());
+            // Only a declared type the cell's guard can judge (`property_ref_type_code`) lets a
+            // mismatching store through; a scalar union keeps the compile-time refusal.
+            let guarded_slot = typed_slot
+                && known_class.as_ref().is_some_and(|class| {
+                    checker.classes.get(class).is_some_and(|info| {
+                        info.properties.iter().any(|(name, declared)| {
+                            name == property
+                                && crate::types::param_binding::property_ref_type_code(declared).is_some()
+                        })
+                    })
+                });
             if typed_slot {
-                checker.typed_property_ref_locals.insert(typed_key);
+                checker.typed_property_ref_locals.insert(typed_key.clone());
+                if guarded_slot {
+                    checker.typed_instance_property_ref_locals.insert(typed_key);
+                } else {
+                    checker.typed_instance_property_ref_locals.remove(&typed_key);
+                }
             } else {
                 checker.typed_property_ref_locals.remove(&typed_key);
+                checker.typed_instance_property_ref_locals.remove(&typed_key);
             }
             let target_ty = if let Some(class) = known_class {
                 checker
@@ -1884,6 +1901,14 @@ fn merge_local_assignment_type(
     {
         if let Some(existing) = env.get(name) {
             if checker.cell_store_unrepresentable(name, existing, ty) {
+                // An instance property's own cell is typed: the store is judged there at run time
+                // (php throws the TypeError), and the alias keeps the property's representation.
+                if checker
+                    .typed_instance_property_ref_locals
+                    .contains(&(checker.current_loop_storage_scope.clone(), name.to_string()))
+                {
+                    return Ok(());
+                }
                 return Err(CompileError::new(
                     span,
                     &format!(

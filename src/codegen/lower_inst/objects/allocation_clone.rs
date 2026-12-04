@@ -16,7 +16,7 @@ pub(in crate::codegen::lower_inst) fn emit_object_allocation(
     property_count: usize,
     allow_dynamic_properties: bool,
     uninitialized_marker_offsets: &[usize],
-    owned_reference_property_offsets: &[(usize, PhpType, bool)],
+    owned_reference_property_offsets: &[crate::types::OwnedReferenceSlot],
 ) -> Result<()> {
     let dynamic_properties_offset = dynamic_property_hash_offset(property_count);
     let dynamic_properties_bytes = if allow_dynamic_properties { 8 } else { 0 };
@@ -63,13 +63,14 @@ pub(in crate::codegen::lower_inst) fn emit_object_allocation(
             abi::emit_store_to_address(ctx.emitter, marker_reg, object_reg, *offset);
         }
     }
-    for (offset, php_type, starts_uninitialized) in owned_reference_property_offsets {
+    for (offset, php_type, starts_uninitialized, guard) in owned_reference_property_offsets {
         emit_owned_reference_property_cell(
             ctx,
             object_reg,
             *offset,
             php_type,
             *starts_uninitialized,
+            guard.as_ref(),
         );
     }
     if allow_dynamic_properties {
@@ -144,7 +145,7 @@ pub(super) fn emit_class_instance_allocation(
     property_count: usize,
     allow_dynamic_properties: bool,
     uninitialized_marker_offsets: &[usize],
-    owned_reference_property_offsets: &[(usize, PhpType, bool)],
+    owned_reference_property_offsets: &[crate::types::OwnedReferenceSlot],
     property_defaults: Vec<PropertyDefault>,
 ) -> Result<Vec<PropertyDefault>> {
     let has_hidden_slot = ctx
@@ -275,6 +276,7 @@ pub(super) fn emit_owned_reference_property_cell(
     offset: usize,
     php_type: &PhpType,
     starts_uninitialized: bool,
+    guard: Option<&crate::types::PropertyReferenceGuard>,
 ) {
     let result_reg = abi::int_result_reg(ctx.emitter);
     let cell_reg = if object_reg == abi::secondary_scratch_reg(ctx.emitter) {
@@ -285,7 +287,17 @@ pub(super) fn emit_owned_reference_property_cell(
     abi::emit_push_reg(ctx.emitter, object_reg);
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0),
         crate::codegen_support::runtime::reference_cells::payload_tag(php_type));
-    abi::emit_call_label(ctx.emitter, "__rt_reference_cell_new");
+    if let Some((suffix, code)) = guard {
+        // A declared typed property keeps php's typed-reference rule on its own cell: every
+        // write through an alias of it is judged against the declared type.
+        let (label, len) = ctx.data.add_string(suffix.as_bytes());
+        abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), &label);
+        abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 2), len as i64);
+        abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 3), i64::from(*code));
+        abi::emit_call_label(ctx.emitter, "__rt_property_reference_cell_new");
+    } else {
+        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_new");
+    }
     if starts_uninitialized {
         let marker_reg = abi::tertiary_scratch_reg(ctx.emitter);
         abi::emit_load_int_immediate(
@@ -367,14 +379,14 @@ pub(super) fn emit_clone_declared_property_slots(
     property_count: usize,
     retained_offsets: &[usize],
     persisted_offsets: &[usize],
-    owned_references: &[(usize, PhpType, bool)],
+    owned_references: &[crate::types::OwnedReferenceSlot],
 ) {
     for index in 0..property_count {
         let offset = 8 + index * 16;
         emit_copy_property_slot(ctx, source_reg, dest_reg, offset);
         if owned_references
             .iter()
-            .any(|(owned_offset, _, _)| *owned_offset == offset)
+            .any(|(owned_offset, _, _, _)| *owned_offset == offset)
         {
             let result = abi::int_result_reg(ctx.emitter);
             abi::emit_push_reg(ctx.emitter, source_reg);
