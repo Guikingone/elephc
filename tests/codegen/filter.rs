@@ -195,14 +195,13 @@ eval($code);
         .arg("execute")
         .output()
         .expect("run compiled program");
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "bool(false)\n");
+    // Diagnostics go to stdout, as php's CLI does: the warning precedes the `false` result.
+    let stdout = String::from_utf8_lossy(&run.stdout);
     assert!(
-        String::from_utf8_lossy(&run.stderr).contains(
-            "regexp validation requires the managed pcre2 package"
-        ),
-        "stderr: {}",
-        String::from_utf8_lossy(&run.stderr)
+        stdout.starts_with("\nWarning: filter_var(): regexp validation requires the managed pcre2 package"),
+        "stdout: {stdout}"
     );
+    assert!(stdout.ends_with("on line 1\nbool(false)\n"), "stdout: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
