@@ -622,5 +622,19 @@ fn eval_declared_callable_name_context(
     if crate::context::global_eval_class_is_declared(class_like) {
         return Some(crate::ffi::context::shared_null_handle_context() as *mut ElephcEvalContext);
     }
-    crate::context::global_eval_function_owner_context(&name)
+    if let Some(context) = crate::context::global_eval_function_owner_context(&name) {
+        return Some(context);
+    }
+    // A plain function name no runtime declaration owns can still be a builtin only the runtime
+    // function table knows: the compiled callable tables list the builtins the program spells as
+    // literals, and a name only an eval fragment writes (`new Holder("strtoupper")`) is none of
+    // them. The shared context answers from the same table `function_exists()` and the call use,
+    // so the compiled side gets a descriptor instead of an undefined-function fatal.
+    if !name.contains("::") {
+        let shared = crate::ffi::context::shared_null_handle_context();
+        if crate::interpreter::context_function_is_callable(shared, name.trim_start_matches('\\')) {
+            return Some(shared as *mut ElephcEvalContext);
+        }
+    }
+    None
 }
