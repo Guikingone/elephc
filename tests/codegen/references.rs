@@ -3159,7 +3159,9 @@ w($n, $f);
 var_dump($n, $f);
 "#,
     );
-    assert_eq!(out, "int(2)\nfloat(3)\nint(2)\nfloat(3)\n");
+    // A by-reference parameter's type constrains only the value at call entry; a plain local
+    // keeps whatever the callee stores (php -n: float(2.5), int(3)).
+    assert_eq!(out, "int(2)\nfloat(3)\nfloat(2.5)\nint(3)\n");
 }
 
 /// Verifies the string, bool, false, and float typed-property reference guards accept PHP's
