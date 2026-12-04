@@ -541,6 +541,17 @@ int32_t elephc_pcre2_v1_compile_len(
         || (pattern == NULL && length != 0) || length > PTRDIFF_MAX || cflags > INT_MAX) {
         return (int32_t)REG_BADPAT;
     }
+    /* A delimiter or modifier error the stripper recorded fails this compile with its reason,
+       exactly as elephc_pcre2_v1_compile() does: the stripper hands the unchanged pattern on,
+       and `/a/b` would otherwise compile as a plain regex and answer 0 instead of false. */
+    if (elephc_pcre2_v1_pending_kind != 0) {
+        elephc_pcre2_v1_failure_kind = elephc_pcre2_v1_pending_kind;
+        elephc_pcre2_v1_failure_byte = elephc_pcre2_v1_pending_byte;
+        elephc_pcre2_v1_pending_kind = 0;
+        elephc_pcre2_v1_compile_failed = 1;
+        elephc_pcre2_v1_error = 1;
+        return (int32_t)REG_BADPAT;
+    }
 
     native_options = elephc_pcre2_native_options(cflags, &extra_options);
     code = elephc_pcre2_compile_locale(pattern == NULL ? (const uint8_t *)"" : pattern,
