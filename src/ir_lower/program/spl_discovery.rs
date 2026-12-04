@@ -235,6 +235,16 @@ pub(super) fn referenced_builtin_spl_methods(
                         push_builtin_spl_metadata_methods(&mut methods, module, required_parent);
                     }
                 }
+                // `unserialize()` allocates any declared class by its wire name with no
+                // `ObjectNew` to scan, so a builtin SPL ancestor (`class X extends ArrayObject`
+                // revived from a payload) needs the same vtable and metadata methods a
+                // constructor-less dynamic `new` does, or its object is a hollow shell.
+                Op::RuntimeCall
+                    if super::eval_aot::typed_builtin_target(inst)
+                        == Some(crate::ir::RuntimeFnId::Unserialize) =>
+                {
+                    dynamic_new_without_constructor_mixed = true;
+                }
                 Op::DynamicObjectNewMixed => dynamic_new_mixed = true,
                 Op::DynamicObjectNewWithoutConstructorMixed => {
                     dynamic_new_without_constructor_mixed = true;

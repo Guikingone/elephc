@@ -399,6 +399,22 @@ fn spl_array_object_methods() -> Vec<ClassMethod> {
                     "storage",
                     cast_expr(CastType::Array, null_coalesce_expr(array_access(var_expr("data"), int_expr(1)), empty_array_expr())),
                 ),
+                // php-src restores slot 2 as the object's member properties. A member the
+                // property store refuses (a wrong type for a declared slot, an inaccessible name)
+                // is dropped, never forced into the slot: the payload may be hostile.
+                foreach_stmt(
+                    cast_expr(CastType::Array, null_coalesce_expr(array_access(var_expr("data"), int_expr(2)), empty_array_expr())),
+                    Some("key"),
+                    "value",
+                    vec![crate::synthetic_class::s_try(
+                        vec![expr_stmt(function_call(
+                            "__elephc_unserialize_store_property",
+                            vec![this_expr(), cast_expr(CastType::String, var_expr("key")), var_expr("value")],
+                        ))],
+                        vec![(vec!["Throwable"], None, Vec::new())],
+                        None,
+                    )],
+                ),
             ],
         ),
     ];
