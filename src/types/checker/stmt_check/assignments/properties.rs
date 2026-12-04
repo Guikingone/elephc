@@ -706,9 +706,9 @@ fn check_object_property_write(
         return Ok(());
     }
     // An interface names no physical property layout. Writes through interfaces implemented
-    // by the native XML surface are supported by its runtime selection path; any other
-    // interface keeps the merge-base refusal instead of an internal "unknown class" codegen
-    // error.
+    // by the native XML surface are supported by its runtime selection path. Any other interface
+    // is written on the object behind it, as php does when the write runs: the receiver is
+    // boxed and the runtime-class ladder resolves the name.
     if checker.interfaces.contains_key(class_name.trim_start_matches('\\')) {
         let xml_implements_interface = checker
             .classes
@@ -721,10 +721,7 @@ fn check_object_property_write(
         if xml_implements_interface {
             return Ok(());
         }
-        return Err(CompileError::new(
-            span,
-            &format!("Undefined property: {}::${}", class_name, property),
-        ));
+        return Ok(());
     }
     if crate::types::builtin_classes::native_property_method(class_name, property,
         elephc_builtin_contract::ObjectProperty::Set, &checker.classes).is_some()
