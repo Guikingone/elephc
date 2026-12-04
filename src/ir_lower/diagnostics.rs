@@ -32,7 +32,7 @@ pub(crate) fn begin_collection() {
 /// Records one unsupported lowering shape at `span`.
 ///
 /// Lowering continues after the call so the rest of the program is still walked and
-/// the emitted EIR stays well formed; `take_first` turns the record into the compile
+/// the emitted EIR stays well formed; `take_all` turns the record into the compile
 /// error `program::lower` returns before the module is handed to codegen.
 pub(crate) fn refuse(span: Span, message: &str) {
     REFUSALS.with(|refusals| {
@@ -62,7 +62,32 @@ pub(crate) fn rollback_to(mark: usize) {
     });
 }
 
+/// Removes every recorded refusal and returns them as one diagnostic: the earliest is the
+/// primary error and the rest are its related errors, in emission order. A refusal at the same
+/// span with the same message (a body lowered twice) is reported once.
+pub(crate) fn take_all() -> Option<CompileError> {
+    let all = REFUSALS.with(|refusals| std::mem::take(&mut *refusals.borrow_mut()));
+    let mut seen = std::collections::HashSet::new();
+    let unique: Vec<CompileError> = all
+        .into_iter()
+        .filter(|error| {
+            seen.insert((
+                error.span.source_id(),
+                error.span.line,
+                error.span.col,
+                error.message.clone(),
+            ))
+        })
+        .collect();
+    if unique.is_empty() {
+        None
+    } else {
+        Some(CompileError::from_many(unique))
+    }
+}
+
 /// Removes and returns the earliest recorded refusal, if any.
+#[cfg(test)]
 pub(crate) fn take_first() -> Option<CompileError> {
     REFUSALS.with(|refusals| {
         let mut refusals = refusals.borrow_mut();
@@ -103,6 +128,22 @@ mod tests {
         refuse(span(), "speculative only");
         rollback_to(mark);
         assert!(take_first().is_none());
+    }
+
+    /// Every refusal of a run is reported: the earliest is primary, the rest are related, and a
+    /// repeat at the same span with the same message is reported once.
+    #[test]
+    fn take_all_reports_every_refusal_once() {
+        begin_collection();
+        refuse(Span::new(1, 1), "first");
+        refuse(Span::new(2, 2), "second");
+        refuse(Span::new(2, 2), "second");
+        refuse(Span::new(3, 3), "third");
+        let error = take_all().expect("refusals were recorded");
+        assert_eq!(error.message, "first");
+        let rest: Vec<_> = error.related.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(rest, ["second", "third"]);
+        assert!(take_all().is_none(), "the sink is drained");
     }
 
     /// Starting a run clears whatever an earlier run on this thread left behind.

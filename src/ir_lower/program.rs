@@ -268,11 +268,6 @@ fn lower_on_compiler_stack(
         &fiber_return_sigs,
     );
     crate::mem_stats::mark("lower: function declarations");
-    // A completed source function's refusal is definitive. Avoid lowering the prelude's
-    // class catalog when an unsupported native reference already rejects the program.
-    if let Some(error) = super::diagnostics::take_first() {
-        return Err(LoweringError::Unsupported(error));
-    }
     lower_class_like_methods(
         program,
         &mut module,
@@ -294,7 +289,7 @@ fn lower_on_compiler_stack(
     // Source bodies have finished their speculative lowering and rollback. A definitive
     // refusal cannot be repaired by the synthetic eval/reflection helpers below, so report
     // it before materializing the opaque-eval builtin catalog for a rejected program.
-    if let Some(error) = super::diagnostics::take_first() {
+    if let Some(error) = super::diagnostics::take_all() {
         return Err(LoweringError::Unsupported(error));
     }
     function::lower_eval_native_default_helpers(
@@ -350,7 +345,7 @@ fn lower_on_compiler_stack(
     reserve_eval_subclass_property_storage(&mut module);
     // A refused shape is reported before validation: the placeholder EIR those sites emit
     // keeps the module well formed, but the program must not reach codegen regardless.
-    if let Some(error) = super::diagnostics::take_first() {
+    if let Some(error) = super::diagnostics::take_all() {
         return Err(LoweringError::Unsupported(error));
     }
     let validated = validate_finished_module(
