@@ -60,6 +60,14 @@ fn synthesized_magic_call_args(
     if !descendant_provides_call(ctx, class_name.trim_start_matches('\\')) {
         return None;
     }
+    // A class that itself declares or inherits `__call` forwards through the shared magic-call
+    // lowering (`magic_method_calls`), which builds the argument container as an unwind-visible
+    // owner and retires it after the call. The synthesized literal below is for a class that only
+    // a DESCENDANT gives `__call`; passed to a boxed receiver it was never boxed or released, so
+    // every such call leaked the container.
+    if class_method_signature(ctx, class_name.trim_start_matches('\\'), "__call").is_some() {
+        return None;
+    }
     // Preserve positional, named and spread argument semantics in the forwarded array.
     let entries = args
         .iter()
