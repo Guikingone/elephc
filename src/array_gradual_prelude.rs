@@ -82,6 +82,8 @@ pub(crate) const ARRAY_DIFF_ASSOC_NAME: &str = "__elephc_array_diff_assoc_gradua
 pub(crate) const ARRAY_INTERSECT_ASSOC_NAME: &str = "__elephc_array_intersect_assoc_gradual";
 /// `array_reverse($gradual, $preserve_keys)`.
 pub(crate) const ARRAY_REVERSE_PRESERVE_NAME: &str = "__elephc_array_reverse_preserve_gradual";
+/// `array_multisort()` over any number of arrays and sort flags.
+pub(crate) const ARRAY_MULTISORT_NAME: &str = "__elephc_array_multisort";
 /// `array_pad()` over a gradual array.
 pub(crate) const ARRAY_PAD_NAME: &str = "__elephc_array_pad_gradual";
 /// `array_merge_recursive(...$arrays)`.
@@ -187,6 +189,7 @@ fn dependencies(helper: &str) -> &'static [&'static str] {
     match helper {
         SORT_COMPARATOR_NAME => &[SORT_COMPARE_NAME],
         ARRAY_UNIQUE_NAME => &[REQUIRE_ARRAY_NAME, SORT_COMPARE_NAME],
+        ARRAY_MULTISORT_NAME => &[SORT_COMPARE_NAME],
         ARRAY_MERGE_RECURSIVE_SPREAD_NAME => &[REQUIRE_ARRAY_NAME, MERGE_RECURSIVE_INTO_NAME],
         ARRAY_DIFF_ASSOC_NAME
         | ARRAY_INTERSECT_ASSOC_NAME
@@ -210,6 +213,7 @@ pub(crate) const FUNCTIONS: &[&str] = &[
     ARRAY_INTERSECT_ASSOC_NAME,
     ARRAY_REVERSE_PRESERVE_NAME,
     ARRAY_PAD_NAME,
+    ARRAY_MULTISORT_NAME,
     ARRAY_MERGE_RECURSIVE_SPREAD_NAME,
     MERGE_RECURSIVE_INTO_NAME,
     ARRAY_INTERSECT_SPREAD_NAME,
@@ -1063,6 +1067,147 @@ fn decl_fn_elephc_iterator_source_error() -> Stmt {
         .build()
 }
 
+/// `__elephc_array_multisort` — php-src's `array_multisort()` over any number of arrays and sort
+/// flags.
+///
+/// The call site (`name_resolver`) passes a `$spec` list with one entry per written argument: `null`
+/// for an argument that names storage (taken, in order, from the by-reference tail `$arrays`) and
+/// the value itself otherwise (a flag, or an array literal/call result that is sorted but has no
+/// storage to write back to). Equivalent PHP:
+///
+/// ```php
+/// function __elephc_array_multisort(array $spec, &...$arrays): bool {
+///     // columns: each array's values, keys, order (SORT_ASC=4 / SORT_DESC=3) and flags
+///     // ... sizes must agree (ValueError) ...
+///     $order = [0, 1, ..., $rows - 1];
+///     usort($order, fn ($i, $j) => the first column whose comparison is not 0, negated for SORT_DESC);
+///     // rebuild each array in that order: string keys kept, integer keys renumbered
+/// }
+/// ```
+fn decl_fn_elephc_array_multisort() -> Stmt {
+    let type_error = |message: Expr| s_throw(e_new("TypeError", vec![message]));
+    function(ARRAY_MULTISORT_NAME)
+        .param("spec", t_array())
+        .variadic_by_ref("arrays", None)
+        .keep_unread_params()
+        .body(vec![
+            s_assign("cols", e_array(vec![])),
+            s_assign("keys", e_array(vec![])),
+            s_assign("orders", e_array(vec![])),
+            s_assign("flags", e_array(vec![])),
+            s_assign("targets", e_array(vec![])),
+            s_assign("next", e_int(0)),
+            s_assign("written", e_call("count", vec![e_var("spec")])),
+            s_for(Some(s_assign("i", e_int(0))), Some(e_binop(e_var("i"), BinOp::Lt, e_var("written"))), Some(s_assign("i", e_binop(e_var("i"), BinOp::Add, e_int(1)))), vec![
+                s_assign("slot", e_neg(e_int(1))),
+                s_if(
+                    e_binop(e_index(e_var("spec"), e_var("i")), BinOp::StrictEq, e_null()),
+                    vec![
+                        s_assign("slot", e_var("next")),
+                        s_assign("next", e_binop(e_var("next"), BinOp::Add, e_int(1))),
+                        s_assign("arg", e_index(e_var("arrays"), e_var("slot"))),
+                    ],
+                    vec![],
+                    Some(vec![s_assign("arg", e_index(e_var("spec"), e_var("i")))]),
+                ),
+                s_if(
+                    e_call("is_array", vec![e_var("arg")]),
+                    vec![
+                        s_array_push("cols", e_call("array_values", vec![e_var("arg")])),
+                        s_array_push("keys", e_call("array_keys", vec![e_var("arg")])),
+                        s_array_push("orders", e_int(4)),
+                        s_array_push("flags", e_int(0)),
+                        s_array_push("targets", e_var("slot")),
+                    ],
+                    vec![(
+                        e_binop(e_call("is_int", vec![e_var("arg")]), BinOp::And, e_binop(e_call("count", vec![e_var("cols")]), BinOp::Gt, e_int(0))),
+                        vec![
+                            s_assign("last", e_binop(e_call("count", vec![e_var("cols")]), BinOp::Sub, e_int(1))),
+                            s_if(
+                                e_binop(e_binop(e_var("arg"), BinOp::StrictEq, e_int(4)), BinOp::Or, e_binop(e_var("arg"), BinOp::StrictEq, e_int(3))),
+                                vec![s_array_assign("orders", e_var("last"), e_var("arg"))],
+                                vec![],
+                                Some(vec![s_array_assign("flags", e_var("last"), e_var("arg"))]),
+                            ),
+                        ],
+                    )],
+                    Some(vec![
+                        s_if(
+                            e_binop(e_var("i"), BinOp::StrictEq, e_int(0)),
+                            vec![type_error(e_str("array_multisort(): Argument #1 ($array) must be an array or a sort flag"))],
+                            vec![],
+                            Some(vec![type_error(e_binop(e_binop(e_str("array_multisort(): Argument #"), BinOp::Concat, e_binop(e_var("i"), BinOp::Add, e_int(1))), BinOp::Concat, e_str(" must be an array or a sort flag")))]),
+                        ),
+                    ]),
+                ),
+            ]),
+            s_assign("rows", e_call("count", vec![e_index(e_var("cols"), e_int(0))])),
+            s_assign("width", e_call("count", vec![e_var("cols")])),
+            s_for(Some(s_assign("c", e_int(1))), Some(e_binop(e_var("c"), BinOp::Lt, e_var("width"))), Some(s_assign("c", e_binop(e_var("c"), BinOp::Add, e_int(1)))), vec![
+                s_if(
+                    e_binop(e_call("count", vec![e_index(e_var("cols"), e_var("c"))]), BinOp::StrictNotEq, e_var("rows")),
+                    vec![s_throw(e_new("ValueError", vec![e_str("Array sizes are inconsistent")]))],
+                    vec![],
+                    None,
+                ),
+            ]),
+            s_assign("order", e_array(vec![])),
+            s_for(Some(s_assign("p", e_int(0))), Some(e_binop(e_var("p"), BinOp::Lt, e_var("rows"))), Some(s_assign("p", e_binop(e_var("p"), BinOp::Add, e_int(1)))), vec![
+                s_array_push("order", e_var("p")),
+            ]),
+            s_expr(e_call("usort", vec![
+                e_var("order"),
+                closure()
+                    .param_untyped("left")
+                    .param_untyped("right")
+                    .captures("cols")
+                    .captures("orders")
+                    .captures("flags")
+                    .captures("width")
+                    .body(vec![
+                        s_for(Some(s_assign("c", e_int(0))), Some(e_binop(e_var("c"), BinOp::Lt, e_var("width"))), Some(s_assign("c", e_binop(e_var("c"), BinOp::Add, e_int(1)))), vec![
+                            s_assign("result", e_call(SORT_COMPARE_NAME, vec![
+                                e_index(e_index(e_var("cols"), e_var("c")), e_var("left")),
+                                e_index(e_index(e_var("cols"), e_var("c")), e_var("right")),
+                                e_index(e_var("flags"), e_var("c")),
+                            ])),
+                            s_if(
+                                e_binop(e_var("result"), BinOp::StrictNotEq, e_int(0)),
+                                vec![s_return(e_ternary(e_binop(e_index(e_var("orders"), e_var("c")), BinOp::StrictEq, e_int(3)), e_neg(e_var("result")), e_var("result")))],
+                                vec![],
+                                None,
+                            ),
+                        ]),
+                        s_return(e_int(0)),
+                    ])
+                    .build(),
+            ])),
+            s_for(Some(s_assign("c", e_int(0))), Some(e_binop(e_var("c"), BinOp::Lt, e_var("width"))), Some(s_assign("c", e_binop(e_var("c"), BinOp::Add, e_int(1)))), vec![
+                s_if(
+                    e_binop(e_index(e_var("targets"), e_var("c")), BinOp::GtEq, e_int(0)),
+                    vec![
+                        s_assign("out", e_array(vec![])),
+                        s_for(Some(s_assign("p", e_int(0))), Some(e_binop(e_var("p"), BinOp::Lt, e_var("rows"))), Some(s_assign("p", e_binop(e_var("p"), BinOp::Add, e_int(1)))), vec![
+                            s_assign("at", e_index(e_var("order"), e_var("p"))),
+                            s_assign("key", e_index(e_index(e_var("keys"), e_var("c")), e_var("at"))),
+                            s_if(
+                                e_call("is_string", vec![e_var("key")]),
+                                vec![s_array_assign("out", e_var("key"), e_index(e_index(e_var("cols"), e_var("c")), e_var("at")))],
+                                vec![],
+                                Some(vec![s_array_push("out", e_index(e_index(e_var("cols"), e_var("c")), e_var("at")))]),
+                            ),
+                        ]),
+                        s_array_assign("arrays", e_index(e_var("targets"), e_var("c")), e_var("out")),
+                    ],
+                    vec![],
+                    None,
+                ),
+            ]),
+            s_return(e_bool(true)),
+        ])
+        .build()
+}
+
 /// `__elephc_signal_set` — transcribed from the PHP form.
 fn decl_fn_elephc_signal_set() -> Stmt {
     function("__elephc_signal_set")
@@ -1088,6 +1233,7 @@ fn helper_declarations() -> Program {
             decl_fn_elephc_array_intersect_assoc_gradual(),
             decl_fn_elephc_array_reverse_preserve_gradual(),
             decl_fn_elephc_array_pad_gradual(),
+            decl_fn_elephc_array_multisort(),
             decl_fn_elephc_array_merge_recursive_into(),
             decl_fn_elephc_array_merge_recursive_spread(),
             decl_fn_elephc_array_intersect_spread(),

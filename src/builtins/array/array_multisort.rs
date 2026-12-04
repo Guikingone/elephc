@@ -5,8 +5,11 @@
 //! - Checker, EIR, optimizer, ownership, and callable consumers through `crate::builtins::registry`.
 //!
 //! Key details:
-//! - The golden signature is `fixed(["array1","array2"])` with `ref_params = [true, true]`:
-//!   exactly 2 by-ref params. The `ref` markers are mandatory for in-place mutation.
+//! - The contract is php's `array_multisort(&$array, &...$rest)`: a by-reference first array and a
+//!   by-reference tail. The `ref` markers are mandatory for in-place mutation.
+//! - The name resolver rewrites every call except exactly two arguments that both name storage to
+//!   `__elephc_array_multisort` (`crate::array_gradual_prelude`), which takes any number of arrays
+//!   and sort flags. Only the two-variable form reaches this builtin and its native helper.
 //! - `check` accepts concrete indexed arrays, dynamic Mixed cells and declared PHP arrays.
 //!   The backend validates that boxed values still use indexed storage.
 
@@ -24,15 +27,14 @@ builtin! {
 
 /// Validates argument types for an `array_multisort` call.
 ///
-/// Accepts concrete indexed arrays, dynamic Mixed cells or declared PHP arrays. Arity (exactly 2)
-/// is pre-validated by the registry. Returns `Ok(PhpType::Bool)` on success.
+/// Accepts concrete indexed arrays, dynamic Mixed cells or declared PHP arrays for every argument.
+/// Returns `Ok(PhpType::Bool)` on success.
 fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
-    let ty1 = cx.checker.infer_type(&cx.args[0], cx.env)?;
-    let ty2 = cx.checker.infer_type(&cx.args[1], cx.env)?;
-    if (!matches!(&ty1, PhpType::Array(_) | PhpType::Mixed) && !ty1.is_php_array())
-        || (!matches!(&ty2, PhpType::Array(_) | PhpType::Mixed) && !ty2.is_php_array())
-    {
-        return Err(CompileError::new(cx.span, "array_multisort() arguments must be indexed arrays"));
+    for index in 0..cx.args.len() {
+        let ty = cx.checker.infer_type(&cx.args[index], cx.env)?;
+        if !matches!(&ty, PhpType::Array(_) | PhpType::Mixed) && !ty.is_php_array() {
+            return Err(CompileError::new(cx.span, "array_multisort() arguments must be indexed arrays"));
+        }
     }
     Ok(PhpType::Bool)
 }
