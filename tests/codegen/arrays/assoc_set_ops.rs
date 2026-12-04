@@ -675,6 +675,27 @@ lit5: [1,2] \n"
     );
 }
 
+/// Two operands the native integer sorter cannot take: an integer flag in a variable, a hash with a
+/// list, float and string lists, and two properties. Expected text is `php -n`'s output.
+#[test]
+fn test_array_multisort_two_operands_beyond_integer_lists_as_php() {
+    let out = compile_and_run(
+        r#"<?php
+class H { public $a = [3, 1, 2]; public $b = ["c", "a", "b"]; }
+$a = [2, 1]; $b = 5; var_dump(array_multisort($a, $b)); echo implode(",", $a), "\n";
+$h = ["x" => 3, "y" => 1]; $s = ["p", "q"]; var_dump(array_multisort($h, $s)); echo json_encode($h), json_encode($s), "\n";
+$f = [2.5, 1.5]; $g = ["b", "a"]; array_multisort($f, $g); echo json_encode($f), json_encode($g), "\n";
+$o = new H; array_multisort($o->a, $o->b); echo json_encode($o->a), json_encode($o->b), "\n";
+$st = ["b", "a"]; $it = [1, 2]; array_multisort($st, $it); echo json_encode($st), json_encode($it), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\n1,2\nbool(true)\n{\"y\":1,\"x\":3}[\"q\",\"p\"]\n[1.5,2.5][\"a\",\"b\"]\n\
+[1,2,3][\"a\",\"b\",\"c\"]\n[\"a\",\"b\"][2,1]\n"
+    );
+}
+
 /// `array_multisort($a)` with one array: php returns true and sorts it (it was a compile error
 /// "takes exactly 2 arguments"). `php -n` prints `bool(true)` then `[1, 2]`.
 #[test]

@@ -42,7 +42,7 @@ use crate::synthetic_class::{
     e_int,
     e_neg,
     s_bind_or_copy,
-    s_has_refs_flag,
+    s_dispatch_unless,
     e_new,
     e_not,
     e_null,
@@ -76,16 +76,23 @@ pub(crate) const SORT_COMPARATOR_NAME: &str = "__elephc_sort_flags_comparator";
 pub(crate) const SORT_COMPARE_NAME: &str = "__elephc_sort_flags_compare";
 /// `array_unique($a, $flags)` for any comparison but `SORT_STRING`.
 pub(crate) const ARRAY_UNIQUE_NAME: &str = "__elephc_array_unique_flags";
+/// The twin of `array_unique()`'s helper that binds each kept entry by reference.
+pub(crate) const ARRAY_UNIQUE_REFS_NAME: &str = "__elephc_array_unique_flags_refs";
 /// `array_diff_assoc()` over operands the hash runtime cannot compare.
 pub(crate) const ARRAY_DIFF_ASSOC_NAME: &str = "__elephc_array_diff_assoc_gradual";
 /// `array_intersect_assoc()` over operands the hash runtime cannot compare.
 pub(crate) const ARRAY_INTERSECT_ASSOC_NAME: &str = "__elephc_array_intersect_assoc_gradual";
 /// `array_reverse($gradual, $preserve_keys)`.
 pub(crate) const ARRAY_REVERSE_PRESERVE_NAME: &str = "__elephc_array_reverse_preserve_gradual";
+/// The reference-binding twin of the helper above.
+pub(crate) const ARRAY_REVERSE_PRESERVE_REFS_NAME: &str =
+    "__elephc_array_reverse_preserve_gradual_refs";
 /// `array_multisort()` over any number of arrays and sort flags.
 pub(crate) const ARRAY_MULTISORT_NAME: &str = "__elephc_array_multisort";
 /// `array_pad()` over a gradual array.
 pub(crate) const ARRAY_PAD_NAME: &str = "__elephc_array_pad_gradual";
+/// The reference-binding twin of the helper above.
+pub(crate) const ARRAY_PAD_REFS_NAME: &str = "__elephc_array_pad_gradual_refs";
 /// `array_merge_recursive(...$arrays)`.
 pub(crate) const ARRAY_MERGE_RECURSIVE_SPREAD_NAME: &str =
     "__elephc_array_merge_recursive_spread";
@@ -191,13 +198,16 @@ pub(crate) fn record_call_shape(
 fn dependencies(helper: &str) -> &'static [&'static str] {
     match helper {
         SORT_COMPARATOR_NAME => &[SORT_COMPARE_NAME],
-        ARRAY_UNIQUE_NAME => &[REQUIRE_ARRAY_NAME, SORT_COMPARE_NAME],
+        ARRAY_UNIQUE_NAME => &[REQUIRE_ARRAY_NAME, SORT_COMPARE_NAME, ARRAY_UNIQUE_REFS_NAME],
+        ARRAY_UNIQUE_REFS_NAME => &[REQUIRE_ARRAY_NAME, SORT_COMPARE_NAME],
+        ARRAY_REVERSE_PRESERVE_NAME => &[REQUIRE_ARRAY_NAME, ARRAY_REVERSE_PRESERVE_REFS_NAME],
+        ARRAY_PAD_NAME => &[REQUIRE_ARRAY_NAME, ARRAY_PAD_REFS_NAME],
         ARRAY_MULTISORT_NAME => &[SORT_COMPARE_NAME],
         ARRAY_MERGE_RECURSIVE_SPREAD_NAME => &[REQUIRE_ARRAY_NAME, MERGE_RECURSIVE_INTO_NAME],
         ARRAY_DIFF_ASSOC_NAME
         | ARRAY_INTERSECT_ASSOC_NAME
-        | ARRAY_REVERSE_PRESERVE_NAME
-        | ARRAY_PAD_NAME
+        | ARRAY_REVERSE_PRESERVE_REFS_NAME
+        | ARRAY_PAD_REFS_NAME
         | ARRAY_INTERSECT_SPREAD_NAME
         | ARRAY_MAP_SPREAD_NAME
         | SIGNAL_SET_NAME => &[REQUIRE_ARRAY_NAME],
@@ -212,10 +222,13 @@ pub(crate) const FUNCTIONS: &[&str] = &[
     SORT_COMPARATOR_NAME,
     SORT_COMPARE_NAME,
     ARRAY_UNIQUE_NAME,
+    ARRAY_UNIQUE_REFS_NAME,
     ARRAY_DIFF_ASSOC_NAME,
     ARRAY_INTERSECT_ASSOC_NAME,
     ARRAY_REVERSE_PRESERVE_NAME,
+    ARRAY_REVERSE_PRESERVE_REFS_NAME,
     ARRAY_PAD_NAME,
+    ARRAY_PAD_REFS_NAME,
     ARRAY_MULTISORT_NAME,
     ARRAY_MERGE_RECURSIVE_SPREAD_NAME,
     MERGE_RECURSIVE_INTO_NAME,
@@ -403,14 +416,14 @@ fn decl_fn_elephc_sort_flags_comparator() -> Stmt {
 }
 
 /// `__elephc_array_unique_flags` — transcribed from the PHP form.
-fn decl_fn_elephc_array_unique_flags() -> Stmt {
-    function("__elephc_array_unique_flags")
+fn decl_fn_elephc_array_unique_flags(byref: bool) -> Stmt {
+    function(if byref { ARRAY_UNIQUE_REFS_NAME } else { ARRAY_UNIQUE_NAME })
         .param_untyped("array")
         .param_untyped("flags")
         .returns(t_array())
         .body(vec![
             s_expr(e_call("__elephc_require_array", vec![e_var("array"), e_str("array_unique"), e_int(1), e_str("array")])),
-            s_has_refs_flag("array"),
+            s_dispatch_unless(byref, "array", ARRAY_UNIQUE_REFS_NAME, &["array", "flags"]),
             s_assign("result", e_array(vec![])),
             s_if(
                 e_binop(e_var("flags"), BinOp::StrictEq, e_int(2)),
@@ -422,7 +435,7 @@ fn decl_fn_elephc_array_unique_flags() -> Stmt {
                             e_not(e_call("isset", vec![e_index(e_var("seen"), e_var("text"))])),
                             vec![
                                 s_array_assign("seen", e_var("text"), e_bool(true)),
-                                s_bind_or_copy("result", Some(e_var("key")), "array", e_var("key"), e_var("value")),
+                                s_bind_or_copy(byref, "result", Some(e_var("key")), "array", e_var("key"), e_var("value")),
                             ],
                             vec![],
                             None,
@@ -451,7 +464,7 @@ fn decl_fn_elephc_array_unique_flags() -> Stmt {
                     e_not(e_var("duplicate")),
                     vec![
                         s_array_push("kept", e_var("value")),
-                        s_bind_or_copy("result", Some(e_var("key")), "array", e_var("key"), e_var("value")),
+                        s_bind_or_copy(byref, "result", Some(e_var("key")), "array", e_var("key"), e_var("value")),
                     ],
                     vec![],
                     None,
@@ -513,8 +526,8 @@ fn decl_fn_elephc_array_intersect_assoc_gradual() -> Stmt {
 }
 
 /// `__elephc_array_reverse_preserve_gradual` — transcribed from the PHP form.
-fn decl_fn_elephc_array_reverse_preserve_gradual() -> Stmt {
-    function("__elephc_array_reverse_preserve_gradual")
+fn decl_fn_elephc_array_reverse_preserve_gradual(byref: bool) -> Stmt {
+    function(if byref { ARRAY_REVERSE_PRESERVE_REFS_NAME } else { ARRAY_REVERSE_PRESERVE_NAME })
         .param_untyped("array")
         .param_untyped("preserve")
         .returns(t_array())
@@ -528,11 +541,11 @@ fn decl_fn_elephc_array_reverse_preserve_gradual() -> Stmt {
                 vec![],
                 None,
             ),
-            s_has_refs_flag("array"),
+            s_dispatch_unless(byref, "array", ARRAY_REVERSE_PRESERVE_REFS_NAME, &["array", "preserve"]),
             s_assign("keys", e_call("array_keys", vec![e_var("array")])),
             s_assign("result", e_array(vec![])),
             s_for(Some(s_assign("index", e_binop(e_call("count", vec![e_var("keys")]), BinOp::Sub, e_int(1)))), Some(e_binop(e_var("index"), BinOp::GtEq, e_int(0))), Some(s_assign("index", e_binop(e_var("index"), BinOp::Sub, e_int(1)))), vec![
-                s_bind_or_copy("result", Some(e_index(e_var("keys"), e_var("index"))), "array", e_index(e_var("keys"), e_var("index")), e_index(e_var("array"), e_index(e_var("keys"), e_var("index")))),
+                s_bind_or_copy(byref, "result", Some(e_index(e_var("keys"), e_var("index"))), "array", e_index(e_var("keys"), e_var("index")), e_index(e_var("array"), e_index(e_var("keys"), e_var("index")))),
             ]),
             s_return(e_var("result")),
         ])
@@ -540,7 +553,7 @@ fn decl_fn_elephc_array_reverse_preserve_gradual() -> Stmt {
 }
 
 /// `__elephc_array_pad_gradual` — transcribed from the PHP form.
-fn decl_fn_elephc_array_pad_gradual() -> Stmt {
+fn decl_fn_elephc_array_pad_gradual(byref: bool) -> Stmt {
     // php 8.0 to 8.2 refused to pad by more than 1048576 elements in one call; 8.3 dropped the
     // limit, so the check exists only for an older selected profile (the sibling
     // `__elephc_array_pad_values` has none, and both must answer one call alike).
@@ -558,13 +571,14 @@ fn decl_fn_elephc_array_pad_gradual() -> Stmt {
     } else {
         Vec::new()
     };
-    function("__elephc_array_pad_gradual")
+    function(if byref { ARRAY_PAD_REFS_NAME } else { ARRAY_PAD_NAME })
         .param_untyped("array")
         .param_untyped("length")
         .param_untyped("value")
         .returns(t_array())
         .body(vec![
             s_expr(e_call("__elephc_require_array", vec![e_var("array"), e_str("array_pad"), e_int(1), e_str("array")])),
+            s_dispatch_unless(byref, "array", ARRAY_PAD_REFS_NAME, &["array", "length", "value"]),
             s_assign("size", e_call("count", vec![e_var("array")])),
             s_assign("target", e_ternary(e_binop(e_var("length"), BinOp::Lt, e_int(0)), e_neg(e_var("length")), e_var("length"))),
             s_if(
@@ -590,16 +604,15 @@ fn decl_fn_elephc_array_pad_gradual() -> Stmt {
                 vec![],
                 None,
             ),
-            s_has_refs_flag("array"),
             s_foreach(e_var("array"), Some("key"), "item", vec![
                 s_if(
                     e_call("is_int", vec![e_var("key")]),
                     vec![
-                        s_bind_or_copy("result", None, "array", e_var("key"), e_var("item")),
+                        s_bind_or_copy(byref, "result", None, "array", e_var("key"), e_var("item")),
                     ],
                     vec![],
                     Some(vec![
-                    s_bind_or_copy("result", Some(e_var("key")), "array", e_var("key"), e_var("item")),
+                    s_bind_or_copy(byref, "result", Some(e_var("key")), "array", e_var("key"), e_var("item")),
                 ]),
                 ),
             ]),
@@ -1231,11 +1244,14 @@ fn helper_declarations() -> Program {
             decl_fn_elephc_require_array(),
             decl_fn_elephc_sort_flags_compare(),
             decl_fn_elephc_sort_flags_comparator(),
-            decl_fn_elephc_array_unique_flags(),
+            decl_fn_elephc_array_unique_flags(false),
+            decl_fn_elephc_array_unique_flags(true),
             decl_fn_elephc_array_diff_assoc_gradual(),
             decl_fn_elephc_array_intersect_assoc_gradual(),
-            decl_fn_elephc_array_reverse_preserve_gradual(),
-            decl_fn_elephc_array_pad_gradual(),
+            decl_fn_elephc_array_reverse_preserve_gradual(false),
+            decl_fn_elephc_array_reverse_preserve_gradual(true),
+            decl_fn_elephc_array_pad_gradual(false),
+            decl_fn_elephc_array_pad_gradual(true),
             decl_fn_elephc_array_multisort(),
             decl_fn_elephc_array_merge_recursive_into(),
             decl_fn_elephc_array_merge_recursive_spread(),

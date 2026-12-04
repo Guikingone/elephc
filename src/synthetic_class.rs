@@ -703,26 +703,37 @@ pub fn s_assign(name: &str, value: Expr) -> Stmt {
     )
 }
 
-/// `$byref = __elephc_array_has_refs($array);`: the flag the array preludes branch on, so a
-/// reference-free array is copied by value and only an array holding references binds by reference.
-pub fn s_has_refs_flag(array: &str) -> Stmt {
-    s_assign("byref", e_call("__elephc_array_has_refs", vec![e_var(array)]))
+/// Nothing in the `_refs` variant itself (`byref`).
+/// `if (__elephc_array_has_refs($array)) { return <refs_name>(<params>); }`: the plain variant of an
+/// array prelude hands an array that holds a reference to its `_refs` twin, which binds each entry
+/// by reference. The two variants are separate functions so the common, reference-free call runs
+/// code with no reference binding in it at all (one function holding both costs the plain path
+/// about 15 percent, since the by-reference branch changes how the source array is typed).
+pub fn s_dispatch_unless(byref: bool, array: &str, refs_name: &str, params: &[&str]) -> Stmt {
+    if byref {
+        return s_synthetic(Vec::new());
+    }
+    s_if(
+        e_call("__elephc_array_has_refs", vec![e_var(array)]),
+        vec![s_return(e_call(refs_name, params.iter().map(|p| e_var(p)).collect()))],
+        Vec::new(),
+        None,
+    )
 }
 
 /// Stores `$array[$src_key]` into `$target` (at `key`, or appended when `key` is `None`): bound by
-/// reference when `$byref` is set (the cell travels with the element), copied otherwise.
-/// `copy` is the value the loop already holds (`$value`), so the by-value branch costs no lookup.
-pub fn s_bind_or_copy(target: &str, key: Option<Expr>, array: &str, src_key: Expr, copy: Expr) -> Stmt {
+/// reference in the `_refs` variant (`byref`, the cell travels with the element), copied otherwise.
+/// `copy` is the value the loop already holds (`$value`), so the by-value form costs no lookup.
+pub fn s_bind_or_copy(byref: bool, target: &str, key: Option<Expr>, array: &str, src_key: Expr, copy: Expr) -> Stmt {
     let place = |value: Expr| match &key {
         Some(key) => s_array_assign(target, key.clone(), value),
         None => s_array_push(target, value),
     };
-    s_if(
-        e_var("byref"),
-        vec![place(e_ref(e_index(e_var(array), src_key.clone())))],
-        Vec::new(),
-        Some(vec![place(copy)]),
-    )
+    if byref {
+        place(e_ref(e_index(e_var(array), src_key)))
+    } else {
+        place(copy)
+    }
 }
 
 /// `callable $name = <value>;` — an assignment carrying an explicit type on the LOCAL.
