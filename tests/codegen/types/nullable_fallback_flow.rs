@@ -218,7 +218,11 @@ fn test_nullable_fallback_flow_r51_foreach_retirement_cli_refusal() {
         assert_eq!(String::from_utf8_lossy(&run.stdout), "");
         let error = String::from_utf8_lossy(&run.stderr);
         assert!(!run.status.success(), "stale subclass property access was accepted");
-        assert!(error.contains("Uncaught TypeError: needD(): Argument #1 ($x) must be of type D, Base given"), "{error}");
+        let file = path.canonicalize().unwrap().display().to_string();
+        let expected = format!(
+            "Fatal error: Uncaught TypeError: needD(): Argument #1 ($x) must be of type D, Base given, called in {file} on line 1 and defined in {file}:1\nStack trace:\n#0 {file}(1): needD(Object(Base))\n#1 {file}(1): run()\n#2 {{main}}\n  thrown in {file} on line 1\n"
+        );
+        assert!(error.contains(&expected), "{error}");
     }
 }
 
@@ -319,7 +323,11 @@ fn test_nullable_fallback_flow_r47_catch_cli_rejection() {
             assert_eq!(String::from_utf8_lossy(&run.stdout), "int(1)\n");
             assert!(!run.status.success(), "an exception object reached an integer-only call");
             let error = String::from_utf8_lossy(&run.stderr);
-            assert!(error.contains("Uncaught TypeError: need(): Argument #1 ($e) must be of type int, Exception given"), "{error}");
+            let file = path.canonicalize().unwrap().display().to_string();
+            let expected = format!(
+                "Fatal error: Uncaught TypeError: need(): Argument #1 ($e) must be of type int, Exception given, called in {file} on line 1 and defined in {file}:1\nStack trace:\n#0 {file}(1): need(Object(Exception))\n#1 {file}(1): run(Object(Exception))\n#2 {{main}}\n  thrown in {file} on line 1\n"
+            );
+            assert!(error.contains(&expected), "{error}");
         }
     }
 }
