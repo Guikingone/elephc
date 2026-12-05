@@ -1485,6 +1485,13 @@ fn materialize_hash_value_aarch64(
             ctx.load_value_to_reg(value, "x3")?;
             ctx.emitter.instruction("mov x4, xzr");                             // scalar associative-array payloads leave the high value word empty
         }
+        // A nullable inline scalar (`$map['k']++` steps through one) narrows into int storage
+        // as an int operand does: null is zero, the payload word is the integer.
+        PhpType::TaggedScalar if storage_value_ty.codegen_repr() == PhpType::Int => {
+            super::call_operands::resolve_int_operand_to_result(ctx, value, "hash_set value")?;
+            ctx.emitter.instruction("mov x3, x0");                              // pass the narrowed integer payload as the hash value low word
+            ctx.emitter.instruction("mov x4, xzr");                             // scalar associative-array payloads leave the high value word empty
+        }
         PhpType::Callable => {
             ctx.load_value_to_result(value)?;
             retain_hash_refcounted_value_if_borrowed(ctx, value, value_ty)?;
@@ -1538,6 +1545,13 @@ fn materialize_hash_value_x86_64(
         | PhpType::Pointer(_)
         | PhpType::Buffer(_) => {
             ctx.load_value_to_reg(value, "rcx")?;
+            ctx.emitter.instruction("xor r8, r8");                              // scalar associative-array payloads leave the high value word empty
+        }
+        // A nullable inline scalar (`$map['k']++` steps through one) narrows into int storage
+        // as an int operand does: null is zero, the payload word is the integer.
+        PhpType::TaggedScalar if storage_value_ty.codegen_repr() == PhpType::Int => {
+            super::call_operands::resolve_int_operand_to_result(ctx, value, "hash_set value")?;
+            ctx.emitter.instruction("mov rcx, rax");                            // pass the narrowed integer payload as the hash value low word
             ctx.emitter.instruction("xor r8, r8");                              // scalar associative-array payloads leave the high value word empty
         }
         PhpType::Callable => {
@@ -2537,6 +2551,10 @@ fn require_supported_hash_value(
             PhpType::Int | PhpType::Bool | PhpType::Float | PhpType::Str
         )
     {
+        return Ok(value_ty);
+    }
+    // A nullable inline scalar narrows into an int entry (see `materialize_hash_value_*`).
+    if value_ty == PhpType::TaggedScalar && storage_value_ty.codegen_repr() == PhpType::Int {
         return Ok(value_ty);
     }
     if hash_refcounted_value_matches_storage(&value_ty, storage_value_ty) {

@@ -255,6 +255,29 @@ echo count($outer->inner->list), count($outer->inner->map);
     assert_both_modes(source, "333|456|112|11|7147|caught caught 14");
 }
 
+/// `++` and `--` on an element of a typed `array<string, int>` property step through a nullable
+/// inline scalar, which narrows into the int hash entry like an int operand (php prints 2|0|2|1).
+#[test]
+fn test_property_hash_element_incdec_stores_into_int_entries() {
+    let source = r#"<?php
+final class Inner { public array<string, int> $map = []; }
+final class Outer { public Inner $inner; public function __construct() { $this->inner = new Inner(); } }
+$i = new Inner();
+$i->map["a"] = 1;
+$i->map["a"]++;
+echo $i->map["a"], "|";
+$o = new Outer();
+$o->inner->map["a"] = 1;
+$o->inner->map["a"]--;
+echo $o->inner->map["a"], "|";
+$o->inner->map["b"] = 0;
+++$o->inner->map["b"];
+echo $o->inner->map["b"], "|";
+echo $i->map["a"]--, count($o->inner->map);
+"#;
+    assert_both_modes(source, "2|0|1|22");
+}
+
 /// A warning handler that copies the property during the key conversion keeps its own copy.
 #[test]
 fn test_property_element_write_keeps_a_copy_taken_by_a_key_warning_handler() {
