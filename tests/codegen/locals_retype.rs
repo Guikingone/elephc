@@ -2823,6 +2823,15 @@ fn test_is_string_guard_wrapping_its_own_subject_answers() {
     assert_eq!(out, "1|2");
 }
 
+/// The negated guard spelling of the same shape: `php -n` prints `1|2`.
+#[test]
+fn test_not_is_array_guard_wrapping_its_own_subject_answers() {
+    let out = compile_and_run(
+        "<?php function ext($x): int { if (!is_array($x)) { $x = [$x]; } return count($x); } echo ext(\"php\"), \"|\", ext([\"a\", \"b\"]);",
+    );
+    assert_eq!(out, "1|2");
+}
+
 /// An `unset` inside a `try` records no kill, so the binding survives and the store inside the
 /// branch below it is a widening. Pins the value half of
 /// `error_tests::type_system::test_unset_inside_try_leaves_the_pre_feature_error`, whose own

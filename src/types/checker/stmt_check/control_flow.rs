@@ -1065,7 +1065,17 @@ impl Checker {
                                             matches!((member, ty), (PhpType::Int, PhpType::Int)
                                                 | (PhpType::Object(_), PhpType::Object(_)))
                                                 && self.type_contains_values(member, ty)))));
-                        if (Self::narrowed_place_key_is_property(&guard.var) || nullable_initialized_local)
+                        // A local the guard narrowed and the branch then rebuilt as an array
+                        // (`if (is_string($x)) { $x = [$x]; }`): the join is the array the branch
+                        // left unioned with the complement, not the pre-`if` type.
+                        let rebuilt_array_local = !Self::narrowed_place_key_is_property(&guard.var)
+                            && branch_exit.is_some_and(|ty| *ty != guard.then_ty
+                                && matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. })
+                                && saved.iter().any(|(name, original)| name == &guard.var
+                                    && original.as_ref().is_some_and(|original| original != ty)));
+                        if (Self::narrowed_place_key_is_property(&guard.var)
+                            || nullable_initialized_local
+                            || rebuilt_array_local)
                             && !self.body_cannot_fall_through(body)
                             && branch_exit.is_some_and(|ty| *ty != guard.then_ty)
                         {
@@ -1182,7 +1192,8 @@ impl Checker {
                 });
                 let joined_local_key = joined.as_ref().filter(|(key, ty)|
                     !Self::narrowed_place_key_is_property(key)
-                        && matches!(ty, PhpType::Int | PhpType::Object(_)))
+                        && matches!(ty, PhpType::Int | PhpType::Object(_)
+                            | PhpType::Array(_) | PhpType::AssocArray { .. }))
                     .map(|(key, _)| key.clone());
                 if !keep_complement_after_if {
                     self.restore_guarded_storage_provenance(&storage_entry);
