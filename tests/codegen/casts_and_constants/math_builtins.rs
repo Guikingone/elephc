@@ -67,6 +67,25 @@ foreach ([fn() => max($s), fn() => min($s), fn() => max($n)] as $f) {
     );
 }
 
+/// Verifies a literal scalar passed to `min()` / `max()` compiles and throws php's catchable
+/// TypeError at run time. These replace the two `error_tests` that pinned a compile error for
+/// `min(1)` / `max(1)`: php compiles both programs. `php -n` prints
+/// `min(): Argument #1 ($value) must be of type array, int given`, the `max()` twin, then `caught`.
+#[test]
+fn test_min_max_over_a_literal_scalar_throw_type_error_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+try { min(1); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+try { max(1); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+try { max("abc"); } catch (TypeError $e) { echo "caught\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "min(): Argument #1 ($value) must be of type array, int given\nmax(): Argument #1 ($value) must be of type array, int given\ncaught\n"
+    );
+}
+
 /// Verifies the `**` exponentiation operator with integer base 2 and exponent 10: expects `1024`.
 #[test]
 fn test_pow_operator() {
