@@ -18,12 +18,16 @@ use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 
 /// The `(symbol, text)` reasons `__rt_data_uri_decode` reports, indexed from 1 by its error code.
 /// Each text is emitted with a trailing newline, as `__rt_diag_warning` expects.
-pub(crate) const DATA_URI_REASONS: [(&str, &str); 5] = [
+pub(crate) const DATA_URI_REASONS: [(&str, &str); 7] = [
     ("_diag_rfc2397_no_comma", "rfc2397: no comma in URL"),
     ("_diag_rfc2397_media", "rfc2397: illegal media type"),
     ("_diag_rfc2397_param", "rfc2397: illegal parameter"),
     ("_diag_rfc2397_decode", "rfc2397: unable to decode"),
     ("_diag_rfc2397_url", "rfc2397: illegal URL"),
+    // Code 6: the scheme matched case-insensitively ("Data:") but the wrapper wants lowercase.
+    ("_diag_rfc2397_op", "operation failed"),
+    // Code 7: "Data:,x" is no wrapper URL at all, so php opens it as a file that does not exist.
+    ("_diag_rfc2397_noent", "No such file or directory"),
 ];
 
 /// Emits every `data:` URI helper for the active target.
@@ -42,6 +46,21 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.label_global("__rt_data_uri_decode");
     emitter.instruction("sub sp, sp, #16");                                     // frame for the decoder calls
     emitter.instruction("stp x29, x30, [sp, #0]");                              // save frame pointer and return address
+    emitter.instruction("ldrb w9, [x1]");                                       // the scheme's first letter
+    emitter.instruction("cmp w9, #100");                                        // php-src matches the scheme case-insensitively but then needs a lowercase "data:"
+    emitter.instruction("b.eq __rt_data_uri_lower");                            // lowercase
+    emitter.instruction("mov x0, #7");                                          // without "//" php-src never routes it to the wrapper: a plain missing file
+    emitter.instruction("cmp x2, #7");                                          // room for "data://"?
+    emitter.instruction("b.lt __rt_data_uri_ret");                              // no
+    emitter.instruction("ldrb w9, [x1, #5]");                                   // first byte after the colon
+    emitter.instruction("cmp w9, #47");                                         // '/'?
+    emitter.instruction("b.ne __rt_data_uri_ret");                              // no
+    emitter.instruction("ldrb w9, [x1, #6]");                                   // second byte after the colon
+    emitter.instruction("cmp w9, #47");                                         // '/'?
+    emitter.instruction("b.ne __rt_data_uri_ret");                              // no
+    emitter.instruction("mov x0, #6");                                          // "Data://": the wrapper is found but refuses the spelling: "operation failed"
+    emitter.instruction("b __rt_data_uri_ret");                                 // return
+    emitter.label("__rt_data_uri_lower");
     emitter.instruction("add x1, x1, #5");                                      // skip "data:"
     emitter.instruction("sub x2, x2, #5");                                      // remaining length
     emitter.instruction("cmp x2, #2");                                          // room for a "//" authority marker?
@@ -244,18 +263,66 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_str_persist");                                 // own the payload before the scratch is reused
     emitter.instruction("b __rt_data_uri_read_ret");                            // return it
     emitter.label("__rt_data_uri_read_fail");
+    abi::emit_load_symbol_to_reg(emitter, "x11", "_wrapper_open_fn", 0);
+    emitter.instruction("cbnz x11, __rt_data_uri_read_named");                  // the caller (file()) already named itself
     emitter.instruction("mov x9, #1");                                          // name file_get_contents() in the warning
     abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
+    emitter.label("__rt_data_uri_read_named");
     emitter.instruction("ldp x1, x2, [sp, #0]");                                // the URL
-    emitter.instruction("bl __rt_data_uri_fail");                               // "file_get_contents(<url>): Failed to open stream: rfc2397: ..."
+    emitter.instruction("bl __rt_data_uri_fail");                               // "<function>(<url>): Failed to open stream: rfc2397: ..."
+    abi::emit_load_symbol_to_reg(emitter, "x11", "_wrapper_open_fn", 0);
+    emitter.instruction("cmp x11, #1");                                         // did this routine name file_get_contents()?
+    emitter.instruction("b.ne __rt_data_uri_read_nulled");                      // no: the caller resets its own name
     emitter.instruction("mov x9, #0");                                          // back to the fopen() wording for the next opener
     abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
+    emitter.label("__rt_data_uri_read_nulled");
     emitter.instruction("mov x1, #0");                                          // null string pointer: PHP false
     emitter.instruction("mov x2, #0");                                          // zero length
     emitter.label("__rt_data_uri_read_ret");
     emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address
     emitter.instruction("add sp, sp, #32");                                     // release the frame
     emitter.instruction("ret");                                                 // x1/x2 = payload
+
+    // ---- __rt_file_read_payload: x1/x2 = path -> x1/x2 = owned payload (file() and readers) ----
+    emitter.blank();
+    emitter.label_global("__rt_file_read_payload");
+    emitter.instruction("cmp x2, #5");                                          // room for "data:"?
+    emitter.instruction("b.lt __rt_file_read_plain");                           // no
+    emitter.instruction("ldr w9, [x1]");                                        // first four path bytes
+    emitter.instruction("orr w9, w9, #0x20202020");                             // scheme names compare case-insensitively
+    abi::emit_load_int_immediate(emitter, "x10", i64::from_le_bytes(*b"data\0\0\0\0"));
+    emitter.instruction("cmp w9, w10");                                         // "data"?
+    emitter.instruction("b.ne __rt_file_read_plain");                           // no
+    emitter.instruction("ldrb w9, [x1, #4]");                                   // fifth byte
+    emitter.instruction("cmp w9, #58");                                         // ':'?
+    emitter.instruction("b.ne __rt_file_read_plain");                           // no
+    emitter.instruction("b __rt_data_uri_read");                                // tail-call the data: reader
+    emitter.label("__rt_file_read_plain");
+    emitter.instruction("b __rt_file_get_contents");                            // an ordinary path
+
+    // ---- __rt_readfile_data: x1/x2 = "data:" URL -> x0 = bytes written, or -2 (warned) ----
+    emitter.blank();
+    emitter.label_global("__rt_readfile_data");
+    emitter.instruction("sub sp, sp, #32");                                     // frame for the payload and the calls
+    emitter.instruction("stp x29, x30, [sp, #16]");                             // save frame pointer and return address
+    emitter.instruction("mov x9, #3");                                          // name readfile() in a malformed-URL warning
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
+    emitter.instruction("bl __rt_data_uri_read");                               // decode: x1/x2 = owned payload, or null (warned)
+    emitter.instruction("mov x9, #0");                                          // back to the fopen() wording for the next opener
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
+    emitter.instruction("cbz x1, __rt_readfile_data_fail");                     // malformed URL: PHP false
+    emitter.instruction("stp x1, x2, [sp, #0]");                                // keep the payload for the release and the count
+    emitter.instruction("bl __rt_vd_write");                                    // write it through the ob/web-aware stdout sink
+    emitter.instruction("ldr x0, [sp, #0]");                                    // the payload block
+    emitter.instruction("bl __rt_heap_free_safe");                              // release it
+    emitter.instruction("ldr x0, [sp, #8]");                                    // bytes written
+    emitter.instruction("b __rt_readfile_data_ret");                            // return the count
+    emitter.label("__rt_readfile_data_fail");
+    emitter.instruction("mov x0, #-2");                                         // open failure sentinel for PHP false
+    emitter.label("__rt_readfile_data_ret");
+    emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #32");                                     // release the frame
+    emitter.instruction("ret");                                                 // x0 = result
 }
 
 fn emit_x86_64(emitter: &mut Emitter) {
@@ -274,6 +341,16 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the frame base
     emitter.instruction("sub rsp, 64");                                         // spill slots for the cursor state
+    emitter.instruction("cmp BYTE PTR [rax], 100");                             // php-src matches the scheme case-insensitively but then needs a lowercase "data:"
+    emitter.instruction("je __rt_data_uri_lower");                              // lowercase
+    emitter.instruction("mov r8d, 7");                                          // without "//" php-src never routes it to the wrapper: a plain missing file
+    emitter.instruction("cmp rdx, 7");                                          // room for "data://"?
+    emitter.instruction("jl __rt_data_uri_ret");                                // no
+    emitter.instruction("cmp WORD PTR [rax + 5], 0x2f2f");                      // "//" after the colon?
+    emitter.instruction("jne __rt_data_uri_ret");                               // no
+    emitter.instruction("mov r8d, 6");                                          // "Data://": the wrapper is found but refuses the spelling: "operation failed"
+    emitter.instruction("jmp __rt_data_uri_ret");                               // return
+    emitter.label("__rt_data_uri_lower");
     emitter.instruction("lea r9, [rax + 5]");                                   // skip "data:"
     emitter.instruction("lea r10, [rdx - 5]");                                  // remaining length
     emitter.instruction("cmp r10, 2");                                          // room for a "//" authority marker?
@@ -498,16 +575,66 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_str_persist");                               // own the payload before the scratch is reused
     emitter.instruction("jmp __rt_data_uri_read_ret");                          // return it
     emitter.label("__rt_data_uri_read_fail");
+    abi::emit_load_symbol_to_reg(emitter, "r11", "_wrapper_open_fn", 0);
+    emitter.instruction("test r11, r11");                                       // did the caller (file()) already name itself?
+    emitter.instruction("jnz __rt_data_uri_read_named");                        // yes
     emitter.instruction("mov r10, 1");                                          // name file_get_contents() in the warning
     abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
+    emitter.label("__rt_data_uri_read_named");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the URL pointer
     emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // the URL length
-    emitter.instruction("call __rt_data_uri_fail");                             // "file_get_contents(<url>): Failed to open stream: rfc2397: ..."
+    emitter.instruction("call __rt_data_uri_fail");                             // "<function>(<url>): Failed to open stream: rfc2397: ..."
+    abi::emit_load_symbol_to_reg(emitter, "r11", "_wrapper_open_fn", 0);
+    emitter.instruction("cmp r11, 1");                                          // did this routine name file_get_contents()?
+    emitter.instruction("jne __rt_data_uri_read_nulled");                       // no: the caller resets its own name
     emitter.instruction("xor r10d, r10d");                                      // back to the fopen() wording for the next opener
     abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
+    emitter.label("__rt_data_uri_read_nulled");
     emitter.instruction("xor eax, eax");                                        // null string pointer: PHP false
     emitter.instruction("xor edx, edx");                                        // zero length
     emitter.label("__rt_data_uri_read_ret");
     emitter.instruction("leave");                                               // release the frame
     emitter.instruction("ret");                                                 // rax/rdx = payload
+
+    // ---- __rt_file_read_payload: rax/rdx = path -> rax/rdx = owned payload (file() and readers) ----
+    emitter.blank();
+    emitter.label_global("__rt_file_read_payload");
+    emitter.instruction("cmp rdx, 5");                                          // room for "data:"?
+    emitter.instruction("jl __rt_file_read_plain");                             // no
+    emitter.instruction("mov r11d, DWORD PTR [rax]");                           // first four path bytes
+    emitter.instruction("or r11d, 0x20202020");                                 // scheme names compare case-insensitively
+    emitter.instruction("cmp r11d, 0x61746164");                                // "data"?
+    emitter.instruction("jne __rt_file_read_plain");                            // no
+    emitter.instruction("cmp BYTE PTR [rax + 4], 58");                          // ':'?
+    emitter.instruction("jne __rt_file_read_plain");                            // no
+    emitter.instruction("jmp __rt_data_uri_read");                              // tail-call the data: reader
+    emitter.label("__rt_file_read_plain");
+    emitter.instruction("jmp __rt_file_get_contents");                          // an ordinary path
+
+    // ---- __rt_readfile_data: rax/rdx = "data:" URL -> rax = bytes written, or -2 (warned) ----
+    emitter.blank();
+    emitter.label_global("__rt_readfile_data");
+    emitter.instruction("push rbp");                                            // preserve the caller frame pointer
+    emitter.instruction("mov rbp, rsp");                                        // establish the frame base
+    emitter.instruction("sub rsp, 16");                                         // slots for the payload
+    emitter.instruction("mov r10, 3");                                          // name readfile() in a malformed-URL warning
+    abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
+    emitter.instruction("call __rt_data_uri_read");                             // decode: rax/rdx = owned payload, or null (warned)
+    emitter.instruction("xor r10d, r10d");                                      // back to the fopen() wording for the next opener
+    abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
+    emitter.instruction("test rax, rax");                                       // malformed URL?
+    emitter.instruction("jz __rt_readfile_data_fail");                          // PHP false
+    emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // keep the payload block
+    emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // keep the byte count
+    emitter.instruction("mov rsi, rax");                                        // payload pointer for the stdout sink
+    emitter.instruction("call __rt_vd_write");                                  // write rsi/rdx through the ob/web-aware stdout sink
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the payload block
+    emitter.instruction("call __rt_heap_free_safe");                            // release it
+    emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // bytes written
+    emitter.instruction("leave");                                               // release the frame
+    emitter.instruction("ret");                                                 // rax = count
+    emitter.label("__rt_readfile_data_fail");
+    emitter.instruction("mov rax, -2");                                         // open failure sentinel for PHP false
+    emitter.instruction("leave");                                               // release the frame
+    emitter.instruction("ret");                                                 // rax = -2
 }

@@ -37,6 +37,7 @@ pub fn emit_file_get_contents_url(emitter: &mut Emitter, user_stream_wrapper: bo
     emitter.instruction("cmp x2, #5");                                          // room for "data:"?
     emitter.instruction("b.lt __rt_fgc_url_not_data");                          // no
     emitter.instruction("ldr w9, [x1]");                                        // first four URL bytes
+    emitter.instruction("orr w9, w9, #0x20202020");                             // scheme names compare case-insensitively
     abi::emit_load_int_immediate(emitter, "x10", i64::from_le_bytes(*b"data\0\0\0\0"));
     emitter.instruction("cmp w9, w10");                                         // "data"?
     emitter.instruction("b.ne __rt_fgc_url_not_data");                          // no
@@ -588,7 +589,9 @@ fn emit_file_get_contents_url_linux_x86_64(emitter: &mut Emitter, user_stream_wr
     // -- an RFC 2397 "data:" URL is decoded in memory --
     emitter.instruction("cmp rdx, 5");                                          // room for "data:"?
     emitter.instruction("jl __rt_fgc_url_not_data_x86");                        // no
-    emitter.instruction("cmp DWORD PTR [rax], 0x61746164");                     // "data"?
+    emitter.instruction("mov r11d, DWORD PTR [rax]");                           // first four URL bytes
+    emitter.instruction("or r11d, 0x20202020");                                 // scheme names compare case-insensitively
+    emitter.instruction("cmp r11d, 0x61746164");                                // "data"?
     emitter.instruction("jne __rt_fgc_url_not_data_x86");                       // no
     emitter.instruction("cmp BYTE PTR [rax + 4], 0x3a");                        // ':'?
     emitter.instruction("jne __rt_fgc_url_not_data_x86");                       // no

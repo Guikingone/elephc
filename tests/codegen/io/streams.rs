@@ -9350,6 +9350,66 @@ var_dump(fopen("/etc", "w"));
     assert_eq!(normalized, expected);
 }
 
+/// The `data:` wrapper also feeds `file()`, `readfile()` and `copy()` like php -n, names the
+/// calling function in the warning, and only matches the lowercase scheme: `Data:,x` is a plain
+/// missing file while `Data://,x` finds the wrapper and gets "operation failed".
+#[test]
+fn test_data_uri_wrapper_reaches_file_readfile_and_copy_like_php() {
+    let out = compile_and_run_capture_php_stdout(
+        r#"<?php
+var_dump(file("data:,a%0Ab%0Ac"));
+var_dump(readfile("data:,hi"));
+var_dump(copy("data:,copied", "/tmp/elephc_data_copy.txt"), file_get_contents("/tmp/elephc_data_copy.txt"));
+var_dump(readfile("data:text/plain;base64,@@@"));
+var_dump(file("data:text/plain;base64,@@@"));
+var_dump(copy("data:text/plain;base64,@@@", "/tmp/elephc_data_copy2.txt"));
+var_dump(file_get_contents("Data:,x"), file("DATA:,x"));
+var_dump(file_get_contents("Data://,x"));
+"#,
+    );
+    let normalized: String = out
+        .stdout
+        .lines()
+        .map(|line| match line.rfind(" in ") {
+            Some(at) if line.starts_with("Warning:") => format!("{} on line N", &line[..at]),
+            _ => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let expected = r#"array(3) {
+  [0]=>
+  string(2) "a
+"
+  [1]=>
+  string(2) "b
+"
+  [2]=>
+  string(1) "c"
+}
+hiint(2)
+bool(true)
+string(6) "copied"
+
+Warning: readfile(data:text/plain;base64,@@@): Failed to open stream: rfc2397: unable to decode on line N
+bool(false)
+
+Warning: file(data:text/plain;base64,@@@): Failed to open stream: rfc2397: unable to decode on line N
+bool(false)
+
+Warning: copy(data:text/plain;base64,@@@): Failed to open stream: rfc2397: unable to decode on line N
+bool(false)
+
+Warning: file_get_contents(Data:,x): Failed to open stream: No such file or directory on line N
+
+Warning: file(DATA:,x): Failed to open stream: No such file or directory on line N
+bool(false)
+bool(false)
+
+Warning: file_get_contents(Data://,x): Failed to open stream: operation failed on line N
+bool(false)"#;
+    assert_eq!(normalized, expected);
+}
+
 /// RFC 2397 `data:` URLs read through `file_get_contents()` and `fopen()` like php -n: with or
 /// without `//`, plain (urldecoded, `+` is a space) or base64, with a media type and parameters,
 /// and php's `rfc2397: ...` reason for every malformed form. Literal and run-time URLs agree.

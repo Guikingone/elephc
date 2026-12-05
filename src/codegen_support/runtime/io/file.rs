@@ -54,7 +54,7 @@ pub fn emit_file(emitter: &mut Emitter) {
     // -- read entire file contents --
     emitter.instruction("mov x9, #2");                                          // name file() in an open failure
     abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
-    emitter.instruction("bl __rt_file_get_contents");                           // read file, x1=ptr, x2=len
+    emitter.instruction("bl __rt_file_read_payload");                           // read file, x1=ptr, x2=len
     emitter.instruction("mov x9, #0");                                          // back to the fopen() wording for the next opener
     abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
     emitter.instruction("stp x1, x2, [sp, #0]");                                // save file data ptr and len on stack
@@ -191,7 +191,7 @@ fn emit_file_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.instruction("mov r10, 2");                                          // name file() in an open failure
     abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
-    emitter.instruction("call __rt_file_get_contents");                         // read the full file payload into an owned elephc string before splitting it into lines
+    emitter.instruction("call __rt_file_read_payload");                         // read the full file payload into an owned elephc string before splitting it into lines
     emitter.instruction("xor r10d, r10d");                                      // back to the fopen() wording for the next opener
     abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // preserve the owned file payload pointer across the later array allocation and line pushes
@@ -326,7 +326,7 @@ mod tests {
             emit_file(&mut emitter);
             let asm = emitter.output();
             let read_at = asm
-                .find("__rt_file_get_contents")
+                .find("__rt_file_read_payload")
                 .expect("file() reads the whole file first");
             let scan_at = asm
                 .find("__rt_file_scan:")

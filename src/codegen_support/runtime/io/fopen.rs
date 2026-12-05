@@ -63,9 +63,19 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("mov x2, #27");                                     // strlen("Warning: file_get_contents(")
         emitter.label("__rt_open_failed_not_fgc");
         emitter.instruction("cmp x9, #2");                                      // opened by file()?
-        emitter.instruction("b.ne __rt_open_failed_name");                      // no: the name is chosen
+        emitter.instruction("b.ne __rt_open_failed_not_file");                  // no: try the remaining names
         abi::emit_symbol_address(emitter, "x1", "_diag_wo_file");
         emitter.instruction("mov x2, #14");                                     // strlen("Warning: file(")
+        emitter.label("__rt_open_failed_not_file");
+        emitter.instruction("cmp x9, #3");                                      // opened by readfile()?
+        emitter.instruction("b.ne __rt_open_failed_not_readfile");              // no
+        abi::emit_symbol_address(emitter, "x1", "_diag_wo_readfile");
+        emitter.instruction("mov x2, #18");                                     // strlen("Warning: readfile(")
+        emitter.label("__rt_open_failed_not_readfile");
+        emitter.instruction("cmp x9, #4");                                      // opened by copy()?
+        emitter.instruction("b.ne __rt_open_failed_name");                      // no: the name is chosen
+        abi::emit_symbol_address(emitter, "x1", "_diag_wo_copy");
+        emitter.instruction("mov x2, #14");                                     // strlen("Warning: copy(")
         emitter.label("__rt_open_failed_name");
         emitter.instruction(frag);                                              // "Warning: <fn>("
         emitter.instruction("ldp x1, x2, [sp, #0]");                            // reload the failing path
@@ -132,9 +142,19 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("mov esi, 27");                                     // strlen("Warning: file_get_contents(")
         emitter.label("__rt_open_failed_not_fgc");
         emitter.instruction("cmp r9, 2");                                       // opened by file()?
-        emitter.instruction("jne __rt_open_failed_name");                       // no: the name is chosen
+        emitter.instruction("jne __rt_open_failed_not_file");                   // no: try the remaining names
         abi::emit_symbol_address(emitter, "rdi", "_diag_wo_file");
         emitter.instruction("mov esi, 14");                                     // strlen("Warning: file(")
+        emitter.label("__rt_open_failed_not_file");
+        emitter.instruction("cmp r9, 3");                                       // opened by readfile()?
+        emitter.instruction("jne __rt_open_failed_not_readfile");               // no
+        abi::emit_symbol_address(emitter, "rdi", "_diag_wo_readfile");
+        emitter.instruction("mov esi, 18");                                     // strlen("Warning: readfile(")
+        emitter.label("__rt_open_failed_not_readfile");
+        emitter.instruction("cmp r9, 4");                                       // opened by copy()?
+        emitter.instruction("jne __rt_open_failed_name");                       // no: the name is chosen
+        abi::emit_symbol_address(emitter, "rdi", "_diag_wo_copy");
+        emitter.instruction("mov esi, 14");                                     // strlen("Warning: copy(")
         emitter.label("__rt_open_failed_name");
         emitter.instruction(frag);                                              // "Warning: <fn>("
         emitter.instruction("mov rdi, QWORD PTR [rsp + 0]");                    // reload the path pointer
@@ -210,6 +230,7 @@ fn emit_fopen_body(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("cmp x2, #5");                                          // room for "data:"?
     emitter.instruction("b.lt __rt_fopen_not_data");                            // no
     emitter.instruction("ldr w9, [x1]");                                        // first four path bytes
+    emitter.instruction("orr w9, w9, #0x20202020");                             // scheme names compare case-insensitively
     abi::emit_load_int_immediate(emitter, "x10", i64::from_le_bytes(*b"data\0\0\0\0"));
     emitter.instruction("cmp w9, w10");                                         // "data"?
     emitter.instruction("b.ne __rt_fopen_not_data");                            // no
@@ -516,7 +537,9 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     // -- an RFC 2397 "data:" URL is decoded in memory, never opened as a file --
     emitter.instruction("cmp rdx, 5");                                          // room for "data:"?
     emitter.instruction("jl __rt_fopen_not_data_x86");                          // no
-    emitter.instruction("cmp DWORD PTR [rax], 0x61746164");                     // "data"?
+    emitter.instruction("mov r11d, DWORD PTR [rax]");                           // first four path bytes
+    emitter.instruction("or r11d, 0x20202020");                                 // scheme names compare case-insensitively
+    emitter.instruction("cmp r11d, 0x61746164");                                // "data"?
     emitter.instruction("jne __rt_fopen_not_data_x86");                         // no
     emitter.instruction("cmp BYTE PTR [rax + 4], 58");                          // ':'?
     emitter.instruction("jne __rt_fopen_not_data_x86");                         // no

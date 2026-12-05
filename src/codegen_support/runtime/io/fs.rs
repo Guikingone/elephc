@@ -8,7 +8,7 @@
 //! Key details:
 //! - I/O helpers bridge PHP strings, resources, descriptors, and libc calls while returning runtime arrays or pointer/length strings.
 
-use crate::codegen_support::{emit::Emitter, platform::Arch};
+use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 
 /// Emits all filesystem runtime helpers: `__rt_unlink`, `__rt_mkdir`, `__rt_rmdir`,
 /// `__rt_chdir`, `__rt_rename`, and `__rt_copy`.
@@ -242,7 +242,11 @@ pub fn emit_fs(emitter: &mut Emitter) {
     emitter.instruction("stp x3, x4, [sp, #16]");                               // save 'to' path ptr and len on stack
 
     // -- read source file contents --
-    emitter.instruction("bl __rt_file_get_contents");                           // read source, x1=data ptr, x2=data len
+    emitter.instruction("mov x9, #4");                                          // name copy() in an open failure
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
+    emitter.instruction("bl __rt_file_read_payload");                           // read source (a data: URL decodes in memory), x1=data ptr, x2=data len
+    emitter.instruction("mov x9, #0");                                          // back to the fopen() wording for the next opener
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
 
     // -- write contents to destination file --
     emitter.instruction("mov x3, x1");                                          // move data ptr to x3 (data arg)
@@ -327,7 +331,11 @@ fn emit_fs_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("sub rsp, 32");                                         // reserve aligned stack space for the destination path pair and copied payload pair
     emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // save the destination elephc path pointer while the source file is read into owned storage
     emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                       // save the destination elephc path length while the source file is read into owned storage
-    emitter.instruction("call __rt_file_get_contents");                         // read the source file into an owned elephc string before writing it to the destination path
+    emitter.instruction("mov r10, 4");                                          // name copy() in an open failure
+    abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
+    emitter.instruction("call __rt_file_read_payload");                         // read the source file (a data: URL decodes in memory) into an owned elephc string before writing it to the destination path
+    emitter.instruction("xor r10d, r10d");                                      // back to the fopen() wording for the next opener
+    abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // preserve the copied file payload pointer across the destination-path reload and write helper call
     emitter.instruction("mov QWORD PTR [rbp - 32], rdx");                       // preserve the copied file payload length across the destination-path reload and write helper call
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the destination elephc path pointer into the primary x86_64 string argument register

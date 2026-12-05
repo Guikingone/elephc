@@ -1309,6 +1309,8 @@ pub(crate) fn emit_runtime_data_fixed(
     // `Warning: <fn>(<path>): Failed to open stream: <strerror>`; each reason ends in the newline `__rt_diag_warning` expects.
     out.push_str(".globl _diag_wo_fopen\n_diag_wo_fopen:\n    .ascii \"Warning: fopen(\"\n");
     out.push_str(".globl _diag_wo_file\n_diag_wo_file:\n    .ascii \"Warning: file(\"\n");
+    out.push_str(".globl _diag_wo_readfile\n_diag_wo_readfile:\n    .ascii \"Warning: readfile(\"\n");
+    out.push_str(".globl _diag_wo_copy\n_diag_wo_copy:\n    .ascii \"Warning: copy(\"\n");
     out.push_str(".globl _diag_wo_mid\n_diag_wo_mid:\n    .ascii \"): Failed to open stream: \"\n");
     for (symbol, text) in [
         ("_diag_wo_r_op", "operation failed"),
