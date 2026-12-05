@@ -470,7 +470,7 @@ fn lower_json_decode_flags(
 ) -> Result<()> {
     if inst.operands.len() >= 4 {
         let flags = expect_operand(inst, 3)?;
-        require_integer_like(ctx.load_value_to_result(flags)?, "json_decode flags")?;
+        load_json_flags_as_int(ctx, flags, "json_decode flags")?;
         let reg = abi::int_result_reg(ctx.emitter);
         abi::emit_store_reg_to_symbol(ctx.emitter, reg, "_json_active_flags", 0);
         if matches!(assoc_arg, AssocArg::FromFlags) {
@@ -492,7 +492,7 @@ fn lower_json_decode_depth(
 ) -> Result<()> {
     if inst.operands.len() >= 3 {
         let depth = expect_operand(inst, 2)?;
-        require_integer_like(ctx.load_value_to_result(depth)?, "json_decode depth")?;
+        load_json_flags_as_int(ctx, depth, "json_decode depth")?;
         subtract_one_from_int_result(ctx);
         abi::emit_store_reg_to_symbol(
             ctx.emitter,
@@ -569,7 +569,7 @@ fn lower_json_encode_depth(
 ) -> Result<()> {
     if inst.operands.len() >= 3 {
         let depth = expect_operand(inst, 2)?;
-        require_integer_like(ctx.load_value_to_result(depth)?, "json_encode depth")?;
+        load_json_flags_as_int(ctx, depth, "json_encode depth")?;
         abi::emit_store_reg_to_symbol(
             ctx.emitter,
             abi::int_result_reg(ctx.emitter),
@@ -851,7 +851,7 @@ fn lower_json_validate_flags(
         return Ok(());
     }
     let flags = expect_operand(inst, 2)?;
-    require_integer_like(ctx.load_value_to_result(flags)?, "json_validate flags")?;
+    load_json_flags_as_int(ctx, flags, "json_validate flags")?;
     mask_json_validate_flags(ctx);
     abi::emit_store_reg_to_symbol(
         ctx.emitter,
@@ -869,7 +869,7 @@ fn lower_json_validate_depth(
 ) -> Result<()> {
     if inst.operands.len() >= 2 {
         let depth = expect_operand(inst, 1)?;
-        require_integer_like(ctx.load_value_to_result(depth)?, "json_validate depth")?;
+        load_json_flags_as_int(ctx, depth, "json_validate depth")?;
         subtract_one_from_int_result(ctx);
         abi::emit_store_reg_to_symbol(
             ctx.emitter,
