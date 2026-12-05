@@ -234,7 +234,7 @@ fn emit_aarch64(emitter: &mut Emitter) {
     // ---- __rt_data_uri_open: x1/x2 = URL -> x0 = fd or -1 (warned) ----
     emitter.blank();
     emitter.label_global("__rt_data_uri_open");
-    emitter.instruction("sub sp, sp, #32");                                     // frame for the URL and the calls
+    emitter.instruction("sub sp, sp, #48");                                     // frame for the URL, the descriptor and the calls
     emitter.instruction("stp x29, x30, [sp, #16]");                             // save frame pointer and return address
     emitter.instruction("stp x1, x2, [sp, #0]");                                // keep the URL for the warning
     emitter.instruction("bl __rt_data_uri_decode");                             // parse and decode
@@ -246,6 +246,15 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.lt __rt_data_uri_open_ret");                         // no: nothing was allocated
     emitter.instruction("mov x9, #1");                                          // php's data: wrapper opens a hidden inner stream right after the outer one
     abi::emit_store_reg_to_symbol(emitter, "x9", "_resource_id_skip", 0);       // the next minted id is followed by one skipped id
+    emitter.instruction("str x0, [sp, #32]");                                   // keep the descriptor
+    emitter.instruction("ldp x1, x2, [sp, #0]");                                // the URL
+    emitter.instruction("bl __rt_str_persist");                                 // own a copy: stream_get_meta_data() reports and parses it
+    emitter.instruction("ldr x0, [sp, #32]");                                   // the descriptor
+    emitter.instruction("cmp x0, #256");                                        // the URL table covers 256 descriptors
+    emitter.instruction("b.hs __rt_data_uri_open_ret");                         // higher ones report no data: metadata
+    abi::emit_symbol_address(emitter, "x9", "_data_uri_urls");
+    emitter.instruction("add x9, x9, x0, lsl #4");                              // entry = base + fd * 16
+    emitter.instruction("stp x1, x2, [x9]");                                    // remember the URL for this descriptor
     emitter.instruction("b __rt_data_uri_open_ret");                            // return the descriptor
     emitter.label("__rt_data_uri_open_fail");
     emitter.instruction("ldp x1, x2, [sp, #0]");                                // the URL
@@ -253,7 +262,7 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x0, #-1");                                         // failure
     emitter.label("__rt_data_uri_open_ret");
     emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address
-    emitter.instruction("add sp, sp, #32");                                     // release the frame
+    emitter.instruction("add sp, sp, #48");                                     // release the frame
     emitter.instruction("ret");                                                 // x0 = fd or -1
 
     // ---- __rt_data_uri_read: x1/x2 = URL -> x1/x2 = owned payload, or null (warned) ----
@@ -546,7 +555,7 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.label_global("__rt_data_uri_open");
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the frame base
-    emitter.instruction("sub rsp, 16");                                         // slots for the URL
+    emitter.instruction("sub rsp, 32");                                         // slots for the URL and the descriptor
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // keep the URL pointer for the warning
     emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // keep the URL length for the warning
     emitter.instruction("call __rt_data_uri_decode");                           // parse and decode
@@ -559,6 +568,19 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("js __rt_data_uri_open_ret");                           // no: nothing was allocated
     emitter.instruction("mov r10, 1");                                          // php's data: wrapper opens a hidden inner stream right after the outer one
     abi::emit_store_reg_to_symbol(emitter, "r10", "_resource_id_skip", 0);      // the next minted id is followed by one skipped id
+    emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // keep the descriptor
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the URL pointer
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // the URL length
+    emitter.instruction("call __rt_str_persist");                               // own a copy: stream_get_meta_data() reports and parses it
+    emitter.instruction("mov r10, QWORD PTR [rbp - 24]");                       // the descriptor
+    emitter.instruction("cmp r10, 256");                                        // the URL table covers 256 descriptors
+    emitter.instruction("jae __rt_data_uri_open_fd");                           // higher ones report no data: metadata
+    emitter.instruction("shl r10, 4");                                          // entry offset = fd * 16
+    abi::emit_symbol_address(emitter, "r11", "_data_uri_urls");
+    emitter.instruction("mov QWORD PTR [r11 + r10], rax");                      // remember the URL pointer for this descriptor
+    emitter.instruction("mov QWORD PTR [r11 + r10 + 8], rdx");                  // and its length
+    emitter.label("__rt_data_uri_open_fd");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 24]");                       // the descriptor
     emitter.instruction("jmp __rt_data_uri_open_ret");                          // return the descriptor
     emitter.label("__rt_data_uri_open_fail");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the URL pointer

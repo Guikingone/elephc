@@ -1510,6 +1510,8 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".p2align 3\n.globl _cstr2_cap\n_cstr2_cap:\n    .quad 4096\n");
     out.push_str(&comm_directive("_cstr_buf2_dynamic", 8, target));
     out.push_str(&comm_directive("_eof_flags", 256, target));
+    // The persisted `data:` URL of each open descriptor (pointer, length), for stream_get_meta_data().
+    out.push_str(&comm_directive("_data_uri_urls", 256 * 16, target));
     // `__rt_tmpfile` resolves TMPDIR once per process, as php does: its length + 1 (0 while
     // unresolved) and a copy of the first 240 bytes that later `putenv()` calls cannot move.
     out.push_str(&comm_directive("_tmpfile_tmpdir_state", 8, target));
@@ -2391,6 +2393,10 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _meta_wrapper_userspace\n_meta_wrapper_userspace:\n    .ascii \"user-space\"\n");
     out.push_str(".globl _meta_mode_rb\n_meta_mode_rb:\n    .ascii \"rb\"\n");
     out.push_str(".globl _meta_mode_r\n_meta_mode_r:\n    .ascii \"r\"\n");
+    out.push_str(".globl _meta_key_mediatype\n_meta_key_mediatype:\n    .ascii \"mediatype\"\n");
+    out.push_str(".globl _meta_key_base64\n_meta_key_base64:\n    .ascii \"base64\"\n");
+    out.push_str(".globl _meta_wrapper_rfc2397\n_meta_wrapper_rfc2397:\n    .ascii \"RFC2397\"\n");
+    out.push_str(".globl _data_uri_b64_tag\n_data_uri_b64_tag:\n    .ascii \";base64\"\n");
     out.push_str(".globl _meta_mode_w\n_meta_mode_w:\n    .ascii \"w\"\n");
     out.push_str(".globl _meta_mode_rw\n_meta_mode_rw:\n    .ascii \"r+\"\n");
     out.push_str(".p2align 3\n");

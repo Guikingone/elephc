@@ -70,6 +70,7 @@ fn emit_close_loaded_stream_fd(ctx: &mut FunctionContext<'_>) {
         ctx.emitter.instruction("mov rdi, rax");                                // pass the descriptor to the user-filter teardown helper
     }
     abi::emit_call_label(ctx.emitter, "__rt_user_filter_close_fd");
+    abi::emit_call_label(ctx.emitter, "__rt_data_uri_forget_fd");               // drop the URL a data: stream stored for stream_get_meta_data()
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_symbol_address(ctx.emitter, "x9", "_stream_read_filters");
