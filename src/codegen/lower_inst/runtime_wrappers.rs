@@ -664,13 +664,7 @@ impl WrapperData<'_> {
 /// itself has a fixed arity (`array_map` takes a callback and one array; the n-ary zip, the
 /// n-ary merge and the recursive merge are lowered by the call, not by the helper).
 fn forwards_variadic_pack(name: &str) -> bool {
-    use crate::ir::RuntimeFnId as F;
-    crate::builtins::registry::lookup(name).is_some_and(|def| {
-        [F::ArrayMerge, F::ArrayMap, F::ArrayMergeRecursive].into_iter().any(|id| {
-            def.spec.semantics.runtime_functions
-                == crate::builtins::semantics::BuiltinRuntimeFunctions::One(id)
-        })
-    })
+    crate::builtins::registry::packs_variadic_operands(name)
 }
 
 /// Returns whether a builtin wrapper's body is a full semantic lowering, which interns freely.

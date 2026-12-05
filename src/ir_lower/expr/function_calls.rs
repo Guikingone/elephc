@@ -1832,6 +1832,19 @@ pub(super) fn resolve_registry_builtin_result_type(
         checked,
         def.return_type,
     );
+    // A call no checker pass named (a synthesized one, such as a prelude wrapper's, carries a
+    // dummy span) is typed by the routine a checked call goes through, never by the declared type,
+    // whose representation the call's own result need not have.
+    let checked = checked.or_else(|| {
+        (matches!(
+            def.spec.semantics.result_type,
+            crate::builtins::semantics::BuiltinResultType::Checked
+        ) && span.line == 0
+            && !args.is_empty()
+            && args.len() == operands.len())
+        .then(|| super::direct_call_result_type(ctx, name, args, operands, span))
+        .flatten()
+    });
     let arg_types = operands
         .iter()
         .map(|operand| ctx.builder.value_php_type(*operand))

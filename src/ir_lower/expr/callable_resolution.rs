@@ -221,6 +221,30 @@ pub(super) fn lower_static_callable_call(
             {
                 return Some(value);
             }
+            // A variadic builtin handed more operands than its runtime call takes
+            // (`$n = 'array_map'; $n($f, $a, $b)`) is lowered as the written-out call is.
+            // The same holds for a builtin whose result type follows a literal selector
+            // (`count_chars` mode) handed a selector known only at run time.
+            let runtime_selector =
+                crate::builtin_callable_prelude::literal_selector_builtin(&function_name)
+                    .is_some_and(|(position, _, _)| {
+                        callback_args
+                            .get(position)
+                            .is_some_and(|arg| !matches!(arg.kind, ExprKind::IntLiteral(_)))
+                    });
+            if runtime_selector
+                || crate::builtins::registry::operands_exceed_variadic_runtime_call(
+                    &function_name,
+                    callback_args.len(),
+                )
+            {
+                return Some(lower_function_call(
+                    ctx,
+                    &crate::names::Name::unqualified(&function_name),
+                    callback_args,
+                    expr,
+                ));
+            }
             // `call_user_func('array_walk_recursive', ...)` takes the PHP helpers a direct call
             // does: the native walkers only read some element shapes and refused the others.
             if matches!(

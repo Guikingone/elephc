@@ -458,6 +458,35 @@ fn arity_bounds_for_def(def: &BuiltinDef) -> (usize, Option<usize>) {
     (min, max)
 }
 
+/// Returns whether a variadic builtin's trailing operands are consumed by the call lowering, not
+/// by the runtime call: `array_map` takes a callback and one array, and the n-ary zip, the n-ary
+/// merge and the recursive merge are built by the call, so a caller holding more operands than
+/// the runtime function takes must go through the direct-call lowering.
+pub fn packs_variadic_operands(name: &str) -> bool {
+    use crate::ir::RuntimeFnId as F;
+    lookup(name).is_some_and(|def| {
+        [F::ArrayMerge, F::ArrayMap, F::ArrayMergeRecursive].into_iter().any(|id| {
+            def.spec.semantics.runtime_functions
+                == crate::builtins::semantics::BuiltinRuntimeFunctions::One(id)
+        })
+    })
+}
+
+/// Returns whether `count` operands of a variadic builtin cannot be handed to its runtime call as
+/// they are: `array_map` takes two (a third operand is another array to zip), and the recursive
+/// merge takes two (any other count is built by the call lowering).
+pub fn operands_exceed_variadic_runtime_call(name: &str, count: usize) -> bool {
+    let Some(def) = lookup(name) else {
+        return false;
+    };
+    let is = |id| {
+        def.spec.semantics.runtime_functions
+            == crate::builtins::semantics::BuiltinRuntimeFunctions::One(id)
+    };
+    (is(crate::ir::RuntimeFnId::ArrayMap) && count > 2)
+        || (is(crate::ir::RuntimeFnId::ArrayMergeRecursive) && count != 2)
+}
+
 /// Returns the arity bounds enforced by semantic checking and typed EIR calls.
 pub fn enforced_arity_bounds(name: &str) -> Option<(usize, Option<usize>)> {
     let def = lookup(name)?;

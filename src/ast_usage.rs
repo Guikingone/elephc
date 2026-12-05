@@ -973,6 +973,22 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             if value.eq_ignore_ascii_case("array_merge") {
                 record_name(usage, value);
             }
+            // The same holds for every builtin whose lowering redirects some operand shape to a
+            // helper: a name in a string may be called with any of them.
+            let key = value.to_ascii_lowercase();
+            if value.len() <= 64 && crate::builtins::registry::lookup(&key).is_some() {
+                crate::array_gradual_prelude::record_call_shape(
+                    &mut |helper| record_name(usage, helper),
+                    &key,
+                    &[],
+                );
+                if let Some(helper) = crate::array_gradual_prelude::callable_wrapper_helper(&key) {
+                    record_name(usage, helper);
+                }
+                if key == "array_map" {
+                    record_name(usage, crate::array_map_prelude::ARRAY_MAP_MULTI_NAME);
+                }
+            }
         }
         ExprKind::IntLiteral(_)
         | ExprKind::FloatLiteral(_)

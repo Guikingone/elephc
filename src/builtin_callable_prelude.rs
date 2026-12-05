@@ -38,6 +38,20 @@ const WRAPPER_PREFIX: &str = "__elephc_callable_";
 const LITERAL_ARGUMENT_BUILTINS: [&str; 6] =
     ["array_chunk", "array_reverse", "array_slice", "class_implements", "class_parents", "class_uses"];
 
+/// The selector parameter a builtin's result type follows, as `(position, accepted values,
+/// one rejected value)`. Such a builtin compiles only with a literal selector, so its wrapper
+/// calls it once per accepted value, picked by the run-time selector; the rejected value reaches
+/// php's own `ValueError`.
+pub fn literal_selector_builtin(name: &str) -> Option<(usize, &'static [i64], i64)> {
+    match name {
+        // `$mode` of `count_chars`: tallies for 0..=2, strings for 3 and 4.
+        "count_chars" => Some((1, &[0, 1, 2, 3, 4], 5)),
+        // `$format` of `str_word_count`: count, list, keyed list.
+        "str_word_count" => Some((1, &[0, 1, 2], 3)),
+        _ => None,
+    }
+}
+
 /// Variadic set operations that fold left over their operands: `f($a, $b, $c)` is
 /// `f(f($a, $b), $c)`, so a wrapper over the packed operands is a loop of two-array calls.
 const FOLDED_SET_BUILTINS: [&str; 7] = [
@@ -260,6 +274,29 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
         ));
     }
     let folded = folded_body.is_some();
+    if let Some((position, accepted, rejected)) = literal_selector_builtin(name) {
+        let selector = contract.params.get(position)?.name;
+        let call_with = |value: i64| {
+            let mut forwarded = args.clone();
+            forwarded[position] = Expr::new(ExprKind::IntLiteral(value), span);
+            Stmt::new(StmtKind::Return(Some(Expr::new(
+                ExprKind::FunctionCall { name: global_name(name), args: forwarded },
+                span,
+            ))), span)
+        };
+        let mut body: Vec<Stmt> = accepted.iter().map(|value| Stmt::new(StmtKind::If {
+            condition: Expr::new(ExprKind::BinaryOp {
+                left: Box::new(variable(selector)),
+                op: crate::parser::ast::BinOp::StrictEq,
+                right: Box::new(Expr::new(ExprKind::IntLiteral(*value), span)),
+            }, span),
+            then_body: vec![call_with(*value)],
+            elseif_clauses: Vec::new(),
+            else_body: None,
+        }, span)).collect();
+        body.push(call_with(rejected));
+        folded_body = Some(body);
+    }
     let body = folded_body.unwrap_or_else(|| {
         let call = Expr::new(
             ExprKind::FunctionCall { name: global_name(name), args },

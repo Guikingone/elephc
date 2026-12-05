@@ -53,6 +53,14 @@ pub(super) fn lower_gradual_array_call(
         "array_pad" => (args.len() == 3 && filed_type(ctx, expr).is_some_and(PhpType::is_php_array))
             .then(|| call_helper(ctx, prelude::ARRAY_PAD_NAME, args, expr)),
         "array_reverse" => lower_array_reverse(ctx, args, expr),
+        // A selector known only at run time (a callee named by a variable): the builtin's
+        // callable wrapper calls it once per accepted selector value.
+        "count_chars" | "str_word_count" => {
+            let (position, _, _) = crate::builtin_callable_prelude::literal_selector_builtin(&builtin)?;
+            args.get(position)
+                .is_some_and(|arg| !matches!(arg.kind, ExprKind::IntLiteral(_)))
+                .then(|| call_helper(ctx, &format!("__elephc_callable_{builtin}"), args, expr))
+        }
         "iterator_to_array" => lower_scalar_iterator_source(ctx, args, expr),
         "pcntl_sigprocmask" | "pcntl_sigwaitinfo" | "pcntl_sigtimedwait" => {
             lower_gradual_signal_set(ctx, &builtin, name, args, expr)
@@ -190,8 +198,10 @@ fn lower_array_merge_recursive(
     args: &[Expr],
     expr: &Expr,
 ) -> Option<LoweredValue> {
+    // Any count but two is built by the helper whatever the checker filed for this site: a callee
+    // named by a variable has no filed result, and the native merge takes exactly two operands.
     if args.iter().any(|arg| matches!(arg.kind, ExprKind::NamedArg { .. }))
-        || !filed_type(ctx, expr).is_some_and(PhpType::is_php_array)
+        || (args.len() == 2 && !filed_type(ctx, expr).is_some_and(PhpType::is_php_array))
     {
         return None;
     }

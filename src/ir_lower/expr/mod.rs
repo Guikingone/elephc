@@ -979,6 +979,12 @@ fn static_callable_builtin_result_type(
     operands: &[crate::ir::ValueId],
     span: Span,
 ) -> PhpType {
+    // Both callers emit the call right after this answer. A callee named by a variable never met
+    // the checker's arity rule, and a count outside it reaches the backend as a call with the
+    // wrong operand count: report the diagnostic the written-out call gives instead.
+    if let Err(error) = crate::builtins::registry::check_arity(name, operands.len(), span) {
+        crate::ir_lower::diagnostics::refuse(span, &error.message);
+    }
     // The checker's result for THIS span is authoritative here just as it is for a builtin
     // written out at its own call site: a first-class callable to a builtin resolves to a direct
     // call, so the site has its own argument types and the contract has already answered from
@@ -1001,7 +1007,7 @@ fn static_callable_builtin_result_type(
     // A callee named by a variable was invisible to the checker, so no result was filed. Ask the
     // very routine a direct call goes through, over the operands' types, so every builtin is
     // typed as its written-out call would be.
-    let checked = checked.or_else(|| direct_call_result_type(ctx, name, operands, span));
+    let checked = checked.or_else(|| direct_call_result_type(ctx, name, &[], operands, span));
     resolve_registry_builtin_result_type(ctx, name, &[], operands, span, checked)
         .unwrap_or_else(|| call_return_type(ctx, name, operands))
 }
@@ -1010,9 +1016,14 @@ fn static_callable_builtin_result_type(
 /// builtin routine over hidden variables carrying the operands' types. `None` when the builtin is
 /// unknown, the routine declines, or it rejects these operands (the caller then keeps its
 /// representation-safe fallback).
-fn direct_call_result_type(
+///
+/// `source` is the call's written arguments when they map one to one onto `operands`: a literal
+/// stays a literal (a result type that follows a literal selector reads it), anything else is
+/// replaced by a hidden binding of the operand's type.
+pub(super) fn direct_call_result_type(
     ctx: &LoweringContext<'_, '_>,
     name: &str,
+    source: &[Expr],
     operands: &[crate::ir::ValueId],
     span: Span,
 ) -> Option<PhpType> {
@@ -1020,6 +1031,20 @@ fn direct_call_result_type(
     let mut env = crate::types::TypeEnv::default();
     let mut args = Vec::with_capacity(operands.len());
     for (index, operand) in operands.iter().enumerate() {
+        if let Some(literal) = source.get(index).filter(|written| {
+            source.len() == operands.len()
+                && matches!(
+                    written.kind,
+                    ExprKind::IntLiteral(_)
+                        | ExprKind::StringLiteral(_)
+                        | ExprKind::FloatLiteral(_)
+                        | ExprKind::BoolLiteral(_)
+                        | ExprKind::Null
+                )
+        }) {
+            args.push(literal.clone());
+            continue;
+        }
         // A name starting with \u{1} is a compiler-owned binding the checker reads as is: no
         // "may be unbound" null joins the operand's type.
         let variable = format!("\u{1}callable_operand{index}");

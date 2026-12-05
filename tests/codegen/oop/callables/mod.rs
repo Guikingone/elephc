@@ -9,6 +9,7 @@
 
 use super::*;
 
+mod builtins_through_a_variable;
 mod functions_and_builtins;
 mod methods;
 mod variadics;
