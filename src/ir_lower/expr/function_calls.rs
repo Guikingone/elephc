@@ -1840,6 +1840,10 @@ pub(super) fn resolve_registry_builtin_result_type(
             def.spec.semantics.result_type,
             crate::builtins::semantics::BuiltinResultType::Checked
         ) && span.line == 0
+            // A compiler-internal builtin (`__elephc_*`) has one fixed representation its
+            // lowering emits whatever the checker names it: the eval reflector's class build
+            // is checked as the `ReflectionClass` it stands for but returns a boxed Mixed.
+            && !name.starts_with("__elephc_")
             && !args.is_empty()
             && args.len() == operands.len())
         .then(|| super::direct_call_result_type(ctx, name, args, operands, span))
