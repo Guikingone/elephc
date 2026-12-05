@@ -69,6 +69,9 @@ const VERDICT_COERCE: i64 = 1;
 /// Readable part of a coercion helper's entry symbol.
 const COERCE_PREFIX: &str = "typed_prop_coerce";
 
+/// Key part of the helper judging a STRICT assignment through a reference held by a property.
+const REFERENCE_STRICT_MARK: &str = "refstrict";
+
 /// The cache key of the helper enforcing `php_type`.
 fn helper_key(php_type: &PhpType, strict: bool) -> String {
     if strict {
@@ -162,6 +165,48 @@ pub(super) fn emit_guard_call(
     emit_descriptor_address(ctx, descriptor_reg, &descriptor)?;
     abi::emit_call_label(ctx.emitter, &label);
     Ok(())
+}
+
+/// Judges a candidate for a reference held by a typed property against the DECLARED type.
+///
+/// `slot.php_type` is the boxed candidate storage (`mixed`) and `slot.reference_declaration` the
+/// declaration, so the shared helper must be keyed and planned from the latter, in the
+/// assignment's strictness; planning from the storage type accepted every value. The arms that
+/// build a replacement value stay at the site, planned by the caller (`actions`).
+pub(super) fn emit_reference_guard(
+    ctx: &mut FunctionContext<'_>,
+    value: ValueId,
+    slot: &PropertySlot,
+    actions: &[TagAction],
+    strict: bool,
+) -> Result<Option<String>> {
+    let mut judged = slot.clone();
+    if let Some(declared) = judged.reference_declaration.take() {
+        judged.php_type = declared;
+    }
+    if strict {
+        let key = format!("{}:{}:{:?}", HELPER_PREFIX, REFERENCE_STRICT_MARK, judged.php_type);
+        let label = ctx.keyed_global_label(&key, HELPER_PREFIX);
+        ctx.shared.request_property_guard_helper(&key, &label, &judged.php_type, true);
+        load_value_to_first_int_arg(ctx, value)?;
+        let descriptor = refusal_descriptor(ctx, &judged, true);
+        let descriptor_reg = abi::int_arg_reg_name(ctx.emitter.target, 1);
+        emit_descriptor_address(ctx, descriptor_reg, &descriptor)?;
+        abi::emit_call_label(ctx.emitter, &label);
+    } else {
+        emit_guard_call(ctx, value, &judged, false, true)?;
+    }
+    // The helper only refuses. Whether a replacement is built is the arms' own decision, from the
+    // tag: the weak plan accepts values (numeric strings, ints into floats) the candidate converts.
+    if !actions.iter().any(produces_value) {
+        return Ok(None);
+    }
+    let fragment = label_fragment(&slot.property);
+    let accept_label = ctx.next_label(&format!("typed_prop_accept_{}", fragment));
+    let done_label = ctx.next_label(&format!("typed_prop_coerced_{}", fragment));
+    emit_coercion_arms(ctx, ArmHost::Site(value), slot, actions, &accept_label, &done_label)?;
+    ctx.emitter.label(&accept_label);
+    Ok(Some(done_label))
 }
 
 /// Emits the call to the shared guard, and the site-side coercion arms when the type has any.
@@ -487,9 +532,9 @@ pub(in crate::codegen) fn emit_pending_property_guard_helpers(
             &format!("--- shared typed-property guard: {} ---", pending.label),
             |ctx| {
                 if !pending.key.starts_with(COERCE_PREFIX) {
-                    emit_helper_body(ctx, &slot, false, pending.strict)
+                    emit_helper_body(ctx, &slot, false, pending.strict, pending.key.contains(REFERENCE_STRICT_MARK))
                 } else if pending.key.contains(":store:") {
-                    emit_helper_body(ctx, &slot, true, false)
+                    emit_helper_body(ctx, &slot, true, false, false)
                 } else {
                     emit_coerce_body(ctx, &slot)
                 }
@@ -507,8 +552,18 @@ fn emit_helper_body(
     slot: &PropertySlot,
     merged: bool,
     strict: bool,
+    reference_strict: bool,
 ) -> Result<()> {
-    let planned = if strict { plan_strict_tag_actions(slot) } else { plan_tag_actions(ctx, slot)? };
+    let planned = if reference_strict {
+        // A strict assignment through a reference judges every declaration shape (objects and
+        // arrays included) from the weak plan, keeping exact members and int-to-float widening.
+        plan_tag_actions(ctx, slot)?
+            .map(|weak| super::reference_coercion::strict_actions(&slot.php_type, &weak))
+    } else if strict {
+        plan_strict_tag_actions(slot)
+    } else {
+        plan_tag_actions(ctx, slot)?
+    };
     let Some(actions) = planned else {
         return Err(CodegenIrError::unsupported(format!(
             "typed property guard for PHP type {:?}",
