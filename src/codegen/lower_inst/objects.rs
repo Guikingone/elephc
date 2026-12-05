@@ -372,6 +372,7 @@ pub(in crate::codegen) fn emit_pending_property_guard_helpers(
     data: &mut crate::codegen::data_section::DataSection,
     shared: &mut crate::codegen::shared_state::SharedCodegenState,
 ) -> Result<()> {
+    super::descriptor_entries::emit_pending_instance_method_entries(emitter, shared);
     loop {
         mixed_property_type_guard::emit_pending_property_guard_helpers(module, emitter, data, shared)?;
         if !outlined_dynamic_property::emit_pending_dynamic_property_helpers(
