@@ -1042,6 +1042,14 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
             append_box_to_saved_array(ctx, true);
             continue;
         }
+        if ctx.is_by_ref_param_slot(slot) {
+            // A by-reference parameter's box IS the shared reference cell: borrowing it left the
+            // trace a second owner of the caller's cell, so a later `clone` of the object that
+            // holds it saw an aliased property instead of a lone one (php records the value).
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_clone");
+            append_box_to_saved_array(ctx, true);
+            continue;
+        }
         emit_append_boxed_parameter_or_null(ctx);
     }
     // php lists a variadic's surplus arguments as ordinary entries after the fixed ones, so a
