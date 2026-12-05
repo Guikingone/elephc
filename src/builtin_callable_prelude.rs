@@ -169,6 +169,16 @@ pub fn inject_if_used(
     if wrappers.is_empty() {
         return Ok(program);
     }
+    // `unpack`'s wrapper forwards its run-time format to the AST-built decoder, which has to be
+    // declared next to it unless a call site already brought it in.
+    let wants_unpack_helper = wrappers.iter().any(|wrapper| {
+        matches!(&wrapper.kind, StmtKind::FunctionDecl { name, .. }
+            if name == &format!("{WRAPPER_PREFIX}unpack"))
+    }) && !declared_functions.contains(crate::unpack_prelude::UNPACK_HELPER);
+    let mut wrappers = wrappers;
+    if wants_unpack_helper {
+        wrappers.extend(crate::unpack_prelude::unpack_declarations());
+    }
     let mut combined = crate::name_resolver::resolve(wrappers)?;
     inventory.record_program(GROUP, &combined);
     combined.extend(program);
@@ -298,8 +308,10 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
         folded_body = Some(body);
     }
     let body = folded_body.unwrap_or_else(|| {
+        // The format of `unpack` is a parameter here, which only the AST-built decoder handles.
+        let target = if name == "unpack" { crate::unpack_prelude::UNPACK_HELPER } else { name };
         let call = Expr::new(
-            ExprKind::FunctionCall { name: global_name(name), args },
+            ExprKind::FunctionCall { name: global_name(target), args },
             span,
         );
         vec![Stmt::new(StmtKind::Return(Some(call)), span)]

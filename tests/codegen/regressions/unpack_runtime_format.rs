@@ -146,3 +146,17 @@ W: unpack(): Type @: outside of string
 "####
     );
 }
+
+/// `unpack` named by a string reaches the same decoder with the run-time format its wrapper
+/// receives, as php's `$f = 'unpack'; $f(...)` does.
+#[test]
+fn test_unpack_named_by_a_string_matches_php() {
+    let out = compile_and_run(
+        r####"<?php
+$f = 'unpack';
+echo json_encode($f("n2/Cc", "\x00\x01\x00\x02\x07")), "\n";
+echo json_encode(array_map('unpack', ["Na"], ["\x00\x00\x00\x05"])), "\n";
+"####,
+    );
+    assert_eq!(out, "{\"1\":1,\"2\":2,\"c\":7}\n[{\"a\":5}]\n");
+}
