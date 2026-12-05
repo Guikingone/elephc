@@ -695,7 +695,9 @@ impl Checker {
         {
             return false;
         }
-        let Some((callee, param)) = php_callee_label(context) else {
+        let Some((callee, param)) = php_callee_label(context).or_else(|| {
+            php_variadic_callee_label(context).map(|callee| (callee, String::new()))
+        }) else {
             return false;
         };
         let Some(given) = self.definite_param_mismatch_given(expected, actual, arg) else {
@@ -717,11 +719,12 @@ impl Checker {
         }
         let callee = self.declaring_callee_label(callee);
         let internal_callee = self.callee_is_php_internal(&callee);
+        let param_label = if param.is_empty() { String::new() } else { format!(" (${})", param) };
         let message = format!(
-            "{}(): Argument #{} (${}) must be of type {}, {} given",
+            "{}(): Argument #{}{} must be of type {}, {} given",
             callee,
             self.binding_position,
-            param,
+            param_label,
             if expected.is_php_array() {
                 "array".to_string()
             } else {
@@ -1270,16 +1273,16 @@ impl Checker {
         arg: &Expr,
         context: &str,
         position: usize,
-    ) -> Result<(), CompileError> {
+    ) -> Result<bool, CompileError> {
         let Err(err) = self.require_strict_types_param_binding(expected, actual, arg.span, context)
         else {
-            return Ok(());
+            return Ok(false);
         };
         let outer_position = self.binding_position;
         self.binding_position = position;
         let deferred = self.defer_definite_param_mismatch(expected, actual, arg, context, false);
         self.binding_position = outer_position;
-        if deferred { Ok(()) } else { Err(err) }
+        if deferred { Ok(true) } else { Err(err) }
     }
 
     /// Applies `declare(strict_types=1)` to the elements of fully static positional unpacks.
@@ -1323,7 +1326,20 @@ impl Checker {
                 continue;
             }
             let actual = self.infer_type(arg, caller_env)?;
-            self.require_strict_types_param_binding(&expected, &actual, arg.span, &context)?;
+            if let Err(err) =
+                self.require_strict_types_param_binding(&expected, &actual, arg.span, &context)
+            {
+                // php binds the unpacked element when the call RUNS and throws there.
+                let outer_position = self.binding_position;
+                self.binding_position = position + 1;
+                let deferred =
+                    self.defer_definite_param_mismatch(&expected, &actual, arg, &context, false);
+                self.binding_position = outer_position;
+                if deferred {
+                    continue;
+                }
+                return Err(err);
+            }
             // The scalar rule above only judges scalar-to-scalar pairs. A scalar, `false` or
             // `null` element unpacked into a declared type with no compatible member (`int` or
             // `false` into `array|string|null`, `null` into `string`) is a TypeError too.
@@ -1940,6 +1956,14 @@ impl Checker {
 ///
 /// Returns `None` for contexts php words differently (variadic collectors, closures), which keep
 /// their compile-time diagnostic.
+/// The callee php names for a VARIADIC collector context (`Function 'f' variadic parameter $rest`).
+/// php words a rejected variadic argument without a parameter name (`Argument #3 must be of type
+/// ...`), so only the callee is returned.
+fn php_variadic_callee_label(context: &str) -> Option<String> {
+    let (head, param) = context.rsplit_once(" variadic parameter $")?;
+    php_callee_label(&format!("{head} parameter ${param}")).map(|(callee, _)| callee)
+}
+
 fn php_callee_label(context: &str) -> Option<(String, String)> {
     let (head, param) = context.rsplit_once(" parameter $")?;
     if head.ends_with(" variadic") || param.contains(' ') {

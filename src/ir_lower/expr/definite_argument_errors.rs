@@ -29,6 +29,9 @@ pub(super) fn lower_definite_argument_mismatch(
         | ExprKind::NewObject { args, .. }
         | ExprKind::NewScopedObject { args, .. } => (None, args),
         ExprKind::MethodCall { object, args, .. } => (Some(object), args),
+        // `$f(...)` and `(expr)(...)` bind in the callee when the call runs, like a named call.
+        ExprKind::ClosureCall { args, .. } => (None, args),
+        ExprKind::ExprCall { callee, args } => (Some(callee), args),
         _ => return None,
     };
     let scope = ctx.loop_storage_scope.clone();
@@ -37,7 +40,20 @@ pub(super) fn lower_definite_argument_mismatch(
             ExprKind::NamedArg { value, .. } => value,
             _ => arg,
         };
-        [arg.span, inner.span].into_iter().find_map(|span| {
+        // An unpacked literal (`...[0]`) or the argument list of `call_user_func_array(f, [0])`
+        // records the mismatch on the element it binds.
+        let elements: &[Expr] = match &inner.kind {
+            ExprKind::Spread(spread) => match &spread.kind {
+                ExprKind::ArrayLiteral(items) => items,
+                _ => &[],
+            },
+            ExprKind::ArrayLiteral(items) => items,
+            _ => &[],
+        };
+        [arg.span, inner.span]
+            .into_iter()
+            .chain(elements.iter().map(|element| element.span))
+            .find_map(|span| {
             match ctx.throw_access_sites.get(&(scope.clone(), span)).map(|info| &info.kind) {
                 Some(crate::types::ThrowAccessKind::CallArgumentType {
                     message,

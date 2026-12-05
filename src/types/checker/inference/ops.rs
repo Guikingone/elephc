@@ -837,13 +837,22 @@ impl Checker {
                 let strict_sig =
                     self.first_class_prelude_strict_adapter_signature(&target, &specialized_sig);
                 let validation_sig = strict_sig.as_ref().unwrap_or(&specialized_sig);
+                // php names the captured internal function in its TypeError, not the variable.
+                let callee_desc = match (&strict_sig, &target) {
+                    (Some(_), CallableTarget::Function(name)) => format!(
+                        "Function '{}'",
+                        self.canonical_function_name_folded(name.as_str())
+                            .unwrap_or_else(|| name.as_str().to_string())
+                    ),
+                    _ => format!("callable ${}", var),
+                };
                 if descriptor_args {
                     return self.check_known_callable_call_allowing_by_ref_spread(
                         validation_sig,
                         args,
                         expr.span,
                         env,
-                        &format!("callable ${}", var),
+                        &callee_desc,
                     );
                 }
                 return self.check_known_callable_call(
@@ -851,7 +860,7 @@ impl Checker {
                     args,
                     expr.span,
                     env,
-                    &format!("callable ${}", var),
+                    &callee_desc,
                 );
             }
             let specialized_sig = self.specialize_callable_var_sig_from_args(
@@ -1061,13 +1070,22 @@ impl Checker {
                         let strict_sig = self
                             .first_class_prelude_strict_adapter_signature(&target, &specialized_sig);
                         let validation_sig = strict_sig.as_ref().unwrap_or(&specialized_sig);
+                        // php names the captured internal function in its TypeError.
+                        let callee_desc = match (&strict_sig, &target) {
+                            (Some(_), CallableTarget::Function(name)) => format!(
+                                "Function '{}'",
+                                self.canonical_function_name_folded(name.as_str())
+                                    .unwrap_or_else(|| name.as_str().to_string())
+                            ),
+                            _ => format!("callable ${}", var_name),
+                        };
                         let ret_ty = if descriptor_args {
                             self.check_known_callable_call_allowing_by_ref_spread(
                                 validation_sig,
                                 args,
                                 expr.span,
                                 env,
-                                &format!("callable ${}", var_name),
+                                &callee_desc,
                             )?
                         } else {
                             self.check_known_callable_call(
@@ -1075,7 +1093,7 @@ impl Checker {
                                 args,
                                 expr.span,
                                 env,
-                                &format!("callable ${}", var_name),
+                                &callee_desc,
                             )?
                         };
                         return Ok(self.nullable_callable_result(ret_ty, nullable_callable));
@@ -1125,6 +1143,15 @@ impl Checker {
                     self.specialize_first_class_callable_target(target, args, expr.span, env)?
                 };
                 let strict_sig = self.first_class_prelude_strict_adapter_signature(target, &sig);
+                // php names the captured internal function in its TypeError.
+                let callee_desc = match (&strict_sig, target) {
+                    (Some(_), CallableTarget::Function(name)) => format!(
+                        "Function '{}'",
+                        self.canonical_function_name_folded(name.as_str())
+                            .unwrap_or_else(|| name.as_str().to_string())
+                    ),
+                    _ => "first-class callable".to_string(),
+                };
                 let sig = strict_sig.unwrap_or(sig);
                 let ret_ty = if descriptor_dispatch {
                     self.check_known_callable_call_allowing_by_ref_spread(
@@ -1132,7 +1159,7 @@ impl Checker {
                         args,
                         expr.span,
                         env,
-                        "first-class callable",
+                        &callee_desc,
                     )?
                 } else {
                     self.check_known_callable_call(
@@ -1140,7 +1167,7 @@ impl Checker {
                         args,
                         expr.span,
                         env,
-                        "first-class callable",
+                        &callee_desc,
                     )?
                 };
                 return Ok(self.nullable_callable_result(ret_ty, nullable_callable));

@@ -1741,12 +1741,18 @@ pub(crate) fn check_call_user_func_array(
         )?;
         if let Some(elems) = static_args.as_deref() {
             let strict_sig = checker.first_class_prelude_strict_adapter_signature(target, &sig);
+            let desc = adapter_callback_desc(
+                checker,
+                &strict_sig,
+                first_class_function_name(target),
+                "call_user_func_array() callback",
+            );
             let ret_ty = checker.check_known_callable_call_by_value(
                 strict_sig.as_ref().unwrap_or(&sig),
                 elems,
                 span,
                 env,
-                "call_user_func_array() callback",
+                &desc,
             )?;
             return Ok(ret_ty);
         }
@@ -1800,12 +1806,18 @@ pub(crate) fn check_call_user_func_array(
             if let Some(elems) = static_args.as_deref() {
                 let strict_sig =
                     checker.first_class_prelude_strict_adapter_signature(&target, &sig);
+                let desc = adapter_callback_desc(
+                    checker,
+                    &strict_sig,
+                    first_class_function_name(&target),
+                    "call_user_func_array() callback",
+                );
                 let ret_ty = checker.check_known_callable_call_by_value(
                     strict_sig.as_ref().unwrap_or(&sig),
                     elems,
                     span,
                     env,
-                    "call_user_func_array() callback",
+                    &desc,
                 )?;
                 return Ok(ret_ty);
             }
@@ -1889,12 +1901,18 @@ pub(crate) fn check_call_user_func_array(
             if let Some(elems) = static_args.as_deref() {
                 let strict_sig =
                     checker.prelude_strict_adapter_signature(Some(&cb_name), None, None, &sig);
+                let desc = adapter_callback_desc(
+                    checker,
+                    &strict_sig,
+                    Some(cb_name.as_str()),
+                    "call_user_func_array() callback",
+                );
                 let ret_ty = checker.check_known_callable_call_by_value(
                     strict_sig.as_ref().unwrap_or(&sig),
                     elems,
                     span,
                     env,
-                    "call_user_func_array() callback",
+                    &desc,
                 )?;
                 return Ok(ret_ty);
             }
@@ -2047,12 +2065,18 @@ pub(crate) fn check_call_user_func(
             )?
         };
         let strict_sig = checker.first_class_prelude_strict_adapter_signature(target, &sig);
+        let desc = adapter_callback_desc(
+            checker,
+            &strict_sig,
+            first_class_function_name(target),
+            "call_user_func() callback",
+        );
         let ret_ty = checker.check_known_callable_call_by_value(
             strict_sig.as_ref().unwrap_or(&sig),
             &args[1..],
             span,
             env,
-            "call_user_func() callback",
+            &desc,
         )?;
         return Ok(ret_ty);
     }
@@ -2090,12 +2114,18 @@ pub(crate) fn check_call_user_func(
                 .closure_return_types
                 .insert(var_name.clone(), sig.return_type.clone());
             let strict_sig = checker.first_class_prelude_strict_adapter_signature(&target, &sig);
+            let desc = adapter_callback_desc(
+                checker,
+                &strict_sig,
+                first_class_function_name(&target),
+                "call_user_func() callback",
+            );
             let ret_ty = checker.check_known_callable_call_by_value(
                 strict_sig.as_ref().unwrap_or(&sig),
                 &args[1..],
                 span,
                 env,
-                "call_user_func() callback",
+                &desc,
             )?;
             return Ok(ret_ty);
         }
@@ -2168,23 +2198,39 @@ pub(crate) fn check_call_user_func(
                     "call_user_func() callback",
                 );
             }
+            // A prelude function php implements internally (`setlocale()`) keeps its contract
+            // types under the caller's `strict_types`, like a direct call.
+            let strict_sig =
+                checker.prelude_strict_adapter_signature(Some(&cb_name), None, None, &sig);
+            let desc = adapter_callback_desc(
+                checker,
+                &strict_sig,
+                Some(cb_name.as_str()),
+                "call_user_func() callback",
+            );
             return checker.check_known_callable_call_by_value(
-                &sig,
+                strict_sig.as_ref().unwrap_or(&sig),
                 &args[1..],
                 span,
                 env,
-                "call_user_func() callback",
+                &desc,
             );
         }
         if let Some(sig) = checker.functions.get(cb_name.as_str()).cloned() {
             let strict_sig =
                 checker.prelude_strict_adapter_signature(Some(&cb_name), None, None, &sig);
+            let desc = adapter_callback_desc(
+                checker,
+                &strict_sig,
+                Some(cb_name.as_str()),
+                "call_user_func() callback",
+            );
             let ret_ty = checker.check_known_callable_call_by_value(
                 strict_sig.as_ref().unwrap_or(&sig),
                 &args[1..],
                 span,
                 env,
-                "call_user_func() callback",
+                &desc,
             )?;
             return Ok(ret_ty);
         }
@@ -2556,5 +2602,33 @@ fn walk_surplus_trimmed<'a>(
         &callback_args[..sig.params.len()]
     } else {
         callback_args
+    }
+}
+
+/// Names the callee of a callback call whose signature is a prelude strict adapter
+/// (`setlocale()`): php words its `TypeError` with the function (`setlocale(): Argument #2
+/// ($locales) ...`), so the validation context carries that name, not the callback label.
+fn adapter_callback_desc(
+    checker: &Checker,
+    strict_sig: &Option<FunctionSig>,
+    function: Option<&str>,
+    default: &str,
+) -> String {
+    match (strict_sig, function) {
+        (Some(_), Some(name)) => format!(
+            "Function '{}'",
+            checker
+                .canonical_function_name_folded(name)
+                .unwrap_or_else(|| name.to_string())
+        ),
+        _ => default.to_string(),
+    }
+}
+
+/// The function a first-class callable target names, if it names one.
+fn first_class_function_name(target: &CallableTarget) -> Option<&str> {
+    match target {
+        CallableTarget::Function(name) => Some(name.as_str()),
+        _ => None,
     }
 }
