@@ -1313,9 +1313,31 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _diag_wo_readfile\n_diag_wo_readfile:\n    .ascii \"Warning: readfile(\"\n");
     out.push_str(".globl _diag_wo_copy\n_diag_wo_copy:\n    .ascii \"Warning: copy(\"\n");
     out.push_str(".globl _diag_wo_mid\n_diag_wo_mid:\n    .ascii \"): Failed to open stream: \"\n");
+    // The unknown-wrapper warning and the always-known schemes, shared with the interpreter
+    // through `elephc_builtin_contract::stream_wrapper_names` so both print one wording.
+    {
+        use elephc_builtin_contract::stream_wrapper_names::{
+            KNOWN_WRAPPER_SCHEMES, UNKNOWN_WRAPPER_WARNING_END, UNKNOWN_WRAPPER_WARNING_MID,
+        };
+        let ascii = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+        out.push_str(&format!(
+            ".globl _diag_uw_mid\n_diag_uw_mid:\n    .ascii \"{}\"\n",
+            ascii(UNKNOWN_WRAPPER_WARNING_MID)
+        ));
+        out.push_str(&format!(
+            ".globl _diag_uw_end\n_diag_uw_end:\n    .ascii \"{}\"\n",
+            ascii(UNKNOWN_WRAPPER_WARNING_END)
+        ));
+        out.push_str(".globl _known_wrapper_schemes\n_known_wrapper_schemes:\n");
+        for scheme in KNOWN_WRAPPER_SCHEMES {
+            out.push_str(&format!("    .asciz \"{}\"\n", scheme));
+        }
+        out.push_str("    .byte 0\n");
+    }
     // A user wrapper whose stream_open refused: `"<Class>::stream_open" call failed`.
     out.push_str(".globl _diag_wo_q\n_diag_wo_q:\n    .ascii \"\\\"\"\n");
     out.push_str(".globl _diag_wo_callfail\n_diag_wo_callfail:\n    .ascii \"::stream_open\\\" call failed\\n\"\n");
+    out.push_str(".globl _diag_wo_notimpl\n_diag_wo_notimpl:\n    .ascii \"::stream_open\\\" is not implemented\\n\"\n");
     for (symbol, text) in [
         ("_diag_wo_r_op", "operation failed"),
         ("_diag_wo_r_noent", "No such file or directory"),

@@ -63,12 +63,6 @@ pub(crate) fn stream_scheme(path: &str) -> Option<String> {
     Some(path[..separator].to_ascii_lowercase())
 }
 
-/// The wrappers the interpreter knows; any other `scheme://` gets php's unknown-wrapper warning.
-const KNOWN_WRAPPER_SCHEMES: [&str; 12] = [
-    "file", "php", "data", "phar", "http", "https", "ftp", "ftps", "glob", "zip", "compress.zlib",
-    "compress.bzip2",
-];
-
 /// The warnings php prints when `function` cannot open `path`, one `\n`-terminated line each:
 /// `<function>(): Unable to find the wrapper "<scheme>" - did you forget ...` for an unknown
 /// scheme (which then falls back to the plain file named by the whole string), then
@@ -77,12 +71,12 @@ const KNOWN_WRAPPER_SCHEMES: [&str; 12] = [
 pub(crate) fn open_failure_warnings(function: &str, path: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     let scheme = stream_scheme(path);
-    let known = scheme.as_deref().map_or(true, |scheme| KNOWN_WRAPPER_SCHEMES.contains(&scheme));
+    let known = scheme.as_deref().map_or(true, elephc_builtin_contract::stream_wrapper_names::is_known_wrapper_scheme);
     if !known {
         let separator = path.find("://").unwrap_or(0);
-        warnings.push(format!(
-            "Warning: {function}(): Unable to find the wrapper \"{}\" - did you forget to enable it when you configured PHP?\n",
-            &path[..separator]
+        warnings.push(elephc_builtin_contract::stream_wrapper_names::unknown_wrapper_warning(
+            function,
+            &path[..separator],
         ));
     }
     let wrapped = known && scheme.as_deref().is_some_and(|scheme| scheme != "file");
