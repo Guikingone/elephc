@@ -45,6 +45,11 @@ const LITERAL_ARGUMENT_BUILTINS: [&str; 6] =
 const CALLER_SCOPE_BUILTINS: [&str; 5] =
     ["get_called_class", "func_get_args", "func_get_arg", "func_num_args", "get_defined_vars"];
 
+/// Whether `key` (a lower-cased builtin name) reads its caller's frame or scope, which no wrapper can answer.
+pub fn is_caller_scope_builtin(key: &str) -> bool {
+    CALLER_SCOPE_BUILTINS.contains(&key)
+}
+
 /// The builtin name a compiled function answers for, when it is one of these wrappers.
 pub fn builtin_name_of_wrapper(function: &str) -> Option<&str> {
     function.strip_prefix(WRAPPER_PREFIX)
@@ -108,10 +113,27 @@ pub fn inject_if_used(
     // call, and a function the program declares under one of their names (php refuses to redeclare a
     // visible one) answers that name itself.
     let strict = crate::strict_php::is_enabled();
+    // A wrapper calls its builtin directly, and a builtin backed by a compiler prelude lowers to
+    // that prelude's helper: a wrapper whose helpers are not declared (the string was only text,
+    // `text(...['strrev', 'xml_set_element_handler'])`) would call a function that does not
+    // exist, so it is not built. The helpers are declared when the program calls the builtin or
+    // names it where a declared `callable` keeps the string.
+    let declared_functions: std::collections::HashSet<String> = program
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::FunctionDecl { name, .. } => Some(name.trim_start_matches('\\').to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
     let wrappers: Vec<Stmt> = names
         .iter()
         .filter(|name| {
             crate::types::checker::builtins::is_php_visible_builtin_function_for_target(name, strict, target)
+        })
+        .filter(|name| {
+            crate::builtins::registry::callable_wrapper_prelude_helpers(name).iter().all(|helper| {
+                declared_functions.contains(&helper.to_ascii_lowercase())
+            })
         })
         .filter_map(|name| wrapper_of(name))
         .collect();

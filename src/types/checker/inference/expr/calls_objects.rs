@@ -293,9 +293,15 @@ impl Checker {
             }
             ExprKind::NamedArg { value, .. } => self.infer_type(value, env),
             ExprKind::ClosureCall { var, args } => {
+                if env.get(var.as_str()).is_none_or(|ty| {
+                    matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_) | PhpType::Array(_))
+                }) {
+                    self.mixed_reaches_declared_callable = true;
+                }
                 self.infer_closure_call_type(var, args, expr, env)
             }
             ExprKind::ExprCall { callee, args } => {
+                self.mixed_reaches_declared_callable = true;
                 self.infer_expr_call_type(callee, args, expr, env)
             }
             ExprKind::BinaryOp { left, op, right } => {
@@ -378,6 +384,12 @@ impl Checker {
                 self.infer_type(name_expr, env)?;
                 for arg in args {
                     self.infer_type(arg, env)?;
+                    // The constructor is unknown, so a literal may reach a `callable` parameter
+                    // where php calls the function it names: the dispatch has to link it, as for
+                    // a literal handed to a `mixed` parameter.
+                    if matches!(arg.kind, ExprKind::StringLiteral(_)) {
+                        self.record_declared_callable_literal_name(arg, env);
+                    }
                 }
                 Ok(PhpType::Mixed)
             }

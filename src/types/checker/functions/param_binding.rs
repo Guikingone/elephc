@@ -80,6 +80,13 @@ impl Checker {
         if !by_ref && *expected == PhpType::Void && actual.codegen_repr() == PhpType::Mixed {
             return Ok(());
         }
+        if !by_ref
+            && (*expected == PhpType::DeclaredCallable || expected.declares_callable())
+            && matches!(actual.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+            && !matches!(arg.kind, crate::parser::ast::ExprKind::StringLiteral(_))
+        {
+            self.mixed_reaches_declared_callable = true;
+        }
         if !by_ref && *expected == PhpType::DeclaredCallable {
             return self.require_declared_callable_arg(expected, actual, arg, env, context, owner);
         }
@@ -1774,6 +1781,24 @@ impl Checker {
     /// wrapper) for a name that may never be called. Such a builtin bound only this way stops
     /// with the runtime-only builtin error, like a name selected at run time.
     fn record_possible_callable_literal_name(&mut self, value: &Expr) {
+        if let Some(name) = Self::possible_callable_literal_name(value) {
+            self.declared_callable_names.insert(name);
+        }
+    }
+
+    /// Records a builtin named by a string literal handed to a callee no signature resolves
+    /// (a dynamic `new`, a runtime-dispatched method, a variable function).
+    ///
+    /// The callee may bind the literal to a declared `callable` parameter, so the builtin joins
+    /// the names a declared callable resolves and its libraries and prelude helpers are linked
+    /// as `name(...)` links them. Only a registry builtin counts: a user function is already
+    /// among the names, and caller-scope builtins have no standalone wrapper.
+    pub(crate) fn record_unresolved_callee_literal_builtin(&mut self, value: &Expr) {
+        // A compiler prelude's own unresolved calls name builtins too (`preg_*` among them);
+        // only the program's source decides what the binary links.
+        if !value.span.is_from_source() {
+            return;
+        }
         let crate::parser::ast::ExprKind::StringLiteral(name) = &value.kind else {
             return;
         };
@@ -1783,13 +1808,42 @@ impl Checker {
             return;
         };
         let key = crate::names::php_symbol_key(function.as_str().trim_start_matches('\\'));
+        if crate::builtins::registry::lookup(&key).is_none()
+            || crate::builtin_callable_prelude::is_caller_scope_builtin(&key)
+        {
+            return;
+        }
+        self.require_first_class_callable_builtin_libraries(&key);
+        self.declared_callable_names.insert(function.as_str().to_string());
+    }
+
+    /// The builtin a string literal names when its wrapper costs nothing beyond itself (see
+    /// [`Self::record_possible_callable_literal_name`]).
+    fn possible_callable_literal_name(value: &Expr) -> Option<String> {
+        let crate::parser::ast::ExprKind::StringLiteral(name) = &value.kind else {
+            return None;
+        };
+        let Some(crate::parser::ast::CallableTarget::Function(function)) =
+            crate::types::param_binding::callable_target_from_name(name)
+        else {
+            return None;
+        };
+        let key = crate::names::php_symbol_key(function.as_str().trim_start_matches('\\'));
         if crate::builtins::registry::lookup(&key).is_some_and(|def| {
             !crate::builtins::registry::builtin_requirements_are_empty(def)
                 || !crate::builtins::registry::callable_wrapper_prelude_helpers(&key).is_empty()
-        }) {
-            return;
+        }) || crate::builtin_callable_prelude::is_caller_scope_builtin(&key)
+        {
+            return None;
         }
-        self.declared_callable_names.insert(function.as_str().to_string());
+        Some(function.as_str().to_string())
+    }
+
+    /// Notes the builtin a list literal element names; see `list_builtin_names`.
+    pub(crate) fn note_list_builtin_name(&mut self, value: &Expr) {
+        if let Some(name) = Self::possible_callable_literal_name(value) {
+            self.list_builtin_names.insert(name);
+        }
     }
 
     fn register_bound_callable_param_sig(
@@ -2064,5 +2118,24 @@ echo apply($argc > 0 ? ($m = "addslashes") : "trim"), apply($argc > 0 ? ($s[0] =
         for name in ["ucfirst", "bin2hex", "sha1"] {
             assert!(!names.contains(name), "unexpected {name} in {names:?}");
         }
+    }
+
+    /// Verifies a literal handed to a `string` parameter of a function that declares a
+    /// `callable` return is recorded (the string may come back as the callable), while the same
+    /// call to a function returning `string` records nothing.
+    #[test]
+    fn records_literals_handed_to_a_callable_returning_function() {
+        let names = recorded_names(
+            r#"<?php
+function named(string $name): callable { return $name; }
+function plain(string $name): string { return $name; }
+$f = named($argc > 0 ? "strtoupper" : "strtolower");
+echo $f("a"), plain("ucwords");
+"#,
+        );
+        for name in ["strtoupper", "strtolower"] {
+            assert!(names.contains(name), "missing {name} in {names:?}");
+        }
+        assert!(!names.contains("ucwords"), "unexpected ucwords in {names:?}");
     }
 }

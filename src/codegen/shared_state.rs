@@ -46,6 +46,10 @@ pub(super) enum CaseTableForm {
     StaticByObject,
     /// Runtime string callables keyed by name.
     StringName,
+    /// The rows a boxed-callable selector scans for one case list and string origin.
+    NameScan(Option<u64>),
+    /// Marks a `NameScan` whose rows still need a runtime copy to record the origin.
+    NameScanOriginCopy(Option<u64>),
 }
 
 /// The lookup tables a class scope's callable-array instance candidates resolve through; see
@@ -404,6 +408,12 @@ pub(crate) struct SharedCodegenState {
     )>,
     /// How many of `callable_selectors` have been emitted.
     callable_selectors_emitted: usize,
+    /// Selectors a codegen worker asked for, left to the compiling thread (see
+    /// `request_callable_selector`).
+    postponed_selectors: Vec<(
+        crate::codegen::lower_inst::callables::SharedCallableSelectorKey,
+        String,
+    )>,
 }
 
 /// The instruction shape a shared untyped-receiver method-call helper repeats: the opcode, the
@@ -1053,6 +1063,7 @@ impl SharedCodegenState {
             instr_locations: Vec::new(),
             callable_selectors: Vec::new(),
             callable_selectors_emitted: 0,
+            postponed_selectors: Vec::new(),
         }
     }
 
@@ -1107,6 +1118,10 @@ impl SharedCodegenState {
     /// Returns the global label of `class_name`'s complete `ReflectionClass` builder,
     /// queuing the builder for emission the first time the class is asked for.
     pub(super) fn request_reflection_class_builder(&mut self, class_name: &str) -> String {
+        // The builder queue is module state like the callable-selector queue: a body a codegen
+        // worker emits would queue the builder on the worker's own copy, and the module would
+        // reference a label nobody emits. An unkeyed touch sends such a body to the serial pass.
+        self.touch_cache();
         let key = crate::names::php_symbol_key(class_name);
         if let Some((_, _, label)) =
             self.reflection_class_builders.iter().find(|(existing, _, _)| *existing == key)
@@ -1138,20 +1153,43 @@ impl SharedCodegenState {
         &mut self,
         key: &crate::codegen::lower_inst::callables::SharedCallableSelectorKey,
     ) -> String {
-        // The queue and its `_eir_callable_selector_<n>` labels are module state, not a keyed
-        // helper: a body emitted by a codegen worker would queue the selector on the worker's own
-        // copy and the module would call a label nobody emits. Counting it as an unkeyed touch
-        // sends such a body to the serial pass.
-        self.touch_cache();
+        // The label comes from the key's content, so every state spells one key the same way and
+        // a worker can hand its request to the compiling thread (which owns the selector bodies:
+        // they accumulate module-wide descriptor tables a worker must not partition).
+        self.touch_cache_keyed();
         // A selector expands the module's runtime-callable inventory, which can include the
         // `addcslashes()` builtin wrapper even when no direct EIR call names it.
         self.generated_runtime_features.addcslashes = true;
-        if let Some((_, label)) = self.callable_selectors.iter().find(|(existing, _)| existing == key) {
-            return label.clone();
+        let label = format!(
+            "_eir_callable_selector_{:012x}",
+            crate::codegen::context::helper_marker_scope(&format!("{key:?}"))
+        );
+        let known = |list: &[(crate::codegen::lower_inst::callables::SharedCallableSelectorKey, String)]| {
+            list.iter().any(|(existing, existing_label)| {
+                existing_label == &label && {
+                    debug_assert_eq!(existing, key, "two selector keys share the label {label}");
+                    true
+                }
+            })
+        };
+        if self.deferral_watermark.is_some() {
+            // A codegen worker: the body is emitted by the compiling thread, which receives the key.
+            if !known(&self.postponed_selectors) {
+                self.postponed_selectors.push((key.clone(), label.clone()));
+            }
+            return label;
         }
-        let label = format!("_eir_callable_selector_{}", self.callable_selectors.len());
-        self.callable_selectors.push((key.clone(), label.clone()));
+        if !known(&self.callable_selectors) {
+            self.callable_selectors.push((key.clone(), label.clone()));
+        }
         label
+    }
+
+    /// Hands over the selector keys this worker left to the compiling thread.
+    pub(super) fn take_postponed_selectors(
+        &mut self,
+    ) -> Vec<(crate::codegen::lower_inst::callables::SharedCallableSelectorKey, String)> {
+        std::mem::take(&mut self.postponed_selectors)
     }
 
     /// Takes the next requested shared callable selector that has not been emitted yet.
@@ -1545,16 +1583,6 @@ impl SharedCodegenState {
         self.shared_ref_cell_globals
             .get_or_insert_with(|| crate::superglobals::shared_ref_cell_globals(module))
             .contains(name)
-    }
-
-    /// Returns whether this module calls `pcntl_async_signals()`, computing it at most once.
-    pub(super) fn pcntl_async_signals(&mut self, compute: impl FnOnce() -> bool) -> bool {
-        *self.pcntl_async_signals.get_or_insert_with(compute)
-    }
-
-    /// Returns whether this module registers `pcntl_signal()` handlers, computed at most once.
-    pub(super) fn pcntl_signal_handlers(&mut self, compute: impl FnOnce() -> bool) -> bool {
-        *self.pcntl_signal_handlers.get_or_insert_with(compute)
     }
 
     /// Returns whether this module still declares the shutdown drain, computed at most once.
@@ -2086,13 +2114,6 @@ impl SharedCodegenState {
         self.preset = Some(std::sync::Arc::clone(preset));
     }
 
-    /// Publishes the module-wide eval metadata registration helper label.
-    pub(super) fn cache_eval_registration_helper(&mut self, label: String) {
-        self.touch_cache();
-        debug_assert!(self.eval_registration_helper.is_none());
-        self.eval_registration_helper = Some(label);
-    }
-
     /// Returns a previously emitted synthetic builtin wrapper for the same signature.
     pub(super) fn runtime_builtin_wrapper(
         &self,
@@ -2216,7 +2237,7 @@ mod invoker_fingerprint_tests {
     fn signatures(count: usize) -> Vec<FunctionSig> {
         (0..count)
             .map(|index| {
-                FunctionSig {
+                FunctionSig { decl_line: 0,
                     params: vec![(format!("p{index}"), PhpType::Int)],
                     param_type_exprs: vec![None],
                     param_attributes: vec![Vec::new()],
@@ -2289,6 +2310,33 @@ mod invoker_fingerprint_tests {
             shared.runtime_callable_invoker(&sigs[180], &[], false, false, &[], 0, None).as_deref(),
             Some("_inv_again")
         );
+    }
+}
+
+#[cfg(test)]
+mod worker_queue_touch_tests {
+    use super::SharedCodegenState;
+    use crate::codegen::platform::Target;
+    use crate::ir::Module;
+
+    /// Module-state queues a body fills (reflection class builders, shared callable selectors)
+    /// must register as a shared-cache touch: a parallel codegen worker emits into its own copy of
+    /// the state, so a body that queued without touching would be kept by the worker while the
+    /// module referenced a label nobody emits (the linker's undefined `_eir_callable_selector_0`).
+    #[test]
+    fn requesting_a_reflection_class_builder_counts_as_a_cache_touch() {
+        let module = Module::new(Target::parse("macos-aarch64").expect("target"));
+        let mut shared = SharedCodegenState::for_module(&module);
+        let before = shared.cache_touches();
+        let first = shared.request_reflection_class_builder("Alpha");
+        assert!(shared.cache_touches() > before, "a builder request is not a cache touch");
+        // A second worker asking for a different class gets its own queue entry, and a repeat
+        // request still counts, so every body that asks is sent to the serial pass.
+        let other = shared.request_reflection_class_builder("Beta");
+        let repeat = shared.request_reflection_class_builder("Alpha");
+        assert_ne!(first, other);
+        assert_eq!(first, repeat);
+        assert!(shared.cache_touches() >= before + 3);
     }
 }
 

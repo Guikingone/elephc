@@ -62,7 +62,7 @@ mod lazy_branches;
 mod pipe;
 mod assignments;
 mod ordinary_property_incdec;
-pub(crate) use ordinary_property_incdec::{marked_step_value as marked_incdec_step, step_value as step_incdec_value};
+pub(crate) use ordinary_property_incdec::marked_step_value as marked_incdec_step;
 mod ordinary_prefix_storage;
 mod native_xml_updates;
 mod static_dimension_incdec;
@@ -408,7 +408,7 @@ pub(crate) use property_fetch_for_write::{
 pub(crate) use string_concat::string_value_needs_persistence;
 pub(crate) use string_concat::persist_pending_string;
 pub(crate) use string_concat::{
-    cast_string_needs_owned_persist, persist_concat_lhs_if_rhs_can_reset, runtime_call_string_is_fresh,
+    persist_concat_lhs_if_rhs_can_reset, runtime_call_string_is_fresh,
     string_op_uses_scratch_storage,
 };
 pub(in crate::ir_lower) use assoc_array_literals::{
@@ -551,6 +551,17 @@ fn lower_expr_inner(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> LoweredVa
                     expr.span,
                     name.to_string(),
                 ));
+                // A top-level read of a name some function writes through `global $x` or
+                // `$GLOBALS['x']` (or binds by reference) reads the program-global storage that
+                // write created, whether or not this frame ever stored it.
+                if ctx.in_main
+                    && !ctx.has_local_slot(name)
+                    && ctx.all_global_var_names.contains(name)
+                    && !crate::superglobals::is_superglobal(name)
+                {
+                    ctx.declare_local(name, PhpType::Mixed);
+                    ctx.mark_local_initialized(name);
+                }
                 if ctx.has_local_slot(name)
                     || ctx.reads_from_eval_scope(name)
                     || ctx.has_eval_barrier()
@@ -777,7 +788,8 @@ fn closure_bind_to_as_static_bind(
     // A `mixed` receiver holding a closure (`$m = H::$hs["k"] ??= static function () {...}`) binds
     // the same way, but only in a world where nothing else answers `bindTo()`: an object of a
     // class declaring its own `bindTo` must keep its method call.
-    let receiver_repr = materialized_expr_type_for_merge(ctx, object).codegen_repr();
+    let receiver_type = materialized_expr_type_for_merge(ctx, object);
+    let receiver_repr = receiver_type.codegen_repr();
     let class_answers_bind_to = ctx
         .classes
         .iter()
@@ -806,7 +818,11 @@ fn closure_bind_to_as_static_bind(
             expr.span,
         ));
     }
-    let mixed_closure_receiver = receiver_repr == PhpType::Mixed && !class_answers_bind_to;
+    // A DECLARED `callable` value is stored boxed (its codegen repr is `Mixed`) but is still a
+    // callable value, which keeps the instance form below.
+    let mixed_closure_receiver = receiver_repr == PhpType::Mixed
+        && !class_answers_bind_to
+        && !matches!(receiver_type, PhpType::Callable | PhpType::DeclaredCallable);
     // A `callable` receiver keeps the instance form: `lower_closure_bind_method` classifies the
     // scope itself, and only the instance form retires a temporary receiver AFTER the receiver and
     // scope arguments, the order php destroys them in (`f()->bindTo(new A, new S)` runs `S`'s
@@ -1619,7 +1635,6 @@ fn lower_array_internal_pointer(
 pub(crate) use indexed_array_literals::ir_array_storage_type;
 pub(crate) use assoc_array_literals::merge_ir_assoc_value_type;
 pub(crate) use indexed_array_literals::merge_ir_indexed_element_type;
-pub(in crate::ir_lower) use assignments::lower_conditional_non_local_null_coalesce_assignment;
 
 /// Returns the plain local variable bound to a call's first declared parameter.
 ///

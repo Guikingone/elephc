@@ -120,9 +120,6 @@ pub(crate) use builtin_types::InterfaceDeclInfo;
 pub(crate) use schema::normalize_signature_default_receivers;
 pub(crate) use schema::normalize_lexical_callable_default;
 pub(crate) use builtin_types::REFLECTION_CLASS_NAMES;
-pub(crate) use builtin_types::{
-    reflection_virtual_property_backing_in, reflection_virtual_property_type_in,
-};
 use builtin_types::validate_magic_method_contracts;
 use schema::propagate_abstract_return_types;
 
@@ -211,6 +208,12 @@ pub(crate) struct Checker {
     /// string. Runtime string dispatch must reach each of them, including builtins it would
     /// not resolve from an arbitrary runtime name.
     pub declared_callable_names: std::collections::BTreeSet<String>,
+    /// Builtin names written as elements of a list literal. They join `declared_callable_names`
+    /// only when a `mixed` value reaches a declared `callable` boundary
+    /// (`mixed_reaches_declared_callable`): that read may hand any of them over.
+    pub list_builtin_names: std::collections::BTreeSet<String>,
+    /// Whether a non-literal `mixed` or union value was bound to a declared `callable`.
+    pub mixed_reaches_declared_callable: bool,
     /// Whether the statement currently being checked was written in a file that opened with
     /// `declare(strict_types=1)`.
     ///
@@ -716,17 +719,6 @@ pub(crate) struct Checker {
     finally_flow_frames: Vec<finally_flow::FinallyFlowFrame>,
     /// Actual RHS types observed while validating finally, keyed by body scope and source node.
     finally_assigned_value_types: HashMap<(String, usize), (Span, PhpType)>,
-    /// One frame per enclosing `break` target (loop or `switch`), innermost last, holding the
-    /// environment every `break` that leaves THAT construct carried out of it.
-    ///
-    /// A `break` is an exit edge of its target, and the environment after the construct has to
-    /// join it: `$n = count($m); foreach ($m as $v) { if ($v) { $n = $m; break; } }` leaves
-    /// `$n` an `int` OR an `array`, but the `if` join drops the arm that breaks (it does not fall
-    /// through) and the loop resumed from the fallthrough environment alone -- `int`. Every
-    /// caller was then compiled against a return type that claimed `int` for what was a boxed
-    /// array; Symfony's DeepClone polyfill does exactly this, and each container rebuild read a
-    /// pointer as `array_fill()`'s count.
-    pub loop_break_envs: Vec<Vec<TypeEnv>>,
     /// Stacks of break/continue depths at each enclosing `finally` block boundary,
     /// used to restore correct depth when branching through `finally`.
     pub finally_break_continue_bases: Vec<usize>,
@@ -2219,6 +2211,10 @@ impl Checker {
             {
                 value = inner;
             }
+            // The unknown callee may take this literal as a declared `callable`, and the binder
+            // cannot see which parameter: the builtin it names is linked like a `callable`
+            // argument's, libraries included.
+            self.record_unresolved_callee_literal_builtin(value);
             let ExprKind::Variable(name) = &value.kind else {
                 continue;
             };
@@ -2522,7 +2518,13 @@ fn check_types_on_compiler_stack(
         function_attribute_names,
         function_attribute_args,
         callable_param_sigs: checker.callable_param_sigs,
-        declared_callable_names: checker.declared_callable_names,
+        declared_callable_names: {
+            let mut names = checker.declared_callable_names;
+            if checker.mixed_reaches_declared_callable {
+                names.extend(checker.list_builtin_names);
+            }
+            names
+        },
         return_alias_summaries,
         callable_return_sigs: checker.callable_return_sigs,
         callable_array_return_sigs: checker.callable_array_return_sigs,

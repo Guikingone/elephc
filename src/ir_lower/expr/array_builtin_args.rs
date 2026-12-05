@@ -302,7 +302,13 @@ pub(super) fn lower_builtin_call_args(
         ctx.pending_receiver_layout.is_none(),
         "a builtin call path lowered renumbering arguments without restoring the receiver's hash"
     );
-    let rewritten = builtin_string_callbacks_as_first_class(sig, args);
+    // A handler registrar hands the registered value back as written (`set_exception_handler('var_dump')`
+    // returns the string the next call replaced), so its string stays a string.
+    let registers_handler = matches!(
+        php_symbol_key(name.trim_start_matches('\\')).as_str(),
+        "set_error_handler" | "set_exception_handler"
+    );
+    let rewritten = if registers_handler { None } else { builtin_string_callbacks_as_first_class(sig, args) };
     let args = rewritten.as_deref().unwrap_or(args);
     let normalized = declared_callable_callbacks_as_descriptors(ctx, sig, args);
     let args = normalized.as_deref().unwrap_or(args);
@@ -1584,6 +1590,21 @@ pub(super) fn lower_user_value_sort_args(
     sig: Option<&FunctionSig>,
     args: &[Expr],
 ) -> Vec<crate::ir::ValueId> {
+    // A literal `[$object, 'method']` comparator is built as the descriptor the sorter binds
+    // (the array form reaches the backend as a plain array and was refused as a "non-static
+    // callback operand"). The receiver is evaluated once, in source order, after the array.
+    if args.len() == 2 && matches!(&args[1].kind, ExprKind::ArrayLiteral(_)) {
+        if let Some(sig) = sig {
+            if let Some(StaticCallableBinding::InstanceMethod { object, method, direct_call: true, .. }) =
+                static_callable_binding_for_expr(ctx, &args[1])
+            {
+                let array = lower_arg_with_signature(ctx, sig, 0, &args[0]);
+                let target = CallableTarget::Method { object, method };
+                let callback = super::scoped_values::lower_callable_array_value(ctx, &target, &args[1]);
+                return vec![array, callback.value];
+            }
+        }
+    }
     if args.len() != 2 || !matches!(&args[1].kind, ExprKind::Closure { .. }) {
         return lower_args_with_signature(ctx, sig, args);
     }

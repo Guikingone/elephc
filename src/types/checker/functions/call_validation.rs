@@ -561,26 +561,6 @@ impl Checker {
         }
     }
 
-    /// Returns whether a direct property is an addressable place WITHOUT promoting it to a
-    /// reference property: the boxed-temporary write-back path needs the property's typed slot,
-    /// not a reference cell.
-    pub(crate) fn is_addressable_direct_property_place(
-        &mut self,
-        arg: &Expr,
-        env: &TypeEnv,
-    ) -> Result<bool, CompileError> {
-        let arg = unwrap_ref_argument(arg);
-        let ExprKind::PropertyAccess { object, property } = &arg.kind else {
-            return Ok(false);
-        };
-        if !self.is_stable_ref_object_receiver(object, env)? {
-            return Ok(false);
-        }
-        Ok(self
-            .ref_property_slot_addressability(object, property, env)?
-            .is_some_and(|(_, addressable)| addressable))
-    }
-
     /// Returns true when an argument expression is a writable PHP l-value supported by
     /// by-reference calls.
     pub(crate) fn is_by_ref_argument_lvalue(
@@ -1099,6 +1079,25 @@ impl Checker {
                         Self::types_compatible(expected_member, actual_member)
                     })
                 }),
+            // A declared `callable` keeps the value PHP passed (a string, an array or an object), so
+            // a union that names one of those shapes (`string|array|object`) takes it; php checks
+            // the value that actually arrives.
+            (PhpType::Union(members), PhpType::DeclaredCallable)
+                if members.iter().any(|member| {
+                    matches!(
+                        member,
+                        PhpType::Str
+                            | PhpType::Array(_)
+                            | PhpType::AssocArray { .. }
+                            | PhpType::Object(_)
+                            | PhpType::Callable
+                            | PhpType::DeclaredCallable
+                            | PhpType::Iterable
+                    )
+                }) =>
+            {
+                true
+            }
             (PhpType::Union(members), _) => members
                 .iter()
                 .any(|member| Self::types_compatible(member, actual)),
@@ -1599,7 +1598,9 @@ impl Checker {
     ///
     /// The callback signature may declare by-reference parameters, but PHP's helpers never bind
     /// caller storage: each one receives a temporary copy and the engine warns. Skipping the
-    /// lvalue and boxed-storage rules here mirrors that runtime contract.
+    /// lvalue and boxed-storage rules here mirrors that runtime contract. The arity is advisory:
+    /// the signature is the callable's as elephc has seen it flow here, and PHP ignores the
+    /// surplus arguments of a userland callee (builtin names are checked before this point).
     pub(crate) fn check_known_callable_call_by_value(
         &mut self,
         sig: &FunctionSig,
@@ -1615,8 +1616,11 @@ impl Checker {
             caller_env,
             callee_desc,
             true,
-            false,
-            false,
+            // The engine invokes the callback, so php binds its scalar parameters coercively
+            // whatever `strict_types` the calling file declares (`call_user_func('f', 5)` into a
+            // `string` parameter passes "5").
+            true,
+            true,
             true,
             false,
             true,
@@ -1977,6 +1981,26 @@ impl Checker {
                             arg.span,
                             &format!("{} parameter ${}", callee_desc, param_name),
                         )?;
+                    }
+                    // A `string` handed to a function that declares a `callable` return may come
+                    // back as that callable (`return $name;`), so a literal name there is a
+                    // callable literal too: the runtime dispatch has to link its builtin, as PHP
+                    // would call it.
+                    if !supplied_reference
+                        && (sig.return_type.is_callable_like() || sig.return_type.declares_callable())
+                        && expected_ty.codegen_repr() == PhpType::Str
+                    {
+                        self.record_declared_callable_literal_name(arg, caller_env);
+                    }
+                    // A literal handed to a gradual (`mixed`) parameter of a user function can flow
+                    // on to a `callable` parameter (`forward("strtoupper", ..)` calling
+                    // `call(callable $c, ..)`), where the runtime dispatch resolves the name: the
+                    // builtin it names has to be linked, as for a literal written at that boundary.
+                    if !supplied_reference
+                        && expected_ty.codegen_repr() == PhpType::Mixed
+                        && matches!(arg.kind, crate::parser::ast::ExprKind::StringLiteral(_))
+                    {
+                        self.record_declared_callable_literal_name(arg, caller_env);
                     }
                     if !proven_callable_array && !runtime_descriptor_projection
                         && !literal_str_replace_search

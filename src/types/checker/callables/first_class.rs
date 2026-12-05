@@ -87,7 +87,7 @@ impl Checker {
                     }
                 }
                 if let Some(sig) = self.extern_functions.get(function_name) {
-                    return Ok(FunctionSig {
+                    return Ok(FunctionSig { decl_line: 0,
                         params: sig.params.clone(),
                         param_type_exprs: vec![None; sig.params.len()],
                         param_attributes: Vec::new(),
@@ -346,13 +346,11 @@ impl Checker {
                             if self.method_exists_capability_guarded(object, &method_key) {
                                 return Ok(dynamic_first_class_callable_sig());
                             }
-                            return Err(CompileError::new(
-                                span,
-                                &format!(
-                                    "Undefined method for first-class callable: {}::{}",
-                                    class_name, method
-                                ),
-                            ));
+                            // php resolves the method when the callable is CREATED, so a name the class
+                            // does not declare (or `__call` answers) raises there, as the TypeError of
+                            // `Closure::fromCallable([$object, 'absent'])` that the name resolver
+                            // turns into this target. It is not a compile-time fact.
+                            return Ok(dynamic_first_class_callable_sig());
                         };
                         if let Some(visibility) =
                             class_info.method_visibilities.get(&method_key)
@@ -497,6 +495,23 @@ impl Checker {
         env: &TypeEnv,
     ) -> Result<FunctionSig, CompileError> {
         if !self.descriptor_call_has_traversable_spread(args, env)? {
+            // A descriptor call never binds caller storage: a literal or other non-place handed
+            // to a by-reference parameter is a temporary copy and php only warns at run time.
+            // Direct-call specialization would refuse it ("must be passed a variable"), so the
+            // declared signature stands for that call.
+            if matches!(target, CallableTarget::Function(_)) {
+                let sig = self.resolve_first_class_callable_sig(target, span, env)?;
+                for (index, arg) in args.iter().enumerate() {
+                    if matches!(arg.kind, ExprKind::NamedArg { .. } | ExprKind::Spread(_)) {
+                        continue;
+                    }
+                    if sig.ref_params.get(index).copied().unwrap_or(false)
+                        && !self.is_by_ref_argument_lvalue(arg, env)?
+                    {
+                        return Ok(sig);
+                    }
+                }
+            }
             return self.specialize_first_class_callable_target(target, args, span, env);
         }
         self.resolve_first_class_callable_sig(target, span, env)
@@ -790,7 +805,7 @@ impl Checker {
 
 /// Returns the conservative variadic contract for a runtime-selected callable value.
 fn dynamic_first_class_callable_sig() -> FunctionSig {
-    FunctionSig {
+    FunctionSig { decl_line: 0,
         params: vec![(
             "args".to_string(),
             PhpType::Array(Box::new(PhpType::Mixed)),

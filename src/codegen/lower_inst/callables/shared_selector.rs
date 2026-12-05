@@ -134,6 +134,13 @@ fn emit_callable_selector(
     let nested = abi::nested_call_reg(ctx.emitter);
     abi::store_at_offset(ctx.emitter, nested, saved_nested_offset);
     ctx.store_result_value(helper_value())?;
+    // The body is a function of its own: the invalid-callback helper names its reason only for the
+    // function the site was recorded in.
+    super::set_callback_validation_site(
+        &ctx,
+        helper_value(),
+        key.string_type_error.or(key.invalid_type_error).map(CallableConversionError::message),
+    );
     emit_inline_mixed_callable_descriptor_value(
         &mut ctx,
         helper_value(),
@@ -290,6 +297,7 @@ pub(super) fn emit_scope_extras(
 
     if let Some(label) = &array_label {
         ctx.emitter.label(label);
+        emit_branch_unless_callable_array_pair(ctx, &CallableArraySource::BoxedArray(callable), &public_label)?;
         emit_mixed_callable_array_selector_slots_with_error(
             ctx, &CallableArraySource::BoxedArray(callable), policy.invalid_type_error,
         )?;
@@ -320,6 +328,7 @@ pub(super) fn emit_scope_extras(
         ctx.emitter.label(&static_label);
         let static_origin = (policy.retain_existing_descriptor && !policy.fresh_closure)
             .then_some(callable_descriptor::CALLABLE_DESC_ORIGIN_ARRAY);
+        emit_object_receiver_static_selection(ctx, &static_cases, static_origin, &static_selected_label)?;
         for case in &static_cases {
             let next_label = ctx.next_label("scope_callable_array_static_next");
             emit_branch_if_mixed_static_case_mismatch(ctx, case, &next_label);

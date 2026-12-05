@@ -200,10 +200,6 @@ pub(crate) struct FunctionContext<'a> {
     /// Exceptional callbacks accumulate destructor throws instead of abandoning sibling cleanup.
     pub(super) unwinding_cleanup: bool,
     pub(super) backtrace_activation: bool,
-    /// The function's one backtrace frame-reader callback, emitted at its first call site and
-    /// shared by every later one: the reader reads the caller line from the activation record,
-    /// so nothing in it depends on which call site published it.
-    pub(super) backtrace_frame_reader: Option<String>,
     pub(super) backtrace_enabled: bool,
     pub(super) epilogue_emitted: bool,
     /// `--instrument` id assigned to this function in its prologue, consumed by
@@ -289,15 +285,11 @@ impl<'a> FunctionContext<'a> {
         let warn_by_ref = self.current_inst
             .and_then(|id| self.function.instruction(id))
             .filter(|inst| inst.op == Op::CallableDescriptorInvoke)
-            .is_some_and(|inst| match inst.immediate {
-                Some(Immediate::I64(profile)) => profile & 2 != 0,
-                // `call_user_func*` name themselves in the immediate (callback diagnostics) and
-                // always pass by value, so they owe the by-reference warning too.
-                Some(Immediate::ProfiledData { data, .. }) => matches!(
-                    self.module.data.strings.get(data.as_raw() as usize).map(String::as_str),
-                    Some("call_user_func" | "call_user_func_array")
-                ),
-                _ => false,
+            .is_some_and(|inst| {
+                // A descriptor call that names its builtin (`call_user_func*`, the only callers
+                // that do) is the by-value family by definition; it carries no profile word.
+                matches!(inst.immediate, Some(Immediate::I64(profile)) if profile & 2 != 0)
+                    || matches!(inst.immediate, Some(Immediate::ProfiledData { .. }))
             });
         let scope = self.lexical_class_id();
         let profile = if strict { -scope - 3 } else { scope };
@@ -416,7 +408,6 @@ impl<'a> FunctionContext<'a> {
             gc_owner_visitor: None,
             unwinding_cleanup: false,
             backtrace_activation: layout.backtrace_activation,
-            backtrace_frame_reader: None,
             backtrace_enabled: module_runtime.backtrace,
             epilogue_emitted: false,
             instr_id: None,

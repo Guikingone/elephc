@@ -495,7 +495,7 @@ pub(super) fn resolve_property_runtime_action(
     ) {
         // `$o->p ?? d` keeps php's accessor order: hash entry, then `__isset` when declared,
         // then `__get`. A get-only class still reads the getter on a miss.
-        if matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Probe))
+        if matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Coalesce))
             && class_declares_method(ctx, class_name, "__get")
         {
             return Ok(PropertyRuntimeAction::MagicProbe {
@@ -519,6 +519,15 @@ pub(super) fn resolve_property_runtime_action(
                     class_name,
                     property,
                 )?,
+            });
+        }
+        // `empty($o->p)` on a class with `__isset` but no `__get` still asks `__isset`; a true
+        // answer has no getter to read, so the value is php's null and the result is empty.
+        if matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Empty))
+            && class_declares_method(ctx, class_name, "__isset")
+        {
+            return Ok(PropertyRuntimeAction::MagicEmpty {
+                hash_offset: dynamic_property_hash_offset_for_class(ctx, class_name, property)?,
             });
         }
         if let Some(magic) = kind.magic_method() {
@@ -1023,7 +1032,7 @@ pub(super) fn dynamic_property_runtime_plan_for_class(
         || subtree_answers_from_its_own_hash(ctx, normalized, property)?
         // `??` on a class with `__get` but no `__isset` still reads through the getter on a miss
         // (php's BP_VAR_IS fetch), so it needs the runtime plan's `MagicRead` arm.
-        || (matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Probe))
+        || (matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Coalesce))
             && subtree_declares_magic_method(ctx, normalized, "__get"))
         || kind
             .magic_method()
@@ -1238,15 +1247,6 @@ pub(super) fn resolve_property_read_arm(
     inst: &Instruction,
 ) -> Result<Option<PropertyNameArm>> {
     let normalized = class_name.trim_start_matches('\\');
-    // A Reflection object's public `$name` / `$class` live in hidden backing slots (`__name`,
-    // `__class`). Name resolution sees no declared `name` and answers DYNAMIC, and the class has
-    // no per-instance hash, so the class dropped out of every boxed-receiver ladder:
-    // `array_map(fn($m) => $m->name, $rc->getMethods())` warned "Undefined property" and read "".
-    // The slot resolver already maps the virtual name, exactly as a typed receiver's read does.
-    if reflection_backing(ctx, normalized, property).is_some() {
-        return resolve_property_slot_for_class(ctx, normalized, property, inst)
-            .map(|slot| Some(PropertyNameArm::Slot(slot)));
-    }
     let resolution = resolve_property_name_in_current_scope(ctx, normalized, property);
     // php consults the magic accessor BEFORE it reports either diagnostic: a private property
     // reached from an unrelated scope on a class that declares `__get` answers `__get`, not
@@ -1556,9 +1556,7 @@ pub(super) fn class_property_runtime_receiver(
         return Some(String::new());
     }
     let class_info = ctx.module.class_infos.get(normalized)?;
-    let backing = reflection_backing(ctx, normalized, property)
-        .unwrap_or(property);
-    if class_info.visible_property(backing).is_some() {
+    if class_info.visible_property(property).is_some() {
         return None;
     }
     // An ABSTRACT receiver never has an instance of its own, so the slot always belongs to a
@@ -1568,7 +1566,7 @@ pub(super) fn class_property_runtime_receiver(
     // This is the backend half of the checker's matching rule in `infer_property_on_class_type`;
     // the two must agree, because the checker now types such a read as the descendants' declared
     // type rather than `null`, and a `null` type is what used to fold the access away.
-    if class_info.is_abstract || module_descendant_declares_property(ctx, normalized, backing) {
+    if class_info.is_abstract || module_descendant_declares_property(ctx, normalized, property) {
         return Some(normalized.to_string());
     }
     // The checker typed the read from a descendant that reachability then PRUNED (no instance of
@@ -1627,7 +1625,6 @@ pub(super) fn class_lacks_visible_property(
     property: &str,
 ) -> bool {
     let normalized = class_name.trim_start_matches('\\');
-    let property = reflection_backing(ctx, normalized, property).unwrap_or(property);
     ctx.module
         .class_infos
         .get(normalized)
@@ -1659,20 +1656,6 @@ fn class_descends_from_module_class(
     false
 }
 
-/// Maps a public built-in Reflection property (`$name`, `$class`) to its hidden backing slot.
-///
-/// Walks the parent chain, so a user class that extends a Reflection class reads the inherited
-/// property the way the built-in does.
-pub(super) fn reflection_backing(
-    ctx: &FunctionContext<'_>,
-    class_name: &str,
-    property: &str,
-) -> Option<&'static str> {
-    crate::types::checker::reflection_virtual_property_backing_in(class_name, property, |c| {
-        ctx.module.class_infos.get(c).and_then(|info| info.parent.clone())
-    })
-}
-
 /// Resolves a property slot for a known class name.
 pub(super) fn resolve_property_slot_for_class(
     ctx: &FunctionContext<'_>,
@@ -1681,8 +1664,6 @@ pub(super) fn resolve_property_slot_for_class(
     inst: &Instruction,
 ) -> Result<PropertySlot> {
     let normalized = class_name.trim_start_matches('\\');
-    let property = reflection_backing(ctx, normalized, property)
-        .unwrap_or(property);
     let class_info = ctx
         .module
         .class_infos
@@ -1852,6 +1833,12 @@ pub(in crate::codegen::lower_inst) fn emit_nullable_receiver_object_payload(
 }
 
 /// Boxes a PHP null sentinel as a runtime Mixed cell.
+/// Whether this read is the one a compound assignment makes of its own target, which php never
+/// reads when the receiver cannot take the write, so it must not warn about the receiver.
+pub(in crate::codegen::lower_inst) fn is_compound_self_read(inst: &Instruction) -> bool {
+    inst.origin == Some(crate::ir::PassOrigin::CompoundSelfRead)
+}
+
 pub(in crate::codegen::lower_inst) fn emit_boxed_null(ctx: &mut FunctionContext<'_>) {
     abi::emit_load_int_immediate(
         ctx.emitter,

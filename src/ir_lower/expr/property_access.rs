@@ -1,5 +1,5 @@
 //! Purpose:
-//! Reference assignment and instance or static property reads.
+//! Referene assignment and instane or static property reads.
 //!
 //! Called from:
 //! - `crate::ir_lower::expr`.
@@ -1080,6 +1080,9 @@ fn lower_property_get_without_runtime_hooks(
         op.default_effects(),
         Some(expr.span),
     );
+    if ctx.compound_self_read.as_ref() == Some(expr) {
+        ctx.builder.tag_last_instruction(crate::ir::PassOrigin::CompoundSelfRead);
+    }
     if reads_extern_cstr {
         // A C `char*` field reads as a borrowed view of C memory the program may free or
         // rewrite at any time, so the value PHP keeps is an owned copy taken right here.
@@ -1281,17 +1284,6 @@ fn property_result_type(
             PhpType::Mixed
         };
     }
-    if let Some(property_ty) =
-        crate::types::checker::reflection_virtual_property_type_in(normalized, property, |c| {
-            ctx.classes.get(c).and_then(|info| info.parent.clone())
-        })
-    {
-        return if nullable {
-            nullable_result_type(property_ty)
-        } else {
-            property_ty
-        };
-    }
     if let Some(property_ty) = interface_property_result_type(ctx, normalized, property) {
         return if nullable {
             nullable_result_type(property_ty)
@@ -1308,12 +1300,6 @@ fn property_result_type(
         }
         return fallback_expr_type(expr);
     };
-    let property = crate::types::checker::reflection_virtual_property_backing_in(
-        normalized,
-        property,
-        |c| ctx.classes.get(c).and_then(|info| info.parent.clone()),
-    )
-    .unwrap_or(property);
     if let Some(property_ty) = runtime_property_type_override(ctx, normalized, property) {
         let property_ty = normalize_value_php_type(property_ty);
         return if nullable {
@@ -2053,6 +2039,9 @@ fn lower_dynamic_property_fetch_without_runtime_hooks(
         } else { crate::ir::Effects::PURE },
         Some(expr.span),
     );
+    if ctx.compound_self_read.as_ref() == Some(expr) {
+        ctx.builder.tag_last_instruction(crate::ir::PassOrigin::CompoundSelfRead);
+    }
     crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, expr.span);
     // A name computed for this read (`$o->{(string) $mixed}`) is a temporary the
     // lookup only reads; the result borrows from the object, never from it.

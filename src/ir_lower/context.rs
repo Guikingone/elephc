@@ -936,9 +936,6 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// (the enclosing) body's own. The checker records builtin result types under the closure's
     /// scope, and the closure's return type is inferred from the PARENT context.
     pub(crate) closure_signature_scope: Option<String>,
-    /// Statement spans whose boxed-container offset write is being lowered as the array arm of the
-    /// run-time tag dispatch, so the statement does not dispatch on the tag a second time.
-    pub offset_dispatch_bypass: HashSet<Span>,
     /// `static::method()` calls whose late-static dispatch ladder is already built: the copy that
     /// ends the ladder (the `__callStatic` fallback) must lower as an ordinary call. One-shot.
     pub late_static_ladder_fallbacks: HashSet<Span>,
@@ -1084,6 +1081,10 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// Set while a container write BORROWS its value operand — the reference belongs to a
     /// hidden temporary that outlives the write. See `with_borrowed_write_operand`.
     write_operand_is_borrowed: bool,
+    /// The target of the property assignment being lowered. Its self-read (the left operand a
+    /// compound assignment or `++` desugars to) is the same expression, and php raises the
+    /// write error for a non-object receiver before reading, so that read never warns.
+    pub(crate) compound_self_read: Option<Expr>,
     /// Set while a DIRECT call (`f(...$a)`, `$o->m(...$a)`) builds its descriptor argument
     /// container: php makes an element landing on a by-reference parameter a reference to the
     /// source slot, which `call_user_func()` (values only) must not do.
@@ -1285,7 +1286,6 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             promotable_arrays,
             loop_storage_scope,
             closure_signature_scope: None,
-            offset_dispatch_bypass: HashSet::default(),
             late_static_ladder_fallbacks: HashSet::default(),
             closure_bind_splits: HashSet::default(),
             direct_method_call_class: None,
@@ -1366,6 +1366,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             argument_guards: HashMap::default(),
             argument_guard_scopes: Vec::new(),
             write_operand_is_borrowed: false,
+            compound_self_read: None,
             direct_by_ref_unpack: false,
             eval_barrier_active: false,
             body_contains_eval: false,
@@ -3657,7 +3658,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         }
         let kind = self.local_kinds.get(name).copied().unwrap_or(LocalKind::PhpLocal);
         let uses_global = self.uses_global_storage(name, kind);
-        let mut php_type = self.slot_load_php_type(name, uses_global);
+        let php_type = self.slot_load_php_type(name, uses_global);
         // A static's slot is ONE storage for the whole function, reached from every path: a
         // body lowered again as a `goto` target starts with no flow facts, and read the hash
         // behind `static $cache = []` as a Mixed cell (Twig's `CoreExtension::getAttribute()`

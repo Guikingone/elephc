@@ -396,7 +396,24 @@ pub(crate) fn lower_is_callable(ctx: &mut FunctionContext<'_>, inst: &Instructio
         return lower_eval_is_callable(ctx, inst, value);
     }
     match value_ty {
-        PhpType::Callable => emit_static_bool(ctx, true),
+        PhpType::Callable => {
+            // A `callable` slot holds a descriptor unless a missed read (`@$callbacks[$k]`)
+            // left the in-band null there, which php answers false for.
+            let missing = ctx.next_label("is_callable_missing_descriptor");
+            let done = ctx.next_label("is_callable_descriptor_done");
+            ctx.load_value_to_result(value)?;
+            let result = abi::int_result_reg(ctx.emitter);
+            crate::codegen_support::callable_descriptor::emit_branch_if_missing_descriptor(
+                ctx.emitter,
+                result,
+                &missing,
+            );
+            emit_static_bool(ctx, true);
+            abi::emit_jump(ctx.emitter, &done);
+            ctx.emitter.label(&missing);
+            emit_static_bool(ctx, false);
+            ctx.emitter.label(&done);
+        }
         PhpType::Str => {
             if let Ok(function_name) = const_string_operand(ctx, value) {
                 if let Some((class_name, method_name)) = function_name.rsplit_once("::") {
@@ -855,13 +872,10 @@ pub(in crate::codegen::lower_inst) fn static_property_exists_on_class_info(
     property_name: &str,
     _target_is_object: bool,
 ) -> bool {
-    if property_name.starts_with("__elephc_cursor_") {
-        return false;
-    }
-    if elephc_builtin_contract::lookup_class(resolved_class)
-        .is_some_and(|class| class.property_is_hidden(property_name))
-        || crate::codegen_support::runtime::data::is_uri_opaque_handle(resolved_class, property_name)
-    {
+    if crate::codegen_support::runtime::data::property_hidden_from_property_exists(
+        resolved_class,
+        property_name,
+    ) {
         return false;
     }
     property_visible_from_class_string(

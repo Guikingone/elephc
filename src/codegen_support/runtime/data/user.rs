@@ -1734,13 +1734,7 @@ pub(crate) fn emit_runtime_data_user(
                     .map(|prop_index| {
                         let (_, declaring_class) =
                             class_info.property_slot_owner(prop_index, class_name);
-                        // A user subclass of a Reflection class inherits the builtin's public
-                        // `name`/`class`, whose value lives in the hidden `__name`/`__class` slot
-                        // (the real slot is never written): read the row from the backing slot.
-                        let value_index = reflection_public_backing_index(
-                            classes, class_info, class_name, prop_index,
-                        )
-                        .unwrap_or(prop_index);
+                        let value_index = prop_index;
                         (
                             mangled_property_slot_name(class_info, class_name, prop_index),
                             class_info.property_slot_offset(value_index),
@@ -4848,34 +4842,6 @@ fn var_dump_descriptor_rows(
         .collect()
 }
 
-/// The slot index backing the public `name`/`class` row of a user subclass of a built-in
-/// Reflection class, or `None` for any other property.
-fn reflection_public_backing_index(
-    classes: &crate::fast_hash::FastMap<String, ClassInfo>,
-    class_info: &ClassInfo,
-    class_name: &str,
-    prop_index: usize,
-) -> Option<usize> {
-    let prop_name = &class_info.properties.get(prop_index)?.0;
-    if !matches!(prop_name.as_str(), "name" | "class") {
-        return None;
-    }
-    let declaring = class_info
-        .property_declaring_classes
-        .get(prop_name)
-        .map(String::as_str)
-        .unwrap_or(class_name);
-    if !REFLECTION_CLASS_NAMES.contains(&declaring) {
-        return None;
-    }
-    let backing = crate::types::checker::reflection_virtual_property_backing_in(
-        declaring,
-        prop_name,
-        |c| classes.get(c).and_then(|info| info.parent.clone()),
-    )?;
-    class_info.visible_property_index(backing)
-}
-
 /// Returns whether `declaring_class::$prop_name` is the URI prelude's opaque native handle slot.
 ///
 /// PHP's internal `Uri\Rfc3986\Uri` and `Uri\WhatWg\Url` expose no properties. The prelude
@@ -4883,6 +4849,21 @@ fn reflection_public_backing_index(
 /// prelude itself can still read and write it. The check is gated on the DECLARING class:
 /// a user class may legitimately declare its own property with that name.
 pub(crate) fn is_uri_opaque_handle(declaring_class: &str, prop_name: &str) -> bool {
+    uri_opaque_handle_name(declaring_class, prop_name)
+}
+
+/// Returns whether `property_exists()` must deny a property that php's surface does not have:
+/// a cursor slot, a builtin class's hidden backing slot, or the URI classes' opaque handle.
+///
+/// The static class-string probe and the member registry the run-time probe reads share it.
+pub(crate) fn property_hidden_from_property_exists(class_name: &str, prop_name: &str) -> bool {
+    prop_name.starts_with("__elephc_cursor_")
+        || elephc_builtin_contract::lookup_class(class_name)
+            .is_some_and(|class| class.property_is_hidden(prop_name))
+        || uri_opaque_handle_name(class_name, prop_name)
+}
+
+fn uri_opaque_handle_name(declaring_class: &str, prop_name: &str) -> bool {
     prop_name == "__elephc_uri_handle"
         && matches!(
             php_symbol_key(declaring_class.trim_start_matches('\\')).as_str(),
@@ -5460,7 +5441,7 @@ mod boxed_result_mask_tests {
 
     /// Builds a signature carrying only the return type, which is all the mask reads.
     fn returning(return_type: PhpType) -> FunctionSig {
-        FunctionSig {
+        FunctionSig { decl_line: 0,
             params: Vec::new(),
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
@@ -5610,7 +5591,7 @@ mod tests {
 
     /// Builds a direct physical method signature for source-entry lookup tests.
     fn direct_method_signature() -> FunctionSig {
-        FunctionSig {
+        FunctionSig { decl_line: 0,
             params: Vec::new(),
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
@@ -5705,7 +5686,7 @@ mod tests {
     #[test]
     fn test_eval_hook_metadata_flags_on_every_supported_target() {
         let mut info = empty_class_info(1, "__propget_virtual");
-        let signature = crate::types::FunctionSig {
+        let signature = crate::types::FunctionSig { decl_line: 0,
             params: Vec::new(), param_type_exprs: Vec::new(), param_attributes: Vec::new(),
             defaults: Vec::new(), return_type: PhpType::Int, declared_return: true,
             by_ref_return: false, ref_params: Vec::new(), declared_params: Vec::new(),

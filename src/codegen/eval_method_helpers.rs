@@ -162,7 +162,6 @@ const BUILTIN_THROWABLE_GET_PREVIOUS: (&str, &str) = (
     "getprevious",
     "__elephc_eval_builtin_throwable_getprevious",
 );
-const BUILTIN_THROWABLE_GET_PREVIOUS_LABEL: &str = "__elephc_eval_builtin_throwable_getprevious";
 const METHOD_HELPER_BASE_FRAME_SIZE: usize = 128;
 const METHOD_HELPER_HANDLER_OFFSET: usize = METHOD_HELPER_BASE_FRAME_SIZE;
 const METHOD_HELPER_FRAME_SIZE: usize = METHOD_HELPER_BASE_FRAME_SIZE + TRY_HANDLER_SLOT_SIZE;
@@ -3162,7 +3161,7 @@ mod tests {
             IrType::I64,
             PhpType::Object("ConcreteResolver".to_string()),
         ));
-        let signature = FunctionSig {
+        let signature = FunctionSig { decl_line: 0,
             params: Vec::new(),
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
@@ -3354,7 +3353,7 @@ mod source_entry_tests {
     /// Builds a fixed-arity signature with the given parameter types.
     fn signature(params: Vec<(String, PhpType)>) -> FunctionSig {
         let len = params.len();
-        FunctionSig {
+        FunctionSig { decl_line: 0,
             params,
             param_type_exprs: vec![None; len],
             param_attributes: vec![Vec::new(); len],

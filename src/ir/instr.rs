@@ -80,6 +80,9 @@ pub enum PassOrigin {
     LoopOptimize,
     /// The null store of an `unset($local)` whose slot may hold a reference cell at run time.
     UnsetStore,
+    /// The property read a compound assignment makes of its own target: php throws for a
+    /// non-object receiver before reading, so this read must not warn about the receiver.
+    CompoundSelfRead,
 }
 
 /// One statically inlined include's synthetic PHP frame.
@@ -151,6 +154,7 @@ impl PassOrigin {
             PassOrigin::Licm => "licm",
             PassOrigin::LoopOptimize => "loop_optimize",
             PassOrigin::UnsetStore => "unset_store",
+            PassOrigin::CompoundSelfRead => "compound_self_read",
         }
     }
 }
@@ -1213,6 +1217,13 @@ pub enum Op {
     /// Acquires one ownership share of a named global's durable reference cell.
     /// Returns an internal pointer; the binding's hidden owner must consume it.
     GlobalRefCell,
+    /// Rebinds a named global to another reference cell (`$GLOBALS['k'] = &$v`): the operand is a
+    /// cell share (a `GlobalRefCell` result) the global's symbol takes over, and the cell the
+    /// symbol held is released; its other aliases keep it. Immediate: the global name.
+    RebindGlobalRefCell,
+    /// Retains one more ownership share of the reference cell the operand points to and returns
+    /// the same pointer (`$GLOBALS['k'] = &$local` hands the global a share of the local's cell).
+    RetainRefCellShare,
     /// Removes the global name while existing reference-cell owners stay live.
     UnsetGlobal,
     LoadStaticLocal,
@@ -1955,6 +1966,9 @@ impl Op {
                 | E::WRITES_HEAP | E::REFCOUNT_OP | E::MAY_FATAL,
             UnsetGlobal => E::READS_GLOBAL | E::WRITES_GLOBAL | E::WRITES_HEAP
                 | E::REFCOUNT_OP | E::MAY_FATAL,
+            RebindGlobalRefCell => E::READS_GLOBAL | E::WRITES_GLOBAL | E::WRITES_HEAP
+                | E::REFCOUNT_OP | E::MAY_FATAL,
+            RetainRefCellShare => E::READS_HEAP | E::WRITES_HEAP | E::REFCOUNT_OP,
             LoadGlobal | LoadGlobalRefCell
             | LoadStaticProperty
             | StaticPropInitialized
@@ -2187,7 +2201,7 @@ impl Op {
                 | E::ALLOC_HEAP | E::REFCOUNT_OP | E::MAY_THROW | E::MAY_FATAL | E::MAY_DEOPT,
             SplRuntimeCall | DynamicObjectNew | DynamicObjectNewMixed
             | StaticMethodCall
-            | MixedNumericBinop | PhpRelCmp | Spaceship => {
+            | MixedNumericBinop | PhpRelCmp => {
                 E::READS_HEAP | E::MAY_DEOPT
             }
             InstanceOfDynamic => E::READS_HEAP | E::MAY_THROW | E::MAY_DEOPT,
@@ -2396,6 +2410,8 @@ impl Op {
             StoreGlobal => "store_global",
             GlobalRefCell => "global_ref_cell",
             UnsetGlobal => "unset_global",
+            RebindGlobalRefCell => "rebind_global_ref_cell",
+            RetainRefCellShare => "retain_ref_cell_share",
             LoadStaticLocal => "load_static_local",
             StoreStaticLocal => "store_static_local",
             InitStaticLocal => "init_static_local",

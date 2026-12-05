@@ -439,7 +439,7 @@ impl Checker {
                 return Err(self.unresolved_function_call_error(name, span));
             }
         };
-        let normalization_sig = FunctionSig {
+        let normalization_sig = FunctionSig { decl_line: 0,
             params: decl
                 .params
                 .iter()
@@ -774,6 +774,25 @@ impl Checker {
                 if let Some(declared_ty) = declared_ty {
                     self.binding_position = arg_idx + 1;
                     self.forget_definite_param_mismatch(arg);
+                    // A `string` handed to a function that declares a `callable` return may come
+                    // back as that callable (`return $name;`), so a literal name there is a
+                    // callable literal too: the runtime dispatch has to link its builtin, as PHP
+                    // would call it.
+                    if !supplied_reference
+                        && declared_ty.codegen_repr() == PhpType::Str
+                        && decl
+                            .return_type
+                            .as_ref()
+                            .is_some_and(crate::types::checker::type_expr_declares_callable)
+                    {
+                        self.record_declared_callable_literal_name(arg, caller_env);
+                    }
+                    // A literal handed to a `mixed` parameter may be forwarded to a callable
+                    // parameter, where PHP calls the function it names: the runtime dispatch has
+                    // to link that builtin, so the literal is recorded as a callable name.
+                    if !supplied_reference && declared_ty.codegen_repr() == PhpType::Mixed {
+                        self.record_declared_callable_literal_name(arg, caller_env);
+                    }
                     // A tracked two-slot callable array crosses a declared `callable` boundary
                     // as the descriptor EIR lowering materializes for this exact argument. The
                     // already-resolved call validator applies the same exception; the first call

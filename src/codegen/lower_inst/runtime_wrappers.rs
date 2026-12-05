@@ -268,6 +268,16 @@ fn emit_runtime_callable_invoker_inline_impl(
     guard_callee: Option<&str>,
     catch_native_throws: bool,
 ) -> String {
+    // The invoker only needs to know whether the callee has a declaration line: the line itself
+    // is read from the descriptor's signature record at run time. Keying on the real line would
+    // give two callables of one signature two invokers.
+    let line_free_sig;
+    let sig = if sig.decl_line > 1 {
+        line_free_sig = FunctionSig { decl_line: 1, ..sig.clone() };
+        &line_free_sig
+    } else {
+        sig
+    };
     if crate::codegen::runtime_callable_invoker::needs_callable_argument_normalizer(sig) {
         ctx.shared.require_callable_argument_normalizer();
     }
@@ -298,15 +308,15 @@ fn emit_runtime_callable_invoker_inline_impl(
             return label;
         }
     }
+    // The eval-boundary form is keyed too: a per-body label gave every function that needs one
+    // its own thunk table, so which workers emitted what (and how many reflection thunks a
+    // program carried) depended on how bodies were partitioned.
     let key = format!(
-        "callable_invoker:{:?}:{:?}:{}:{}:{:?}:{}:{:?}",
+        "callable_invoker:{}:{:?}:{:?}:{}:{}:{:?}:{}:{:?}",
+        if catch_native_throws { "boundary" } else { "plain" },
         sig, captures, owns_string_return, php_return_status, defaults, scalar_guarded, guard_callee
     );
-    let label = if catch_native_throws {
-        ctx.next_global_label("callable_invoker")
-    } else {
-        ctx.keyed_global_label(&key, "callable_invoker")
-    };
+    let label = ctx.keyed_global_label(&key, "callable_invoker");
     let invoker = super::super::runtime_callable_invoker::RuntimeCallableInvoker {
         internal_arity: None,
         label: &label,
@@ -324,11 +334,15 @@ fn emit_runtime_callable_invoker_inline_impl(
     // form is also a keyed helper, so the parallel merge keeps one copy across workers.
     let scope = ctx.emitter.begin_out_of_line();
     if catch_native_throws {
-        super::super::runtime_callable_invoker::emit_runtime_callable_invoker_with_exception_boundary(
-            ctx.emitter,
-            ctx.data,
-            &invoker,
-        );
+        if ctx.shared.first_keyed_helper_emission(&key) {
+            ctx.emit_keyed_helper(&key, |ctx| {
+                super::super::runtime_callable_invoker::emit_runtime_callable_invoker_with_exception_boundary(
+                    ctx.emitter,
+                    ctx.data,
+                    &invoker,
+                );
+            });
+        }
     } else {
         let _ = ctx.emit_keyed_helper_once(&key, |ctx| {
             super::super::runtime_callable_invoker::emit_runtime_callable_invoker(
@@ -505,7 +519,7 @@ impl PendingWrapper {
     pub(in crate::codegen) fn named(label: &str) -> Self {
         Self {
             key: label.to_string(), label: label.to_string(), name: label.to_string(),
-            sig: FunctionSig {
+            sig: FunctionSig { decl_line: 0,
                 params: Vec::new(), param_type_exprs: Vec::new(), param_attributes: Vec::new(),
                 defaults: Vec::new(), return_type: PhpType::Void, declared_return: false,
                 by_ref_return: false, ref_params: Vec::new(), declared_params: Vec::new(),
@@ -1038,6 +1052,17 @@ fn wrapper_result_ownership(
             // so aliasing and fresh scratch paths share one borrowed EIR convention.
             Ok(Ownership::Borrowed)
         }
+        BuiltinResultOwnership::MayAliasArguments
+            if matches!(return_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+                && (name.eq_ignore_ascii_case("max") || name.eq_ignore_ascii_case("min")) =>
+        {
+            // The contract says `MayAliasArguments` because a string, object or array result can
+            // borrow its operand's storage. A boxed `Mixed` answer is never that: `lower_min_max`
+            // boxes the scalar it selected, and the container reduction materializes an
+            // independent cell (`min_max_array`), so the box is the caller's alone. Exact for
+            // these two; every other builtin that may alias still needs its own marker.
+            Ok(Ownership::Owned)
+        }
         BuiltinResultOwnership::MayAliasArguments => {
             Err(CodegenIrError::invalid_module(format!(
                 "callable wrapper {} needs a runtime marker for path-dependent ownership of {:?}",
@@ -1483,7 +1508,7 @@ mod tests {
     #[test]
     fn read_only_wrapper_build_matches_the_owned_build_or_reports_a_miss() {
         let target = crate::codegen::platform::Target::parse("macos-aarch64").unwrap();
-        let sig = FunctionSig {
+        let sig = FunctionSig { decl_line: 0,
             params: vec![("value".to_string(), PhpType::Int)],
             param_type_exprs: vec![None],
             param_attributes: vec![Vec::new()],

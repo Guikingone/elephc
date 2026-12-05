@@ -101,19 +101,21 @@ fn property_array_element_reference_assignment_matches_php() {
     );
 }
 
-/// A temporary array base has no variable storage for the reference writer to replace.
+/// A temporary array base has no variable storage to bind: php compiles the statement and throws
+/// `Error: Cannot assign by reference to an array dimension of an object` when it runs.
 #[test]
-fn temporary_array_reference_assignment_is_rejected() {
-    expect_error(
+fn temporary_array_reference_assignment_matches_php() {
+    expect_php_accepts(
         "<?php function items(): array { return [1]; } $value = 1; items()[0] = &$value;",
         "Reference assignment to an array element requires a variable array",
     );
 }
 
-/// A `$GLOBALS` element has no writable reference-cell storage in the array writer.
+/// `$GLOBALS['k'] = &$value` rebinds the global's reference cell, as php does: the program
+/// compiles (its output is pinned by `test_globals_element_reference_assignment_matches_php`).
 #[test]
-fn globals_reference_assignment_is_rejected() {
-    expect_error(
+fn globals_reference_assignment_matches_php() {
+    expect_php_accepts(
         "<?php $value = 1; $GLOBALS[\"k\"] = &$value;",
         "Reference assignment to a $GLOBALS element is not supported",
     );

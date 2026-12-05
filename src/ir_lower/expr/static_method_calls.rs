@@ -161,18 +161,6 @@ pub(super) fn lower_static_method_call_bound(
         );
         return lower_null(ctx, expr);
     }
-    // `Closure::fromCallable($closure)` is the closure itself (the checker typed it `callable`
-    // only when the argument already was one).
-    if let StaticReceiver::Named(name) = receiver {
-        if name.trim_start_matches('\\') == "Closure"
-            && php_symbol_key(method) == "fromcallable"
-            && args.len() == 1
-            && !matches!(args[0].kind, ExprKind::NamedArg { .. } | ExprKind::Spread(_))
-            && materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr() == PhpType::Callable
-        {
-            return lower_expr(ctx, &args[0]);
-        }
-    }
     // `Closure::fromCallable($value)` of a gradual (`mixed`) value in a closed-world build: the
     // callable normalization every callable-typed boundary already uses turns the value into a
     // callable descriptor (a Closure here), raising php's TypeError when it is not callable.
@@ -199,8 +187,11 @@ pub(super) fn lower_static_method_call_bound(
                 let plain = matches!(args[0].kind, ExprKind::Variable(_));
                 // The scratch is a generated local: invisible to `get_defined_vars()`, `compact()`
                 // and eval scopes, and released below so it holds no object past the call.
+                // It is declared with the argument's own type: an array stored into a slot declared
+                // `mixed` was released as a box, leaking the array and its elements.
+                let scratch_type = materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr();
                 let scratch = (!plain).then(|| {
-                    ctx.declare_synthetic_php_local(PhpType::Mixed)
+                    ctx.declare_synthetic_php_local(scratch_type.clone())
                 });
                 let value_name = match &args[0].kind {
                     ExprKind::Variable(name) if plain => name.clone(),
@@ -219,7 +210,7 @@ pub(super) fn lower_static_method_call_bound(
                 // scope, as php does, while the run-time `is_callable()` sees public methods only
                 // (`[$this, 'getEnv']` names a protected method Symfony's container converts).
                 let refuse = |message: Expr| s_throw(e_new("TypeError", vec![message]));
-                let pair = e_binop(
+                let array_pair = e_binop(
                     e_call("is_array", vec![e_var(callable_value_name)]),
                     crate::parser::ast::BinOp::And,
                     e_binop(
@@ -228,6 +219,24 @@ pub(super) fn lower_static_method_call_bound(
                         crate::synthetic_class::e_int(2),
                     ),
                 );
+                // A `"Class::method"` string names a method the calling scope may reach even where
+                // the public `is_callable()` probe cannot (`'Cls::privateStatic'` inside `Cls`), so it
+                // is left to the conversion below, like the array pair.
+                // Only a value that can be a string needs the probe: the backend has no string
+                // coercion of an array-typed operand, even in a branch `is_string()` guards.
+                let may_be_string = ctx.local_types.get(callable_value_name).map_or(true, |ty| {
+                    matches!(ty.codegen_repr(), PhpType::Str | PhpType::Mixed | PhpType::Union(_))
+                });
+                let pair = if may_be_string {
+                    let scoped_name = e_binop(
+                        e_call("is_string", vec![e_var(callable_value_name)]),
+                        crate::parser::ast::BinOp::And,
+                        e_call("str_contains", vec![e_var(callable_value_name), e_str("::")]),
+                    );
+                    e_binop(array_pair, crate::parser::ast::BinOp::Or, scoped_name)
+                } else {
+                    array_pair
+                };
                 let guard = s_if(
                         e_binop(
                             e_not(e_call("is_callable", vec![e_var(callable_value_name)])),
@@ -288,16 +297,15 @@ pub(super) fn lower_static_method_call_bound(
                     let missing_method = s_if(missing, vec![refuse(message)], vec![], None);
                     super::super::stmt::lower_stmt(ctx, &missing_method);
                 }
-                let value = lower_expr(ctx, &e_var(callable_value_name));
-                let callable = crate::ir_lower::gradual_coercions::coerce_gradual_value_to_boundary(
+                // The factory wraps what the value names in a Closure of its own: converting it with
+                // the plain callable boundary kept the string or array it was spelled as, which
+                // `get_class()` reported back instead of "Closure".
+                let callable = super::dynamic_callable_factory::lower(
                     ctx,
-                    value,
-                    &PhpType::Callable,
-                    Some(expr.span),
+                    &[e_var(callable_value_name)],
+                    method,
+                    expr,
                 );
-                // The normalization retains the payload it extracts from the boxed value; this
-                // result claims that lease so its consumer releases it.
-                ctx.builder.set_value_ownership(callable.value, Ownership::Owned);
                 super::lazy_isset::release_evaluated_once(ctx, scratch, expr.span);
                 return callable;
             }

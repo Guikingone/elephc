@@ -115,6 +115,37 @@ pub(super) fn lower_unset_global(ctx: &mut FunctionContext<'_>, inst: &Instructi
     Ok(())
 }
 
+/// Rebinds a global's durable reference cell (`$GLOBALS['k'] = &$v`).
+///
+/// The operand is a cell share the symbol takes over; the cell the symbol held is released
+/// after the new one is published, so a destructor already sees the rebound global. Aliases of
+/// the old cell (`global $k` bindings, hash markers) keep it alive. One routine for every
+/// binding: the shared global-cell decref.
+pub(super) fn lower_rebind_global_ref_cell(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    let data = expect_global_name(inst)?;
+    let symbol = ir_global_symbol(ctx.global_name_data(data)?);
+    ctx.data.add_comm(symbol.clone(), 8);
+    let cell = expect_operand(inst, 0)?;
+    ctx.load_value_to_result(cell)?;
+    let result = abi::int_result_reg(ctx.emitter);
+    // The store borrows x9/x10 (r10/r11) for the symbol address, so the old cell waits in the
+    // tertiary scratch.
+    let previous = abi::tertiary_scratch_reg(ctx.emitter);
+    abi::emit_load_symbol_to_reg(ctx.emitter, previous, &symbol, 0);
+    abi::emit_store_reg_to_symbol(ctx.emitter, result, &symbol, 0);
+    abi::emit_reg_move(ctx.emitter, result, previous);
+    abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_decref");
+    Ok(())
+}
+
+/// Retains one more ownership share of a reference cell and yields the same pointer.
+pub(super) fn lower_retain_ref_cell_share(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    let cell = expect_operand(inst, 0)?;
+    ctx.load_value_to_result(cell)?;
+    abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_incref");
+    store_if_result(ctx, inst)
+}
+
 /// Removes the symbol's owner before invoking any payload destructor.
 pub(in crate::codegen) fn unset_global_name(ctx: &mut FunctionContext<'_>, name: &str) {
     let symbol = ir_global_symbol(name);
@@ -133,12 +164,19 @@ pub(in crate::codegen) fn unset_global_name(ctx: &mut FunctionContext<'_>, name:
 pub(super) fn lower_global_ref_cell(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     let data = expect_global_name(inst)?;
     let name = ctx.global_name_data(data)?.to_string();
-    let symbol = ir_global_symbol(&name);
+    emit_global_ref_cell_retained(ctx, &name)?;
+    store_if_result(ctx, inst)
+}
+
+/// Leaves the shared reference cell of global `name` in the result register with one extra
+/// reference, creating the cell first when the global was never written.
+fn emit_global_ref_cell_retained(ctx: &mut FunctionContext<'_>, name: &str) -> Result<()> {
+    let symbol = ir_global_symbol(name);
     ctx.data.add_comm(symbol.clone(), 8);
     let ready = ctx.next_label("global_ref_cell_ready");
     abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), &symbol, 0);
     abi::emit_branch_if_int_result_nonzero(ctx.emitter, &ready);
-    if ctx.module.web && crate::superglobals::is_superglobal(&name) {
+    if ctx.module.web && crate::superglobals::is_superglobal(name) {
         // A `--web` superglobal's cell holds the bare hash every reader expects
         // (`$s = &$_SESSION` before `session_start()` gets an empty one), not a box.
         let hash_ty = crate::superglobals::superglobal_type();
@@ -156,7 +194,7 @@ pub(super) fn lower_global_ref_cell(ctx: &mut FunctionContext<'_>, inst: &Instru
     ctx.emitter.label(&ready);
     abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), &symbol, 0);
     abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_incref");
-    store_if_result(ctx, inst)
+    Ok(())
 }
 
 /// Stores a global through its shared reference cell, preserving live aliases.
@@ -652,23 +690,10 @@ fn lower_global_array_ref_marker(
     data: crate::ir::DataId,
 ) -> Result<()> {
     let name = ctx.global_name_data(data)?.to_string();
-    if !crate::superglobals::is_superglobal(&name) {
-        return Err(CodegenIrError::unsupported(format!(
-            "array reference to non-superglobal global ${name}"
-        )));
-    }
-    // The superglobal's shared cell holds a boxed Mixed in every mode (`store_shared_global`),
-    // so the marker advertises a Mixed payload and its writers go through the same box the
-    // superglobal's own hash-typed readers unwrap.
-    let symbol = ir_global_symbol(&name);
-    ctx.data.add_comm(symbol.clone(), 8);
-    abi::emit_load_symbol_to_reg(
-        ctx.emitter,
-        abi::int_result_reg(ctx.emitter),
-        &symbol,
-        0,
-    );
-    abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_incref");
+    // A global's shared cell holds a boxed Mixed in every mode (`store_shared_global`), so the
+    // marker advertises a Mixed payload and its writers go through the same box the global's
+    // readers unwrap. A global never written yet gets its cell first, as `global $x` does.
+    emit_global_ref_cell_retained(ctx, &name)?;
     let cell_reg = abi::secondary_scratch_reg(ctx.emitter);
     let marker_tag_reg = abi::tertiary_scratch_reg(ctx.emitter);
     let source_tag_reg = abi::symbol_scratch_reg(ctx.emitter);
