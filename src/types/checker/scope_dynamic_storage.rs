@@ -151,6 +151,32 @@ pub(in crate::types::checker) fn claim_undeclared_property_creation(
     property: &str,
     span: crate::span::Span,
 ) -> Result<bool, crate::errors::CompileError> {
+    claim_creation(checker, class_name, property, span, true)
+}
+
+/// Records the creation an element write can perform on the STATIC class of a receiver whose
+/// property only a subclass declares.
+///
+/// `f(ClientState $c) { $c->hosts[$k] = 1; }` stores into the declared slot of a
+/// `NativeClientState`, but an exact `ClientState` has no such slot: php creates a dynamic
+/// property there. The site is expanded over the subclasses, and the one that declares the name
+/// needs no storage for it, so only the classes that really create one pay for the hash.
+pub(in crate::types::checker) fn claim_creation_beside_declaring_descendants(
+    checker: &mut Checker,
+    class_name: &str,
+    property: &str,
+    span: crate::span::Span,
+) -> Result<bool, crate::errors::CompileError> {
+    claim_creation(checker, class_name, property, span, false)
+}
+
+fn claim_creation(
+    checker: &mut Checker,
+    class_name: &str,
+    property: &str,
+    span: crate::span::Span,
+    descendants_exclude: bool,
+) -> Result<bool, crate::errors::CompileError> {
     let class_name = class_name.trim_start_matches('\\');
     let Some(info) = checker.classes.get(class_name) else {
         return Ok(false);
@@ -159,7 +185,8 @@ pub(in crate::types::checker) fn claim_undeclared_property_creation(
         || info.methods.contains_key("__set")
         || info.methods.contains_key("__get")
         || elephc_builtin_contract::lookup_class(class_name).is_some()
-        || !checker.descendant_declared_property_types(class_name, property).is_empty()
+        || (descendants_exclude
+            && !checker.descendant_declared_property_types(class_name, property).is_empty())
         || crate::types::resolve_property_name(
             &checker.classes,
             class_name,

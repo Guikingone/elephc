@@ -692,7 +692,7 @@ pub(super) fn fallback(
     index: LoweredValue, value: LoweredValue, span: Span,
 ) {
     let mut roots = Vec::new();
-    let object = box_opaque_receiver(ctx, object, span, &mut roots);
+    let object = box_receiver_for_slot(ctx, object, Some(property), span, &mut roots);
     let data = ctx.intern_string(property);
     // A property that holds an `ArrayAccess` object (`object $slots = new ArrayObject()` behind a
     // bare `object` or boxed receiver) is mutated in place through `offsetSet`: the runtime
@@ -733,8 +733,22 @@ pub(super) fn box_opaque_receiver(
     ctx: &mut LoweringContext<'_, '_>, object: LoweredValue, span: Span,
     roots: &mut Vec<LocalSlotId>,
 ) -> LoweredValue {
+    box_receiver_for_slot(ctx, object, None, span, roots)
+}
+
+/// [`box_opaque_receiver`], also boxing a known class that declares no slot named `property`.
+fn box_receiver_for_slot(
+    ctx: &mut LoweringContext<'_, '_>, object: LoweredValue, property: Option<&str>, span: Span,
+    roots: &mut Vec<LocalSlotId>,
+) -> LoweredValue {
     let ty = ctx.builder.value_php_type(object.value);
-    if matches!(&ty, PhpType::Object(class)
+    // A receiver typed with a class that declares no such slot may still hold a subclass that does
+    // (`f(ClientState $c) { $c->hosts[$k] = 1; }` with `hosts` declared by `NativeClientState`):
+    // the runtime writer finds the slot by name on the object's real class, so it gets the box.
+    let slot_unknown = property.is_some_and(|property| matches!(&ty, PhpType::Object(class)
+        if ctx.classes.contains_key(class.trim_start_matches('\\'))
+            && object_property_type(ctx, object.value, property).is_none()));
+    if slot_unknown || matches!(&ty, PhpType::Object(class)
         if class.is_empty() || ctx.interfaces.contains_key(class)) {
         let borrowed = ctx.emit_value(Op::Borrow, vec![object.value], None, ty,
             Op::Borrow.default_effects(), Some(span));

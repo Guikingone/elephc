@@ -924,6 +924,7 @@ pub(super) fn dynamic_property_runtime_plan_for_class(
     let answers_dynamically = property_name_is_scope_dynamic(ctx, normalized, property)
         || dynamic_property_hash_offset_for_class(ctx, normalized, property)?.is_some()
         || subtree_answers_from_its_own_hash(ctx, normalized, property)?
+        || subtree_declares_the_slot(ctx, normalized, property)
         || kind
             .magic_method()
             .is_some_and(|method| subtree_declares_magic_method(ctx, normalized, method));
@@ -952,6 +953,27 @@ fn subtree_declares_magic_method(
             .strict_descendants()
             .get(class_name)
             .is_some_and(|descendants| descendants.iter().any(|candidate| declares(candidate)))
+}
+
+/// Returns whether a module-declared SUBCLASS declares this name as a slot the static class lacks.
+///
+/// `function f(ClientState $multi) { return $multi->hosts; }` reads a property only the subclass
+/// `NativeClientState` declares: php resolves it on the object's real class. The static class
+/// is only an upper bound, so the access is decided per runtime class, by the same plan the
+/// hash-storage case uses (a declared slot there, a miss everywhere else).
+fn subtree_declares_the_slot(ctx: &FunctionContext<'_>, class_name: &str, property: &str) -> bool {
+    if matches!(
+        resolve_property_name_in_current_scope(ctx, class_name, property),
+        PropertyNameResolution::Visible | PropertyNameResolution::ScopePrivate { .. }
+    ) {
+        return false;
+    }
+    ctx.module.strict_descendants().get(class_name).into_iter().flatten().any(|candidate| {
+        matches!(
+            resolve_property_name_in_current_scope(ctx, candidate, property),
+            PropertyNameResolution::Visible
+        )
+    })
 }
 
 /// Returns whether a module-declared SUBCLASS answers this name from its OWN per-instance hash
