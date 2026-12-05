@@ -400,6 +400,7 @@ pub(crate) struct LoweringSnapshot {
     pending_ref_bridges: Vec<(crate::ir::ValueId, String, String)>,
     reference_marker_array_locals: HashSet<String>,
     borrowed_element_ref_locals: HashSet<String>,
+    property_cell_locals: HashSet<String>,
     ref_cell_owner_locals: HashMap<String, LocalSlotId>,
     foreach_int_key_locals: HashSet<String>,
     storage_widened_locals: HashSet<String>,
@@ -1007,6 +1008,9 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// such an address, so the alias can never transfer an owner and must not escape the frame
     /// that keeps the container alive.
     borrowed_element_ref_locals: HashSet<String>,
+    /// Locals bound to an object property's reference cell, whose payload keeps the property's
+    /// own (raw) representation instead of a boxed Mixed value.
+    property_cell_locals: HashSet<String>,
     ref_cell_owner_locals: HashMap<String, LocalSlotId>,
     /// foreach loop-key locals whose source is a concretely-indexed array
     /// (`Array` of a non-Mixed element type), so the runtime key is always an
@@ -1314,6 +1318,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             capture_bound_locals: HashSet::default(),
             pending_ref_bridges: Vec::new(),
             borrowed_element_ref_locals: HashSet::default(),
+            property_cell_locals: HashSet::default(),
             ref_cell_owner_locals: HashMap::default(),
             foreach_int_key_locals: HashSet::default(),
             storage_widened_locals: HashSet::default(),
@@ -1431,6 +1436,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             pending_ref_bridges: self.pending_ref_bridges.clone(),
             reference_marker_array_locals: self.reference_marker_array_locals.clone(),
             borrowed_element_ref_locals: self.borrowed_element_ref_locals.clone(),
+            property_cell_locals: self.property_cell_locals.clone(),
             ref_cell_owner_locals: self.ref_cell_owner_locals.clone(),
             foreach_int_key_locals: self.foreach_int_key_locals.clone(),
             storage_widened_locals: self.storage_widened_locals.clone(),
@@ -1558,6 +1564,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.pending_ref_bridges = snapshot.pending_ref_bridges;
         self.reference_marker_array_locals = snapshot.reference_marker_array_locals;
         self.borrowed_element_ref_locals = snapshot.borrowed_element_ref_locals;
+        self.property_cell_locals = snapshot.property_cell_locals;
         self.ref_cell_owner_locals = snapshot.ref_cell_owner_locals;
         self.foreach_int_key_locals = snapshot.foreach_int_key_locals;
         self.storage_widened_locals = snapshot.storage_widened_locals;
@@ -2546,6 +2553,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.capture_bound_locals.remove(name);
         self.forget_static_closures_capturing(name);
         self.borrowed_element_ref_locals.remove(name);
+        self.property_cell_locals.remove(name);
     }
 
     /// Drops the static bindings of closures that capture `name` by reference.
@@ -2612,6 +2620,17 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     /// boundary sound on every path.
     pub(crate) fn is_borrowed_element_ref_local(&self, name: &str) -> bool {
         self.borrowed_element_ref_locals.contains(name)
+    }
+
+    /// Marks `name` as bound to an object property's reference cell (raw payload).
+    pub(crate) fn mark_property_cell_local(&mut self, name: &str) {
+        self.property_cell_locals.insert(name.to_string());
+    }
+
+    /// Returns whether `name` is bound to an object property's reference cell, which a hash
+    /// entry's tag-11 cell (boxed Mixed payload) cannot adopt.
+    pub(crate) fn is_property_cell_local(&self, name: &str) -> bool {
+        self.property_cell_locals.contains(name)
     }
 
     /// Captures the interior-alias markers so branch arms can be merged instead of overwritten.
@@ -5955,6 +5974,12 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         } else {
             self.borrowed_element_ref_locals.remove(target);
         }
+        // An alias of a property's reference cell shares its raw payload representation.
+        if self.property_cell_locals.contains(source) {
+            self.property_cell_locals.insert(target.to_string());
+        } else {
+            self.property_cell_locals.remove(target);
+        }
         self.note_slot_initialized(target_slot);
         if let Some((source_owner, target_owner)) = owner_pair {
             self.emit_void(
@@ -6058,6 +6083,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // The caller marks an interior binding explicitly; a plain rebinding clears the marker
         // so a name reused for a managed cell is not treated as borrowed storage.
         self.borrowed_element_ref_locals.remove(target);
+        self.property_cell_locals.remove(target);
         self.note_slot_initialized(target_slot);
     }
 

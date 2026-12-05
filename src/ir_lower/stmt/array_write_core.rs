@@ -392,7 +392,13 @@ fn lower_array_reference_assignment(
         && ctx.local_can_own_reference_cell(source_name)
         && (!ctx.is_ref_bound_local(source_name)
             || ctx.local_type(source_name).codegen_repr() == PhpType::Mixed);
-    if marker && !(matches!(storage, Op::HashSet | Op::ArraySet) && bindable_source) {
+    if marker
+        && (!(matches!(storage, Op::HashSet | Op::ArraySet) && bindable_source)
+            // A property's reference cell keeps the property's own payload representation, which
+            // a hash entry's tag-11 cell (a boxed Mixed payload) cannot adopt: the marker's
+            // writer records the storage tag instead.
+            || ctx.is_property_cell_local(source_name))
+    {
         // The marker's own writer takes the element, exactly as before this rebinding existed.
         return false;
     }
