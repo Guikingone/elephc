@@ -97,6 +97,7 @@ fn emit_filter_preg_match(emitter: &mut Emitter, features: RuntimeFeatures) {
                 emitter.instruction("ldr x2, [sp, #24]");                       // pass the pattern length as the shared helper's second argument
                 emitter.instruction("ldr x3, [sp, #32]");                       // pass the subject pointer as the shared helper's third argument
                 emitter.instruction("ldr x4, [sp, #40]");                       // pass the subject length as the shared helper's fourth argument
+                emitter.instruction("mov x6, #0");                              // the shared helper takes a starting byte offset; validation always matches from the start
                 emitter.instruction("bl __rt_preg_match");                      // run the shared PCRE2 preg_match runtime
                 emitter.instruction("str x0, [sp, #64]");                       // retain the match result across state restoration
                 emitter.instruction("ldr x9, [sp, #48]");                       // reload the caller's PREG_* error code
@@ -124,6 +125,7 @@ fn emit_filter_preg_match(emitter: &mut Emitter, features: RuntimeFeatures) {
                 emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");           // restore the pattern length
                 emitter.instruction("mov rdx, QWORD PTR [rbp - 24]");           // restore the subject pointer
                 emitter.instruction("mov rcx, QWORD PTR [rbp - 32]");           // restore the subject length
+                emitter.instruction("xor r9d, r9d");                            // the shared helper takes a starting byte offset; validation always matches from the start
                 emitter.instruction("call __rt_preg_match");                    // run the shared PCRE2 preg_match runtime
                 emitter.instruction("mov QWORD PTR [rbp - 8], rax");            // retain the match result across state restoration
                 emitter.instruction("mov r8, QWORD PTR [rbp - 40]");            // reload the caller's PREG_* error code
