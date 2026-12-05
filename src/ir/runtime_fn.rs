@@ -1308,6 +1308,17 @@ impl RuntimeFnId {
             {
                 false
             }
+            // The checker answers the bare `array` contract (a boxed cell) when an operand was
+            // dynamic at check time, e.g. `(array) $i` over a counter lowering proves `int`. The
+            // native list merge returns a raw list, so for packed operands the backend derives
+            // that list type itself instead of declaring a cell the helper never builds.
+            RuntimeFnId::ArrayMerge
+                if checked.is_php_array()
+                    && !arg_types.is_empty()
+                    && arg_types.iter().all(|ty| matches!(ty.codegen_repr(), PhpType::Array(_))) =>
+            {
+                false
+            }
             // The boxed merge helper writes Mixed cells into an ordinary hash. The checker's
             // concrete array shape describes the logical values, not that storage, so the
             // backend must derive its own Mixed-valued hash type.

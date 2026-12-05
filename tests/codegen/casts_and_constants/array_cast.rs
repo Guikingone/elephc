@@ -996,9 +996,9 @@ fn test_array_cast_of_float_arithmetic_inside_literals_leaves_a_clean_heap_witho
     assert_clean_float_arithmetic(out);
 }
 
-/// A call the checker typed as the bare `array` contract (its `(array) $i` operand was dynamic when
-/// checked) takes the boxed merge, and its cell is unboxed into the loop's list slot; the native
-/// merge returned a raw list under that boxed type and the next iteration crashed.
+/// A merge the checker typed as the bare `array` contract (its `(array) $i` operand was dynamic when
+/// checked) returns the list the native merge builds, not a cell, and the loop slot keeps it; a raw
+/// list declared as a boxed cell crashed the next iteration.
 #[test]
 fn test_array_merge_with_an_inline_array_cast_of_a_loop_counter() {
     let out = compile_and_run(
@@ -1012,4 +1012,41 @@ echo collect(3), "|", collect(0), "\n";
 "#,
     );
     assert_eq!(out, "[0,1,2]|[]\n");
+}
+
+/// The loop above keeps the NATIVE list merge: the call is checked as the bare `array` contract
+/// but both operands are packed lists, so lowering derives the list result type itself instead of
+/// sending the merge through the boxed prelude (about 11x the instructions at 2000 iterations).
+#[test]
+fn test_array_merge_of_packed_lists_stays_native_under_a_bare_checked_type() {
+    let dir = std::env::temp_dir().join(format!(
+        "elephc_merge_native_{}_{}",
+        std::process::id(),
+        TEST_ID.fetch_add(1, Ordering::SeqCst)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let (asm, _, _) = compile_source_to_asm_with_options(
+        r#"<?php
+function collect(int $n): int {
+    $acc = [];
+    for ($i = 0; $i < $n; $i++) { $acc = array_merge($acc, (array) $i); }
+    return count($acc);
+}
+echo collect(3), "\n";
+"#,
+        &dir,
+        8_388_608,
+        false,
+        false,
+    );
+    let _ = fs::remove_dir_all(&dir);
+    // The prelude is always defined; only a CALL from `collect` would be the 11x path.
+    let start = asm.find("; @fn name=collect ").expect("collect is emitted");
+    let body = &asm[start..];
+    let body = &body[..body[1..].find("; @fn name=").map_or(body.len(), |end| end + 1)];
+    assert!(
+        !body.contains("bl _fn__u__u_elephc_u_array_u_merge_u_gradual"),
+        "packed lists must not take the boxed merge prelude"
+    );
+    assert!(body.contains("bl __rt_array_merge"), "the native list merge must be called");
 }
