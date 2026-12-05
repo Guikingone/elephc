@@ -445,14 +445,33 @@ impl Checker {
                 let defaults = plan.default_argument_mask();
                 let descriptor_projections = plan.descriptor_projection_mask();
                 let normalized_args = plan.normalized_args();
-                self.check_function_call_pre_normalized(
-                    &function_name,
-                    &normalized_args,
-                    &defaults,
-                    &descriptor_projections,
-                    span,
-                    env,
-                )?;
+                // A value handed to a by-reference parameter is not a direct call's error here:
+                // `call_user_func('f', 1)` gives the callee a temporary copy and php only warns
+                // `f(): Argument #1 ($n) must be passed by reference, value given`, which the
+                // by-value descriptor check and the lowering own. The direct-call check below
+                // would refuse it as "must be passed a variable".
+                let value_for_reference = normalized_args.iter().enumerate().any(|(index, arg)| {
+                    base_sig.ref_params.get(index).copied().unwrap_or(false)
+                        && !matches!(
+                            arg.kind,
+                            ExprKind::Variable(_)
+                                | ExprKind::ArrayAccess { .. }
+                                | ExprKind::PropertyAccess { .. }
+                                | ExprKind::StaticPropertyAccess { .. }
+                                | ExprKind::Spread(_)
+                                | ExprKind::NamedArg { .. }
+                        )
+                });
+                if !value_for_reference {
+                    self.check_function_call_pre_normalized(
+                        &function_name,
+                        &normalized_args,
+                        &defaults,
+                        &descriptor_projections,
+                        span,
+                        env,
+                    )?;
+                }
                 self.specialize_untyped_function_params(&function_name, &normalized_args, env)?;
             }
             CallableTarget::StaticMethod { receiver, method } => {
