@@ -820,6 +820,24 @@ live();
     assert_eq!(out, "nullNnullnull|nullnullnull|integer\n");
 }
 
+/// An eval call to a compiled method declared `?ptr` boxes its null result as PHP null, not 0
+/// (the compiled call prints the same `null`).
+#[test]
+fn test_eval_method_call_returning_a_null_nullable_pointer_is_null() {
+    let out = compile_and_run(
+        r#"<?php
+class C {
+    public function r(): ?ptr { return null; }
+}
+function reads(C $o): void { eval('echo json_encode($o->r()), "|";'); }
+$o = new C();
+reads($o);
+echo json_encode($o->r()), "|";
+"#,
+    );
+    assert_eq!(out, "null|null|");
+}
+
 /// Verifies a `?ptr<T>` that reaches `mixed` through a generated wrapper is PHP null for address
 /// 0 and an integer when live: a `Fiber` closure's declared return, an interface method whose
 /// implementation takes `mixed` (the source method adapter boxes the argument), and the result

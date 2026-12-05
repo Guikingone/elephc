@@ -2905,6 +2905,10 @@ fn emit_box_method_result(
         emitter.label(&owned_label);
         emit_box_current_owned_value_as_mixed(emitter, &repr);
         emitter.label(&done_label);
+    } else if crate::types::is_nullable_pointer_type(return_ty) {
+        // `?ptr<T>` is the bare address word in codegen; only the declared union says that
+        // address 0 is PHP null, so the declared type (not its representation) picks the box.
+        emit_box_current_value_as_mixed(emitter, return_ty);
     } else if owned {
         emit_box_current_owned_value_as_mixed(emitter, &repr);
     } else {
