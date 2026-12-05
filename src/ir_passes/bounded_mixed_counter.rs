@@ -388,6 +388,14 @@ impl CounterProof {
                     // the same fast path the explicit-cast form already produces. Keeping the
                     // counter scalar avoids boxing every loop iteration just to unbox it again.
                     Op::RuntimeCall if runtime_call_accepts_integer_counter(inst, value) => {}
+                    // The `%` / shift operand check takes two BOXED operands. A trial re-lowers
+                    // the expression from the AST with the counter integer, where the check is
+                    // not emitted at all (it only exists beside a boxed operand), so the trial
+                    // may accept it; the IR rewrite would hand the call raw bits and must not.
+                    Op::RuntimeCall if pass.lowering_trial
+                        && matches!(&inst.immediate, Some(Immediate::RuntimeCall(
+                            crate::ir::RuntimeCallTarget::Function(
+                                crate::ir::RuntimeFnId::MixedArithOperands)))) => {}
                     _ if readonly_calls.is_some_and(|calls| {
                         calls.get(&id).is_some_and(|positions| {
                             inst.operands.iter().enumerate()
