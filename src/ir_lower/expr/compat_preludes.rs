@@ -1163,9 +1163,15 @@ pub(super) fn lower_backend_gap_builtin_shape(
             .starts_with("__elephc_autoload");
         if let Some(kind) = kind {
             let simple_name = args.first().is_some_and(rereadable_class_name);
+            // A plain variable `$autoload` is re-read as the guard of the retry (re-reading it has no
+            // effect): `class_exists($n, $autoload)` loads exactly when the flag is true.
+            let guard = match args.len() {
+                2 if matches!(args[1].kind, ExprKind::Variable(_)) => Some(args[1].clone()),
+                _ => None,
+            };
             let autoloads = match args.len() {
                 1 => true,
-                2 => matches!(args[1].kind, ExprKind::BoolLiteral(true)),
+                2 => matches!(args[1].kind, ExprKind::BoolLiteral(true)) || guard.is_some(),
                 _ => false,
             };
             if !inside_chain && !ctx.autoload_hook_active() && simple_name && autoloads {
@@ -1181,6 +1187,17 @@ pub(super) fn lower_backend_gap_builtin_shape(
                     },
                     expr.span,
                 );
+                let retry = match guard {
+                    Some(flag) => Expr::new(
+                        ExprKind::BinaryOp {
+                            left: Box::new(flag),
+                            op: crate::parser::ast::BinOp::And,
+                            right: Box::new(retry),
+                        },
+                        expr.span,
+                    ),
+                    None => retry,
+                };
                 let either = Expr::new(
                     ExprKind::BinaryOp {
                         left: Box::new(expr.clone()),
