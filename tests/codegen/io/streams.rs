@@ -9534,6 +9534,43 @@ echo (int)$a, ",", (int)$b, ",", (int)$c, ",", (int)$d, "\n";
     assert_eq!(out, "5,7,9,10\n");
 }
 
+/// `stream_get_meta_data()` on a `data:` stream lists the media type, every `;name=value`
+/// parameter and `base64` in URL order, then the RFC2397 stream facts, as `php -n` 8.5.10 prints;
+/// closing the stream forgets the URL, so a reused descriptor reports an ordinary file.
+#[test]
+fn test_data_uri_stream_get_meta_data_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+foreach (["data:text/plain;charset=utf-8;base64,SGVsbG8=", "data:,hi", "data://text/plain;foo=bar;x=y,hello", "data:;base64,SGk=", "data:text/html,<b>"] as $u) {
+  $f = fopen($u, "r");
+  echo json_encode(stream_get_meta_data($f)), "\n";
+  fread($f, 1);
+  echo json_encode(stream_get_meta_data($f)), "\n";
+  fclose($f);
+}
+$g = fopen(__FILE__, "r");
+$m = stream_get_meta_data($g);
+echo $m["wrapper_type"], "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        concat!(
+            "{\"mediatype\":\"text\\/plain\",\"charset\":\"utf-8\",\"base64\":true,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:text\\/plain;charset=utf-8;base64,SGVsbG8=\"}\n",
+            "{\"mediatype\":\"text\\/plain\",\"charset\":\"utf-8\",\"base64\":true,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:text\\/plain;charset=utf-8;base64,SGVsbG8=\"}\n",
+            "{\"base64\":false,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:,hi\"}\n",
+            "{\"base64\":false,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:,hi\"}\n",
+            "{\"mediatype\":\"text\\/plain\",\"foo\":\"bar\",\"x\":\"y\",\"base64\":false,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:\\/\\/text\\/plain;foo=bar;x=y,hello\"}\n",
+            "{\"mediatype\":\"text\\/plain\",\"foo\":\"bar\",\"x\":\"y\",\"base64\":false,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:\\/\\/text\\/plain;foo=bar;x=y,hello\"}\n",
+            "{\"base64\":true,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:;base64,SGk=\"}\n",
+            "{\"base64\":true,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:;base64,SGk=\"}\n",
+            "{\"mediatype\":\"text\\/html\",\"base64\":false,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:text\\/html,<b>\"}\n",
+            "{\"mediatype\":\"text\\/html\",\"base64\":false,\"wrapper_type\":\"RFC2397\",\"stream_type\":\"RFC2397\",\"mode\":\"r\",\"unread_bytes\":0,\"seekable\":true,\"uri\":\"data:text\\/html,<b>\"}\n",
+            "plainfile\n",
+        )
+    );
+}
+
 /// An unregistered `scheme://` warns "Unable to find the wrapper" and then fails as a plain file,
 /// for each opener, with the wording `php -n` 8.5.10 prints (and eval shares).
 #[test]
