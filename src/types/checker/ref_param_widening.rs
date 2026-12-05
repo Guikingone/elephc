@@ -550,12 +550,24 @@ impl Checker {
             .iter()
             .map(|(name, _)| element_write_bucket(name))
             .collect();
+        // `$a =& $p` makes `$a` the same cell: a store through it is a store into the parameter
+        // (`function t(int &$x) { $a =& $x; $a = "s"; }`). Every local linked to a parameter by
+        // such a binding, in either direction and transitively, collects its stores for it.
+        let alias_groups = by_ref_alias_groups(
+            body,
+            by_ref_declared.iter().map(|(name, _)| *name).collect(),
+        );
         let mut stores: HashMap<&str, Vec<&Expr>> = HashMap::default();
         for (name, _) in &by_ref_declared {
             stores.insert(name, Vec::new());
         }
         for key in &element_keys {
             stores.insert(key.as_str(), Vec::new());
+        }
+        for (_, aliases) in &alias_groups {
+            for alias in aliases {
+                stores.entry(alias.as_str()).or_default();
+            }
         }
         collect_local_stores(body, &mut stores);
         // A `array &$p` parameter's callers may hand it a HASH (`function f(array $params)` fed a
@@ -586,9 +598,13 @@ impl Checker {
         // `ProxyHelper::exportParameters`, whose cell is boxed already and whose BINDING the
         // checker still refuses.
         for (name, declared) in by_ref_declared {
-            let widens = stores
-                .get(name)
-                .into_iter()
+            let aliases: &[String] = alias_groups
+                .iter()
+                .find(|(parameter, _)| *parameter == name)
+                .map_or(&[], |(_, aliases)| aliases.as_slice());
+            let widens = std::iter::once(name)
+                .chain(aliases.iter().map(String::as_str))
+                .filter_map(|member| stores.get(member))
                 .flatten()
                 .filter_map(|value| self.stored_value_type(value))
                 .any(|stored| self.store_leaves_declared_representation(&declared, &stored));
@@ -732,6 +748,48 @@ impl Checker {
             _ => None,
         }
     }
+}
+
+/// For each by-reference parameter, the locals a `$a =& $b` between plain locals links to it, in
+/// either direction and transitively. Only the statement form binds here; closure bodies are not
+/// descended into, as everywhere in this pass.
+fn by_ref_alias_groups<'a>(body: &[Stmt], parameters: Vec<&'a str>) -> Vec<(&'a str, Vec<String>)> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    crate::parser::ast::visit::walk_nodes(body, &mut |node| {
+        if let crate::parser::ast::visit::Node::Stmt(stmt) = node {
+            if let StmtKind::RefAssign { target, source } = &stmt.kind {
+                if let ExprKind::Variable(source) = &source.kind {
+                    pairs.push((target.to_string(), source.clone()));
+                }
+            }
+        }
+    });
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    parameters
+        .into_iter()
+        .map(|parameter| {
+            let mut group: Vec<String> = Vec::new();
+            let mut frontier: Vec<String> = vec![parameter.to_string()];
+            while let Some(current) = frontier.pop() {
+                for (target, source) in &pairs {
+                    let other = if *source == current {
+                        target
+                    } else if *target == current {
+                        source
+                    } else {
+                        continue;
+                    };
+                    if other != parameter && !group.contains(other) {
+                        group.push(other.clone());
+                        frontier.push(other.clone());
+                    }
+                }
+            }
+            (parameter, group)
+        })
+        .collect()
 }
 
 /// Collects every statement-form assignment `$name = <expr>` for the tracked names, at any
