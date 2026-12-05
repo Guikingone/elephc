@@ -137,6 +137,7 @@ arrays::emit_hash_shuffle_links(emitter);
     arrays::emit_array_has_refs(emitter);
     arrays::emit_packed_box_layout(emitter);
     arrays::emit_array_merge_packed(emitter);
+    arrays::emit_array_pad_packed(emitter);
     arrays::emit_array_unbox_slots(emitter);
     arrays::emit_array_edge_key(emitter);
     arrays::emit_array_edge_value(emitter);

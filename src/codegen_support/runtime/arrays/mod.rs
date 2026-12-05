@@ -366,7 +366,7 @@ pub use array_intersect_key::emit_array_intersect_key;
 /// Emit array list-shape predicate helper (array_is_list).
 pub use array_has_refs::emit_array_has_refs;
 /// Emit the packed-list guard and the native boxed merge built on it.
-pub use packed_boxes::{emit_array_merge_packed, emit_packed_box_layout};
+pub use packed_boxes::{emit_array_merge_packed, emit_array_pad_packed, emit_packed_box_layout};
 pub use array_is_list::emit_array_is_list;
 /// Emit the boxed-slot to raw-slot indexed array conversion helper.
 pub use array_unbox_slots::emit_array_unbox_slots;

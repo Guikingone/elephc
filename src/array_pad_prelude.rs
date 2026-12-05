@@ -46,12 +46,34 @@ fn push_padding() -> Stmt {
 
 /// Builds `__elephc_array_pad_values(array $array, int $length, mixed $value): array`.
 fn pad(byref: bool) -> Stmt {
+    // A packed list padded with a value of its own kind is the native typed copy; the helper
+    // answers null for everything else (strings, a value of another kind, a reference cell), which
+    // the loops below decide.
+    let packed_fast: Vec<Stmt> = if byref {
+        Vec::new()
+    } else {
+        vec![
+            s_assign(
+                "packed",
+                e_call(
+                    "__elephc_array_pad_packed",
+                    vec![e_var("array"), e_var("length"), e_var("value")],
+                ),
+            ),
+            s_if(
+                crate::synthetic_class::e_not(e_call("is_null", vec![e_var("packed")])),
+                vec![s_return(e_var("packed"))],
+                Vec::new(),
+                None,
+            ),
+        ]
+    };
     function(if byref { ARRAY_PAD_VALUES_REFS_NAME } else { ARRAY_PAD_VALUES_NAME })
         .param("array", t_array())
         .param("length", crate::parser::ast::TypeExpr::Int)
         .param("value", t_mixed())
         .returns(t_array())
-        .body(vec![
+        .body(packed_fast.into_iter().chain([
             crate::synthetic_class::s_dispatch_unless(
                 byref,
                 "array",
@@ -101,6 +123,6 @@ fn pad(byref: bool) -> Stmt {
                 None,
             ),
             s_return(e_var("out")),
-        ])
+        ]).collect())
         .build()
 }

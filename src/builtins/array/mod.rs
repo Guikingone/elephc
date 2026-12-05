@@ -33,6 +33,7 @@ pub mod array_intersect_assoc;
 pub mod array_intersect_key;
 pub mod __elephc_array_has_refs;
 pub mod __elephc_array_merge_packed;
+pub mod __elephc_array_pad_packed;
 pub mod array_is_list;
 pub mod array_key_exists;
 pub mod array_key_first;

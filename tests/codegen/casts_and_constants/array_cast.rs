@@ -1223,6 +1223,37 @@ echo count($r), "|", $spent < 20 * 260 ? "list" : "hash", "\n";
     );
 }
 
+/// `array_pad()` of a bare `array` packed list is the native typed copy when the pad value has
+/// the list's own kind (int, float, bool, nested list, Mixed), and the prelude's loop for the
+/// rest (strings, a value of another kind, hashes, a reference cell): php's output either way,
+/// and the native path allocates per call, not per element. Expected output is verbatim `php -n`.
+#[test]
+fn test_gradual_array_pad_of_packed_lists_follows_php_and_stays_native() {
+    let out = compile_and_run(
+        r#"<?php
+function p(array $a, int $n, $v) { return array_pad($a, $n, $v); }
+echo json_encode(p([1, 2, 3], 5, 0)), json_encode(p([1, 2, 3], -5, 9)), json_encode(p([1, 2, 3], 2, 9)), "\n";
+echo json_encode(p([1.5, 2.5], 4, 0.5)), json_encode(p([true], 3, false)), json_encode(p(["a", "b"], 4, "z")), "\n";
+echo json_encode(p([[1], [2]], 3, [9])), json_encode(p([], 2, "x")), json_encode(p([1, 2], 4, "s")), "\n";
+echo json_encode(p(["k" => 1, 5 => 2], 4, 0)), json_encode(p([1, 2], -4, 1.5)), json_encode(p([1, "a"], 4, null)), "\n";
+$x = 1;
+$r = p([&$x, 5], 4, 0);
+$x = 9;
+echo json_encode($r), "\n";
+$a = [];
+for ($i = 0; $i < 200; $i++) { $a[] = $i; }
+$before = memory_get_allocations();
+for ($i = 0; $i < 20; $i++) { $r = p($a, 400, 0); }
+$spent = memory_get_allocations() - $before;
+echo count($r), "|", $spent < 20 * 20 ? "native" : "boxed", "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "[1,2,3,0,0][9,9,1,2,3][1,2,3]\n[1.5,2.5,0.5,0.5][true,false,false][\"a\",\"b\",\"z\",\"z\"]\n[[1],[2],[9]][\"x\",\"x\"][1,2,\"s\",\"s\"]\n{\"k\":1,\"0\":2,\"1\":0,\"2\":0}[1.5,1.5,1,2][1,\"a\",null,null]\n[9,5,0,0]\n400|native\n"
+    );
+}
+
 /// `array_unique()` is linear: quadrupling the list costs about four times as much, not sixteen.
 /// The backward scan it replaced compared every element with every earlier one. Each size is
 /// timed three times and the fastest run kept, so a loaded machine cannot fake the ratio; a
