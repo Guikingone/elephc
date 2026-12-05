@@ -1714,6 +1714,11 @@ fn emit_main_local_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
         ctx.emitter.comment("end the CLI request: release eval statics, finalize request-retained eval contexts");
         let release_statics = ctx.emitter.target.extern_symbol("__elephc_eval_release_request_statics");
         abi::emit_call_label(ctx.emitter, &release_statics);
+        // The global scopes just released held the last roots of eval-declared objects. One in a
+        // cycle is garbage from here, and only while its context still knows its class can its
+        // destructor run: the request reset below forgets every dynamic object. php destructs it at
+        // shutdown even under gc_disable(), which the explicit collection ignores.
+        emit_shutdown_cycle_collection(ctx.emitter);
         let symbol = ctx
             .emitter
             .target
