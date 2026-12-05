@@ -1038,6 +1038,23 @@ pub(crate) fn builtin_wrapper_result_is_representable(name: &str, return_ty: &Ph
     })
 }
 
+/// Whether every parameter of the named builtin is a scalar, a string or a resource, per the
+/// shared contract signature, so that no argument can be (or contain) the heap result.
+///
+/// A `Mixed` parameter counts as a resource only where the contract names it `context` or
+/// `stream`: the signature says `mixed` because elephc has no resource type, not because the
+/// builtin accepts arbitrary values there. Variadics are arrays and never qualify.
+pub(crate) fn builtin_params_cannot_carry_result(name: &str) -> bool {
+    crate::builtins::registry::lookup(name).is_some_and(|def| {
+        def.variadic.is_none()
+            && def.params.iter().all(|(param, ty)| match ty {
+                PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::Void => true,
+                PhpType::Mixed => matches!(param.as_str(), "context" | "stream"),
+                _ => false,
+            })
+    })
+}
+
 /// Maps a builtin's shared ownership contract onto its synthetic wrapper result.
 fn wrapper_result_ownership(
     contract: crate::builtins::semantics::BuiltinResultOwnership,
@@ -1069,6 +1086,12 @@ fn wrapper_result_ownership(
             // boxes the scalar it selected, and the container reduction materializes an
             // independent cell (`min_max_array`), so the box is the caller's alone. Exact for
             // these two; every other builtin that may alias still needs its own marker.
+            Ok(Ownership::Owned)
+        }
+        BuiltinResultOwnership::MayAliasArguments if builtin_params_cannot_carry_result(name) => {
+            // `MayAliasArguments` is the conservative default for a builtin nobody classified.
+            // When no parameter can hold an array, object or boxed value, no operand can be the
+            // result, so the answer is a value the runtime built: the caller owns it.
             Ok(Ownership::Owned)
         }
         BuiltinResultOwnership::MayAliasArguments => {
@@ -1404,6 +1427,31 @@ pub(super) fn wrapper_value_ir_type(php_type: &PhpType) -> IrType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No builtin whose callable wrapper can be built may fail with "needs a runtime marker":
+    /// a builtin whose parameters cannot carry its result is classified from its signature, so a
+    /// newly added array-returning scalar-input builtin cannot reintroduce the build failure.
+    /// Builtins that really can alias an operand (`array_*` over a container) are excluded by
+    /// the existing explicit classification, not by this walk's allowance.
+    #[test]
+    fn no_wrapped_builtin_needs_a_runtime_marker_when_its_signature_cannot_alias() {
+        let mut offenders = Vec::new();
+        for name in crate::builtins::registry::names() {
+            let Some(def) = crate::builtins::registry::lookup(name) else { continue };
+            let Some(sig) = crate::types::first_class_callable_builtin_sig(name) else { continue };
+            let return_ty = crate::types::callable_wrapper_sig(&sig).return_type;
+            if let Err(err) = wrapper_result_ownership(
+                def.spec.semantics.result_ownership,
+                &return_ty,
+                name,
+            ) {
+                if format!("{err:?}").contains("runtime marker") && builtin_params_cannot_carry_result(name) {
+                    offenders.push(name);
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "{offenders:?}");
+    }
 
     /// The public callable signature stays at two PHP arguments while the clone wrapper alone
     /// consumes the descriptor invoker's trailing invocation-scope id.

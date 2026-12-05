@@ -3471,19 +3471,6 @@ impl RuntimeFnId {
                 | RuntimeFnId::ArrayIntersectKey
                 | RuntimeFnId::ArrayFill
                 | RuntimeFnId::ArrayFillKeys
-                // Filesystem readers take only strings, integers and stream resources and build
-                // their array from what they read (`__rt_file` splits a fresh payload,
-                // `__rt_scandir`/`__rt_glob` collect directory entries, `__rt_stat` fills a new
-                // table), so no operand can be the answer. Left in the default
-                // `MayAliasArguments` bucket their callable wrapper (`array_map('file', ...)`,
-                // a runtime-selected `$fn = 'scandir'`) had no result ownership and the whole
-                // build failed with "needs a runtime marker for path-dependent ownership".
-                | RuntimeFnId::File
-                | RuntimeFnId::Scandir
-                | RuntimeFnId::Glob
-                | RuntimeFnId::Stat
-                | RuntimeFnId::Lstat
-                | RuntimeFnId::Fstat
                 // Every `array_flip` lowering allocates its destination table before writing a
                 // single entry — `__rt_hash_flip` calls `__rt_hash_new`, the indexed helpers
                 // call `__rt_array_new` — so the result can never alias the source. The default
