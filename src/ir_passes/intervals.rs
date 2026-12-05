@@ -132,7 +132,7 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
     // THERE, at the consumer. That read is a use the operand lists do not show, so without it the
     // receiver's slot was handed to a later value and `usort` ran the comparator with the
     // descriptor, or another object, as `$this`.
-    let captures = callable_captures(func);
+    let hidden = HiddenReads::new(func);
     let last_position = numbering.block_end.values().copied().max().unwrap_or(0);
 
     for &block_id in &numbering.order {
@@ -150,24 +150,15 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
             for operand in &inst.operands {
                 extend(*operand, position, &mut ends);
                 *weights.entry(*operand).or_insert(0) += 1;
-                if let Some(captured) = captures.get(operand) {
-                    for value in captured {
-                        // A use placed before the definition is reached through a back edge: the
-                        // receiver has to survive the whole loop, so keep it to the end.
-                        let reach = match starts.get(value) {
-                            Some(start) if *start > position => last_position,
-                            _ => position,
-                        };
-                        extend(*value, reach, &mut ends);
-                    }
-                }
             }
-            // `stream_context_create()` / `stream_context_set_params()` capture a literal
-            // `notification` callable straight from the params hash's producer when they run, a
-            // read of the producer's value that the operand list does not show. Keep each
-            // literal callable stored into the params hash alive until the call.
-            for value in hidden_producer_reads(func, inst) {
-                extend(value, position, &mut ends);
+            for value in hidden.of(func, inst) {
+                // A use placed before the definition is reached through a back edge: the value
+                // has to survive the whole loop, so keep it to the end.
+                let reach = match starts.get(&value) {
+                    Some(start) if *start > position => last_position,
+                    _ => position,
+                };
+                extend(value, reach, &mut ends);
             }
             if !instruction_is_volatile_safe(func, inst) {
                 clobbers.push(position);
@@ -251,17 +242,53 @@ fn hash_alias_root(func: &Function, mut value: ValueId) -> ValueId {
     value
 }
 
-/// The values a call re-reads from their producers although they are not its operands.
+/// Every value an instruction re-reads from its producer although it is not an operand.
 ///
 /// This is the single source of truth for that kind of hidden read: codegen locates the producer
-/// it walks back to through it (and debug-asserts membership, see
-/// `notification_callback_value`), and [`build_intervals`] extends each listed value's live range
-/// to the call. A walk-back added in codegen without being listed here reads a slot that may
-/// already belong to another value. For `stream_context_create()` and
-/// `stream_context_set_params()` these are the literal callables stored into the params hash.
-/// (`callable_captures` is the older twin of this rule for `usort`-style consumers; folding it in
-/// is the follow-up, the long-term fix being an explicit operand on the consuming instruction.)
+/// it walks back to through it (and debug-asserts membership, see `notification_callback_value`
+/// and `static_callback_name_operand`), and [`build_intervals`] extends each listed value's live
+/// range to the reading instruction. A walk-back added in codegen without being listed here
+/// reads a slot that may already belong to another value. Two kinds exist: the literal callables
+/// stored into the params hash of `stream_context_create()` / `stream_context_set_params()`, and
+/// the receivers a callable literal captured, read where a callback consumer (`usort` and
+/// friends) binds the callable statically. The long-term fix is an explicit operand on the
+/// consuming instruction, which makes the generic liveness see the use.
+pub(crate) struct HiddenReads {
+    captures: HashMap<ValueId, Vec<ValueId>>,
+}
+
+impl HiddenReads {
+    /// Analyses `func` once; [`HiddenReads::of`] is then cheap per instruction.
+    pub(crate) fn new(func: &Function) -> Self {
+        Self { captures: callable_captures(func) }
+    }
+
+    /// The values `inst` reads from their producers besides its operands.
+    pub(crate) fn of(&self, func: &Function, inst: &crate::ir::Instruction) -> Vec<ValueId> {
+        let mut reads = Vec::new();
+        for operand in &inst.operands {
+            if let Some(captured) = self.captures.get(operand) {
+                reads.extend(captured.iter().copied());
+            }
+        }
+        reads.extend(stream_context_notification_reads(func, inst));
+        reads
+    }
+
+    /// The operands a callable carrier captured: what a static callback binding reads at its consumer.
+    pub(crate) fn captured_by(&self, carrier: ValueId) -> &[ValueId] {
+        self.captures.get(&carrier).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
+/// The hidden reads of `call` alone (a convenience over [`HiddenReads`] for one-off assertions).
 pub(crate) fn hidden_producer_reads(func: &Function, call: &crate::ir::Instruction) -> Vec<ValueId> {
+    HiddenReads::new(func).of(func, call)
+}
+
+/// The literal callables a params hash handed to `stream_context_create()` /
+/// `stream_context_set_params()` holds, which those calls re-read from their producers.
+fn stream_context_notification_reads(func: &Function, call: &crate::ir::Instruction) -> Vec<ValueId> {
     use crate::ir::Op;
     if !is_stream_context_params_call(call) {
         return Vec::new();
