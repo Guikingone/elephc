@@ -825,6 +825,9 @@ pub(crate) struct Checker {
     /// shared by many nodes makes all of them throw. See that function for why the preludes make
     /// this reachable rather than theoretical.
     pub throw_access_sites: HashMap<(String, Span), ThrowAccessInfo>,
+    /// php's `ArgumentCountError` message for the builtin call being checked, set where the
+    /// arity check fails and taken by `check_builtin` to defer the error to run time.
+    pub(crate) pending_builtin_arity_message: Option<String>,
     /// Declaration span of every user function by lower-cased name: a binding `TypeError` php
     /// raises inside the callee is reported on that line, in that file.
     pub function_decl_spans: HashMap<String, Span>,

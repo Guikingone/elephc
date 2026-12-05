@@ -33,7 +33,10 @@ builtin! {
 /// any real argument. Returns `Union(stream_resource, Bool)` on success.
 fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     if !cx.args.is_empty() && !is_empty_static_array_spread(cx.args) {
-        return Err(CompileError::new(cx.span, "tmpfile() takes no arguments"));
+        return Err(CompileError::new(
+            cx.span,
+            &format!("tmpfile() expects exactly 0 arguments, {} given", cx.args.len()),
+        ));
     }
     Ok(cx.checker.normalize_union_type(vec![
         PhpType::stream_resource(),

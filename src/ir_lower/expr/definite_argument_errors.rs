@@ -23,6 +23,27 @@ pub(super) fn lower_definite_argument_mismatch(
     if ctx.throw_access_sites.is_empty() {
         return None;
     }
+    if let (ExprKind::FunctionCall { args, .. }, Some(info)) = (&expr.kind, ctx.throw_access_site(expr.span)) {
+        if let crate::types::ThrowAccessKind::BuiltinCallError { class_name, message } = &info.kind {
+            // php evaluates the arguments, then the builtin rejects the call.
+            let (class_name, message) = (class_name.clone(), message.clone());
+            let operands = call_arg_coercion::lower_args_with_signature(ctx, None, args);
+            nullable_method_calls::release_owned_call_arg_temporaries(
+                ctx,
+                &operands,
+                None,
+                &ReturnArgAlias::None,
+                expr.span,
+            );
+            return Some(super::object_construction::lower_php_throw(
+                ctx,
+                &class_name,
+                &message,
+                expr.span,
+                PhpType::Mixed,
+            ));
+        }
+    }
     let (receiver, args): (Option<&Expr>, &[Expr]) = match &expr.kind {
         ExprKind::FunctionCall { args, .. }
         | ExprKind::StaticMethodCall { args, .. }

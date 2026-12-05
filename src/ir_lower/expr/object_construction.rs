@@ -153,7 +153,7 @@ pub(super) fn lower_surplus_throwable_constructor_call(
 /// Lowers `throw new <class_name>(<message>)` in expression position, as php's own `throw`
 /// expression: unlike the access-violation helpers it unwinds to an enclosing `try`, which is what a
 /// refused constructor call needs. The result is an unreachable placeholder of `php_type`.
-fn lower_php_throw(
+pub(super) fn lower_php_throw(
     ctx: &mut LoweringContext<'_, '_>,
     class_name: &str,
     message: &str,

@@ -261,6 +261,83 @@ impl Checker {
         span: crate::span::Span,
         env: &TypeEnv,
     ) -> Result<Option<PhpType>, CompileError> {
+        self.pending_builtin_arity_message = None;
+        let checked = self.check_builtin_unchecked_by_php(name, args, span, env);
+        let pending = self.pending_builtin_arity_message.take();
+        let Err(error) = checked else {
+            return checked;
+        };
+        // php raises these two errors when the call RUNS, so the program compiles and the error
+        // is catchable: record the site and let lowering throw it after the arguments.
+        // An elephc-only builtin (`ptr_get`, `buffer_new`, ...) has no php counterpart whose
+        // run-time error could be quoted, and a compiler-internal one is never user-written.
+        let not_php = crate::builtins::registry::lookup(name).is_some_and(|def| {
+            def.spec.internal || def.spec.module == elephc_builtin_contract::PhpModule::Elephc
+        });
+        // `--strict-locals` keeps the refusals it asked for, which php itself only raises when
+        // the call runs.
+        let deferred = if span.line == 0 || not_php || self.strict_locals {
+            None
+        } else if let Some(message) = pending {
+            Some(("ArgumentCountError", message))
+        } else {
+            let bare = name.trim_start_matches('\\');
+            let prefix = format!("{}(): Argument #", bare);
+            let message = error.message.clone();
+            // A checker hook that counts the arguments itself (`tmpfile() takes no arguments`)
+            // speaks elephc's wording; php's is derived from the registry bounds.
+            let hook_arity = message
+                .starts_with(&format!("{}() takes ", bare))
+                .then(|| crate::builtins::registry::php_arity_error_message(name, args.len()))
+                .flatten();
+            if let Some(php_message) = hook_arity {
+                Some(("ArgumentCountError", php_message))
+            } else if ["exactly", "at least", "at most"]
+                .iter()
+                .any(|kind| message.starts_with(&format!("{}() expects {} ", bare, kind)))
+            {
+                // A hook that already words the error as php does.
+                Some(("ArgumentCountError", message))
+            } else {
+                (message.len() >= prefix.len()
+                    && message[..prefix.len()].eq_ignore_ascii_case(&prefix)
+                    && message.contains(") must be of type "))
+                .then(|| ("TypeError", message))
+            }
+        };
+        let Some((class_name, message)) = deferred else {
+            return Err(error);
+        };
+        for arg in args {
+            let value = match &arg.kind {
+                ExprKind::NamedArg { value, .. } => value.as_ref(),
+                _ => arg,
+            };
+            self.infer_type(value, env)?;
+        }
+        crate::types::checker::record_throw_access_site(
+            &mut self.throw_access_sites,
+            self.current_loop_storage_scope.clone(),
+            span,
+            crate::types::ThrowAccessInfo {
+                span,
+                kind: crate::types::ThrowAccessKind::BuiltinCallError {
+                    class_name: class_name.to_string(),
+                    message,
+                },
+            },
+        );
+        Ok(Some(PhpType::Mixed))
+    }
+
+    /// `check_builtin` without the run-time deferral of php's own call errors.
+    fn check_builtin_unchecked_by_php(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        span: crate::span::Span,
+        env: &TypeEnv,
+    ) -> Result<Option<PhpType>, CompileError> {
         // `isset`/`unset` are lazy language constructs: their operands may be an
         // undeclared property routed to `__isset`/`__unset`, which must not be
         // eagerly inferred by argument normalization. Their handlers inspect the
@@ -388,7 +465,11 @@ impl Checker {
                         crate::builtins::semantics::BuiltinValidation::CheckerHook { .. }
                     ));
             if !unknown_length_spread && !(runtime_arity && !written_out_spread) {
-                crate::builtins::registry::check_arity(name, args.len(), span)?;
+                if let Err(error) = crate::builtins::registry::check_arity(name, args.len(), span) {
+                    self.pending_builtin_arity_message =
+                        crate::builtins::registry::php_arity_error_message(name, args.len());
+                    return Err(error);
+                }
             }
             // A builtin the registry knows but this target does not provide is a hard error,
             // not a fallthrough: the call cannot lower.

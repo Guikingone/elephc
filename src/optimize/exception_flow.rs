@@ -1407,6 +1407,10 @@ impl ExceptionFlowAnalysis {
                 if function_call_effect(name, args).may_throw {
                     thrown = thrown.combined(ThrownTypes::unknown());
                 }
+                if effects::builtin_arity_may_reject(name, args) {
+                    // php raises `ArgumentCountError` when the call runs; lowering throws it.
+                    thrown = thrown.combined(ThrownTypes::exact("ArgumentCountError"));
+                }
                 if effects::builtin_string_param_may_reject(name, args) {
                     // php throws `TypeError` for `strtoupper([1])` when the call runs; lowering
                     // inserts that throw, so a `catch (TypeError)` around it must survive.

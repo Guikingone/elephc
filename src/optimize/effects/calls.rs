@@ -45,7 +45,7 @@ pub(in crate::optimize) fn function_call_effect(name: &str, args: &[Expr]) -> Ef
             conservative_call_effect()
         }
     });
-    if builtin_string_param_may_reject(name, args) {
+    if builtin_string_param_may_reject(name, args) || builtin_arity_may_reject(name, args) {
         // php raises `TypeError` when the call RUNS (an array, or an object without
         // `__toString`, at a `string` parameter); the call is never a droppable pure read.
         return effect.with_may_throw();
@@ -723,6 +723,16 @@ pub(super) fn resolve_static_receiver_class(receiver: &crate::parser::ast::Stati
         }),
         crate::parser::ast::StaticReceiver::Static => None,
     }
+}
+
+/// Returns whether a builtin call carries a number of plain arguments the builtin does not
+/// accept: php raises `ArgumentCountError` when the call RUNS, so the call is never a droppable
+/// pure read and a surrounding `catch` must survive.
+pub(in crate::optimize) fn builtin_arity_may_reject(name: &str, args: &[Expr]) -> bool {
+    !args
+        .iter()
+        .any(|arg| matches!(arg.kind, ExprKind::Spread(_) | ExprKind::NamedArg { .. }))
+        && crate::builtins::registry::php_arity_error_message(name, args.len()).is_some()
 }
 
 /// Returns whether a builtin call hands an operand that is not provably scalar to a parameter php

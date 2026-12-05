@@ -552,6 +552,31 @@ pub fn runtime_fn_arity_bounds(
 /// parity gate keep the full param-derived bounds, so the override never affects argument
 /// normalization or the registry/legacy signature parity comparison.
 pub fn check_arity(name: &str, arg_count: usize, span: Span) -> Result<(), CompileError> {
+    check_arity_impl(name, arg_count, span)
+}
+
+/// Returns php's own `ArgumentCountError` message when `arg_count` is outside the builtin's
+/// enforced bounds (`ord() expects exactly 1 argument, 0 given`), else `None`.
+///
+/// php raises it when the call RUNS, so a checker that finds the count wrong records the message
+/// for lowering to throw instead of refusing the program.
+pub fn php_arity_error_message(name: &str, arg_count: usize) -> Option<String> {
+    let (min, max) = enforced_arity_bounds(name)?;
+    let (kind, bound) = if arg_count < min {
+        (if max == Some(min) { "exactly" } else { "at least" }, min)
+    } else if let Some(max) = max.filter(|max| arg_count > *max) {
+        (if max == min { "exactly" } else { "at most" }, max)
+    } else {
+        return None;
+    };
+    let plural = if bound == 1 { "" } else { "s" };
+    Some(format!(
+        "{}() expects {kind} {bound} argument{plural}, {arg_count} given",
+        lookup(name).map_or(name, |def| def.name)
+    ))
+}
+
+fn check_arity_impl(name: &str, arg_count: usize, span: Span) -> Result<(), CompileError> {
     // Param-derived bounds, identical to what the parity gate compares against.
     // `min` is the count of required params; `param_max` is the declared maximum.
     let (min, max) = match enforced_arity_bounds(name) {

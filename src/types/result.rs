@@ -98,6 +98,17 @@ pub enum ThrowAccessKind {
         /// The complete `Error` message, in php's wording.
         message: String,
     },
+    /// A builtin call php rejects when the call RUNS: a wrong argument count
+    /// (`ArgumentCountError`) or an argument of a type the builtin cannot take (`TypeError`).
+    ///
+    /// php compiles such a program and the error is catchable, so the checker records the site
+    /// (keyed by the call's span) and lowering evaluates the arguments in order, then throws.
+    BuiltinCallError {
+        /// The error class php throws (`ArgumentCountError` or `TypeError`).
+        class_name: String,
+        /// The complete message, in php's wording.
+        message: String,
+    },
     /// A call to a method PHP does not expose to user code even though the class declares
     /// a compiler-owned implementation of it (the internal URI classes' destructor).
     UndefinedHiddenMethod {
