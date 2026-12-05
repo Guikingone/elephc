@@ -541,6 +541,17 @@ int32_t elephc_pcre2_v1_compile_len(
         || (pattern == NULL && length != 0) || length > PTRDIFF_MAX || cflags > INT_MAX) {
         return (int32_t)REG_BADPAT;
     }
+    /* A delimiter or modifier error the runtime's stripper recorded fails this compile with
+       php's reason, exactly like `elephc_pcre2_v1_compile`: the stripper hands the unchanged
+       pattern on, which may itself be a valid regex (`{abc`). */
+    if (elephc_pcre2_v1_pending_kind != 0) {
+        elephc_pcre2_v1_failure_kind = elephc_pcre2_v1_pending_kind;
+        elephc_pcre2_v1_failure_byte = elephc_pcre2_v1_pending_byte;
+        elephc_pcre2_v1_pending_kind = 0;
+        elephc_pcre2_v1_compile_failed = 1;
+        elephc_pcre2_v1_error = 1;
+        return (int32_t)REG_BADPAT;
+    }
 
     native_options = elephc_pcre2_native_options(cflags, &extra_options);
     code = elephc_pcre2_compile_locale(pattern == NULL ? (const uint8_t *)"" : pattern,
