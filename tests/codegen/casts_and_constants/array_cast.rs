@@ -1088,3 +1088,37 @@ echo count($r), "|", array_sum($r), "|", $spent < 300 * 16 ? "native" : "boxed",
     );
     assert_eq!(out, "300|44850|native\n");
 }
+
+/// A reference element survives `array_merge()` of bare `array` operands, as in php: writing the
+/// variable afterwards shows through the merged array. A hash holding the reference and a list
+/// that gained it by `$a[] = &$x` both take the prelude's reference-binding twin; a list without
+/// one stays on the native copy. Expected output is verbatim `php -n`.
+#[test]
+fn test_gradual_array_merge_keeps_reference_elements() {
+    let out = compile_and_run(
+        r#"<?php
+function m(array $a, array $b) { return array_merge($a, $b); }
+function m3(array $a, array $b, array $c) { return array_merge($a, $b, $c); }
+$x = 1;
+$a = [&$x, 5];
+$r = m($a, [2]);
+$x = 9;
+echo json_encode($r), "\n";
+$r2 = m([2], $a);
+$x = 10;
+echo json_encode($r2), "\n";
+$w = 1;
+$l = [1];
+$l[] = &$w;
+$r3 = m($l, [2]);
+$w = 9;
+echo json_encode($r3), "\n";
+$z = 3;
+$h = [&$z];
+$r4 = m3([0], $h, [4]);
+$z = 8;
+echo json_encode($r4), "\n";
+"#,
+    );
+    assert_eq!(out, "[9,5,2]\n[2,10,5]\n[1,9,2]\n[0,8,4]\n");
+}

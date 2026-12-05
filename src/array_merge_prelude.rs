@@ -24,7 +24,7 @@ use crate::optimize::reachability::PreludeInventory;
 use crate::parser::ast::{Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array, e_call, e_concat_all, e_int, e_new, e_not, e_post_inc, e_str, e_var, function,
-    php_semantics_declarations, s_array_assign, s_array_push, s_assign, s_expr, s_foreach, s_if,
+    php_semantics_declarations, s_assign, s_bind_or_copy, s_dispatch_unless_any, s_expr, s_foreach, s_if,
     s_return, s_throw, t_array, t_mixed,
 };
 
@@ -62,10 +62,14 @@ pub(crate) fn declarations() -> Program {
     php_semantics_declarations(|| {
         vec![
             require_array(),
-            fixed_arity(GRADUAL_ARRAY_MERGE_NAME, 2),
-            fixed_arity(GRADUAL_ARRAY_MERGE_THREE_NAME, 3),
-            fixed_arity(GRADUAL_ARRAY_MERGE_FIVE_NAME, 5),
-            fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6),
+            fixed_arity(GRADUAL_ARRAY_MERGE_NAME, 2, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_NAME, 2, true),
+            fixed_arity(GRADUAL_ARRAY_MERGE_THREE_NAME, 3, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_THREE_NAME, 3, true),
+            fixed_arity(GRADUAL_ARRAY_MERGE_FIVE_NAME, 5, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_FIVE_NAME, 5, true),
+            fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6, true),
             first_and_spread(),
             only_spread(),
         ]
@@ -104,27 +108,37 @@ fn check_operand(operand: Expr, position: Expr) -> Stmt {
 
 /// `foreach ($<source> as $key => $value) { if (is_int($key)) { $merged[] = $value; } else {
 /// $merged[$key] = $value; } }`: php's merge rule, renumbering integer keys and keeping string
-/// keys (a later one wins).
-fn merge_into(source: Expr) -> Stmt {
+/// keys (a later one wins). `byref` builds the `_refs` twin: each entry is bound by reference
+/// (`$merged[] = &$<source>[$key]`) so a reference element stays one, as in php.
+fn merge_into(source: &str, byref: bool) -> Stmt {
     s_foreach(
-        source,
+        e_var(source),
         Some("key"),
         "value",
         vec![s_if(
             e_call("is_int", vec![e_var("key")]),
-            vec![s_array_push("merged", e_var("value"))],
+            vec![s_bind_or_copy(byref, "merged", None, source, e_var("key"), e_var("value"))],
             vec![],
-            Some(vec![s_array_assign("merged", e_var("key"), e_var("value"))]),
+            Some(vec![s_bind_or_copy(
+                byref,
+                "merged",
+                Some(e_var("key")),
+                source,
+                e_var("key"),
+                e_var("value"),
+            )]),
         )],
     )
 }
 
 /// `<name>(mixed $first, ..., mixed $<arity-th>): array`: checks every operand, then merges them
 /// in order.
-fn fixed_arity(name: &str, arity: usize) -> Stmt {
+fn fixed_arity(name: &str, arity: usize, byref: bool) -> Stmt {
     let operands = &POSITION_NAMES[..arity];
+    let refs_name = format!("{name}_refs");
+    let name = if byref { refs_name.as_str() } else { name };
     let mut body: Vec<Stmt> = Vec::new();
-    if arity == 2 {
+    if arity == 2 && !byref {
         // Two packed lists merge natively; the helper answers null for everything else (hashes,
         // boxed slots holding a reference, lists of different layouts), which the loops below decide.
         body.push(s_assign(
@@ -144,8 +158,10 @@ fn fixed_arity(name: &str, arity: usize) -> Stmt {
             .zip(1..)
             .map(|(operand, position)| check_operand(e_var(operand), e_int(position))),
     );
+    // An operand holding a reference hands the call to the `_refs` twin, which binds the entries.
+    body.push(s_dispatch_unless_any(byref, operands, &refs_name, operands));
     body.push(s_assign("merged", e_array(vec![])));
-    body.extend(operands.iter().map(|operand| merge_into(e_var(operand))));
+    body.extend(operands.iter().map(|operand| merge_into(operand, byref)));
     body.push(s_return(e_var("merged")));
     operands
         .iter()
@@ -164,7 +180,7 @@ fn merge_each_spread_array(spread: &str) -> Stmt {
         vec![
             s_expr(e_post_inc("position")),
             check_operand(e_var("array"), e_var("position")),
-            merge_into(e_var("array")),
+            merge_into("array", false),
         ],
     )
 }
@@ -180,7 +196,7 @@ fn first_and_spread() -> Stmt {
             check_operand(e_var("first"), e_int(1)),
             s_assign("position", e_int(1)),
             s_assign("merged", e_array(vec![])),
-            merge_into(e_var("first")),
+            merge_into("first", false),
             merge_each_spread_array("rest"),
             s_return(e_var("merged")),
         ])

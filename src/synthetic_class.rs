@@ -721,6 +721,26 @@ pub fn s_dispatch_unless(byref: bool, array: &str, refs_name: &str, params: &[&s
     )
 }
 
+/// `if (__elephc_array_has_refs($a) || __elephc_array_has_refs($b) ...) { return <refs_name>(<params>); }`:
+/// the plain variant of a prelude over several array operands (`array_merge`) hands the call to its
+/// `_refs` twin when ANY operand holds a reference. Same contract as [`s_dispatch_unless`].
+pub fn s_dispatch_unless_any(byref: bool, arrays: &[&str], refs_name: &str, params: &[&str]) -> Stmt {
+    if byref {
+        return s_synthetic(Vec::new());
+    }
+    let condition = arrays
+        .iter()
+        .map(|array| e_call("__elephc_array_has_refs", vec![e_var(array)]))
+        .reduce(|left, right| e_binop(left, BinOp::Or, right))
+        .expect("a dispatch names at least one array operand");
+    s_if(
+        condition,
+        vec![s_return(e_call(refs_name, params.iter().map(|p| e_var(p)).collect()))],
+        Vec::new(),
+        None,
+    )
+}
+
 /// Stores `$array[$src_key]` into `$target` (at `key`, or appended when `key` is `None`): bound by
 /// reference in the `_refs` variant (`byref`, the cell travels with the element), copied otherwise.
 /// `copy` is the value the loop already holds (`$value`), so the by-value form costs no lookup.
