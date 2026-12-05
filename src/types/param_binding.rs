@@ -841,6 +841,11 @@ fn classify_union_scalar_binding(expected: &PhpType, actual: &PhpType, arg: &Exp
     if members.contains(actual) {
         return None;
     }
+    // `false` is a `bool` that PHP accepts as is wherever `bool` is a member; casting it to the
+    // `int` or `string` member made `return false;` in a `string|bool` function yield "".
+    if *actual == PhpType::False && members.contains(&PhpType::Bool) {
+        return None;
+    }
     // PHP's union preference order is int, float, string, bool. Otherwise the first
     // coercible member wins.
     if members.contains(&PhpType::Int) {
