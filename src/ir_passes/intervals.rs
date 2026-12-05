@@ -133,7 +133,6 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
     // receiver's slot was handed to a later value and `usort` ran the comparator with the
     // descriptor, or another object, as `$this`.
     let captures = callable_captures(func);
-    let params_callbacks = literal_hash_callables(func);
     let last_position = numbering.block_end.values().copied().max().unwrap_or(0);
 
     for &block_id in &numbering.order {
@@ -167,12 +166,8 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
             // `notification` callable straight from the params hash's producer when they run, a
             // read of the producer's value that the operand list does not show. Keep each
             // literal callable stored into the params hash alive until the call.
-            if is_stream_context_params_call(inst) {
-                if let Some(hash) = inst.operands.get(1).map(|hash| hash_alias_root(func, *hash)) {
-                    for value in params_callbacks.get(&hash).into_iter().flatten() {
-                        extend(*value, position, &mut ends);
-                    }
-                }
+            for value in hidden_producer_reads(func, inst) {
+                extend(value, position, &mut ends);
             }
             if !instruction_is_volatile_safe(func, inst) {
                 clobbers.push(position);
@@ -256,12 +251,30 @@ fn hash_alias_root(func: &Function, mut value: ValueId) -> ValueId {
     value
 }
 
-/// Maps each hash value to the literal callables stored into it with `HashSet` / `HashSetValue`.
-fn literal_hash_callables(func: &Function) -> HashMap<ValueId, Vec<ValueId>> {
+/// The values a call re-reads from their producers although they are not its operands.
+///
+/// This is the single source of truth for that kind of hidden read: codegen locates the producer
+/// it walks back to through it (and debug-asserts membership, see
+/// `notification_callback_value`), and [`build_intervals`] extends each listed value's live range
+/// to the call. A walk-back added in codegen without being listed here reads a slot that may
+/// already belong to another value. For `stream_context_create()` and
+/// `stream_context_set_params()` these are the literal callables stored into the params hash.
+/// (`callable_captures` is the older twin of this rule for `usort`-style consumers; folding it in
+/// is the follow-up, the long-term fix being an explicit operand on the consuming instruction.)
+pub(crate) fn hidden_producer_reads(func: &Function, call: &crate::ir::Instruction) -> Vec<ValueId> {
     use crate::ir::Op;
-    let mut found: HashMap<ValueId, Vec<ValueId>> = HashMap::default();
+    if !is_stream_context_params_call(call) {
+        return Vec::new();
+    }
+    let Some(root) = call.operands.get(1).map(|hash| hash_alias_root(func, *hash)) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
     for inst in &func.instructions {
         if !matches!(inst.op, Op::HashSet | Op::HashSetValue) || inst.operands.len() != 3 {
+            continue;
+        }
+        if hash_alias_root(func, inst.operands[0]) != root {
             continue;
         }
         let value = inst.operands[2];
@@ -275,7 +288,7 @@ fn literal_hash_callables(func: &Function) -> HashMap<ValueId, Vec<ValueId>> {
             _ => false,
         });
         if is_callable {
-            found.entry(inst.operands[0]).or_default().push(value);
+            found.push(value);
         }
     }
     found

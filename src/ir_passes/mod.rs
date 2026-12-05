@@ -117,6 +117,7 @@ pub(crate) use cfg::has_back_edge;
 pub use dominance::{compute_dominance, DominanceInfo};
 pub use driver::optimize_module;
 pub use intervals::{build_intervals, LiveInterval};
+pub(crate) use intervals::hidden_producer_reads;
 pub use liveness::{compute_liveness, LivenessInfo};
 pub(crate) use cfg::successors;
 pub(crate) use bounded_mixed_counter::prove_integer_slots;

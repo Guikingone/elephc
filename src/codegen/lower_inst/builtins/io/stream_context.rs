@@ -85,7 +85,7 @@ pub(crate) fn lower_stream_context_create(
     if let Some(options) = inst.operands.first().copied() {
         store_stream_context_options(ctx, options, true)?;
     }
-    capture_stream_notification_callback(ctx, inst.operands.get(1).copied())?;
+    capture_stream_notification_callback(ctx, inst, inst.operands.get(1).copied())?;
     emit_fd_result(ctx, crate::codegen_support::runtime::DEFAULT_CONTEXT_PAYLOAD);
     store_if_result(ctx, inst)
 }
@@ -136,7 +136,7 @@ pub(crate) fn lower_stream_context_set_params(
     inst: &Instruction,
 ) -> Result<()> {
     super::super::ensure_arg_count(inst, "stream_context_set_params", 2)?;
-    capture_stream_notification_callback(ctx, inst.operands.get(1).copied())?;
+    capture_stream_notification_callback(ctx, inst, inst.operands.get(1).copied())?;
     emit_bool_result(ctx, true);
     store_if_result(ctx, inst)
 }
@@ -144,6 +144,7 @@ pub(crate) fn lower_stream_context_set_params(
 /// Captures a literal `notification` callable from stream context params into runtime global state.
 pub(super) fn capture_stream_notification_callback(
     ctx: &mut FunctionContext<'_>,
+    call: &Instruction,
     params: Option<ValueId>,
 ) -> Result<()> {
     let Some(params) = params else {
@@ -157,6 +158,19 @@ pub(super) fn capture_stream_notification_callback(
         clear_stream_notification_callback(ctx);
         return Ok(());
     }
+    // The load below re-reads the producer's value at this call, which the operand list does not
+    // show: `hidden_producer_reads` is what keeps that value's slot from being reused, so the
+    // value read here must be one it lists.
+    debug_assert!(
+        {
+            let listed = crate::ir_passes::hidden_producer_reads(ctx.function, call);
+            listed.contains(&callback)
+                || transparent_callback_source(ctx.function, callback)
+                    .map(|source| listed.contains(&source))
+                    .unwrap_or(false)
+        },
+        "stream notification callback read at a call without a hidden-read liveness entry"
+    );
     ctx.load_value_to_result(callback)?;
     callable_descriptor::emit_retain_current_descriptor(ctx.emitter);
     store_current_result_as_stream_notification_callback(ctx);
