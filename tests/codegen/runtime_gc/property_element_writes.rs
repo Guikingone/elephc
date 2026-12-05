@@ -203,6 +203,26 @@ echo "end";
     assert_both_modes(source, "hash:10 list:20 mixed:replaced end");
 }
 
+/// A destructor that runs while the globals are retired at shutdown may `global`-bind any of them.
+///
+/// Each global's shared cell is emptied first and retired after, so the bind finds a live cell (it
+/// used to reach a cell already at refcount zero, "bad refcount", or mint a fresh one nobody freed).
+/// `php -n` prints `end d1 d2 `.
+#[test]
+fn test_shutdown_destructors_can_bind_every_global() {
+    let source = r#"<?php
+final class Probe
+{
+    public function __construct(public int $id) {}
+    public function __destruct() { global $h, $l; echo "d", $this->id, " "; }
+}
+$h = [new Probe(1)];
+$l = [new Probe(2)];
+echo "end ";
+"#;
+    assert_both_modes(source, "end d1 d2 ");
+}
+
 /// Reference-bound, uninitialized, unset and nested properties take the write the same way,
 /// and a throwing right-hand side leaves the property untouched.
 #[test]

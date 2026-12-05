@@ -35,13 +35,18 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.label_global("__rt_global_ref_cell_decref");
     emitter.instruction("cbz x0, __rt_global_ref_cell_decref_done");            // null globals need no release
     emitter.instruction("ldr w9, [x0, #-12]");                                 // load the shared cell refcount
-    emitter.instruction("subs w9, w9, #1");                                    // release one global or marker owner
-    emitter.instruction("str w9, [x0, #-12]");                                 // publish the remaining owner count
-    emitter.instruction("b.ne __rt_global_ref_cell_decref_done");              // another owner keeps both cell and payload alive
+    emitter.instruction("cmp w9, #1");                                         // is this the last owner of the cell?
+    emitter.instruction("b.hi __rt_global_ref_cell_decref_shared");            // another owner keeps both cell and payload alive
+    // The last owner keeps its share while the payload is released: a destructor that payload
+    // release runs can bind this very global (`global $x;`), and it must find a live, empty
+    // cell, not one whose count already reached zero.
     emitter.instruction("str x30, [sp, #-16]!");                               // preserve the return address across nested releases
     emitter.instruction("str x0, [sp, #8]");                                   // preserve the final cell pointer for heap_free
     emitter.instruction("ldr x9, [x0, #8]");                                  // read the stored payload representation tag
-    emitter.instruction("ldr x0, [x0]");                                       // load the payload owned by the cell
+    emitter.instruction("ldr x10, [x0]");                                      // load the payload owned by the cell
+    emitter.instruction("str xzr, [x0]");                                      // the cell reads as empty while the payload is destroyed
+    emitter.instruction("mov x0, x10");                                        // hand the payload to the release helper
+    emitter.instruction("cbz x0, __rt_global_ref_cell_release_storage");       // an already emptied cell has no payload left to release
     emitter.instruction("cmp x9, #7");                                        // representation tag 7 denotes a boxed Mixed payload
     emitter.instruction("b.eq __rt_global_ref_cell_release_mixed");            // dispatch ordinary PHP globals to boxed-value cleanup
     emitter.instruction("bl __rt_decref_hash");                                // release the final payload owner
@@ -50,10 +55,45 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_decref_mixed");                               // release the ordinary global's boxed value
     emitter.label("__rt_global_ref_cell_release_storage");
     emitter.instruction("ldr x0, [sp, #8]");                                   // restore the cell pointer
+    emitter.instruction("ldr w9, [x0, #-12]");                                 // reload the count: a destructor may have shared and dropped the cell
+    emitter.instruction("subs w9, w9, #1");                                    // retire this owner's share now that the payload is gone
+    emitter.instruction("str w9, [x0, #-12]");                                 // publish the remaining owner count
+    emitter.instruction("b.ne __rt_global_ref_cell_release_done");             // a surviving owner keeps the empty cell
     emitter.instruction("bl __rt_heap_free");                                  // free the cell allocation itself
+    emitter.label("__rt_global_ref_cell_release_done");
     emitter.instruction("ldr x30, [sp], #16");                                 // restore the caller return address and stack
+    emitter.instruction("ret");                                                // finish the ownership release
+    emitter.label("__rt_global_ref_cell_decref_shared");
+    emitter.instruction("sub w9, w9, #1");                                     // release one global or marker owner
+    emitter.instruction("str w9, [x0, #-12]");                                 // publish the remaining owner count
     emitter.label("__rt_global_ref_cell_decref_done");
     emitter.instruction("ret");                                                // finish the ownership release
+
+    // -- empty a global cell at shutdown: x0 = cell or null; payload released, cell kept --
+    // Only the sole owner empties it (other owners still read the payload). The cell stays
+    // linked from its slot so a destructor the release runs can still bind the global.
+    emitter.blank();
+    emitter.label_global("__rt_global_ref_cell_clear");
+    emitter.instruction("cbz x0, __rt_global_ref_cell_clear_done");             // null globals have nothing to empty
+    emitter.instruction("ldr w9, [x0, #-12]");                                 // load the shared cell refcount
+    emitter.instruction("cmp w9, #1");                                         // is this the only owner?
+    emitter.instruction("b.ne __rt_global_ref_cell_clear_done");               // shared cells are emptied by their last owner
+    emitter.instruction("str x30, [sp, #-16]!");                               // preserve the return address across the release
+    emitter.instruction("ldr x9, [x0, #8]");                                   // read the stored payload representation tag
+    emitter.instruction("ldr x10, [x0]");                                      // load the payload owned by the cell
+    emitter.instruction("str xzr, [x0]");                                      // the cell reads as empty while the payload is destroyed
+    emitter.instruction("mov x0, x10");                                        // hand the payload to the release helper
+    emitter.instruction("cbz x0, __rt_global_ref_cell_clear_return");          // nothing left to release
+    emitter.instruction("cmp x9, #7");                                         // representation tag 7 denotes a boxed Mixed payload
+    emitter.instruction("b.eq __rt_global_ref_cell_clear_mixed");              // dispatch ordinary PHP globals to boxed-value cleanup
+    emitter.instruction("bl __rt_decref_hash");                                // release the hash payload
+    emitter.instruction("b __rt_global_ref_cell_clear_return");                // join after the release
+    emitter.label("__rt_global_ref_cell_clear_mixed");
+    emitter.instruction("bl __rt_decref_mixed");                               // release the boxed value
+    emitter.label("__rt_global_ref_cell_clear_return");
+    emitter.instruction("ldr x30, [sp], #16");                                 // restore the caller return address
+    emitter.label("__rt_global_ref_cell_clear_done");
+    emitter.instruction("ret");                                                // finish emptying the cell
 
     // -- hash view of a superglobal cell: x0 = cell or null -> x0 = borrowed hash or null --
     emitter.blank();
@@ -142,14 +182,19 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.label_global("__rt_global_ref_cell_decref");
     emitter.instruction("test rax, rax");                                      // null globals need no release
     emitter.instruction("jz __rt_global_ref_cell_decref_done");
-    emitter.instruction("sub DWORD PTR [rax - 12], 1");                        // release one global or marker owner
-    emitter.instruction("jnz __rt_global_ref_cell_decref_done");               // another owner keeps both cell and payload alive
+    emitter.instruction("cmp DWORD PTR [rax - 12], 1");                        // is this the last owner of the cell?
+    emitter.instruction("ja __rt_global_ref_cell_decref_shared");              // another owner keeps both cell and payload alive
+    // The last owner keeps its share while the payload is released (see the AArch64 helper).
     emitter.instruction("push rbp");                                           // establish an aligned frame for nested helper calls
     emitter.instruction("mov rbp, rsp");
     emitter.instruction("sub rsp, 16");
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                       // preserve the final cell pointer for heap_free
     emitter.instruction("mov r10, QWORD PTR [rax + 8]");                       // read the stored payload representation tag
-    emitter.instruction("mov rax, QWORD PTR [rax]");                           // load the payload owned by the cell
+    emitter.instruction("mov r11, QWORD PTR [rax]");                           // load the payload owned by the cell
+    emitter.instruction("mov QWORD PTR [rax], 0");                             // the cell reads as empty while the payload is destroyed
+    emitter.instruction("mov rax, r11");                                       // hand the payload to the release helper
+    emitter.instruction("test rax, rax");                                      // an already emptied cell has no payload left to release
+    emitter.instruction("jz __rt_global_ref_cell_release_storage");
     emitter.instruction("cmp r10, 7");                                         // representation tag 7 denotes a boxed Mixed payload
     emitter.instruction("je __rt_global_ref_cell_release_mixed");               // dispatch ordinary PHP globals to boxed-value cleanup
     emitter.instruction("call __rt_decref_hash");                              // release the final payload owner
@@ -158,10 +203,42 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_decref_mixed");                              // release the ordinary global's boxed value
     emitter.label("__rt_global_ref_cell_release_storage");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                       // restore the cell pointer
+    emitter.instruction("sub DWORD PTR [rax - 12], 1");                        // retire this owner's share now that the payload is gone
+    emitter.instruction("jnz __rt_global_ref_cell_release_done");              // a surviving owner keeps the empty cell
     emitter.instruction("call __rt_heap_free");                                // free the cell allocation itself
+    emitter.label("__rt_global_ref_cell_release_done");
     emitter.instruction("leave");                                              // restore the caller frame and stack
+    emitter.instruction("ret");                                                // finish the ownership release
+    emitter.label("__rt_global_ref_cell_decref_shared");
+    emitter.instruction("sub DWORD PTR [rax - 12], 1");                        // release one global or marker owner
     emitter.label("__rt_global_ref_cell_decref_done");
     emitter.instruction("ret");                                                // finish the ownership release
+
+    // -- empty a global cell at shutdown: rax = cell or null; payload released, cell kept --
+    emitter.blank();
+    emitter.label_global("__rt_global_ref_cell_clear");
+    emitter.instruction("test rax, rax");                                      // null globals have nothing to empty
+    emitter.instruction("jz __rt_global_ref_cell_clear_done");
+    emitter.instruction("cmp DWORD PTR [rax - 12], 1");                        // is this the only owner?
+    emitter.instruction("jne __rt_global_ref_cell_clear_done");                // shared cells are emptied by their last owner
+    emitter.instruction("push rbp");                                           // establish an aligned frame for nested helper calls
+    emitter.instruction("mov rbp, rsp");
+    emitter.instruction("mov r10, QWORD PTR [rax + 8]");                       // read the stored payload representation tag
+    emitter.instruction("mov r11, QWORD PTR [rax]");                           // load the payload owned by the cell
+    emitter.instruction("mov QWORD PTR [rax], 0");                             // the cell reads as empty while the payload is destroyed
+    emitter.instruction("mov rax, r11");                                       // hand the payload to the release helper
+    emitter.instruction("test rax, rax");                                      // nothing left to release
+    emitter.instruction("jz __rt_global_ref_cell_clear_return");
+    emitter.instruction("cmp r10, 7");                                         // representation tag 7 denotes a boxed Mixed payload
+    emitter.instruction("je __rt_global_ref_cell_clear_mixed");                // dispatch ordinary PHP globals to boxed-value cleanup
+    emitter.instruction("call __rt_decref_hash");                              // release the hash payload
+    emitter.instruction("jmp __rt_global_ref_cell_clear_return");              // join after the release
+    emitter.label("__rt_global_ref_cell_clear_mixed");
+    emitter.instruction("call __rt_decref_mixed");                             // release the boxed value
+    emitter.label("__rt_global_ref_cell_clear_return");
+    emitter.instruction("pop rbp");                                            // restore the caller frame
+    emitter.label("__rt_global_ref_cell_clear_done");
+    emitter.instruction("ret");                                                // finish emptying the cell
 
     // -- hash view of a superglobal cell: rax = cell or null -> rax = borrowed hash or null --
     emitter.blank();
