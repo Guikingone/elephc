@@ -34,13 +34,8 @@ fn pcntl_registry_entries_reject_invalid_argument_counts() {
         ("pcntl_wstopsig()", "pcntl_wstopsig"),
         ("pcntl_wtermsig()", "pcntl_wtermsig"),
     ] {
-        let error = match check_source(&format!("<?php {call};")) {
-            Ok(()) => panic!("{call} must reject an invalid PCNTL argument count"),
-            Err(error) => error,
-        };
-        assert!(error.contains(name), "{name}: {error}");
-        assert!(error.contains("argument"), "{name}: {error}");
-        assert!(!error.contains("not available"), "{name}: {error}");
+        // php compiles the call and throws ArgumentCountError when it runs.
+        expect_php_accepts(&format!("<?php {call};"), name);
     }
 }
 
@@ -56,10 +51,7 @@ fn xml_handler_registry_entries_require_parser_and_callback() {
         "xml_set_start_namespace_decl_handler",
         "xml_set_unparsed_entity_decl_handler",
     ] {
-        let error = check_source(&format!("<?php {name}();"))
-            .expect_err("an XML handler setter without arguments must fail");
-        assert!(error.contains(name), "{name}: {error}");
-        assert!(error.contains("argument"), "{name}: {error}");
-        assert!(!error.contains("Undefined"), "{name}: {error}");
+        // php compiles the call and throws ArgumentCountError when it runs.
+        expect_php_accepts(&format!("<?php {name}();"), "takes exactly 2 arguments");
     }
 }

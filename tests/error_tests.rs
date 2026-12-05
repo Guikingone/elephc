@@ -264,6 +264,20 @@ fn expect_php_accepts(src: &str, former_diagnostic: &str) {
     }
 }
 
+/// Transitional form of [`expect_php_accepts`] for a builtin call php accepts but whose checker
+/// hook still words its own refusal (`mb_*` argument-shape messages, prelude-declared functions'
+/// `Function 'x' expects N arguments, got M`): the program compiles when the shared deferral
+/// covers the error, otherwise it is refused with `former_diagnostic`. Every use is a known
+/// divergence from php, listed in `laravel-bench/NOTES.md`.
+fn expect_php_accepts_or_hook_refusal(src: &str, former_diagnostic: &str) {
+    if let Err(msg) = check_source(src) {
+        assert!(
+            msg.contains(former_diagnostic),
+            "Error '{msg}' doesn't contain '{former_diagnostic}'"
+        );
+    }
+}
+
 /// Verifies a snippet fails under `--strict-locals` with the given substring.
 fn expect_error_strict(src: &str, expected_substr: &str) {
     match check_source_strict(src) {
@@ -349,6 +363,20 @@ macro_rules! expect_builtin_arity_error {
         #[test]
         fn $test_name() {
             expect_error($src, $expected);
+        }
+    };
+}
+
+/// The fixture of a builtin php accepts with a wrong argument count: the checker compiles the
+/// call and lowering throws php's `ArgumentCountError` when it runs (see
+/// `tests/codegen/regressions/builtin_arity_errors.rs`, which quotes `php -n`). The former
+/// diagnostic is kept for traceability.
+macro_rules! expect_builtin_arity_runtime {
+    ($test_name:ident, $src:expr, $former:expr) => {
+        /// Verifies the checker accepts the call php runs.
+        #[test]
+        fn $test_name() {
+            expect_php_accepts($src, $former);
         }
     };
 }

@@ -84,10 +84,11 @@ fn xml_parse_into_struct_requires_variable_outputs() {
     );
 }
 
-/// `xml_parse_into_struct()`'s first argument must be an `XMLParser`.
+/// `xml_parse_into_struct()`'s first argument must be an `XMLParser`: php throws the TypeError
+/// when the call runs, so the program compiles.
 #[test]
 fn xml_parse_into_struct_requires_a_parser() {
-    expect_xml_error(
+    expect_php_accepts(
         "<?php xml_parse_into_struct('nope', '<a/>', $values);",
         "must be of type XMLParser",
     );
@@ -111,11 +112,11 @@ fn xmlwriter_write_attribute_rejects_array_value() {
     );
 }
 
-/// `xml_set_element_handler()`'s first argument must be an `XMLParser`; the handler
-/// setters are checked at compile time like `xml_parse_into_struct()`.
+/// `xml_set_element_handler()`'s first argument must be an `XMLParser`; php throws the TypeError
+/// when the call runs, like `xml_parse_into_struct()`.
 #[test]
 fn xml_set_element_handler_requires_a_parser() {
-    expect_xml_error(
+    expect_php_accepts(
         "<?php xml_set_element_handler('nope', 'a', 'b');",
         "must be of type XMLParser",
     );

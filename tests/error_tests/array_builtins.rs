@@ -76,11 +76,11 @@ fn test_error_array_union_requires_array_operands() {
 /// call is short by one and a three-argument call is one too many.
 #[test]
 fn test_error_array_reverse_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_reverse();",
         "array_reverse() takes 1 or 2 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php array_reverse([1], true, 1);",
         "array_reverse() takes 1 or 2 arguments",
     );
@@ -120,11 +120,11 @@ fn test_error_array_chunk_non_array_receiver() {
 /// Verifies `array_chunk()` reports PHP's full 2-to-3 argument range.
 #[test]
 fn test_error_array_chunk_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_chunk([1]);",
         "array_chunk() takes 2 or 3 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php array_chunk([1], 1, true, 5);",
         "array_chunk() takes 2 or 3 arguments",
     );
@@ -133,11 +133,11 @@ fn test_error_array_chunk_wrong_args() {
 /// Verifies `array_slice()` reports PHP's full 2-to-4 argument range.
 #[test]
 fn test_error_array_slice_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_slice([1]);",
         "array_slice() takes 2 to 4 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php array_slice([1], 1, 2, true, 5);",
         "array_slice() takes 2 to 4 arguments",
     );
@@ -182,7 +182,7 @@ fn test_array_slice_preserve_keys_accepts_boxed_source() {
 /// Verifies that error array sum wrong args.
 #[test]
 fn test_error_array_sum_wrong_args() {
-    expect_error("<?php array_sum();", "array_sum() takes exactly 1 argument");
+    expect_php_accepts("<?php array_sum();", "array_sum() takes exactly 1 argument");
 }
 
 /// Boxed aggregate support retains static diagnostics for definite non-array arguments.
@@ -198,11 +198,11 @@ fn test_error_numeric_array_aggregates_reject_known_scalar_arguments() {
 /// one-argument call is short by one and a four-argument call is one too many.
 #[test]
 fn test_error_array_search_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php $a = [1]; array_search($a);",
         "array_search() takes 2 or 3 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php $a = [1]; array_search(1, $a, true, 1);",
         "array_search() takes 2 or 3 arguments",
     );
@@ -211,7 +211,7 @@ fn test_error_array_search_wrong_args() {
 /// Verifies that error array key exists wrong args.
 #[test]
 fn test_error_array_key_exists_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_key_exists(1);",
         "array_key_exists() takes exactly 2 arguments",
     );
@@ -220,7 +220,7 @@ fn test_error_array_key_exists_wrong_args() {
 /// Verifies that error array slice wrong args.
 #[test]
 fn test_error_array_slice_too_few_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php $a = [1]; array_slice($a);",
         "array_slice() takes 2 to 4 arguments",
     );
@@ -229,7 +229,7 @@ fn test_error_array_slice_too_few_args() {
 /// Verifies that error array combine wrong args.
 #[test]
 fn test_error_array_combine_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php $a = [1]; array_combine($a);",
         "array_combine() takes exactly 2 arguments",
     );
@@ -241,20 +241,20 @@ fn test_error_array_combine_wrong_args() {
 /// by one and a four-argument call is one too many.
 #[test]
 fn test_error_range_wrong_args() {
-    expect_error("<?php range(1);", "range() takes 2 or 3 arguments");
-    expect_error("<?php range(1, 5, 2, 3);", "range() takes 2 or 3 arguments");
+    expect_php_accepts("<?php range(1);", "range() takes 2 or 3 arguments");
+    expect_php_accepts("<?php range(1, 5, 2, 3);", "range() takes 2 or 3 arguments");
 }
 
 /// Verifies that error shuffle wrong args.
 #[test]
 fn test_error_shuffle_wrong_args() {
-    expect_error("<?php shuffle();", "shuffle() takes exactly 1 argument");
+    expect_php_accepts("<?php shuffle();", "shuffle() takes exactly 1 argument");
 }
 
 /// Verifies that error array fill wrong args.
 #[test]
 fn test_error_array_fill_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_fill(0, 5);",
         "array_fill() takes exactly 3 arguments",
     );
@@ -266,7 +266,7 @@ fn test_error_array_fill_wrong_args() {
 /// receiver, not a receiver plus a value.
 #[test]
 fn test_error_array_push_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_push();",
         "array_push() takes at least 1 argument",
     );
@@ -275,19 +275,19 @@ fn test_error_array_push_wrong_args() {
 /// Verifies that error array pop wrong args.
 #[test]
 fn test_error_array_pop_wrong_args() {
-    expect_error("<?php array_pop();", "array_pop() takes exactly 1 argument");
+    expect_php_accepts("<?php array_pop();", "array_pop() takes exactly 1 argument");
 }
 
 /// Verifies that error in array wrong args.
 #[test]
 fn test_error_in_array_wrong_args() {
-    expect_error("<?php in_array(1);", "in_array() takes 2 or 3 arguments");
+    expect_php_accepts("<?php in_array(1);", "in_array() takes 2 or 3 arguments");
 }
 
 /// Verifies that error array keys wrong args.
 #[test]
 fn test_error_array_keys_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_keys();",
         "array_keys() takes 1 to 3 arguments",
     );
@@ -296,7 +296,7 @@ fn test_error_array_keys_wrong_args() {
 /// Verifies that error array values wrong args.
 #[test]
 fn test_error_array_values_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_values();",
         "array_values() takes exactly 1 argument",
     );
@@ -327,13 +327,13 @@ fn test_mixed_receiver_array_builtins_reject_literal_non_arrays() {
 /// Verifies that error sort wrong args.
 #[test]
 fn test_error_sort_wrong_args() {
-    expect_error("<?php sort();", "sort() takes 1 or 2 arguments");
+    expect_php_accepts("<?php sort();", "sort() takes 1 or 2 arguments");
 }
 
 /// Verifies that error rsort wrong args.
 #[test]
 fn test_error_rsort_wrong_args() {
-    expect_error("<?php rsort();", "rsort() takes 1 or 2 arguments");
+    expect_php_accepts("<?php rsort();", "rsort() takes 1 or 2 arguments");
 }
 
 /// Verifies that error isset wrong args.
@@ -388,7 +388,7 @@ fn test_error_by_ref_builtin_parameter_refuses_a_value_with_no_storage() {
 /// Verifies that error array unique wrong args.
 #[test]
 fn test_error_array_unique_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_unique();",
         "array_unique() takes 1 or 2 arguments",
     );
@@ -397,7 +397,7 @@ fn test_error_array_unique_wrong_args() {
 /// Verifies that error array product wrong args.
 #[test]
 fn test_error_array_product_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_product();",
         "array_product() takes exactly 1 argument",
     );
@@ -406,7 +406,7 @@ fn test_error_array_product_wrong_args() {
 /// Verifies that error array shift wrong args.
 #[test]
 fn test_error_array_shift_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_shift();",
         "array_shift() takes exactly 1 argument",
     );
@@ -418,7 +418,7 @@ fn test_error_array_shift_wrong_args() {
 /// argument (`ArgumentCountError: array_unshift() expects at least 1 argument, 0 given`).
 #[test]
 fn test_error_array_unshift_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_unshift();",
         "array_unshift() takes at least 1 argument",
     );
@@ -428,11 +428,11 @@ fn test_error_array_unshift_wrong_args() {
 /// are required and `$replacement` is the last accepted argument.
 #[test]
 fn test_error_array_splice_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_splice();",
         "array_splice() takes 2 to 4 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php $a = [1]; array_splice($a, 0, 0, [], 5);",
         "array_splice() takes 2 to 4 arguments",
     );
@@ -441,7 +441,7 @@ fn test_error_array_splice_wrong_args() {
 /// Verifies that error array flip wrong args.
 #[test]
 fn test_error_array_flip_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_flip();",
         "array_flip() takes exactly 1 argument",
     );
@@ -450,7 +450,7 @@ fn test_error_array_flip_wrong_args() {
 /// Verifies that error array chunk wrong args.
 #[test]
 fn test_error_array_chunk_no_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_chunk();",
         "array_chunk() takes 2 or 3 arguments",
     );
@@ -459,7 +459,7 @@ fn test_error_array_chunk_no_args() {
 /// Verifies that error array pad wrong args.
 #[test]
 fn test_error_array_pad_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_pad();",
         "array_pad() takes exactly 3 arguments",
     );
@@ -468,7 +468,7 @@ fn test_error_array_pad_wrong_args() {
 /// Verifies that error array fill keys wrong args.
 #[test]
 fn test_error_array_fill_keys_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_fill_keys();",
         "array_fill_keys() takes exactly 2 arguments",
     );
@@ -479,20 +479,20 @@ fn test_error_array_fill_keys_wrong_args() {
 /// legal, so the diagnostic reads "1 or 2" rather than "exactly 1".
 #[test]
 fn test_error_count_wrong_args() {
-    expect_error("<?php count();", "count() takes 1 or 2 arguments");
+    expect_php_accepts("<?php count();", "count() takes 1 or 2 arguments");
 }
 
 /// Verifies PHP's `sizeof()` alias exposes the same one-required, one-optional arity as `count()`.
 /// The diagnostic names the canonical function, so only the arity wording is asserted.
 #[test]
 fn test_error_sizeof_wrong_args() {
-    expect_error("<?php sizeof();", "takes 1 or 2 arguments");
+    expect_php_accepts("<?php sizeof();", "takes 1 or 2 arguments");
 }
 
 /// Verifies that error array diff wrong args.
 #[test]
 fn test_error_array_diff_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_diff();",
         "array_diff() takes exactly 2 arguments",
     );
@@ -501,7 +501,7 @@ fn test_error_array_diff_wrong_args() {
 /// Verifies that error array intersect wrong args.
 #[test]
 fn test_error_array_intersect_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_intersect();",
         "array_intersect() takes exactly 2 arguments",
     );
@@ -510,7 +510,7 @@ fn test_error_array_intersect_wrong_args() {
 /// Verifies that error array diff key wrong args.
 #[test]
 fn test_error_array_diff_key_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_diff_key();",
         "array_diff_key() takes exactly 2 arguments",
     );
@@ -519,7 +519,7 @@ fn test_error_array_diff_key_wrong_args() {
 /// Verifies that error array intersect key wrong args.
 #[test]
 fn test_error_array_intersect_key_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_intersect_key();",
         "array_intersect_key() takes exactly 2 arguments",
     );
@@ -533,7 +533,7 @@ fn test_error_array_intersect_key_wrong_args() {
 fn test_error_array_rand_wrong_args() {
     // The multi-key form widened the registry signature to `array_rand($array, $num = 1)`,
     // so the arity diagnostic names the range the builtin accepts.
-    expect_error(
+    expect_php_accepts(
         "<?php array_rand();",
         "array_rand() takes 1 or 2 arguments",
     );
@@ -542,20 +542,20 @@ fn test_error_array_rand_wrong_args() {
 /// Verifies that error asort wrong args.
 #[test]
 fn test_error_asort_wrong_args() {
-    expect_error("<?php asort();", "asort() takes 1 or 2 arguments");
+    expect_php_accepts("<?php asort();", "asort() takes 1 or 2 arguments");
 }
 
 /// Verifies that error arsort wrong args.
 #[test]
 fn test_error_arsort_wrong_args() {
-    expect_error("<?php arsort();", "arsort() takes 1 or 2 arguments");
+    expect_php_accepts("<?php arsort();", "arsort() takes 1 or 2 arguments");
 }
 
 /// Verifies that `ksort()` rejects calls outside its one-to-two argument signature.
 #[test]
 fn test_error_ksort_wrong_args() {
-    expect_error("<?php ksort();", "ksort() takes 1 or 2 arguments");
-    expect_error(
+    expect_php_accepts("<?php ksort();", "ksort() takes 1 or 2 arguments");
+    expect_php_accepts(
         "<?php $a = []; ksort($a, SORT_REGULAR, 0);",
         "ksort() takes 1 or 2 arguments",
     );
@@ -564,17 +564,17 @@ fn test_error_ksort_wrong_args() {
 /// Verifies that error krsort wrong args.
 #[test]
 fn test_error_krsort_wrong_args() {
-    expect_error("<?php krsort();", "krsort() takes 1 or 2 arguments");
+    expect_php_accepts("<?php krsort();", "krsort() takes 1 or 2 arguments");
 }
 
 /// Verifies the key sorts reject a third argument, so `$flags` did not open the arity up.
 #[test]
 fn test_error_key_sort_rejects_third_argument() {
-    expect_error(
+    expect_php_accepts(
         "<?php $a = ['b' => 1]; ksort($a, SORT_STRING, 1);",
         "ksort() takes 1 or 2 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php $a = ['b' => 1]; krsort($a, SORT_STRING, 1);",
         "krsort() takes 1 or 2 arguments",
     );
@@ -603,13 +603,13 @@ fn test_error_key_sort_scalar_receiver() {
 /// Verifies that error natsort wrong args.
 #[test]
 fn test_error_natsort_wrong_args() {
-    expect_error("<?php natsort();", "natsort() takes exactly 1 argument");
+    expect_php_accepts("<?php natsort();", "natsort() takes exactly 1 argument");
 }
 
 /// Verifies that error natcasesort wrong args.
 #[test]
 fn test_error_natcasesort_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php natcasesort();",
         "natcasesort() takes exactly 1 argument",
     );
@@ -618,7 +618,7 @@ fn test_error_natcasesort_wrong_args() {
 /// Verifies that error array column wrong args.
 #[test]
 fn test_error_array_column_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php array_column([]);"#,
         "array_column() takes 2 or 3 arguments",
     );
@@ -640,7 +640,7 @@ fn test_array_column_rejects_literal_scalar_and_defers_mixed_receivers() {
 /// Verifies that error array map wrong args.
 #[test]
 fn test_error_array_map_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php array_map("fn");"#,
         "array_map() takes at least 2 arguments",
     );
@@ -650,18 +650,18 @@ fn test_error_array_map_wrong_args() {
 #[test]
 fn test_error_array_filter_wrong_args() {
     for source in ["<?php array_filter();", "<?php array_filter([], null, 0, 1);"] {
-        expect_error(source, "array_filter() takes 1 to 3 arguments");
+        expect_php_accepts(source, "array_filter() takes 1 to 3 arguments");
     }
 }
 
 /// Reduction requires a callback but its initial value is optional.
 #[test]
 fn test_error_array_reduce_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php array_reduce([]);"#,
         "array_reduce() takes 2 or 3 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         r#"<?php array_reduce([], "fn", null, 1);"#,
         "array_reduce() takes 2 or 3 arguments",
     );
@@ -670,7 +670,7 @@ fn test_error_array_reduce_wrong_args() {
 /// Verifies that error array walk wrong args.
 #[test]
 fn test_error_array_walk_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php array_walk([]);"#,
         "array_walk() takes 2 or 3 arguments",
     );
@@ -679,19 +679,19 @@ fn test_error_array_walk_wrong_args() {
 /// Verifies that error usort wrong args.
 #[test]
 fn test_error_usort_wrong_args() {
-    expect_error(r#"<?php usort([]);"#, "usort() takes exactly 2 arguments");
+    expect_php_accepts(r#"<?php usort([]);"#, "usort() takes exactly 2 arguments");
 }
 
 /// Verifies that error uksort wrong args.
 #[test]
 fn test_error_uksort_wrong_args() {
-    expect_error(r#"<?php uksort([]);"#, "uksort() takes exactly 2 arguments");
+    expect_php_accepts(r#"<?php uksort([]);"#, "uksort() takes exactly 2 arguments");
 }
 
 /// Verifies that error uasort wrong args.
 #[test]
 fn test_error_uasort_wrong_args() {
-    expect_error(r#"<?php uasort([]);"#, "uasort() takes exactly 2 arguments");
+    expect_php_accepts(r#"<?php uasort([]);"#, "uasort() takes exactly 2 arguments");
 }
 
 /// A first-class callable comparator declaring fewer parameters than usort passes. php ignores
@@ -727,7 +727,7 @@ fn test_error_list_unpack_non_array() {
 /// Verifies that error call user func array wrong args.
 #[test]
 fn test_error_call_user_func_array_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php call_user_func_array(\"foo\");",
         "call_user_func_array() takes exactly 2 arguments",
     );
@@ -807,7 +807,7 @@ fn test_error_call_user_func_array_ref_callback_param_requires_variable() {
 /// Verifies that array_is_list() with no arguments reports an arity error.
 #[test]
 fn test_error_array_is_list_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_is_list();",
         "array_is_list() takes exactly 1 argument",
     );
@@ -825,7 +825,7 @@ fn test_error_array_is_list_non_array() {
 /// Verifies that array_key_first() with no arguments reports an arity error.
 #[test]
 fn test_error_array_key_first_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_key_first();",
         "array_key_first() takes exactly 1 argument",
     );
@@ -843,7 +843,7 @@ fn test_error_array_key_last_non_array() {
 /// Verifies that array_first() with no arguments reports an arity error.
 #[test]
 fn test_error_array_first_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_first();",
         "array_first() takes exactly 1 argument",
     );
@@ -852,7 +852,7 @@ fn test_error_array_first_wrong_args() {
 /// Verifies that array_last() with two arguments reports an arity error.
 #[test]
 fn test_error_array_last_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_last([1], [2]);",
         "array_last() takes exactly 1 argument",
     );
@@ -893,7 +893,7 @@ fn test_array_replace_recursive_accepts_single_argument() {
 /// Verifies that array_diff_assoc() with a single argument reports an arity error.
 #[test]
 fn test_error_array_diff_assoc_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php $a = [\"k\" => 1]; array_diff_assoc($a);",
         "array_diff_assoc() takes exactly 2 arguments",
     );
@@ -921,7 +921,7 @@ fn test_error_array_merge_recursive_non_array_operand() {
 /// Verifies that array_find() with a single argument reports an arity error.
 #[test]
 fn test_error_array_find_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php function f($x) { return true; } array_find([1, 2]);",
         "array_find() takes exactly 2 arguments",
     );
@@ -930,7 +930,7 @@ fn test_error_array_find_wrong_args() {
 /// Verifies that array_any() with a single argument reports an arity error.
 #[test]
 fn test_error_array_any_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php function f($x) { return true; } array_any([1, 2]);",
         "array_any() takes exactly 2 arguments",
     );
@@ -948,7 +948,7 @@ fn test_error_array_all_non_array() {
 /// Verifies that array_walk_recursive() with a single argument reports an arity error.
 #[test]
 fn test_error_array_walk_recursive_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php function f($x) {} $a = [[1]]; array_walk_recursive($a);",
         "array_walk_recursive() takes 2 or 3 arguments",
     );
@@ -957,7 +957,7 @@ fn test_error_array_walk_recursive_wrong_args() {
 /// Verifies that array_udiff() with two arguments reports an arity error.
 #[test]
 fn test_error_array_udiff_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php function c($a, $b) { return 0; } array_udiff([1], [2]);",
         // The contract is variadic (php takes any number of arrays before the comparator).
         "array_udiff() takes at least 3 arguments",
@@ -989,7 +989,7 @@ fn test_error_array_set_comparators_non_array_operand_positions() {
 /// Verifies that array_multisort() with a single argument reports an arity error.
 #[test]
 fn test_error_array_multisort_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php $a = [1, 2]; array_multisort($a);",
         "array_multisort() takes exactly 2 arguments",
     );
@@ -1125,7 +1125,7 @@ usort($w, fn($a, $b) => strlen($a) <=> strlen($b));
 /// Verifies `array_count_values()` rejects a missing argument.
 #[test]
 fn test_error_array_count_values_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php array_count_values();",
         "array_count_values() takes exactly 1 argument",
     );
@@ -1134,7 +1134,7 @@ fn test_error_array_count_values_wrong_args() {
 /// Verifies `array_count_values()` rejects excess positional arguments.
 #[test]
 fn test_error_array_count_values_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php echo array_count_values([1], [2]);",
         "array_count_values() takes exactly 1 argument",
     );
@@ -1158,11 +1158,11 @@ fn test_error_array_count_values_wrong_type() {
 #[test]
 fn test_error_array_pointer_wrong_arg_count() {
     for name in ["key", "current", "next", "prev", "reset", "end"] {
-        expect_error(
+        expect_php_accepts(
             &format!("<?php {}();", name),
             &format!("{}() takes exactly 1 argument", name),
         );
-        expect_error(
+        expect_php_accepts(
             &format!("<?php $a = [1, 2]; {}($a, 1);", name),
             &format!("{}() takes exactly 1 argument", name),
         );

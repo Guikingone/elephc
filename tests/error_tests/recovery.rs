@@ -53,7 +53,10 @@ fn test_parser_block_recovery_collects_multiple_errors() {
 /// at least 2 checker errors are reported with their messages.
 #[test]
 fn test_type_checker_recovery_collects_multiple_errors() {
-    let error = check_source_full("<?php strlen(); strlen();").unwrap_err();
+    let error = check_source_full(
+        "<?php final class F {} class A extends F {} final class G {} class B extends G {}",
+    )
+    .unwrap_err();
     let all = error.flatten();
     assert!(
         all.len() >= 2,

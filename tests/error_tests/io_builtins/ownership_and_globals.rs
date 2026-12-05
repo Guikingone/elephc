@@ -39,15 +39,15 @@ fn test_error_file_ownership_builtins_reject_invalid_principals() {
 /// Verifies lchown()/lchgrp() reject the wrong number of arguments.
 #[test]
 fn test_error_lchown_lchgrp_wrong_args() {
-    expect_error("<?php lchown(\"file.txt\");", "lchown() takes exactly 2 arguments");
-    expect_error("<?php lchgrp(\"file.txt\");", "lchgrp() takes exactly 2 arguments");
+    expect_php_accepts("<?php lchown(\"file.txt\");", "lchown() takes exactly 2 arguments");
+    expect_php_accepts("<?php lchgrp(\"file.txt\");", "lchgrp() takes exactly 2 arguments");
 }
 
 /// Verifies that `umask()` rejects calls with more than 1 argument.
 /// `umask()` accepts 0 or 1 arguments; extra positional arguments must be rejected.
 #[test]
 fn test_error_umask_wrong_args() {
-    expect_error("<?php umask(1, 2);", "umask() takes 0 or 1 arguments");
+    expect_php_accepts("<?php umask(1, 2);", "umask() takes 0 or 1 arguments");
 }
 
 // --- v0.6: switch/match/array errors ---

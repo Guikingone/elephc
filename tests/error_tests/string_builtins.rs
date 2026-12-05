@@ -21,22 +21,22 @@ fn test_error_mbstring_regex_search_contracts() {
         ("<?php mb_ereg_search_getpos(1);", "mb_ereg_search_getpos() takes"),
         ("<?php mb_ereg_search_getregs(1);", "mb_ereg_search_getregs() takes"),
         ("<?php mb_ereg_search_setpos([]);", "mb_ereg_search_setpos() offset argument must be int"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_substr_replace_wrong_args,
     "<?php substr_replace(\"abc\", \"x\");",
     "substr_replace() takes 3 or 4 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_rawurlencode_wrong_args,
     "<?php rawurlencode();",
     "rawurlencode() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_parse_url_wrong_args,
     "<?php parse_url();",
     "parse_url() takes 1 or 2 arguments"
@@ -51,37 +51,37 @@ fn test_error_parse_url_component_type() {
     );
 }
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_base64_decode_wrong_args,
     "<?php base64_decode();",
     "base64_decode() takes 1 or 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_base64_decode_too_many_args,
     "<?php base64_decode(\"SGk=\", true, 1);",
     "base64_decode() takes 1 or 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_mb_ereg_match_wrong_args,
     "<?php mb_ereg_match('ab');",
     "mb_ereg_match() takes 2 or 3 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_mb_strlen_wrong_args,
     "<?php mb_strlen();",
     "mb_strlen() takes 1 or 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_mb_strtoupper_wrong_args,
     "<?php mb_strtoupper();",
     "mb_strtoupper() takes 1 or 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_mb_strtolower_too_many_args,
     "<?php mb_strtolower('a', 'UTF-8', 1);",
     "mb_strtolower() takes 1 or 2 arguments"
@@ -90,7 +90,7 @@ expect_builtin_arity_error!(
 /// Verifies the OpenSSL IV-length helper rejects a missing cipher name.
 #[test]
 fn test_error_openssl_cipher_iv_length_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php openssl_cipher_iv_length();",
         "openssl_cipher_iv_length() takes exactly 1 argument",
     );
@@ -99,7 +99,7 @@ fn test_error_openssl_cipher_iv_length_wrong_args() {
 /// Verifies OpenSSL decryption rejects calls missing the required passphrase.
 #[test]
 fn test_error_openssl_decrypt_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php openssl_decrypt('ciphertext', 'aes-128-cbc');",
         "openssl_decrypt() takes 3 to 7 arguments",
     );
@@ -108,7 +108,7 @@ fn test_error_openssl_decrypt_wrong_args() {
 /// Verifies the optional OpenSSL cipher-list flag cannot be supplied twice.
 #[test]
 fn test_error_openssl_get_cipher_methods_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php openssl_get_cipher_methods(false, true);",
         "openssl_get_cipher_methods() takes at most 1 argument",
     );
@@ -186,73 +186,73 @@ fn test_error_grapheme_strrev_non_string_argument() {
     );
 }
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_crc32_wrong_args,
     "<?php crc32();",
     "crc32() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_digit_wrong_args,
     "<?php ctype_digit();",
     "ctype_digit() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_alnum_wrong_args,
     "<?php ctype_alnum();",
     "ctype_alnum() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_space_wrong_args,
     "<?php ctype_space();",
     "ctype_space() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_cntrl_wrong_args,
     "<?php ctype_cntrl();",
     "ctype_cntrl() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_graph_wrong_args,
     "<?php ctype_graph();",
     "ctype_graph() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_lower_wrong_args,
     "<?php ctype_lower();",
     "ctype_lower() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_print_wrong_args,
     "<?php ctype_print();",
     "ctype_print() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_punct_wrong_args,
     "<?php ctype_punct();",
     "ctype_punct() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_upper_wrong_args,
     "<?php ctype_upper();",
     "ctype_upper() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_ctype_xdigit_wrong_args,
     "<?php ctype_xdigit();",
     "ctype_xdigit() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_chop_wrong_args,
     "<?php chop();",
     "chop() takes 1 or 2 arguments"
@@ -261,7 +261,7 @@ expect_builtin_arity_error!(
 /// Verifies that `substr()` with only one string argument produces the correct arity error.
 #[test]
 fn test_error_substr_wrong_args() {
-    expect_error("<?php substr(\"hi\");", "substr() takes 2 or 3 arguments");
+    expect_php_accepts("<?php substr(\"hi\");", "substr() takes 2 or 3 arguments");
 }
 
 /// Verifies that `strpos()` with only one argument produces the correct arity error.
@@ -270,7 +270,7 @@ fn test_error_substr_wrong_args() {
 /// range rather than an exact count.
 #[test]
 fn test_error_strpos_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php strpos(\"hi\");",
         "strpos() takes 2 or 3 arguments",
     );
@@ -282,7 +282,7 @@ fn test_error_strpos_wrong_args() {
 /// rather than an exact count, exactly like `strpos()`.
 #[test]
 fn test_error_stripos_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stripos(\"hi\");",
         "stripos() takes 2 or 3 arguments",
     );
@@ -291,7 +291,7 @@ fn test_error_stripos_wrong_args() {
 /// Verifies that `strripos()` with four arguments produces the correct arity error.
 #[test]
 fn test_error_strripos_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php strripos(\"hi\", \"h\", 0, 1);",
         "strripos() takes 2 or 3 arguments",
     );
@@ -300,7 +300,7 @@ fn test_error_strripos_too_many_args() {
 /// Verifies that `quoted_printable_encode()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_quoted_printable_encode_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php quoted_printable_encode();",
         "quoted_printable_encode() takes exactly 1 argument",
     );
@@ -309,7 +309,7 @@ fn test_error_quoted_printable_encode_wrong_args() {
 /// Verifies that `quoted_printable_encode()` with two arguments produces the correct arity error.
 #[test]
 fn test_error_quoted_printable_encode_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php quoted_printable_encode(\"a\", \"b\");",
         "quoted_printable_encode() takes exactly 1 argument",
     );
@@ -332,7 +332,7 @@ function pos(): int {
 /// (three, or four with the by-reference `$count`).
 #[test]
 fn test_error_str_replace_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php str_replace(\"a\", \"b\");",
         "str_replace() takes 3 or 4 arguments",
     );
@@ -341,19 +341,19 @@ fn test_error_str_replace_wrong_args() {
 /// Verifies that `sprintf()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_sprintf_no_args() {
-    expect_error("<?php sprintf();", "sprintf() takes at least 1 argument");
+    expect_php_accepts("<?php sprintf();", "sprintf() takes at least 1 argument");
 }
 
 /// Verifies that `printf()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_printf_no_args() {
-    expect_error("<?php printf();", "printf() takes at least 1 argument");
+    expect_php_accepts("<?php printf();", "printf() takes at least 1 argument");
 }
 
 /// Verifies that `ord()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_ord_wrong_args() {
-    expect_error("<?php ord();", "ord() takes exactly 1 argument");
+    expect_php_accepts("<?php ord();", "ord() takes exactly 1 argument");
 }
 
 /// Verifies that a pure-data registry builtin (`ord`) still infers its argument type.
@@ -371,7 +371,7 @@ fn test_ord_undefined_variable_arg_is_a_runtime_warning() {
 /// The reported range covers the optional `$limit` third parameter.
 #[test]
 fn test_error_explode_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php explode(\",\");",
         "explode() takes 2 or 3 arguments",
     );
@@ -380,7 +380,7 @@ fn test_error_explode_wrong_args() {
 /// Verifies that `explode()` rejects a fourth argument now that `$limit` is accepted.
 #[test]
 fn test_error_explode_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php explode(\",\", \"a,b\", 1, 2);",
         "explode() takes 2 or 3 arguments",
     );
@@ -414,21 +414,21 @@ fn test_str_pad_mode_constants_are_predefined() {
 /// Verifies that `str_pad()` with only one argument produces the correct arity error.
 #[test]
 fn test_error_str_pad_wrong_args() {
-    expect_error("<?php str_pad(\"x\");", "str_pad() takes 2 to 4 arguments");
+    expect_php_accepts("<?php str_pad(\"x\");", "str_pad() takes 2 to 4 arguments");
 }
 
 /// Verifies that `md5()` with no arguments produces the correct arity error.
 /// md5() accepts an optional `$binary` flag, so the message reports 1 or 2 args.
 #[test]
 fn test_error_md5_wrong_args() {
-    expect_error("<?php md5();", "md5() takes 1 or 2 arguments");
+    expect_php_accepts("<?php md5();", "md5() takes 1 or 2 arguments");
 }
 
 /// Verifies that `sha1()` with no arguments produces the correct arity error.
 /// sha1() accepts an optional `$binary` flag, so the message reports 1 or 2 args.
 #[test]
 fn test_error_sha1_wrong_args() {
-    expect_error("<?php sha1();", "sha1() takes 1 or 2 arguments");
+    expect_php_accepts("<?php sha1();", "sha1() takes 1 or 2 arguments");
 }
 
 /// Verifies that `htmlspecialchars()` with no arguments produces the correct arity error.
@@ -436,7 +436,7 @@ fn test_error_sha1_wrong_args() {
 /// reports 1 to 4 args.
 #[test]
 fn test_error_htmlspecialchars_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php htmlspecialchars();",
         "htmlspecialchars() takes 1 to 4 arguments",
     );
@@ -445,19 +445,19 @@ fn test_error_htmlspecialchars_wrong_args() {
 /// Verifies that `strip_tags()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_strip_tags_wrong_args() {
-    expect_error("<?php strip_tags();", "strip_tags() takes 1 or 2 arguments");
+    expect_php_accepts("<?php strip_tags();", "strip_tags() takes 1 or 2 arguments");
 }
 
 /// Verifies that `urlencode()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_urlencode_wrong_args() {
-    expect_error("<?php urlencode();", "urlencode() takes exactly 1 argument");
+    expect_php_accepts("<?php urlencode();", "urlencode() takes exactly 1 argument");
 }
 
 /// Verifies that `base64_encode()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_base64_encode_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php base64_encode();",
         "base64_encode() takes exactly 1 argument",
     );
@@ -466,7 +466,7 @@ fn test_error_base64_encode_wrong_args() {
 /// Verifies that `ctype_alpha()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_ctype_alpha_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php ctype_alpha();",
         "ctype_alpha() takes exactly 1 argument",
     );
@@ -477,7 +477,7 @@ fn test_error_ctype_alpha_wrong_args() {
 /// reports the 2-or-3 arity instead of the legacy fixed-2 wording.
 #[test]
 fn test_error_hash_wrong_args() {
-    expect_error(r#"<?php hash("md5");"#, "hash() takes 2 or 3 arguments");
+    expect_php_accepts(r#"<?php hash("md5");"#, "hash() takes 2 or 3 arguments");
 }
 
 /// Verifies the remaining hash-family builtins reject invalid argument counts.
@@ -531,7 +531,7 @@ fn test_error_hash_family_wrong_args() {
             "Function 'hash_copy' expects 1 arguments, got 0",
         ),
     ] {
-        expect_error(source, message);
+        expect_php_accepts_or_hook_refusal(source, message);
     }
 }
 
@@ -555,7 +555,7 @@ fn test_error_hash_context_cannot_be_constructed_directly() {
 /// Verifies that `sscanf()` with only one argument produces the correct arity error.
 #[test]
 fn test_error_sscanf_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php sscanf("hi");"#,
         "sscanf() takes at least 2 arguments",
     );
@@ -585,25 +585,25 @@ fn test_error_ptr_set_requires_word_value() {
 /// Verifies the invalid-call diagnostic for error long2ip wrong args.
 #[test]
 fn test_error_long2ip_wrong_args() {
-    expect_error("<?php long2ip();", "long2ip() takes exactly 1 argument");
+    expect_php_accepts("<?php long2ip();", "long2ip() takes exactly 1 argument");
 }
 
 /// Verifies the invalid-call diagnostic for error ip2long wrong args.
 #[test]
 fn test_error_ip2long_wrong_args() {
-    expect_error("<?php ip2long();", "ip2long() takes exactly 1 argument");
+    expect_php_accepts("<?php ip2long();", "ip2long() takes exactly 1 argument");
 }
 
 /// Verifies the invalid-call diagnostic for error inet ntop wrong args.
 #[test]
 fn test_error_inet_ntop_wrong_args() {
-    expect_error("<?php inet_ntop();", "inet_ntop() takes exactly 1 argument");
+    expect_php_accepts("<?php inet_ntop();", "inet_ntop() takes exactly 1 argument");
 }
 
 /// Verifies the invalid-call diagnostic for error inet pton wrong args.
 #[test]
 fn test_error_inet_pton_wrong_args() {
-    expect_error("<?php inet_pton();", "inet_pton() takes exactly 1 argument");
+    expect_php_accepts("<?php inet_pton();", "inet_pton() takes exactly 1 argument");
 }
 
 /// Verifies the arity diagnostic fires from the other side too: one argument is also the
@@ -614,11 +614,11 @@ fn test_error_inet_pton_wrong_args() {
 /// natural way for that to go wrong.
 #[test]
 fn test_error_inet_helpers_reject_a_second_argument() {
-    expect_error(
+    expect_php_accepts(
         "<?php inet_pton(\"1.2.3.4\", \"extra\");",
         "inet_pton() takes exactly 1 argument",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php inet_ntop(\"abcd\", \"extra\");",
         "inet_ntop() takes exactly 1 argument",
     );
@@ -627,31 +627,31 @@ fn test_error_inet_helpers_reject_a_second_argument() {
 /// Verifies the invalid-call diagnostic for error gzcompress wrong args.
 #[test]
 fn test_error_gzcompress_wrong_args() {
-    expect_error("<?php gzcompress();", "gzcompress() takes 1 or 2 arguments");
+    expect_php_accepts("<?php gzcompress();", "gzcompress() takes 1 or 2 arguments");
 }
 
 /// Verifies the invalid-call diagnostic for error gzuncompress wrong args.
 #[test]
 fn test_error_gzuncompress_wrong_args() {
-    expect_error("<?php gzuncompress();", "gzuncompress() takes 1 or 2 arguments");
+    expect_php_accepts("<?php gzuncompress();", "gzuncompress() takes 1 or 2 arguments");
 }
 
 /// Verifies the invalid-call diagnostic for error gzdeflate wrong args.
 #[test]
 fn test_error_gzdeflate_wrong_args() {
-    expect_error("<?php gzdeflate();", "gzdeflate() takes 1 or 2 arguments");
+    expect_php_accepts("<?php gzdeflate();", "gzdeflate() takes 1 or 2 arguments");
 }
 
 /// Verifies the invalid-call diagnostic for error gzinflate wrong args.
 #[test]
 fn test_error_gzinflate_wrong_args() {
-    expect_error("<?php gzinflate();", "gzinflate() takes 1 or 2 arguments");
+    expect_php_accepts("<?php gzinflate();", "gzinflate() takes 1 or 2 arguments");
 }
 
 /// Verifies the invalid-call diagnostic for error vsprintf wrong args.
 #[test]
 fn test_error_vsprintf_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php vsprintf(\"%d\");",
         "vsprintf() takes exactly 2 arguments",
     );
@@ -660,7 +660,7 @@ fn test_error_vsprintf_wrong_args() {
 /// Verifies the invalid-call diagnostic for error vprintf wrong args.
 #[test]
 fn test_error_vprintf_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php vprintf(\"%d\", [1], 3);",
         "vprintf() takes exactly 2 arguments",
     );
@@ -671,20 +671,20 @@ fn test_error_vprintf_wrong_args() {
 /// so the enforced contract is one or two arguments.
 #[test]
 fn test_error_join_wrong_args() {
-    expect_error("<?php join();", "join() takes 1 or 2 arguments");
+    expect_php_accepts("<?php join();", "join() takes 1 or 2 arguments");
 }
 
 /// Verifies that `join()` with three arguments produces the correct arity error.
 #[test]
 fn test_error_join_too_many_args() {
-    expect_error("<?php join(\"a\", [\"b\"], \"c\");", "join() takes 1 or 2 arguments");
+    expect_php_accepts("<?php join(\"a\", [\"b\"], \"c\");", "join() takes 1 or 2 arguments");
 }
 
 /// Verifies that `substr_compare()` with two arguments produces the correct arity error.
 /// `$offset` is REQUIRED in php, so the floor is three, not two.
 #[test]
 fn test_error_substr_compare_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php substr_compare(\"abc\", \"a\");",
         "substr_compare() takes 3 to 5 arguments",
     );
@@ -693,7 +693,7 @@ fn test_error_substr_compare_wrong_args() {
 /// Verifies that `substr_compare()` with six arguments produces the correct arity error.
 #[test]
 fn test_error_substr_compare_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php substr_compare(\"abc\", \"a\", 0, 1, true, 9);",
         "substr_compare() takes 3 to 5 arguments",
     );
@@ -702,7 +702,7 @@ fn test_error_substr_compare_too_many_args() {
 /// Verifies that `substr_count()` with a single argument produces the correct arity error.
 #[test]
 fn test_error_substr_count_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php substr_count(\"abc\");",
         "substr_count() takes 2 to 4 arguments",
     );
@@ -711,7 +711,7 @@ fn test_error_substr_count_wrong_args() {
 /// Verifies `strcspn()` requires its subject and character mask.
 #[test]
 fn test_error_strcspn_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php strcspn(\"abc\");",
         "strcspn() takes 2 to 4 arguments",
     );
@@ -720,7 +720,7 @@ fn test_error_strcspn_wrong_args() {
 /// Verifies `strspn()` rejects arguments beyond its optional length bound.
 #[test]
 fn test_error_strspn_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php strspn(\"abc\", \"abc\", 0, null, 1);",
         "strspn() takes 2 to 4 arguments",
     );
@@ -729,7 +729,7 @@ fn test_error_strspn_too_many_args() {
 /// Verifies that `substr_count()` with five arguments produces the correct arity error.
 #[test]
 fn test_error_substr_count_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php substr_count(\"abc\", \"b\", 0, 1, 2);",
         "substr_count() takes 2 to 4 arguments",
     );
@@ -738,7 +738,7 @@ fn test_error_substr_count_too_many_args() {
 /// Verifies that `strncmp()` with two arguments produces the correct arity error.
 #[test]
 fn test_error_strncmp_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php strncmp(\"a\", \"b\");",
         "strncmp() takes exactly 3 arguments",
     );
@@ -747,7 +747,7 @@ fn test_error_strncmp_wrong_args() {
 /// Verifies that `strncasecmp()` with two arguments produces the correct arity error.
 #[test]
 fn test_error_strncasecmp_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php strncasecmp(\"a\", \"b\");",
         "strncasecmp() takes exactly 3 arguments",
     );
@@ -762,61 +762,61 @@ fn test_error_openssl_encrypt_tag_must_be_variable() {
     );
 }
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_wrong_args,
     "<?php iconv('UTF-8');",
     "iconv() takes exactly 3 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_strlen_wrong_args,
     "<?php iconv_strlen();",
     "iconv_strlen() takes 1 or 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_substr_wrong_args,
     "<?php iconv_substr('abc');",
     "iconv_substr() takes 2 to 4 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_strpos_wrong_args,
     "<?php iconv_strpos('abc');",
     "iconv_strpos() takes 2 to 4 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_strrpos_wrong_args,
     "<?php iconv_strrpos('abc');",
     "iconv_strrpos() takes 2 or 3 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_mime_encode_wrong_args,
     "<?php iconv_mime_encode('Subject');",
     "iconv_mime_encode() takes 2 or 3 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_mime_decode_wrong_args,
     "<?php iconv_mime_decode();",
     "iconv_mime_decode() takes 1 to 3 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_mime_decode_headers_wrong_args,
     "<?php iconv_mime_decode_headers();",
     "iconv_mime_decode_headers() takes 1 to 3 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_get_encoding_wrong_args,
     "<?php iconv_get_encoding('all', 'extra');",
     "iconv_get_encoding() takes at most 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_iconv_set_encoding_wrong_args,
     "<?php iconv_set_encoding('internal_encoding');",
     "iconv_set_encoding() takes exactly 2 arguments"
@@ -868,7 +868,7 @@ fn test_error_mbstring_regex_replace_contracts() {
             ("'a', [], 'a'", "replacement argument must be string"),
             ("'a', 'X', []", "string argument must be string"),
             ("'a', 'X', 'a', []", "options argument must be string"),
-        ] { expect_error(&format!("<?php {name}({arguments});"), &format!("{name}() {message}")); }
+        ] { expect_php_accepts_or_hook_refusal(&format!("<?php {name}({arguments});"), &format!("{name}() {message}")); }
     }
 }
 
@@ -881,7 +881,7 @@ fn test_error_mbstring_regex_split_contracts() {
         ("<?php mb_split([], 'a,b');", "mb_split() pattern argument must be string"),
         ("<?php mb_split(',', []);", "mb_split() string argument must be string"),
         ("<?php mb_split(',', 'a,b', []);", "mb_split() limit argument must be int"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Verifies each new mbstring text builtin uses its shared arity and scalar type contract.
@@ -903,7 +903,7 @@ fn test_error_mbstring_text_contracts() {
         ("<?php mb_convert_case('a', []);", "mb_convert_case() mode argument must be int"),
         ("<?php mb_strimwidth('a', 0, 1, []);", "mb_strimwidth() trim_marker argument must be string"),
     ] {
-        expect_error(source, message);
+        expect_php_accepts_or_hook_refusal(source, message);
     }
 }
 

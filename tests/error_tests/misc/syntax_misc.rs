@@ -166,7 +166,7 @@ fn test_error_has_column() {
 /// Tests that `gettype()` with no arguments produces the expected arity error.
 #[test]
 fn test_error_gettype_wrong_args() {
-    expect_error("<?php gettype();", "gettype() takes exactly 1 argument");
+    expect_php_accepts("<?php gettype();", "gettype() takes exactly 1 argument");
 }
 
 /// Tests that `empty()` with no arguments produces the expected arity error.
@@ -184,7 +184,7 @@ fn test_error_unset_wrong_args() {
 /// Tests that `settype()` with only one argument produces the expected arity error.
 #[test]
 fn test_error_settype_wrong_args() {
-    expect_error("<?php settype(42);", "settype() takes exactly 2 arguments");
+    expect_php_accepts("<?php settype(42);", "settype() takes exactly 2 arguments");
 }
 
 /// Tests that `&` with an array operand rejects it as neither integer nor string.
@@ -259,7 +259,7 @@ fn test_error_hex_no_digits() {
 /// Tests that `is_null()` with no arguments produces the expected arity error.
 #[test]
 fn test_error_is_null_wrong_args() {
-    expect_error("<?php is_null();", "is_null() takes exactly 1 argument");
+    expect_php_accepts("<?php is_null();", "is_null() takes exactly 1 argument");
 }
 
 /// Tests that reassigning a nullable typed local variable (`?int`) with a

@@ -12,19 +12,19 @@ use super::*;
 /// Verifies var_dump() produces correct error when called with no arguments.
 #[test]
 fn test_error_var_dump_wrong_args() {
-    expect_error("<?php var_dump();", "var_dump() takes at least 1 argument");
+    expect_php_accepts("<?php var_dump();", "var_dump() takes at least 1 argument");
 }
 
 /// Verifies print_r() produces correct error when called with no arguments.
 #[test]
 fn test_error_print_r_wrong_args() {
-    expect_error("<?php print_r();", "print_r() takes 1 or 2 arguments");
+    expect_php_accepts("<?php print_r();", "print_r() takes 1 or 2 arguments");
 }
 
 /// Verifies fopen() produces correct error when called with only one argument.
 #[test]
 fn test_error_fopen_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php fopen("file");"#,
         "fopen() takes 2 to 4 arguments",
     );
@@ -49,7 +49,7 @@ echo takesArray($row);
 /// Verifies fclose() produces correct error when called with no arguments.
 #[test]
 fn test_error_fclose_wrong_args() {
-    expect_error("<?php fclose();", "fclose() takes exactly 1 argument");
+    expect_php_accepts("<?php fclose();", "fclose() takes exactly 1 argument");
 }
 
 /// Verifies fclose() produces correct error when passed an int instead of a resource.
@@ -61,7 +61,7 @@ fn test_error_fclose_requires_resource_handle() {
 /// Verifies fread() produces correct error when called with only one argument.
 #[test]
 fn test_error_fread_wrong_args() {
-    expect_error("<?php fread(1);", "fread() takes exactly 2 arguments");
+    expect_php_accepts("<?php fread(1);", "fread() takes exactly 2 arguments");
 }
 
 /// Verifies fread() produces correct error when passed an int instead of a resource.
@@ -73,7 +73,7 @@ fn test_error_fread_requires_resource_handle() {
 /// Verifies fwrite() produces correct error when called with only one argument.
 #[test]
 fn test_error_fwrite_wrong_args() {
-    expect_error("<?php fwrite(1);", "fwrite() takes 2 or 3 arguments");
+    expect_php_accepts("<?php fwrite(1);", "fwrite() takes 2 or 3 arguments");
 }
 
 /// Verifies fwrite() produces correct error when passed an int instead of a resource.
@@ -88,7 +88,7 @@ fn test_error_fwrite_requires_resource_handle() {
 /// Verifies fgets() produces correct error when called with no arguments.
 #[test]
 fn test_error_fgets_wrong_args() {
-    expect_error("<?php fgets();", "fgets() takes 1 or 2 arguments");
+    expect_php_accepts("<?php fgets();", "fgets() takes 1 or 2 arguments");
 }
 
 /// Verifies fgets() produces correct error when passed an int instead of a resource.
@@ -100,7 +100,7 @@ fn test_error_fgets_requires_resource_handle() {
 /// Verifies fgetc() produces correct error when called with no arguments.
 #[test]
 fn test_error_fgetc_wrong_args() {
-    expect_error("<?php fgetc();", "fgetc() takes exactly 1 argument");
+    expect_php_accepts("<?php fgetc();", "fgetc() takes exactly 1 argument");
 }
 
 /// Verifies fgetc() produces correct error when passed an int instead of a resource.
@@ -112,7 +112,7 @@ fn test_error_fgetc_requires_resource_handle() {
 /// Verifies fpassthru() produces correct error when called with no arguments.
 #[test]
 fn test_error_fpassthru_wrong_args() {
-    expect_error("<?php fpassthru();", "fpassthru() takes exactly 1 argument");
+    expect_php_accepts("<?php fpassthru();", "fpassthru() takes exactly 1 argument");
 }
 
 /// Verifies fpassthru() produces correct error when passed an int instead of a resource.
@@ -124,7 +124,7 @@ fn test_error_fpassthru_requires_resource_handle() {
 /// Verifies flock() produces correct error when called with only STDIN (1 argument, requires 2 or 3).
 #[test]
 fn test_error_flock_wrong_args() {
-    expect_error("<?php flock(STDIN);", "flock() takes 2 or 3 arguments");
+    expect_php_accepts("<?php flock(STDIN);", "flock() takes 2 or 3 arguments");
 }
 
 /// Verifies flock() produces correct error when passed an int instead of a resource.
@@ -168,20 +168,20 @@ fn test_error_formatted_stream_io_wrong_args() {
             "fscanf() takes at least 2 arguments",
         ),
     ] {
-        expect_error(source, message);
+        expect_php_accepts(source, message);
     }
 }
 
 /// Verifies tmpfile() produces correct error when called with an argument.
 #[test]
 fn test_error_tmpfile_wrong_args() {
-    expect_error("<?php tmpfile(1);", "tmpfile() takes no arguments");
+    expect_php_accepts("<?php tmpfile(1);", "tmpfile() expects exactly 0 arguments");
 }
 
 /// Verifies tmpfile() produces correct error when called with a non-empty spread argument.
 #[test]
 fn test_error_tmpfile_rejects_nonempty_static_spread() {
-    expect_error("<?php tmpfile(...[1]);", "tmpfile() takes no arguments");
+    expect_php_accepts("<?php tmpfile(...[1]);", "tmpfile() expects exactly 0 arguments");
 }
 
 /// Returning `fgetc()` (`string|false`) from a function declared `: string` is valid in php's weak mode
@@ -200,7 +200,7 @@ function read_char(): string {
 /// Verifies feof() produces correct error when called with no arguments.
 #[test]
 fn test_error_feof_wrong_args() {
-    expect_error("<?php feof();", "feof() takes exactly 1 argument");
+    expect_php_accepts("<?php feof();", "feof() takes exactly 1 argument");
 }
 
 /// Verifies fstat() produces correct error when passed an int instead of a resource.
@@ -218,7 +218,7 @@ fn test_error_stream_modify_builtins_wrong_args() {
         ("<?php fflush();", "fflush() takes exactly 1 argument"),
         ("<?php fdatasync();", "fdatasync() takes exactly 1 argument"),
     ] {
-        expect_error(source, message);
+        expect_php_accepts(source, message);
     }
 }
 
@@ -238,7 +238,7 @@ fn test_error_stream_modify_builtins_require_resource_handle() {
 /// Verifies the invalid-call diagnostic for error is resource wrong args.
 #[test]
 fn test_error_is_resource_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php is_resource();",
         "is_resource() takes exactly 1 argument",
     );
@@ -247,7 +247,7 @@ fn test_error_is_resource_wrong_args() {
 /// Verifies the invalid-call diagnostic for error get resource type wrong args.
 #[test]
 fn test_error_get_resource_type_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php get_resource_type();",
         "get_resource_type() takes exactly 1 argument",
     );
@@ -256,7 +256,7 @@ fn test_error_get_resource_type_wrong_args() {
 /// Verifies the invalid-call diagnostic for error get resource id wrong args.
 #[test]
 fn test_error_get_resource_id_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php get_resource_id(STDIN, STDOUT);",
         "get_resource_id() takes exactly 1 argument",
     );
@@ -265,7 +265,7 @@ fn test_error_get_resource_id_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream isatty wrong args.
 #[test]
 fn test_error_stream_isatty_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_isatty();",
         "stream_isatty() takes exactly 1 argument",
     );
@@ -292,7 +292,7 @@ fn test_error_stream_supports_lock_requires_resource_handle() {
 /// Verifies the invalid-call diagnostic for error stream is local wrong args.
 #[test]
 fn test_error_stream_is_local_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_is_local();",
         "stream_is_local() takes exactly 1 argument",
     );
@@ -303,11 +303,11 @@ fn test_error_stream_is_local_wrong_args() {
 /// and `$offset` widened the arity to 1–3).
 #[test]
 fn test_error_stream_get_contents_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_get_contents();",
         "stream_get_contents() takes 1 to 3 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php stream_get_contents(STDIN, 1, 2, 3);",
         "stream_get_contents() takes 1 to 3 arguments",
     );
@@ -339,7 +339,7 @@ fn test_error_stream_get_contents_length_and_offset_must_be_ints() {
 /// Verifies the invalid-call diagnostic for error stream copy to stream wrong args.
 #[test]
 fn test_error_stream_copy_to_stream_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_copy_to_stream(STDIN);",
         "stream_copy_to_stream() takes 2 to 4 arguments",
     );
@@ -385,7 +385,7 @@ fn test_error_stream_introspection_lists_take_no_args() {
             "stream_get_filters() takes no arguments",
         ),
     ] {
-        expect_error(source, message);
+        expect_php_accepts(source, message);
     }
 }
 
@@ -434,14 +434,14 @@ fn test_error_stream_context_and_bucket_wrong_args() {
             "stream_bucket_make_writeable() takes exactly 1 argument",
         ),
     ] {
-        expect_error(source, message);
+        expect_php_accepts(source, message);
     }
 }
 
 /// Verifies the invalid-call diagnostic for error stream socket server wrong args.
 #[test]
 fn test_error_stream_socket_server_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_server();",
         "stream_socket_server() takes 1 to 5 arguments",
     );
@@ -450,7 +450,7 @@ fn test_error_stream_socket_server_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream socket client wrong args.
 #[test]
 fn test_error_stream_socket_client_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_client();",
         "stream_socket_client() takes 1 to 6 arguments",
     );
@@ -459,7 +459,7 @@ fn test_error_stream_socket_client_wrong_args() {
 /// Verifies the invalid-call diagnostic for error fsockopen wrong args.
 #[test]
 fn test_error_fsockopen_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php fsockopen();",
         "fsockopen() takes 2 to 5 arguments",
     );
@@ -477,7 +477,7 @@ fn test_error_fsockopen_error_code_not_variable() {
 /// Verifies the invalid-call diagnostic for error stream wrapper register wrong args.
 #[test]
 fn test_error_stream_wrapper_register_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_wrapper_register();",
         "stream_wrapper_register() takes 2 or 3 arguments",
     );
@@ -495,7 +495,7 @@ fn test_error_stream_wrapper_register_unknown_class() {
 /// Verifies the invalid-call diagnostic for error stream wrapper unregister wrong args.
 #[test]
 fn test_error_stream_wrapper_unregister_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_wrapper_unregister();",
         "stream_wrapper_unregister() takes exactly 1 argument",
     );
@@ -504,7 +504,7 @@ fn test_error_stream_wrapper_unregister_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream wrapper restore wrong args.
 #[test]
 fn test_error_stream_wrapper_restore_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_wrapper_restore();",
         "stream_wrapper_restore() takes exactly 1 argument",
     );
@@ -513,7 +513,7 @@ fn test_error_stream_wrapper_restore_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream socket enable crypto wrong args.
 #[test]
 fn test_error_stream_socket_enable_crypto_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_enable_crypto();",
         "stream_socket_enable_crypto() takes 2 to 4 arguments",
     );
@@ -522,7 +522,7 @@ fn test_error_stream_socket_enable_crypto_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream filter register wrong args.
 #[test]
 fn test_error_stream_filter_register_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_filter_register();",
         "stream_filter_register() takes exactly 2 arguments",
     );
@@ -540,7 +540,7 @@ fn test_error_stream_filter_register_unknown_class() {
 /// Verifies the invalid-call diagnostic for error stream socket accept wrong args.
 #[test]
 fn test_error_stream_socket_accept_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_accept();",
         "stream_socket_accept() takes 1 to 3 arguments",
     );
@@ -558,7 +558,7 @@ fn test_error_stream_socket_accept_requires_resource() {
 /// Verifies the invalid-call diagnostic for error stream get line wrong args.
 #[test]
 fn test_error_stream_get_line_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_get_line(STDIN);",
         "stream_get_line() takes 2 or 3 arguments",
     );
@@ -576,7 +576,7 @@ fn test_error_stream_get_line_requires_resource() {
 /// Verifies the invalid-call diagnostic for error stream set blocking wrong args.
 #[test]
 fn test_error_stream_set_blocking_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_set_blocking(STDIN);",
         "stream_set_blocking() takes exactly 2 arguments",
     );
@@ -594,7 +594,7 @@ fn test_error_stream_set_blocking_requires_resource() {
 /// Verifies the invalid-call diagnostic for error stream socket shutdown wrong args.
 #[test]
 fn test_error_stream_socket_shutdown_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_shutdown(STDIN);",
         "stream_socket_shutdown() takes exactly 2 arguments",
     );
@@ -603,7 +603,7 @@ fn test_error_stream_socket_shutdown_wrong_args() {
 /// Verifies the invalid-call diagnostic for error gethostname wrong args.
 #[test]
 fn test_error_gethostname_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php gethostname(1);",
         "gethostname() takes no arguments",
     );
@@ -612,7 +612,7 @@ fn test_error_gethostname_wrong_args() {
 /// Verifies the invalid-call diagnostic for error gethostbyname wrong args.
 #[test]
 fn test_error_gethostbyname_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php gethostbyname();",
         "gethostbyname() takes exactly 1 argument",
     );
@@ -621,7 +621,7 @@ fn test_error_gethostbyname_wrong_args() {
 /// Verifies the invalid-call diagnostic for error gethostbyaddr wrong args.
 #[test]
 fn test_error_gethostbyaddr_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php gethostbyaddr();",
         "gethostbyaddr() takes exactly 1 argument",
     );
@@ -632,11 +632,11 @@ fn test_error_gethostbyaddr_wrong_args() {
 fn test_error_stream_filter_append_wrong_args() {
     // Too few (1) and too many (5) arguments both fail; the optional 4th
     // `$params` argument is accepted (2..=4 args are valid).
-    expect_error(
+    expect_php_accepts(
         "<?php stream_filter_append(STDIN);",
         "stream_filter_append() takes 2 to 4 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php stream_filter_append(STDIN, \"string.rot13\", STREAM_FILTER_ALL, 6, 7);",
         "stream_filter_append() takes 2 to 4 arguments",
     );
@@ -645,7 +645,7 @@ fn test_error_stream_filter_append_wrong_args() {
 /// Verifies the arity diagnostic for `stream_filter_prepend()` (2 to 4 args), mirroring append.
 #[test]
 fn test_error_stream_filter_prepend_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_filter_prepend(STDIN);",
         "stream_filter_prepend() takes 2 to 4 arguments",
     );
@@ -654,7 +654,7 @@ fn test_error_stream_filter_prepend_wrong_args() {
 /// Verifies the arity diagnostic for `stream_set_chunk_size()` (exactly 2 args).
 #[test]
 fn test_error_stream_set_chunk_size_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_set_chunk_size(STDIN);",
         "stream_set_chunk_size() takes exactly 2 arguments",
     );
@@ -663,7 +663,7 @@ fn test_error_stream_set_chunk_size_wrong_args() {
 /// Verifies the arity diagnostic for `stream_set_read_buffer()` (exactly 2 args).
 #[test]
 fn test_error_stream_set_read_buffer_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_set_read_buffer(STDIN);",
         "stream_set_read_buffer() takes exactly 2 arguments",
     );
@@ -672,7 +672,7 @@ fn test_error_stream_set_read_buffer_wrong_args() {
 /// Verifies the arity diagnostic for `stream_set_write_buffer()` (exactly 2 args).
 #[test]
 fn test_error_stream_set_write_buffer_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_set_write_buffer(STDIN);",
         "stream_set_write_buffer() takes exactly 2 arguments",
     );
@@ -681,7 +681,7 @@ fn test_error_stream_set_write_buffer_wrong_args() {
 /// Verifies the arity diagnostic for `stream_bucket_prepend()` (exactly 2 args), mirroring append.
 #[test]
 fn test_error_stream_bucket_prepend_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_bucket_prepend(1);",
         "stream_bucket_prepend() takes exactly 2 arguments",
     );
@@ -690,7 +690,7 @@ fn test_error_stream_bucket_prepend_wrong_args() {
 /// Verifies the arity diagnostic for `stream_bucket_append()` (exactly 2 args).
 #[test]
 fn test_error_stream_bucket_append_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_bucket_append(1);",
         "stream_bucket_append() takes exactly 2 arguments",
     );
@@ -699,7 +699,7 @@ fn test_error_stream_bucket_append_wrong_args() {
 /// Verifies `pfsockopen()` requires a hostname and port and accepts at most five arguments.
 #[test]
 fn test_error_pfsockopen_wrong_args() {
-    expect_error("<?php pfsockopen(\"localhost\");", "pfsockopen() takes 2 to 5 arguments");
+    expect_php_accepts("<?php pfsockopen(\"localhost\");", "pfsockopen() takes 2 to 5 arguments");
 }
 
 // stream_filter_append() with an unknown filter name no longer fails at
@@ -712,7 +712,7 @@ fn test_error_pfsockopen_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream filter remove wrong args.
 #[test]
 fn test_error_stream_filter_remove_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_filter_remove();",
         "stream_filter_remove() takes exactly 1 argument",
     );
@@ -721,7 +721,7 @@ fn test_error_stream_filter_remove_wrong_args() {
 /// Verifies the invalid-call diagnostic for error getprotobyname wrong args.
 #[test]
 fn test_error_getprotobyname_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php getprotobyname();",
         "getprotobyname() takes exactly 1 argument",
     );
@@ -730,7 +730,7 @@ fn test_error_getprotobyname_wrong_args() {
 /// Verifies the invalid-call diagnostic for error getprotobynumber wrong args.
 #[test]
 fn test_error_getprotobynumber_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php getprotobynumber();",
         "getprotobynumber() takes exactly 1 argument",
     );
@@ -739,7 +739,7 @@ fn test_error_getprotobynumber_wrong_args() {
 /// Verifies the invalid-call diagnostic for error getservbyname wrong args.
 #[test]
 fn test_error_getservbyname_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php getservbyname("http");"#,
         "getservbyname() takes exactly 2 arguments",
     );
@@ -748,7 +748,7 @@ fn test_error_getservbyname_wrong_args() {
 /// Verifies the invalid-call diagnostic for error getservbyport wrong args.
 #[test]
 fn test_error_getservbyport_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php getservbyport(80);",
         "getservbyport() takes exactly 2 arguments",
     );
@@ -757,7 +757,7 @@ fn test_error_getservbyport_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream set timeout wrong args.
 #[test]
 fn test_error_stream_set_timeout_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_set_timeout(STDIN);",
         "stream_set_timeout() takes 2 or 3 arguments",
     );
@@ -775,7 +775,7 @@ fn test_error_stream_set_timeout_requires_resource() {
 /// Verifies the invalid-call diagnostic for error stream socket sendto wrong args.
 #[test]
 fn test_error_stream_socket_sendto_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_sendto(STDIN);",
         "stream_socket_sendto() takes 2 to 4 arguments",
     );
@@ -793,7 +793,7 @@ fn test_error_stream_socket_sendto_requires_resource() {
 /// Verifies the invalid-call diagnostic for error stream socket recvfrom wrong args.
 #[test]
 fn test_error_stream_socket_recvfrom_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_recvfrom(STDIN);",
         "stream_socket_recvfrom() takes 2 to 4 arguments",
     );
@@ -829,7 +829,7 @@ fn test_stream_socket_recvfrom_address_accepts_any_variable() {
 /// Verifies the invalid-call diagnostic for error stream socket get name wrong args.
 #[test]
 fn test_error_stream_socket_get_name_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_get_name(STDIN);",
         "stream_socket_get_name() takes exactly 2 arguments",
     );
@@ -847,7 +847,7 @@ fn test_error_stream_socket_get_name_requires_resource() {
 /// Verifies the invalid-call diagnostic for error stream socket pair wrong args.
 #[test]
 fn test_error_stream_socket_pair_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_socket_pair(1, 1);",
         "stream_socket_pair() takes exactly 3 arguments",
     );
@@ -856,7 +856,7 @@ fn test_error_stream_socket_pair_wrong_args() {
 /// Verifies the invalid-call diagnostic for error popen wrong args.
 #[test]
 fn test_error_popen_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php popen("ls");"#,
         "popen() takes exactly 2 arguments",
     );
@@ -874,13 +874,13 @@ fn test_error_pclose_requires_resource() {
 /// Verifies the invalid-call diagnostic for error opendir wrong args.
 #[test]
 fn test_error_opendir_wrong_args() {
-    expect_error("<?php opendir();", "opendir() takes 1 or 2 arguments");
+    expect_php_accepts("<?php opendir();", "opendir() takes 1 or 2 arguments");
 }
 
 /// Verifies the invalid-call diagnostic for error readdir wrong args.
 #[test]
 fn test_error_readdir_wrong_args() {
-    expect_error("<?php readdir();", "readdir() takes exactly 1 argument");
+    expect_php_accepts("<?php readdir();", "readdir() takes exactly 1 argument");
 }
 
 /// Verifies the invalid-call diagnostic for error readdir requires resource.
@@ -898,13 +898,13 @@ fn test_error_closedir_requires_resource() {
 /// Verifies the invalid-call diagnostic for error rewinddir wrong args.
 #[test]
 fn test_error_rewinddir_wrong_args() {
-    expect_error("<?php rewinddir();", "rewinddir() takes exactly 1 argument");
+    expect_php_accepts("<?php rewinddir();", "rewinddir() takes exactly 1 argument");
 }
 
 /// Verifies the invalid-call diagnostic for error stream select wrong args.
 #[test]
 fn test_error_stream_select_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php $a = []; stream_select($a);",
         "stream_select() takes 4 or 5 arguments",
     );
@@ -913,7 +913,7 @@ fn test_error_stream_select_wrong_args() {
 /// Verifies the invalid-call diagnostic for error stream get meta data wrong args.
 #[test]
 fn test_error_stream_get_meta_data_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php stream_get_meta_data();",
         "stream_get_meta_data() takes exactly 1 argument",
     );

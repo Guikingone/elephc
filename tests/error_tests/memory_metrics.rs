@@ -19,8 +19,14 @@ fn test_memory_metrics_arity_errors() {
         ("memory_get_allocations(1)", "memory_get_allocations"),
         ("memory_get_frees(1)", "memory_get_frees"),
     ] {
-        let error = check_source(&format!("<?php {call};")).expect_err("extra arguments must fail");
-        assert!(error.contains(name) && error.contains("argument"), "{call}: {error}");
+        if name.starts_with("memory_get_allocations") || name.starts_with("memory_get_frees") {
+            // elephc-only extensions: no php behaviour to follow, the refusal stays.
+            let error = check_source(&format!("<?php {call};")).expect_err("extra arguments must fail");
+            assert!(error.contains(name) && error.contains("argument"), "{call}: {error}");
+        } else {
+            // php compiles the call and throws ArgumentCountError when it runs.
+            expect_php_accepts(&format!("<?php {call};"), name);
+        }
     }
 }
 

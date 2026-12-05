@@ -688,12 +688,12 @@ fn test_error_increment_unsupported_type() {
 /// count, matching the other single-argument type predicates.
 #[test]
 fn test_error_is_kind_predicates_arity() {
-    expect_error(
+    expect_php_accepts(
         "<?php is_array([1], [2]);",
         "is_array() takes exactly 1 argument",
     );
-    expect_error("<?php is_object();", "is_object() takes exactly 1 argument");
-    expect_error(
+    expect_php_accepts("<?php is_object();", "is_object() takes exactly 1 argument");
+    expect_php_accepts(
         "<?php is_scalar(1, 2, 3);",
         "is_scalar() takes exactly 1 argument",
     );
@@ -1239,7 +1239,7 @@ fn test_error_static_property_redeclaration_type_mismatch() {
 /// Verifies that `date()` with too many arguments compiles: php raises "An iterator cannot be used with foreach by reference" at run time.
 #[test]
 fn test_error_date_too_many_args() {
-    expect_error(r#"<?php date("Y", 0, 0);"#, "date() takes 1 or 2 arguments");
+    expect_php_accepts(r#"<?php date("Y", 0, 0);"#, "date() takes 1 or 2 arguments");
 }
 
 /// Verifies that `json_encode()` flags argument must be int (not string).
@@ -1263,7 +1263,7 @@ fn test_error_json_encode_depth_must_be_int() {
 /// Verifies that `json_encode()` with too many arguments compiles: php raises "An iterator cannot be used with foreach by reference" at run time.
 #[test]
 fn test_error_json_encode_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php json_encode(1, 2, 3, 4);",
         "json_encode() takes 1 to 3 arguments",
     );
@@ -1272,7 +1272,7 @@ fn test_error_json_encode_too_many_args() {
 /// Verifies that `json_decode()` with too many arguments compiles: php raises "An iterator cannot be used with foreach by reference" at run time.
 #[test]
 fn test_error_json_decode_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php json_decode("1", true, 1, 0, 99);"#,
         "json_decode() takes 1 to 4 arguments",
     );
@@ -1317,7 +1317,7 @@ fn test_error_json_decode_flags_must_be_int() {
 /// Verifies that `json_validate()` with too many arguments compiles: php raises "An iterator cannot be used with foreach by reference" at run time.
 #[test]
 fn test_error_json_validate_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php json_validate("1", 1, 0, 99);"#,
         "json_validate() takes 1 to 3 arguments",
     );
@@ -1362,13 +1362,13 @@ fn test_error_json_validate_rejects_combined_invalid_flags() {
 /// Verifies that `sin()` with more than 1 argument compiles: php raises "An iterator cannot be used with foreach by reference" at run time.
 #[test]
 fn test_error_sin_too_many_args() {
-    expect_error("<?php sin(1, 2);", "sin() takes exactly 1 argument");
+    expect_php_accepts("<?php sin(1, 2);", "sin() takes exactly 1 argument");
 }
 
 /// Verifies that `log()` with more than 2 arguments compiles: php raises "An iterator cannot be used with foreach by reference" at run time.
 #[test]
 fn test_error_log_too_many_args() {
-    expect_error("<?php log(1, 2, 3);", "log() takes 1 or 2 arguments");
+    expect_php_accepts("<?php log(1, 2, 3);", "log() takes 1 or 2 arguments");
 }
 
 /// Verifies that a closure `use()` clause referencing an undefined variable compiles: php raises "An iterator cannot be used with foreach by reference" at run time.

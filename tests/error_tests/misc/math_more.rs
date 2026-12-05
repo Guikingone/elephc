@@ -74,7 +74,7 @@ fn test_error_instanceof_missing_class_name() {
 }
 
 // Tests `fdiv()` arity error when called with only 1 argument.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_fdiv_wrong_args,
     "<?php fdiv(1);",
     "fdiv() takes exactly 2 arguments"
@@ -95,49 +95,49 @@ expect_builtin_arity_error!(
 );
 
 // Tests `asin()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_asin_wrong_args,
     "<?php asin();",
     "asin() takes exactly 1 argument"
 );
 
 // Tests `acos()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_acos_wrong_args,
     "<?php acos();",
     "acos() takes exactly 1 argument"
 );
 
 // Tests `tan()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_tan_wrong_args,
     "<?php tan();",
     "tan() takes exactly 1 argument"
 );
 
 // Tests `atan()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_atan_wrong_args,
     "<?php atan();",
     "atan() takes exactly 1 argument"
 );
 
 // Tests `sinh()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_sinh_wrong_args,
     "<?php sinh();",
     "sinh() takes exactly 1 argument"
 );
 
 // Tests `cosh()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_cosh_wrong_args,
     "<?php cosh();",
     "cosh() takes exactly 1 argument"
 );
 
 // Tests `tanh()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_tanh_wrong_args,
     "<?php tanh();",
     "tanh() takes exactly 1 argument"
@@ -151,14 +151,14 @@ expect_builtin_arity_error!(
 );
 
 // Tests `log10()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_log10_wrong_args,
     "<?php log10();",
     "log10() takes exactly 1 argument"
 );
 
 // Tests `rad2deg()` arity error when called with no arguments.
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_rad2deg_wrong_args,
     "<?php rad2deg();",
     "rad2deg() takes exactly 1 argument"
@@ -193,53 +193,53 @@ fn test_error_static_malformed_declaration() {
 /// Tests `sin()` arity error when called with no arguments.
 #[test]
 fn test_error_sin_no_args() {
-    expect_error("<?php sin();", "sin() takes exactly 1 argument");
+    expect_php_accepts("<?php sin();", "sin() takes exactly 1 argument");
 }
 
 /// Tests `cos()` arity error when called with no arguments.
 #[test]
 fn test_error_cos_no_args() {
-    expect_error("<?php cos();", "cos() takes exactly 1 argument");
+    expect_php_accepts("<?php cos();", "cos() takes exactly 1 argument");
 }
 
 /// Tests `atan2()` arity error when called with 1 argument (requires exactly 2).
 #[test]
 fn test_error_atan2_one_arg() {
-    expect_error("<?php atan2(1);", "atan2() takes exactly 2 arguments");
+    expect_php_accepts("<?php atan2(1);", "atan2() takes exactly 2 arguments");
 }
 
 /// Tests `atan2()` arity error when called with 3 arguments (requires exactly 2).
 #[test]
 fn test_error_atan2_three_args() {
-    expect_error("<?php atan2(1, 2, 3);", "atan2() takes exactly 2 arguments");
+    expect_php_accepts("<?php atan2(1, 2, 3);", "atan2() takes exactly 2 arguments");
 }
 
 /// Tests `log()` arity error when called with no arguments (requires 1 or 2).
 #[test]
 fn test_error_log_no_args() {
-    expect_error("<?php log();", "log() takes 1 or 2 arguments");
+    expect_php_accepts("<?php log();", "log() takes 1 or 2 arguments");
 }
 
 /// Tests `hypot()` arity error when called with 1 argument (requires exactly 2).
 #[test]
 fn test_error_hypot_one_arg() {
-    expect_error("<?php hypot(1);", "hypot() takes exactly 2 arguments");
+    expect_php_accepts("<?php hypot(1);", "hypot() takes exactly 2 arguments");
 }
 
 /// Tests `exp()` arity error when called with no arguments.
 #[test]
 fn test_error_exp_no_args() {
-    expect_error("<?php exp();", "exp() takes exactly 1 argument");
+    expect_php_accepts("<?php exp();", "exp() takes exactly 1 argument");
 }
 
 /// Tests `pi()` arity error when called with an argument (takes no arguments).
 #[test]
 fn test_error_pi_with_arg() {
-    expect_error("<?php pi(1);", "pi() takes no arguments");
+    expect_php_accepts("<?php pi(1);", "pi() takes no arguments");
 }
 
 /// Tests `deg2rad()` arity error when called with no arguments.
 #[test]
 fn test_error_deg2rad_no_args() {
-    expect_error("<?php deg2rad();", "deg2rad() takes exactly 1 argument");
+    expect_php_accepts("<?php deg2rad();", "deg2rad() takes exactly 1 argument");
 }

@@ -14,7 +14,7 @@ use super::*;
 /// Verifies that error SPL autoload register wrong args.
 #[test]
 fn test_error_spl_autoload_register_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php spl_autoload_register(null, true, false, 1);",
         "spl_autoload_register() takes at most 3 arguments",
     );
@@ -25,7 +25,7 @@ fn test_error_spl_autoload_register_wrong_args() {
 /// Verifies that error SPL autoload unregister wrong args.
 #[test]
 fn test_error_spl_autoload_unregister_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php spl_autoload_unregister();",
         "spl_autoload_unregister() takes exactly 1 argument",
     );
@@ -36,7 +36,7 @@ fn test_error_spl_autoload_unregister_wrong_args() {
 /// Verifies that error SPL autoload functions wrong args.
 #[test]
 fn test_error_spl_autoload_functions_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php spl_autoload_functions(1);",
         "spl_autoload_functions() takes no arguments",
     );
@@ -47,7 +47,7 @@ fn test_error_spl_autoload_functions_wrong_args() {
 /// Verifies that error SPL autoload call wrong args.
 #[test]
 fn test_error_spl_autoload_call_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php spl_autoload_call();",
         "spl_autoload_call() takes exactly 1 argument",
     );
@@ -58,7 +58,7 @@ fn test_error_spl_autoload_call_wrong_args() {
 /// Verifies that error SPL autoload wrong args.
 #[test]
 fn test_error_spl_autoload_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php spl_autoload();",
         "spl_autoload() takes 1 or 2 arguments",
     );
@@ -69,7 +69,7 @@ fn test_error_spl_autoload_wrong_args() {
 /// Verifies that error SPL classes wrong args.
 #[test]
 fn test_error_spl_classes_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php spl_classes(1);",
         "spl_classes() takes no arguments",
     );

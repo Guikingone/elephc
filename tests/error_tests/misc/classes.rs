@@ -144,7 +144,7 @@ fn test_error_virtual_property_hook_default() {
 /// Verifies `method_exists()` requires both a class/object and method name.
 #[test]
 fn test_error_method_exists_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php method_exists(new stdClass());",
         "method_exists() takes exactly 2 arguments",
     );
@@ -153,7 +153,7 @@ fn test_error_method_exists_wrong_args() {
 /// Verifies `property_exists()` requires both a class/object and property name.
 #[test]
 fn test_error_property_exists_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php property_exists(new stdClass());",
         "property_exists() takes exactly 2 arguments",
     );

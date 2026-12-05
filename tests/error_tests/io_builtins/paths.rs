@@ -12,7 +12,7 @@ use super::*;
 /// Verifies rewind() rejects zero arguments — expects "takes exactly 1 argument".
 #[test]
 fn test_error_rewind_wrong_args() {
-    expect_error("<?php rewind();", "rewind() takes exactly 1 argument");
+    expect_php_accepts("<?php rewind();", "rewind() takes exactly 1 argument");
 
 // Verifies ftell() rejects zero arguments — expects "takes exactly 1 argument".
 
@@ -46,13 +46,13 @@ fn test_error_rewind_wrong_args() {
 /// Verifies the error diagnostic for ftell wrong args.
 #[test]
 fn test_error_ftell_wrong_args() {
-    expect_error("<?php ftell();", "ftell() takes exactly 1 argument");
+    expect_php_accepts("<?php ftell();", "ftell() takes exactly 1 argument");
 }
 
 /// Verifies the error diagnostic for fseek wrong args.
 #[test]
 fn test_error_fseek_wrong_args() {
-    expect_error("<?php fseek(1);", "fseek() takes 2 or 3 arguments");
+    expect_php_accepts("<?php fseek(1);", "fseek() takes 2 or 3 arguments");
 }
 
 /// Verifies the error diagnostic for file wrong args.
@@ -63,8 +63,8 @@ fn test_error_fseek_wrong_args() {
 #[test]
 fn test_error_file_wrong_args() {
     // php's own signature: `file(string $filename, int $flags = 0, ?resource $context = null)`.
-    expect_error("<?php file();", "file() takes 1 to 3 arguments");
-    expect_error(
+    expect_php_accepts("<?php file();", "file() takes 1 to 3 arguments");
+    expect_php_accepts(
         r#"<?php file("a.txt", 0, null, 1);"#,
         "file() takes 1 to 3 arguments",
     );
@@ -73,7 +73,7 @@ fn test_error_file_wrong_args() {
 /// Verifies the error diagnostic for readline wrong args.
 #[test]
 fn test_error_readline_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php readline(1, 2);"#,
         "readline() takes 0 or 1 arguments",
     );
@@ -82,25 +82,25 @@ fn test_error_readline_wrong_args() {
 /// Verifies the error diagnostic for fgetcsv wrong args.
 #[test]
 fn test_error_fgetcsv_wrong_args() {
-    expect_error("<?php fgetcsv();", "fgetcsv() takes 1 to 5 arguments");
+    expect_php_accepts("<?php fgetcsv();", "fgetcsv() takes 1 to 5 arguments");
 }
 
 /// Verifies the error diagnostic for fputcsv wrong args.
 #[test]
 fn test_error_fputcsv_wrong_args() {
-    expect_error("<?php fputcsv(1);", "fputcsv() takes 2 to 6 arguments");
+    expect_php_accepts("<?php fputcsv(1);", "fputcsv() takes 2 to 6 arguments");
 }
 
 /// Verifies the error diagnostic for dirname wrong args.
 #[test]
 fn test_error_dirname_wrong_args() {
-    expect_error("<?php dirname();", "dirname() takes 1 or 2 arguments");
+    expect_php_accepts("<?php dirname();", "dirname() takes 1 or 2 arguments");
 }
 
 /// Verifies the error diagnostic for basename wrong args.
 #[test]
 fn test_error_basename_wrong_args() {
-    expect_error("<?php basename();", "basename() takes 1 or 2 arguments");
+    expect_php_accepts("<?php basename();", "basename() takes 1 or 2 arguments");
 }
 
 /// Verifies the error diagnostic for dirname rejects static levels below one.
@@ -115,7 +115,7 @@ fn test_error_dirname_rejects_static_levels_below_one() {
 /// Verifies the error diagnostic for fnmatch wrong args.
 #[test]
 fn test_error_fnmatch_wrong_args() {
-    expect_error("<?php fnmatch(\"*.txt\");", "fnmatch() takes 2 or 3 arguments");
+    expect_php_accepts("<?php fnmatch(\"*.txt\");", "fnmatch() takes 2 or 3 arguments");
 }
 
 /// Verifies the error diagnostic for fnmatch rejects non int flags.
@@ -142,17 +142,17 @@ echo pathinfo("foo.txt", $flag);
 /// Verifies the error diagnostic for realpath wrong args.
 #[test]
 fn test_error_realpath_wrong_args() {
-    expect_error("<?php realpath();", "realpath() takes exactly 1 argument");
+    expect_php_accepts("<?php realpath();", "realpath() takes exactly 1 argument");
 }
 
 /// Verifies the error diagnostics for realpath cache helper wrong args.
 #[test]
 fn test_error_realpath_cache_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php realpath_cache_get(true);",
         "realpath_cache_get() takes exactly 0 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php realpath_cache_size(true);",
         "realpath_cache_size() takes exactly 0 arguments",
     );

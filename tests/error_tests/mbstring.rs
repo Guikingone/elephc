@@ -16,7 +16,7 @@ fn test_error_mbstring_send_mail_contract() {
         ("<?php mb_send_mail();", "mb_send_mail() takes 3 to 5 arguments"),
         ("<?php mb_send_mail(\"to\", \"subject\", []);", "mb_send_mail() message argument must be string"),
         ("<?php mb_send_mail(\"to\", \"subject\", \"body\", [], []);", "mb_send_mail() additional_params argument must be string or null"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects impossible callback-replacement argument counts and outer scalar types.
@@ -29,7 +29,7 @@ fn test_error_mbstring_regex_callback_contract() {
         ("<?php mb_ereg_replace_callback(\"a\", 1, \"a\");", "mb_ereg_replace_callback() callback argument must be callable"),
         ("<?php mb_ereg_replace_callback(\"a\", \"count\", []);", "mb_ereg_replace_callback() string argument must be string"),
         ("<?php mb_ereg_replace_callback(\"a\", \"count\", \"a\", []);", "mb_ereg_replace_callback() options argument must be string or null"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Accepts a known capture callback without treating its signature as an immediate invocation.
@@ -53,7 +53,7 @@ fn test_error_mbstring_output_handler_contract() {
         ("<?php mb_output_handler(\"a\", []);", "mb_output_handler() status argument must be int"),
         ("<?php declare(strict_types=1); mb_output_handler(1, 9);", "mb_output_handler() string argument must be string"),
         ("<?php declare(strict_types=1); mb_output_handler(\"a\", \"9\");", "mb_output_handler() status argument must be int"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects invalid query arity, impossible source types, and non-writable output expressions.
@@ -65,7 +65,7 @@ fn test_error_mbstring_parse_str_contract() {
         ("<?php mb_parse_str([], $result);", "mb_parse_str() string argument must be string"),
         ("<?php declare(strict_types=1); mb_parse_str(1, $result);", "mb_parse_str() string argument must be string"),
         ("<?php mb_parse_str(\"a=b\", null);", "mb_parse_str(): Argument #2 ($result) could not be passed by reference"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects invalid capture arity and strict input shapes using the shared function contract.
@@ -79,7 +79,7 @@ fn test_error_mbstring_regex_capture_contracts() {
         ("<?php declare(strict_types=1); mb_ereg(1, \"a\");", "mb_ereg() pattern argument must be string"),
         ("<?php mb_ereg(\"a\", \"a\", null);", "mb_ereg(): Argument #3 ($matches) could not be passed by reference"),
         ("<?php mb_eregi(matches: [], pattern: \"a\", string: \"a\");", "mb_eregi(): Argument #3 ($matches) could not be passed by reference"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects invalid static arity and strict argument types for both shared mbregex settings.
@@ -92,7 +92,7 @@ fn test_error_mbstring_regex_settings_contracts() {
         ("<?php mb_regex_set_options([]);", "mb_regex_set_options() options argument must be string or null"),
         ("<?php declare(strict_types=1); mb_regex_encoding(1);", "mb_regex_encoding() encoding argument must be string or null"),
         ("<?php declare(strict_types=1); mb_regex_set_options(false);", "mb_regex_set_options() options argument must be string or null"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
     // `mb_regex_encoding()` returns `string|bool`; weak-mode php coerces that into a `: string` return.
     expect_no_error("<?php function encoding(): string { return mb_regex_encoding(); }");
 }
@@ -107,7 +107,7 @@ fn test_error_mbstring_info_contract() {
         ("<?php mb_get_info(\"all\", \"language\");", "mb_get_info() takes at most 1 argument"),
         ("<?php mb_get_info([]);", "mb_get_info() type argument must be string"),
         ("<?php declare(strict_types=1); mb_get_info(null);", "mb_get_info() type argument must be string"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects invalid static MIME calls before runtime argument coercion.
@@ -122,7 +122,7 @@ fn test_error_mbstring_mime_contract() {
         ("<?php mb_decode_mimeheader([], []);", "mb_decode_mimeheader() takes exactly 1 argument"),
         ("<?php mb_decode_mimeheader([]);", "mb_decode_mimeheader() string argument must be string"),
     ] {
-        expect_error(source, message);
+        expect_php_accepts_or_hook_refusal(source, message);
     }
 }
 
@@ -178,7 +178,7 @@ fn test_error_mbstring_scalar_contracts() {
         ("<?php mb_strcut(\"a\", 0, []);", "mb_strcut() length argument must be int or null"),
         ("<?php mb_strstr(\"a\", \"a\", []);", "mb_strstr() before_needle argument must be bool"),
     ] {
-        expect_error(source, message);
+        expect_php_accepts_or_hook_refusal(source, message);
     }
 }
 
@@ -214,14 +214,14 @@ fn test_error_mbstring_array_contracts() {
         ("<?php mb_encoding_aliases([]);", "mb_encoding_aliases() encoding argument must be string"),
         ("<?php mb_preferred_mime_name();", "mb_preferred_mime_name() takes exactly 1 argument"),
         ("<?php mb_preferred_mime_name([]);", "mb_preferred_mime_name() encoding argument must be string"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects extra detection-order arguments and strict non-list inputs through the shared contract.
 #[test]
 fn test_error_mbstring_detect_order_contract() {
-    expect_error("<?php mb_detect_order(null, null);", "mb_detect_order() takes at most 1 argument");
-    expect_error("<?php declare(strict_types=1); mb_detect_order(123);",
+    expect_php_accepts_or_hook_refusal("<?php mb_detect_order(null, null);", "mb_detect_order() takes at most 1 argument");
+    expect_php_accepts_or_hook_refusal("<?php declare(strict_types=1); mb_detect_order(123);",
         "mb_detect_order() encoding argument must be array or string or null");
 }
 
@@ -235,7 +235,7 @@ fn test_error_mbstring_entities_contracts() {
         ("<?php mb_decode_numericentity([], []);", "mb_decode_numericentity() string argument must be string"),
         ("<?php mb_encode_numericentity(\"A\", [], [], false);", "mb_encode_numericentity() encoding argument must be string or null"),
         ("<?php mb_encode_numericentity(\"A\", [], null, []);", "mb_encode_numericentity() hex argument must be bool"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Enforces detection arity and static parameter shapes from the neutral PHP contract.
@@ -246,7 +246,7 @@ fn test_error_mbstring_detect_encoding_contract() {
         ("<?php mb_detect_encoding([], null);", "mb_detect_encoding() string argument must be string"),
         ("<?php declare(strict_types=1); mb_detect_encoding(\"A\", 123);", "mb_detect_encoding() encodings argument must be array or string or null"),
         ("<?php mb_detect_encoding(\"A\", null, []);", "mb_detect_encoding() strict argument must be bool"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects wrong conversion arity and statically impossible encoding parameter shapes.
@@ -257,7 +257,7 @@ fn test_error_mbstring_conversion_contract() {
         ("<?php mb_convert_encoding(\"A\", [], null);", "mb_convert_encoding() to_encoding argument must be string"),
         ("<?php declare(strict_types=1); mb_convert_encoding(123, \"UTF-8\");", "mb_convert_encoding() string argument must be array or string"),
         ("<?php declare(strict_types=1); mb_convert_encoding(\"A\", \"UTF-8\", 123);", "mb_convert_encoding() from_encoding argument must be array or string or null"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }
 
 /// Rejects invalid encoding shapes and non-writable required or variadic roots.
@@ -268,5 +268,5 @@ fn test_error_mbstring_convert_variables_contract() {
         ("<?php declare(strict_types=1); $value = \"\"; mb_convert_variables(\"UTF-8\", 1, $value);", "mb_convert_variables() from_encoding argument must be array or string"),
         ("<?php mb_convert_variables(\"UTF-8\", \"UTF-8\", null);", "mb_convert_variables(): Argument #3 ($var) could not be passed by reference"),
         ("<?php $value = \"\"; mb_convert_variables(\"UTF-8\", \"UTF-8\", $value, null);", "mb_convert_variables() variadic parameter $vars must be passed a variable"),
-    ] { expect_error(source, message); }
+    ] { expect_php_accepts_or_hook_refusal(source, message); }
 }

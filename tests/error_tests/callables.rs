@@ -98,11 +98,11 @@ fn test_error_named_reference_defaults_still_reject_supplied_literals() {
 #[test]
 fn test_error_core_introspection_concrete_arity() {
     for name in ["get_class_vars", "get_class_methods"] {
-        expect_error(
+        expect_php_accepts(
             &format!("<?php {name}();"),
             &format!("{name}() takes exactly 1 argument"),
         );
-        expect_error(
+        expect_php_accepts(
             &format!("<?php {name}('stdClass', 'stdClass');"),
             &format!("{name}() takes exactly 1 argument"),
         );
@@ -126,7 +126,7 @@ fn test_error_core_introspection_concrete_argument_types() {
 fn test_error_call_user_func_wrong_args() {
     // Verifies `call_user_func()` with no arguments produces a diagnostic about
     // requiring at least 1 argument.
-    expect_error(
+    expect_php_accepts(
         r#"<?php call_user_func();"#,
         "call_user_func() takes at least 1 argument",
     );
@@ -137,7 +137,7 @@ fn test_error_call_user_func_wrong_args() {
 fn test_error_function_exists_wrong_args() {
     // Verifies `function_exists()` with no arguments produces a diagnostic about
     // requiring exactly 1 argument.
-    expect_error(
+    expect_php_accepts(
         r#"<?php function_exists();"#,
         "function_exists() takes exactly 1 argument",
     );
@@ -161,7 +161,7 @@ fn test_class_exists_accepts_runtime_name() {
 fn test_error_interface_exists_wrong_args() {
     // Verifies `interface_exists()` with no arguments produces a diagnostic about
     // requiring 1 or 2 arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php interface_exists();"#,
         "interface_exists() takes 1 or 2 arguments",
     );
@@ -172,7 +172,7 @@ fn test_error_interface_exists_wrong_args() {
 fn test_error_trait_exists_wrong_args() {
     // Verifies `trait_exists()` with no arguments produces a diagnostic about
     // requiring 1 or 2 arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php trait_exists();"#,
         "trait_exists() takes 1 or 2 arguments",
     );
@@ -183,7 +183,7 @@ fn test_error_trait_exists_wrong_args() {
 fn test_error_enum_exists_wrong_args() {
     // Verifies `enum_exists()` with no arguments produces a diagnostic about
     // requiring 1 or 2 arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php enum_exists();"#,
         "enum_exists() takes 1 or 2 arguments",
     );
@@ -192,7 +192,7 @@ fn test_error_enum_exists_wrong_args() {
 /// Verifies that error class implements wrong args.
 #[test]
 fn test_error_class_implements_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php class_implements();"#,
         "class_implements() takes 1 or 2 arguments",
     );
@@ -219,7 +219,7 @@ fn test_error_class_parents_requires_literal_autoload_flag() {
 /// Verifies that error class uses wrong args.
 #[test]
 fn test_error_class_uses_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php class_uses("DateTime", true, false);"#,
         "class_uses() takes 1 or 2 arguments",
     );
@@ -230,7 +230,7 @@ fn test_error_class_uses_wrong_args() {
 fn test_error_get_class_wrong_args() {
     // Verifies `get_class()` with a second argument produces a diagnostic about
     // accepting at most 1 argument.
-    expect_error(
+    expect_php_accepts(
         r#"<?php class Box {} $box = new Box(); get_class($box, $box);"#,
         "get_class() takes at most 1 argument",
     );
@@ -241,7 +241,7 @@ fn test_error_get_class_wrong_args() {
 fn test_error_get_parent_class_wrong_args() {
     // Verifies `get_parent_class()` with a second argument produces a diagnostic
     // about accepting at most 1 argument.
-    expect_error(
+    expect_php_accepts(
         r#"<?php class Box {} $box = new Box(); get_parent_class($box, $box);"#,
         "get_parent_class() takes at most 1 argument",
     );
@@ -252,7 +252,7 @@ fn test_error_get_parent_class_wrong_args() {
 fn test_error_is_subclass_of_wrong_args() {
     // Verifies `is_subclass_of()` with only 1 argument produces a diagnostic
     // about requiring 2 or 3 arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php is_subclass_of("Child");"#,
         "is_subclass_of() takes 2 or 3 arguments",
     );
@@ -263,7 +263,7 @@ fn test_error_is_subclass_of_wrong_args() {
 fn test_error_is_a_wrong_args() {
     // Verifies `is_a()` with only 1 argument produces a diagnostic about
     // requiring 2 or 3 arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php is_a("Child");"#,
         "is_a() takes 2 or 3 arguments",
     );
@@ -274,7 +274,7 @@ fn test_error_is_a_wrong_args() {
 fn test_error_get_declared_classes_wrong_args() {
     // Verifies `get_declared_classes()` with an extra argument produces a
     // diagnostic about accepting no arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php get_declared_classes("extra");"#,
         "get_declared_classes() takes no arguments",
     );
@@ -285,7 +285,7 @@ fn test_error_get_declared_classes_wrong_args() {
 fn test_error_get_declared_interfaces_wrong_args() {
     // Verifies `get_declared_interfaces()` with an extra argument produces a
     // diagnostic about accepting no arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php get_declared_interfaces("extra");"#,
         "get_declared_interfaces() takes no arguments",
     );
@@ -296,7 +296,7 @@ fn test_error_get_declared_interfaces_wrong_args() {
 fn test_error_get_declared_traits_wrong_args() {
     // Verifies `get_declared_traits()` with an extra argument produces a
     // diagnostic about accepting no arguments.
-    expect_error(
+    expect_php_accepts(
         r#"<?php get_declared_traits("extra");"#,
         "get_declared_traits() takes no arguments",
     );

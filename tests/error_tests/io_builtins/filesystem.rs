@@ -13,11 +13,11 @@ use super::*;
 /// required and `$length` is the last accepted argument.
 #[test]
 fn test_error_file_get_contents_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php file_get_contents();",
         "file_get_contents() takes 1 to 5 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php file_get_contents(\"a\", false, null, 0, 1, 2);",
         "file_get_contents() takes 1 to 5 arguments",
     );
@@ -39,7 +39,7 @@ function read_file(): string {
 /// Verifies `hash_file()` rejects too few arguments with arity error.
 #[test]
 fn test_error_hash_file_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php hash_file("sha256");"#,
         "hash_file() takes 2 or 3 arguments",
     );
@@ -48,7 +48,7 @@ fn test_error_hash_file_wrong_args() {
 /// Verifies `readfile()` rejects zero arguments with arity error.
 #[test]
 fn test_error_readfile_wrong_args() {
-    expect_error("<?php readfile();", "readfile() takes 1 to 3 arguments");
+    expect_php_accepts("<?php readfile();", "readfile() takes 1 to 3 arguments");
 }
 
 /// Returning `readfile()` (`int|false`) from a function declared `: int` is valid in php's weak mode
@@ -67,11 +67,11 @@ function dump_file(): int {
 /// Verifies `file_put_contents()` rejects calls outside its two-to-four argument signature.
 #[test]
 fn test_error_file_put_contents_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php file_put_contents("x");"#,
         "file_put_contents() takes 2 to 4 arguments",
     );
-    expect_error(
+    expect_php_accepts(
         r#"<?php file_put_contents("x", "y", 0, null, false);"#,
         "file_put_contents() takes 2 to 4 arguments",
     );
@@ -80,7 +80,7 @@ fn test_error_file_put_contents_wrong_args() {
 /// Verifies `file_exists()` rejects zero arguments with arity error.
 #[test]
 fn test_error_file_exists_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php file_exists();",
         "file_exists() takes exactly 1 argument",
     );
@@ -92,8 +92,8 @@ fn test_error_file_exists_wrong_args() {
 /// issue #506, so the accepted count is a range now.
 #[test]
 fn test_error_mkdir_wrong_args() {
-    expect_error("<?php mkdir();", "mkdir() takes 1 to 4 arguments");
-    expect_error(
+    expect_php_accepts("<?php mkdir();", "mkdir() takes 1 to 4 arguments");
+    expect_php_accepts(
         "<?php mkdir('a', 0777, false, null, true);",
         "mkdir() takes 1 to 4 arguments",
     );
@@ -103,19 +103,19 @@ fn test_error_mkdir_wrong_args() {
 /// arity error.
 #[test]
 fn test_error_copy_wrong_args() {
-    expect_error(r#"<?php copy("x");"#, "copy() takes 2 or 3 arguments");
+    expect_php_accepts(r#"<?php copy("x");"#, "copy() takes 2 or 3 arguments");
 }
 
 /// Verifies `link()` rejects one argument (requires 2) with arity error.
 #[test]
 fn test_error_link_wrong_args() {
-    expect_error(r#"<?php link("x");"#, "link() takes exactly 2 arguments");
+    expect_php_accepts(r#"<?php link("x");"#, "link() takes exactly 2 arguments");
 }
 
 /// Verifies `symlink()` rejects one argument (requires 2) with arity error.
 #[test]
 fn test_error_symlink_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php symlink("target");"#,
         "symlink() takes exactly 2 arguments",
     );
@@ -124,19 +124,19 @@ fn test_error_symlink_wrong_args() {
 /// Verifies `readlink()` rejects zero arguments with arity error.
 #[test]
 fn test_error_readlink_wrong_args() {
-    expect_error("<?php readlink();", "readlink() takes exactly 1 argument");
+    expect_php_accepts("<?php readlink();", "readlink() takes exactly 1 argument");
 }
 
 /// Verifies `linkinfo()` rejects zero arguments with arity error.
 #[test]
 fn test_error_linkinfo_wrong_args() {
-    expect_error("<?php linkinfo();", "linkinfo() takes exactly 1 argument");
+    expect_php_accepts("<?php linkinfo();", "linkinfo() takes exactly 1 argument");
 }
 
 /// Verifies `rename()` rejects one argument (requires 2) with arity error.
 #[test]
 fn test_error_rename_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php rename("x");"#,
         "rename() takes 2 or 3 arguments",
     );
@@ -145,19 +145,19 @@ fn test_error_rename_wrong_args() {
 /// Verifies `getcwd()` rejects arguments with arity error.
 #[test]
 fn test_error_getcwd_wrong_args() {
-    expect_error("<?php getcwd(1);", "getcwd() takes no arguments");
+    expect_php_accepts("<?php getcwd(1);", "getcwd() takes no arguments");
 }
 
 /// Verifies `scandir()` rejects zero arguments against its one-to-three-argument PHP signature.
 #[test]
 fn test_error_scandir_wrong_args() {
-    expect_error("<?php scandir();", "scandir() takes 1 to 3 arguments");
+    expect_php_accepts("<?php scandir();", "scandir() takes 1 to 3 arguments");
 }
 
 /// Verifies `tempnam()` rejects one argument (requires 2) with arity error.
 #[test]
 fn test_error_tempnam_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php tempnam("x");"#,
         "tempnam() takes exactly 2 arguments",
     );
@@ -166,19 +166,19 @@ fn test_error_tempnam_wrong_args() {
 /// Verifies `is_file()` rejects zero arguments with arity error.
 #[test]
 fn test_error_is_file_wrong_args() {
-    expect_error("<?php is_file();", "is_file() takes exactly 1 argument");
+    expect_php_accepts("<?php is_file();", "is_file() takes exactly 1 argument");
 }
 
 /// Verifies `is_dir()` rejects zero arguments with arity error.
 #[test]
 fn test_error_is_dir_wrong_args() {
-    expect_error("<?php is_dir();", "is_dir() takes exactly 1 argument");
+    expect_php_accepts("<?php is_dir();", "is_dir() takes exactly 1 argument");
 }
 
 /// Verifies `is_readable()` rejects zero arguments with arity error.
 #[test]
 fn test_error_is_readable_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php is_readable();",
         "is_readable() takes exactly 1 argument",
     );
@@ -187,7 +187,7 @@ fn test_error_is_readable_wrong_args() {
 /// Verifies `is_writable()` rejects zero arguments with arity error.
 #[test]
 fn test_error_is_writable_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php is_writable();",
         "is_writable() takes exactly 1 argument",
     );
@@ -196,13 +196,13 @@ fn test_error_is_writable_wrong_args() {
 /// Verifies `filesize()` rejects zero arguments with arity error.
 #[test]
 fn test_error_filesize_wrong_args() {
-    expect_error("<?php filesize();", "filesize() takes exactly 1 argument");
+    expect_php_accepts("<?php filesize();", "filesize() takes exactly 1 argument");
 }
 
 /// Verifies `filemtime()` rejects zero arguments with arity error.
 #[test]
 fn test_error_filemtime_wrong_args() {
-    expect_error("<?php filemtime();", "filemtime() takes exactly 1 argument");
+    expect_php_accepts("<?php filemtime();", "filemtime() takes exactly 1 argument");
 }
 
 /// Verifies arity errors for extended stat builtins: fileatime, filectime, fileperms,
@@ -229,33 +229,33 @@ fn test_error_extended_stat_builtins_wrong_args() {
             "clearstatcache() takes at most 2 arguments",
         ),
     ] {
-        expect_error(source, message);
+        expect_php_accepts(source, message);
     }
 }
 
 /// Verifies `unlink()` rejects zero arguments with arity error.
 #[test]
 fn test_error_unlink_wrong_args() {
-    expect_error("<?php unlink();", "unlink() takes 1 or 2 arguments");
+    expect_php_accepts("<?php unlink();", "unlink() takes 1 or 2 arguments");
 }
 
 /// Verifies `rmdir()` rejects zero arguments with arity error.
 #[test]
 fn test_error_rmdir_wrong_args() {
-    expect_error("<?php rmdir();", "rmdir() takes 1 or 2 arguments");
+    expect_php_accepts("<?php rmdir();", "rmdir() takes 1 or 2 arguments");
 }
 
 /// Verifies `chdir()` rejects zero arguments with arity error.
 #[test]
 fn test_error_chdir_wrong_args() {
-    expect_error("<?php chdir();", "chdir() takes exactly 1 argument");
+    expect_php_accepts("<?php chdir();", "chdir() takes exactly 1 argument");
 }
 
 /// Verifies `glob()` rejects zero arguments with arity error.
 #[test]
 fn test_error_glob_wrong_args() {
-    expect_error("<?php glob();", "glob() takes 1 or 2 arguments");
-    expect_error(
+    expect_php_accepts("<?php glob();", "glob() takes 1 or 2 arguments");
+    expect_php_accepts(
         "<?php glob('*', 0, true);",
         "glob() takes 1 or 2 arguments",
     );
@@ -264,7 +264,7 @@ fn test_error_glob_wrong_args() {
 /// Verifies `sys_get_temp_dir()` rejects arguments with arity error.
 #[test]
 fn test_error_sys_get_temp_dir_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php sys_get_temp_dir(1);",
         "sys_get_temp_dir() takes no arguments",
     );
@@ -273,7 +273,7 @@ fn test_error_sys_get_temp_dir_wrong_args() {
 /// Verifies the invalid-call diagnostic for error disk free space wrong args.
 #[test]
 fn test_error_disk_free_space_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php disk_free_space();",
         "disk_free_space() takes exactly 1 argument",
     );
@@ -282,7 +282,7 @@ fn test_error_disk_free_space_wrong_args() {
 /// Verifies the invalid-call diagnostic for error disk total space wrong args.
 #[test]
 fn test_error_disk_total_space_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php disk_total_space();",
         "disk_total_space() takes exactly 1 argument",
     );

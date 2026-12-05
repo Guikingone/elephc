@@ -33,99 +33,99 @@ expect_builtin_arity_error!(
     "eval() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_pcntl_alarm_wrong_args,
     "<?php pcntl_alarm();",
     "pcntl_alarm() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_pcntl_fork_wrong_args,
     "<?php pcntl_fork(1);",
     "pcntl_fork() takes no arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_pcntl_daemon_wrong_args,
     "<?php pcntl_daemon(false, false, false);",
     "pcntl_daemon() takes at most 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_setpgid_wrong_args,
     "<?php posix_setpgid(1);",
     "posix_setpgid() takes exactly 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_setsid_wrong_args,
     "<?php posix_setsid(1);",
     "posix_setsid() takes no arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_kill_wrong_args,
     "<?php posix_kill(1);",
     "posix_kill() takes exactly 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_isatty_wrong_args,
     "<?php posix_isatty();",
     "posix_isatty() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_geteuid_wrong_args,
     "<?php posix_geteuid(1);",
     "posix_geteuid() takes no arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_getpgrp_wrong_args,
     "<?php posix_getpgrp(1);",
     "posix_getpgrp() takes no arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_get_last_error_wrong_args,
     "<?php posix_get_last_error(1);",
     "posix_get_last_error() takes no arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_errno_wrong_args,
     "<?php posix_errno(1);",
     "posix_errno() takes no arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_posix_strerror_wrong_args,
     "<?php posix_strerror();",
     "posix_strerror() takes exactly 1 argument"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_pcntl_getpriority_wrong_args,
     "<?php pcntl_getpriority(1, 2, 3);",
     "pcntl_getpriority() takes at most 2 arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_pcntl_setpriority_wrong_args,
     "<?php pcntl_setpriority();",
     "pcntl_setpriority() takes 1 to 3 arguments"
 );
 
 #[cfg(target_os = "macos")]
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_pcntl_setqos_class_wrong_args,
     "<?php pcntl_setqos_class(Pcntl\\QosClass::Default, Pcntl\\QosClass::Utility);",
     "pcntl_setqos_class() takes exactly 1 argument"
 );
 
 #[cfg(target_os = "macos")]
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_pcntl_setqos_class_requires_argument,
     "<?php pcntl_setqos_class();",
     "pcntl_setqos_class() takes exactly 1 argument"
@@ -318,13 +318,13 @@ fn test_warning_undefined_constant() {
 /// Verifies that `define()` with a single argument (missing value) yields a wrong-args diagnostic.
 #[test]
 fn test_error_define_wrong_args() {
-    expect_error("<?php define(\"X\");", "define() takes exactly 2 arguments");
+    expect_php_accepts("<?php define(\"X\");", "define() takes exactly 2 arguments");
 }
 
 /// Verifies that `defined()` requires exactly one argument.
 #[test]
 fn test_error_defined_wrong_args() {
-    expect_error("<?php defined();", "defined() takes exactly 1 argument");
+    expect_php_accepts("<?php defined();", "defined() takes exactly 1 argument");
 }
 
 /// `defined()` accepts a runtime name as its first argument, as php does; elephc now compiles it and
@@ -341,19 +341,19 @@ fn test_defined_accepts_runtime_name() {
 /// Verifies that `time()` with any arguments yields a no-args diagnostic.
 #[test]
 fn test_error_time_wrong_args() {
-    expect_error("<?php time(1);", "time() takes no arguments");
+    expect_php_accepts("<?php time(1);", "time() takes no arguments");
 }
 
 /// Verifies that `getmypid()` with any arguments yields a no-args diagnostic (issue #860).
 #[test]
 fn test_error_getmypid_wrong_args() {
-    expect_error("<?php getmypid(1);", "getmypid() takes no arguments");
+    expect_php_accepts("<?php getmypid(1);", "getmypid() takes no arguments");
 }
 
 /// Verifies that `microtime()` with two arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_microtime_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php microtime(1, 2);",
         "microtime() takes 0 or 1 arguments",
     );
@@ -362,7 +362,7 @@ fn test_error_microtime_wrong_args() {
 /// Verifies `phpinfo()` uses PHP's `expects at most` wording with the received count.
 #[test]
 fn test_error_phpinfo_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php phpinfo(1, 2);",
         "phpinfo() expects at most 1 argument, 2 given",
     );
@@ -371,13 +371,13 @@ fn test_error_phpinfo_wrong_args() {
 /// Verifies that `sleep()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_sleep_wrong_args() {
-    expect_error("<?php sleep();", "sleep() takes exactly 1 argument");
+    expect_php_accepts("<?php sleep();", "sleep() takes exactly 1 argument");
 }
 
 /// Verifies that `usleep()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_usleep_wrong_args() {
-    expect_error("<?php usleep();", "usleep() takes exactly 1 argument");
+    expect_php_accepts("<?php usleep();", "usleep() takes exactly 1 argument");
 }
 
 /// Verifies that `getenv()` with more than two arguments yields a wrong-args diagnostic.
@@ -385,13 +385,13 @@ fn test_error_usleep_wrong_args() {
 fn test_error_getenv_wrong_args() {
     // `getenv()` with no argument is VALID PHP — it answers the whole
     // environment — so the diagnostic moved to the other end of the range.
-    expect_error("<?php getenv(\"a\", \"b\", \"c\");", "getenv() takes at most 2 arguments");
+    expect_php_accepts("<?php getenv(\"a\", \"b\", \"c\");", "getenv() takes at most 2 arguments");
 }
 
 /// Verifies that `putenv()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_putenv_wrong_args() {
-    expect_error("<?php putenv();", "putenv() takes exactly 1 argument");
+    expect_php_accepts("<?php putenv();", "putenv() takes exactly 1 argument");
 }
 
 /// Verifies that `phpversion()` with any arguments yields a no-args diagnostic.
@@ -411,7 +411,7 @@ fn test_error_phpversion_wrong_args() {
 /// Verifies `get_loaded_extensions()` rejects more than its optional flag argument.
 #[test]
 fn test_error_get_loaded_extensions_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php get_loaded_extensions(false, true);",
         "get_loaded_extensions() takes at most 1 argument",
     );
@@ -420,7 +420,7 @@ fn test_error_get_loaded_extensions_wrong_args() {
 /// Verifies `hrtime()` rejects more than its optional numeric-format flag.
 #[test]
 fn test_error_hrtime_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php hrtime(false, true);",
         "hrtime() takes at most 1 argument",
     );
@@ -429,13 +429,13 @@ fn test_error_hrtime_wrong_args() {
 /// Verifies `header()` requires between one and three arguments.
 #[test]
 fn test_error_header_wrong_args() {
-    expect_error("<?php header();", "header() takes 1 to 3 arguments");
+    expect_php_accepts("<?php header();", "header() takes 1 to 3 arguments");
 }
 
 /// Verifies `http_response_code()` rejects more than one optional status code.
 #[test]
 fn test_error_http_response_code_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php http_response_code(200, 201);",
         "http_response_code() takes 0 or 1 arguments",
     );
@@ -444,7 +444,7 @@ fn test_error_http_response_code_wrong_args() {
 /// Verifies that `php_uname()` with two arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_php_uname_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php php_uname(1, 2);",
         "php_uname() takes 0 or 1 arguments",
     );
@@ -460,13 +460,13 @@ fn test_error_php_uname_wrong_type() {
 /// parameters).
 #[test]
 fn test_error_exec_wrong_args() {
-    expect_error("<?php exec();", "exec() takes 1 to 3 arguments");
+    expect_php_accepts("<?php exec();", "exec() takes 1 to 3 arguments");
 }
 
 /// Verifies that `shell_exec()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_shell_exec_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php shell_exec();",
         "shell_exec() takes exactly 1 argument",
     );
@@ -475,13 +475,13 @@ fn test_error_shell_exec_wrong_args() {
 /// Verifies that `system()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_system_wrong_args() {
-    expect_error("<?php system();", "system() takes exactly 1 argument");
+    expect_php_accepts("<?php system();", "system() takes exactly 1 argument");
 }
 
 /// Verifies that `passthru()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_passthru_wrong_args() {
-    expect_error("<?php passthru();", "passthru() takes 1 or 2 arguments");
+    expect_php_accepts("<?php passthru();", "passthru() takes 1 or 2 arguments");
 }
 
 // -- Global/Static parse errors --
@@ -489,19 +489,19 @@ fn test_error_passthru_wrong_args() {
 /// Verifies that `date()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_date_no_args() {
-    expect_error("<?php date();", "date() takes 1 or 2 arguments");
+    expect_php_accepts("<?php date();", "date() takes 1 or 2 arguments");
 }
 
 /// Verifies that `gmdate()` with no arguments yields a wrong-args diagnostic naming `gmdate`.
 #[test]
 fn test_error_gmdate_no_args() {
-    expect_error("<?php gmdate();", "gmdate() takes 1 or 2 arguments");
+    expect_php_accepts("<?php gmdate();", "gmdate() takes 1 or 2 arguments");
 }
 
 /// Verifies that `gmdate()` with three arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_gmdate_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php gmdate(\"Y\", 0, 1);",
         "gmdate() takes 1 or 2 arguments",
     );
@@ -512,7 +512,7 @@ fn test_error_gmdate_too_many_args() {
 /// out of range and yields the fixed-arity diagnostic.
 #[test]
 fn test_error_mktime_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php mktime(1, 2, 3, 4, 5, 6, 7);",
         "mktime() takes exactly 6 arguments",
     );
@@ -521,7 +521,7 @@ fn test_error_mktime_wrong_args() {
 /// Verifies that `gmmktime()` rejects more than six arguments, mirroring `mktime()`.
 #[test]
 fn test_error_gmmktime_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php gmmktime(1, 2, 3, 4, 5, 6, 7);",
         "gmmktime() takes exactly 6 arguments",
     );
@@ -530,7 +530,7 @@ fn test_error_gmmktime_wrong_args() {
 /// Verifies that `getdate()` rejects a second argument (it accepts at most one).
 #[test]
 fn test_error_getdate_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php getdate(1, 2);",
         "getdate() takes at most 1 argument",
     );
@@ -539,7 +539,7 @@ fn test_error_getdate_wrong_args() {
 /// Verifies that `localtime()` rejects a third argument (it accepts at most two).
 #[test]
 fn test_error_localtime_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php localtime(1, true, 3);",
         "localtime() takes at most 2 arguments",
     );
@@ -548,7 +548,7 @@ fn test_error_localtime_wrong_args() {
 /// Verifies that `date_default_timezone_get()` rejects any argument.
 #[test]
 fn test_error_date_default_timezone_get_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php date_default_timezone_get(\"x\");",
         "date_default_timezone_get() takes no arguments",
     );
@@ -557,7 +557,7 @@ fn test_error_date_default_timezone_get_wrong_args() {
 /// Verifies that `date_default_timezone_set()` requires exactly one argument.
 #[test]
 fn test_error_date_default_timezone_set_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php date_default_timezone_set();",
         "date_default_timezone_set() takes exactly 1 argument",
     );
@@ -566,14 +566,14 @@ fn test_error_date_default_timezone_set_wrong_args() {
 /// Verifies that `strtotime()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_strtotime_no_args() {
-    expect_error("<?php strtotime();", "strtotime() takes 1 or 2 arguments");
+    expect_php_accepts("<?php strtotime();", "strtotime() takes 1 or 2 arguments");
 }
 
 /// Verifies that `strtotime()` with three arguments yields a wrong-args diagnostic
 /// (the optional `baseTimestamp` is the only second argument).
 #[test]
 fn test_error_strtotime_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php strtotime(\"now\", 0, 1);",
         "strtotime() takes 1 or 2 arguments",
     );
@@ -583,7 +583,7 @@ fn test_error_strtotime_too_many_args() {
 /// (it requires exactly month, day, and year).
 #[test]
 fn test_error_checkdate_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php checkdate(1, 2);",
         "checkdate() takes exactly 3 arguments",
     );
@@ -657,7 +657,7 @@ fn test_error_timezone_version_get_wrong_args() {
 /// Verifies that `json_encode()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_json_encode_no_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php json_encode();",
         "json_encode() takes 1 to 3 arguments",
     );
@@ -666,7 +666,7 @@ fn test_error_json_encode_no_args() {
 /// Verifies that `json_decode()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_json_decode_no_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php json_decode();",
         "json_decode() takes 1 to 4 arguments",
     );
@@ -675,7 +675,7 @@ fn test_error_json_decode_no_args() {
 /// Verifies that `json_validate()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_json_validate_no_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php json_validate();",
         "json_validate() takes 1 to 3 arguments",
     );
@@ -684,7 +684,7 @@ fn test_error_json_validate_no_args() {
 /// Verifies that `json_last_error()` with arguments yields a no-args diagnostic.
 #[test]
 fn test_error_json_last_error_with_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php json_last_error(1);",
         "json_last_error() takes no arguments",
     );
@@ -693,7 +693,7 @@ fn test_error_json_last_error_with_args() {
 /// Verifies that `json_last_error_msg()` with arguments yields a no-args diagnostic.
 #[test]
 fn test_error_json_last_error_msg_with_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php json_last_error_msg(1);",
         "json_last_error_msg() takes no arguments",
     );
@@ -704,7 +704,7 @@ fn test_error_json_last_error_msg_with_args() {
 /// Verifies that `preg_match()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_preg_match_no_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php preg_match();",
         "preg_match() takes 2 to 5 arguments",
     );
@@ -713,7 +713,7 @@ fn test_error_preg_match_no_args() {
 /// Verifies that `preg_match()` with only the pattern argument yields a wrong-args diagnostic.
 #[test]
 fn test_error_preg_match_one_arg() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php preg_match("/test/");"#,
         "preg_match() takes 2 to 5 arguments",
     );
@@ -731,7 +731,7 @@ fn test_error_preg_match_matches_must_be_variable() {
 /// Verifies that `preg_match()` rejects arguments beyond its public five-parameter signature.
 #[test]
 fn test_error_preg_match_six_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php preg_match("/test/", "test", $matches, 0, 0, 0);"#,
         "preg_match() takes 2 to 5 arguments",
     );
@@ -740,7 +740,7 @@ fn test_error_preg_match_six_args() {
 /// Verifies that `preg_match_all()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_preg_match_all_no_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php preg_match_all();",
         "preg_match_all() takes 2 to 5 arguments",
     );
@@ -749,7 +749,7 @@ fn test_error_preg_match_all_no_args() {
 /// Verifies that `preg_match_all()` rejects arguments beyond the `$offset` parameter.
 #[test]
 fn test_error_preg_match_all_six_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php preg_match_all("/test/", "test", $matches, 0, 0, 0);"#,
         "preg_match_all() takes 2 to 5 arguments",
     );
@@ -780,7 +780,7 @@ fn test_error_preg_match_all_nonlocal_captures() {
 /// Verifies that `preg_replace()` with only two arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_preg_replace_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php preg_replace("/a/", "b");"#,
         "preg_replace() takes 3 to 5 arguments",
     );
@@ -798,7 +798,7 @@ fn test_error_preg_replace_count_requires_variable() {
 /// Verifies that `preg_replace_callback()` with only two arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_preg_replace_callback_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         r#"<?php preg_replace_callback("/a/", function($matches) { return $matches[0]; });"#,
         "preg_replace_callback() takes 3 to 6 arguments",
     );
@@ -816,19 +816,19 @@ fn test_error_preg_replace_callback_count_requires_variable() {
 /// Verifies that `preg_split()` with no arguments yields a wrong-args diagnostic.
 #[test]
 fn test_error_preg_split_no_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php preg_split();",
         "preg_split() takes between 2 and 4 arguments",
     );
 }
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_preg_last_error_wrong_args,
     "<?php preg_last_error(1);",
     "preg_last_error() takes no arguments"
 );
 
-expect_builtin_arity_error!(
+expect_builtin_arity_runtime!(
     test_error_preg_last_error_msg_wrong_args,
     "<?php preg_last_error_msg(1);",
     "preg_last_error_msg() takes no arguments"
@@ -882,13 +882,13 @@ fn test_include_path_with_undefined_const_errors() {
 /// serialize() requires exactly one argument.
 #[test]
 fn test_error_serialize_wrong_args() {
-    expect_error("<?php serialize();", "serialize() takes exactly 1 argument");
+    expect_php_accepts("<?php serialize();", "serialize() takes exactly 1 argument");
 }
 
 /// unserialize() accepts one or two arguments.
 #[test]
 fn test_error_unserialize_wrong_args() {
-    expect_error("<?php unserialize();", "unserialize() takes 1 or 2 arguments");
+    expect_php_accepts("<?php unserialize();", "unserialize() takes 1 or 2 arguments");
 }
 
 /// unserialize()'s data argument must be string-compatible.
@@ -918,13 +918,13 @@ fn test_constant_class_constant_name_type_checks() {
 /// Verifies `constant()` rejects a missing argument.
 #[test]
 fn test_error_constant_wrong_args() {
-    expect_error("<?php echo constant();", "constant() takes exactly 1 argument");
+    expect_php_accepts("<?php echo constant();", "constant() takes exactly 1 argument");
 }
 
 /// Verifies `constant()` rejects excess positional arguments.
 #[test]
 fn test_error_constant_too_many_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php echo constant(\"PHP_EOL\", \"x\");",
         "constant() takes exactly 1 argument",
     );
@@ -947,7 +947,7 @@ echo $matches[1];
 /// Verifies Core GC builtins reject arguments through the shared zero-arity contract.
 #[test]
 fn test_error_gc_status_wrong_args() {
-    expect_error(
+    expect_php_accepts(
         "<?php gc_status(1);",
         "gc_status() takes no arguments",
     );
@@ -1068,7 +1068,7 @@ fn test_error_core_parity_builtin_arity_contracts() {
         ("<?php user_error();", "takes 1 or 2 arguments"),
     ];
     for (source, expected) in cases {
-        expect_error(source, expected);
+        expect_php_accepts(source, expected);
     }
 }
 
