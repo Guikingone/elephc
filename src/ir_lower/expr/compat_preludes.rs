@@ -716,9 +716,12 @@ pub(super) fn lower_backend_gap_builtin_shape(
             !matches!(arg.kind, ExprKind::PropertyAccess { .. })
                 || super::call_arg_coercion::property_argument_is_declared(ctx, arg)
         });
+        // The boxed native sorter rewrites each operand's local storage: a property operand has
+        // none (its slot is reached through the receiver), so boxed property operands take the helper.
+        let boxed_ok = !args.iter().any(|arg| matches!(arg.kind, ExprKind::PropertyAccess { .. }));
         let native = storage_ok
             && ((int_list(&first) && int_list(&second))
-                || (first == PhpType::Mixed && second == PhpType::Mixed));
+                || (first == PhpType::Mixed && second == PhpType::Mixed && boxed_ok));
         if !native {
             let span = expr.span;
             let mut helper_args = vec![Expr::new(
