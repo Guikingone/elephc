@@ -3320,6 +3320,11 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.ref_cell_owner_locals.get(variable).copied()
     }
 
+    /// True for the variable of a by-reference `foreach`, which rebinds its cell every iteration.
+    pub(crate) fn is_foreach_ref_local(&self, name: &str) -> bool {
+        self.foreach_ref_locals.contains(name)
+    }
+
     /// Returns the slot whose raw word is the managed cell `name` is bound to right now.
     ///
     /// That is the hidden owner slot, except for a by-reference `foreach` variable: each

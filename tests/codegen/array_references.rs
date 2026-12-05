@@ -1034,3 +1034,23 @@ array(6) {
         out.stderr
     );
 }
+
+/// `[&$x]` literals in two branches: the second one runs on a path where the earlier
+/// literal's promotion never executed, so it must promote `$x` itself (it read a null cell).
+#[test]
+fn test_reference_literals_in_sibling_branches_promote_on_their_own_path() {
+    let out = compile_and_run(
+        r#"<?php
+function h(array $input): mixed { $out = $input; foreach ($input as $k => $v) { $out[$k] = "f"; } return $out; }
+$x = "abc";
+$mode = 4;
+if ($mode == 3) { $b = [&$x]; $r = h($b); }
+if ($mode == 4) { $b = ['a' => &$x]; $r = h($b); }
+var_dump($r, $x);
+"#,
+    );
+    assert_eq!(
+        out,
+        "array(1) {\n  [\"a\"]=>\n  &string(1) \"f\"\n}\nstring(1) \"f\"\n"
+    );
+}
