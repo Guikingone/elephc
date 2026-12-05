@@ -1337,7 +1337,16 @@ pub(super) fn lower_gradual_array_merge(
         return None;
     }
     let has_spread = args.iter().any(is_spread_arg);
+    // The checker typed this call as the bare `array` contract (an operand was dynamic when it was
+    // checked, e.g. `(array) $i` over a counter lowering later proves `int`), which is a boxed cell.
+    // The native merge returns a raw list, so the call takes the prelude, whose result is that cell.
+    let checked_bare_array = expr.span.line != 0
+        && ctx
+            .builtin_call_types
+            .get(&(ctx.loop_storage_scope.clone(), expr.span))
+            .is_some_and(|checked| checked.is_php_array());
     if !has_spread
+        && !checked_bare_array
         && !args
             .iter()
             .any(|arg| array_merge_operand_requires_prelude(ctx, arg))
@@ -1359,6 +1368,7 @@ pub(super) fn lower_gradual_array_merge(
                 .all(|arg| materialized_expr_type_for_merge(ctx, arg).codegen_repr() == first)
     };
     if !has_spread
+        && !checked_bare_array
         && (same_hash_type || args.iter().all(|arg| {
             matches!(
                 materialized_expr_type_for_merge(ctx, arg).codegen_repr(),

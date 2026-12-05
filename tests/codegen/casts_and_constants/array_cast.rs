@@ -995,3 +995,21 @@ fn test_array_cast_of_float_arithmetic_inside_literals_leaves_a_clean_heap_witho
     let out = without_ir_opt(|| compile_and_run_with_heap_debug(ARRAY_CAST_FLOAT_ARITHMETIC));
     assert_clean_float_arithmetic(out);
 }
+
+/// A call the checker typed as the bare `array` contract (its `(array) $i` operand was dynamic when
+/// checked) takes the boxed merge, and its cell is unboxed into the loop's list slot; the native
+/// merge returned a raw list under that boxed type and the next iteration crashed.
+#[test]
+fn test_array_merge_with_an_inline_array_cast_of_a_loop_counter() {
+    let out = compile_and_run(
+        r#"<?php
+function collect(int $n): string {
+    $acc = [];
+    for ($i = 0; $i < $n; $i++) { $acc = array_merge($acc, (array) $i); }
+    return json_encode($acc);
+}
+echo collect(3), "|", collect(0), "\n";
+"#,
+    );
+    assert_eq!(out, "[0,1,2]|[]\n");
+}
