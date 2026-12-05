@@ -335,7 +335,7 @@ php      = "https://www.php.net/manual/en/book.fileinfo.php"
 docs     = "docs/php/fileinfo.md"
 evidence = "tests/codegen/fileinfo.rs"
 modules  = ["fileinfo"]
-notes    = "Six functions, finfo and eleven constants, backed by pinned static libmagic 5.46 with an embedded database; native and eval use the same declarations. Declare the libmagic native package; --with-fileinfo enables opaque dynamic use."
+notes    = "Six functions, finfo and eleven constants, backed by pinned static libmagic 5.48 with an embedded database; native and eval use the same declarations. Declare the libmagic native package; --with-fileinfo enables opaque dynamic use."
 
 [[extensions]]
 feature  = "Zip"

@@ -14,7 +14,7 @@ compiled tests or formatters. All executable validation runs in CI.
 
 ## Implementation
 
-The optional Rust bridge owns independent libmagic 5.46 handles and embeds the
+The optional Rust bridge owns independent libmagic 5.48 handles and embeds the
 complete compiled database. Synthetic PHP declarations use the ordinary EIR,
 method and extern paths. Default programs need no runtime library or database.
 

@@ -20,7 +20,7 @@ elephc build main.php
 
 Static references automatically link `elephc_fileinfo` and the managed libmagic
 package. For opaque dynamic source use `--with-fileinfo`, which also retains the
-PHP declarations. The compiled binary includes the complete libmagic 5.46 magic
+PHP declarations. The compiled binary includes the complete libmagic 5.48 magic
 database. Deployment needs no system libmagic or database file.
 
 ## Identify content

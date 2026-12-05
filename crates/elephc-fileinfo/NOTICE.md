@@ -1,4 +1,4 @@
-The managed libmagic 5.46 package uses the following upstream license.
+The managed libmagic 5.48 package uses the following upstream license.
 
 $File: COPYING,v 1.2 2018/09/09 20:33:28 christos Exp $
 Copyright (c) Ian F. Darwin 1986, 1987, 1989, 1990, 1991, 1992, 1994, 1995.

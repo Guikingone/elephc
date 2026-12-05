@@ -78,7 +78,7 @@ fn module_table() -> String {
 fn pinned_libmagic_version() -> &'static str {
     crate::native_deps::version("libmagic", None)
         .map(|version| version.version)
-        .unwrap_or("5.46")
+        .unwrap_or("5.48")
 }
 /// Renders PHP's `On`/`Off` spelling for boolean INI directives.
 fn normalize_directive_value(key: &str, value: String) -> String {

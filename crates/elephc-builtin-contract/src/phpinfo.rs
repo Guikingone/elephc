@@ -151,7 +151,7 @@ mod tests {
             extensions: &extensions,
             directives: &directives,
             environment: &environment,
-            libmagic_version: "5.46",
+            libmagic_version: "5.48",
         });
         assert!(text.contains("PHP Version => 8.5.0"));
         assert!(text.contains("System => linux-x86_64"));
@@ -159,7 +159,7 @@ mod tests {
         assert!(text.contains("pcre\npcre.backtrack_limit => 1000000"));
         assert!(text.contains("date\ndate.timezone => UTC"));
         assert!(text.contains("fileinfo support => enabled"));
-        assert!(text.contains("libmagic => 5.46"));
+        assert!(text.contains("libmagic => 5.48"));
         assert!(text.contains("Loaded Modules\nCore, SPL, fileinfo"));
         assert!(text.contains("Environment\nELEPHC_TARGET => linux-x86_64"));
     }
@@ -175,7 +175,7 @@ mod tests {
             extensions: &extensions,
             directives: &[],
             environment: &[],
-            libmagic_version: "5.46",
+            libmagic_version: "5.48",
         });
         assert!(!text.contains("fileinfo support => enabled"));
         assert!(text.contains("Loaded Modules\nCore, SPL"));

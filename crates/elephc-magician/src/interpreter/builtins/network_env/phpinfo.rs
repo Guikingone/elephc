@@ -66,7 +66,7 @@ pub(in crate::interpreter) fn eval_phpinfo_result(
             extensions: &extensions,
             directives: &directives,
             environment: &environment,
-            libmagic_version: "5.46",
+            libmagic_version: "5.48",
         },
     );
     let output = values.string_bytes_value(text.as_bytes())?;

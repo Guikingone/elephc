@@ -1130,6 +1130,6 @@ Generated from the shared symbol catalog by `scripts/docs/gen_module_sections.py
 
 Classes: `CURLFile`, `CurlHandle`, `CurlMultiHandle`, `CurlShareHandle`, `CurlSharePersistentHandle`, `CURLStringFile`.
 
-Constants: 689 constants: `CURLOPT_*` (271), `CURL_*` (94), `CURLINFO_*` (80), `CURLE_*` (74), `CURLPX_*` (34), `CURLPROTO_*` (30), `CURLAUTH_*` (14), `CURLMOPT_*` (9), `CURLSSH_*` (9), `CURLFTPSSL_*` (7), `CURLM_*` (7), `CURLPROXY_*` (7), `CURLPAUSE_*` (6), `CURLSSLOPT_*` (6), `CURLALTSVC_*` (4), `CURLFTPMETHOD_*` (4), `CURLKHMATCH_*` (4), `CURLUSESSL_*` (4), `CURLFOLLOW_*` (3), `CURLFTPAUTH_*` (3), `CURLFTP_*` (3), `CURLPIPE_*` (3), `CURLSHOPT_*` (3), `CURLGSSAPI_*` (2), `CURLHEADER_*` (2), `CURLHSTS_*` (2), `CURLMIMEOPT_*` (1), `CURLMSG_*` (1), `CURLVERSION_*` (1), `CURLWS_*` (1).
+Constants: 695 constants: `CURLOPT_*` (272), `CURL_*` (98), `CURLINFO_*` (81), `CURLE_*` (74), `CURLPX_*` (34), `CURLPROTO_*` (30), `CURLAUTH_*` (14), `CURLMOPT_*` (9), `CURLSSH_*` (9), `CURLFTPSSL_*` (7), `CURLM_*` (7), `CURLPROXY_*` (7), `CURLPAUSE_*` (6), `CURLSSLOPT_*` (6), `CURLALTSVC_*` (4), `CURLFTPMETHOD_*` (4), `CURLKHMATCH_*` (4), `CURLUSESSL_*` (4), `CURLFOLLOW_*` (3), `CURLFTPAUTH_*` (3), `CURLFTP_*` (3), `CURLPIPE_*` (3), `CURLSHOPT_*` (3), `CURLGSSAPI_*` (2), `CURLHEADER_*` (2), `CURLHSTS_*` (2), `CURLMIMEOPT_*` (1), `CURLMSG_*` (1), `CURLVERSION_*` (1), `CURLWS_*` (1).
 
 <!-- elephc:generated:symbols:end -->

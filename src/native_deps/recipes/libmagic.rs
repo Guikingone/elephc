@@ -2,10 +2,10 @@
 //! Builds pinned static libmagic and embeds its complete compiled magic database.
 //!
 //! Called from:
-//! - The curated native package dispatcher for libmagic recipe revision 13.
+//! - The curated native package dispatcher for libmagic recipe revision 14.
 //!
 //! Key details:
-//! - The recipe patches upstream 5.46 to match PHP 8.5's bundled libmagic: PHP loads
+//! - The recipe patches upstream 5.48 to match PHP 8.6's bundled libmagic: PHP loads
 //!   its own `magic` database and routes libmagic warnings through the PHP error
 //!   handler instead of stderr.
 //! - A host tool compiles the database for cross targets; libmagic swaps its endianness.
@@ -41,7 +41,7 @@ fn replace_exact(path: &Path, label: &str, old: &str, new: &str) -> Result<(), N
         if text.contains(new) { return Ok(()); }
         return Err(NativeError::new(
             NativeErrorKind::Build,
-            format!("libmagic {label} patch did not match the pinned 5.46 source"),
+            format!("libmagic {label} patch did not match the pinned 5.48 source"),
         )
         .with_path(path));
     }
@@ -51,7 +51,7 @@ fn replace_exact(path: &Path, label: &str, old: &str, new: &str) -> Result<(), N
 
 /// Applies PHP 8.5's libmagic compatibility patches before the target build.
 ///
-/// PHP bundles file 5.46 revision 1.355 and patches three upstream behaviors that
+/// PHP bundles file 5.48 and patches three upstream behaviors that
 /// break its own magic database or leak diagnostics to stderr:
 /// - regex patterns with escaped octets are valid and must not be rejected;
 /// - duplicate magic entries stay silent;
@@ -80,8 +80,10 @@ fn patch_php_compatibility(source: &Path) -> Result<(), NativeError> {
 				return 0;
 			file_magwarn1(\"Duplicate magic entry `%s'\",
 			    ma->mp->desc);
+#ifndef COMPILE_ONLY
 			file_mdump(ma->mp);
 			file_mdump(mb->mp);
+#endif
 			return 0;
 		}",
         "		if (x == 0) {
@@ -414,14 +416,14 @@ file_regfree(file_regex_t *rx)
     replace_exact(
         &source.join("src/funcs.c"),
         "file_replace regex call",
-        "rc = file_regcomp(ms, &rx, pat, REG_EXTENDED);",
-        "rc = file_regcomp(ms, &rx, pat, strlen(pat), REG_EXTENDED);",
+        "nm = file_regcomp(ms, &rx, pat, REG_EXTENDED);",
+        "nm = file_regcomp(ms, &rx, pat, strlen(pat), REG_EXTENDED);",
     )?;
     replace_exact(
         &source.join("src/apprentice.c"),
         "regex validation call",
-        "file_regcomp(ms, &rx, m->value.s, REG_EXTENDED);",
-        "file_regcomp(ms, &rx, m->value.s, m->vallen, REG_EXTENDED);",
+        "int rc = file_regcomp(ms, &rx, m->value.s,\n\t\t\t    REG_EXTENDED | REGEX_ICASE(m));",
+        "int rc = file_regcomp(ms, &rx, m->value.s, m->vallen,\n\t\t\t    REG_EXTENDED | REGEX_ICASE(m));",
     )?;
     replace_exact(
         &source.join("src/softmagic.c"),
@@ -432,8 +434,8 @@ file_regfree(file_regex_t *rx)
     replace_exact(
         &source.join("src/softmagic.c"),
         "magic regex call",
-        "rc = file_regcomp(ms, rx, m->value.s, REG_EXTENDED | REG_NEWLINE |",
-        "rc = file_regcomp(ms, rx, m->value.s, m->vallen, REG_EXTENDED | REG_NEWLINE |",
+        "rc = file_regcomp(ms, rx, m->value.s, REG_EXTENDED | REG_NEWLINE |\n\t    REGEX_ICASE(m));",
+        "rc = file_regcomp(ms, rx, m->value.s, m->vallen, REG_EXTENDED | REG_NEWLINE |\n\t    REGEX_ICASE(m));",
     )?;
     replace_exact(
         &source.join("src/funcs.c"),
@@ -444,8 +446,8 @@ file_regfree(file_regex_t *rx)
     replace_exact(
         &source.join("src/softmagic.c"),
         "format regexec call",
-        "rc = file_regexec(ms, &rx, fmt, 0, 0, 0);",
-        "rc = file_regexec(ms, &rx, fmt, strlen(fmt), 0, 0, 0);",
+        "rc = !file_regexec(ms, &rx, fmt, 0, 0, 0);",
+        "rc = !file_regexec(ms, &rx, fmt, strlen(fmt), 0, 0, 0);",
     )?;
     replace_exact(
         &source.join("src/softmagic.c"),
