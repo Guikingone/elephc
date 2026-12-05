@@ -571,6 +571,35 @@ impl Checker {
             }
         }
         collect_local_stores(body, &mut stores);
+        // A `use (&$p)` closure writes the PARAMETER's own cell, so its stores are stores into the
+        // parameter: `static function () use (&$options): void { $options = null; }` on an
+        // `array &$options` needs the boxed cell on both sides of the call, as a store in the
+        // body itself does. The closure body is a scope of its own, so it is walked separately.
+        {
+            let mut captured_stores: Vec<(&str, Vec<&Expr>)> = Vec::new();
+            crate::parser::ast::visit::walk_nodes(body, &mut |node| {
+                let crate::parser::ast::visit::Node::Expr(expr) = node else {
+                    return;
+                };
+                let ExprKind::Closure { capture_refs, body: closure_body, .. } = &expr.kind else {
+                    return;
+                };
+                let mut inner: HashMap<&str, Vec<&Expr>> = HashMap::default();
+                for name in capture_refs {
+                    if by_ref_declared.iter().any(|(param, _)| *param == name.as_str()) {
+                        inner.insert(name.as_str(), Vec::new());
+                    }
+                }
+                if inner.is_empty() {
+                    return;
+                }
+                collect_local_stores(closure_body, &mut inner);
+                captured_stores.extend(inner);
+            });
+            for (name, values) in captured_stores {
+                stores.entry(name).or_default().extend(values);
+            }
+        }
         // A `array &$p` parameter's callers may hand it a HASH (`function f(array $params)` fed a
         // `['id' => 1]` route-parameter map hands it on). The indexed-only builtins below rebuild
         // or drop entries by POSITION and renumber integer keys, so over hash storage they read
