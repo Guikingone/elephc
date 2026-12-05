@@ -268,6 +268,8 @@ mod native_reference_body_views;
 mod native_reference_validation_pins;
 #[path = "runtime_gc/native_reference_parameter_leases.rs"]
 mod native_reference_parameter_leases;
+#[path = "runtime_gc/shutdown_destructor_order.rs"]
+mod shutdown_destructor_order;
 mod shared_return_epilogues;
 mod eval_closure_receivers;
 mod eval_array_callbacks;

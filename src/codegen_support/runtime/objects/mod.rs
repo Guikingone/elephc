@@ -9,6 +9,8 @@
 //! - Helper names are consumed directly by codegen paths for `stdClass` and JSON-decoded `Mixed` values.
 
 mod call_destructor;
+mod shutdown_destructors;
+pub(crate) use shutdown_destructors::emit_shutdown_destructors;
 mod class_alias;
 mod dump_dynamic_props;
 mod enum_debug;
