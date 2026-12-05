@@ -1305,7 +1305,22 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _diag_file_get_contents_failed_msg\n_diag_file_get_contents_failed_msg:\n    .ascii \"Warning: file_get_contents(): Failed to open stream\\n\"\n");
     out.push_str(".globl _diag_fgc_wrapper_prefix\n_diag_fgc_wrapper_prefix:\n    .ascii \"Warning: file_get_contents(\"\n");
     out.push_str(".globl _diag_fgc_wrapper_suffix\n_diag_fgc_wrapper_suffix:\n    .ascii \"): Failed to open stream: operation failed\\n\"\n");
-    out.push_str(".globl _diag_fopen_failed_msg\n_diag_fopen_failed_msg:\n    .ascii \"Warning: fopen(): Failed to open stream\\n\"\n");
+    // Open-failure warning pieces, joined by `__rt_open_failed`:
+    // `Warning: <fn>(<path>): Failed to open stream: <strerror>`; each reason ends in the newline `__rt_diag_warning` expects.
+    out.push_str(".globl _diag_wo_fopen\n_diag_wo_fopen:\n    .ascii \"Warning: fopen(\"\n");
+    out.push_str(".globl _diag_wo_file\n_diag_wo_file:\n    .ascii \"Warning: file(\"\n");
+    out.push_str(".globl _diag_wo_mid\n_diag_wo_mid:\n    .ascii \"): Failed to open stream: \"\n");
+    for (symbol, text) in [
+        ("_diag_wo_r_op", "operation failed"),
+        ("_diag_wo_r_noent", "No such file or directory"),
+        ("_diag_wo_r_eperm", "Operation not permitted"),
+        ("_diag_wo_r_perm", "Permission denied"),
+        ("_diag_wo_r_exist", "File exists"),
+        ("_diag_wo_r_notdir", "Not a directory"),
+        ("_diag_wo_r_isdir", "Is a directory"),
+    ] {
+        out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii \"{text}\\n\"\n"));
+    }
     out.push_str(".globl _simplexml_wrapper_init_message\n_simplexml_wrapper_init_message:\n    .ascii \"SimpleXMLElement is not properly initialized\"\n");
     out.push_str(".globl _simplexml_wrapper_context_message\n_simplexml_wrapper_context_message:\n    .ascii \"It's not possible to assign a complex type to properties, resource given\"\n");
     out.push_str(".globl _swr_bad_proto_msg\n_swr_bad_proto_msg:\n    .ascii \"Warning: stream_wrapper_register(): Invalid protocol scheme specified.\\n\"\n");
@@ -1999,6 +2014,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // safely write to it; elephc v1 zeroes the slot before each call and
     // does not read the value back.
     out.push_str(&comm_directive("_stream_open_opened_path_scratch", 16, target));
+    // _wrapper_open_fn: which builtin is opening a user-wrapper URL (0 fopen, 1
+    // file_get_contents, 2 file), so one shared formatter words the open failure for all of them.
+    out.push_str(&comm_directive("_wrapper_open_fn", 8, target));
     // _user_filter_registry: 128 (filter_name, class_name) registrations,
     // each entry 32 bytes (filter_name_ptr/len + class_name_ptr/len). Slot
     // is free when filter_name_ptr is null. User filter IDs are slot_index

@@ -207,7 +207,7 @@ echo $f === false ? "false" : "resource";
     assert!(out.success, "program failed: {}", out.stderr);
     assert_eq!(out.stdout, "false");
     assert!(
-        out.stderr.contains("Warning: fopen()"),
+        out.stderr.contains("Warning: fopen(no_such_file.txt): Failed to open stream: No such file or directory"),
         "expected fopen warning, got stderr={}",
         out.stderr
     );
@@ -6523,10 +6523,10 @@ fclose($f);
 /// Verifies compiled PHP output for fopen silent fail for registered user wrapper.
 #[test]
 fn test_fopen_silent_fail_for_registered_user_wrapper() {
-    // Phase 10 dispatch v1: __rt_fopen recognises paths whose scheme matches
-    // a registered user wrapper. When the wrapper class does not implement
-    // `stream_open`, the runtime fails silently (no "Failed to open stream"
-    // warning) instead of attempting to open the literal path.
+    // __rt_fopen recognises paths whose scheme matches a registered user
+    // wrapper. When the wrapper class does not implement `stream_open`, php -n
+    // warns "Failed to open stream: No such file or directory" and returns
+    // false instead of attempting to open the literal path.
     let out = compile_and_run_capture(
         r#"<?php
 class CustomWrapper {}
@@ -6537,8 +6537,8 @@ echo $f === false ? "false" : "open";
     );
     assert_eq!(out.stdout, "false");
     assert!(
-        !out.stderr.contains("Failed to open"),
-        "registered user wrapper should not produce the failed-to-open warning, got stderr: {:?}",
+        out.stderr.contains("Warning: fopen(custom://anywhere): Failed to open stream: No such file or directory"),
+        "php -n warns for a wrapper without stream_open, got stderr: {:?}",
         out.stderr,
     );
 }
@@ -7604,8 +7604,8 @@ echo "ok";
 #[test]
 fn test_fopen_user_wrapper_stream_open_false_returns_false() {
     // Phase 10 step 3: when the wrapper class's stream_open returns false,
-    // fopen() reports failure (PHP `false`) without emitting the standard
-    // "Failed to open stream" warning.
+    // fopen() reports failure (PHP `false`) with php's "Failed to open stream:
+    // No such file or directory" warning.
     let out = compile_and_run_capture(
         r#"<?php
 class MyW {
@@ -7620,8 +7620,8 @@ echo $f === false ? "false" : "open";
     );
     assert_eq!(out.stdout, "false");
     assert!(
-        !out.stderr.contains("Failed to open"),
-        "wrapper stream_open returning false should not emit the failed-to-open warning, got stderr: {:?}",
+        out.stderr.contains("Warning: fopen(my://anywhere): Failed to open stream: No such file or directory"),
+        "php -n warns when stream_open returns false, got stderr: {:?}",
         out.stderr,
     );
 }
@@ -9260,4 +9260,92 @@ echo file_get_contents("fgccontent://x"), "|";
 "#,
     );
     assert_eq!(out, "wrapper-content|");
+}
+
+/// A user wrapper whose `stream_open` returns false, or that has none, fails like php:
+/// `<fn>(<url>): Failed to open stream: "<Class>::stream_open" call failed` / `is not
+/// implemented`, at the caller's line, from both `fopen()` and `file_get_contents()`.
+#[test]
+fn test_user_wrapper_open_failure_names_class_reason_and_call_line() {
+    let out = compile_and_run_capture_php_stdout(
+        r#"<?php
+class RefusingWrapper { public $context; function stream_open($p, $m, $o, &$op) { return false; } }
+class BareWrapper { public $context; }
+stream_wrapper_register("refusing", "RefusingWrapper");
+stream_wrapper_register("bare", "BareWrapper");
+var_dump(file_get_contents("refusing://x"));
+var_dump(fopen("refusing://x", "r"));
+var_dump(file_get_contents("bare://x"));
+var_dump(fopen("bare://x", "r"));
+"#,
+    );
+    // The location is "<file> on line N"; keep only the line, the file is a temp path.
+    let normalized: Vec<String> = out
+        .stdout
+        .lines()
+        .map(|line| match (line.find(" in "), line.rfind(" on line ")) {
+            (Some(file_at), Some(line_at)) if file_at < line_at => {
+                format!("{} on line {}", &line[..file_at], &line[line_at + 9..])
+            }
+            _ => line.to_string(),
+        })
+        .collect();
+    let expected = [
+        "",
+        "Warning: file_get_contents(refusing://x): Failed to open stream: No such file or directory on line 6",
+        "bool(false)",
+        "",
+        "Warning: fopen(refusing://x): Failed to open stream: No such file or directory on line 7",
+        "bool(false)",
+        "",
+        "Warning: file_get_contents(bare://x): Failed to open stream: No such file or directory on line 8",
+        "bool(false)",
+        "",
+        "Warning: fopen(bare://x): Failed to open stream: No such file or directory on line 9",
+        "bool(false)",
+    ];
+    assert_eq!(normalized, expected);
+}
+
+/// A plain path that cannot be opened fails like php, with the path and strerror's reason, from
+/// `fopen()`, `file_get_contents()` and `file()` alike.
+#[test]
+fn test_plain_open_failure_names_path_and_strerror_reason() {
+    let out = compile_and_run_capture_php_stdout(
+        r#"<?php
+var_dump(fopen("/elephc-no-such-dir/x", "r"));
+var_dump(file_get_contents("/elephc-no-such-dir/x"));
+var_dump(file("/elephc-no-such-dir/x"));
+var_dump(fopen("/etc/hosts", "x"));
+var_dump(fopen("/etc", "w"));
+"#,
+    );
+    let normalized: Vec<String> = out
+        .stdout
+        .lines()
+        .map(|line| match (line.find(" in "), line.rfind(" on line ")) {
+            (Some(file_at), Some(line_at)) if file_at < line_at => {
+                format!("{} on line {}", &line[..file_at], &line[line_at + 9..])
+            }
+            _ => line.to_string(),
+        })
+        .collect();
+    let expected = [
+        "",
+        "Warning: fopen(/elephc-no-such-dir/x): Failed to open stream: No such file or directory on line 2",
+        "bool(false)",
+        "",
+        "Warning: file_get_contents(/elephc-no-such-dir/x): Failed to open stream: No such file or directory on line 3",
+        "bool(false)",
+        "",
+        "Warning: file(/elephc-no-such-dir/x): Failed to open stream: No such file or directory on line 4",
+        "bool(false)",
+        "",
+        "Warning: fopen(/etc/hosts): Failed to open stream: File exists on line 5",
+        "bool(false)",
+        "",
+        "Warning: fopen(/etc): Failed to open stream: Is a directory on line 6",
+        "bool(false)",
+    ];
+    assert_eq!(normalized, expected);
 }

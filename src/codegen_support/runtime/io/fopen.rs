@@ -12,13 +12,186 @@ use super::MIN_WRAPPER_SCHEME_LEN;
 use crate::codegen_support::runtime::data::USER_WRAPPER_VTABLE_BOXED_MASK_OFFSET;
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 
-/// The fixed warning text emitted when `fopen()` fails to open a file.
-const FOPEN_FAILED_WARNING: &str = "Warning: fopen(): Failed to open stream\n";
-
 /// fopen: open a file and return its file descriptor.
 /// Input:  x1/x2=filename string, x3/x4=mode string
 /// Output: x0=file descriptor (or negative on error)
 pub fn emit_fopen(emitter: &mut Emitter, user_stream_wrapper: bool) {
+    emit_fopen_body(emitter, user_stream_wrapper);
+    emit_open_failed_routines(emitter);
+}
+
+/// The `(errno, label, reason symbol, reason length)` table of `__rt_errno_open_failed`; the
+/// numbers are the same on Linux and macOS, the texts are strerror's.
+const OPEN_ERRNO_REASONS: [(i64, &str, &str, usize); 6] = [
+    (1, "eperm", "_diag_wo_r_eperm", 24),
+    (2, "noent", "_diag_wo_r_noent", 26),
+    (13, "perm", "_diag_wo_r_perm", 18),
+    (17, "exist", "_diag_wo_r_exist", 12),
+    (20, "notdir", "_diag_wo_r_notdir", 16),
+    (21, "isdir", "_diag_wo_r_isdir", 15),
+];
+
+/// Emits the shared "Failed to open stream" formatter of every opener (`fopen()`,
+/// `file_get_contents()`, `file()`), selected by `_wrapper_open_fn` (0 fopen, 1
+/// file_get_contents, 2 file):
+/// - `__rt_open_failed`: path and reason string in, `Warning: <fn>(<path>): Failed to open stream: <reason>`.
+///   AArch64: x1/x2 path, x3/x4 reason (text ends in a newline). x86_64: rdi/rsi path, rdx/rcx reason.
+/// - `__rt_wrapper_open_failed`: a stream wrapper's failure; php says "No such file or directory" for a
+///   user class and "operation failed" for its own internal wrappers (elephc's `__Elephc*` classes).
+///   Input: path as above, class name in x3/x4 (rdx/rcx).
+/// - `__rt_errno_open_failed`: a libc/syscall failure, php's strerror text. Input: x0 (r8) errno,
+///   x1 (rdi) NUL-terminated path.
+fn emit_open_failed_routines(emitter: &mut Emitter) {
+    let arm = emitter.target.arch == Arch::AArch64;
+    let internal_prefix = i64::from_le_bytes(*b"__Elephc");
+    emitter.blank();
+    emitter.comment("--- runtime: open_failed ---");
+    emitter.label_global("__rt_open_failed");
+    let frag = if arm { "bl __rt_diag_warning_fragment" } else { "call __rt_diag_warning_fragment" };
+    let done = if arm { "bl __rt_diag_warning" } else { "call __rt_diag_warning" };
+    if arm {
+        emitter.instruction("sub sp, sp, #48");                                 // reserve the spilled path/reason and the return address
+        emitter.instruction("str x30, [sp, #40]");                              // save the return address across the warning calls
+        emitter.instruction("stp x1, x2, [sp, #0]");                            // spill the failing path
+        emitter.instruction("stp x3, x4, [sp, #16]");                           // spill the reason text
+        abi::emit_load_symbol_to_reg(emitter, "x9", "_wrapper_open_fn", 0);
+        abi::emit_symbol_address(emitter, "x1", "_diag_wo_fopen");
+        emitter.instruction("mov x2, #15");                                     // strlen("Warning: fopen(")
+        emitter.instruction("cmp x9, #1");                                      // opened by file_get_contents()?
+        emitter.instruction("b.ne __rt_open_failed_not_fgc");                   // no: keep the fopen() or file() wording
+        abi::emit_symbol_address(emitter, "x1", "_diag_fgc_wrapper_prefix");
+        emitter.instruction("mov x2, #27");                                     // strlen("Warning: file_get_contents(")
+        emitter.label("__rt_open_failed_not_fgc");
+        emitter.instruction("cmp x9, #2");                                      // opened by file()?
+        emitter.instruction("b.ne __rt_open_failed_name");                      // no: the name is chosen
+        abi::emit_symbol_address(emitter, "x1", "_diag_wo_file");
+        emitter.instruction("mov x2, #14");                                     // strlen("Warning: file(")
+        emitter.label("__rt_open_failed_name");
+        emitter.instruction(frag);                                              // "Warning: <fn>("
+        emitter.instruction("ldp x1, x2, [sp, #0]");                            // reload the failing path
+        emitter.instruction(frag);                                              // the path
+        abi::emit_symbol_address(emitter, "x1", "_diag_wo_mid");
+        emitter.instruction("mov x2, #26");                                     // strlen("): Failed to open stream: ")
+        emitter.instruction(frag);                                              // "): Failed to open stream: "
+        emitter.instruction("ldp x1, x2, [sp, #16]");                           // reload the reason text
+        emitter.instruction(done);                                              // finish and dispatch the warning
+        emitter.instruction("ldr x30, [sp, #40]");                              // restore the return address
+        emitter.instruction("add sp, sp, #48");                                 // release the spill area
+        emitter.instruction("ret");                                             // back to the opener
+
+        emitter.blank();
+        emitter.label_global("__rt_wrapper_open_failed");
+        emitter.instruction("cmp x4, #8");                                      // long enough to carry the internal prefix?
+        emitter.instruction("b.lo __rt_wrapper_open_failed_user");              // too short: a user class
+        emitter.instruction("ldr x9, [x3]");                                    // the class name's first eight bytes
+        abi::emit_load_int_immediate(emitter, "x10", internal_prefix);
+        emitter.instruction("cmp x9, x10");                                     // "__Elephc..." names an internal wrapper
+        emitter.instruction("b.ne __rt_wrapper_open_failed_user");              // a user class
+        abi::emit_symbol_address(emitter, "x3", "_diag_wo_r_op");
+        emitter.instruction("mov x4, #17");                                     // strlen("operation failed\n")
+        emitter.instruction("b __rt_open_failed");                              // report through the shared formatter
+        emitter.label("__rt_wrapper_open_failed_user");
+        abi::emit_symbol_address(emitter, "x3", "_diag_wo_r_noent");
+        emitter.instruction("mov x4, #26");                                     // strlen("No such file or directory\n")
+        emitter.instruction("b __rt_open_failed");                              // report through the shared formatter
+
+        emitter.blank();
+        emitter.label_global("__rt_errno_open_failed");
+        emitter.instruction("mov x2, #0");                                      // path length counter
+        emitter.label("__rt_errno_open_failed_len");
+        emitter.instruction("ldrb w9, [x1, x2]");                               // next path byte
+        emitter.instruction("cbz w9, __rt_errno_open_failed_pick");             // NUL ends the path
+        emitter.instruction("add x2, x2, #1");                                  // count it
+        emitter.instruction("b __rt_errno_open_failed_len");                    // keep scanning
+        emitter.label("__rt_errno_open_failed_pick");
+        for (code, label, _, _) in OPEN_ERRNO_REASONS {
+            emitter.instruction(&format!("cmp x0, #{}", code));                 // is it this errno?
+            emitter.instruction(&format!("b.eq __rt_errno_open_failed_{}", label)); // yes: its strerror text
+        }
+        abi::emit_symbol_address(emitter, "x3", "_diag_wo_r_op");
+        emitter.instruction("mov x4, #17");                                     // strlen("operation failed\n"): any other cause
+        emitter.instruction("b __rt_open_failed");                              // report through the shared formatter
+        for (_, label, sym, len) in OPEN_ERRNO_REASONS {
+            emitter.label(&format!("__rt_errno_open_failed_{}", label));
+            abi::emit_symbol_address(emitter, "x3", sym);
+            emitter.instruction(&format!("mov x4, #{}", len));                  // reason text length
+            emitter.instruction("b __rt_open_failed");                          // report through the shared formatter
+        }
+    } else {
+        emitter.instruction("sub rsp, 56");                                     // spill area, 16-byte aligned with the return address
+        emitter.instruction("mov QWORD PTR [rsp + 0], rdi");                    // spill the path pointer
+        emitter.instruction("mov QWORD PTR [rsp + 8], rsi");                    // spill the path length
+        emitter.instruction("mov QWORD PTR [rsp + 16], rdx");                   // spill the reason pointer
+        emitter.instruction("mov QWORD PTR [rsp + 24], rcx");                   // spill the reason length
+        abi::emit_load_symbol_to_reg(emitter, "r9", "_wrapper_open_fn", 0);
+        abi::emit_symbol_address(emitter, "rdi", "_diag_wo_fopen");
+        emitter.instruction("mov esi, 15");                                     // strlen("Warning: fopen(")
+        emitter.instruction("cmp r9, 1");                                       // opened by file_get_contents()?
+        emitter.instruction("jne __rt_open_failed_not_fgc");                    // no: keep the fopen() or file() wording
+        abi::emit_symbol_address(emitter, "rdi", "_diag_fgc_wrapper_prefix");
+        emitter.instruction("mov esi, 27");                                     // strlen("Warning: file_get_contents(")
+        emitter.label("__rt_open_failed_not_fgc");
+        emitter.instruction("cmp r9, 2");                                       // opened by file()?
+        emitter.instruction("jne __rt_open_failed_name");                       // no: the name is chosen
+        abi::emit_symbol_address(emitter, "rdi", "_diag_wo_file");
+        emitter.instruction("mov esi, 14");                                     // strlen("Warning: file(")
+        emitter.label("__rt_open_failed_name");
+        emitter.instruction(frag);                                              // "Warning: <fn>("
+        emitter.instruction("mov rdi, QWORD PTR [rsp + 0]");                    // reload the path pointer
+        emitter.instruction("mov rsi, QWORD PTR [rsp + 8]");                    // reload the path length
+        emitter.instruction(frag);                                              // the path
+        abi::emit_symbol_address(emitter, "rdi", "_diag_wo_mid");
+        emitter.instruction("mov esi, 26");                                     // strlen("): Failed to open stream: ")
+        emitter.instruction(frag);                                              // "): Failed to open stream: "
+        emitter.instruction("mov rdi, QWORD PTR [rsp + 16]");                   // reload the reason pointer
+        emitter.instruction("mov rsi, QWORD PTR [rsp + 24]");                   // reload the reason length
+        emitter.instruction(done);                                              // finish and dispatch the warning
+        emitter.instruction("add rsp, 56");                                     // release the spill area
+        emitter.instruction("ret");                                             // back to the opener
+
+        emitter.blank();
+        emitter.label_global("__rt_wrapper_open_failed");
+        emitter.instruction("cmp rcx, 8");                                      // long enough to carry the internal prefix?
+        emitter.instruction("jb __rt_wrapper_open_failed_user");                // too short: a user class
+        emitter.instruction("mov r9, QWORD PTR [rdx]");                         // the class name's first eight bytes
+        abi::emit_load_int_immediate(emitter, "r10", internal_prefix);
+        emitter.instruction("cmp r9, r10");                                     // "__Elephc..." names an internal wrapper
+        emitter.instruction("jne __rt_wrapper_open_failed_user");               // a user class
+        abi::emit_symbol_address(emitter, "rdx", "_diag_wo_r_op");
+        emitter.instruction("mov ecx, 17");                                     // strlen("operation failed\n")
+        emitter.instruction("jmp __rt_open_failed");                            // report through the shared formatter
+        emitter.label("__rt_wrapper_open_failed_user");
+        abi::emit_symbol_address(emitter, "rdx", "_diag_wo_r_noent");
+        emitter.instruction("mov ecx, 26");                                     // strlen("No such file or directory\n")
+        emitter.instruction("jmp __rt_open_failed");                            // report through the shared formatter
+
+        emitter.blank();
+        emitter.label_global("__rt_errno_open_failed");
+        emitter.instruction("xor esi, esi");                                    // path length counter
+        emitter.label("__rt_errno_open_failed_len");
+        emitter.instruction("cmp BYTE PTR [rdi + rsi], 0");                     // does the path end here?
+        emitter.instruction("je __rt_errno_open_failed_pick");                  // NUL ends the path
+        emitter.instruction("add rsi, 1");                                      // count the byte
+        emitter.instruction("jmp __rt_errno_open_failed_len");                  // keep scanning
+        emitter.label("__rt_errno_open_failed_pick");
+        for (code, label, _, _) in OPEN_ERRNO_REASONS {
+            emitter.instruction(&format!("cmp r8, {}", code));                  // is it this errno?
+            emitter.instruction(&format!("je __rt_errno_open_failed_{}", label)); // yes: its strerror text
+        }
+        abi::emit_symbol_address(emitter, "rdx", "_diag_wo_r_op");
+        emitter.instruction("mov ecx, 17");                                     // strlen("operation failed\n"): any other cause
+        emitter.instruction("jmp __rt_open_failed");                            // report through the shared formatter
+        for (_, label, sym, len) in OPEN_ERRNO_REASONS {
+            emitter.label(&format!("__rt_errno_open_failed_{}", label));
+            abi::emit_symbol_address(emitter, "rdx", sym);
+            emitter.instruction(&format!("mov ecx, {}", len));                  // reason text length
+            emitter.instruction("jmp __rt_open_failed");                        // report through the shared formatter
+        }
+    }
+}
+
+/// The fopen() body shared by both targets.
+fn emit_fopen_body(emitter: &mut Emitter, user_stream_wrapper: bool) {
     if emitter.target.arch == Arch::X86_64 {
         emit_fopen_linux_x86_64(emitter, user_stream_wrapper);
         return;
@@ -158,15 +331,18 @@ pub fn emit_fopen(emitter: &mut Emitter, user_stream_wrapper: bool) {
         emitter.instruction("cmp x0, #0");                                      // Linux: check if return value is negative
     }
     emitter.instruction(&emitter.platform.branch_on_syscall_success("__rt_fopen_opened")); // branch if syscall succeeded
+    if emitter.platform.needs_cmp_before_error_branch() {
+        emitter.instruction("neg x0, x0");                                      // Linux returns -errno: make it the positive errno
+    }
+    emitter.instruction("b __rt_fopen_fail_report");                            // report with the syscall's errno
     emitter.label("__rt_fopen_fail");
-    emit_fopen_failed_warning(emitter);
+    emitter.instruction("mov x0, #0");                                          // a bad mode has no errno: php's generic reason
+    emitter.label("__rt_fopen_fail_report");
+    emitter.instruction("ldr x1, [sp, #0]");                                    // the NUL-terminated path the open was given
+    emitter.instruction("bl __rt_errno_open_failed");                           // "fopen(<path>): Failed to open stream: <strerror>" like php
+    emitter.label("__rt_fopen_fail_return");
     emitter.instruction("mov x0, #-1");                                         // return -1 to indicate failure
     emitter.instruction("b __rt_fopen_return");                                 // skip eof-flag reset on failed opens
-
-    // -- silent-fail entry for user-registered wrappers (no warning) --
-    emitter.label("__rt_fopen_silent_fail");
-    emitter.instruction("mov x0, #-1");                                         // return -1 without emitting a warning
-    emitter.instruction("b __rt_fopen_return");                                 // share the common return path
 
     // -- user-wrapper dispatch: matched scheme, x12 = wrapper slot base --
     //    Stack scratch layout below the fopen frame:
@@ -179,15 +355,24 @@ pub fn emit_fopen(emitter: &mut Emitter, user_stream_wrapper: bool) {
     //      [sp, #48] stream_open ptr (saved across blr)
     //      [sp, #56] stream_open boxed-result flag
     emitter.label("__rt_fopen_uw_match");
-    emitter.instruction("sub sp, sp, #64");                                     // reserve wrapper-dispatch scratch below the fopen frame
+    //      [sp, #64] wrapper class name ptr / [sp, #72] len (for the failure warning)
+    //      [sp, #80] raise-site record pointer (file and line), restored after stream_open
+    emitter.instruction("sub sp, sp, #112");                                    // reserve wrapper-dispatch scratch below the fopen frame
     emitter.instruction("stp x1, x2, [sp, #0]");                                // save path ptr/len across __rt_new_by_name and stream_open
     emitter.instruction("stp x3, x4, [sp, #16]");                               // save mode ptr/len across __rt_new_by_name and stream_open
+    emitter.instruction("ldp x9, x10, [x12, #16]");                             // wrapper class name ptr/len from the registry slot
+    emitter.instruction("stp x9, x10, [sp, #64]");                              // keep the class name for the failure warning
+    let site = abi::php_site_symbol(&emitter.target);
+    abi::emit_load_symbol_to_reg(emitter, "x10", &site, 0);
+    emitter.instruction("str x10, [sp, #80]");                                  // remember the raise site (file and line): instantiating and running the wrapper publish their own
     emitter.instruction("str xzr, [sp, #32]");                                  // pre-initialise the obj slot to 0 so the fail path can tell whether an object was allocated
 
     // -- instantiate the wrapper class via __rt_new_by_name --
     emitter.instruction("ldr x1, [x12, #16]");                                  // wrapper class name pointer from the registry slot
     emitter.instruction("ldr x2, [x12, #24]");                                  // wrapper class name length from the registry slot
     emitter.instruction("bl __rt_new_by_name");                                 // returns obj pointer in x0, or 0 when the class is unknown
+    emitter.instruction("ldr x10, [sp, #80]");                                  // the raise site saved before the wrapper was instantiated
+    abi::emit_store_reg_to_symbol(emitter, "x10", &site, 0);
     emitter.instruction("cbz x0, __rt_fopen_uw_fail");                          // unknown class → silent fail with -1
     emitter.instruction("str x0, [sp, #32]");                                   // save the wrapper object pointer for later
 
@@ -205,7 +390,7 @@ pub fn emit_fopen(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("and x13, x13, #1");                                    // stream_open is slot 0, so its mask bit is bit 0
     emitter.instruction("str x13, [sp, #56]");                                  // save the flag across the handle-slot scan and the call
     emitter.instruction("ldr x11, [x10]");                                      // load the stream_open method pointer from slot 0
-    emitter.instruction("cbz x11, __rt_fopen_uw_fail");                         // class did not implement stream_open → silent fail
+    emitter.instruction("cbz x11, __rt_fopen_uw_fail");                         // class did not implement stream_open → the same failure warning
     emitter.instruction("str x11, [sp, #48]");                                  // save stream_open ptr across the upcoming blr
 
     // -- allocate the first free slot in _user_wrapper_handles --
@@ -241,7 +426,9 @@ pub fn emit_fopen(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("blr x11");                                             // invoke stream_open; x0 = owned Mixed cell
     emitter.instruction("bl __rt_wrapper_unbox_int");                           // x0 = the boolean, reference released
     emitter.label("__rt_fopen_uw_called");
-    emitter.instruction("cbz x0, __rt_fopen_uw_fail");                          // stream_open returned false → silent fail (obj is freed on the shared fail path)
+    emitter.instruction("ldr x10, [sp, #80]");                                   // the raise site saved before stream_open ran
+    abi::emit_store_reg_to_symbol(emitter, "x10", &site, 0);
+    emitter.instruction("cbz x0, __rt_fopen_uw_fail");                          // stream_open returned false → "call failed" warning (obj is freed on the shared fail path)
 
     // -- success: store obj in the handle slot and return the synthetic fd --
     emitter.instruction("ldr x12, [sp, #40]");                                  // reload the handle slot index
@@ -260,7 +447,7 @@ pub fn emit_fopen(emitter: &mut Emitter, user_stream_wrapper: bool) {
         emitter.instruction("lsl x9, x9, #16");                                 // form 0x40000000
         emitter.instruction("orr x0, x0, x9");                                  // synthetic fd = base | slot
     }
-    emitter.instruction("add sp, sp, #64");                                     // release the wrapper-dispatch scratch
+    emitter.instruction("add sp, sp, #112");                                    // release the wrapper-dispatch scratch
     emitter.instruction("b __rt_fopen_return");                                 // share the common return path
 
     emitter.label("__rt_fopen_uw_xml_fail");
@@ -271,12 +458,15 @@ pub fn emit_fopen(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("b __rt_fopen_uw_fail_release");                        // unreachable when the helper throws; keep a safe fallback
 
     emitter.label("__rt_fopen_uw_fail");
+    emitter.instruction("ldp x1, x2, [sp, #0]");                                // the failing URL
+    emitter.instruction("ldp x3, x4, [sp, #64]");                               // the wrapper class name
+    emitter.instruction("bl __rt_wrapper_open_failed");                         // "Failed to open stream: <reason>" like php
     emitter.instruction("ldr x0, [sp, #32]");                                   // reload the wrapper object pointer (or 0 if instantiation never happened)
     emitter.instruction("cbz x0, __rt_fopen_uw_fail_release");                  // no object to release — skip the deep-free
     emitter.instruction("bl __rt_decref_object");                               // consume the failed wrapper owner and preserve any destructor-retained alias
     emitter.label("__rt_fopen_uw_fail_release");
-    emitter.instruction("add sp, sp, #64");                                     // release the wrapper-dispatch scratch before falling into the shared silent-fail path
-    emitter.instruction("b __rt_fopen_silent_fail");                            // share the existing -1 return
+    emitter.instruction("add sp, sp, #112");                                    // release the wrapper-dispatch scratch before falling into the shared -1 return
+    emitter.instruction("b __rt_fopen_fail_return");                            // share the existing -1 return
 
     // -- restore frame and return fd in x0 --
     emitter.label("__rt_fopen_opened");
@@ -419,13 +609,17 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("call open");                                           // open the requested file through libc open() using the parsed fopen() flags
     emitter.instruction("test eax, eax");                                       // did libc open() return a negative C int descriptor?
     emitter.instruction("jns __rt_fopen_opened_x86");                           // skip the warning when fopen() succeeded
+    emitter.instruction("call __errno_location");                               // libc open() failed: find its errno cell
+    emitter.instruction("mov r8d, DWORD PTR [rax]");                            // the errno php turns into strerror's text
+    emitter.instruction("jmp __rt_fopen_fail_report_x86");                      // report with the syscall's errno
     emitter.label("__rt_fopen_fail_x86");
-    emit_fopen_failed_warning(emitter);
+    emitter.instruction("xor r8d, r8d");                                        // a bad mode has no errno: php's generic reason
+    emitter.label("__rt_fopen_fail_report_x86");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 24]");                       // the NUL-terminated path the open was given
+    emitter.instruction("call __rt_errno_open_failed");                         // "fopen(<path>): Failed to open stream: <strerror>" like php
+    emitter.label("__rt_fopen_fail_return_x86");
     emitter.instruction("mov rax, -1");                                         // normalize all open failures to the PHP false sentinel path
     emitter.instruction("jmp __rt_fopen_return_x86");                           // skip eof-flag reset on failed opens
-    emitter.label("__rt_fopen_silent_fail_x86");
-    emitter.instruction("mov rax, -1");                                         // return -1 without emitting a warning (user wrapper match)
-    emitter.instruction("jmp __rt_fopen_return_x86");                           // share the common return path
 
     // -- user-wrapper dispatch: matched scheme, r12 = wrapper slot base --
     //    Stack scratch layout below the fopen frame:
@@ -438,7 +632,16 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     //      [rsp + 48] stream_open ptr (saved across call rax)
     //      [rsp + 56] stream_open boxed-result flag
     emitter.label("__rt_fopen_uw_match_x86");
-    emitter.instruction("sub rsp, 64");                                         // reserve wrapper-dispatch scratch below the fopen frame
+    //      [rsp + 64] wrapper class name ptr / [rsp + 72] len (for the failure warning)
+    //      [rsp + 80] raise-site record pointer (file and line), restored after stream_open
+    emitter.instruction("sub rsp, 112");                                        // reserve wrapper-dispatch scratch below the fopen frame
+    emitter.instruction("mov r10, QWORD PTR [r12 + 16]");                       // wrapper class name pointer from the registry slot
+    emitter.instruction("mov QWORD PTR [rsp + 64], r10");                       // keep the class name pointer for the failure warning
+    emitter.instruction("mov r10, QWORD PTR [r12 + 24]");                       // wrapper class name length from the registry slot
+    emitter.instruction("mov QWORD PTR [rsp + 72], r10");                       // keep the class name length for the failure warning
+    let site = abi::php_site_symbol(&emitter.target);
+    abi::emit_load_symbol_to_reg(emitter, "r10", &site, 0);
+    emitter.instruction("mov QWORD PTR [rsp + 80], r10");                       // remember the raise site (file and line): instantiating and running the wrapper publish their own
     emitter.instruction("mov QWORD PTR [rsp + 0], rax");                        // save path ptr across __rt_new_by_name and stream_open
     emitter.instruction("mov QWORD PTR [rsp + 8], rdx");                        // save path len across __rt_new_by_name and stream_open
     emitter.instruction("mov QWORD PTR [rsp + 16], rdi");                       // save mode ptr across __rt_new_by_name and stream_open
@@ -449,6 +652,8 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("mov rax, QWORD PTR [r12 + 16]");                       // wrapper class name pointer from the registry slot
     emitter.instruction("mov rdx, QWORD PTR [r12 + 24]");                       // wrapper class name length from the registry slot
     emitter.instruction("call __rt_new_by_name");                               // returns obj pointer in rax, or 0 when the class is unknown
+    emitter.instruction("mov r10, QWORD PTR [rsp + 80]");                       // the raise site saved before the wrapper was instantiated
+    abi::emit_store_reg_to_symbol(emitter, "r10", &site, 0);
     emitter.instruction("test rax, rax");                                       // unknown class?
     emitter.instruction("jz __rt_fopen_uw_fail_x86");                           // unknown class → silent fail with -1
     emitter.instruction("mov QWORD PTR [rsp + 32], rax");                       // save the wrapper object pointer for later
@@ -469,7 +674,7 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("mov QWORD PTR [rsp + 56], r10");                       // save the flag across the handle-slot scan and the call
     emitter.instruction("mov r11, QWORD PTR [r11]");                            // load the stream_open method pointer from slot 0
     emitter.instruction("test r11, r11");                                       // class did not implement stream_open?
-    emitter.instruction("jz __rt_fopen_uw_fail_x86");                           // no stream_open → silent fail
+    emitter.instruction("jz __rt_fopen_uw_fail_x86");                           // no stream_open → the same failure warning
     emitter.instruction("mov QWORD PTR [rsp + 48], r11");                       // save stream_open ptr across the upcoming call
 
     // -- allocate the first free slot in _user_wrapper_handles --
@@ -512,8 +717,10 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("jz __rt_fopen_uw_called_x86");                         // the declared shape needs no conversion
     emitter.instruction("call __rt_wrapper_unbox_int");                         // rax = the boolean, reference released
     emitter.label("__rt_fopen_uw_called_x86");
+    emitter.instruction("mov r10, QWORD PTR [rsp + 80]");                       // the raise site saved before stream_open ran
+    abi::emit_store_reg_to_symbol(emitter, "r10", &site, 0);
     emitter.instruction("test rax, rax");                                       // did stream_open return false?
-    emitter.instruction("jz __rt_fopen_uw_fail_x86");                           // stream_open returned false → silent fail (obj is freed on the shared fail path)
+    emitter.instruction("jz __rt_fopen_uw_fail_x86");                           // stream_open returned false → "call failed" warning (obj is freed on the shared fail path)
 
     // -- success: store obj in the handle slot and return the synthetic fd --
     emitter.instruction("mov r12, QWORD PTR [rsp + 40]");                       // reload the handle slot index
@@ -534,7 +741,7 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
         emitter.instruction("mov r10, 0x40000000");                             // USER_WRAPPER_FD_BASE
         emitter.instruction("or rax, r10");                                     // synthetic fd = base | slot
     }
-    emitter.instruction("add rsp, 64");                                         // release the wrapper-dispatch scratch
+    emitter.instruction("add rsp, 112");                                        // release the wrapper-dispatch scratch
     emitter.instruction("jmp __rt_fopen_return_x86");                           // share the common return path
 
     emitter.label("__rt_fopen_uw_xml_fail_x86");
@@ -545,13 +752,18 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("jmp __rt_fopen_uw_fail_release_x86");                  // unreachable when the helper throws; keep a safe fallback
 
     emitter.label("__rt_fopen_uw_fail_x86");
+    emitter.instruction("mov rdi, QWORD PTR [rsp + 0]");                     // the failing URL pointer
+    emitter.instruction("mov rsi, QWORD PTR [rsp + 8]");                        // the failing URL length
+    emitter.instruction("mov rdx, QWORD PTR [rsp + 64]");                       // the wrapper class name pointer
+    emitter.instruction("mov rcx, QWORD PTR [rsp + 72]");                       // the wrapper class name length
+    emitter.instruction("call __rt_wrapper_open_failed");                       // "Failed to open stream: <reason>" like php
     emitter.instruction("mov rax, QWORD PTR [rsp + 32]");                       // pass the owned wrapper through the private object-release convention
     emitter.instruction("test rax, rax");                                       // inspect whether wrapper instantiation produced an owner
     emitter.instruction("jz __rt_fopen_uw_fail_release_x86");                   // no object to release — skip the deep-free
     emitter.instruction("call __rt_decref_object");                             // release the failed wrapper without discarding a destructor-retained alias
     emitter.label("__rt_fopen_uw_fail_release_x86");
-    emitter.instruction("add rsp, 64");                                         // release the wrapper-dispatch scratch before falling into the shared silent-fail path
-    emitter.instruction("jmp __rt_fopen_silent_fail_x86");                      // share the existing -1 return
+    emitter.instruction("add rsp, 112");                                        // release the wrapper-dispatch scratch before falling into the shared -1 return
+    emitter.instruction("jmp __rt_fopen_fail_return_x86");                      // share the existing -1 return
 
     emitter.label("__rt_fopen_opened_x86");
     emitter.instruction("cdqe");                                                // normalize the successful C int fd into the runtime's 64-bit descriptor value
@@ -562,23 +774,4 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("add rsp, 32");                                         // release the temporary pathname and mode spill slots before returning the file descriptor
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer after the x86_64 fopen() helper completes
     emitter.instruction("ret");                                                 // return the libc open() file descriptor or negative error value in rax
-}
-
-/// Emits the fixed "fopen() failed" warning via the diagnostic runtime helper.
-/// AArch64: passes pointer in x1, length in x2, calls `__rt_diag_warning`.
-/// x86_64: passes pointer in rdi, length in esi, calls `__rt_diag_warning`.
-/// Uses `FOPEN_FAILED_WARNING` as the diagnostic text.
-fn emit_fopen_failed_warning(emitter: &mut Emitter) {
-    match emitter.target.arch {
-        Arch::AArch64 => {
-            abi::emit_symbol_address(emitter, "x1", "_diag_fopen_failed_msg");  // pass the fopen() warning text pointer to the diagnostic helper
-            emitter.instruction(&format!("mov x2, #{}", FOPEN_FAILED_WARNING.len())); // pass the fopen() warning byte length to the diagnostic helper
-            emitter.instruction("bl __rt_diag_warning");                        // emit or suppress the fopen() failure warning
-        }
-        Arch::X86_64 => {
-            abi::emit_symbol_address(emitter, "rdi", "_diag_fopen_failed_msg"); // pass the fopen() warning text pointer to the diagnostic helper
-            emitter.instruction(&format!("mov esi, {}", FOPEN_FAILED_WARNING.len())); // pass the fopen() warning byte length to the diagnostic helper
-            emitter.instruction("call __rt_diag_warning");                      // emit or suppress the fopen() failure warning
-        }
-    }
 }
