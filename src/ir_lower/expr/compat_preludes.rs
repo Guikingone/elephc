@@ -186,7 +186,14 @@ pub(super) fn lower_backend_gap_builtin_shape(
         && single_value_arg.is_some_and(|arg| {
             matches!(
                 materialized_expr_type_for_merge(ctx, arg).codegen_repr(),
-                PhpType::Mixed | PhpType::Union(_)
+                PhpType::Mixed
+                    | PhpType::Union(_)
+                    | PhpType::Int
+                    | PhpType::Float
+                    | PhpType::Bool
+                    | PhpType::Str
+                    | PhpType::Void
+                    | PhpType::False
             )
         })
     {

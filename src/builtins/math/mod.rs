@@ -111,6 +111,21 @@ pub(crate) fn min_max_array_element_type(
         // A gradual operand is checked at run time by `crate::min_max_prelude`, which the lowering
         // routes it to (php's TypeError for a non-array, ValueError for an empty one).
         PhpType::Mixed | PhpType::Union(_) => Ok(PhpType::Mixed),
+        // A scalar operand is php's runtime TypeError, not a compile error: the same helper
+        // raises it, so the program compiles and throws where php throws.
+        // A literal operand is still refused at compile time: such a call can never run.
+        PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str | PhpType::Void | PhpType::False
+            if !matches!(
+                cx.args[0].kind,
+                crate::parser::ast::ExprKind::IntLiteral(_)
+                    | crate::parser::ast::ExprKind::FloatLiteral(_)
+                    | crate::parser::ast::ExprKind::StringLiteral(_)
+                    | crate::parser::ast::ExprKind::BoolLiteral(_)
+                    | crate::parser::ast::ExprKind::Null
+            ) =>
+        {
+            Ok(PhpType::Mixed)
+        }
         other => Err(CompileError::new(
             cx.span,
             &format!(

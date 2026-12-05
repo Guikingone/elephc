@@ -49,6 +49,24 @@ echo randSpan($bound, 0), "|", randSpan(0, $bound);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
+/// Verifies `min()` / `max()` over a scalar held in a variable raise php's TypeError when they
+/// run, rather than refusing the program at compile time. Expectation from `php -n`.
+#[test]
+fn test_min_max_over_a_scalar_variable_throw_type_error_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+$s = "abc"; $n = 4;
+foreach ([fn() => max($s), fn() => min($s), fn() => max($n)] as $f) {
+    try { var_dump($f()); } catch (\Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "TypeError: max(): Argument #1 ($value) must be of type array, string given\nTypeError: min(): Argument #1 ($value) must be of type array, string given\nTypeError: max(): Argument #1 ($value) must be of type array, int given\n"
+    );
+}
+
 /// Verifies the `**` exponentiation operator with integer base 2 and exponent 10: expects `1024`.
 #[test]
 fn test_pow_operator() {
