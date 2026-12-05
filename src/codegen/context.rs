@@ -289,8 +289,15 @@ impl<'a> FunctionContext<'a> {
         let warn_by_ref = self.current_inst
             .and_then(|id| self.function.instruction(id))
             .filter(|inst| inst.op == Op::CallableDescriptorInvoke)
-            .is_some_and(|inst| {
-                matches!(inst.immediate, Some(Immediate::I64(profile)) if profile & 2 != 0)
+            .is_some_and(|inst| match inst.immediate {
+                Some(Immediate::I64(profile)) => profile & 2 != 0,
+                // `call_user_func*` name themselves in the immediate (callback diagnostics) and
+                // always pass by value, so they owe the by-reference warning too.
+                Some(Immediate::ProfiledData { data, .. }) => matches!(
+                    self.module.data.strings.get(data.as_raw() as usize).map(String::as_str),
+                    Some("call_user_func" | "call_user_func_array")
+                ),
+                _ => false,
             });
         let scope = self.lexical_class_id();
         let profile = if strict { -scope - 3 } else { scope };
