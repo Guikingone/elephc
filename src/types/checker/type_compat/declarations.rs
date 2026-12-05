@@ -1003,6 +1003,18 @@ impl Checker {
             .collect();
         let saved_untyped_ref_params =
             std::mem::replace(&mut self.untyped_ref_params, untyped_ref_params);
+        let raw_array_ref_params: crate::fast_hash::FastSet<String> = ref_param_names
+            .iter()
+            .filter(|name| {
+                matches!(
+                    pre_bound_own_storage.get(name.as_str()),
+                    Some(crate::types::PhpType::Array(_) | crate::types::PhpType::AssocArray { .. })
+                )
+            })
+            .cloned()
+            .collect();
+        let saved_raw_array_ref_params =
+            std::mem::replace(&mut self.raw_array_ref_params, raw_array_ref_params.into_iter().collect());
         let saved_local_binding_scope = self.enter_local_binding_scope(param_names);
         self.definitely_bound_locals.extend(pre_bound_own_storage.keys().cloned());
         if self.current_class.is_some() { self.definitely_bound_locals.insert("this".to_string()); }
@@ -1073,6 +1085,7 @@ impl Checker {
         self.key_sort_alias_sites = saved_key_sort_alias_sites;
         self.active_ref_params = saved_ref_params;
         self.untyped_ref_params = saved_untyped_ref_params;
+        self.raw_array_ref_params = saved_raw_array_ref_params;
         self.active_external_ref_bindings = saved_external_ref_bindings;
         self.active_globals = saved_globals;
         self.active_statics = saved_statics;

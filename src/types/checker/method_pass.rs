@@ -502,6 +502,9 @@ impl Checker {
                         pre_bound_own_storage.clone(),
                         &method.body,
                         |checker| {
+                            if let (Some(variadic), true) = (&method.variadic, method.variadic_by_ref) {
+                                checker.raw_array_ref_params.insert(variadic.clone());
+                            }
                             checker.boxed_parameter_locals.extend(method.params.iter()
                                 .filter(|(_, annotation, _, _)| annotation.is_none())
                                 .map(|(name, _, _, _)| name.clone()));
