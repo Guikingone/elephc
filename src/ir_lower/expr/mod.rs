@@ -998,8 +998,40 @@ fn static_callable_builtin_result_type(
     } else {
         None
     };
+    // A callee named by a variable was invisible to the checker, so no result was filed. Ask the
+    // very routine a direct call goes through, over the operands' types, so every builtin is
+    // typed as its written-out call would be.
+    let checked = checked.or_else(|| direct_call_result_type(ctx, name, operands, span));
     resolve_registry_builtin_result_type(ctx, name, &[], operands, span, checked)
         .unwrap_or_else(|| call_return_type(ctx, name, operands))
+}
+
+/// Types a builtin call whose callee only lowering resolved by running the checker's own
+/// builtin routine over hidden variables carrying the operands' types. `None` when the builtin is
+/// unknown, the routine declines, or it rejects these operands (the caller then keeps its
+/// representation-safe fallback).
+fn direct_call_result_type(
+    ctx: &LoweringContext<'_, '_>,
+    name: &str,
+    operands: &[crate::ir::ValueId],
+    span: Span,
+) -> Option<PhpType> {
+    crate::builtins::registry::lookup(name)?;
+    let mut env = crate::types::TypeEnv::default();
+    let mut args = Vec::with_capacity(operands.len());
+    for (index, operand) in operands.iter().enumerate() {
+        // A name starting with \u{1} is a compiler-owned binding the checker reads as is: no
+        // "may be unbound" null joins the operand's type.
+        let variable = format!("\u{1}callable_operand{index}");
+        env.insert(variable.clone(), ctx.builder.value_php_type(*operand));
+        args.push(Expr::new(ExprKind::Variable(variable.into()), span));
+    }
+    let mut checker = crate::types::checker::Checker::new(crate::codegen::platform::Target::detect_host());
+    checker
+        .check_builtin(name, &args, span, &env)
+        .ok()
+        .flatten()
+        .map(normalize_value_php_type)
 }
 
 /// Lowers `isset($object->declaredProperty)` for a DECLARED (typed) property slot.

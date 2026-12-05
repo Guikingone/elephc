@@ -671,3 +671,27 @@ anything([3, 1, 2]);
         "3,1,2,\n3,1,2,\n3,1,2,\n",
     );
 }
+
+/// A builtin named by a variable is typed by the checker routine a written-out call goes through,
+/// so its result keeps the hash or list layout the direct call has (php -n output).
+#[test]
+fn test_builtins_called_through_a_variable_name_are_typed_like_direct_calls() {
+    assert_matches_php(
+        r##"<?php
+$a = ["x" => 1, "y" => 2, "z" => 3];
+$l = [3, 1, 2, 1];
+$n = 'array_flip'; echo json_encode($n($a)), "\n";
+$n = 'array_slice'; echo json_encode($n($a, 1, 2)), "\n";
+$n = 'array_keys'; echo json_encode($n($a)), "\n";
+$n = 'array_count_values'; $r = $n($l); echo json_encode($r), count($r), "\n";
+$n = 'array_reverse'; echo json_encode($n($a)), "\n";
+$n = 'array_combine'; echo json_encode($n(["p", "q"], [7, 8])), "\n";
+$n = 'array_fill_keys'; echo json_encode($n(["k", "m"], 0)), "\n";
+$n = 'array_unique'; echo json_encode($n($l)), "\n";
+$n = 'array_chunk'; echo json_encode($n($l, 2)), "\n";
+$n = 'array_merge'; echo json_encode($n($a, ["w" => 4])), "\n";
+$n = 'array_diff_key'; $r = $n($a, ["y" => 0]); echo json_encode($r), count($r), "\n";
+"##,
+        "{\"1\":\"x\",\"2\":\"y\",\"3\":\"z\"}\n{\"y\":2,\"z\":3}\n[\"x\",\"y\",\"z\"]\n{\"3\":1,\"1\":2,\"2\":1}3\n{\"z\":3,\"y\":2,\"x\":1}\n{\"p\":7,\"q\":8}\n{\"k\":0,\"m\":0}\n[3,1,2]\n[[3,1],[2,1]]\n{\"x\":1,\"y\":2,\"z\":3,\"w\":4}\n{\"x\":1,\"z\":3}2\n",
+    );
+}
