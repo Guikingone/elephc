@@ -305,7 +305,7 @@ impl Proof<'_> {
                 match user.op {
                     Op::Release | Op::MixedClone => user.operands.len() == 1,
                     Op::EchoValue | Op::PrintValue => output_observation(user),
-                    Op::Cast => scalar_observation(user),
+                    Op::Cast | Op::RuntimeCall => scalar_observation(user),
                     Op::Acquire | Op::Borrow if transparent_owner(user) => user
                         .result
                         .is_some_and(|result| self.guarded_uses(result, seen)),
@@ -407,7 +407,7 @@ impl Proof<'_> {
                     Op::Acquire | Op::Borrow if transparent_owner(user) => user
                         .result
                         .is_some_and(|result| self.value_uses(result, producer, seen, stores)),
-                    Op::Cast | Op::ReturnBoundaryMixedToInt | Op::ScalarParamGuard => scalar_observation(user),
+                    Op::Cast | Op::ReturnBoundaryMixedToInt | Op::ScalarParamGuard | Op::RuntimeCall => scalar_observation(user),
                     Op::EchoValue | Op::PrintValue => output_observation(user),
                     // The assignment copy of a selection (`$m = max($a, $b)`) only reads the
                     // cell's tag and payload into its own cell or box.
@@ -744,6 +744,11 @@ fn scalar_observation(inst: &crate::ir::Instruction) -> bool {
         // A scalar parameter/return guard reads the tag and payload (converting an int or
         // float, naming the type when refusing) and never retains or frees the cell.
         || (inst.op == Op::ScalarParamGuard && inst.operands.len() == 1)
+        // The `%` / shift operand check only reads the cell's tag (an int or float never warns
+        // or throws) through a pair the lowering builds, and keeps no pointer past the call.
+        || (inst.op == Op::RuntimeCall
+            && matches!(&inst.immediate, Some(Immediate::RuntimeCall(
+                crate::ir::RuntimeCallTarget::Function(crate::ir::RuntimeFnId::MixedArithOperands)))))
         || (inst.op == Op::Cast
         && matches!(
             (&inst.immediate, &*inst.result_php_type),

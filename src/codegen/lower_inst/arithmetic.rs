@@ -632,25 +632,55 @@ pub(in crate::codegen) fn lower_mixed_arith_operands(
         CodegenIrError::invalid_module("mixed_arith_operands expects a constant operator code")
     })?;
     super::core_builtins::publish_warning_site(ctx, inst)?;
-    ctx.load_value_to_result(left)?;
-    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-    ctx.load_value_to_result(right)?;
-    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    let left_tag = push_arith_operand_payload(ctx, left)?;
+    let right_tag = push_arith_operand_payload(ctx, right)?;
+    // Stack: [sp] = right payload, [sp + 16] = left payload.
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
-            load_mixed_cell_at(ctx, 16, "x0");
-            load_mixed_cell_at(ctx, 0, "x1");
-            abi::emit_load_int_immediate(ctx.emitter, "x2", code);
+            load_mixed_cell_at(ctx, 16, "x1");
+            load_mixed_cell_at(ctx, 0, "x3");
+            abi::emit_load_int_immediate(ctx.emitter, "x0", left_tag);
+            abi::emit_load_int_immediate(ctx.emitter, "x2", right_tag);
+            abi::emit_load_int_immediate(ctx.emitter, "x4", code);
         }
         Arch::X86_64 => {
-            load_mixed_cell_at(ctx, 16, "rax");
-            load_mixed_cell_at(ctx, 0, "rdi");
-            abi::emit_load_int_immediate(ctx.emitter, "rsi", code);
+            load_mixed_cell_at(ctx, 16, "rsi");
+            load_mixed_cell_at(ctx, 0, "rcx");
+            abi::emit_load_int_immediate(ctx.emitter, "rdi", left_tag);
+            abi::emit_load_int_immediate(ctx.emitter, "rdx", right_tag);
+            abi::emit_load_int_immediate(ctx.emitter, "r8", code);
         }
     }
-    abi::emit_call_label(ctx.emitter, "__rt_mixed_arith_operands");
+    abi::emit_call_label(ctx.emitter, "__rt_arith_operands_tp");
     abi::emit_release_temporary_stack(ctx.emitter, 32);
     Ok(())
+}
+
+/// Pushes one `%` / shift operand's payload word and returns its runtime tag: a boxed Mixed or
+/// string cell is tag 7 (a nested box the check peels), a raw float is tag 2 with its IEEE bits,
+/// a raw bool tag 3, null tag 8 and every other raw integer tag 0.
+fn push_arith_operand_payload(ctx: &mut FunctionContext<'_>, value: ValueId) -> Result<i64> {
+    let ir_type = ctx.value_ir_type(value)?;
+    let php_type = ctx.value_php_type(value)?;
+    ctx.load_value_to_result(value)?;
+    let tag = match (&ir_type, php_type.codegen_repr()) {
+        (IrType::F64, _) => {
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => ctx.emitter.instruction("fmov x0, d0"),        // the float's bits are the payload word
+                Arch::X86_64 => ctx.emitter.instruction("movq rax, xmm0"),      // the float's bits are the payload word
+            }
+            2
+        }
+        (IrType::I64, PhpType::Bool) => 3,
+        (IrType::I64, PhpType::Void | PhpType::Never) => {
+            abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
+            8
+        }
+        (IrType::I64, _) => 0,
+        _ => 7,
+    };
+    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    Ok(tag)
 }
 
 /// Records the call just emitted in the numeric call-site table, so a warning or a throw the
