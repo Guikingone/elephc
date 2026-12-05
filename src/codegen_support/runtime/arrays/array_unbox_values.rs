@@ -135,6 +135,20 @@ pub fn emit_array_unbox_values(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the hash
     emitter.instruction("bl __rt_array_is_list");                               // are its keys 0..n-1 in insertion order?
     emitter.instruction("cbz x0, __rt_array_unbox_values_done");                // keyed hashes stay hashes
+    // A packed slot cannot carry a PHP reference: a hash holding a reference cell (tag 11)
+    // stays a hash, which list-typed consumers already walk through the promoted-hash path.
+    emitter.instruction("str xzr, [sp, #24]");                                  // start the reference scan cursor
+    emitter.label("__rt_array_unbox_values_ref_scan");
+    emitter.instruction("ldr x0, [sp, #0]");                                    // reload the hash
+    emitter.instruction("ldr x1, [sp, #24]");                                   // reload the cursor
+    emitter.instruction("bl __rt_hash_iter_next");                              // fetch the next entry
+    emitter.instruction("cmn x0, #1");                                          // end of the entries?
+    emitter.instruction("b.eq __rt_array_unbox_values_ref_free");               // no reference entry: pack the hash
+    emitter.instruction("str x0, [sp, #24]");                                   // save the next cursor
+    emitter.instruction("cmp x5, #11");                                         // is this entry a reference cell?
+    emitter.instruction("b.eq __rt_array_unbox_values_done");                   // reference entries keep the hash shape
+    emitter.instruction("b __rt_array_unbox_values_ref_scan");                  // keep scanning
+    emitter.label("__rt_array_unbox_values_ref_free");
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the hash
     emitter.instruction("ldr x0, [x0]");                                        // load its entry count
     emitter.instruction("str x0, [sp, #16]");                                   // keep the count
@@ -333,6 +347,20 @@ fn emit_array_unbox_values_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_array_is_list");                             // are its keys 0..n-1 in insertion order?
     emitter.instruction("test rax, rax");                                       // list-shaped?
     emitter.instruction("jz __rt_array_unbox_values_x86_done");                 // keyed hashes stay hashes
+    // A packed slot cannot carry a PHP reference: a hash holding a reference cell (tag 11)
+    // stays a hash, which list-typed consumers already walk through the promoted-hash path.
+    emitter.instruction("mov QWORD PTR [rbp - 32], 0");                         // start the reference scan cursor
+    emitter.label("__rt_array_unbox_values_x86_ref_scan");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the hash
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 32]");                       // reload the cursor
+    emitter.instruction("call __rt_hash_iter_next");                            // fetch the next entry
+    emitter.instruction("cmp rax, -1");                                         // end of the entries?
+    emitter.instruction("je __rt_array_unbox_values_x86_ref_free");             // no reference entry: pack the hash
+    emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // save the next cursor
+    emitter.instruction("cmp r9, 11");                                          // is this entry a reference cell?
+    emitter.instruction("je __rt_array_unbox_values_x86_done");                 // reference entries keep the hash shape
+    emitter.instruction("jmp __rt_array_unbox_values_x86_ref_scan");            // keep scanning
+    emitter.label("__rt_array_unbox_values_x86_ref_free");
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the hash
     emitter.instruction("mov rdi, QWORD PTR [rdi]");                            // load its entry count
     emitter.instruction("mov QWORD PTR [rbp - 24], rdi");                       // keep the count
