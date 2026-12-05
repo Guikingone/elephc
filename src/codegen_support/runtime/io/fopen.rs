@@ -206,6 +206,22 @@ fn emit_fopen_body(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("stp x29, x30, [sp, #32]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #32");                                    // establish new frame pointer
 
+    // -- an RFC 2397 "data:" URL is decoded in memory, never opened as a file --
+    emitter.instruction("cmp x2, #5");                                          // room for "data:"?
+    emitter.instruction("b.lt __rt_fopen_not_data");                            // no
+    emitter.instruction("ldr w9, [x1]");                                        // first four path bytes
+    abi::emit_load_int_immediate(emitter, "x10", i64::from_le_bytes(*b"data\0\0\0\0"));
+    emitter.instruction("cmp w9, w10");                                         // "data"?
+    emitter.instruction("b.ne __rt_fopen_not_data");                            // no
+    emitter.instruction("ldrb w9, [x1, #4]");                                   // fifth byte
+    emitter.instruction("cmp w9, #58");                                         // ':'?
+    emitter.instruction("b.ne __rt_fopen_not_data");                            // no
+    emitter.instruction("bl __rt_data_uri_open");                               // x0 = descriptor or -1 (already warned)
+    emitter.instruction("cmp x0, #0");                                          // failed?
+    emitter.instruction("b.lt __rt_fopen_return");                              // return the failure
+    emitter.instruction("b __rt_fopen_opened");                                 // clear the stale EOF state and return the descriptor
+    emitter.label("__rt_fopen_not_data");
+
     // -- recognise user-registered stream wrappers before opening a real file
     //    (Phase 10 dispatch v1: silent-false on match; the wrapper class is
     //    not yet invoked) --
@@ -496,6 +512,19 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer while fopen() uses stack locals for path and mode parsing
     emitter.instruction("mov rbp, rsp");                                        // establish a stable frame base for the temporary pathname and mode spill slots
     emitter.instruction("sub rsp, 32");                                         // reserve aligned stack space for the saved mode pair, cstring path, and cstring mode pointers
+
+    // -- an RFC 2397 "data:" URL is decoded in memory, never opened as a file --
+    emitter.instruction("cmp rdx, 5");                                          // room for "data:"?
+    emitter.instruction("jl __rt_fopen_not_data_x86");                          // no
+    emitter.instruction("cmp DWORD PTR [rax], 0x61746164");                     // "data"?
+    emitter.instruction("jne __rt_fopen_not_data_x86");                         // no
+    emitter.instruction("cmp BYTE PTR [rax + 4], 58");                          // ':'?
+    emitter.instruction("jne __rt_fopen_not_data_x86");                         // no
+    emitter.instruction("call __rt_data_uri_open");                             // rax = descriptor or -1 (already warned)
+    emitter.instruction("test rax, rax");                                       // failed?
+    emitter.instruction("js __rt_fopen_return_x86");                            // return the failure
+    emitter.instruction("jmp __rt_fopen_opened_x86");                           // clear the stale EOF state and return the descriptor
+    emitter.label("__rt_fopen_not_data_x86");
 
     // -- recognise user-registered stream wrappers before opening a real file --
     emitter.instruction(&format!("mov r9d, {}", MIN_WRAPPER_SCHEME_LEN));       // wrapper scheme scan index: a one-letter scheme is never a wrapper

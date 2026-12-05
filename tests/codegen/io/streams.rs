@@ -9349,3 +9349,90 @@ var_dump(fopen("/etc", "w"));
     ];
     assert_eq!(normalized, expected);
 }
+
+/// RFC 2397 `data:` URLs read through `file_get_contents()` and `fopen()` like php -n: with or
+/// without `//`, plain (urldecoded, `+` is a space) or base64, with a media type and parameters,
+/// and php's `rfc2397: ...` reason for every malformed form. Literal and run-time URLs agree.
+#[test]
+fn test_data_uri_wrapper_follows_rfc2397_like_php() {
+    let out = compile_and_run_capture_php_stdout(
+        r#"<?php
+$urls = [
+    "data:,hello%20world",
+    "data://text/plain;base64,SGVsbG8gV29ybGQ=",
+    "data:text/plain;charset=utf-8;base64,SGk=",
+    "data:text/plain,a+b%41",
+    "data:text/plain;a=b;c=d,SGk=",
+    "data:;base64,",
+    "data:text/plain;base64,@@@",
+    "data:text/plain",
+    "data:text/plain;x,y",
+    "data:badmedia,abc",
+    "data:text/plain;base64;,abc",
+];
+foreach ($urls as $u) {
+    var_dump(file_get_contents($u));
+    $f = fopen($u, "r");
+    var_dump($f === false ? false : stream_get_contents($f));
+}
+var_dump(file_get_contents("data:,literal"));
+var_dump(file_get_contents("data:;base64,SGk="));
+var_dump(fread(fopen("data://text/plain,abc", "r"), 10));
+"#,
+    );
+    let normalized: String = out
+        .stdout
+        .lines()
+        .map(|line| match line.rfind(" in ") {
+            Some(at) if line.starts_with("Warning:") => format!("{} on line N", &line[..at]),
+            _ => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let expected = r#"string(11) "hello world"
+string(11) "hello world"
+string(11) "Hello World"
+string(11) "Hello World"
+string(2) "Hi"
+string(2) "Hi"
+string(4) "a bA"
+string(4) "a bA"
+string(4) "SGk="
+string(4) "SGk="
+string(0) ""
+string(0) ""
+
+Warning: file_get_contents(data:text/plain;base64,@@@): Failed to open stream: rfc2397: unable to decode on line N
+bool(false)
+
+Warning: fopen(data:text/plain;base64,@@@): Failed to open stream: rfc2397: unable to decode on line N
+bool(false)
+
+Warning: file_get_contents(data:text/plain): Failed to open stream: rfc2397: no comma in URL on line N
+bool(false)
+
+Warning: fopen(data:text/plain): Failed to open stream: rfc2397: no comma in URL on line N
+bool(false)
+
+Warning: file_get_contents(data:text/plain;x,y): Failed to open stream: rfc2397: illegal parameter on line N
+bool(false)
+
+Warning: fopen(data:text/plain;x,y): Failed to open stream: rfc2397: illegal parameter on line N
+bool(false)
+
+Warning: file_get_contents(data:badmedia,abc): Failed to open stream: rfc2397: illegal media type on line N
+bool(false)
+
+Warning: fopen(data:badmedia,abc): Failed to open stream: rfc2397: illegal media type on line N
+bool(false)
+
+Warning: file_get_contents(data:text/plain;base64;,abc): Failed to open stream: rfc2397: illegal parameter on line N
+bool(false)
+
+Warning: fopen(data:text/plain;base64;,abc): Failed to open stream: rfc2397: illegal parameter on line N
+bool(false)
+string(7) "literal"
+string(2) "Hi"
+string(3) "abc""#;
+    assert_eq!(normalized, expected);
+}

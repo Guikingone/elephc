@@ -110,7 +110,7 @@ fn emit_file_get_contents_bytes(
     // an unrecognised scheme still reaches the multiplexer and behaves as it does today.
     let literal_cannot_be_a_wrapper = path_literal
         .as_deref()
-        .is_some_and(|literal| !literal.contains("://"));
+        .is_some_and(|literal| !literal.contains("://") && !literal.starts_with("data:"));
     if path_literal.is_none() {
         publish_dynamic_phar_function_pointers(ctx);
     }

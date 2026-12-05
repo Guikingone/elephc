@@ -1318,7 +1318,10 @@ pub(crate) fn emit_runtime_data_fixed(
         ("_diag_wo_r_exist", "File exists"),
         ("_diag_wo_r_notdir", "Not a directory"),
         ("_diag_wo_r_isdir", "Is a directory"),
-    ] {
+    ]
+    .into_iter()
+    .chain(crate::codegen_support::runtime::io::DATA_URI_REASONS)
+    {
         out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii \"{text}\\n\"\n"));
     }
     out.push_str(".globl _simplexml_wrapper_init_message\n_simplexml_wrapper_init_message:\n    .ascii \"SimpleXMLElement is not properly initialized\"\n");

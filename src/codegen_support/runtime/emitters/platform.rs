@@ -54,6 +54,7 @@ pub(super) fn emit_platform_runtime(emitter: &mut Emitter, features: RuntimeFeat
     io::emit_format_sockaddr_in6(emitter);
     io::emit_format_sockaddr_unix(emitter);
     io::emit_data_stream(emitter);
+    io::emit_data_uri(emitter);
     io::emit_apply_stream_filter(emitter);
     io::emit_ftp(emitter);
     io::emit_http(emitter);

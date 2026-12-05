@@ -29,9 +29,6 @@ pub(crate) fn lower_fopen(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> 
             box_stream_fd_or_false_result(ctx, "fopen");
             return store_if_result(ctx, inst);
         }
-        if path.starts_with("data://") {
-            return lower_literal_data_fopen(ctx, inst, path);
-        }
         if path.starts_with("ftp://") {
             return lower_literal_ftp_fopen(ctx, inst, path);
         }
@@ -110,9 +107,6 @@ pub(super) fn emit_literal_fopen_result(
         abi::emit_call_label(ctx.emitter, "__rt_tmpfile");
         box_stream_fd_or_false_result(ctx, "fopen");
         return Ok(());
-    }
-    if path.starts_with("data://") {
-        return emit_literal_data_fopen_result(ctx, path);
     }
     if path.starts_with("ftp://") {
         return emit_literal_ftp_fopen_result(ctx, path);

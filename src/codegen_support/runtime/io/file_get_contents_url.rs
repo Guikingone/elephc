@@ -33,8 +33,21 @@ pub fn emit_file_get_contents_url(emitter: &mut Emitter, user_stream_wrapper: bo
     emitter.comment("--- runtime: file_get_contents_maybe_url ---");
     emitter.label_global("__rt_file_get_contents_maybe_url");
 
+    // -- an RFC 2397 "data:" URL is decoded in memory --
+    emitter.instruction("cmp x2, #5");                                          // room for "data:"?
+    emitter.instruction("b.lt __rt_fgc_url_not_data");                          // no
+    emitter.instruction("ldr w9, [x1]");                                        // first four URL bytes
+    abi::emit_load_int_immediate(emitter, "x10", i64::from_le_bytes(*b"data\0\0\0\0"));
+    emitter.instruction("cmp w9, w10");                                         // "data"?
+    emitter.instruction("b.ne __rt_fgc_url_not_data");                          // no
+    emitter.instruction("ldrb w9, [x1, #4]");                                   // fifth byte
+    emitter.instruction("cmp w9, #58");                                         // ':'?
+    emitter.instruction("b.ne __rt_fgc_url_not_data");                          // no
+    emitter.instruction("b __rt_data_uri_read");                                // tail-call the data: reader
+    emitter.label("__rt_fgc_url_not_data");
+
     // -- recognize http:// --
-    emitter.instruction("cmp x2, #7");                                          // URL long enough for "http://"?
+    emitter.instruction("cmp x2, #7");                                        // URL long enough for "http://"?
     emitter.instruction("b.lt __rt_fgc_url_check_https");                       // too short for http: try the next URL scheme
     emitter.instruction("ldrb w9, [x1, #0]");                                   // URL byte 0
     emitter.instruction("cmp w9, #0x68");                                       // 'h'
@@ -572,7 +585,17 @@ fn emit_file_get_contents_url_linux_x86_64(emitter: &mut Emitter, user_stream_wr
     emitter.comment("--- runtime: file_get_contents_maybe_url ---");
     emitter.label_global("__rt_file_get_contents_maybe_url");
 
-    emitter.instruction("cmp rdx, 7");                                          // URL long enough for "http://"?
+    // -- an RFC 2397 "data:" URL is decoded in memory --
+    emitter.instruction("cmp rdx, 5");                                          // room for "data:"?
+    emitter.instruction("jl __rt_fgc_url_not_data_x86");                        // no
+    emitter.instruction("cmp DWORD PTR [rax], 0x61746164");                     // "data"?
+    emitter.instruction("jne __rt_fgc_url_not_data_x86");                       // no
+    emitter.instruction("cmp BYTE PTR [rax + 4], 0x3a");                        // ':'?
+    emitter.instruction("jne __rt_fgc_url_not_data_x86");                       // no
+    emitter.instruction("jmp __rt_data_uri_read");                              // tail-call the data: reader
+    emitter.label("__rt_fgc_url_not_data_x86");
+
+    emitter.instruction("cmp rdx, 7");                                        // URL long enough for "http://"?
     emitter.instruction("jl __rt_fgc_url_check_https_x86");                     // too short for http: try the next URL scheme
     emitter.instruction("cmp BYTE PTR [rax + 0], 0x68");                        // 'h'
     emitter.instruction("jne __rt_fgc_url_check_https_x86");                    // not http://
