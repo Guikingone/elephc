@@ -669,6 +669,21 @@ impl Checker {
         {
             return true;
         }
+        // A plain scalar declaration is a raw cell with room for that scalar only. php checks a
+        // by-reference parameter's type on entry and then lets the body store ANYTHING, so a
+        // store of any other known type (null, a string into an `int`, an int into a `float`)
+        // has no place in it: the cell would read null back as its sentinel
+        // (`int(9223372036854775806)`) or lose the value's type. An UNKNOWN (`mixed`) store
+        // keeps the evidence rule below.
+        if matches!(
+            declared,
+            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+        )
+            && !matches!(stored, PhpType::Mixed)
+            && stored != declared
+        {
+            return true;
+        }
         match self.merged_assignment_type(declared, stored) {
             None => true,
             // An UNKNOWN value stored into a declared CONTAINER is not evidence. `mixed` is what
