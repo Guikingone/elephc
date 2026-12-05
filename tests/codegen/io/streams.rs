@@ -9496,3 +9496,40 @@ string(2) "Hi"
 string(3) "abc""#;
     assert_eq!(normalized, expected);
 }
+
+/// A user wrapper whose `stream_open` returns false fails with php's
+/// `"<Class>::stream_open" call failed`, and the same wrapper behind `php://filter` fails in the
+/// filter wrapper (`operation failed`, reported once for the whole URL). Expected output is
+/// `php -n` 8.5.10.
+#[test]
+fn test_user_wrapper_open_failure_wording_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class W { public $context; function stream_open($p, $m, $o, &$op) { trigger_error("w warn", E_USER_WARNING); return false; } }
+stream_wrapper_register("fw", "W");
+set_error_handler(function($n, $m) { echo "H:$m\n"; return true; });
+var_dump(fopen("fw://x", "r"));
+var_dump(fopen("php://filter/resource=fw://x", "r"));
+"#,
+    );
+    assert_eq!(
+        out,
+        "H:w warn\nH:fopen(fw://x): Failed to open stream: \"W::stream_open\" call failed\nbool(false)\nH:w warn\nH:fopen(php://filter/resource=fw://x): Failed to open stream: operation failed\nbool(false)\n"
+    );
+}
+
+/// php's `data:` wrapper opens a hidden inner stream, so each `data:` fopen consumes two
+/// resource ids; plain streams after it follow. Ids are from `php -n` 8.5.10 (5, 7, 9, 10).
+#[test]
+fn test_data_uri_fopen_takes_two_resource_ids_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+$a = fopen("data:text/plain;base64,SGVsbG8=", "r");
+$b = fopen("data:,hi", "r");
+$c = fopen("php://memory", "r+");
+$d = fopen(__FILE__, "r");
+echo (int)$a, ",", (int)$b, ",", (int)$c, ",", (int)$d, "\n";
+"#,
+    );
+    assert_eq!(out, "5,7,9,10\n");
+}

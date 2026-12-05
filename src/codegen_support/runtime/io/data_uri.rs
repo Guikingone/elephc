@@ -242,6 +242,10 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x0, x1");                                          // payload pointer
     emitter.instruction("mov x1, x2");                                          // payload length
     emitter.instruction("bl __rt_data_stream");                                 // back it with a readable stream
+    emitter.instruction("cmp x0, #0");                                          // did the stream open?
+    emitter.instruction("b.lt __rt_data_uri_open_ret");                         // no: nothing was allocated
+    emitter.instruction("mov x9, #1");                                          // php's data: wrapper opens a hidden inner stream right after the outer one
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_resource_id_skip", 0);       // the next minted id is followed by one skipped id
     emitter.instruction("b __rt_data_uri_open_ret");                            // return the descriptor
     emitter.label("__rt_data_uri_open_fail");
     emitter.instruction("ldp x1, x2, [sp, #0]");                                // the URL
@@ -551,6 +555,10 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rdi, rax");                                        // payload pointer
     emitter.instruction("mov rsi, rdx");                                        // payload length
     emitter.instruction("call __rt_data_stream");                               // back it with a readable stream
+    emitter.instruction("test rax, rax");                                       // did the stream open?
+    emitter.instruction("js __rt_data_uri_open_ret");                           // no: nothing was allocated
+    emitter.instruction("mov r10, 1");                                          // php's data: wrapper opens a hidden inner stream right after the outer one
+    abi::emit_store_reg_to_symbol(emitter, "r10", "_resource_id_skip", 0);      // the next minted id is followed by one skipped id
     emitter.instruction("jmp __rt_data_uri_open_ret");                          // return the descriptor
     emitter.label("__rt_data_uri_open_fail");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the URL pointer

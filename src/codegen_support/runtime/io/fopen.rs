@@ -55,8 +55,9 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("b.ne __rt_open_failed_loud");                      // no: report the failure
         emitter.instruction("ret");                                             // yes: the outer stream reports once, like php
         emitter.label("__rt_open_failed_loud");
-        emitter.instruction("sub sp, sp, #48");                                 // reserve the spilled path/reason and the return address
-        emitter.instruction("str x30, [sp, #40]");                              // save the return address across the warning calls
+        emitter.instruction("sub sp, sp, #64");                                 // reserve the spilled path/reason/class and the return address
+        emitter.instruction("str x30, [sp, #48]");                              // save the return address across the warning calls
+        emitter.instruction("stp x5, x6, [sp, #32]");                           // spill the wrapper class (used when the reason pointer is null)
         emitter.instruction("stp x1, x2, [sp, #0]");                            // spill the failing path
         emitter.instruction("stp x3, x4, [sp, #16]");                           // spill the reason text
         abi::emit_load_symbol_to_reg(emitter, "x9", "_wrapper_open_fn", 0);
@@ -89,9 +90,18 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("mov x2, #26");                                     // strlen("): Failed to open stream: ")
         emitter.instruction(frag);                                              // "): Failed to open stream: "
         emitter.instruction("ldp x1, x2, [sp, #16]");                           // reload the reason text
+        emitter.instruction("cbnz x1, __rt_open_failed_plain");                 // a fixed reason: dispatch it as is
+        abi::emit_symbol_address(emitter, "x1", "_diag_wo_q");
+        emitter.instruction("mov x2, #1");                                      // strlen("\"")
+        emitter.instruction(frag);                                              // opening quote
+        emitter.instruction("ldp x1, x2, [sp, #32]");                           // reload the wrapper class name
+        emitter.instruction(frag);                                              // the class name
+        abi::emit_symbol_address(emitter, "x1", "_diag_wo_callfail");
+        emitter.instruction("mov x2, #27");                                     // strlen("::stream_open\" call failed\n")
+        emitter.label("__rt_open_failed_plain");
         emitter.instruction(done);                                              // finish and dispatch the warning
-        emitter.instruction("ldr x30, [sp, #40]");                              // restore the return address
-        emitter.instruction("add sp, sp, #48");                                 // release the spill area
+        emitter.instruction("ldr x30, [sp, #48]");                              // restore the return address
+        emitter.instruction("add sp, sp, #64");                                 // release the spill area
         emitter.instruction("ret");                                             // back to the opener
 
         emitter.blank();
@@ -106,8 +116,10 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("mov x4, #17");                                     // strlen("operation failed\n")
         emitter.instruction("b __rt_open_failed");                              // report through the shared formatter
         emitter.label("__rt_wrapper_open_failed_user");
-        abi::emit_symbol_address(emitter, "x3", "_diag_wo_r_noent");
-        emitter.instruction("mov x4, #26");                                     // strlen("No such file or directory\n")
+        emitter.instruction("mov x5, x3");                                      // hand the class name over as the formatted reason's input
+        emitter.instruction("mov x6, x4");                                      // class name length
+        emitter.instruction("mov x3, #0");                                      // a null reason pointer asks for `"<Class>::stream_open" call failed`
+        emitter.instruction("mov x4, #0");                                      // no fixed reason length
         emitter.instruction("b __rt_open_failed");                              // report through the shared formatter
 
         emitter.blank();
@@ -119,10 +131,19 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("add x2, x2, #1");                                  // count it
         emitter.instruction("b __rt_errno_open_failed_len");                    // keep scanning
         emitter.label("__rt_errno_open_failed_pick");
+        // A php:// URL the program could not serve fails in php's own wrapper: "operation failed".
+        for (index, byte) in b"php://".iter().enumerate() {
+            emitter.instruction(&format!("ldrb w9, [x1, #{}]", index));         // next byte of the path
+            emitter.instruction(&format!("cmp w9, #{}", byte));                 // does it spell php:// so far?
+            emitter.instruction("b.ne __rt_errno_open_failed_notphp");          // no: a plain filesystem failure
+        }
+        emitter.instruction("b __rt_errno_open_failed_opfail");                 // a php:// URL
+        emitter.label("__rt_errno_open_failed_notphp");
         for (code, label, _, _) in OPEN_ERRNO_REASONS {
             emitter.instruction(&format!("cmp x0, #{}", code));                 // is it this errno?
             emitter.instruction(&format!("b.eq __rt_errno_open_failed_{}", label)); // yes: its strerror text
         }
+        emitter.label("__rt_errno_open_failed_opfail");
         abi::emit_symbol_address(emitter, "x3", "_diag_wo_r_op");
         emitter.instruction("mov x4, #17");                                     // strlen("operation failed\n"): any other cause
         emitter.instruction("b __rt_open_failed");                              // report through the shared formatter
@@ -133,16 +154,18 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
             emitter.instruction("b __rt_open_failed");                          // report through the shared formatter
         }
     } else {
-        abi::emit_load_symbol_to_reg(emitter, "r9", "_wrapper_open_fn", 0);
-        emitter.instruction("cmp r9, 5");                                       // is the opener quiet (a nested php://filter resource)?
+        abi::emit_load_symbol_to_reg(emitter, "r11", "_wrapper_open_fn", 0);
+        emitter.instruction("cmp r11, 5");                                      // is the opener quiet (a nested php://filter resource)?
         emitter.instruction("jne __rt_open_failed_loud");                       // no: report the failure
         emitter.instruction("ret");                                             // yes: the outer stream reports once, like php
         emitter.label("__rt_open_failed_loud");
-        emitter.instruction("sub rsp, 56");                                     // spill area, 16-byte aligned with the return address
+        emitter.instruction("sub rsp, 72");                                     // spill area, 16-byte aligned with the return address
         emitter.instruction("mov QWORD PTR [rsp + 0], rdi");                    // spill the path pointer
         emitter.instruction("mov QWORD PTR [rsp + 8], rsi");                    // spill the path length
         emitter.instruction("mov QWORD PTR [rsp + 16], rdx");                   // spill the reason pointer
         emitter.instruction("mov QWORD PTR [rsp + 24], rcx");                   // spill the reason length
+        emitter.instruction("mov QWORD PTR [rsp + 32], r8");                    // spill the wrapper class pointer (used when the reason pointer is null)
+        emitter.instruction("mov QWORD PTR [rsp + 40], r9");                    // spill the wrapper class length
         abi::emit_load_symbol_to_reg(emitter, "r9", "_wrapper_open_fn", 0);
         abi::emit_symbol_address(emitter, "rdi", "_diag_wo_fopen");
         emitter.instruction("mov esi, 15");                                     // strlen("Warning: fopen(")
@@ -175,8 +198,19 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction(frag);                                              // "): Failed to open stream: "
         emitter.instruction("mov rdi, QWORD PTR [rsp + 16]");                   // reload the reason pointer
         emitter.instruction("mov rsi, QWORD PTR [rsp + 24]");                   // reload the reason length
+        emitter.instruction("test rdi, rdi");                                   // a null reason pointer asks for the call-failed wording
+        emitter.instruction("jnz __rt_open_failed_plain");                      // a fixed reason: dispatch it as is
+        abi::emit_symbol_address(emitter, "rdi", "_diag_wo_q");
+        emitter.instruction("mov esi, 1");                                      // strlen("\"")
+        emitter.instruction(frag);                                              // opening quote
+        emitter.instruction("mov rdi, QWORD PTR [rsp + 32]");                   // reload the wrapper class name
+        emitter.instruction("mov rsi, QWORD PTR [rsp + 40]");                   // class name length
+        emitter.instruction(frag);                                              // the class name
+        abi::emit_symbol_address(emitter, "rdi", "_diag_wo_callfail");
+        emitter.instruction("mov esi, 27");                                     // strlen("::stream_open\" call failed\n")
+        emitter.label("__rt_open_failed_plain");
         emitter.instruction(done);                                              // finish and dispatch the warning
-        emitter.instruction("add rsp, 56");                                     // release the spill area
+        emitter.instruction("add rsp, 72");                                     // release the spill area
         emitter.instruction("ret");                                             // back to the opener
 
         emitter.blank();
@@ -191,8 +225,10 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("mov ecx, 17");                                     // strlen("operation failed\n")
         emitter.instruction("jmp __rt_open_failed");                            // report through the shared formatter
         emitter.label("__rt_wrapper_open_failed_user");
-        abi::emit_symbol_address(emitter, "rdx", "_diag_wo_r_noent");
-        emitter.instruction("mov ecx, 26");                                     // strlen("No such file or directory\n")
+        emitter.instruction("mov r8, rdx");                                     // hand the class name over as the formatted reason's input
+        emitter.instruction("mov r9, rcx");                                     // class name length
+        emitter.instruction("xor edx, edx");                                    // a null reason pointer asks for `"<Class>::stream_open" call failed`
+        emitter.instruction("xor ecx, ecx");                                    // no fixed reason length
         emitter.instruction("jmp __rt_open_failed");                            // report through the shared formatter
 
         emitter.blank();
@@ -204,10 +240,18 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
         emitter.instruction("add rsi, 1");                                      // count the byte
         emitter.instruction("jmp __rt_errno_open_failed_len");                  // keep scanning
         emitter.label("__rt_errno_open_failed_pick");
+        // A php:// URL the program could not serve fails in php's own wrapper: "operation failed".
+        for (index, byte) in b"php://".iter().enumerate() {
+            emitter.instruction(&format!("cmp BYTE PTR [rdi + {}], {}", index, byte)); // does the path spell php:// so far?
+            emitter.instruction("jne __rt_errno_open_failed_notphp");           // no: a plain filesystem failure
+        }
+        emitter.instruction("jmp __rt_errno_open_failed_opfail");               // a php:// URL
+        emitter.label("__rt_errno_open_failed_notphp");
         for (code, label, _, _) in OPEN_ERRNO_REASONS {
             emitter.instruction(&format!("cmp r8, {}", code));                  // is it this errno?
             emitter.instruction(&format!("je __rt_errno_open_failed_{}", label)); // yes: its strerror text
         }
+        emitter.label("__rt_errno_open_failed_opfail");
         abi::emit_symbol_address(emitter, "rdx", "_diag_wo_r_op");
         emitter.instruction("mov ecx, 17");                                     // strlen("operation failed\n"): any other cause
         emitter.instruction("jmp __rt_open_failed");                            // report through the shared formatter

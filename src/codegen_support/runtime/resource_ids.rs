@@ -175,6 +175,10 @@ fn emit_resource_id_mint_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x0, [x11, x14, lsl #3]");                          // bind the slot to this native payload
     emitter.instruction("str x9, [x12, x14, lsl #3]");                          // store the freshly minted id for that payload
     emitter.instruction("add x9, x9, #1");                                      // advance the never-used id cursor
+    abi::emit_symbol_address(emitter, "x10", "_resource_id_skip");
+    emitter.instruction("ldr x11, [x10]");                                      // ids a hidden inner stream took right after this one (php's data: wrapper)
+    emitter.instruction("add x9, x9, x11");                                     // skip them
+    emitter.instruction("str xzr, [x10]");                                      // the skip is consumed
     emitter.instruction("str x9, [x13]");                                       // publish the advanced cursor
 
     emitter.label("__rt_resource_id_mint_done");
@@ -322,6 +326,9 @@ fn emit_resource_id_mint_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [r8 + rsi * 8], rax");                   // bind the slot to this native payload
     emitter.instruction("mov QWORD PTR [r9 + rsi * 8], r11");                   // store the freshly minted id for that payload
     emitter.instruction("add r11, 1");                                          // advance the never-used id cursor
+    abi::emit_symbol_address(emitter, "rsi", "_resource_id_skip");
+    emitter.instruction("add r11, QWORD PTR [rsi]");                            // ids a hidden inner stream took right after this one (php's data: wrapper)
+    emitter.instruction("mov QWORD PTR [rsi], 0");                              // the skip is consumed
     emitter.instruction("mov QWORD PTR [r10], r11");                            // publish the advanced cursor
 
     emitter.label("__rt_resource_id_mint_done_x86");

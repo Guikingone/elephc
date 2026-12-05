@@ -1050,6 +1050,7 @@ pub(crate) fn emit_runtime_data_fixed(
     // and for `php -r`. elephc already renders STDIN/STDOUT/STDERR as 1/2/3, so
     // starting user resources at 5 reproduces reference numbering end to end.
     out.push_str(".globl _resource_id_next\n_resource_id_next:\n    .quad 5\n");
+    out.push_str(".globl _resource_id_skip\n_resource_id_skip:\n    .quad 0\n");
     out.push_str(&format!(".globl _heap_max\n_heap_max:\n    .quad {}\n", heap_size));
     out.push_str(&format!(
         ".globl _heap_limit\n_heap_limit:\n    .quad {}\n",
@@ -1312,6 +1313,9 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _diag_wo_readfile\n_diag_wo_readfile:\n    .ascii \"Warning: readfile(\"\n");
     out.push_str(".globl _diag_wo_copy\n_diag_wo_copy:\n    .ascii \"Warning: copy(\"\n");
     out.push_str(".globl _diag_wo_mid\n_diag_wo_mid:\n    .ascii \"): Failed to open stream: \"\n");
+    // A user wrapper whose stream_open refused: `"<Class>::stream_open" call failed`.
+    out.push_str(".globl _diag_wo_q\n_diag_wo_q:\n    .ascii \"\\\"\"\n");
+    out.push_str(".globl _diag_wo_callfail\n_diag_wo_callfail:\n    .ascii \"::stream_open\\\" call failed\\n\"\n");
     for (symbol, text) in [
         ("_diag_wo_r_op", "operation failed"),
         ("_diag_wo_r_noent", "No such file or directory"),
