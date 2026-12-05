@@ -1152,6 +1152,45 @@ u([]);
     );
 }
 
+/// The spread forms of `array_merge()` keep reference elements too, as in php: both
+/// `array_merge($a, ...$rest)` and `array_merge(...$all)` hand an operand holding a reference to
+/// the prelude's reference-binding twin, while reference-free spreads stay by value. Expected
+/// output is verbatim `php -n`.
+#[test]
+fn test_gradual_array_merge_spread_keeps_reference_elements() {
+    let out = compile_and_run(
+        r#"<?php
+function s(array $a, array ...$rest) { return array_merge($a, ...$rest); }
+function o(array ...$all) { return array_merge(...$all); }
+$x = 1;
+$a = [&$x, 5];
+$r = s($a, [2]);
+$x = 9;
+echo json_encode($r), "\n";
+$r2 = s([2], $a, [3]);
+$x = 10;
+echo json_encode($r2), "\n";
+$r3 = o($a, [7]);
+$x = 11;
+echo json_encode($r3), "\n";
+$r4 = o([7], ['k' => 1], $a);
+$x = 12;
+echo json_encode($r4), "\n";
+$y = 1;
+$l = [1];
+$l[] = &$y;
+$r5 = o($l);
+$y = 8;
+echo json_encode($r5), "\n";
+echo json_encode(o([1, 2], [3])), json_encode(s([1], [2], [3])), json_encode(o()), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "[9,5,2]\n[2,10,5,3]\n[11,5,7]\n{\"0\":7,\"k\":1,\"1\":12,\"2\":5}\n[1,8]\n[1,2,3][1,2,3][]\n"
+    );
+}
+
 /// `array_unique()` is linear: quadrupling the list costs about four times as much, not sixteen.
 /// The backward scan it replaced compared every element with every earlier one. Each size is
 /// timed three times and the fastest run kept, so a loaded machine cannot fake the ratio; a

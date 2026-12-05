@@ -23,7 +23,7 @@
 use crate::optimize::reachability::PreludeInventory;
 use crate::parser::ast::{Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
-    e_array, e_call, e_concat_all, e_int, e_new, e_not, e_post_inc, e_str, e_var, function,
+    e_array, e_bool, e_call, e_concat_all, e_int, e_new, e_not, e_post_inc, e_str, e_var, function,
     php_semantics_declarations, s_assign, s_bind_or_copy, s_dispatch_unless_any, s_expr, s_foreach, s_if,
     s_return, s_throw, t_array, t_mixed,
 };
@@ -70,8 +70,10 @@ pub(crate) fn declarations() -> Program {
             fixed_arity(GRADUAL_ARRAY_MERGE_FIVE_NAME, 5, true),
             fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6, false),
             fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6, true),
-            first_and_spread(),
-            only_spread(),
+            first_and_spread(false),
+            first_and_spread(true),
+            only_spread(false),
+            only_spread(true),
         ]
     })
 }
@@ -172,7 +174,7 @@ fn fixed_arity(name: &str, arity: usize, byref: bool) -> Stmt {
 }
 
 /// The loop over a spread operand's arrays: each is checked at its 1-based position, then merged.
-fn merge_each_spread_array(spread: &str) -> Stmt {
+fn merge_each_spread_array(spread: &str, byref: bool) -> Stmt {
     s_foreach(
         e_var(spread),
         None,
@@ -180,42 +182,87 @@ fn merge_each_spread_array(spread: &str) -> Stmt {
         vec![
             s_expr(e_post_inc("position")),
             check_operand(e_var("array"), e_var("position")),
-            merge_into("array", false),
+            merge_into("array", byref),
         ],
     )
 }
 
+/// The plain spread helper's hand-off to its `_refs` twin: `$refs = <first holds a reference>;
+/// foreach ($<spread> as $array) { if (is_array($array)) { if (__elephc_array_has_refs($array)) {
+/// $refs = true; } } } if ($refs) { return <twin>(<params>); }`. Same contract as
+/// `s_dispatch_unless_any`: a spread whose arrays hold no reference never runs a binding.
+fn spread_dispatch(first: Option<&str>, spread: &str, refs_name: &str, params: &[&str]) -> Vec<Stmt> {
+    let initial = match first {
+        Some(first) => e_call("__elephc_array_has_refs", vec![e_var(first)]),
+        None => e_bool(false),
+    };
+    vec![
+        s_assign("refs", initial),
+        s_foreach(
+            e_var(spread),
+            None,
+            "operand",
+            vec![s_if(
+                e_call("is_array", vec![e_var("operand")]),
+                vec![s_if(
+                    e_call("__elephc_array_has_refs", vec![e_var("operand")]),
+                    vec![s_assign("refs", e_bool(true))],
+                    vec![],
+                    None,
+                )],
+                vec![],
+                None,
+            )],
+        ),
+        s_if(
+            e_var("refs"),
+            vec![s_return(e_call(refs_name, params.iter().map(|p| e_var(p)).collect()))],
+            vec![],
+            None,
+        ),
+    ]
+}
+
 /// `__elephc_array_merge_gradual_spread(mixed $first, mixed $rest): array`, for
-/// `array_merge($first, ...$rest)`.
-fn first_and_spread() -> Stmt {
-    function(GRADUAL_ARRAY_MERGE_SPREAD_NAME)
+/// `array_merge($first, ...$rest)`. `byref` builds the `_refs` twin.
+fn first_and_spread(byref: bool) -> Stmt {
+    let refs_name = format!("{GRADUAL_ARRAY_MERGE_SPREAD_NAME}_refs");
+    let name = if byref { refs_name.as_str() } else { GRADUAL_ARRAY_MERGE_SPREAD_NAME };
+    let mut body = vec![check_operand(e_var("first"), e_int(1))];
+    if !byref {
+        body.extend(spread_dispatch(Some("first"), "rest", &refs_name, &["first", "rest"]));
+    }
+    body.extend([
+        s_assign("position", e_int(1)),
+        s_assign("merged", e_array(vec![])),
+        merge_into("first", byref),
+        merge_each_spread_array("rest", byref),
+        s_return(e_var("merged")),
+    ]);
+    function(name)
         .param("first", t_mixed())
         .param("rest", t_mixed())
         .returns(t_array())
-        .body(vec![
-            check_operand(e_var("first"), e_int(1)),
-            s_assign("position", e_int(1)),
-            s_assign("merged", e_array(vec![])),
-            merge_into("first", false),
-            merge_each_spread_array("rest"),
-            s_return(e_var("merged")),
-        ])
+        .body(body)
         .build()
 }
 
 /// `__elephc_array_merge_gradual_only_spread(mixed $arrays): array`, for
-/// `array_merge(...$arrays)`.
-fn only_spread() -> Stmt {
-    function(GRADUAL_ARRAY_MERGE_ONLY_SPREAD_NAME)
-        .param("arrays", t_mixed())
-        .returns(t_array())
-        .body(vec![
-            s_assign("position", e_int(0)),
-            s_assign("merged", e_array(vec![])),
-            merge_each_spread_array("arrays"),
-            s_return(e_var("merged")),
-        ])
-        .build()
+/// `array_merge(...$arrays)`. `byref` builds the `_refs` twin.
+fn only_spread(byref: bool) -> Stmt {
+    let refs_name = format!("{GRADUAL_ARRAY_MERGE_ONLY_SPREAD_NAME}_refs");
+    let name = if byref { refs_name.as_str() } else { GRADUAL_ARRAY_MERGE_ONLY_SPREAD_NAME };
+    let mut body = Vec::new();
+    if !byref {
+        body.extend(spread_dispatch(None, "arrays", &refs_name, &["arrays"]));
+    }
+    body.extend([
+        s_assign("position", e_int(0)),
+        s_assign("merged", e_array(vec![])),
+        merge_each_spread_array("arrays", byref),
+        s_return(e_var("merged")),
+    ]);
+    function(name).param("arrays", t_mixed()).returns(t_array()).body(body).build()
 }
 
 /// Prepends the gradual `array_merge()` prelude when the program references `array_merge`.
