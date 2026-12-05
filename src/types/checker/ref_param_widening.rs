@@ -104,6 +104,7 @@ impl Checker {
                 self.collect_widened_ref_params(&key, &params, &method.body, &mut widened);
             }
         }
+        self.widen_overflowing_int_ref_params(program, classes, &mut widened);
         let (escaping, property_bound) =
             self.propagate_widened_ref_params(program, classes, &mut widened);
         widen_override_families(classes, &mut widened);
@@ -768,7 +769,7 @@ impl Checker {
 /// For each by-reference parameter, the locals a `$a =& $b` between plain locals links to it, in
 /// either direction and transitively. Only the statement form binds here; closure bodies are not
 /// descended into, as everywhere in this pass.
-fn by_ref_alias_groups<'a>(body: &[Stmt], parameters: Vec<&'a str>) -> Vec<(&'a str, Vec<String>)> {
+pub(super) fn by_ref_alias_groups<'a>(body: &[Stmt], parameters: Vec<&'a str>) -> Vec<(&'a str, Vec<String>)> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     crate::parser::ast::visit::walk_nodes(body, &mut |node| {
         if let crate::parser::ast::visit::Node::Stmt(stmt) = node {
@@ -1303,7 +1304,7 @@ struct RefBody<'a> {
 }
 
 /// Whose class a method call's receiver names, when the call says.
-enum ReceiverClass {
+pub(super) enum ReceiverClass {
     /// `$this->m()`, `self::m()`, `static::m()`, `parent::m()`: the calling body's own chain.
     Own,
     /// `Foo::m()`.
@@ -1311,7 +1312,7 @@ enum ReceiverClass {
 }
 
 /// What a call reaches, as far as this pass can tell from syntax.
-enum CallTarget<'a> {
+pub(super) enum CallTarget<'a> {
     Function(String),
     Method {
         method: String,
@@ -1323,9 +1324,9 @@ enum CallTarget<'a> {
 }
 
 /// One call site: its target and its positional arguments.
-struct CallSite<'a> {
-    target: CallTarget<'a>,
-    args: &'a [Expr],
+pub(super) struct CallSite<'a> {
+    pub(super) target: CallTarget<'a>,
+    pub(super) args: &'a [Expr],
 }
 
 /// By-reference array builtins that work by position and renumber integer keys, and so cannot
@@ -1347,7 +1348,7 @@ const POSITIONAL_ARRAY_BUILTINS: &[&str] = &[
 /// forward inside a `[$a, $b] = f($p)`, a `yield`, a `match` arm or a property array write, and a
 /// missed fact costs a wrong value. Closure bodies and nested declarations are not entered, for
 /// the reason `collect_local_stores` gives: their variables are their own.
-fn for_each_call<'a>(stmts: &'a [Stmt], visit: &mut dyn FnMut(CallSite<'a>)) {
+pub(super) fn for_each_call<'a>(stmts: &'a [Stmt], visit: &mut dyn FnMut(CallSite<'a>)) {
     use crate::parser::ast::visit::{walk_nodes, Node};
     // Pre-order: the nodes of a skipped body follow its owner, so they are counted off.
     let mut skip = 0usize;

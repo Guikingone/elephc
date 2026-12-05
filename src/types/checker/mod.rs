@@ -83,6 +83,7 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
+mod ref_param_overflow;
 mod ref_param_widening;
 mod promotable_arrays;
 mod array_layout_changes;

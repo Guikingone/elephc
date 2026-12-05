@@ -42,6 +42,32 @@ int(2)\nint(2)\nNULL\nNULL\nint(2)\nint(2)\n"
     );
 }
 
+/// An `int &$x` that can overflow follows the rule int locals follow: it stays a raw cell only
+/// when every observation is an int, and otherwise promotes to float at PHP_INT_MAX like php.
+/// It used to stop with "integer overflow in arithmetic whose result is used as an int".
+#[test]
+fn test_ref_param_overflow_promotes_when_observed() {
+    let out = compile_and_run(
+        r#"<?php
+function inc(int &$x) { $x++; var_dump($x); }
+function add(int &$x) { $x += 1; var_dump($x); }
+function bump(int &$x) { $x++; }
+function bump_loop(int &$x, int $n) { for ($i = 0; $i < $n; $i++) { $x++; } }
+$c = PHP_INT_MAX; inc($c); var_dump($c);
+$d = PHP_INT_MAX; add($d); var_dump($d);
+$e = PHP_INT_MAX; bump($e); var_dump($e);
+$f = 5; bump_loop($f, 1000); echo $f, "\n";
+$g = 0; bump($g); bump($g); $h = $g + 1; echo $h, "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "float(9.223372036854776E+18)\nfloat(9.223372036854776E+18)\n\
+float(9.223372036854776E+18)\nfloat(9.223372036854776E+18)\n\
+float(9.223372036854776E+18)\n1005\n3\n"
+    );
+}
+
 /// `function t(int &$x) { $a =& $x; $a = "s"; }` exited 139 and `array &$x` was refused with
 /// "cannot reassign $a from array to string".
 #[test]
