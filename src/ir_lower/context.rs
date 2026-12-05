@@ -6848,6 +6848,14 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         ) {
             return true;
         }
+        // A body that runs `eval` widens every local to boxed Mixed at finalization, after this
+        // load was lowered against the concrete slot: the load then unboxes a retained descriptor
+        // (`emit_mixed_local_to_owned_callable_descriptor`), so a callable read is an owner here
+        // already. Reading it as a borrow leaked one count per read (`WeakReference::create($f)`
+        // kept a closure alive after the last `unset($f)`).
+        if self.body_contains_eval && result_type == PhpType::Callable {
+            return true;
+        }
         matches!(storage_type, PhpType::Mixed | PhpType::Union(_))
             && matches!(result_type, PhpType::Str | PhpType::Callable)
     }
