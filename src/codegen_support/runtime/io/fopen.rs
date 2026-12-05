@@ -50,6 +50,11 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
     let frag = if arm { "bl __rt_diag_warning_fragment" } else { "call __rt_diag_warning_fragment" };
     let done = if arm { "bl __rt_diag_warning" } else { "call __rt_diag_warning" };
     if arm {
+        abi::emit_load_symbol_to_reg(emitter, "x9", "_wrapper_open_fn", 0);
+        emitter.instruction("cmp x9, #5");                                      // is the opener quiet (a nested php://filter resource)?
+        emitter.instruction("b.ne __rt_open_failed_loud");                      // no: report the failure
+        emitter.instruction("ret");                                             // yes: the outer stream reports once, like php
+        emitter.label("__rt_open_failed_loud");
         emitter.instruction("sub sp, sp, #48");                                 // reserve the spilled path/reason and the return address
         emitter.instruction("str x30, [sp, #40]");                              // save the return address across the warning calls
         emitter.instruction("stp x1, x2, [sp, #0]");                            // spill the failing path
@@ -128,6 +133,11 @@ fn emit_open_failed_routines(emitter: &mut Emitter) {
             emitter.instruction("b __rt_open_failed");                          // report through the shared formatter
         }
     } else {
+        abi::emit_load_symbol_to_reg(emitter, "r9", "_wrapper_open_fn", 0);
+        emitter.instruction("cmp r9, 5");                                       // is the opener quiet (a nested php://filter resource)?
+        emitter.instruction("jne __rt_open_failed_loud");                       // no: report the failure
+        emitter.instruction("ret");                                             // yes: the outer stream reports once, like php
+        emitter.label("__rt_open_failed_loud");
         emitter.instruction("sub rsp, 56");                                     // spill area, 16-byte aligned with the return address
         emitter.instruction("mov QWORD PTR [rsp + 0], rdi");                    // spill the path pointer
         emitter.instruction("mov QWORD PTR [rsp + 8], rsi");                    // spill the path length

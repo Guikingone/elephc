@@ -356,6 +356,7 @@ pub(super) fn declarations(php_version: PhpVersion) -> Program {
             extern_fn("elephc_fileinfo_get_flags", "elephc_fileinfo").param("handle", CType::Int).returns(CType::Int).build(),
             extern_fn("elephc_runtime_stream_has_wrapper", "System").param("scheme", CType::Str).returns(CType::Int).build(),
             extern_fn("elephc_runtime_stream_reset_error", "System").build(),
+            extern_fn("elephc_runtime_stream_open_quiet", "System").param("quiet", CType::Int).build(),
             extern_fn("elephc_runtime_stream_error_code", "System").returns(CType::Int).build(),
             extern_fn("elephc_runtime_stream_tls_error", "System").returns(CType::Str).build(),
             extern_fn("elephc_fileinfo_network_error", "elephc_fileinfo").param("code", CType::Int).param("detail", CType::Str).returns(CType::Str).build(),

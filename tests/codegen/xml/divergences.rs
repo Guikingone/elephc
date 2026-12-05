@@ -260,7 +260,9 @@ try { var_dump(XMLWriter::toUri("/nonexistent-elephc-dir/x.xml")); } catch (Valu
         out.stdout
     );
     assert_eq!(
-        out.stderr.matches("Warning: fopen(): Failed to open stream").count(),
+        out.stderr
+            .matches("Warning: fopen(/nonexistent-elephc-dir/x.xml): Failed to open stream: No such file or directory")
+            .count(),
         3,
         "each failed open reports through the stream layer's fopen() warning: {}",
         out.stderr
