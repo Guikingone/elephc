@@ -775,7 +775,7 @@ pub(super) fn lower_runtime_dynamic_mixed_prop_get(
     let miss_no_stack_label = ctx.next_label("mixed_dyn_prop_get_miss_no_stack");
     let eval_done_label = ctx.next_label("mixed_dyn_prop_get_eval_done");
     let stdclass_label = ctx.next_label("mixed_dyn_prop_get_stdclass");
-    let match_labels = candidates
+    let own_match_labels = candidates
         .iter()
         .map(|candidate| {
             ctx.next_label(&format!(
@@ -790,8 +790,7 @@ pub(super) fn lower_runtime_dynamic_mixed_prop_get(
     // The arms are per CLASS, because the name is only known at run time; the declared (class,
     // name) probes above run first, so a name the class declares keeps its declared answer.
     let class_names = class_names_by_id(ctx);
-    let arm_owner = shared_read_arm_owners(ctx, &class_names, &candidates);
-    let match_labels = arm_owner.iter().map(|owner| match_labels[*owner].clone()).collect::<Vec<_>>();
+    let mut arm_owner = shared_read_arm_owners(ctx, &class_names, &candidates);
     let hash_arms = mixed_class_hash_arms(ctx, "", &magic_class_ids)?;
     let magic_labels = magic_arms
         .iter()
@@ -820,6 +819,15 @@ pub(super) fn lower_runtime_dynamic_mixed_prop_get(
     let row_found_label = ctx.next_label("mixed_dyn_prop_get_row_found");
     let row_miss_label = ctx.next_label("mixed_dyn_prop_get_row_miss");
     let is_rowed = |index: usize| row_plan.as_ref().is_some_and(|plan| plan.rowed[index]);
+    // A shared arm is emitted once, under its owner's label. When the row scan took the OWNER, the
+    // arm never gets a body, so each remaining member would branch to a label nothing defines:
+    // those members keep their own arm instead.
+    for index in 0..arm_owner.len() {
+        if !is_rowed(index) && is_rowed(arm_owner[index]) {
+            arm_owner[index] = index;
+        }
+    }
+    let match_labels = arm_owner.iter().map(|owner| own_match_labels[*owner].clone()).collect::<Vec<_>>();
 
     ctx.load_value_to_reg(object, abi::int_result_reg(ctx.emitter))?;
     abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
