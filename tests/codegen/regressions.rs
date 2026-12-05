@@ -103,6 +103,7 @@ mod demo_language_gaps;
 mod laravel_language_gaps;
 mod builtin_arity_errors;
 mod unpack_runtime_format;
+mod null_typed_flow;
 mod review_fixes;
 #[path = "regressions/symfony_backend_refusals.rs"]
 mod symfony_backend_refusals;
