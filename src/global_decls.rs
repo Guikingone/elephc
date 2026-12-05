@@ -47,8 +47,7 @@ use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
 /// assignment prelude and an enum method count like any named function — see the module preamble
 /// for why the expression descent is part of the contract.
 pub(crate) fn collect_global_var_names(statements: &[Stmt]) -> HashSet<String> {
-    let mut names = HashSet::default();
-    collect_in_body(statements, &mut names);
+    let mut names = collect_declared_global_var_names(statements);
     if declared_bodies_run_dynamic_php(statements) {
         // A function or method that runs `eval()` or a runtime `include` executes PHP text this
         // walk cannot see, and that text may write `global $g` (or `$GLOBALS['g']`) for ANY
@@ -77,6 +76,14 @@ pub(crate) fn collect_global_var_names(statements: &[Stmt]) -> HashSet<String> {
                 }),
         );
     }
+    names
+}
+
+/// The names some body declares `global` in the source, without the widening a body that runs
+/// dynamic PHP adds (see `collect_global_var_names`).
+pub(crate) fn collect_declared_global_var_names(statements: &[Stmt]) -> HashSet<String> {
+    let mut names = HashSet::default();
+    collect_in_body(statements, &mut names);
     names
 }
 
