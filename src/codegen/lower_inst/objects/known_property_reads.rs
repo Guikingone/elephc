@@ -83,7 +83,7 @@ pub(super) fn lower_object_prop_get_with_null_guard(
     abi::emit_jump(ctx.emitter, &done_label);
 
     ctx.emitter.label(&null_label);
-    if inst.op != Op::NullsafePropGet {
+    if inst.op != Op::NullsafePropGet && !super::property_resolution::is_compound_self_read(inst) {
         emit_property_on_null_warning(ctx, property);
     }
     // Property reads keep the legacy zero-float miss shape: their null result is never
@@ -1746,7 +1746,7 @@ fn emit_hash_or_magic_probe_read(
     property: &str,
     hash_offset: Option<usize>,
 ) -> Result<()> {
-    let mode = PropertyFetchMode::Probe;
+    let mode = PropertyFetchMode::Coalesce;
     // Without a callable accessor arm (a getter whose result cannot be boxed, or a by-reference
     // name), keep the previous hash-then-getter lowering rather than answering null.
     let Some(magic) = magic_property_arm(ctx, class_name, mode)? else {

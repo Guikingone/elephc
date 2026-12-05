@@ -19,6 +19,25 @@ pub(super) fn lower_assignment_expr(
     conditional_value_temp: Option<&str>,
     expr: &Expr,
 ) -> LoweredValue {
+    if !matches!(target.kind, ExprKind::PropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. }) {
+        return lower_assignment_expr_marked(ctx, target, value, result_target, prelude, conditional_value_temp, expr);
+    }
+    let previous = ctx.compound_self_read.replace(target.clone());
+    let result = lower_assignment_expr_marked(ctx, target, value, result_target, prelude, conditional_value_temp, expr);
+    ctx.compound_self_read = previous;
+    result
+}
+
+/// Lowers an assignment expression once the target's self-read is registered.
+fn lower_assignment_expr_marked(
+    ctx: &mut LoweringContext<'_, '_>,
+    target: &Expr,
+    value: &Expr,
+    result_target: Option<&Expr>,
+    prelude: &[crate::parser::ast::Stmt],
+    conditional_value_temp: Option<&str>,
+    expr: &Expr,
+) -> LoweredValue {
     if let Some(result) = super::static_dimension_incdec::lower(
         ctx, target, value, result_target, prelude, conditional_value_temp, expr,
         |ctx, prelude| {
@@ -761,7 +780,7 @@ fn lower_dynamic_property_assign_with(
     span: Span,
     box_receiver: bool,
 ) {
-    let (mut receiver, property, value) = if is_static_property_write_chain(object)
+    let (receiver, property, value) = if is_static_property_write_chain(object)
         || defer_native_property_write_receiver(ctx, object) {
         let property = lower_expr(ctx, property);
         let property = property_access::coerce_runtime_property_name(ctx, property, span);

@@ -508,7 +508,7 @@ pub(super) fn resolve_property_runtime_action(
     ) {
         // `$o->p ?? d` keeps php's accessor order: hash entry, then `__isset` when declared,
         // then `__get`. A get-only class still reads the getter on a miss.
-        if matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Probe))
+        if matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Coalesce))
             && class_declares_method(ctx, class_name, "__get")
         {
             return Ok(PropertyRuntimeAction::MagicProbe {
@@ -532,6 +532,15 @@ pub(super) fn resolve_property_runtime_action(
                     class_name,
                     property,
                 )?,
+            });
+        }
+        // `empty($o->p)` on a class with `__isset` but no `__get` still asks `__isset`; a true
+        // answer has no getter to read, so the value is php's null and the result is empty.
+        if matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Empty))
+            && class_declares_method(ctx, class_name, "__isset")
+        {
+            return Ok(PropertyRuntimeAction::MagicEmpty {
+                hash_offset: dynamic_property_hash_offset_for_class(ctx, class_name, property)?,
             });
         }
         if let Some(magic) = kind.magic_method() {
@@ -1036,7 +1045,7 @@ pub(super) fn dynamic_property_runtime_plan_for_class(
         || subtree_answers_from_its_own_hash(ctx, normalized, property)?
         // `??` on a class with `__get` but no `__isset` still reads through the getter on a miss
         // (php's BP_VAR_IS fetch), so it needs the runtime plan's `MagicRead` arm.
-        || (matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Probe))
+        || (matches!(kind, PropertyAccessKind::DirectRead(PropertyFetchMode::Coalesce))
             && subtree_declares_magic_method(ctx, normalized, "__get"))
         || kind
             .magic_method()
@@ -1865,6 +1874,12 @@ pub(in crate::codegen::lower_inst) fn emit_nullable_receiver_object_payload(
 }
 
 /// Boxes a PHP null sentinel as a runtime Mixed cell.
+/// Whether this read is the one a compound assignment makes of its own target, which php never
+/// reads when the receiver cannot take the write, so it must not warn about the receiver.
+pub(in crate::codegen::lower_inst) fn is_compound_self_read(inst: &Instruction) -> bool {
+    inst.origin == Some(crate::ir::PassOrigin::CompoundSelfRead)
+}
+
 pub(in crate::codegen::lower_inst) fn emit_boxed_null(ctx: &mut FunctionContext<'_>) {
     abi::emit_load_int_immediate(
         ctx.emitter,

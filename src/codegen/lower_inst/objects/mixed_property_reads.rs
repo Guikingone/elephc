@@ -583,11 +583,95 @@ pub(super) fn lower_declared_mixed_prop_get(
     abi::emit_jump(ctx.emitter, &done_label);
 
     ctx.emitter.label(&null_label);
+    if mode.is_read() && inst.op != Op::NullsafePropGet && !super::property_resolution::is_compound_self_read(inst) {
+        emit_non_object_read_warning(ctx, object, property)?;
+    }
     emit_boxed_null(ctx);
 
     ctx.emitter.label(&done_label);
     cast_loaded_mixed_pointer_to_result(ctx, &inst.result_php_type.codegen_repr())?;
     store_if_result(ctx, inst)
+}
+
+/// Emits php's `Attempt to read property "p" on <type>` for a `Mixed` receiver that holds no
+/// object, naming the type of the value the receiver holds.
+fn emit_non_object_read_warning(
+    ctx: &mut FunctionContext<'_>,
+    object: ValueId,
+    property: &str,
+) -> Result<()> {
+    ctx.load_value_to_result(object)?;
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+    emit_non_object_read_warning_for_unboxed_tag(ctx, WarnedName::Literal(property));
+    Ok(())
+}
+
+/// Where the property name of a non-object read warning comes from.
+pub(super) enum WarnedName<'a> {
+    /// A name known at compile time.
+    Literal(&'a str),
+    /// A name parked on the temporary stack at this offset as a pointer then a length.
+    Stacked(usize),
+}
+
+/// Warns for the receiver whose `__rt_mixed_unbox` tag is in the result register, silently
+/// skipping the tags php has no wording for.
+pub(super) fn emit_non_object_read_warning_for_unboxed_tag(
+    ctx: &mut FunctionContext<'_>,
+    name: WarnedName<'_>,
+) {
+    let end_label = ctx.next_label("mixed_prop_nonobject_warned");
+    let tag_reg = abi::int_result_reg(ctx.emitter);
+    let arms: [(&[i64], &str); 6] = [
+        (&[0], "int"),
+        (&[1], "string"),
+        (&[2], "float"),
+        (&[3], "bool"),
+        (&[4, 5], "array"),
+        (&[8], "null"),
+    ];
+    for (tags, type_name) in arms.iter() {
+        let skip = ctx.next_label("mixed_prop_nonobject_next");
+        let hit = ctx.next_label("mixed_prop_nonobject_hit");
+        for tag in tags.iter() {
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => {
+                    ctx.emitter.instruction(&format!("cmp {}, #{}", tag_reg, tag)); // compare the unboxed receiver tag
+                    ctx.emitter.instruction(&format!("b.eq {}", hit));          // this tag names the receiver's type
+                }
+                Arch::X86_64 => {
+                    ctx.emitter.instruction(&format!("cmp {}, {}", tag_reg, tag)); // compare the unboxed receiver tag
+                    ctx.emitter.instruction(&format!("je {}", hit));            // this tag names the receiver's type
+                }
+            }
+        }
+        abi::emit_jump(ctx.emitter, &skip);
+        ctx.emitter.label(&hit);
+        match &name {
+            WarnedName::Literal(property) => emit_static_property_warning(
+                ctx,
+                &format!("Warning: Attempt to read property \"{}\" on {}\n", property, type_name),
+            ),
+            WarnedName::Stacked(offset) => {
+                emit_property_warning_fragment(ctx, b"Warning: Attempt to read property \"", false);
+                let (ptr_arg, len_arg) = match ctx.emitter.target.arch {
+                    Arch::AArch64 => ("x1", "x2"),
+                    Arch::X86_64 => ("rdi", "rsi"),
+                };
+                abi::emit_load_temporary_stack_slot(ctx.emitter, ptr_arg, *offset);
+                abi::emit_load_temporary_stack_slot(ctx.emitter, len_arg, *offset + 8);
+                abi::emit_call_label(ctx.emitter, "__rt_diag_warning_fragment");
+                emit_property_warning_fragment(
+                    ctx,
+                    format!("\" on {}\n", type_name).as_bytes(),
+                    true,
+                );
+            }
+        }
+        abi::emit_jump(ctx.emitter, &end_label);
+        ctx.emitter.label(&skip);
+    }
+    ctx.emitter.label(&end_label);
 }
 
 /// Whether a probe asks `__isset` alone and never `__get`: php's `isset()` (`Isset`, and the
@@ -792,39 +876,6 @@ pub(super) fn magic_property_arm(
     }))
 }
 
-/// Classes, not yet in `dispatched`, that answer `property` from `__get`/`__isset` because they
-/// neither declare it nor resolve it to a dynamic slot: php calls the accessor for such a name.
-pub(super) fn mixed_magic_get_arms(
-    ctx: &mut FunctionContext<'_>,
-    property: &str,
-    mode: PropertyFetchMode,
-    dispatched: &[u64],
-) -> Result<Vec<MixedMagicArm>> {
-    let mut names: Vec<String> = ctx
-        .module
-        .class_infos
-        .iter()
-        .filter(|(name, info)| {
-            !crate::types::checker::builtin_stdclass::is_stdclass(name)
-                && !dispatched.contains(&info.class_id)
-                && !info.properties.iter().any(|(declared, _)| declared == property)
-                && (info.methods.contains_key(&php_symbol_key("__get"))
-                    || (mode == PropertyFetchMode::Isset
-                        && info.methods.contains_key(&php_symbol_key("__isset"))))
-        })
-        .map(|(name, _)| name.clone())
-        .collect();
-    names.sort();
-    let mut arms = Vec::new();
-    for name in names {
-        if let Some(arm) = magic_property_arm(ctx, &name, mode)? {
-            arms.push(arm);
-        }
-    }
-    arms.sort_by_key(|arm| arm.class_id);
-    Ok(arms)
-}
-
 /// Loads the receiver (already in the integer result register) and the property name as the
 /// `(this, string $name)` arguments of a magic accessor.
 fn emit_magic_accessor_args(ctx: &mut FunctionContext<'_>, property: &str) {
@@ -944,22 +995,35 @@ fn mixed_magic_get_groups(
         .chain(hash_arms.iter().map(|arm| arm.class_id))
         .collect();
     let classes_by_method = ctx.module.classes_by_method();
-    let declaring = classes_by_method.get(required_key).map(Vec::as_slice).unwrap_or(&[]);
-    for class_name in declaring {
+    // `empty()` asks `__isset` even where there is no `__get` (a true answer is then a null
+    // value), so a class declaring either accessor answers it through a magic arm.
+    let mut declaring = classes_by_method.get(required_key).cloned().unwrap_or_default();
+    if mode == PropertyFetchMode::Empty {
+        for class_name in classes_by_method.get(&isset_key).map(Vec::as_slice).unwrap_or(&[]) {
+            if !declaring.contains(class_name) {
+                declaring.push(class_name.clone());
+            }
+        }
+    }
+    for class_name in &declaring {
         let Some(class_info) = ctx.module.class_infos.get(class_name) else {
             continue;
         };
+        let answers_through_get = class_info.methods.contains_key(required_key);
+        let answers_through_isset =
+            mode == PropertyFetchMode::Empty && class_info.methods.contains_key(&isset_key);
         if crate::types::checker::builtin_stdclass::is_stdclass(class_name)
             || answered.contains(&class_info.class_id)
             || class_info.properties.iter().any(|(name, _)| name == property)
-            || !class_info.methods.contains_key(required_key)
+            || !(answers_through_get || answers_through_isset)
         {
             continue;
         }
+        let impl_key = if answers_through_get { required_key } else { &isset_key };
         let key = (
             class_info
                 .method_impl_classes
-                .get(required_key)
+                .get(impl_key)
                 .cloned()
                 .unwrap_or_else(|| class_name.clone()),
             class_info.methods.contains_key(&isset_key).then(|| {
@@ -1006,6 +1070,30 @@ fn emit_mixed_magic_get_arm(
     if magic_isset_alone(mode) {
         return emit_mixed_magic_isset_arm(ctx, class_name, property, done_label);
     }
+    // `empty($o->p)` on a class with `__isset` and no `__get` still ASKS `__isset`; whatever it
+    // answers there is no getter to read, so the value is php's null and `empty()` is true.
+    if mode == PropertyFetchMode::Empty {
+        if let Some(name) = class_name.filter(|name| {
+            super::property_resolution::class_declares_method(ctx, name, "__isset")
+                && !super::property_resolution::class_declares_method(ctx, name, "__get")
+        }) {
+            let isset_target = resolve_method_call_target(ctx, name, "__isset", 2)?;
+            let isset_ty = isset_target.return_ty.codegen_repr();
+            let boxed = matches!(isset_ty, PhpType::Mixed | PhpType::Union(_));
+            if (boxed || matches!(isset_ty, PhpType::Bool | PhpType::Int | PhpType::Void))
+                && !isset_target.ref_params.first().copied().unwrap_or(false)
+            {
+                emit_magic_accessor_call(ctx, property, &isset_target)?;
+                retire_reference_isset_cell(ctx, &isset_target);
+                if boxed {
+                    abi::emit_decref_if_refcounted(ctx.emitter, &PhpType::Mixed);
+                }
+            }
+            emit_boxed_null(ctx);
+            abi::emit_jump(ctx.emitter, done_label);
+            return Ok(());
+        }
+    }
     let wants_get = magic_calls_get(mode);
     let Some(class_name) = class_name.filter(|name| {
         wants_get
@@ -1036,6 +1124,13 @@ fn emit_mixed_magic_get_arm(
         if !(boxed_isset || matches!(isset_ty, PhpType::Bool | PhpType::Int))
             || isset_target.ref_params.first().copied().unwrap_or(false)
         {
+            // An `__isset` inferred `void` (it returns null or nothing) is still CALLED, as php
+            // does; its falsy answer then leaves the null default.
+            if matches!(isset_ty, PhpType::Void | PhpType::Never)
+                && !isset_target.ref_params.first().copied().unwrap_or(false)
+            {
+                emit_magic_accessor_call(ctx, property, &isset_target)?;
+            }
             // An `__isset` this arm cannot read a truth value from keeps php's silent answer.
             emit_boxed_null(ctx);
             abi::emit_jump(ctx.emitter, done_label);
@@ -1641,12 +1736,14 @@ fn read_hash_arms_without_magic(
         return arms;
     }
     let get_key = php_symbol_key("__get");
+    let isset_key = php_symbol_key("__isset");
     arms.into_iter()
         .filter(|arm| {
-            !ctx.module
-                .class_infos
-                .get(&*arm.class_name)
-                .is_some_and(|info| info.methods.contains_key(&get_key))
+            !ctx.module.class_infos.get(&*arm.class_name).is_some_and(|info| {
+                info.methods.contains_key(&get_key)
+                    // `empty()` asks `__isset` on a miss even without a `__get`.
+                    || (mode == PropertyFetchMode::Empty && info.methods.contains_key(&isset_key))
+            })
         })
         .collect()
 }
@@ -2167,10 +2264,10 @@ pub(super) fn lower_nullable_prop_get_with_warning(
         emit_nullable_receiver_object_payload(ctx, object, &null_label, object_reg)?;
         emit_mixed_magic_get_arm(ctx, Some(class_name), property, mode, &done_label)?;
         ctx.emitter.label(&null_label);
-        if inst.op != Op::NullsafePropGet {
+        if inst.op != Op::NullsafePropGet && !super::property_resolution::is_compound_self_read(inst) {
             emit_property_on_null_warning(ctx, property);
         }
-        emit_boxed_null(ctx);
+        emit_dynamic_property_miss_result(ctx, inst);
         ctx.emitter.label(&done_label);
         return store_if_result(ctx, inst);
     }
@@ -2192,10 +2289,10 @@ pub(super) fn lower_nullable_prop_get_with_warning(
     abi::emit_jump(ctx.emitter, &done_label);
 
     ctx.emitter.label(&null_label);
-    if inst.op != Op::NullsafePropGet {
+    if inst.op != Op::NullsafePropGet && !super::property_resolution::is_compound_self_read(inst) {
         emit_property_on_null_warning(ctx, property);
     }
-    emit_boxed_null(ctx);
+    emit_dynamic_property_miss_result(ctx, inst);
 
     ctx.emitter.label(&done_label);
     store_if_result(ctx, inst)
@@ -2218,10 +2315,10 @@ fn lower_nullable_polymorphic_object_prop_get(
     abi::emit_jump(ctx.emitter, &done_label);
 
     ctx.emitter.label(&null_label);
-    if inst.op != Op::NullsafePropGet {
+    if inst.op != Op::NullsafePropGet && !super::property_resolution::is_compound_self_read(inst) {
         emit_property_on_null_warning(ctx, property);
     }
-    emit_boxed_null(ctx);
+    emit_dynamic_property_miss_result(ctx, inst);
     store_if_result(ctx, inst)?;
 
     ctx.emitter.label(&done_label);
