@@ -20,6 +20,7 @@
 //!   alone, so nothing changes for the ref params that never do arithmetic on themselves.
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
+use crate::int_only_observation::Observation;
 use crate::parser::ast::visit::{walk_nodes, Node};
 use crate::parser::ast::{BinOp, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
 use crate::span::Span;
@@ -256,6 +257,35 @@ impl Checker {
     }
 }
 
+/// Marks every read of `name` inside an `+ - *` tree assigned back to `name`
+/// (`$x = $x + 5 + $extra`): the checked result goes straight into the int cell, which is the
+/// store the IR sink accepts (`Observation::IntStore`), so the reads are not observations.
+fn mark_self_update_leaves(
+    value: &Expr,
+    name: &str,
+    allowed: &mut HashMap<usize, Observation>,
+) {
+    match &value.kind {
+        ExprKind::BinaryOp { left, op: BinOp::Add | BinOp::Sub | BinOp::Mul, right } => {
+            mark_self_update_leaves(left, name, allowed);
+            mark_self_update_leaves(right, name, allowed);
+        }
+        ExprKind::Variable(n) if n == name => {
+            allowed.insert(value as *const Expr as usize, Observation::SelfUpdate);
+        }
+        _ => {}
+    }
+}
+
+/// Whether the occurrence at `address` was classified as an observation that keeps an int raw.
+fn int_only(classified: &HashMap<usize, Observation>, address: usize) -> bool {
+    classified
+        .get(&address)
+        .copied()
+        .unwrap_or(Observation::Other)
+        .is_int_only()
+}
+
 /// Whether the body can store a value into one of `names` that overflows an int: a `++`/`--`
 /// or an assignment of `+`, `-` or `*`.
 fn has_overflow_capable_store(body: &[Stmt], names: &[&str]) -> bool {
@@ -293,7 +323,7 @@ fn has_non_int_observation(
 ) -> bool {
     let is_name = |expr: &Expr| matches!(&expr.kind, ExprKind::Variable(n) if names.contains(&n.as_str()));
     let address = |expr: &Expr| expr as *const Expr as usize;
-    let mut allowed: HashSet<usize> = HashSet::default();
+    let mut allowed: HashMap<usize, Observation> = HashMap::default();
     for slice in slices {
         walk_nodes(slice, &mut |node| match node {
             Node::Stmt(stmt) => match &stmt.kind {
@@ -304,21 +334,15 @@ fn has_non_int_observation(
                     | ExprKind::PostDecrement(name) = &expr.kind
                     {
                         if names.contains(&name.as_str()) {
-                            allowed.insert(address(expr));
+                            allowed.insert(address(expr), Observation::StatementIncDec);
                         }
                     }
                 }
                 StmtKind::Assign { name, value } if names.contains(&name.as_str()) => {
-                    if let ExprKind::BinaryOp { left, op: BinOp::Add | BinOp::Sub | BinOp::Mul, .. } =
-                        &value.kind
-                    {
-                        if matches!(&left.kind, ExprKind::Variable(n) if n == name) {
-                            allowed.insert(address(left));
-                        }
-                    }
+                    mark_self_update_leaves(value, name, &mut allowed);
                 }
                 StmtKind::ArrayAssign { index, .. } if is_name(index) => {
-                    allowed.insert(address(index));
+                    allowed.insert(address(index), Observation::ArrayIndex);
                 }
                 _ => {}
             },
@@ -338,12 +362,17 @@ fn has_non_int_observation(
                 } => {
                     for side in [left, right] {
                         if is_name(side) {
-                            allowed.insert(address(side));
+                            allowed.insert(address(side), Observation::Comparison);
                         }
                     }
                 }
                 ExprKind::ArrayAccess { index, .. } if is_name(index) => {
-                    allowed.insert(address(index));
+                    allowed.insert(address(index), Observation::ArrayIndex);
+                }
+                ExprKind::Cast { target: crate::parser::ast::CastType::Int, expr: operand }
+                    if is_name(operand) =>
+                {
+                    allowed.insert(address(operand), Observation::IntCast);
                 }
                 _ => {}
             },
@@ -360,14 +389,14 @@ fn has_non_int_observation(
             Node::Expr(expr) => match &expr.kind {
                 ExprKind::Variable(name) => {
                     seen |= names.contains(&name.as_str())
-                        && !allowed.contains(&address(expr))
+                        && !int_only(&allowed, address(expr))
                         && !exempt.contains(&address(expr));
                 }
                 ExprKind::PreIncrement(name)
                 | ExprKind::PostIncrement(name)
                 | ExprKind::PreDecrement(name)
                 | ExprKind::PostDecrement(name) => {
-                    seen |= names.contains(&name.as_str()) && !allowed.contains(&address(expr));
+                    seen |= names.contains(&name.as_str()) && !int_only(&allowed, address(expr));
                 }
                 ExprKind::Closure { captures, capture_refs, .. } => {
                     seen |= captures
