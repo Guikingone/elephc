@@ -60,6 +60,7 @@ mod pipe;
 mod assignments;
 mod ordinary_property_incdec;
 pub(crate) use ordinary_property_incdec::{marked_step_value as marked_incdec_step, step_value as step_incdec_value};
+pub(crate) use ordinary_property_incdec::{element_step_assignment, integer_element_message_for, reject_float_element_result};
 mod ordinary_prefix_storage;
 mod native_xml_updates;
 mod static_dimension_incdec;

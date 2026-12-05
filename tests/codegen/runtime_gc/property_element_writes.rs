@@ -278,6 +278,41 @@ echo $i->map["a"]--, count($o->inner->map);
     assert_both_modes(source, "2|0|1|22");
 }
 
+/// A natively typed integer array (`array<string,int>`, not a php type) keeps raw integer words, so
+/// a step or a sum that php would promote to a float throws a `TypeError` and leaves the element.
+///
+/// php has no typed array to compare with; the wording follows its typed-property messages
+/// (`Cannot increment property T::$i of type int past its maximal value`, `Cannot assign float to
+/// property T::$i of type int`). A plain `array` property or a PHPDoc `@var array<string,int>`
+/// still promotes to float as php does.
+#[test]
+fn test_typed_int_array_element_overflow_throws_and_keeps_the_element() {
+    let source = r#"<?php
+final class Inner { public array<string, int> $map = []; }
+$i = new Inner();
+$i->map["a"] = PHP_INT_MAX;
+try { $i->map["a"]++; } catch (TypeError $e) { echo $e->getMessage(), "|"; }
+echo $i->map["a"] === PHP_INT_MAX ? "same" : "changed", "|";
+$i->map["a"] = PHP_INT_MIN;
+try { $i->map["a"]--; } catch (TypeError $e) { echo $e->getMessage(), "|"; }
+try { --$i->map["a"]; } catch (TypeError $e) { echo "pre|"; }
+$i->map["b"] = PHP_INT_MAX;
+try { $i->map["b"] += 1; } catch (TypeError $e) { echo $e->getMessage(), "|"; }
+try { $i->map["b"] -= -1; } catch (TypeError $e) { echo "sub|"; }
+echo $i->map["b"] === PHP_INT_MAX ? "same" : "changed", "|";
+$i->map["c"] = 5;
+$i->map["c"] += 2;
+$i->map["c"]++;
+echo $i->map["c"];
+"#;
+    assert_both_modes(
+        source,
+        "Cannot increment element of property Inner::$map of type array<string,int> past its maximal value|same|\
+Cannot decrement element of property Inner::$map of type array<string,int> past its minimal value|pre|\
+Cannot assign float to element of property Inner::$map of type array<string,int>|sub|same|8",
+    );
+}
+
 /// A warning handler that copies the property during the key conversion keeps its own copy.
 #[test]
 fn test_property_element_write_keeps_a_copy_taken_by_a_key_warning_handler() {

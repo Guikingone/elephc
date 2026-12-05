@@ -573,6 +573,9 @@ pub(super) fn lower_property_array_assign_with_update(
 ) {
     let compound = compound_source(value, object, property, index, span);
     let incdec_results = value_incdec_locals(value);
+    // A natively typed integer array element checks its overflow like a typed property does.
+    let checked_step = crate::ir_lower::expr::element_step_assignment(ctx, value, object, property, index);
+    let value = checked_step.as_ref().unwrap_or(value);
     let index_expression = index;
     let delayed_incdec = match update {
         PropertyElementUpdate::IncDec(increment) if (ctx.classes.contains_key("SimpleXMLElement")

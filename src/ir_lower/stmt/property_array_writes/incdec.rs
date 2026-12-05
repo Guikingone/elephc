@@ -64,7 +64,16 @@ fn ordinary_from_array(
     let selected = crate::ir_lower::expr::lower_array_access_from_values(
         ctx, array, index, key, &expression, true, false,
     );
+    // A natively typed integer array cannot hold the float an overflowing step promotes to.
+    let overflow_message = match ctx.builder.value_php_type(object.value).codegen_repr() {
+        PhpType::Object(class) => crate::ir_lower::expr::integer_element_message_for(ctx, &class, property, Some(increment)),
+        _ => None,
+    };
     step(ctx, selected, increment, results.is_some(), span, |ctx, stored, previous| {
+        let stored = match overflow_message.as_deref() {
+            Some(message) => crate::ir_lower::expr::reject_float_element_result(ctx, stored, message, span),
+            None => stored,
+        };
         lower_property_array_assign_value(ctx, object, property, index, stored, span, true);
         publish_value_incdec(ctx, results, previous, stored, span);
     });
