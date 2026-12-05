@@ -659,6 +659,20 @@ impl WrapperData<'_> {
     }
 }
 
+/// Returns whether a variadic builtin's wrapper forwards its packed trailing arguments to the
+/// builtin as a spread, through the full lowering a direct `f(...$args)` takes: the runtime call
+/// itself has a fixed arity (`array_map` takes a callback and one array; the n-ary zip, the
+/// n-ary merge and the recursive merge are lowered by the call, not by the helper).
+fn forwards_variadic_pack(name: &str) -> bool {
+    use crate::ir::RuntimeFnId as F;
+    crate::builtins::registry::lookup(name).is_some_and(|def| {
+        [F::ArrayMerge, F::ArrayMap, F::ArrayMergeRecursive].into_iter().any(|id| {
+            def.spec.semantics.runtime_functions
+                == crate::builtins::semantics::BuiltinRuntimeFunctions::One(id)
+        })
+    })
+}
+
 /// Returns whether a builtin wrapper's body is a full semantic lowering, which interns freely.
 fn wrapper_needs_full_lowering(name: &str, sig: &FunctionSig, kind: RuntimeCallWrapperKind) -> bool {
     let RuntimeCallWrapperKind::Builtin { .. } = kind else {
@@ -673,7 +687,8 @@ fn wrapper_needs_full_lowering(name: &str, sig: &FunctionSig, kind: RuntimeCallW
     crate::builtins::registry::lookup(name).is_some_and(|def| matches!(
         def.spec.semantics.argument_lowering,
         crate::builtins::semantics::BuiltinArgumentLowering::WeakStringUnion { .. }
-    )) || (runtime_function(crate::ir::RuntimeFnId::ArrayMerge) && sig.variadic.is_some())
+    )) || (forwards_variadic_pack(name) && sig.variadic.is_some())
+        || crate::array_gradual_prelude::callable_wrapper_helper(name).is_some()
         || (runtime_function(crate::ir::RuntimeFnId::Usort)
             && sig.params.first().is_some_and(|(_, ty)| ty.codegen_repr() == PhpType::Mixed))
 }
@@ -715,16 +730,25 @@ fn build_runtime_call_wrapper_function(
                 CodegenIrError::invalid_module(format!("prepared builtin callable: {error:?}")))?;
             return Ok(function);
         }
-        let packed_merge = crate::builtins::registry::lookup(name).is_some_and(|def| {
-            def.spec.semantics.runtime_functions
-                == crate::builtins::semantics::BuiltinRuntimeFunctions::One(crate::ir::RuntimeFnId::ArrayMerge)
-        }) && sig.variadic.is_some();
-        if packed_merge {
-            // Keep the public variadic signature, but validate and unpack it before
-            // crossing the two-operand backend boundary. Full body lowering owns the pack.
-            let function = crate::ir_lower::lower_array_merge_callable(module, label, sig, strict_php);
+        if crate::array_gradual_prelude::callable_wrapper_helper(name).is_some() {
+            // The operand may be boxed at run time: a direct call in the wrapper body reaches the
+            // helper that checks it as php does, whatever the call's flags.
+            let function =
+                crate::ir_lower::lower_forwarding_callable(module, label, name, sig, strict_php);
             crate::ir::validate_function(&function).map_err(|error| {
-                CodegenIrError::invalid_module(format!("array merge callable wrapper: {error:?}"))
+                CodegenIrError::invalid_module(format!("gradual helper callable wrapper: {error:?}"))
+            })?;
+            return Ok(function);
+        }
+        if forwards_variadic_pack(name) && sig.variadic.is_some() {
+            // Keep the public variadic signature, but validate and unpack it before
+            // crossing the fixed-arity backend boundary. Full body lowering owns the pack: the
+            // builtin is called with its regular parameters and the pack spread, exactly as a
+            // direct `f(...$args)` is.
+            let function =
+                crate::ir_lower::lower_variadic_builtin_callable(module, label, name, sig, strict_php);
+            crate::ir::validate_function(&function).map_err(|error| {
+                CodegenIrError::invalid_module(format!("variadic builtin callable wrapper: {error:?}"))
             })?;
             return Ok(function);
         }

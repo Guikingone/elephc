@@ -117,6 +117,17 @@ pub(crate) fn spread_helper(builtin: &str) -> Option<&'static str> {
     }
 }
 
+/// Returns the helper a first-class callable of `builtin` forwards to when its first operand is
+/// only known at run time: the wrapper has no checked call site for the lowering to redirect.
+pub(crate) fn callable_wrapper_helper(builtin: &str) -> Option<&'static str> {
+    match builtin {
+        "array_pad" => Some(ARRAY_PAD_NAME),
+        "array_unique" => Some(ARRAY_UNIQUE_NAME),
+        "array_reverse" => Some(ARRAY_REVERSE_PRESERVE_NAME),
+        _ => None,
+    }
+}
+
 /// Returns whether a `$flags` argument is the literal `SORT_STRING`, the comparison the native
 /// runtime implements. A named `flags:` argument is looked through.
 pub(crate) fn flags_are_sort_string(flags: &Expr) -> bool {

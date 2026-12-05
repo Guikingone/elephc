@@ -26,8 +26,8 @@ echo count(mergeOperandDescriptor($callback, [$argc], ["key" => $argc]));
             crate::codegen::platform::Target::parse(target).unwrap(),
         );
         let signature = crate::types::first_class_callable_builtin_sig("array_merge").unwrap();
-        let wrapper = crate::ir_lower::lower_array_merge_callable(
-            &mut module, "test_merge_operand_roots", &signature, false,
+        let wrapper = crate::ir_lower::lower_variadic_builtin_callable(
+            &mut module, "test_merge_operand_roots", "array_merge", &signature, false,
         );
         crate::ir::validate_function(&wrapper).unwrap();
         // `array_merge(...)` spreads its pack into the gradual helper, so the wrapper has ONE

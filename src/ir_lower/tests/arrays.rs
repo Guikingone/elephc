@@ -853,8 +853,8 @@ echo count(mergeDescriptor($callback, [$argc], ["key" => $argc]));
             source, Path::new("main.php"), Path::new("."), Target::parse(name).unwrap(),
         );
         let signature = crate::types::first_class_callable_builtin_sig("array_merge").unwrap();
-        let wrapper = crate::ir_lower::lower_array_merge_callable(
-            &mut module, "test_merge_wrapper", &signature, false,
+        let wrapper = crate::ir_lower::lower_variadic_builtin_callable(
+            &mut module, "test_merge_wrapper", "array_merge", &signature, false,
         );
         crate::ir::validate_function(&wrapper).unwrap();
         // `array_merge(...)` is variadic in php, so the descriptor wrapper spreads its argument

@@ -728,6 +728,18 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         }
         ExprKind::FirstClassCallable(CallableTarget::Function(name)) => {
             record_name(usage, name.as_str());
+            // The callable's wrapper forwards a gradual operand to the helper the same builtin's
+            // direct call is redirected to.
+            crate::array_gradual_prelude::record_call_shape(
+                &mut |helper| record_name(usage, helper),
+                name.as_str().trim_start_matches('\\'),
+                &[],
+            );
+            if let Some(helper) = crate::array_gradual_prelude::callable_wrapper_helper(
+                &name.as_str().trim_start_matches('\\').to_ascii_lowercase(),
+            ) {
+                record_name(usage, helper);
+            }
         }
         ExprKind::FirstClassCallable(CallableTarget::Method { object, .. }) => {
             scan_expr(object, usage);

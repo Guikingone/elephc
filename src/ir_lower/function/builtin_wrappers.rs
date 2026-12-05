@@ -66,24 +66,54 @@ pub(crate) fn lower_boxed_usort_callable(
     )
 }
 
-/// Forwards the callable argument pack to `array_merge(...$args)`, which accepts any number of arrays.
-pub(crate) fn lower_array_merge_callable(
+/// Forwards a variadic builtin's callable arguments to the builtin itself: the regular
+/// parameters by name and the argument pack as a spread (`array_merge(...$args)`,
+/// `array_map($callback, $array, ...$arrays)`), which accepts any number of operands.
+pub(crate) fn lower_variadic_builtin_callable(
     module: &mut Module,
     label: &str,
+    name: &str,
     signature: &FunctionSig,
     strict_php: bool,
 ) -> Function {
     let span = Span::dummy();
-    let arguments = Expr::new(ExprKind::Variable(
-        signature.variadic.clone().expect("array_merge callable has a variadic pack"),
-    ), span);
-    let merge = Expr::new(ExprKind::FunctionCall {
-        name: Name::unqualified("array_merge"),
-        args: vec![Expr::new(ExprKind::Spread(Box::new(arguments)), span)],
+    let pack_name = signature.variadic.clone().expect("a variadic builtin callable has a pack");
+    let pack = Expr::new(ExprKind::Variable(pack_name.clone()), span);
+    // The signature lists the pack among its parameters; only the others are regular ones.
+    let mut args: Vec<Expr> = signature.params.iter().filter(|(param, _)| *param != pack_name).map(|(param, _)| {
+        Expr::new(ExprKind::Variable(param.clone()), span)
+    }).collect();
+    args.push(Expr::new(ExprKind::Spread(Box::new(pack)), span));
+    let call = Expr::new(ExprKind::FunctionCall {
+        name: Name::unqualified(name),
+        args,
     }, span);
     lower_builtin_callable_body(
         module, label, signature, strict_php,
-        vec![Stmt::new(StmtKind::Return(Some(merge)), span)],
+        vec![Stmt::new(StmtKind::Return(Some(call)), span)],
+    )
+}
+
+/// Forwards every callable parameter to a direct call of the builtin itself, so the lowering
+/// that redirects its operands known only at run time to a prelude helper applies to the
+/// wrapper's boxed parameters exactly as it does to a written-out call.
+pub(crate) fn lower_forwarding_callable(
+    module: &mut Module,
+    label: &str,
+    callee: &str,
+    signature: &FunctionSig,
+    strict_php: bool,
+) -> Function {
+    let span = Span::dummy();
+    let call = Expr::new(ExprKind::FunctionCall {
+        name: Name::unqualified(callee),
+        args: signature.params.iter().map(|(param, _)| {
+            Expr::new(ExprKind::Variable(param.clone()), span)
+        }).collect(),
+    }, span);
+    lower_builtin_callable_body(
+        module, label, signature, strict_php,
+        vec![Stmt::new(StmtKind::Return(Some(call)), span)],
     )
 }
 
