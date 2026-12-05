@@ -28,6 +28,7 @@ pub(super) fn lower_nested_array_assign(
     value: &Expr,
     span: Span,
 ) {
+    if crate::ir_lower::expr::lower_weak_map_nested_store(ctx, target, value, span) { return; }
     if super::native_reference_mutations::lower_target(ctx, target, span,
         |ctx| lower_nested_array_assign_dispatch(ctx, target, value, span)) { return; }
     lower_nested_array_assign_dispatch(ctx, target, value, span);

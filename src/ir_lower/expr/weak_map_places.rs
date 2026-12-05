@@ -193,6 +193,77 @@ pub(crate) fn lower_weak_map_append(
     true
 }
 
+/// Stores through a WeakMap entry deeper than its value (`$map[$key]['n'] = x`) via the entry cell.
+///
+/// php's write fetch of a WeakMap offset hands out the entry's own slot, so a write below it lands
+/// in the stored value, is visible through a reference to the entry, and separates a cloned map's
+/// copy. Reading the value, writing the copy and storing it back did none of those.
+pub(crate) fn lower_weak_map_nested_store(
+    ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: &Expr, span: Span,
+) -> bool {
+    lower_weak_map_nested_write(ctx, target, value, span, false)
+}
+
+/// Appends below a WeakMap entry (`$map[$key][$i][] = x`) through the entry cell; the entry itself
+/// is [`lower_weak_map_append`].
+pub(crate) fn lower_weak_map_nested_append(
+    ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: &Expr, span: Span,
+) -> bool {
+    lower_weak_map_nested_write(ctx, target, value, span, true)
+}
+
+fn lower_weak_map_nested_write(
+    ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: &Expr, span: Span, append: bool,
+) -> bool {
+    fn is_weak_map_entry(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> bool {
+        matches!(&expr.kind, ExprKind::ArrayAccess { array, .. }
+            if instance_object_class_for_ir(ctx, array)
+                .is_some_and(|class| class.eq_ignore_ascii_case("WeakMap")))
+    }
+    fn replace(ctx: &LoweringContext<'_, '_>, expr: &Expr, alias: &Expr, found: &mut Option<Expr>) -> Expr {
+        if found.is_none() && is_weak_map_entry(ctx, expr) {
+            *found = Some(expr.clone());
+            return alias.clone();
+        }
+        match &expr.kind {
+            ExprKind::ArrayAccess { array, index } => Expr::new(ExprKind::ArrayAccess {
+                array: Box::new(replace(ctx, array, alias, found)), index: index.clone(),
+            }, expr.span),
+            _ => expr.clone(),
+        }
+    }
+    // The entry itself (`$map[$key] = v`) is the ordinary offsetSet; only a deeper write applies.
+    if is_weak_map_entry(ctx, target) { return false; }
+    let ExprKind::ArrayAccess { array, .. } = &target.kind else { return false; };
+    let mut probe = if append { target } else { array.as_ref() };
+    loop {
+        if is_weak_map_entry(ctx, probe) { break; }
+        match &probe.kind {
+            ExprKind::ArrayAccess { array, .. } => probe = array,
+            _ => return false,
+        }
+    }
+    let ExprKind::ArrayAccess { .. } = &probe.kind else { return false; };
+    let Some(alias) = begin_entry_update(ctx, probe, span) else { return false; };
+    let mut found = None;
+    let rewritten = replace(ctx, target, &alias, &mut found);
+    if append {
+        crate::ir_lower::stmt::lower_nested_append_stmt(ctx, &rewritten, value, span);
+        finish_entry_update(ctx);
+        return true;
+    }
+    let store = match &rewritten.kind {
+        ExprKind::ArrayAccess { array, index } if matches!(&array.kind, ExprKind::Variable(_)) => {
+            let ExprKind::Variable(name) = &array.kind else { unreachable!() };
+            StmtKind::ArrayAssign { array: name.clone(), index: index.as_ref().clone(), value: value.clone() }
+        }
+        _ => StmtKind::NestedArrayAssign { target: rewritten.clone(), value: value.clone() },
+    };
+    crate::ir_lower::stmt::lower_stmt(ctx, &crate::parser::ast::Stmt::new(store, span));
+    finish_entry_update(ctx);
+    true
+}
+
 /// Freezes one operand in an unwind-visible owner or a non-owning scalar scratch slot.
 fn stage_update_operand(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> Expr {
     let value = lower_expr(ctx, expr);

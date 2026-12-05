@@ -86,6 +86,13 @@ mod repr_fixpoint;
 mod static_property_helpers;
 mod string_offset_writes;
 
+/// Appends below an already rewritten target (a WeakMap entry alias) on the plain nested path.
+pub(crate) fn lower_nested_append_stmt(
+    ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: &Expr, span: Span,
+) {
+    nested_plain_writes::lower_append(ctx, target, value, span);
+}
+
 use statement_basics::*;
 use local_assignments::*;
 pub(super) use local_assignments::lower_ref_assign;
@@ -348,7 +355,12 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
         // before mutation; every other synthetic group keeps ordinary block lowering.
         StmtKind::Synthetic(body) => {
             if let Some(boundary) = super::scoped_writes::begin_group(ctx, body) {
-                lower_block(ctx, body);
+                // A WeakMap append keeps its captures' scope but must still reach the entry
+                // alias: the generic read/push/write-back would drop the entry's reference cell.
+                match nested_append::recognize_weak_map(ctx, body) {
+                    Some(group) => nested_append::lower(ctx, &group, stmt.span),
+                    None => lower_block(ctx, body),
+                }
                 super::scoped_writes::finish(ctx, Some(boundary), stmt.span);
             } else if !nested_append::try_lower_array_root(ctx, body, stmt.span) {
                 match nested_append::recognize(ctx, body) {
