@@ -1122,3 +1122,67 @@ echo json_encode($r4), "\n";
     );
     assert_eq!(out, "[9,5,2]\n[2,10,5]\n[1,9,2]\n[0,8,4]\n");
 }
+
+/// `array_unique()` compares by php's default `SORT_STRING` rule, `(string)$a === (string)$b`,
+/// across kinds: int 1, float 1.0, "1" and true collide, null, "" and false collide, `-0.0`
+/// renders "-0" and collides with "-0" but not with 0, and a later float 0.0 collides with 0 and
+/// "0". The first occurrence keeps its original key. Homogeneous int, string, float and bool
+/// lists take the same seen-set with their own key shape. Expected output is verbatim `php -n`.
+#[test]
+fn test_array_unique_follows_php_string_rendering_across_kinds() {
+    let out = compile_and_run(
+        r#"<?php
+function u(array $a): void { echo json_encode(array_unique($a)), "\n"; }
+u([1, 1.0, "1", true, 2, "a", "a", null, "", false, 0, "0", -0.0, "-0", 0.0, 2.5, "2.5", "A"]);
+u([3, 1, 3, 2, 1, 4]);
+u(["x", "y", "x", "10", "y", "z", "10"]);
+u([1.5, 2.5, 1.5, 0.1 + 0.2, 0.3, 2.5]);
+u([true, false, true, false]);
+u([]);
+"#,
+    );
+    assert_eq!(
+        out,
+        "{\"0\":1,\"4\":2,\"5\":\"a\",\"7\":null,\"10\":0,\"12\":-0,\"15\":2.5,\"17\":\"A\"}\n\
+{\"0\":3,\"1\":1,\"3\":2,\"5\":4}\n\
+{\"0\":\"x\",\"1\":\"y\",\"3\":\"10\",\"5\":\"z\"}\n\
+{\"0\":1.5,\"1\":2.5,\"3\":0.30000000000000004}\n\
+[true,false]\n\
+[]\n"
+    );
+}
+
+/// `array_unique()` is linear: quadrupling the list costs about four times as much, not sixteen.
+/// The backward scan it replaced compared every element with every earlier one. Each size is
+/// timed three times and the fastest run kept, so a loaded machine cannot fake the ratio; a
+/// quadratic scan lands near 16 and the bound sits at 9.
+#[test]
+fn test_array_unique_cost_grows_linearly() {
+    let out = compile_and_run(
+        r#"<?php
+function cost(array $a): float {
+    $best = 1.0e9;
+    for ($r = 0; $r < 3; $r++) {
+        $t = microtime(true);
+        $u = array_unique($a);
+        $d = microtime(true) - $t;
+        if ($d < $best) { $best = $d; }
+    }
+    return $best;
+}
+$small = [];
+$big = [];
+for ($i = 0; $i < 2500; $i++) { $small[] = $i; }
+for ($i = 0; $i < 10000; $i++) { $big[] = $i; }
+$strs = [];
+for ($i = 0; $i < 2500; $i++) { $strs[] = "k" . $i; }
+$strl = [];
+for ($i = 0; $i < 10000; $i++) { $strl[] = "k" . $i; }
+$ints = cost($big) / max(cost($small), 1.0e-7);
+$strings = cost($strl) / max(cost($strs), 1.0e-7);
+echo $ints < 9.0 ? "linear" : "quadratic", "|", $strings < 9.0 ? "linear" : "quadratic", "|",
+    count(array_unique($big)), "|", count(array_unique($strl)), "\n";
+"#,
+    );
+    assert_eq!(out, "linear|linear|10000|10000\n");
+}
