@@ -220,3 +220,35 @@ echo copied(), "\n";
     assert!(body.contains("icmp"), "{body}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// A counter copied through a by-reference alias (`$r = $i` with `$r =& $x`) stays an integer
+/// recurrence: a reference-bound local elsewhere in the function no longer suppresses the proof,
+/// and the alias still observes every copied value.
+#[test]
+fn test_bounded_mixed_counter_copied_through_a_reference_alias_stays_integer() {
+    let source = r#"<?php
+function aliased() {
+    $x = 0;
+    $r =& $x;
+    for ($i = 0; $i < 1000; $i++) { $r = $i; }
+    return $x;
+}
+echo aliased(), "\n";
+"#;
+    for optimized in [false, true] {
+        assert_eq!(run(source, optimized), "999\n");
+    }
+    let dir = make_cli_test_dir("elephc_bounded_counter_alias_copy_ir");
+    let path = dir.join("main.php");
+    fs::write(&path, source).unwrap();
+    let mut cmd = elephc_cli_command(&dir);
+    cmd.arg("--emit-ir");
+    let output = cmd.arg(&path).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let ir = String::from_utf8(output.stdout).unwrap();
+    let body = ir.split("function aliased(").nth(1).unwrap().split("\n  function ").next().unwrap();
+    assert!(!body.contains("php_rel_cmp"), "{body}");
+    assert!(!body.contains("str_inc_dec"), "{body}");
+    assert!(body.contains("icmp"), "{body}");
+    fs::remove_dir_all(dir).unwrap();
+}

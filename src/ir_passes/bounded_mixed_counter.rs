@@ -144,10 +144,12 @@ impl IrPass for BoundedMixedCounter {
             || super::cfg::has_exception_handlers(function)
             || super::local_scope::has_dynamic_eval(function)
             || function.locals.iter().any(|local| {
+                // A reference-bound local is another variable's storage: it can neither alias the
+                // counter (a candidate is a plain PhpLocal) nor change it behind the proof. The
+                // eligible stores into it are accepted per use in `CounterProof`.
                 matches!(
                     local.kind,
-                    LocalKind::RefCell
-                        | LocalKind::ReturnRefCell
+                    LocalKind::ReturnRefCell
                         | LocalKind::EvalContext
                         | LocalKind::EvalScope
                         | LocalKind::EvalGlobalScope
@@ -369,7 +371,9 @@ impl CounterProof {
                     // replay lowers that store of a proven integer into the other local's own
                     // storage (boxing it for a Mixed slot), so only the trial may accept it: the
                     // IR rewrite has no such conversion.
-                    Op::StoreLocal
+                    // The same holds for a copy into a reference-bound local (`$r = $i` after
+                    // `$r =& $x`): the alias cell's own storage receives the proven integer.
+                    Op::StoreLocal | Op::StoreRefCell
                         if pass.lowering_trial
                             && matches!(inst.immediate, Some(Immediate::LocalSlot(_)))
                             && inst.operands.first() == Some(&value) => {}
