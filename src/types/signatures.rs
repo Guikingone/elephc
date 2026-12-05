@@ -35,7 +35,7 @@ pub(crate) fn literal_default_exceeds_compact_depth(expr: &Expr) -> bool {
     exceeds(expr, 0)
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 /// Metadata for a callable's parameter and return type contract.
 ///
 /// Used by call planning, named-argument resolution, first-class callables,
@@ -81,6 +81,43 @@ pub struct FunctionSig {
     /// coercion raises (`NAN` to a string parameter) names the line of the function's own
     /// declaration, not of the call that supplied the value.
     pub decl_line: u32,
+}
+
+/// Two signatures are equal when they describe the same CONTRACT. `decl_line` is where the
+/// declaration was written, not part of the contract: two closures with the same shape on
+/// different lines are one callable type, so every comparison (branch merges, unions, callable
+/// parameters, override checks) ignores it. The exhaustive destructuring makes a new field a
+/// compile error here until it is classified.
+impl PartialEq for FunctionSig {
+    fn eq(&self, other: &Self) -> bool {
+        let FunctionSig {
+            params,
+            param_type_exprs,
+            param_attributes,
+            defaults,
+            return_type,
+            declared_return,
+            by_ref_return,
+            ref_params,
+            declared_params,
+            variadic,
+            deprecation,
+            is_generator,
+            decl_line: _,
+        } = self;
+        *params == other.params
+            && *param_type_exprs == other.param_type_exprs
+            && *param_attributes == other.param_attributes
+            && *defaults == other.defaults
+            && *return_type == other.return_type
+            && *declared_return == other.declared_return
+            && *by_ref_return == other.by_ref_return
+            && *ref_params == other.ref_params
+            && *declared_params == other.declared_params
+            && *variadic == other.variadic
+            && *deprecation == other.deprecation
+            && *is_generator == other.is_generator
+    }
 }
 
 impl FunctionSig {
