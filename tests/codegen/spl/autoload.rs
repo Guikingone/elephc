@@ -854,8 +854,8 @@ spl_autoload_register(function ($name) {});
 /// Verifies unregister name is case insensitive before name resolver.
 #[test]
 fn test_unregister_name_is_case_insensitive_before_name_resolver() {
-    // sPl_AuToLoAd_UnReGiStEr is a case-insensitive alias. The unregistered closure is a different
-    // object from the registered one, so php -n leaves the stack at 1 (not 0).
+    // The function name is case-insensitive, but a second closure object is not the registered
+    // one: `php -n` leaves the autoloader on the stack and prints 1.
     let out = compile_and_run(
         r#"<?php
 spl_autoload_register(function ($name) {
@@ -2343,7 +2343,7 @@ echo is_subclass_of($c, "Pettable") ? "y" : "n";
 /// Verifies register with use capture warns.
 #[test]
 fn test_register_with_use_capture_warns() {
-    // A closure with a `use ($base)` capture registers like any other: php -n counts 1 afterward.
+    // php registers a closure with a `use ($base)` capture; `php -n` prints 1 for the count.
     let out = compile_and_run_files(
         &[
             (
