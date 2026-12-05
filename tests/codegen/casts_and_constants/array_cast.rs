@@ -1191,6 +1191,38 @@ echo json_encode(o([1, 2], [3])), json_encode(s([1], [2], [3])), json_encode(o()
     );
 }
 
+/// `array_values()` of a bare `array` follows php over lists, hashes, nested lists and reference
+/// elements, and a list stays a list: it is widened once to Mixed slots (one box per element)
+/// instead of being rebuilt as a hash entry by entry first. Expected output is verbatim `php -n`.
+#[test]
+fn test_array_values_of_a_bare_array_list_follows_php_and_stays_a_list() {
+    let out = compile_and_run(
+        r#"<?php
+function v(array $a) { return array_values($a); }
+echo json_encode(v([3, 1, 2])), json_encode(v(["a" => 1, 5 => "x", 2 => 2.5])), json_encode(v([])), json_encode(v(["s", "t"])), json_encode(v([[1], [2, 3]])), "\n";
+$x = 1;
+$r = v([&$x, 5]);
+$x = 9;
+echo json_encode($r), "\n";
+$l = [1];
+$l[] = &$x;
+$r = v($l);
+$x = 7;
+echo json_encode($r), "\n";
+$a = [];
+for ($i = 0; $i < 200; $i++) { $a[] = $i; }
+$before = memory_get_allocations();
+for ($i = 0; $i < 20; $i++) { $r = v($a); }
+$spent = memory_get_allocations() - $before;
+echo count($r), "|", $spent < 20 * 260 ? "list" : "hash", "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "[3,1,2][1,\"x\",2.5][][\"s\",\"t\"][[1],[2,3]]\n[9,5]\n[1,7]\n200|list\n"
+    );
+}
+
 /// `array_unique()` is linear: quadrupling the list costs about four times as much, not sixteen.
 /// The backward scan it replaced compared every element with every earlier one. Each size is
 /// timed three times and the fastest run kept, so a loaded machine cannot fake the ratio; a
