@@ -61,6 +61,7 @@ mod array_intersect;
 mod array_intersect_refcounted;
 mod array_intersect_key;
 mod array_has_refs;
+mod packed_boxes;
 mod array_is_list;
 mod array_unbox_slots;
 mod array_key_exists;
@@ -364,6 +365,8 @@ pub use array_intersect_refcounted::emit_array_intersect_refcounted;
 pub use array_intersect_key::emit_array_intersect_key;
 /// Emit array list-shape predicate helper (array_is_list).
 pub use array_has_refs::emit_array_has_refs;
+/// Emit the packed-list guard and the native boxed merge built on it.
+pub use packed_boxes::{emit_array_merge_packed, emit_packed_box_layout};
 pub use array_is_list::emit_array_is_list;
 /// Emit the boxed-slot to raw-slot indexed array conversion helper.
 pub use array_unbox_slots::emit_array_unbox_slots;

@@ -76,6 +76,9 @@ pub(super) fn lower(
         RuntimeFnId::ArrayHasRefs => Some({
             crate::codegen::lower_inst::builtins::arrays::lower_array_has_refs(ctx, inst)
         }),
+        RuntimeFnId::ArrayMergePacked => Some({
+            crate::codegen::lower_inst::builtins::arrays::lower_array_merge_packed(ctx, inst)
+        }),
         RuntimeFnId::ArrayIsList => Some({
             crate::codegen::lower_inst::builtins::arrays::lower_array_is_list(ctx, inst)
         }),

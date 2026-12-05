@@ -1050,3 +1050,41 @@ echo collect(3), "\n";
     );
     assert!(body.contains("bl __rt_array_merge"), "the native list merge must be called");
 }
+
+/// Two bare `array` operands that are packed lists merge through the native list copy, whatever
+/// the element layout: strings and nested arrays in persistent literal storage (the kind word's
+/// bit 15 is not part of the layout), floats, an empty side, and two different layouts (which
+/// take the prelude). Expected output is verbatim `php -n`.
+#[test]
+fn test_gradual_array_merge_of_packed_lists_follows_php() {
+    let out = compile_and_run(
+        r#"<?php
+function m(array $a, array $b) { return array_merge($a, $b); }
+echo json_encode(m(["a","b"], ["c"])), json_encode(m(explode(",", "a,b"), explode(",", "c"))), json_encode(m([1.5], [2.5])), json_encode(m([[1],[2]], [[3]])), json_encode(m([], ["z"])), json_encode(m(["z"], [])), json_encode(m([1], ["z"])), json_encode(m([true], [false])), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "[\"a\",\"b\",\"c\"][\"a\",\"b\",\"c\"][1.5,2.5][[1],[2],[3]][\"z\"][\"z\"][1,\"z\"][true,false]\n"
+    );
+}
+
+/// A `$acc = array_merge($acc, [$i])` loop over a bare `array` parameter allocates per call, not
+/// per element: the boxed prelude boxed and retired every element on every step (3205M against
+/// 35M instructions retired at 2000 iterations). `memory_get_allocations()` counts the difference.
+#[test]
+fn test_gradual_array_merge_of_packed_lists_allocates_per_call_not_per_element() {
+    let out = compile_and_run(
+        r#"<?php
+function grow(array $acc, int $n): array {
+    for ($i = 0; $i < $n; $i++) { $acc = array_merge($acc, [$i]); }
+    return $acc;
+}
+$before = memory_get_allocations();
+$r = grow([], 300);
+$spent = memory_get_allocations() - $before;
+echo count($r), "|", array_sum($r), "|", $spent < 300 * 16 ? "native" : "boxed", "\n";
+"#,
+    );
+    assert_eq!(out, "300|44850|native\n");
+}

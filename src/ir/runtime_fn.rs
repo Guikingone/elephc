@@ -109,6 +109,7 @@ pub enum RuntimeFnId {
     ArrayIntersectAssoc,
     ArrayIntersectKey,
     ArrayHasRefs,
+    ArrayMergePacked,
     ArrayIsList,
     ArrayKeyExists,
     ArrayKeyFirst,
@@ -1665,7 +1666,7 @@ impl RuntimeFnId {
                     | crate::ir::Effects::ALLOC_HEAP.bits()
                     | crate::ir::Effects::MAY_THROW.bits(),
             ),
-            RuntimeFnId::ArrayMerge | RuntimeFnId::ArrayReverse | RuntimeFnId::ArrayValues => crate::ir::Effects::from_bits_retain(
+            RuntimeFnId::ArrayMerge | RuntimeFnId::ArrayMergePacked | RuntimeFnId::ArrayReverse | RuntimeFnId::ArrayValues => crate::ir::Effects::from_bits_retain(
                 crate::ir::Effects::READS_HEAP.bits()
                     | crate::ir::Effects::ALLOC_HEAP.bits()
                     | crate::ir::Effects::REFCOUNT_OP.bits()
@@ -3849,6 +3850,7 @@ impl RuntimeFnId {
             RuntimeFnId::ArrayIntersectAssoc => "array_intersect_assoc",
             RuntimeFnId::ArrayIntersectKey => "array_intersect_key",
             RuntimeFnId::ArrayHasRefs => "__elephc_array_has_refs",
+            RuntimeFnId::ArrayMergePacked => "__elephc_array_merge_packed",
             RuntimeFnId::ArrayIsList => "array_is_list",
             RuntimeFnId::ArrayKeyExists => "array_key_exists",
             RuntimeFnId::ArrayKeyFirst => "array_key_first",

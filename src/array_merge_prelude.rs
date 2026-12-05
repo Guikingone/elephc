@@ -31,6 +31,9 @@ use crate::synthetic_class::{
 /// The operand check every helper runs before merging.
 const REQUIRE_ARRAY_NAME: &str = "__elephc_array_merge_require_array";
 
+/// The native two-list merge the two-operand helper opens with.
+const PACKED_MERGE_NAME: &str = "__elephc_array_merge_packed";
+
 /// Reserved function name used for gradual `array_merge()` calls.
 pub(crate) const GRADUAL_ARRAY_MERGE_NAME: &str = "__elephc_array_merge_gradual";
 
@@ -120,11 +123,27 @@ fn merge_into(source: Expr) -> Stmt {
 /// in order.
 fn fixed_arity(name: &str, arity: usize) -> Stmt {
     let operands = &POSITION_NAMES[..arity];
-    let mut body: Vec<Stmt> = operands
-        .iter()
-        .zip(1..)
-        .map(|(operand, position)| check_operand(e_var(operand), e_int(position)))
-        .collect();
+    let mut body: Vec<Stmt> = Vec::new();
+    if arity == 2 {
+        // Two packed lists merge natively; the helper answers null for everything else (hashes,
+        // boxed slots holding a reference, lists of different layouts), which the loops below decide.
+        body.push(s_assign(
+            "packed",
+            e_call(PACKED_MERGE_NAME, vec![e_var("first"), e_var("second")]),
+        ));
+        body.push(s_if(
+            e_not(e_call("is_null", vec![e_var("packed")])),
+            vec![s_return(e_var("packed"))],
+            vec![],
+            None,
+        ));
+    }
+    body.extend(
+        operands
+            .iter()
+            .zip(1..)
+            .map(|(operand, position)| check_operand(e_var(operand), e_int(position))),
+    );
     body.push(s_assign("merged", e_array(vec![])));
     body.extend(operands.iter().map(|operand| merge_into(e_var(operand))));
     body.push(s_return(e_var("merged")));
