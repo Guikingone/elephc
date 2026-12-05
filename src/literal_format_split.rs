@@ -38,6 +38,7 @@ const SETTYPE_HELPER: &str = "__elephc_settype";
 /// Rewrites every eligible call in `program`.
 pub fn split_ternary_literal_formats(mut program: Program) -> Program {
     let mut uses_settype = false;
+    let mut uses_unpack = false;
     let mut uses_highlight = false;
     let user_functions = user_function_names(&program);
     walk_nodes_mut(&mut program, &mut |node| {
@@ -46,6 +47,7 @@ pub fn split_ternary_literal_formats(mut program: Program) -> Program {
                 return;
             }
             if let Some(rewritten) = rewrite_highlight_call(expr, &mut uses_highlight)
+                .or_else(|| rewrite_runtime_unpack(expr, &mut uses_unpack))
                 .or_else(|| rewrite_call(expr, &mut uses_settype))
             {
                 *expr = rewritten;
@@ -56,6 +58,11 @@ pub fn split_ternary_literal_formats(mut program: Program) -> Program {
         && !declares_function(&program, crate::highlight_prelude::HIGHLIGHT_STRING_HELPER)
     {
         let mut combined = crate::highlight_prelude::highlight_declarations();
+        combined.extend(program);
+        program = combined;
+    }
+    if uses_unpack && !declares_function(&program, crate::unpack_prelude::UNPACK_HELPER) {
+        let mut combined = crate::unpack_prelude::unpack_declarations();
         combined.extend(program);
         program = combined;
     }
@@ -116,6 +123,79 @@ fn declares_function(program: &Program, name: &str) -> bool {
     program.iter().any(|stmt| {
         matches!(&stmt.kind, StmtKind::FunctionDecl { name: declared, .. } if declared.eq_ignore_ascii_case(name))
     })
+}
+
+/// Whether the native `unpack()` lowering handles this literal format: only the integer
+/// directives `C n v N V J P Q`, a repeat count of at least one, `*` only as the whole-format
+/// unnamed `X*` of a 32-bit-or-narrower code, and `H*name` (lowered as `bin2hex`).
+fn native_unpack_format(format: &str) -> bool {
+    if let Some(field) = format.strip_prefix("H*") {
+        return field.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    }
+    if let Some(code) = format.strip_suffix('*') {
+        if code.len() == 1 {
+            return "CnvNV".contains(code);
+        }
+    }
+    format.split('/').all(|component| {
+        let bytes = component.as_bytes();
+        let Some((&directive, rest)) = bytes.split_first() else {
+            return false;
+        };
+        if !b"CnvNVJPQ".contains(&directive) {
+            return false;
+        }
+        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        if rest.get(digits) == Some(&b'*') {
+            return false;
+        }
+        digits == 0
+            || std::str::from_utf8(&rest[..digits])
+                .ok()
+                .and_then(|text| text.parse::<usize>().ok())
+                .is_some_and(|count| count >= 1)
+    })
+}
+
+/// Routes an `unpack()` call whose format the native lowering cannot decode to
+/// `__elephc_unpack`: a format computed at run time, or a literal using string, hex, float,
+/// signed or position directives.
+fn rewrite_runtime_unpack(expr: &Expr, uses_unpack: &mut bool) -> Option<Expr> {
+    let ExprKind::FunctionCall { name, args } = &expr.kind else {
+        return None;
+    };
+    let callee = name.last_segment().unwrap_or(name.as_str());
+    if !callee.eq_ignore_ascii_case("unpack")
+        || !(2..=3).contains(&args.len())
+        || args.iter().any(|arg| {
+            matches!(arg.kind, ExprKind::Spread(_) | ExprKind::NamedArg { .. })
+        })
+    {
+        return None;
+    }
+    let native = match &args[0].kind {
+        ExprKind::StringLiteral(format) => native_unpack_format(format),
+        ExprKind::Ternary { then_expr, else_expr, .. } => matches!(
+            (&then_expr.kind, &else_expr.kind),
+            (ExprKind::StringLiteral(then), ExprKind::StringLiteral(otherwise))
+                if native_unpack_format(then) && native_unpack_format(otherwise)
+        ),
+        _ => false,
+    };
+    if native {
+        return None;
+    }
+    *uses_unpack = true;
+    Some(Expr::new(
+        ExprKind::FunctionCall {
+            name: crate::names::Name::from_parts(
+                crate::names::NameKind::FullyQualified,
+                vec![crate::unpack_prelude::UNPACK_HELPER.to_string()],
+            ),
+            args: args.clone(),
+        },
+        expr.span,
+    ))
 }
 
 /// The rewritten form of one call, when it needs one.

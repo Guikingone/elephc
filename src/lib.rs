@@ -130,6 +130,7 @@ pub mod func_args;
 /// Monomorphization support for generic function declarations.
 pub mod generics;
 pub mod literal_format_split;
+pub mod unpack_prelude;
 pub(crate) mod highlight_prelude;
 /// Lowers `goto` and its labels into structured control flow right after parsing.
 pub mod goto_lowering;
