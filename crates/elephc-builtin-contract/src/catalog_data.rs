@@ -37461,13 +37461,13 @@ echo memory_get_peak_usage();
             },
             ParamSpec {
                 name: "mtime",
-                ty: TypeSpec::Nullable(&TypeSpec::Int),
+                ty: TypeSpec::NullableInt,
                 default: Some(DefaultSpec::Null),
                 by_ref: false,
             },
             ParamSpec {
                 name: "atime",
-                ty: TypeSpec::Nullable(&TypeSpec::Int),
+                ty: TypeSpec::NullableInt,
                 default: Some(DefaultSpec::Null),
                 by_ref: false,
             },

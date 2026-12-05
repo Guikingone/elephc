@@ -21,6 +21,9 @@ pub(super) enum TouchTimeShape {
     BothNow,
     MtimeAlsoAtime,
     ExplicitBoth,
+    /// A timestamp operand is a `?int` tagged scalar (a variable that may hold null), so which
+    /// of the three shapes applies is only known at run time.
+    Tagged,
 }
 
 /// Lowers the shared path/principal calling convention for `chown()` and `chgrp()`.
