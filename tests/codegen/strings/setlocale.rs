@@ -173,35 +173,57 @@ fn test_setlocale_strict_rejects_scalar_locale_arguments() {
         );
         assert!(out.stderr.contains(&expected) || out.stdout.contains(&expected), "{source}: {}", out.stderr);
     }
-    for source in [
-        "<?php declare(strict_types=1); $f = setlocale(...); $f(LC_ALL, 0);",
-        "<?php declare(strict_types=1); $f = setlocale(...); ($f)(LC_ALL, 0);",
-        "<?php declare(strict_types=1); (setlocale(...))(LC_ALL, 0);",
-        "<?php declare(strict_types=1); call_user_func('setlocale', LC_ALL, 0);",
-        "<?php declare(strict_types=1); call_user_func(setlocale(...), LC_ALL, 0);",
-        "<?php declare(strict_types=1); $f = setlocale(...); call_user_func($f, LC_ALL, 0);",
-        "<?php declare(strict_types=1); call_user_func_array('setlocale', [LC_ALL, 0]);",
-        "<?php declare(strict_types=1); call_user_func_array(setlocale(...), [LC_ALL, 0]);",
-        "<?php declare(strict_types=1); $f = setlocale(...); call_user_func_array($f, [LC_ALL, 0]);",
-        "<?php declare(strict_types=1); setlocale(LC_ALL, ...[0]);",
-        "<?php declare(strict_types=1); setlocale(...[LC_ALL, 0]);",
-        "<?php declare(strict_types=1); $f = setlocale(...); $f(LC_ALL, ...[0]);",
-        "<?php declare(strict_types=1); setlocale(LC_ALL, ...[false]);",
+    // Every other spelling (captured callable, call_user_func*, unpacks, extra variadic
+    // candidates) throws the same TypeError when the call runs; php -n prints
+    // `Argument #N ($locales)` for the first locale and `Argument #N` (no name) for the rest.
+    let first = "setlocale(): Argument #2 ($locales) must be of type array|string|null, ";
+    for (source, tail) in [
+        ("$f = setlocale(...); $f(LC_ALL, 0);", "int given"),
+        ("$f = setlocale(...); ($f)(LC_ALL, 0);", "int given"),
+        ("(setlocale(...))(LC_ALL, 0);", "int given"),
+        ("call_user_func('setlocale', LC_ALL, 0);", "int given"),
+        ("call_user_func(setlocale(...), LC_ALL, 0);", "int given"),
+        ("$f = setlocale(...); call_user_func($f, LC_ALL, 0);", "int given"),
+        ("call_user_func_array('setlocale', [LC_ALL, 0]);", "int given"),
+        ("call_user_func_array(setlocale(...), [LC_ALL, 0]);", "int given"),
+        ("$f = setlocale(...); call_user_func_array($f, [LC_ALL, 0]);", "int given"),
+        ("setlocale(LC_ALL, ...[0]);", "int given"),
+        ("setlocale(...[LC_ALL, 0]);", "int given"),
+        ("$f = setlocale(...); $f(LC_ALL, ...[0]);", "int given"),
+        ("setlocale(LC_ALL, ...[false]);", "false given"),
     ] {
-        let error = compile_expect_type_error(source);
-        assert!(error.contains("$locales"), "{source}: {error}");
+        let program = format!("<?php declare(strict_types=1); {source}");
+        let out = compile_and_run_capture(&program);
+        let expected = format!("{first}{tail}");
+        assert!(!out.success, "{program}");
+        assert!(
+            out.stderr.contains(&expected) || out.stdout.contains(&expected),
+            "{program}: {}{}",
+            out.stdout,
+            out.stderr
+        );
     }
-    for source in [
-        "<?php declare(strict_types=1); setlocale(LC_ALL, \"C\", 0);",
-        "<?php declare(strict_types=1); setlocale(LC_ALL, \"C\", \"C\", false);",
-        "<?php declare(strict_types=1); $f = setlocale(...); $f(LC_ALL, \"C\", 0);",
-        "<?php declare(strict_types=1); call_user_func('setlocale', LC_ALL, \"C\", 0);",
-        "<?php declare(strict_types=1); setlocale(LC_ALL, \"C\", ...[0]);",
-        "<?php declare(strict_types=1); $f = setlocale(...); ($f)(LC_ALL, \"C\", ...[0]);",
-        "<?php declare(strict_types=1); setlocale(LC_ALL, \"C\", ...[false]);",
+    for (source, position, tail) in [
+        ("setlocale(LC_ALL, \"C\", 0);", 3, "int given"),
+        ("setlocale(LC_ALL, \"C\", \"C\", false);", 4, "false given"),
+        ("$f = setlocale(...); $f(LC_ALL, \"C\", 0);", 3, "int given"),
+        ("call_user_func('setlocale', LC_ALL, \"C\", 0);", 3, "int given"),
+        ("setlocale(LC_ALL, \"C\", ...[0]);", 3, "int given"),
+        ("$f = setlocale(...); ($f)(LC_ALL, \"C\", ...[0]);", 3, "int given"),
+        ("setlocale(LC_ALL, \"C\", ...[false]);", 3, "false given"),
     ] {
-        let error = compile_expect_type_error(source);
-        assert!(error.contains("$rest"), "{source}: {error}");
+        let program = format!("<?php declare(strict_types=1); {source}");
+        let out = compile_and_run_capture(&program);
+        let expected = format!(
+            "setlocale(): Argument #{position} must be of type array|string|null, {tail}"
+        );
+        assert!(!out.success, "{program}");
+        assert!(
+            out.stderr.contains(&expected) || out.stdout.contains(&expected),
+            "{program}: {}{}",
+            out.stdout,
+            out.stderr
+        );
     }
 }
 
