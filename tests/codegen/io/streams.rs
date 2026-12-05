@@ -6525,7 +6525,7 @@ fclose($f);
 fn test_fopen_silent_fail_for_registered_user_wrapper() {
     // __rt_fopen recognises paths whose scheme matches a registered user
     // wrapper. When the wrapper class does not implement `stream_open`, php -n
-    // warns "Failed to open stream: No such file or directory" and returns
+    // warns `Failed to open stream: "CustomWrapper::stream_open" is not implemented` and returns
     // false instead of attempting to open the literal path.
     let out = compile_and_run_capture(
         r#"<?php
@@ -6537,7 +6537,7 @@ echo $f === false ? "false" : "open";
     );
     assert_eq!(out.stdout, "false");
     assert!(
-        out.stderr.contains("Warning: fopen(custom://anywhere): Failed to open stream: No such file or directory"),
+        out.stderr.contains("Warning: fopen(custom://anywhere): Failed to open stream: \"CustomWrapper::stream_open\" is not implemented"),
         "php -n warns for a wrapper without stream_open, got stderr: {:?}",
         out.stderr,
     );
@@ -7604,8 +7604,8 @@ echo "ok";
 #[test]
 fn test_fopen_user_wrapper_stream_open_false_returns_false() {
     // Phase 10 step 3: when the wrapper class's stream_open returns false,
-    // fopen() reports failure (PHP `false`) with php's "Failed to open stream:
-    // No such file or directory" warning.
+    // fopen() reports failure (PHP `false`) with php's `Failed to open stream:
+    // "MyW::stream_open" call failed` warning.
     let out = compile_and_run_capture(
         r#"<?php
 class MyW {
@@ -7620,7 +7620,7 @@ echo $f === false ? "false" : "open";
     );
     assert_eq!(out.stdout, "false");
     assert!(
-        out.stderr.contains("Warning: fopen(my://anywhere): Failed to open stream: No such file or directory"),
+        out.stderr.contains("Warning: fopen(my://anywhere): Failed to open stream: \"MyW::stream_open\" call failed"),
         "php -n warns when stream_open returns false, got stderr: {:?}",
         out.stderr,
     );
@@ -9292,16 +9292,16 @@ var_dump(fopen("bare://x", "r"));
         .collect();
     let expected = [
         "",
-        "Warning: file_get_contents(refusing://x): Failed to open stream: No such file or directory on line 6",
+        "Warning: file_get_contents(refusing://x): Failed to open stream: \"RefusingWrapper::stream_open\" call failed on line 6",
         "bool(false)",
         "",
-        "Warning: fopen(refusing://x): Failed to open stream: No such file or directory on line 7",
+        "Warning: fopen(refusing://x): Failed to open stream: \"RefusingWrapper::stream_open\" call failed on line 7",
         "bool(false)",
         "",
-        "Warning: file_get_contents(bare://x): Failed to open stream: No such file or directory on line 8",
+        "Warning: file_get_contents(bare://x): Failed to open stream: \"BareWrapper::stream_open\" is not implemented on line 8",
         "bool(false)",
         "",
-        "Warning: fopen(bare://x): Failed to open stream: No such file or directory on line 9",
+        "Warning: fopen(bare://x): Failed to open stream: \"BareWrapper::stream_open\" is not implemented on line 9",
         "bool(false)",
     ];
     assert_eq!(normalized, expected);
@@ -9532,4 +9532,29 @@ echo (int)$a, ",", (int)$b, ",", (int)$c, ",", (int)$d, "\n";
 "#,
     );
     assert_eq!(out, "5,7,9,10\n");
+}
+
+/// An unregistered `scheme://` warns "Unable to find the wrapper" and then fails as a plain file,
+/// for each opener, with the wording `php -n` 8.5.10 prints (and eval shares).
+#[test]
+fn test_unknown_wrapper_scheme_warns_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+set_error_handler(function($n, $m) { echo "H:$m\n"; return true; });
+var_dump(fopen("nosuch-wrapper://x", "r"));
+var_dump(file_get_contents("nosuch-wrapper://x"));
+var_dump(file("nosuch-wrapper://x"));
+var_dump(fopen("/nonexistent-elephc/x.txt", "r"));
+"#,
+    );
+    let wrapper = |f: &str| {
+        format!("H:{f}(): Unable to find the wrapper \"nosuch-wrapper\" - did you forget to enable it when you configured PHP?\nH:{f}(nosuch-wrapper://x): Failed to open stream: No such file or directory\nbool(false)\n")
+    };
+    let expected = format!(
+        "{}{}{}H:fopen(/nonexistent-elephc/x.txt): Failed to open stream: No such file or directory\nbool(false)\n",
+        wrapper("fopen"),
+        wrapper("file_get_contents"),
+        wrapper("file")
+    );
+    assert_eq!(out, expected);
 }
