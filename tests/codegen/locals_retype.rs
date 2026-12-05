@@ -3450,7 +3450,9 @@ echo "pop=", $popped->label, "\n";
 /// is an `int` on every path, so nothing retypes it and the array stays `array<int>`. Both
 /// spellings now end with a clean heap, so the representation is read from the allocation count:
 /// the twin below stores an `int|string` element, which boxes every element -- one more
-/// allocation per element than the packed array needs -- while printing the same thing.
+/// allocation per element than the packed array needs -- while printing the same thing. Five
+/// elements, because the twin's counter feeds a `%` and no longer boxes since b6bdd9292d: its
+/// remaining margin over the packed array is the elements alone.
 #[test]
 fn test_a_loop_local_that_keeps_its_type_leaves_its_array_packed() {
     let out = compile_and_run_with_heap_debug(
@@ -3461,12 +3463,12 @@ function evens(int $n): array {
     while ($i < $n) { $out[] = $i * 2; $i = $i + 1; }
     return $out;
 }
-$r = evens($argc + 2);
+$r = evens($argc + 4);
 echo implode(",", $r), "|", count($r), "|", gettype($r[0]);
 "#,
     );
     assert!(out.success, "program failed: {}", out.stderr);
-    assert_eq!(out.stdout, "0,2,4|3|integer");
+    assert_eq!(out.stdout, "0,2,4,6,8|5|integer");
     assert!(
         out.stderr.contains("HEAP DEBUG: leak summary: clean"),
         "expected a clean heap: {}",
@@ -3480,12 +3482,12 @@ function evens(int $n): array {
     while ($i < $n) { $out[] = $i % 2 === 0 ? $i * 2 : (string) ($i * 2); $i = $i + 1; }
     return $out;
 }
-$r = evens($argc + 2);
+$r = evens($argc + 4);
 echo implode(",", $r), "|", count($r), "|", gettype($r[0]);
 "#,
     );
     assert!(boxed.success, "program failed: {}", boxed.stderr);
-    assert_eq!(boxed.stdout, "0,2,4|3|integer");
+    assert_eq!(boxed.stdout, "0,2,4,6,8|5|integer");
     let allocs = |stderr: &str| -> usize {
         stderr
             .split("allocs=")
