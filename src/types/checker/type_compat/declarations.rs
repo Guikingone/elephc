@@ -1003,18 +1003,12 @@ impl Checker {
             .collect();
         let saved_untyped_ref_params =
             std::mem::replace(&mut self.untyped_ref_params, untyped_ref_params);
-        let raw_array_ref_params: crate::fast_hash::FastSet<String> = ref_param_names
-            .iter()
-            .filter(|name| {
-                matches!(
-                    pre_bound_own_storage.get(name.as_str()),
-                    Some(crate::types::PhpType::Array(_) | crate::types::PhpType::AssocArray { .. })
-                )
-            })
-            .cloned()
-            .collect();
+        // Only a by-reference VARIADIC collector is a raw array whose slot is part of the call
+        // ABI; its body walk inserts the name itself. A plain `array &$x` is not listed: its cell
+        // is widened by the program-wide pre-pass when a store needs it, and a closure capture
+        // may box it (`use (&$options)` storing null).
         let saved_raw_array_ref_params =
-            std::mem::replace(&mut self.raw_array_ref_params, raw_array_ref_params.into_iter().collect());
+            std::mem::replace(&mut self.raw_array_ref_params, Default::default());
         let saved_local_binding_scope = self.enter_local_binding_scope(param_names);
         self.definitely_bound_locals.extend(pre_bound_own_storage.keys().cloned());
         if self.current_class.is_some() { self.definitely_bound_locals.insert("this".to_string()); }
