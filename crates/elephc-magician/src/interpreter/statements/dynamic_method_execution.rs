@@ -197,13 +197,14 @@ pub(in crate::interpreter) fn eval_dynamic_method_with_values_and_ref_mode(
     } else {
         Vec::new()
     };
-    let call_frame = EvalCallFrame::method(
+    let mut call_frame = EvalCallFrame::method(
         class_name,
         method.name(),
         Some(object),
         Some(frame_args),
         context,
     );
+    call_frame.set_sensitive_parameters(method.parameter_attributes(), method.parameter_is_variadic());
     context.push_call_frame(call_frame);
     let binding = match bind_evaluated_function_args_with_ref_mode(
         &qualified_method_name,
@@ -468,7 +469,8 @@ pub(in crate::interpreter) fn eval_dynamic_static_method_with_values_and_ref_mod
     context.push_method_magic_scope(class_name, method);
     // A static call has no receiver, so PHP omits `object` and reports `type` as `::`.
     let frame_args = evaluated_args.iter().map(|arg| arg.value).collect();
-    let call_frame = EvalCallFrame::method(class_name, method.name(), None, Some(frame_args), context);
+    let mut call_frame = EvalCallFrame::method(class_name, method.name(), None, Some(frame_args), context);
+    call_frame.set_sensitive_parameters(method.parameter_attributes(), method.parameter_is_variadic());
     context.push_call_frame(call_frame);
     let binding = match bind_evaluated_function_args_with_ref_mode(
         &qualified_method_name,

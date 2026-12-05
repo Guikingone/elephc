@@ -120,6 +120,19 @@ impl EvalBacktraceFrame {
     }
 }
 
+/// Reads which parameters carry `#[SensitiveParameter]`, and where a sensitive variadic starts.
+pub(crate) fn sensitive_parameter_flags(
+    attributes: &[Vec<crate::eval_ir::EvalAttribute>],
+    variadic: &[bool],
+) -> (Vec<bool>, Option<usize>) {
+    let flags: Vec<bool> = attributes.iter().map(|attributes| attributes.iter()
+        .any(|attribute| attribute.name().trim_start_matches('\\').eq_ignore_ascii_case("SensitiveParameter")))
+        .collect();
+    let start = variadic.iter().position(|variadic| *variadic)
+        .filter(|index| flags.get(*index).copied().unwrap_or(false));
+    (flags, start)
+}
+
 impl EvalFunctionArgsFrame {
     /// Builds an active frame from fixed parameter names and positional surplus values.
     pub(crate) fn new(
@@ -144,11 +157,7 @@ impl EvalFunctionArgsFrame {
 
     /// Keeps redaction metadata separate from func_get_args, which returns real arguments.
     pub(crate) fn set_sensitive_parameters(&mut self, attributes: &[Vec<crate::eval_ir::EvalAttribute>], variadic: &[bool]) {
-        self.sensitive_parameters = attributes.iter().map(|attributes| attributes.iter()
-            .any(|attribute| attribute.name().trim_start_matches('\\').eq_ignore_ascii_case("SensitiveParameter")))
-            .collect();
-        self.sensitive_variadic = variadic.iter().position(|variadic| *variadic)
-            .filter(|index| self.sensitive_parameters.get(*index).copied().unwrap_or(false));
+        (self.sensitive_parameters, self.sensitive_variadic) = sensitive_parameter_flags(attributes, variadic);
     }
 
     /// Reports whether a positional argument belongs to a sensitive fixed or variadic parameter.

@@ -84,7 +84,7 @@ fn eval_debug_backtrace_result(
     let frames = eval_backtrace_frames(context, limit);
     let mut result = values.array_new(frames.len())?;
     for (index, frame) in frames.iter().enumerate() {
-        let entry = eval_backtrace_frame_array(frame, options, values)?;
+        let entry = eval_backtrace_frame_array(frame, options, Some(&mut *context), values)?;
         let key = values.int(index as i64)?;
         result = eval_backtrace_store(result, key, entry, values)?;
     }
@@ -144,7 +144,7 @@ pub(crate) fn eval_throwable_trace_value(
     }
     let mut result = values.array_new(frames.len())?;
     for (index, frame) in frames.iter().enumerate() {
-        let entry = eval_backtrace_frame_array(frame, 0, values)?;
+        let entry = eval_backtrace_frame_array(frame, 0, None, values)?;
         let key = values.int(index as i64)?;
         result = eval_backtrace_store(result, key, entry, values)?;
     }
@@ -268,7 +268,11 @@ fn eval_debug_print_backtrace_result(
         };
         let mut rendered_args = Vec::new();
         if options & EVAL_BACKTRACE_IGNORE_ARGS == 0 {
-            for arg in frame.args.iter().flatten() {
+            for (position, arg) in frame.args.iter().flatten().enumerate() {
+                if frame.redacted.get(position).copied().unwrap_or(false) {
+                    rendered_args.push("Object(SensitiveParameterValue)".to_string());
+                    continue;
+                }
                 rendered_args.push(render_backtrace_argument(*arg, context, values)?);
             }
         }
@@ -303,6 +307,8 @@ struct EvalBacktraceFrame {
     kind: EvalCallFrameKind,
     object: Option<RuntimeCellHandle>,
     args: Option<Vec<RuntimeCellHandle>>,
+    /// Per argument: whether php redacts it as a `#[SensitiveParameter]` value.
+    redacted: Vec<bool>,
     file: String,
     line: i64,
 }
@@ -325,6 +331,9 @@ fn eval_backtrace_frames(context: &ElephcEvalContext, limit: i64) -> Vec<EvalBac
                 kind: frame.kind,
                 object: frame.object,
                 args: frame.args.clone(),
+                redacted: (0..frame.args.as_ref().map_or(0, Vec::len))
+                    .map(|position| frame.is_sensitive(position))
+                    .collect(),
                 file: frame.file.clone(),
                 line: frame.line,
             })
@@ -357,9 +366,13 @@ fn eval_backtrace_options(
 }
 
 /// Builds one frame's associative array with PHP's keys, in PHP's order.
+///
+/// `context` is `None` for the trace a compiled Throwable records, which has no interpreter
+/// context to construct a `SensitiveParameterValue` with; its arguments stay unwrapped there.
 fn eval_backtrace_frame_array(
     frame: &EvalBacktraceFrame,
     options: i64,
+    mut context: Option<&mut ElephcEvalContext>,
     values: &mut impl RuntimeValueOps,
 ) -> Result<RuntimeCellHandle, EvalStatus> {
     let mut entry = values.assoc_new(7)?;
@@ -387,7 +400,12 @@ fn eval_backtrace_frame_array(
             let mut args = values.array_new(frame_args.len())?;
             for (index, arg) in frame_args.iter().enumerate() {
                 let key = values.int(index as i64)?;
-                let value = values.retain(*arg)?;
+                let mut value = values.retain(*arg)?;
+                if frame.redacted.get(index).copied().unwrap_or(false) {
+                    if let Some(context) = context.as_deref_mut() {
+                        value = super::backtrace_runtime::wrap_sensitive_parameter_value(value, context, values)?;
+                    }
+                }
                 args = eval_backtrace_store(args, key, value, values)?;
             }
             entry = eval_backtrace_set_handle(entry, "args", args, values)?;

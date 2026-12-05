@@ -76,7 +76,8 @@ pub(in crate::interpreter) fn eval_dynamic_function_with_evaluated_args_and_ref_
     // PHP names the frame after the callee and positions it at the caller, so both halves are
     // captured here, before the body can move the call site.
     let frame_args = evaluated_args.iter().map(|arg| arg.value).collect();
-    let call_frame = EvalCallFrame::function(function.name(), Some(frame_args), context);
+    let mut call_frame = EvalCallFrame::function(function.name(), Some(frame_args), context);
+    call_frame.set_sensitive_parameters(function.parameter_attributes(), function.parameter_is_variadic());
     context.push_call_frame(call_frame);
     // Named functions have global lexical scope even when a method calls them. Empty sentinels
     // hide the caller's class and late-static scopes until this activation returns.
@@ -751,7 +752,8 @@ fn eval_closure_with_optional_binding_inner(
     // A closure is a plain-function frame in PHP even when it is bound to a class: the trace
     // shows no `class` key for it, only the generated closure name.
     let frame_args = evaluated_args.iter().map(|arg| arg.value).collect();
-    let call_frame = EvalCallFrame::function(function.name(), Some(frame_args), context);
+    let mut call_frame = EvalCallFrame::function(function.name(), Some(frame_args), context);
+    call_frame.set_sensitive_parameters(function.parameter_attributes(), function.parameter_is_variadic());
     context.push_call_frame(call_frame);
     // Each copy of a trait method creates its own closure op_array in php-src, so the
     // closure's default cache is keyed by the class whose code created it as well.
