@@ -2647,6 +2647,10 @@ fn param_error_text(
         index + 1,
         crate::types::diagnostic_names::php_type_name(declared),
     );
+    // php names no call site for an internal method.
+    if call_description_is_internal_method(ctx) {
+        return (prefix, " given".to_string());
+    }
     (prefix, format!(" given, called in {source} on line {}", span.line))
 }
 
