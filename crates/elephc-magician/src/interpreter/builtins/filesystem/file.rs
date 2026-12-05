@@ -86,8 +86,8 @@ pub(in crate::interpreter) fn eval_file_result(
             let bytes = values.string_bytes(result)?;
             return eval_file_lines_array(&bytes, flags, values);
         }
-        values.warning("Warning: file_get_contents(): Failed to open stream\n")?;
-        return values.array_new(0);
+        values.warning("Warning: file(): Failed to open stream\n")?;
+        return values.bool_value(false);
     }
     let bytes = match super::file_get_contents::eval_read_path_or_wrapper_bytes(&path) {
         Ok(bytes) => bytes,
@@ -95,7 +95,7 @@ pub(in crate::interpreter) fn eval_file_result(
             for warning in crate::stream_wrappers::open_failure_warnings("file", &path) {
                 values.warning(&warning)?;
             }
-            return values.array_new(0);
+            return values.bool_value(false);
         }
     };
     eval_file_lines_array(&bytes, flags, values)
