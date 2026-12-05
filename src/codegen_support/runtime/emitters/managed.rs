@@ -128,6 +128,7 @@ arrays::emit_hash_shuffle_links(emitter);
     arrays::emit_array_fill(emitter);
     arrays::emit_array_fill_assoc(emitter);
     arrays::emit_array_fill_refcounted(emitter);
+    arrays::emit_array_fill_run(emitter);
     arrays::emit_array_fill_str(emitter);
     arrays::emit_array_pad(emitter);
     arrays::emit_array_pad_refcounted(emitter);

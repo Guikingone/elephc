@@ -1232,6 +1232,7 @@ fn test_gradual_array_pad_of_packed_lists_follows_php_and_stays_native() {
     let out = compile_and_run(
         r#"<?php
 function p(array $a, int $n, $v) { return array_pad($a, $n, $v); }
+function q($a, int $n, $v) { return array_pad($a, $n, $v); }
 echo json_encode(p([1, 2, 3], 5, 0)), json_encode(p([1, 2, 3], -5, 9)), json_encode(p([1, 2, 3], 2, 9)), "\n";
 echo json_encode(p([1.5, 2.5], 4, 0.5)), json_encode(p([true], 3, false)), json_encode(p(["a", "b"], 4, "z")), "\n";
 echo json_encode(p([[1], [2]], 3, [9])), json_encode(p([], 2, "x")), json_encode(p([1, 2], 4, "s")), "\n";
@@ -1243,7 +1244,9 @@ echo json_encode($r), "\n";
 $a = [];
 for ($i = 0; $i < 200; $i++) { $a[] = $i; }
 $before = memory_get_allocations();
-for ($i = 0; $i < 20; $i++) { $r = p($a, 400, 0); }
+$m = [$a];
+$before = memory_get_allocations();
+for ($i = 0; $i < 20; $i++) { $r = q($m[0], 400, 0); }
 $spent = memory_get_allocations() - $before;
 echo count($r), "|", $spent < 20 * 20 ? "native" : "boxed", "\n";
 "#,
@@ -1287,4 +1290,41 @@ echo $ints < 9.0 ? "linear" : "quadratic", "|", $strings < 9.0 ? "linear" : "qua
 "#,
     );
     assert_eq!(out, "linear|linear|10000|10000\n");
+}
+
+/// `array_fill()` and the refcounted `array_pad()` append their runs through the one shared
+/// `__rt_array_fill_run` routine: one reference per slot (the objects die only with the last
+/// slot), the same php output for every layout, and one allocation per call however long the
+/// run is. The destructor counts are verbatim `php -n`.
+#[test]
+fn test_array_fill_and_refcounted_pad_share_one_fill_run() {
+    let out = compile_and_run(
+        r#"<?php
+class D { public static int $dead = 0; public function __destruct() { self::$dead++; } }
+function mk() { return new D(); }
+$r = array_fill(0, 5, mk());
+echo count($r), "|", D::$dead, "\n";
+$r = array_pad($r, 9, new D());
+echo count($r), "|", D::$dead, "\n";
+$r = array_pad($r, -12, new D());
+echo count($r), "|", D::$dead, "\n";
+$s = array_fill(5, 0, mk());
+echo count($s), "|", D::$dead, "\n";
+unset($s);
+$r = null;
+echo D::$dead, "\n";
+$n = array_fill(0, 3, [1, 2]);
+$n[1][] = 3;
+echo json_encode($n), "\n";
+echo json_encode(array_fill(0, 4, 7)), json_encode(array_fill(0, 3, 1.5)), json_encode(array_fill(0, 2, true)), "\n";
+$b = memory_get_allocations();
+for ($k = 0; $k < 20; $k++) { $x = array_fill(0, 1000, 5); }
+$c = memory_get_allocations() - $b;
+echo count($x), "|", $c < 20 * 10 ? "native" : "boxed", "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "5|0\n9|0\n12|0\n0|1\n4\n[[1,2],[1,2,3],[1,2]]\n[7,7,7,7][1.5,1.5,1.5][true,true]\n1000|native\n"
+    );
 }

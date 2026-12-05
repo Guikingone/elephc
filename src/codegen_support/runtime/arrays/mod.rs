@@ -43,6 +43,7 @@ mod array_fill_assoc;
 mod array_fill_keys;
 mod array_fill_keys_refcounted;
 mod array_fill_refcounted;
+mod array_fill_run;
 mod array_fill_str;
 mod array_filter_int_direct;
 mod array_predicate_boxed;
@@ -329,6 +330,7 @@ pub use array_fill_keys::emit_array_fill_keys;
 pub use array_fill_keys_refcounted::emit_array_fill_keys_refcounted;
 /// Emit refcounted array fill with keys helper.
 pub use array_fill_refcounted::emit_array_fill_refcounted;
+pub use array_fill_run::emit_array_fill_run;
 /// Emit refcounted array fill helper.
 pub use array_fill_str::emit_array_fill_str;
 /// Emit storage-neutral array search and filter predicates.
