@@ -63,6 +63,46 @@ pub(crate) fn stream_scheme(path: &str) -> Option<String> {
     Some(path[..separator].to_ascii_lowercase())
 }
 
+/// The wrappers the interpreter knows; any other `scheme://` gets php's unknown-wrapper warning.
+const KNOWN_WRAPPER_SCHEMES: [&str; 12] = [
+    "file", "php", "data", "phar", "http", "https", "ftp", "ftps", "glob", "zip", "compress.zlib",
+    "compress.bzip2",
+];
+
+/// The warnings php prints when `function` cannot open `path`, one `\n`-terminated line each:
+/// `<function>(): Unable to find the wrapper "<scheme>" - did you forget ...` for an unknown
+/// scheme (which then falls back to the plain file named by the whole string), then
+/// `<function>(<path>): Failed to open stream: <reason>`. It is the wording the compiled
+/// openers share, so eval and AOT print the same text.
+pub(crate) fn open_failure_warnings(function: &str, path: &str) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let scheme = stream_scheme(path);
+    let known = scheme.as_deref().map_or(true, |scheme| KNOWN_WRAPPER_SCHEMES.contains(&scheme));
+    if !known {
+        let separator = path.find("://").unwrap_or(0);
+        warnings.push(format!(
+            "Warning: {function}(): Unable to find the wrapper \"{}\" - did you forget to enable it when you configured PHP?\n",
+            &path[..separator]
+        ));
+    }
+    let wrapped = known && scheme.as_deref().is_some_and(|scheme| scheme != "file");
+    let reason = if wrapped {
+        "operation failed".to_string()
+    } else {
+        let local = if known { local_filesystem_path(path) } else { None }
+            .unwrap_or_else(|| path.to_string());
+        match std::fs::File::open(&local) {
+            Err(error) => {
+                let text = error.to_string();
+                text.split(" (os error").next().unwrap_or("operation failed").to_string()
+            }
+            Ok(_) => "operation failed".to_string(),
+        }
+    };
+    warnings.push(format!("Warning: {function}({path}): Failed to open stream: {reason}\n"));
+    warnings
+}
+
 /// Maps plain local paths and `file://` URLs onto host filesystem paths.
 pub(crate) fn local_filesystem_path(path: &str) -> Option<String> {
     if let Some(rest) = path.strip_prefix("file://") {

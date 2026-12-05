@@ -92,7 +92,9 @@ pub(in crate::interpreter) fn eval_file_result(
     let bytes = match super::file_get_contents::eval_read_path_or_wrapper_bytes(&path) {
         Ok(bytes) => bytes,
         Err(_) => {
-            values.warning("Warning: file_get_contents(): Failed to open stream\n")?;
+            for warning in crate::stream_wrappers::open_failure_warnings("file", &path) {
+                values.warning(&warning)?;
+            }
             return values.array_new(0);
         }
     };
