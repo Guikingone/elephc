@@ -133,6 +133,7 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
     // receiver's slot was handed to a later value and `usort` ran the comparator with the
     // descriptor, or another object, as `$this`.
     let captures = callable_captures(func);
+    let params_callbacks = literal_hash_callables(func);
     let last_position = numbering.block_end.values().copied().max().unwrap_or(0);
 
     for &block_id in &numbering.order {
@@ -159,6 +160,17 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
                             _ => position,
                         };
                         extend(*value, reach, &mut ends);
+                    }
+                }
+            }
+            // `stream_context_create()` / `stream_context_set_params()` capture a literal
+            // `notification` callable straight from the params hash's producer when they run, a
+            // read of the producer's value that the operand list does not show. Keep each
+            // literal callable stored into the params hash alive until the call.
+            if is_stream_context_params_call(inst) {
+                if let Some(hash) = inst.operands.get(1).map(|hash| hash_alias_root(func, *hash)) {
+                    for value in params_callbacks.get(&hash).into_iter().flatten() {
+                        extend(*value, position, &mut ends);
                     }
                 }
             }
@@ -200,6 +212,73 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
         .collect();
     intervals.sort_by_key(|iv| (iv.start, iv.value.as_raw()));
     intervals
+}
+
+/// Returns true for the runtime calls that read a literal params hash's `notification` callable.
+fn is_stream_context_params_call(inst: &crate::ir::Instruction) -> bool {
+    use crate::ir::{Immediate, RuntimeCallTarget, RuntimeFnId};
+    let target = match &inst.immediate {
+        Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(target))) => target,
+        Some(Immediate::RuntimeCall(RuntimeCallTarget::ProfiledFunction { target, .. })) => target,
+        _ => return false,
+    };
+    matches!(target, RuntimeFnId::StreamContextCreate | RuntimeFnId::StreamContextSetParams)
+}
+
+/// Follows ownership forwarding (`Acquire`/`Move`/`Borrow`) and compiler temporaries stored once
+/// back to the value that produced them, so a staged params hash resolves to its literal.
+fn hash_alias_root(func: &Function, mut value: ValueId) -> ValueId {
+    use crate::ir::{Immediate, Op};
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(value) {
+        let Some(ValueDef::Instruction { inst, .. }) = func.value(value).map(|metadata| metadata.def) else {
+            break;
+        };
+        let Some(instruction) = func.instruction(inst) else { break };
+        match instruction.op {
+            Op::Acquire | Op::Move | Op::Borrow => match instruction.operands.first() {
+                Some(next) => value = *next,
+                None => break,
+            },
+            Op::LoadLocal => {
+                let Some(Immediate::LocalSlot(slot)) = instruction.immediate else { break };
+                let mut stores = func.instructions.iter().filter(|candidate| {
+                    candidate.op == Op::StoreLocal && candidate.immediate == Some(Immediate::LocalSlot(slot))
+                });
+                match (stores.next().and_then(|store| store.operands.first()), stores.next()) {
+                    (Some(next), None) => value = *next,
+                    _ => break,
+                }
+            }
+            _ => break,
+        }
+    }
+    value
+}
+
+/// Maps each hash value to the literal callables stored into it with `HashSet` / `HashSetValue`.
+fn literal_hash_callables(func: &Function) -> HashMap<ValueId, Vec<ValueId>> {
+    use crate::ir::Op;
+    let mut found: HashMap<ValueId, Vec<ValueId>> = HashMap::default();
+    for inst in &func.instructions {
+        if !matches!(inst.op, Op::HashSet | Op::HashSetValue) || inst.operands.len() != 3 {
+            continue;
+        }
+        let value = inst.operands[2];
+        let is_callable = func.value(value).is_some_and(|metadata| match metadata.def {
+            ValueDef::Instruction { inst, .. } => func.instruction(inst).is_some_and(|producer| {
+                matches!(
+                    producer.op,
+                    Op::ClosureNew | Op::FirstClassCallableNew | Op::CallableValueNew | Op::CallableArrayNew
+                )
+            }),
+            _ => false,
+        });
+        if is_callable {
+            found.entry(inst.operands[0]).or_default().push(value);
+        }
+    }
+    found
 }
 
 /// Maps every value that carries a callable to the operands that callable captured (see the
