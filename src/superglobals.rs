@@ -261,6 +261,12 @@ pub fn seed_cli_populated_superglobals(
             StmtKind::FunctionDecl { name, .. } if name == "__elephc_filter_seed_request"
         )
     });
+    if explicit_filter_seed {
+        // Seeding INPUT_GET or INPUT_POST rebuilds `$_REQUEST` from both, so the prelude reads
+        // `$_GET` and `$_POST` even though the program never spells them.
+        spelled.insert("_GET".to_string());
+        spelled.insert("_POST".to_string());
+    }
     let auto_filter_seed = filter_input_used && has_filter_seed && !explicit_filter_seed;
     if auto_filter_seed {
         // The filter prelude reads SAPI-owned CLI input from these two superglobals.
