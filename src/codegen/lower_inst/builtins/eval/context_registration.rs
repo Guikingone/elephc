@@ -296,11 +296,12 @@ fn emit_eval_global_sync_helper(
     abi::emit_store_to_sp(ctx.emitter, scope_arg, EVAL_GLOBAL_SCOPE_HANDLE_OFFSET);
     let globals = eval_sync_globals(ctx);
     if native_to_eval {
-        flush_eval_global_scope(ctx, &globals)?;
         // The flush is a borrowed snapshot, not an interpreted write: a native call made from
         // the fragment can replace and release the native cell, so an untouched entry must not
-        // be replayed at the eval-to-native boundary.
-        emit_clear_eval_global_scope_dirty(ctx);
+        // be replayed at the eval-to-native boundary. Each flushed global is marked clean by
+        // name: a scope-wide clear also erased the dirty flag of a variable the fragment had
+        // written but the program reads through a local slot, so it came back null.
+        flush_eval_global_scope_as_clean_snapshot(ctx, &globals)?;
     } else {
         reload_eval_global_scope(ctx, &globals, None)?;
     }

@@ -441,7 +441,23 @@ pub(super) fn flush_eval_global_scope(
     ctx: &mut FunctionContext<'_>,
     globals: &[EvalSyncGlobal],
 ) -> Result<()> {
-    flush_eval_global_scope_with_mask(ctx, globals, None)
+    flush_eval_global_scope_with_mask(ctx, globals, None, EVAL_SCOPE_FLAG_OWNED)
+}
+
+/// Flushes the program globals as a CLEAN borrowed snapshot: each entry is published and marked
+/// clean by name, so the entries the fragment wrote to names outside `globals` (a main-level
+/// variable the program reads through its own slot) keep their dirty flag for the post-eval
+/// reload. A scope-wide clear after this flush erased them.
+pub(super) fn flush_eval_global_scope_as_clean_snapshot(
+    ctx: &mut FunctionContext<'_>,
+    globals: &[EvalSyncGlobal],
+) -> Result<()> {
+    flush_eval_global_scope_with_mask(
+        ctx,
+        globals,
+        None,
+        EVAL_SCOPE_FLAG_OWNED | EVAL_SCOPE_FLAG_NATIVE_SNAPSHOT,
+    )
 }
 
 /// Flushes only dynamic-eval globals selected by the parsed fragment's access mask.
@@ -449,7 +465,7 @@ pub(super) fn flush_dynamic_eval_global_scope(
     ctx: &mut FunctionContext<'_>,
     globals: &[EvalSyncGlobal],
 ) -> Result<()> {
-    flush_eval_global_scope_with_mask(ctx, globals, Some(EVAL_SCOPE_ACCESS_MASK_OFFSET))
+    flush_eval_global_scope_with_mask(ctx, globals, Some(EVAL_SCOPE_ACCESS_MASK_OFFSET), EVAL_SCOPE_FLAG_OWNED)
 }
 
 /// Flushes independently owned program-global cells, optionally guarded by a runtime mask.
@@ -457,6 +473,7 @@ fn flush_eval_global_scope_with_mask(
     ctx: &mut FunctionContext<'_>,
     globals: &[EvalSyncGlobal],
     access_mask_offset: Option<usize>,
+    flags: i64,
 ) -> Result<()> {
     for global in globals {
         if main_eval_local_supplies_global(ctx, &global.name) {
@@ -471,7 +488,7 @@ fn flush_eval_global_scope_with_mask(
         emit_owned_eval_scope_value(ctx.emitter, &global.ty);
         let result_reg = abi::int_result_reg(ctx.emitter);
         abi::emit_store_to_sp(ctx.emitter, result_reg, EVAL_TEMP_CELL_OFFSET);
-        emit_eval_global_scope_set(ctx, global, EVAL_SCOPE_FLAG_OWNED);
+        emit_eval_global_scope_set(ctx, global, flags);
         if let Some(skip) = skip {
             ctx.emitter.label(&skip);
         }

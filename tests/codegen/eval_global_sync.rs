@@ -74,9 +74,35 @@ eval('$p = new GlobalSyncFlushProbe(); $p->run();');
 echo $_ENV['tag'], "\n";
 "#,
     );
-    let flush = sync_helper_body(&asm, "eval_globals_from_native");
+    let flush = sync_helper_body(&asm, "eval_sync_native_to_eval");
+    // Each flushed global is published with the native-snapshot flag (owned | snapshot = 48),
+    // which marks that one entry clean. A scope-wide `__elephc_eval_scope_clear_dirty` here
+    // also cleaned the entries the fragment had written to names outside the native globals.
     assert!(
-        flush.contains("__elephc_eval_scope_clear_dirty"),
+        flush.contains("#48") || flush.contains(", 48"),
         "the native-to-eval flush must mark its borrowed snapshot clean:\n{flush}"
+    );
+    assert!(
+        !flush.contains("__elephc_eval_scope_clear_dirty"),
+        "the flush must not clean entries it did not publish:\n{flush}"
+    );
+}
+
+/// A variable the fragment wrote BEFORE its first native call reaches the program afterwards.
+/// The native call runs the global transfer hooks, whose scope-wide clean flags used to erase
+/// the dirty bit of the entry, so the post-eval reload skipped it and the program read null.
+#[test]
+fn test_eval_variable_written_before_a_native_call_survives() {
+    let out = compile_and_run(
+        r#"<?php
+eval('$aa = 5; $bb = 6; $cc = new stdClass; $dd = 7;');
+var_dump($aa, $bb, $cc, $dd);
+eval('$ee = "s"; $ff = new stdClass; $gg = [1];');
+var_dump($ee, $ff, $gg);
+"#,
+    );
+    assert_eq!(
+        out,
+        "int(5)\nint(6)\nobject(stdClass)#1 (0) {\n}\nint(7)\nstring(1) \"s\"\nobject(stdClass)#2 (0) {\n}\narray(1) {\n  [0]=>\n  int(1)\n}\n"
     );
 }
