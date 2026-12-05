@@ -549,7 +549,15 @@ impl Checker {
             let boxed_snapshot = !capture_refs.contains(capture) && !projected && read == Some(PhpType::Int)
                 && physical.as_ref().is_some_and(|ty| ty.codegen_repr() == PhpType::TaggedScalar);
             if boxed_snapshot { self.record_local_value_read(capture, expr.span, &PhpType::Mixed, env); }
-            let captured = if capture_refs.contains(capture) { physical }
+            // A by-reference capture that is exactly `null` when the closure is created
+            // (`$promise = null; $fn = function () use (&$promise) { ... $promise ... };
+            // $promise = new Promise();`) is assigned the real value after the closure exists, and
+            // a PHP reference has no type: the closure body must see a value of any type, not the
+            // `null` the cell started with (guzzle's CurlMultiHandler, psr7's ErrorScope).
+            let captured = if capture_refs.contains(capture) {
+                physical.or_else(|| env.get(capture).cloned())
+                    .map(|ty| if ty == PhpType::Void { PhpType::Mixed } else { ty })
+            }
                 else if boxed_snapshot { Some(PhpType::Mixed) } else { read };
             if let Some(captured) = captured {
                 if env.get(capture) != Some(&captured) { capture_storage.push((capture.clone(), captured)); }

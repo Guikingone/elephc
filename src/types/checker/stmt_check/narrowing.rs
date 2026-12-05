@@ -892,6 +892,12 @@ impl Checker {
                     self.normalize_union_type(kept)
                 }
             }
+            // A local that is exactly `null` has no non-null view: the branch behind
+            // `$failure !== null` cannot run. Guzzle's `$failure = null; try { ... } catch
+            // (\Throwable $e) { $failure = $e; } ... if ($failure !== null) { throw $failure; }`
+            // reaches it whenever the checker proves the try body cannot throw, and the dead
+            // `throw` was refused as "requires an object value".
+            PhpType::Void if matches!(target, GuardTarget::Exact(PhpType::Void)) => PhpType::Never,
             // An `iterable` that is not an array is a `Traversable`: guzzle's `Create::iterFor()`
             // returns early for `is_array($value)` and hands the rest to `new \IteratorIterator()`.
             PhpType::Iterable if matches!(target, GuardTarget::AnyArray) => {
