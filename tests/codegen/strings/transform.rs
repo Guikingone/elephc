@@ -732,6 +732,19 @@ echo strlen($n), "|", substr($n, -12);
     assert_eq!(out, "65412|1,234,567.89");
 }
 
+/// Verifies `number_format()` rounds half up like `round()` before printing, instead of
+/// letting `snprintf` round the exact binary value. Expectation from `php -n`.
+#[test]
+fn test_number_format_rounds_half_up_like_round() {
+    let out = compile_and_run(
+        r#"<?php
+$x = 2.5; $y = 0.5; $w = 3.5; $t = -0.004; $m = 1234.5678;
+echo number_format($x), "|", number_format($y), "|", number_format($w), "|", number_format($x, 0), "|", number_format(1.005, 2), "|", number_format(-2.5), "|", number_format(0.125, 2), "|", number_format(2.675, 2), "|", number_format($t, 2), "|", number_format($m, -1), "|", number_format($m, -2), "|", number_format(-1500.0, -3), "|", number_format(1234567.891, 2, ",", ".");
+"#,
+    );
+    assert_eq!(out, "3|1|4|3|1.01|-3|0.13|2.68|0.00|1,230|1,200|-2,000|1.234.567,89");
+}
+
 /// Verifies `join()` behaves as `implode()`'s alias for the two-argument call form.
 /// Fixture and expectation come from `LC_ALL=C php`: `join(", ", ["a","b","c"])` is `"a, b, c"`.
 #[test]
