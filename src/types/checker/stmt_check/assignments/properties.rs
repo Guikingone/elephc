@@ -1013,7 +1013,7 @@ fn is_array_slot(slot: &PhpType) -> bool {
 /// (`int|null`, a nullable scalar): the sources weak mode coerces on the value at run time.
 fn is_weak_scalar_source(value: &PhpType) -> bool {
     match value {
-        PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::Void
+        PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::False | PhpType::Void
         | PhpType::TaggedScalar => true,
         PhpType::Union(members) => members.iter().all(is_weak_scalar_source),
         _ => false,

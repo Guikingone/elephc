@@ -493,14 +493,35 @@ class P { public string|bool $a = "x"; public int|bool $b = 1; public string|fal
 pa(false); pa(true); pb(false); pb(true); pc(false); pd(false); pe(false);
 var_dump(ra(), rb());
 $o = new P;
-$o->a = false; $o->b = false; $o->c = false;
-var_dump($o->a, $o->b, $o->c);
+$o->a = false; $o->b = false; $o->c = false; $o->d = false;
+var_dump($o->a, $o->b, $o->c, $o->d);
 $r = &$o->a; $r = false; var_dump($o->a);
 $r2 = &$o->b; $r2 = false; var_dump($o->b);
 "#,
     );
     assert_eq!(
         out,
-        "bool(false)\nbool(true)\nbool(false)\nbool(true)\nbool(false)\nstring(0) \"\"\nbool(false)\nbool(false)\nstring(0) \"\"\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\n"
+        "bool(false)\nbool(true)\nbool(false)\nbool(true)\nbool(false)\nstring(0) \"\"\nbool(false)\nbool(false)\nstring(0) \"\"\nbool(false)\nbool(false)\nbool(false)\nstring(0) \"\"\nbool(false)\nbool(false)\n"
+    );
+}
+
+/// Under `strict_types` a `false` stored into a `?string` or `int` property is php's run-time
+/// TypeError, not a compile refusal, while a `bool` member keeps it.
+#[test]
+fn test_strict_false_property_store_follows_php() {
+    let out = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+class P { public ?string $d = "x"; public int|bool $b = 1; public int $i = 1; }
+$o = new P;
+try { $o->d = false; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+$o->b = false; var_dump($o->b);
+try { $o->i = false; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+var_dump($o->d, $o->i);
+"#,
+    );
+    assert_eq!(
+        out,
+        "Cannot assign false to property P::$d of type ?string\nbool(false)\nCannot assign false to property P::$i of type int\nstring(1) \"x\"\nint(1)\n"
     );
 }
