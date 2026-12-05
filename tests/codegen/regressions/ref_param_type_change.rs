@@ -68,6 +68,26 @@ float(9.223372036854776E+18)\n1005\n3\n"
     );
 }
 
+/// A mixed or unknown value stored into an `int &$x` reaches the caller as php stores it. Its type
+/// is only known once the body is walked, so the check runs again with the parameter widened;
+/// `$x = $arr['k']` and `$x = f()` both read back `int(0)` before.
+#[test]
+fn test_ref_param_mixed_store_keeps_value() {
+    let out = compile_and_run(
+        r#"<?php
+function f_mixed() { return $GLOBALS['argc'] > 5 ? 1 : "str"; }
+function m1(int &$x, array $arr) { $x = $arr['k']; var_dump($x); }
+function m2(int &$x) { $x = f_mixed(); var_dump($x); }
+$a = 1; m1($a, ['k' => 'abc']); var_dump($a);
+$b = 1; m2($b); var_dump($b);
+"#,
+    );
+    assert_eq!(
+        out,
+        "string(3) \"abc\"\nstring(3) \"abc\"\nstring(3) \"str\"\nstring(3) \"str\"\n"
+    );
+}
+
 /// `function t(int &$x) { $a =& $x; $a = "s"; }` exited 139 and `array &$x` was refused with
 /// "cannot reassign $a from array to string".
 #[test]

@@ -603,12 +603,40 @@ impl Checker {
                 .iter()
                 .find(|(parameter, _)| *parameter == name)
                 .map_or(&[], |(_, aliases)| aliases.as_slice());
-            let widens = std::iter::once(name)
+            let store_ctx = StoreCtx {
+                params,
+                class: scope.split_once("::").map(|(class, _)| class),
+            };
+            let values: Vec<&Expr> = std::iter::once(name)
                 .chain(aliases.iter().map(String::as_str))
                 .filter_map(|member| stores.get(member))
                 .flatten()
-                .filter_map(|value| self.stored_value_type(value))
-                .any(|stored| self.store_leaves_declared_representation(&declared, &stored));
+                .copied()
+                .collect();
+            // A raw plain-scalar cell has room for that scalar alone, and php lets the body store
+            // anything: a value whose type this pass cannot name may be a string or a float
+            // (`$x = $arr['k']`, `$x = f()`), and read back as `int(0)` through the raw cell. The
+            // answer is to widen, not to guess; the shapes that are cheap to name below keep the
+            // common counters and cursors raw.
+            let unnamed_store = matches!(
+                declared,
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+            ) && values
+                .iter()
+                .any(|value| self.stored_value_type(value, &store_ctx).is_none());
+            if unnamed_store && std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+                for value in &values {
+                    if self.stored_value_type(value, &store_ctx).is_none() {
+                        let shape: String = format!("{:?}", value.kind).chars().take(110).collect();
+                        eprintln!("[ref-widen-unnamed] {scope} ${name} line {}: {shape}", value.span.line);
+                    }
+                }
+            }
+            let widens = unnamed_store
+                || values
+                    .iter()
+                    .filter_map(|value| self.stored_value_type(value, &store_ctx))
+                    .any(|stored| self.store_leaves_declared_representation(&declared, &stored));
             // A string-keyed ELEMENT write is a store too: it promotes an indexed array to a hash,
             // and the promoted hash is what the caller's cell receives. With the declaration still
             // saying "indexed", the next entry re-promoted a hash as if it were a list and
@@ -716,8 +744,70 @@ impl Checker {
     /// surrounding flow — a literal, a cast, a concatenation, a container literal, a constructor,
     /// and a call whose signature is already registered (every builtin, and a user function or
     /// method that DECLARED its return type).
-    fn stored_value_type(&self, value: &Expr) -> Option<PhpType> {
+    fn stored_value_type(&self, value: &Expr, ctx: &StoreCtx<'_>) -> Option<PhpType> {
+        use crate::parser::ast::BinOp;
         match &value.kind {
+            // A parameter reads as its DECLARED type: the call boundary validated it on entry.
+            ExprKind::Variable(name) => {
+                let (_, type_expr, _) = ctx.params.iter().find(|(param, _, _)| param == name)?;
+                self.resolve_type_expr(type_expr.as_ref()?, value.span).ok()
+            }
+            ExprKind::BinaryOp { left, op, right } => match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                    let left = self.stored_value_type(left, ctx)?;
+                    let right = self.stored_value_type(right, ctx)?;
+                    match (left, right) {
+                        (PhpType::Int, PhpType::Int) => Some(PhpType::Int),
+                        (PhpType::Float, PhpType::Int | PhpType::Float)
+                        | (PhpType::Int, PhpType::Float) => Some(PhpType::Float),
+                        _ => None,
+                    }
+                }
+                BinOp::Concat => Some(PhpType::Str),
+                BinOp::Mod | BinOp::Spaceship => Some(PhpType::Int),
+                BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::ShiftLeft
+                | BinOp::ShiftRight => {
+                    // Bitwise operators on two strings yield a string, so both must be ints.
+                    let left = self.stored_value_type(left, ctx)?;
+                    let right = self.stored_value_type(right, ctx)?;
+                    (left == PhpType::Int && right == PhpType::Int).then_some(PhpType::Int)
+                }
+                BinOp::Eq
+                | BinOp::NotEq
+                | BinOp::StrictEq
+                | BinOp::StrictNotEq
+                | BinOp::Lt
+                | BinOp::Gt
+                | BinOp::LtEq
+                | BinOp::GtEq
+                | BinOp::And
+                | BinOp::Or
+                | BinOp::Xor => Some(PhpType::Bool),
+                _ => None,
+            },
+            ExprKind::Not(_) | ExprKind::InstanceOf { .. } => Some(PhpType::Bool),
+            ExprKind::Negate(inner) => match self.stored_value_type(inner, ctx)? {
+                numeric @ (PhpType::Int | PhpType::Float) => Some(numeric),
+                _ => None,
+            },
+            ExprKind::Ternary { then_expr, else_expr, .. } => {
+                let then_type = self.stored_value_type(then_expr, ctx)?;
+                (then_type == self.stored_value_type(else_expr, ctx)?).then_some(then_type)
+            }
+            // A DECLARED property of the enclosing class: its type is the declaration's.
+            ExprKind::PropertyAccess { object, property }
+                if matches!(object.kind, ExprKind::This) =>
+            {
+                let class = self.classes.get(ctx.class?)?;
+                if !class.declared_properties.contains(property) {
+                    return None;
+                }
+                let (_, declared) = class.properties.iter().find(|(name, _)| name == property)?;
+                (!matches!(declared, PhpType::Mixed)).then(|| declared.clone())
+            }
             ExprKind::StringLiteral(_) => Some(PhpType::Str),
             ExprKind::IntLiteral(_) => Some(PhpType::Int),
             ExprKind::FloatLiteral(_) => Some(PhpType::Float),
@@ -745,8 +835,8 @@ impl Checker {
             ExprKind::NewObject { class_name, .. } => {
                 Some(PhpType::Object(class_name.as_str().to_string()))
             }
-            ExprKind::Clone(inner) => self.stored_value_type(inner),
-            ExprKind::ErrorSuppress(inner) => self.stored_value_type(inner),
+            ExprKind::Clone(inner) => self.stored_value_type(inner, ctx),
+            ExprKind::ErrorSuppress(inner) => self.stored_value_type(inner, ctx),
             ExprKind::FunctionCall { name, .. } => {
                 let key = php_symbol_key(name.trim_start_matches('\\'));
                 if let Some(signature) = crate::types::builtin_call_sig(&key) {
@@ -764,6 +854,13 @@ impl Checker {
             _ => None,
         }
     }
+}
+
+/// What the body around a store lets [`Checker::stored_value_type`] read off the syntax: the
+/// parameters' declarations, and the class a `$this->p` read names.
+struct StoreCtx<'a> {
+    params: &'a [(String, Option<TypeExpr>, bool)],
+    class: Option<&'a str>,
 }
 
 /// For each by-reference parameter, the locals a `$a =& $b` between plain locals links to it, in
