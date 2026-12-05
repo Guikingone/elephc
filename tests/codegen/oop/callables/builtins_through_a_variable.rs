@@ -47,3 +47,18 @@ echo json_encode($n([1], [2], [3])), "\n";
         "{\"97\":2,\"98\":1,\"99\":1}\n\"abc\"\n256\ncount_chars(): Argument #2 ($mode) must be between 0 and 4 (inclusive)\n[\"Hello\",\"big\",\"World\"]\n{\"0\":\"Hello\",\"6\":\"big\",\"10\":\"World\"}\n3\nstr_word_count(): Argument #2 ($format) must be a valid format value\nbool(true)\nbool(false)\nbool(true)\nbool(false)\n[4,6]\n{\"a\":[1,2],\"b\":3}\n[1,2,3]\n"
     );
 }
+
+/// Verifies a builtin whose result is a fresh `array|false` (`file`) can be stored as a callable
+/// name and called through the variable: its wrapper states the result ownership.
+#[test]
+fn test_file_called_through_a_variable_name() {
+    let out = compile_and_run(
+        r##"<?php
+$n = "file";
+$lines = $n(__FILE__);
+echo is_array($lines) ? "array" : "other", "|", count($lines) > 3 ? "many" : "few", "\n";
+var_dump(@$n("/nonexistent/elephc-file"));
+"##,
+    );
+    assert_eq!(out, "array|many\nbool(false)\n");
+}
