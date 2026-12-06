@@ -1215,6 +1215,7 @@ fn emit_main_static_local_cleanup(ctx: &mut FunctionContext<'_>) {
 /// Releases global symbol storage owned by the top-level EIR body before diagnostics.
 fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
     let mut globals = ctx.module.data.global_names.clone();
+    let mut shared_cells: Vec<String> = Vec::new();
     // Eval exposes process globals even when no source-level global instruction names them.
     for name in ["argc", "argv"] {
         if superglobal_storage_needed(ctx, name) && !globals.iter().any(|global| global == name) {
@@ -1247,8 +1248,11 @@ fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
         }
         ctx.emitter.comment(&format!("epilogue cleanup global ${}", name));
         if ctx.shared.uses_shared_ref_cell(ctx.module, &name) {
-            abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), &symbol, 0);
-            abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_decref");
+            // Detach the slot before the release: the last share frees the value, and a
+            // destructor it runs can bind `global $name`, which must not find the dying cell. That
+            // binding creates a fresh cell, so release until the slot stays empty.
+            emit_global_cell_release_loop(ctx, &symbol);
+            shared_cells.push(symbol.clone());
         } else {
             emit_static_symbol_value_cleanup(ctx, &symbol, &ty);
         }
@@ -1257,6 +1261,28 @@ fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
             abi::emit_store_zero_to_symbol(ctx.emitter, &symbol, 8);
         }
     }
+    // A destructor run by a later release can bind an earlier, already released global again;
+    // sweep the shared cells once more so those fresh cells do not outlive the program.
+    for symbol in shared_cells {
+        emit_global_cell_release_loop(ctx, &symbol);
+    }
+}
+
+/// Releases a shared global cell until its slot stays empty.
+///
+/// The slot is detached before the release: the last share frees the value, and a destructor it
+/// runs can bind `global $name`, which must not find the dying cell. That binding creates a fresh
+/// cell, which the next round releases.
+fn emit_global_cell_release_loop(ctx: &mut FunctionContext<'_>, symbol: &str) {
+    let again = ctx.next_label("epilogue_global_release");
+    let settled = ctx.next_label("epilogue_global_settled");
+    ctx.emitter.label(&again);
+    abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), symbol, 0);
+    abi::emit_branch_if_int_result_zero(ctx.emitter, &settled);
+    abi::emit_store_zero_to_symbol(ctx.emitter, symbol, 0);
+    abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_decref");
+    abi::emit_jump(ctx.emitter, &again);
+    ctx.emitter.label(&settled);
 }
 
 /// Whether the function being emitted contains a `store_global` of `name`, wherever it is laid out.
