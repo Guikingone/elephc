@@ -466,32 +466,43 @@ function __elephc_array_intersect(array $left, array $right): mixed {
 /// Reverses a gradual array, renumbering integer keys while preserving string keys.
 const ARRAY_REVERSE_GRADUAL_SRC: &str = r#"<?php
 function __elephc_array_reverse_gradual(array $input): array {
+    // A reference cell moves with its element (php keeps `[&$x]` bound in the reversed copy); a
+    // plain copy would store the dereferenced value and drop the reference. The binding lives in
+    // its own function because a `&$input[$key]` anywhere in a body widens `$input` to a boxed
+    // array for every call, which leaked the objects of a plain `array<Object>`.
+    if (__elephc_array_has_refs($input)) {
+        return __elephc_array_reverse_gradual_refs($input);
+    }
     $keys = [];
     $values = [];
     foreach ($input as $key => $value) {
         $keys[] = $key;
         $values[] = $value;
     }
-    // A reference cell moves with its element (php keeps `[&$x]` bound in the reversed copy); a
-    // plain copy would store the dereferenced value and drop the reference.
-    $byref = __elephc_array_has_refs($input);
     $result = [];
     $position = count($values);
     while ($position > 0) {
         $position--;
         $key = $keys[$position];
         if (is_string($key)) {
-            if ($byref) {
-                $result[$key] = &$input[$key];
-            } else {
-                $result[$key] = $values[$position];
-            }
+            $result[$key] = $values[$position];
         } else {
-            if ($byref) {
-                $result[] = &$input[$key];
-            } else {
-                $result[] = $values[$position];
-            }
+            $result[] = $values[$position];
+        }
+    }
+    return $result;
+}
+function __elephc_array_reverse_gradual_refs(array $input): array {
+    $keys = array_keys($input);
+    $result = [];
+    $position = count($keys);
+    while ($position > 0) {
+        $position--;
+        $key = $keys[$position];
+        if (is_string($key)) {
+            $result[$key] = &$input[$key];
+        } else {
+            $result[] = &$input[$key];
         }
     }
     return $result;
