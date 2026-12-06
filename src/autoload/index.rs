@@ -310,7 +310,9 @@ fn nested_autoload_manifest_paths(root: &Path) -> Vec<PathBuf> {
         entries.sort_by_key(|entry| entry.path());
         for entry in entries {
             let path = entry.path();
-            let Ok(file_type) = entry.file_type() else {
+            // `metadata` follows a symlink, as php and composer do (`vendor/` is often one); the
+            // visited set above keeps a link cycle from looping.
+            let Ok(file_type) = std::fs::metadata(&path).map(|meta| meta.file_type()) else {
                 continue;
             };
             if file_type.is_dir() {

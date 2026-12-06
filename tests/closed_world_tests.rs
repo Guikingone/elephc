@@ -2922,3 +2922,36 @@ fn closed_world_composer_files_entry_survives_a_second_require_and_require_once(
         "<?php\nrequire __DIR__ . '/vendor/composer/autoload_real.php';\nComposerAutoloaderInitCw::getLoader();\n$file = __DIR__ . '/vendor/sym/contracts/function.php';\nrequire $file;\nvar_dump(require_once $file);\nvar_dump(require $file);\necho cw_trigger('pkg', 'again'), \"\\n\";\n",
     );
 }
+
+/// `vendor/` is often a symlink (a shared install, a container mount); php and composer follow it,
+/// so the manifests below it must index their classes. The walk skipped every symlinked
+/// directory, and the class the vendor manifest maps was `Undefined class`.
+#[cfg(unix)]
+#[test]
+fn closed_world_indexes_the_manifests_below_a_symlinked_vendor_directory() {
+    let dir = make_test_dir("cw_symlinked_vendor");
+    fs::create_dir_all(dir.join("shared/acme/lib/src")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#).unwrap();
+    fs::write(
+        dir.join("shared/acme/lib/composer.json"),
+        r#"{"autoload":{"psr-4":{"Acme\\Lib\\":"src/"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("shared/acme/lib/src/Greeter.php"),
+        "<?php\nnamespace Acme\\Lib;\nclass Greeter { public function hello(): string { return 'hi'; } }\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("shared", dir.join("vendor")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n$g = new Acme\\Lib\\Greeter();\necho $g->hello(), \"\\n\";\n",
+    )
+    .unwrap();
+    compile_ok(&dir, &["--closed-world"]);
+    let ours = run(&dir);
+    // php has no autoloader for this fixture to run against; the class is reachable only
+    // through the manifest index.
+    assert_eq!(text(&ours.stdout), "hi\n", "{}", text(&ours.stderr));
+    assert!(ours.status.success(), "{}", text(&ours.stderr));
+}
