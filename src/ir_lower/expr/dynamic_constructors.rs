@@ -251,7 +251,12 @@ fn dynamic_new_class_is_planning_candidate(
     // Eval and backtraces append a hidden collector even to nonvariadic constructors.
     // The generic padding thunk refuses references, so these constructors must retain the
     // fixed-class argument planner that promotes and transfers their caller-owned cells.
-    if owns_promoted_references && crate::func_args::sig_collects_surplus_args(sig)
+    // A by-reference parameter with a default carries the same hidden collector, so the generic
+    // exact-arity match skips the constructor outright (the call never happens, or a raw value
+    // lands where the cell address belongs). Binding the caller's variable needs the planner.
+    let binds_caller_variable = dynamic_new_binds_lvalue_by_reference(sig, args);
+    if (owns_promoted_references || binds_caller_variable)
+        && crate::func_args::sig_collects_surplus_args(sig)
         && !args.iter().any(is_spread_arg)
     {
         if crate::types::call_args::has_named_args(args) {
@@ -280,6 +285,20 @@ fn dynamic_new_args_need_planning(sig: &FunctionSig, args: &[Expr]) -> bool {
         || (sig.params.len() - usize::from(crate::func_args::sig_carries_count_only_argc(sig)))
             != args.len()
         || dynamic_new_binds_array_element_by_reference(sig, args)
+}
+
+/// Returns true when a positional argument that names storage (a variable or a property) lands
+/// on a by-reference constructor parameter.
+fn dynamic_new_binds_lvalue_by_reference(sig: &FunctionSig, args: &[Expr]) -> bool {
+    !crate::types::call_args::has_named_args(args)
+        && args.iter().enumerate().any(|(index, arg)| {
+            matches!(
+                arg.kind,
+                ExprKind::Variable(_)
+                    | ExprKind::PropertyAccess { .. }
+                    | ExprKind::StaticPropertyAccess { .. }
+            ) && sig.ref_params.get(index).copied().unwrap_or(false)
+        })
 }
 
 /// Returns true when a constructor takes an array-element argument BY REFERENCE.
