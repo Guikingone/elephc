@@ -275,6 +275,8 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
 /// Variadic array builtins whose native form takes exactly two operands and whose n-ary form php
 /// defines as that two-operand step applied left to right.
 const FOLDED_ARRAY_BUILTINS: &[&str] = &[
+    "array_replace",
+    "array_replace_recursive",
     "array_diff",
     "array_diff_key",
     "array_diff_assoc",
@@ -282,21 +284,15 @@ const FOLDED_ARRAY_BUILTINS: &[&str] = &[
     "array_intersect_assoc",
 ];
 
-/// The most rest arguments a dispatching variadic wrapper forwards.
-const MAX_FORWARDED_REST: usize = 8;
-
-/// Builds `if (count($rest) === k) { return f(<fixed>, $rest[0], .., $rest[k - 1]); }` for every
-/// `k` up to `MAX_FORWARDED_REST`, then an `ArgumentCountError` for more.
+/// The body of the wrapper of a variadic builtin: the builtin called with the fixed operands and
+/// the whole variadic tail, whatever its length.
+///
+/// A spread of a run-time length lowers through the builtin's own variadic lowering (the four
+/// builtins with a gradual spread helper, `sprintf`, `pack`, `call_user_func`, ...); the
+/// two-operand array builtins are folded instead.
 fn count_dispatch_body(name: &str, fixed: &[Expr], rest: &str, span: Span) -> Vec<Stmt> {
-    use crate::synthetic_class::{e_new_fq, e_str, s_if, s_return, s_throw};
+    use crate::synthetic_class::s_return;
     let variable = |param: &str| Expr::new(ExprKind::Variable(param.to_string()), span);
-    // A spread whose length is only known at run time has a helper of its own for these.
-    if crate::array_gradual_prelude::spread_helper(name).is_some() {
-        let mut args = fixed.to_vec();
-        args.push(Expr::new(ExprKind::Spread(Box::new(variable(rest))), span));
-        let call = Expr::new(ExprKind::FunctionCall { name: global_name(name), args }, span);
-        return vec![s_return(call)];
-    }
     // The two-operand array builtins combine left to right, one operand at a time, which is
     // what php defines for any number of them.
     if FOLDED_ARRAY_BUILTINS.contains(&name) && fixed.len() == 1 {
@@ -312,37 +308,10 @@ fn count_dispatch_body(name: &str, fixed: &[Expr], rest: &str, span: Span) -> Ve
             s_return(e_var("__elephc_acc")),
         ];
     }
-    let mut body = Vec::with_capacity(MAX_FORWARDED_REST + 2);
-    for count in 0..=MAX_FORWARDED_REST {
-        let mut args = fixed.to_vec();
-        for index in 0..count {
-            args.push(Expr::new(
-                ExprKind::ArrayAccess {
-                    array: Box::new(variable(rest)),
-                    index: Box::new(Expr::new(ExprKind::IntLiteral(index as i64), span)),
-                },
-                span,
-            ));
-        }
-        let condition = Expr::new(
-            ExprKind::BinaryOp {
-                left: Box::new(Expr::new(
-                    ExprKind::FunctionCall { name: global_name("count"), args: vec![variable(rest)] },
-                    span,
-                )),
-                op: crate::parser::ast::BinOp::StrictEq,
-                right: Box::new(Expr::new(ExprKind::IntLiteral(count as i64), span)),
-            },
-            span,
-        );
-        let call = Expr::new(ExprKind::FunctionCall { name: global_name(name), args }, span);
-        body.push(s_if(condition, vec![s_return(call)], vec![], None));
-    }
-    body.push(s_throw(e_new_fq(
-        "ArgumentCountError",
-        vec![e_str(&format!("{name}() called through a callable with too many arguments"))],
-    )));
-    body
+    let mut args = fixed.to_vec();
+    args.push(Expr::new(ExprKind::Spread(Box::new(variable(rest))), span));
+    let call = Expr::new(ExprKind::FunctionCall { name: global_name(name), args }, span);
+    vec![s_return(call)]
 }
 
 /// The fully qualified name of a global function.

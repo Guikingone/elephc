@@ -61,6 +61,43 @@ echo json_encode([$s('x'), $s('%s-%s', 'p', 'q')]), "\n";
     }
 }
 
+/// The wrapper forwards the whole variadic tail: ten operands per family reach the builtin as php
+/// passes them. Output is `php -n` 8.5.6.
+#[test]
+fn test_variadic_builtins_named_at_run_time_take_ten_operands() {
+    let source = r#"<?php
+$s = $argc > 0 ? 'sprintf' : 'strlen';
+echo $s('%s%s%s%s%s%s%s%s%s%s%s', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), "\n";
+$p = $argc > 0 ? 'pack' : 'strlen';
+echo bin2hex($p('C*', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)), "\n";
+$x = $argc > 0 ? 'max' : 'strlen';
+echo $x(1, 5, 3, 9, 2, 8, 4, 7, 6, 0, 10), "\n";
+$r = $argc > 0 ? 'array_replace' : 'strlen';
+echo json_encode($r([1], [2], [3], [4], [5], [6], [7], [8], [9], [10])), "\n";
+$m = $argc > 0 ? 'array_merge_recursive' : 'strlen';
+echo json_encode($m(['a' => [1]], ['a' => [2]], [3], [4], [5], [6], [7], [8], [9], ['a' => [10]])), "\n";
+$d = $argc > 0 ? 'array_diff' : 'strlen';
+echo json_encode($d([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1], [2], [3], [4], [5], [6], [7], [8], [9])), "\n";
+$k = $argc > 0 ? 'array_intersect_key' : 'strlen';
+echo json_encode($k(['a' => 1, 'b' => 2], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1])), "\n";
+$c = $argc > 0 ? 'call_user_func' : 'strlen';
+echo $c('sprintf', '%s%s%s%s%s%s%s%s%s', 1, 2, 3, 4, 5, 6, 7, 8, 9), "\n";
+"#;
+    let expected = concat!(
+        "1234567891011\n",
+        "0102030405060708090a0b\n",
+        "10\n",
+        "[10]\n",
+        "{\"a\":[1,2,10],\"0\":3,\"1\":4,\"2\":5,\"3\":6,\"4\":7,\"5\":8,\"6\":9}\n",
+        "{\"9\":10}\n",
+        "{\"a\":1}\n",
+        "123456789\n",
+    );
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, expected);
+    }
+}
+
 /// `$GLOBALS['x'][] = v` inside a function appends to the global array instead of replacing it
 /// with a fresh one (the alias has no local slot, so the append seeded an empty array first).
 #[test]
