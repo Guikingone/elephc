@@ -280,7 +280,8 @@ fn eval_var_dump_append_object(
     output.extend_from_slice(b"object(");
     output.extend_from_slice(class_name.as_bytes());
     output.extend_from_slice(b")#");
-    output.extend_from_slice(object_key.to_string().as_bytes());
+    let handle = values.php_object_handle(value).unwrap_or(object_key as u64);
+    output.extend_from_slice(handle.to_string().as_bytes());
     output.extend_from_slice(b" (");
     output.extend_from_slice(properties.len().to_string().as_bytes());
     output.extend_from_slice(b") {\n");
@@ -328,7 +329,8 @@ fn eval_var_dump_append_native_object(
         super::native_debug::flush(output, context, values)?;
         super::native_debug::with_projection(value, context, values, |hash, context, values| {
             let len = values.array_len(hash)?;
-            output.extend_from_slice(format!("object({class_name})#{object_key} ({len}) {{\n").as_bytes());
+            let handle = values.php_object_handle(value).unwrap_or(object_key as u64);
+            output.extend_from_slice(format!("object({class_name})#{handle} ({len}) {{\n").as_bytes());
             for position in 0..len {
                 super::native_debug::with_entry(hash, position, context, values, |key, element, context, values| {
                     eval_var_dump_append_array_key(key, values, depth + 1, output)?;

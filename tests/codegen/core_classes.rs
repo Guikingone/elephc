@@ -286,6 +286,16 @@ eval($source);
     assert!(out.contains("eval()\n#2 {main}"), "{out}");
 }
 
+/// `var_dump()` in interpreted code prints the dense php object handle, not the storage address.
+#[test]
+fn test_core_classes_var_dump_in_eval_prints_dense_object_handles() {
+    let out = compile_and_run(r#"<?php
+eval('$a = new stdClass; $b = new SensitiveParameterValue(1); var_dump($a, $b);' . ' // ' . $argc);
+"#);
+    assert!(out.contains("object(stdClass)#1 (0)"), "{out}");
+    assert!(out.contains("object(SensitiveParameterValue)#2 (0)"), "{out}");
+}
+
 /// WeakMap owns values while key release removes observing entries immediately.
 #[test]
 fn test_core_classes_weak_map_key_lifetime_and_null_values() {
