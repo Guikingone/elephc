@@ -628,9 +628,16 @@ fn lower_method_call_with_binding(
     // throwing argument or callee does not strand it.
     emit_native_factory_method_lookup(ctx, object, method, expr.span);
     let mut operands = vec![object.value];
+    let call_description = receiver_class
+        .map(|class_name| super::scalar_param_guards::method_guard_description(ctx, &class_name, dispatch_method, false))
+        .unwrap_or_else(|| dispatch_method.to_string());
+    // The preparation checks a `mixed` variable bound to a scalar by-reference parameter, and
+    // its `TypeError` names the callee.
+    let prepare_description = ctx.call_description.replace(call_description.clone());
     let prepared = sig
         .as_ref()
         .and_then(|signature| ref_place_args::prepare_ref_place_args(ctx, signature, args));
+    ctx.call_description = prepare_description;
     let call_args = prepared
         .as_ref()
         .map(|(call_args, _)| call_args.as_slice())
@@ -648,9 +655,6 @@ fn lower_method_call_with_binding(
                 .or_else(|| selected_enum.then(|| enum_static_args::lower_arguments(
                     ctx, signature, call_args, &class, dispatch_method, expr.span,
                 )).flatten())));
-    let call_description = receiver_class
-        .map(|class_name| super::scalar_param_guards::method_guard_description(ctx, &class_name, dispatch_method, false))
-        .unwrap_or_else(|| dispatch_method.to_string());
     let previous_description = ctx.call_description.replace(call_description);
     let previous_call_site = ctx.call_site_span.replace(expr.span);
     let ref_place_rewrite = if enum_args.is_none() {

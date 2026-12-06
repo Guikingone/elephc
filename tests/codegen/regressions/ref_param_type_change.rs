@@ -154,6 +154,28 @@ $q = 1; lex2($q, "str"); var_dump($q);
     assert_eq!(out, "bool(true)\nint(3)\nint(3)\nint(2)\nstring(3) \"str\"\n");
 }
 
+/// The same check names a method `C::m()` and a static method `C::s()`, as php does.
+#[test]
+fn test_ref_param_scalar_entry_type_error_names_the_method() {
+    let out = compile_and_run(
+        r#"<?php
+class C {
+    public function m(int &$x): void { }
+    public static function s(string &$x): void { }
+}
+function mk(mixed $v): mixed { return $v; }
+$o = new C();
+$a = mk("abc"); $b = mk([1]);
+try { $o->m($a); echo "ok\n"; } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+try { C::s($b); echo "ok\n"; } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "C::m(): Argument #1 ($x) must be of type int, string given, called in F on line 9\nC::s(): Argument #1 ($x) must be of type string, array given, called in F on line 10\n"
+    );
+}
+
 /// A `mixed` variable bound to a plain scalar by-reference parameter is checked at the call: php
 /// raises `g(): Argument #N ($x) must be of type T, U given, called in F on line N` for a
 /// non-numeric string, null or an array, and converts a numeric string, a bool or a whole float

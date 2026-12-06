@@ -765,9 +765,16 @@ fn lower_method_call_native(
     let (object, receiver_owner) = root_method_receiver(ctx, object, expr.span);
     emit_native_factory_method_lookup(ctx, object, method, expr.span);
     let mut operands = vec![object.value];
+    let call_description = receiver_class
+        .map(|class_name| super::scalar_param_guards::method_guard_description(ctx, &class_name, dispatch_method, false))
+        .unwrap_or_else(|| dispatch_method.to_string());
+    // The preparation checks a `mixed` variable bound to a scalar by-reference parameter, and
+    // its `TypeError` names the callee.
+    let prepare_description = ctx.call_description.replace(call_description.clone());
     let prepared = sig
         .as_ref()
         .and_then(|signature| ref_place_args::prepare_ref_place_args(ctx, signature, args));
+    ctx.call_description = prepare_description;
     let call_args = prepared
         .as_ref()
         .map(|(call_args, _)| call_args.as_slice())
@@ -778,9 +785,6 @@ fn lower_method_call_native(
         .last_mut()
         .expect("call argument scope")
         .live_property_reference_arguments = !args.iter().any(is_spread_arg);
-    let call_description = receiver_class
-        .map(|class_name| super::scalar_param_guards::method_guard_description(ctx, &class_name, dispatch_method, false))
-        .unwrap_or_else(|| dispatch_method.to_string());
     let previous_description = ctx.call_description.replace(call_description);
     // The typed-property by-reference rewrite runs on what the place-argument preparation left:
     // a place that preparation already staged through a temporary is no longer a property.
