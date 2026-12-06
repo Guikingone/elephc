@@ -9,6 +9,22 @@
 
 use crate::support::*;
 
+/// `array_merge_recursive` selected by a run-time name takes any number of arrays through its
+/// callable wrapper (php-src gh17409 reaches it this way). Output is `php -n` 8.5.6.
+#[test]
+fn test_array_merge_recursive_through_a_runtime_name_takes_any_number_of_arrays() {
+    let source = r#"<?php
+$f = $argc > 0 ? 'array_merge_recursive' : 'strlen';
+echo json_encode($f(['a' => [1], 5 => 'x'])), '|';
+echo json_encode($f(['a' => [1], 'b' => 2], ['a' => [3], 'b' => 4])), '|';
+echo json_encode($f(['k' => 'v'], ['k' => 'w'], ['k' => ['z']])), '|';
+echo json_encode($f());
+"#;
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, r#"{"a":[1],"0":"x"}|{"a":[1,3],"b":[2,4]}|{"k":["v","w","z"]}|[]"#);
+    }
+}
+
 /// `$GLOBALS['x'][] = v` inside a function appends to the global array instead of replacing it
 /// with a fresh one (the alias has no local slot, so the append seeded an empty array first).
 #[test]

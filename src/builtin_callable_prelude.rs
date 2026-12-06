@@ -193,6 +193,30 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
     {
         return None;
     }
+    if name == "array_merge_recursive" {
+        // Any number of arrays, which a spread into the builtin cannot express (it lowers with a
+        // fixed count): fold the arrays through the builtin one at a time. Merging into `[]` first
+        // keeps php's answer for a single array (numeric keys renumbered) and for none (`[]`).
+        use crate::synthetic_class::{e_array, e_call, e_var, s_assign, s_foreach, s_return};
+        return Some(
+            crate::synthetic_class::function(&format!("{WRAPPER_PREFIX}{name}"))
+                .variadic("arrays", Some(crate::synthetic_class::t_mixed()))
+                .body(vec![
+                    s_assign("merged", e_array(vec![])),
+                    s_foreach(
+                        e_var("arrays"),
+                        None,
+                        "array",
+                        vec![s_assign(
+                            "merged",
+                            e_call("array_merge_recursive", vec![e_var("merged"), e_var("array")]),
+                        )],
+                    ),
+                    s_return(e_var("merged")),
+                ])
+                .build(),
+        );
+    }
     let span = Span::dummy();
     let variable = |param: &str| Expr::new(ExprKind::Variable(param.to_string()), span);
     let mut params = Vec::with_capacity(contract.params.len());
