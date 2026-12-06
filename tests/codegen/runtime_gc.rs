@@ -139,6 +139,8 @@ mod putenv;
 mod bound_closure_trace_object;
 #[path = "runtime_gc/by_ref_object_trace_args.rs"]
 mod by_ref_object_trace_args;
+#[path = "runtime_gc/ref_alias_after_opaque_eval.rs"]
+mod ref_alias_after_opaque_eval;
 #[path = "runtime_gc/property_return_ownership.rs"]
 mod property_return_ownership;
 #[path = "runtime_gc/regressions.rs"]

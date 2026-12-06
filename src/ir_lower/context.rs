@@ -6209,10 +6209,18 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         if self.is_ref_bound_local(name) {
             return;
         }
-        let Some(slot) = self.local_slots.get(name).copied() else {
-            return;
+        // After an eval the backend's variable inventory can reload a PHP local that no store in
+        // this body has initialized yet (a null placeholder for the name), exactly as for a plain
+        // store; rebinding it as an alias must retire that occupant too, even when this is the
+        // first mention of the name in the body.
+        let reloaded_by_eval = self.eval_barrier_active
+            && self.local_kinds.get(name).copied().unwrap_or(LocalKind::PhpLocal) == LocalKind::PhpLocal;
+        let slot = match self.local_slots.get(name).copied() {
+            Some(slot) => slot,
+            None if reloaded_by_eval => self.declare_local(name, PhpType::Mixed),
+            None => return,
         };
-        if !self.initialized_slots.contains(&slot) {
+        if !self.initialized_slots.contains(&slot) && !reloaded_by_eval {
             return;
         }
         // Retire the slot itself, avoiding a cleanup load whose representation may later widen.
