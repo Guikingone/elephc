@@ -6002,6 +6002,31 @@ var_dump($p['notification'] === $f, count($p));
     }
 }
 
+/// The filesystem builtins take their `$context` as an operand and run with it active, instead of
+/// a helper that drops it; the default context stays untouched. Output is `php -n` 8.5.6.
+#[test]
+fn test_filesystem_builtins_accept_a_context_operand() {
+    let source = r#"<?php
+$d = sys_get_temp_dir() . '/elephc_ctx6_' . getmypid();
+mkdir($d);
+$ctx = stream_context_create(['http' => ['method' => 'POST']]);
+$f = "$d/a.txt";
+file_put_contents($f, "one\ntwo\n");
+echo json_encode(file($f, FILE_IGNORE_NEW_LINES, $ctx)), '|';
+echo readfile($f, false, $ctx), '|';
+var_dump(rename($f, "$d/b.txt", $ctx));
+$h = opendir($d, $ctx);
+echo is_resource($h) ? 'dir' : 'no', '|';
+closedir($h);
+var_dump(unlink("$d/b.txt", $ctx));
+var_dump(rmdir($d, $ctx));
+echo json_encode(stream_context_get_options(stream_context_get_default()));
+"#;
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, "[\"one\",\"two\"]|one\ntwo\n8|bool(true)\ndir|bool(true)\nbool(true)\n[]");
+    }
+}
+
 /// A socket stream keeps the context it was opened with: `stream_context_get_options($stream)`
 /// answers with it, a stream opened without one answers `[]`. Output is `php -n` 8.5.6.
 #[test]

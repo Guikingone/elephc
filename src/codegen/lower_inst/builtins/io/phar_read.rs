@@ -586,7 +586,7 @@ pub(crate) fn lower_hash_file(ctx: &mut FunctionContext<'_>, inst: &Instruction)
 
 /// Lowers `readfile(path)` and boxes the runtime byte-count-or-false result.
 pub(crate) fn lower_readfile(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    super::super::ensure_arg_count(inst, "readfile", 1)?;
+    super::super::ensure_arg_count_between(inst, "readfile", 1, 3)?; // $use_include_path is a no-op, $context is applied by the call lowering
     let path = expect_operand(inst, 0)?;
     load_string_to_result(ctx, path, "readfile")?;
     emit_readfile_wrapper_dispatch(ctx);

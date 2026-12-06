@@ -19,7 +19,7 @@ pub(crate) fn lower_file_exists(
 
 /// Lowers `unlink(path)` through the target-aware runtime helper.
 pub(crate) fn lower_unlink(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    super::super::ensure_arg_count(inst, "unlink", 1)?;
+    super::super::ensure_arg_count_between(inst, "unlink", 1, 2)?; // the optional $context is applied by the call lowering
     let path = expect_operand(inst, 0)?;
     let path_literal = optional_const_string_operand(ctx, path)?;
     let can_be_phar = path_literal
