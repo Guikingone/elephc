@@ -1622,3 +1622,52 @@ captured();
          a!,x b!,y scalar plain c!,z {\"10\":[[\"a!\",\"x\"]],\"5\":[[\"b!\",\"y\"]],\"0\":[\"plain\"],\"-1\":[[\"c!\",\"z\"]]}\n",
     );
 }
+
+/// A throwing old-element destructor during `$o->arr[$k] = $v` leaves the value's own reference
+/// to the unwinder, on an instance and on a static property alike.
+/// Verified against `php -n`: `caught|caught|[["a1"]]|[["b1"]]`.
+#[test]
+fn element_write_with_a_throwing_old_element_destructor_keeps_the_heap_clean() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class ThrowingOldElement {
+    public function __destruct() { throw new Exception("old element"); }
+}
+class ElementWriteHolder {
+    public array $items = [];
+    public static array $shared = [];
+}
+$holder = new ElementWriteHolder();
+$holder->items = [new ThrowingOldElement()];
+ElementWriteHolder::$shared = [new ThrowingOldElement()];
+$tag = (string) $argc;
+try { $holder->items[0] = ["a" . $tag]; } catch (Exception $e) { echo "caught|"; }
+try { ElementWriteHolder::$shared[0] = ["b" . $tag]; } catch (Exception $e) { echo "caught|"; }
+echo json_encode($holder->items), "|", json_encode(ElementWriteHolder::$shared), "\n";
+"#,
+    );
+    assert_clean(out, "caught|caught|[[\"a1\"]]|[[\"b1\"]]\n");
+}
+
+/// `$o->arr[] = $v` onto a full array throws php's Error after the value is evaluated; the value
+/// must not outlive the statement, on an instance and on a static property alike.
+/// Verified against `php -n`.
+#[test]
+fn append_onto_a_full_array_keeps_the_heap_clean() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class AppendHolder {
+    public array $items = [];
+    public static array $shared = [];
+}
+$holder = new AppendHolder();
+$holder->items = [PHP_INT_MAX => "x"];
+AppendHolder::$shared = [PHP_INT_MAX => "x"];
+$tag = (string) $argc;
+try { $holder->items[] = ["a" . $tag]; } catch (Error $e) { echo get_class($e), "|"; }
+try { AppendHolder::$shared[] = ["b" . $tag]; } catch (Error $e) { echo get_class($e), "|"; }
+echo json_encode([array_keys($holder->items), array_keys(AppendHolder::$shared)]), "\n";
+"#,
+    );
+    assert_clean(out, "Error|Error|[[9223372036854775807],[9223372036854775807]]\n");
+}
