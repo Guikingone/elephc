@@ -415,3 +415,21 @@ echo $total, "|", $s, "\n";
     assert_eq!(out.stdout, "abc!3|abc|2\n-10\n-110\n12-127-71.5-11-1\n39|abc\n", "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// The argument array of a closure call is shared with the invoker only when the call built it;
+/// a named array handed to `call_user_func_array()` keeps its own storage.
+#[test]
+fn test_descriptor_call_shares_only_its_own_temporary_argument_array() {
+    let source = r#"<?php
+$f = function ($x, $y) { $x .= "!"; $y[] = 9; return $x . count($y); };
+$args = ["abc", [1, 2]];
+echo call_user_func_array($f, $args), "|", $args[0], "|", count($args[1]), "|", count($args), "\n";
+echo $f("q", [1]), $f("r", [1, 2, 3]), "\n";
+for ($i = 0; $i < 3; $i++) { echo $f("n$i", [$i]), ","; }
+echo "\n";
+"#;
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "abc!3|abc|2|2\nq!2r!4\nn0!2,n1!2,n2!2,\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
