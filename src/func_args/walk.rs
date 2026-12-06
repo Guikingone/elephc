@@ -383,7 +383,14 @@ impl Rewriter {
             // `FileLoader::glob()` generator overflowed them only because a backtrace call
             // elsewhere asked for every frame's arguments. Such a frame keeps its source
             // signature; an explicit `func_get_args()` in it still sets `used` below.
-            used: self.capture_all_frames
+            //
+            // A by-reference parameter with a default also collects the count whatever the
+            // program does with backtraces. Its omitted default is a cell the call itself
+            // materialized and the exception trace would otherwise list as a passed argument,
+            // which kept everything stored through it alive past the catch (php lists only the
+            // arguments the caller supplied and runs those destructors at unwind).
+            used: (self.capture_all_frames
+                || params.iter().any(|(_, _, default, by_ref)| *by_ref && default.is_some()))
                 && !opts_out
                 && !(params.len() + 2
                     > crate::codegen_support::runtime::GENERATOR_START_ARGS_MAX as usize
