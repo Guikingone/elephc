@@ -285,6 +285,16 @@ pub trait RuntimeValueOps {
         Ok(None)
     }
 
+    /// Reads the options of the host's default stream context, when a native runtime shares it.
+    fn runtime_default_context_options(&mut self) -> Result<Option<RuntimeCellHandle>, EvalStatus> {
+        Ok(None)
+    }
+
+    /// Replaces the options of the host's default stream context; false when none is shared.
+    fn runtime_set_default_context_options(&mut self, _options: RuntimeCellHandle) -> Result<bool, EvalStatus> {
+        Ok(false)
+    }
+
     /// Returns the process resource inventory when a shared native runtime is available.
     fn runtime_resource_inventory(&mut self, _selector: i64) -> Result<Option<RuntimeCellHandle>, EvalStatus> {
         Ok(None)

@@ -278,7 +278,7 @@ pub(crate) fn lower_stream_context_get_default(
     ensure_arg_count_between(inst, "stream_context_get_default", 0, 1)?;
     abi::emit_call_label(ctx.emitter, "__rt_default_context_ensure"); // php allocates the default context here
     if let Some(options) = inst.operands.first().copied() {
-        store_stream_context_options(ctx, options, false)?;
+        merge_stream_context_options(ctx, options)?;
     }
     emit_fd_result(ctx, crate::codegen_support::runtime::DEFAULT_CONTEXT_PAYLOAD);
     store_if_result(ctx, inst)
@@ -291,7 +291,7 @@ pub(crate) fn lower_stream_context_set_default(
 ) -> Result<()> {
     super::super::ensure_arg_count(inst, "stream_context_set_default", 1)?;
     abi::emit_call_label(ctx.emitter, "__rt_default_context_ensure"); // php allocates the default context here
-    store_stream_context_options(ctx, expect_operand(inst, 0)?, false)?;
+    merge_stream_context_options(ctx, expect_operand(inst, 0)?)?;           // php merges into the default context's options
     emit_fd_result(ctx, crate::codegen_support::runtime::DEFAULT_CONTEXT_PAYLOAD);
     store_if_result(ctx, inst)
 }

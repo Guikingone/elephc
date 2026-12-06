@@ -26,6 +26,67 @@ pub(super) fn emit_resource_inventory_wrapper(emitter: &mut Emitter) {
     abi::emit_frame_restore(emitter, 16);
     emitter.instruction("ret");                                                 // transfer ownership of the boxed inventory to Magician
     emit_resource_state_wrapper(emitter);
+    emit_default_context_options_wrappers(emitter);
+}
+
+/// Shares the host's default stream context with eval: its options live in the runtime's single
+/// `_stream_context_options` slot, which is where a host `fopen()` without a context reads them.
+///
+/// - `__elephc_eval_default_context_options()` returns the options as an owned boxed array, or
+///   null while none are set.
+/// - `__elephc_eval_default_context_set_options(cell)` installs a boxed array (a list or null
+///   clears) and returns 1.
+fn emit_default_context_options_wrappers(emitter: &mut Emitter) {
+    label_c_global(emitter, "__elephc_eval_default_context_options");
+    abi::emit_frame_prologue(emitter, 16);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            abi::emit_load_symbol_to_reg(emitter, "x0", "_stream_context_options", 0);
+            emitter.instruction("cbz x0, __elephc_eval_default_context_options_done"); // no options: Magician builds the empty array
+        }
+        Arch::X86_64 => {
+            abi::emit_load_symbol_to_reg(emitter, "rax", "_stream_context_options", 0);
+            emitter.instruction("test rax, rax");                               // no options: Magician builds the empty array
+            emitter.instruction("jz __elephc_eval_default_context_options_done"); // return null
+        }
+    }
+    abi::emit_call_label(emitter, "__rt_incref");                               // the boxed cell takes its own share of the hash
+    emit_box_current_owned_value_as_mixed(emitter, &PhpType::AssocArray {
+        key: Box::new(PhpType::Str), value: Box::new(PhpType::Mixed),
+    });
+    emitter.label("__elephc_eval_default_context_options_done");
+    abi::emit_frame_restore(emitter, 16);
+    emitter.instruction("ret");                                                 // transfer the boxed options (or null) to Magician
+
+    label_c_global(emitter, "__elephc_eval_default_context_set_options");
+    abi::emit_frame_prologue(emitter, 16);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("bl __rt_mixed_unbox");                         // x0 = tag, x1 = payload of the boxed options
+            emitter.instruction("mov x9, x1");                                  // keep the hash pointer
+            emitter.instruction("cmp x0, #5");                                  // an associative array carries the options hash
+            emitter.instruction("b.eq __elephc_eval_default_context_set_options_store"); // install it
+            emitter.instruction("mov x9, xzr");                                 // a list, null or anything else carries no options
+            emitter.label("__elephc_eval_default_context_set_options_store");
+            emitter.instruction("mov x0, x9");                                  // the options hash, or 0 to clear
+            emitter.instruction("bl __rt_stream_context_options_set");          // retain the new owner and release the old one
+            emitter.instruction("mov x0, #1");                                  // report success
+        }
+        Arch::X86_64 => {
+            emitter.instruction("mov rax, rdi");                                // the boxed options cell
+            emitter.instruction("call __rt_mixed_unbox");                       // rax = tag, rdi = payload of the boxed options
+            emitter.instruction("mov r10, rdi");                                // keep the hash pointer
+            emitter.instruction("cmp rax, 5");                                  // an associative array carries the options hash
+            emitter.instruction("je __elephc_eval_default_context_set_options_store"); // install it
+            emitter.instruction("xor r10d, r10d");                              // a list, null or anything else carries no options
+            emitter.label("__elephc_eval_default_context_set_options_store");
+            emitter.instruction("mov rax, r10");                                // the options hash, or 0 to clear
+            emitter.instruction("call __rt_stream_context_options_set");        // retain the new owner and release the old one
+            emitter.instruction("mov eax, 1");                                  // report success
+        }
+    }
+    abi::emit_frame_restore(emitter, 16);
+    emitter.instruction("ret");                                                 // the shared default context holds the new options
 }
 
 /// Updates an eval resource by canonical cell identity without taking ownership of its handle.
