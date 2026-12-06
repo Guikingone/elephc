@@ -61,6 +61,7 @@ pub(super) fn lower_gradual_array_call(
                 .is_some_and(|arg| !matches!(arg.kind, ExprKind::IntLiteral(_)))
                 .then(|| call_helper(ctx, &format!("__elephc_callable_{builtin}"), args, expr))
         }
+        "phpversion" => lower_nullable_phpversion(ctx, args, expr),
         "iterator_to_array" => lower_scalar_iterator_source(ctx, args, expr),
         "pcntl_sigprocmask" | "pcntl_sigwaitinfo" | "pcntl_sigtimedwait" => {
             lower_gradual_signal_set(ctx, &builtin, name, args, expr)
@@ -189,6 +190,47 @@ fn lower_array_unique(
     }
     let helper_args = [(*array).clone(), (*flags).clone()];
     Some(call_helper(ctx, prelude::ARRAY_UNIQUE_NAME, &helper_args, expr))
+}
+
+/// `phpversion($extension)` over a `?string` variable: `$extension === null ? phpversion() :
+/// phpversion((string) $extension)`, as php's null selects the version itself. The native
+/// lowering takes a plain string only.
+fn lower_nullable_phpversion(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    let [arg] = args else {
+        return None;
+    };
+    let ExprKind::Variable(name) = &arg.kind else {
+        return None;
+    };
+    // A boxed local is the only shape the checker lets through that is not a plain string.
+    let boxed = ctx.local_load_php_type(name).is_some_and(|ty| {
+        matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+    });
+    if !boxed {
+        return None;
+    }
+    use crate::synthetic_class::{e_call, e_cast, e_ternary};
+    let is_null = Expr::new(
+        ExprKind::BinaryOp {
+            left: Box::new(arg.clone()),
+            op: crate::parser::ast::BinOp::StrictEq,
+            right: Box::new(crate::synthetic_class::e_null()),
+        },
+        expr.span,
+    );
+    let answer = e_ternary(
+        is_null,
+        e_call("phpversion", Vec::new()),
+        e_call(
+            "phpversion",
+            vec![e_cast(crate::parser::ast::CastType::String, arg.clone())],
+        ),
+    );
+    Some(lower_expr(ctx, &answer))
 }
 
 /// `array_merge_recursive()` the native hash merge cannot take: other than two arrays, or an

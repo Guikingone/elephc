@@ -94,7 +94,11 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         ty,
         PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False | PhpType::Void
     );
-    if !coerced_scalar && ty.codegen_repr() != PhpType::Str {
+    // `?string` is answered by `lower_nullable_phpversion`: null asks for the version itself.
+    let nullable_string = matches!(&ty, PhpType::Union(members)
+        if members.contains(&PhpType::Str)
+            && members.iter().all(|member| matches!(member, PhpType::Str | PhpType::Void)));
+    if !coerced_scalar && !nullable_string && ty.codegen_repr() != PhpType::Str {
         return Err(CompileError::new(
             cx.span,
             "phpversion() extension argument must be string",
