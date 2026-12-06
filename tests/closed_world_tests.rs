@@ -2923,6 +2923,33 @@ fn closed_world_composer_files_entry_survives_a_second_require_and_require_once(
     );
 }
 
+/// A symlink under a PSR-4 directory that points back up its own tree must end the walk, not
+/// loop: every directory walk shares one visited-canonical-path guard.
+#[cfg(unix)]
+#[test]
+fn closed_world_psr4_walk_survives_a_symlink_loop_under_the_source_directory() {
+    let dir = make_test_dir("cw_psr4_symlink_loop");
+    fs::create_dir_all(dir.join("src/Sub")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#).unwrap();
+    fs::write(
+        dir.join("src/Sub/Greeter.php"),
+        "<?php\nnamespace App\\Sub;\nclass Greeter { public function hello(): string { return 'hi'; } }\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("..", dir.join("src/Sub/up")).unwrap();
+    std::os::unix::fs::symlink(".", dir.join("src/self")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n$g = new App\\Sub\\Greeter();\necho $g->hello(), \"\\n\";\n",
+    )
+    .unwrap();
+    compile_ok(&dir, &["--closed-world"]);
+    let ours = run(&dir);
+    // php has no autoloader for this fixture; the class is reachable only through the index.
+    assert_eq!(text(&ours.stdout), "hi\n", "{}", text(&ours.stderr));
+    assert!(ours.status.success(), "{}", text(&ours.stderr));
+}
+
 /// `vendor/` is often a symlink (a shared install, a container mount); php and composer follow it,
 /// so the manifests below it must index their classes. The walk skipped every symlinked
 /// directory, and the class the vendor manifest maps was `Undefined class`.

@@ -292,14 +292,22 @@ fn autoload_manifest_paths(dir: &Path) -> Vec<PathBuf> {
     manifests
 }
 
+/// Records `dir` in `visited` by its canonical path; false when it was already entered.
+///
+/// Every directory walk that follows symlinks (php and composer do) shares this guard, so a link
+/// that points back up its own tree ends the descent instead of looping forever.
+fn enter_directory(visited: &mut HashSet<PathBuf>, dir: &Path) -> bool {
+    let canonical = crate::source::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
+    visited.insert(canonical)
+}
+
 /// Recursively discovers structurally recognized manifests below the project root.
 fn nested_autoload_manifest_paths(root: &Path) -> Vec<PathBuf> {
     let mut pending = VecDeque::from([root.to_path_buf()]);
     let mut visited = HashSet::default();
     let mut manifests = Vec::new();
     while let Some(dir) = pending.pop_front() {
-        let canonical = crate::source::canonical(&dir).unwrap_or_else(|_| dir.clone());
-        if !visited.insert(canonical) {
+        if !enter_directory(&mut visited, &dir) {
             continue;
         }
         let mut entries = std::fs::read_dir(&dir)
@@ -535,7 +543,18 @@ fn extract_paths(value: &serde_json::Value) -> Vec<&str> {
 
 /// Recursively walk a PSR-4 directory tree, mapping file paths to FQNs.
 fn walk_psr4(dir: &Path, ns_prefix: &str, root: &Path, index: &mut HashMap<String, PathBuf>) {
-    if !dir.is_dir() {
+    walk_psr4_in(dir, ns_prefix, root, index, &mut HashSet::default());
+}
+
+/// Recursive half of [`walk_psr4`]; `visited` holds the canonical directories already entered.
+fn walk_psr4_in(
+    dir: &Path,
+    ns_prefix: &str,
+    root: &Path,
+    index: &mut HashMap<String, PathBuf>,
+    visited: &mut HashSet<PathBuf>,
+) {
+    if !dir.is_dir() || !enter_directory(visited, dir) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -544,7 +563,7 @@ fn walk_psr4(dir: &Path, ns_prefix: &str, root: &Path, index: &mut HashMap<Strin
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            walk_psr4(&path, ns_prefix, root, index);
+            walk_psr4_in(&path, ns_prefix, root, index, visited);
         } else if crate::source::is_discoverable_source_path(&path) {
             let Ok(rel) = path.strip_prefix(root) else {
                 continue;
@@ -588,7 +607,18 @@ fn walk_psr4(dir: &Path, ns_prefix: &str, root: &Path, index: &mut HashMap<Strin
 /// becomes class `Twig_Loader_Filesystem`. This is signalled by the
 /// prefix not containing a backslash.
 fn walk_psr0(dir: &Path, ns_prefix: &str, root: &Path, index: &mut HashMap<String, PathBuf>) {
-    if !dir.is_dir() {
+    walk_psr0_in(dir, ns_prefix, root, index, &mut HashSet::default());
+}
+
+/// Recursive half of [`walk_psr0`]; `visited` holds the canonical directories already entered.
+fn walk_psr0_in(
+    dir: &Path,
+    ns_prefix: &str,
+    root: &Path,
+    index: &mut HashMap<String, PathBuf>,
+    visited: &mut HashSet<PathBuf>,
+) {
+    if !dir.is_dir() || !enter_directory(visited, dir) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -597,7 +627,7 @@ fn walk_psr0(dir: &Path, ns_prefix: &str, root: &Path, index: &mut HashMap<Strin
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            walk_psr0(&path, ns_prefix, root, index);
+            walk_psr0_in(&path, ns_prefix, root, index, visited);
         } else if crate::source::is_discoverable_source_path(&path) {
             let Ok(rel) = path.strip_prefix(root) else {
                 continue;
