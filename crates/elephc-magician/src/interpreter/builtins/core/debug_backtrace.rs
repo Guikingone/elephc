@@ -173,8 +173,15 @@ pub(crate) fn eval_throwable_trace_value(
     let mut duplicated: Vec<(String, String)> = frames
         .iter()
         .filter_map(|frame| {
-            let class = frame.class.as_deref()?;
-            (!context.has_class(class)).then(|| (class.to_ascii_lowercase(), frame.function.to_ascii_lowercase()))
+            let function = frame.function.to_ascii_lowercase();
+            let Some(class) = frame.class.as_deref() else {
+                // A compiled FUNCTION the interpreter called is in the activation chain too.
+                let native_function = !matches!(function.as_str(), "eval" | "include" | "include_once" | "require" | "require_once")
+                    && !function.starts_with('{')
+                    && !context.has_function(&frame.function);
+                return native_function.then(|| (String::new(), function));
+            };
+            (!context.has_class(class)).then(|| (class.to_ascii_lowercase(), function))
         })
         .collect();
     duplicated.reverse();

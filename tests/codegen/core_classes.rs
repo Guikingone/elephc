@@ -599,3 +599,15 @@ echo read_name(new NamedValue());
 "#);
     assert_eq!(out, "named");
 }
+
+/// A compiled function called from interpreted code appears once in a Throwable trace built
+/// inside it (php -n: `#0 g()`, `#1 eval()`, `#2 {main}`).
+#[test]
+fn test_core_classes_trace_lists_a_compiled_function_called_from_eval_once() {
+    let out = compile_and_run(r#"<?php
+function g() { return (new Exception("y"))->getTraceAsString(); }
+eval('echo g();' . ' // ' . $argc);
+"#);
+    assert_eq!(out.matches("g()").count(), 1, "{out}");
+    assert!(out.contains("#2 {main}") && !out.contains("#3"), "{out}");
+}
