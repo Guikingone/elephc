@@ -227,6 +227,9 @@ fn emit_clone(emitter: &mut Emitter) {
             emitter.instruction("ja __rt_reference_cell_clone_shared");         // preserve sharing while another alias owns the reference
         }
     }
+    // A closure `static` copy skips the owner-count gate above: its cell is separated even while
+    // the original closure and the copy both lease it (`__rt_closure_bind`).
+    emitter.label_global("__rt_reference_cell_clone_force");
     abi::emit_frame_prologue(emitter, 48);
     abi::store_at_offset(emitter, result, 8);
     match emitter.target.arch {

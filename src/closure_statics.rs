@@ -9,21 +9,28 @@
 //! - A closure body compiles to one function, and a function's statics are one data cell per
 //!   (function, variable): two closures made from the same declaration shared a counter, so
 //!   `$a(); $a(); $b();` gave `$b` the value 3 where php gives 1.
-//! - A top-level `static $n = <constant expression>;` of a closure body becomes a hidden local
-//!   of a wrapper that runs at every evaluation of the closure expression, captured by
-//!   reference: `(function () { $__elephc_cs_n = 0; return function () use (&$__elephc_cs_n) {
-//!   $n = &$__elephc_cs_n; ... }; })()`. Every evaluation makes a fresh cell, an assigned alias
-//!   shares it, and the hidden capture is what `ReflectionFunction::getStaticVariables()` lists.
-//! - Only a constant initializer is rewritten: php has already evaluated it when the closure is
-//!   created, so the cell can hold it from the start. A non-constant one (`strlen("abc")`, which
-//!   php runs at the first call) keeps the shared cell until the lazily initialized form exists.
-//! - A cloned closure still shares its statics with the original (php copies them).
+//! - A top-level `static $n = <init>;` of a closure body becomes a hidden local of a wrapper that
+//!   runs at every evaluation of the closure expression, captured by reference:
+//!   `(function (): Closure { $__elephc_cs_n = 0; return function () use (&$__elephc_cs_n) {
+//!   $n = &$__elephc_cs_n; ... }; })()`. Every evaluation makes a fresh cell (closures made in a
+//!   loop own one each), an assigned alias shares it, and the hidden capture is what
+//!   `ReflectionFunction::getStaticVariables()` lists.
+//! - A constant initializer is evaluated by the wrapper, as php has evaluated it when the closure
+//!   is created. Any other (`strlen("ab")`) leaves the cell null and sets a hidden `__elephc_ci_`
+//!   flag false; the statement's place in the body runs the initializer once, on first use.
+//! - `clone`, `Closure::bind`, `bindTo` and `call` all go through `__rt_closure_bind`, which gives
+//!   a copy a cell of its own for every hidden `__elephc_cs_` / `__elephc_ci_` capture, holding the
+//!   current value, as php copies the statics of a cloned or rebound closure.
 
 use crate::parser::ast::visit::{walk_nodes_mut, NodeMut};
 use crate::parser::ast::{Expr, ExprKind, Program, Stmt, StmtKind};
 
 /// Prefix of the hidden capture that carries one closure static; reflection strips it.
 pub const CLOSURE_STATIC_PREFIX: &str = "__elephc_cs_";
+
+/// Prefix of the hidden "initialised" flag of a lazily initialised closure static. Same length
+/// and `__elephc_c` stem as the cell prefix: `__rt_closure_bind` copies both cells on a clone.
+pub const CLOSURE_STATIC_FLAG_PREFIX: &str = "__elephc_ci_";
 
 /// Applies the rewrite to every closure expression of `program`.
 pub fn give_closures_their_statics(mut program: Program) -> Program {
@@ -59,21 +66,26 @@ fn is_constant_initializer(expr: &Expr) -> bool {
     }
 }
 
-/// Wraps one closure expression whose body declares constant-initialized statics.
+/// Wraps one closure expression whose body declares top-level `static` variables.
 fn wrap_closure(expr: &mut Expr) -> Option<Expr> {
+    use crate::synthetic_class::{e_assign, e_bool, e_not, e_null, e_var, s_assign, s_if, s_expr};
     let ExprKind::Closure { body, is_arrow: false, capture_refs, .. } = &expr.kind else {
         return None;
     };
-    let statics: Vec<(String, Expr)> = body
+    if capture_refs.iter().any(|name| name.starts_with(CLOSURE_STATIC_PREFIX)) {
+        return None;
+    }
+    // (name, initializer, constant?)
+    let statics: Vec<(String, Expr, bool)> = body
         .iter()
         .filter_map(|stmt| match &stmt.kind {
-            StmtKind::StaticVar { name, init } if is_constant_initializer(init) => {
-                Some((name.clone(), init.clone()))
+            StmtKind::StaticVar { name, init } => {
+                Some((name.clone(), init.clone(), is_constant_initializer(init)))
             }
             _ => None,
         })
         .collect();
-    if statics.is_empty() || capture_refs.iter().any(|name| name.starts_with(CLOSURE_STATIC_PREFIX)) {
+    if statics.is_empty() {
         return None;
     }
     let span = expr.span;
@@ -81,34 +93,55 @@ fn wrap_closure(expr: &mut Expr) -> Option<Expr> {
     let ExprKind::Closure { body, captures, capture_refs, .. } = &mut expr.kind else {
         return None;
     };
-    let hidden = |name: &str| format!("{CLOSURE_STATIC_PREFIX}{name}");
-    let mut rebound: Vec<Stmt> = Vec::new();
-    for (name, _) in &statics {
-        captures.push(hidden(name));
-        capture_refs.push(hidden(name));
-        rebound.push(Stmt::new(
+    let cell = |name: &str| format!("{CLOSURE_STATIC_PREFIX}{name}");
+    let flag = |name: &str| format!("{CLOSURE_STATIC_FLAG_PREFIX}{name}");
+    for (name, _, constant) in &statics {
+        captures.push(cell(name));
+        capture_refs.push(cell(name));
+        if !constant {
+            captures.push(flag(name));
+            capture_refs.push(flag(name));
+        }
+    }
+    // Each `static` statement turns into the rebinding of its local to the hidden cell; a
+    // lazily initialised one first runs its initializer, once per closure object.
+    let old_body = std::mem::take(body);
+    for stmt in old_body {
+        let StmtKind::StaticVar { name, init } = &stmt.kind else {
+            body.push(stmt);
+            continue;
+        };
+        let constant = is_constant_initializer(init);
+        if !constant {
+            body.push(s_if(
+                e_not(e_var(&flag(name))),
+                vec![
+                    s_assign(&flag(name), e_bool(true)),
+                    s_expr(e_assign(e_var(&cell(name)), init.clone())),
+                ],
+                vec![],
+                None,
+            ));
+        }
+        body.push(Stmt::new(
             StmtKind::RefAssign {
                 target: name.clone(),
-                source: Expr::new(ExprKind::Variable(hidden(name)), span),
+                source: Expr::new(ExprKind::Variable(cell(name)), span),
             },
             span,
         ));
     }
-    let declared: Vec<&str> = statics.iter().map(|(name, _)| name.as_str()).collect();
-    body.retain(|stmt| {
-        !matches!(&stmt.kind, StmtKind::StaticVar { name, init }
-            if declared.contains(&name.as_str()) && is_constant_initializer(init))
-    });
-    rebound.append(body);
-    *body = rebound;
     let inner = expr.clone();
 
-    let mut wrapper_body: Vec<Stmt> = statics
-        .into_iter()
-        .map(|(name, init)| {
-            Stmt::new(StmtKind::Assign { name: hidden(&name), value: init }, span)
-        })
-        .collect();
+    let mut wrapper_body: Vec<Stmt> = Vec::new();
+    for (name, init, constant) in statics {
+        if constant {
+            wrapper_body.push(Stmt::new(StmtKind::Assign { name: cell(&name), value: init }, span));
+        } else {
+            wrapper_body.push(s_assign(&cell(&name), e_null()));
+            wrapper_body.push(s_assign(&flag(&name), e_bool(false)));
+        }
+    }
     wrapper_body.push(Stmt::new(StmtKind::Return(Some(inner)), span));
     if let ExprKind::Closure {
         params,
@@ -128,7 +161,11 @@ fn wrap_closure(expr: &mut Expr) -> Option<Expr> {
         *variadic = None;
         *variadic_by_ref = false;
         *variadic_type = None;
-        *return_type = None;
+        // The IIFE hands a Closure back: typing it keeps `clone $f` and `$f->bindTo()` on the
+        // closure path instead of a boxed value of unknown shape.
+        *return_type = Some(crate::parser::ast::TypeExpr::Named(
+            crate::names::Name::unqualified("Closure"),
+        ));
         *body = wrapper_body;
         *is_arrow = false;
         *by_ref_return = false;
@@ -170,13 +207,13 @@ mod tests {
         (statics, hidden)
     }
 
-    /// A constant-initialized static moves into a hidden by-reference capture, a lazily
-    /// initialized one stays.
+    /// Every top-level static becomes a hidden by-reference capture, a lazily initialised one
+    /// with its flag.
     #[test]
     fn constant_statics_become_hidden_captures_and_the_others_stay() {
         let program = give_closures_their_statics(parse_php(
             "<?php\n$f = function () { static $n = 0; static $m = [1, 2]; static $l = strlen('ab'); return ++$n; };\n",
         ));
-        assert_eq!(shape(&program), (1, 2));
+        assert_eq!(shape(&program), (0, 3));
     }
 }

@@ -258,3 +258,25 @@ echo json_encode(array_keys((new ReflectionFunction($u))->getStaticVariables()))
         "2|1\n4\n161\n1617\n{\"n\":3}\n{\"n\":0}\n[\"x\"]\n[\"x\",\"k\"]\n",
     );
 }
+
+/// Closures made in a loop, a clone, a lazily initialised static and a rebound closure each own
+/// their statics (php -n: `321`, `1312`, `7/4 6/3`, `21`, `33`).
+#[test]
+fn test_closure_statics_survive_loops_clone_lazy_initialisers_and_bind() {
+    assert_factory_output(
+        r#"<?php
+$fs = [];
+for ($i = 0; $i < 3; $i++) { $fs[] = function () { static $n = 0; return ++$n; }; }
+$fs[0](); $fs[0](); $fs[1]();
+echo $fs[0](), $fs[1](), $fs[2](), "\n";
+$g = function () { static $k = 10; return ++$k; };
+$g(); $h = clone $g; $g(); echo $g(), $h(), "\n";
+function mk() { return function () { static $s = PHP_EOL === "\n" ? 5 : 6; static $t = strlen("ab"); $s++; $t++; return "$s/$t"; }; }
+$a = mk(); $b = mk(); $a(); echo $a(), " ", $b(), "\n";
+class C { function m() { return function () { static $q = 0; return ++$q; }; } }
+$c = new C; $x = $c->m(); $y = $c->m(); $x(); echo $x(), $y(), "\n";
+$bound = Closure::bind($x, new C, C::class); echo $bound(), $x(), "\n";
+"#,
+        "321\n1312\n7/4 6/3\n21\n33\n",
+    );
+}

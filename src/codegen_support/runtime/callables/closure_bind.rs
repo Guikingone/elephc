@@ -192,6 +192,36 @@ pub(crate) fn emit_closure_bind(emitter: &mut Emitter) {
 
     // -- a by-ref capture owns a managed reference-cell lease: the copy takes its own --
     emitter.label("__rt_closure_bind_ref");
+    // a hidden closure `static` (`__elephc_cs_<name>`, or its init flag `__elephc_ci_<name>`) is
+    // copied into a cell of its own, as php copies a cloned closure's statics
+    emitter.instruction("ldr x12, [x14, #8]");                                  // capture name length
+    emitter.instruction("cmp x12, #12");                                        // a hidden static name carries a 12-byte prefix
+    emitter.instruction("b.lo __rt_closure_bind_ref_share");                    // shorter names are ordinary reference captures
+    emitter.instruction("ldr x13, [x14]");                                      // capture name byte pointer
+    emitter.instruction("ldr x12, [x13]");                                      // the first eight name bytes
+    emitter.instruction("movz x15, #0x5f5f");                                   // "__"
+    emitter.instruction("movk x15, #0x6c65, lsl #16");                          // "el"
+    emitter.instruction("movk x15, #0x7065, lsl #32");                          // "ep"
+    emitter.instruction("movk x15, #0x6368, lsl #48");                          // "hc"
+    emitter.instruction("cmp x12, x15");                                        // does the name start with "__elephc"?
+    emitter.instruction("b.ne __rt_closure_bind_ref_share");                    // no: an ordinary reference capture
+    emitter.instruction("ldr w12, [x13, #8]");                                  // name bytes 8..12
+    emitter.instruction("movz w15, #0x635f");                                   // "_c"
+    emitter.instruction("movk w15, #0x5f73, lsl #16");                          // "s_"
+    emitter.instruction("cmp w12, w15");                                        // "_cs_": a closure static
+    emitter.instruction("b.eq __rt_closure_bind_ref_copy");                     // copy its cell
+    emitter.instruction("movk w15, #0x5f69, lsl #16");                          // "i_"
+    emitter.instruction("cmp w12, w15");                                        // "_ci_": a closure static's init flag
+    emitter.instruction("b.ne __rt_closure_bind_ref_share");                    // anything else shares the cell
+    emitter.label("__rt_closure_bind_ref_copy");
+    emitter.instruction("ldr x9, [sp, #48]");                                   // reload the capture slot pointer
+    emitter.instruction("ldr x0, [x9]");                                        // the captured reference payload address
+    emitter.instruction("bl __rt_reference_cell_owner");                        // x0 = the managed cell that owns that payload
+    emitter.instruction("bl __rt_reference_cell_clone_force");                        // the copy gets a cell of its own holding the current value
+    emitter.instruction("ldr x9, [sp, #48]");                                   // reload the capture slot pointer
+    emitter.instruction("str x0, [x9]");                                        // the copy's slot points at its own cell
+    emitter.instruction("b __rt_closure_bind_next");                            // this capture is done
+    emitter.label("__rt_closure_bind_ref_share");
     emitter.instruction("ldr x9, [sp, #48]");                                   // reload the capture slot pointer
     emitter.instruction("ldr x0, [x9]");                                        // the captured reference payload address
     emitter.instruction("bl __rt_reference_cell_owner");                        // x0 = the managed cell that owns that payload
@@ -389,6 +419,30 @@ fn emit_closure_bind_x86_64(emitter: &mut Emitter) {
 
     // -- a by-ref capture owns a managed reference-cell lease: the copy takes its own --
     emitter.label("__rt_closure_bind_ref");
+    // a hidden closure `static` (`__elephc_cs_<name>`, or its init flag `__elephc_ci_<name>`) is
+    // copied into a cell of its own, as php copies a cloned closure's statics
+    emitter.instruction("mov rax, [r10+8]");                                    // capture name length
+    emitter.instruction("cmp rax, 12");                                         // a hidden static name carries a 12-byte prefix
+    emitter.instruction("jb __rt_closure_bind_ref_share");                      // shorter names are ordinary reference captures
+    emitter.instruction("mov r11, [r10]");                                      // capture name byte pointer
+    emitter.instruction("mov rax, [r11]");                                      // the first eight name bytes
+    emitter.instruction("movabs rcx, 0x636870656c655f5f");                      // "__elephc"
+    emitter.instruction("cmp rax, rcx");                                        // does the name start with "__elephc"?
+    emitter.instruction("jne __rt_closure_bind_ref_share");                     // no: an ordinary reference capture
+    emitter.instruction("mov eax, [r11+8]");                                    // name bytes 8..12
+    emitter.instruction("cmp eax, 0x5f73635f");                                 // "_cs_": a closure static
+    emitter.instruction("je __rt_closure_bind_ref_copy");                       // copy its cell
+    emitter.instruction("cmp eax, 0x5f69635f");                                 // "_ci_": a closure static's init flag
+    emitter.instruction("jne __rt_closure_bind_ref_share");                     // anything else shares the cell
+    emitter.label("__rt_closure_bind_ref_copy");
+    emitter.instruction("mov r8, [rsp+48]");                                    // reload the capture slot pointer
+    emitter.instruction("mov rax, [r8]");                                       // the captured reference payload address
+    emitter.instruction("call __rt_reference_cell_owner");                      // rax = the managed cell that owns that payload
+    emitter.instruction("call __rt_reference_cell_clone_force");                      // the copy gets a cell of its own holding the current value
+    emitter.instruction("mov r8, [rsp+48]");                                    // reload the capture slot pointer
+    emitter.instruction("mov [r8], rax");                                       // the copy's slot points at its own cell
+    emitter.instruction("jmp __rt_closure_bind_next");                          // this capture is done
+    emitter.label("__rt_closure_bind_ref_share");
     emitter.instruction("mov r8, [rsp+48]");                                    // reload the capture slot pointer
     emitter.instruction("mov rax, [r8]");                                       // the captured reference payload address
     emitter.instruction("call __rt_reference_cell_owner");                      // rax = the managed cell that owns that payload
