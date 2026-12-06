@@ -1053,10 +1053,17 @@ pub(super) fn direct_call_result_type(
     }
     let mut checker = crate::types::checker::Checker::new(crate::codegen::platform::Target::detect_host());
     checker
-        .check_builtin(name, &args, span, &env)
+        .check_builtin_unchecked_by_php(name, &args, span, &env)
         .ok()
         .flatten()
         .map(normalize_value_php_type)
+        .filter(|derived| {
+            let arg_types = operands
+                .iter()
+                .map(|operand| ctx.builder.value_php_type(*operand))
+                .collect::<Vec<_>>();
+            function_calls::derived_type_has_lowering_representation(name, &arg_types, derived)
+        })
 }
 
 /// Lowers `isset($object->declaredProperty)` for a DECLARED (typed) property slot.

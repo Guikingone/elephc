@@ -331,7 +331,7 @@ impl Checker {
     }
 
     /// `check_builtin` without the run-time deferral of php's own call errors.
-    fn check_builtin_unchecked_by_php(
+    pub(crate) fn check_builtin_unchecked_by_php(
         &mut self,
         name: &str,
         args: &[Expr],

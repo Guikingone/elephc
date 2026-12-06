@@ -1773,6 +1773,29 @@ fn declared_type_is_a_safe_fallback(declared: &PhpType, checked: Option<&PhpType
     is_a_php_value(checked) == is_a_php_value(declared)
 }
 
+/// Whether the checker routine's type for a call no checker pass named (`derived`) has the
+/// representation the builtin's lowering emits: the typed runtime target's own answer for these
+/// operand types, else the declared return type. A lowering that boxes its result
+/// (`__elephc_eval_reflection_class_build` declares `mixed`, its check names the `ReflectionClass`
+/// it stands for; `range` over boxed endpoints checks as `mixed`, its helper builds an `array<int>`)
+/// keeps its own type.
+pub(super) fn derived_type_has_lowering_representation(
+    name: &str,
+    arg_types: &[PhpType],
+    derived: &PhpType,
+) -> bool {
+    let Some(def) = crate::builtins::registry::lookup(name) else {
+        return true;
+    };
+    let lowered = match def.spec.semantics.lowering {
+        crate::builtins::semantics::BuiltinLowering::Runtime(
+            crate::ir::RuntimeCallTarget::Function(target),
+        ) => target.fallback_result_type(arg_types, &def.return_type),
+        _ => def.return_type.clone(),
+    };
+    result_is_boxed(derived) == result_is_boxed(&lowered)
+}
+
 /// Whether a result type is carried as a boxed `Mixed` cell rather than as its own value.
 fn result_is_boxed(ty: &PhpType) -> bool {
     matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
@@ -1843,6 +1866,10 @@ pub(super) fn resolve_registry_builtin_result_type(
     // only when it has the representation the builtin's lowering declares: a lowering that boxes
     // its result (`__elephc_eval_reflection_class_build` declares `mixed`, its check names the
     // `ReflectionClass` it stands for) keeps the declared type.
+    let arg_types = operands
+        .iter()
+        .map(|operand| ctx.builder.value_php_type(*operand))
+        .collect::<Vec<_>>();
     let checked = checked.or_else(|| {
         (matches!(
             def.spec.semantics.result_type,
@@ -1852,12 +1879,7 @@ pub(super) fn resolve_registry_builtin_result_type(
             && args.len() == operands.len())
         .then(|| super::direct_call_result_type(ctx, name, args, operands, span))
         .flatten()
-        .filter(|derived| result_is_boxed(derived) == result_is_boxed(&def.return_type))
     });
-    let arg_types = operands
-        .iter()
-        .map(|operand| ctx.builder.value_php_type(*operand))
-        .collect::<Vec<_>>();
     let input = crate::builtins::semantics::BuiltinSemanticInput {
         name: def.name,
         args,
