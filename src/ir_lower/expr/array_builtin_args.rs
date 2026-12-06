@@ -869,6 +869,18 @@ fn lower_planned_builtin_call_args(
             }
         }
     }
+    // An `iterable` operand of implode()/join() (a Traversable object is possible) is boxed, so
+    // the backend's run-time guard raises php's TypeError for a non-array, or joins an array.
+    if matches!(canonical.as_str(), "implode" | "join") {
+        for index in 0..lowered.len() {
+            let value = lowered[index];
+            if ctx.builder.value_php_type(value) == PhpType::Iterable {
+                let span = args.get(index).map_or_else(crate::span::Span::dummy, |arg| arg.span);
+                let lowered_value = LoweredValue { value, ir_type: ctx.builder.value_type(value) };
+                lowered[index] = ctx.box_value_as_mixed(lowered_value, PhpType::Mixed, Some(span)).value;
+            }
+        }
+    }
     for (name, ty) in output_locals {
         let ty = if capture_regex_output {
             if ctx.local_type(&name).codegen_repr() == ty.codegen_repr() {

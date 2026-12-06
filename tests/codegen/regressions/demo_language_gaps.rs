@@ -720,6 +720,50 @@ echo count(loose([1])), "\n";
     assert!(loose_asm.contains("try_catch_dispatch"), "a mixed operand keeps its handler");
 }
 
+/// implode() over an `iterable`, a Traversable object, the reversed pre-8.0 order and the
+/// separator-only overload raise php's exact `TypeError` texts instead of refusing to compile.
+#[test]
+fn test_implode_over_iterables_and_misused_operands_raises_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function run(string $n, callable $f) { try { $r = json_encode($f()); echo $n, ': ', $r, "\n"; } catch (\TypeError $e) { echo $n, ': ', $e->getMessage(), "\n"; } }
+function a(iterable $c) { return implode(",", $c); }
+function b(iterable $c) { return implode($c, ","); }
+function c(iterable $c) { return implode($c); }
+function d(mixed $c) { return implode(",", $c); }
+function e(mixed $c) { return implode($c, ","); }
+foreach ([[1, 2], new ArrayIterator([1, 2])] as $v) {
+    run('a', fn() => a($v));
+    run('b', fn() => b($v));
+    run('c', fn() => c($v));
+    run('d', fn() => d($v));
+    run('e', fn() => e($v));
+}
+run('int', fn() => implode(",", 5));
+run('null', fn() => implode(",", null));
+run('single', fn() => implode([1, 2]));
+run('str', fn() => implode("x"));
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "a: \"1,2\"\n\
+b: implode(): Argument #1 ($separator) must be of type string, array given\n\
+c: \"12\"\n\
+d: \"1,2\"\n\
+e: implode(): Argument #1 ($separator) must be of type string, array given\n\
+a: implode(): Argument #2 ($array) must be of type ?array, ArrayIterator given\n\
+b: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n\
+c: implode(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given\n\
+d: implode(): Argument #2 ($array) must be of type ?array, ArrayIterator given\n\
+e: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n\
+int: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+null: implode(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given\n\
+single: \"12\"\n\
+str: implode(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given\n"
+    );
+}
+
 /// php's `array_walk()` takes `array|object`: a Traversable or any object is accepted and walked
 /// through its properties (an `ArrayIterator` has none), a by-reference callback writes a public
 /// property back, and a non-walkable value raises php's `TypeError`.

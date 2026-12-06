@@ -449,6 +449,10 @@ pub(crate) fn lower_implode(ctx: &mut FunctionContext<'_>, inst: &Instruction, n
     }
     let array_index = inst.operands.len() - 1;
     let array = expect_operand(inst, array_index)?;
+    if emit_implode_scalar_array_operand_error(ctx, inst, name)? {
+        // The second operand is a string/int/float: php never reaches the join.
+        return Ok(());
+    }
     if matches!(
         ctx.value_php_type(array)?.codegen_repr(),
         PhpType::Mixed | PhpType::Union(_)
@@ -463,6 +467,69 @@ pub(crate) fn lower_implode(ctx: &mut FunctionContext<'_>, inst: &Instruction, n
     }
     super::implode_owners::emit_owned_implode(ctx, runtime_label, normalized_copy);
     store_if_result(ctx, inst)
+}
+
+/// Raises php's `TypeError` for `implode(a, b)` whose second operand is statically a string, int
+/// or float, and reports whether it did (the call then never returns).
+///
+/// php reads the first operand as the separator when it is an array or object (`Argument #1
+/// ($separator) must be of type string, array given`, the removed pre-8.0 order), and otherwise
+/// requires the second one to be `?array` (`Argument #2 ($array) must be of type ?array, string
+/// given`). A boxed first operand names its dynamic type through the shared dispatch.
+fn emit_implode_scalar_array_operand_error(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    name: &str,
+) -> Result<bool> {
+    let array = expect_operand(inst, inst.operands.len() - 1)?;
+    let array_repr = ctx.value_php_type(array)?.codegen_repr();
+    let first = expect_operand(inst, 0)?;
+    // `implode("x")` and `implode(",", null)` select php's separator-only overload, which needs
+    // an array: its own message names the null the missing array stands for.
+    let overload_error = format!(
+        "{name}(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given"
+    );
+    let first_repr = ctx.value_php_type(first)?.codegen_repr();
+    let first_is_array = matches!(first_repr, PhpType::Array(_) | PhpType::AssocArray { .. });
+    if inst.operands.len() == 1 {
+        if matches!(array_repr, PhpType::Str | PhpType::Int | PhpType::Float) {
+            super::super::exceptions::emit_type_error(ctx, &overload_error);
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    if array_repr == PhpType::Void && !first_is_array {
+        super::super::exceptions::emit_type_error(ctx, &overload_error);
+        return Ok(true);
+    }
+    let second = match array_repr {
+        PhpType::Str => "string",
+        PhpType::Int => "int",
+        PhpType::Float => "float",
+        _ => return Ok(false),
+    };
+    let first_error = format!("{name}(): Argument #1 ($separator) must be of type string");
+    let second_error = format!("{name}(): Argument #2 ($array) must be of type ?array, {second} given");
+    match ctx.value_php_type(first)?.codegen_repr() {
+        PhpType::Array(_) | PhpType::AssocArray { .. } => {
+            super::super::exceptions::emit_type_error(ctx, &format!("{first_error}, array given"));
+        }
+        PhpType::Mixed | PhpType::Union(_) => {
+            let result_reg = abi::int_result_reg(ctx.emitter);
+            ctx.load_value_to_reg(first, result_reg)?;
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+            let entry = ctx.next_label("implode_swapped_type_error");
+            super::super::arrays::union_type_guard::emit_mixed_wrong_tag_type_error_dispatch(
+                ctx,
+                &entry,
+                &|given| format!("{first_error}, {given} given"),
+            );
+        }
+        _ => {
+            super::super::exceptions::emit_type_error(ctx, &second_error);
+        }
+    }
+    Ok(true)
 }
 
 /// Materializes delimiter/payload string pairs plus the optional `$limit` for `explode()`.
