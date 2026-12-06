@@ -1003,7 +1003,8 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
         let Some(slot) = ctx.local_slot_by_name(&name) else {
             continue;
         };
-        let ty = ctx.load_local_to_result(slot)?;
+        // Borrowed: the value is boxed into the trace below, which takes its own reference.
+        let ty = ctx.load_local_borrowed_to_result(slot)?;
         let borrowed_box = matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
         // A `?ptr<T>` parameter keeps its union, so address 0 is PHP null.
         let box_ty = ctx.local_mixed_box_type(slot)?;
