@@ -235,7 +235,7 @@ impl Checker {
         let Some(def) = crate::builtins::registry::lookup(name) else { return Vec::new() };
         let mut spans = Vec::new();
         for (index, arg) in args.iter().enumerate() {
-            if crate::builtins::registry::is_array_only_param(def, index)
+            if crate::builtins::registry::is_array_only_arg(def, index, args.len())
                 && matches!(self.infer_type(arg, env), Ok(PhpType::Iterable))
             {
                 spans.push(arg.span);

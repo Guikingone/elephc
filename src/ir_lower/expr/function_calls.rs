@@ -248,6 +248,7 @@ fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, name: &Name, 
         return value;
     }
     super::late_bound_call::guard_runtime_function_binding(ctx, name.as_str(), expr);
+    super::array_builtin_args::guard_iterable_variable_builtin_args(ctx, name.as_str(), args);
     if let Some(value) = constants::lower_dynamic_constant_call(ctx, name, args, expr) {
         return value;
     }

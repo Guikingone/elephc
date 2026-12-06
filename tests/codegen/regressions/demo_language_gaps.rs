@@ -636,6 +636,56 @@ foreach ([[1, 2], new ArrayIterator([1, 2])] as $c) {
     );
 }
 
+/// The builtins that lower their operands to boxed cells or redirect to a compatibility prelude
+/// (`array_diff()`, `array_merge()`, `min()`, ...) raise the same `TypeError` for a Traversable
+/// held in an `iterable` local, with php's wording for fixed and variadic positions.
+#[test]
+fn test_prelude_routed_array_builtins_over_iterable_locals_raise_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function g(iterable $c, int $which) {
+    try {
+        switch ($which) {
+            case 0: return array_diff($c, [1]);
+            case 1: return array_diff([1, 3], $c);
+            case 2: return array_reverse($c);
+            case 3: return array_change_key_case($c);
+            case 4: return array_merge($c, [9]);
+            case 5: return array_merge([9], $c);
+            case 6: return array_unique($c);
+            case 7: return array_chunk($c, 1);
+            case 8: return array_combine($c, $c);
+            case 9: return array_fill_keys($c, 0);
+            case 10: return min($c);
+            case 11: return max($c);
+            case 12: return array_column($c, 0);
+        }
+    } catch (\TypeError $e) { return $e->getMessage(); }
+}
+foreach ([[1, 2], new ArrayIterator([1, 2])] as $c) {
+    for ($i = 0; $i <= 12; $i++) { echo json_encode(g($c, $i)), "\n"; }
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "{\"1\":2}\n{\"1\":3}\n[2,1]\n[1,2]\n[1,2,9]\n[9,1,2]\n[1,2]\n[[1],[2]]\n{\"1\":1,\"2\":2}\n{\"1\":0,\"2\":0}\n1\n2\n[]\n\
+         \"array_diff(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_diff(): Argument #2 must be of type array, ArrayIterator given\"\n\
+         \"array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_change_key_case(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_merge(): Argument #1 must be of type array, ArrayIterator given\"\n\
+         \"array_merge(): Argument #2 must be of type array, ArrayIterator given\"\n\
+         \"array_unique(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_chunk(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_combine(): Argument #1 ($keys) must be of type array, ArrayIterator given\"\n\
+         \"array_fill_keys(): Argument #1 ($keys) must be of type array, ArrayIterator given\"\n\
+         \"min(): Argument #1 ($value) must be of type array, ArrayIterator given\"\n\
+         \"max(): Argument #1 ($value) must be of type array, ArrayIterator given\"\n\
+         \"array_column(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n"
+    );
+}
+
 /// `[&$this->pauseExpiry, ..., &$this->remaining, &$this->info]` (symfony/http-client's
 /// `NativeResponse::open()`) shares a `float`, a `?int` and an `array` property with the literal:
 /// writes through the slots reach the properties, and a by-value destructure copies them. Only

@@ -10,6 +10,17 @@
 
 use super::*;
 
+/// The value type a call argument materializes as, for choosing a compatibility prelude.
+///
+/// An `iterable` argument is a gradual operand exactly like `mixed` for this decision: its
+/// run-time value is an array or a Traversable, and the preludes check that when the call runs
+/// (`guard_iterable_variable_builtin_args` raises php's `TypeError` first). Predicting it as its
+/// own type sent the call down the native path, which has no `iterable` operand.
+fn materialized_expr_type_for_merge(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> PhpType {
+    let ty = super::merge_temps::materialized_expr_type_for_merge(ctx, expr);
+    if ty.codegen_repr() == PhpType::Iterable { PhpType::Mixed } else { ty }
+}
+
 /// Routes `assert($assertion)` to the prelude while the richer description form remains native.
 pub(super) fn lower_single_arg_assert(
     ctx: &mut LoweringContext<'_, '_>,
