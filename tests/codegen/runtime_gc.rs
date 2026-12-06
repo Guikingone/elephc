@@ -350,6 +350,7 @@ mod gmp_exception_operands;
 
 mod eval_reference_escape;
 mod leaf_unset_collection;
+mod hash_destruction_order;
 mod foreach_hash_objects;
 mod property_element_writes;
 mod null_receiver_property_writes;

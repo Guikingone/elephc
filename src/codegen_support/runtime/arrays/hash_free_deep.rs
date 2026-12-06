@@ -68,16 +68,14 @@ pub fn emit_hash_free_deep(emitter: &mut Emitter) {
     crate::codegen_support::abi::emit_frame_prologue(emitter, 64);
     emitter.instruction("str x0, [sp, #0]");                                    // save hash table pointer
     super::deep_cleanup::begin(emitter);
-    emitter.instruction("ldr x9, [x0, #8]");                                    // load table capacity
-    emitter.instruction("str x9, [sp, #8]");                                    // save capacity for the loop
-    emitter.instruction("str xzr, [sp, #24]");                                  // loop index = 0
+    emitter.instruction("ldr x9, [x0, #24]");                                   // load the insertion-order head slot
+    emitter.instruction("str x9, [sp, #24]");                                   // the walk starts at the first inserted entry
 
-    // -- iterate all slots and free occupied entries --
+    // -- release entries in insertion order, as php destroys an array's elements --
     emitter.label("__rt_hash_free_deep_loop");
-    emitter.instruction("ldr x11, [sp, #24]");                                  // reload loop index
-    emitter.instruction("ldr x10, [sp, #8]");                                   // reload capacity
-    emitter.instruction("cmp x11, x10");                                        // are we done scanning all slots?
-    emitter.instruction("b.ge __rt_hash_free_deep_struct");                     // finish once index reaches capacity
+    emitter.instruction("ldr x11, [sp, #24]");                                  // reload the current slot
+    emitter.instruction("cmn x11, #1");                                         // has the chain reached its end marker?
+    emitter.instruction("b.eq __rt_hash_free_deep_struct");                     // finish once the last inserted entry has been released
 
     emitter.instruction("ldr x9, [sp, #0]");                                    // reload hash table pointer
     emitter.instruction("mov x12, #64");                                        // entry size = 64 bytes with per-entry tags and insertion-order links
@@ -137,9 +135,12 @@ pub fn emit_hash_free_deep(emitter: &mut Emitter) {
     emitter.instruction("ldr x11, [sp, #24]");                                  // restore loop index after descriptor release
 
     emitter.label("__rt_hash_free_deep_next");
-    emitter.instruction("add x11, x11, #1");                                    // advance to the next slot
-    emitter.instruction("str x11, [sp, #24]");                                  // save updated loop index
-    emitter.instruction("b __rt_hash_free_deep_loop");                          // continue scanning entries
+    emitter.instruction("ldr x11, [sp, #24]");                                  // reload the slot just released
+    emitter.instruction("ldr x9, [sp, #0]");                                    // reload the hash table pointer
+    hash_layout::emit_entry_address(emitter, "x13", "x9", "x11");
+    emitter.instruction("ldr x11, [x13, #56]");                                 // follow the insertion-order link to the next entry
+    emitter.instruction("str x11, [sp, #24]");                                  // save the next slot
+    emitter.instruction("b __rt_hash_free_deep_loop");                          // continue with the next inserted entry
 
     // -- free the hash table struct itself --
     emitter.label("__rt_hash_free_deep_struct");
@@ -186,14 +187,13 @@ fn emit_hash_free_deep_linux_x86_64(emitter: &mut Emitter) {
     crate::codegen_support::abi::emit_frame_prologue(emitter, 64);
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // save the hash-table pointer across nested helper calls while freeing entries
     super::deep_cleanup::begin(emitter);
-    emitter.instruction("mov r10, QWORD PTR [rax + 8]");                        // load the table capacity before entering the entry-scan loop
-    emitter.instruction("mov QWORD PTR [rbp - 16], r10");                       // save the table capacity so the entry-scan loop can survive nested helper calls
-    emitter.instruction("mov QWORD PTR [rbp - 24], 0");                         // initialize the entry-scan loop index to zero
+    emitter.instruction("mov r10, QWORD PTR [rax + 24]");                       // load the insertion-order head slot
+    emitter.instruction("mov QWORD PTR [rbp - 24], r10");                       // the walk starts at the first inserted entry
 
     emitter.label("__rt_hash_free_deep_loop");
-    emitter.instruction("mov r10, QWORD PTR [rbp - 24]");                       // reload the current entry-scan index at the top of every loop iteration
-    emitter.instruction("cmp r10, QWORD PTR [rbp - 16]");                       // stop once every slot up to the stored capacity has been inspected
-    emitter.instruction("jae __rt_hash_free_deep_struct");                      // exit the loop when the entry-scan index reaches the table capacity
+    emitter.instruction("mov r10, QWORD PTR [rbp - 24]");                       // reload the current slot at the top of every loop iteration
+    emitter.instruction("cmp r10, -1");                                         // has the insertion-order chain reached its end marker?
+    emitter.instruction("je __rt_hash_free_deep_struct");                       // finish once the last inserted entry has been released
     emitter.instruction("mov r11, QWORD PTR [rbp - 8]");                        // reload the hash-table pointer after any nested helper call
     hash_layout::emit_entry_address(emitter, "rcx", "r11", "r10");
     emitter.instruction("mov r8, QWORD PTR [rcx]");                             // load the occupied marker for the current hash-entry slot
@@ -280,8 +280,12 @@ fn emit_hash_free_deep_linux_x86_64(emitter: &mut Emitter) {
     super::deep_cleanup::invoke(emitter, "__rt_callable_descriptor_release", "rax");
 
     emitter.label("__rt_hash_free_deep_next");
-    emitter.instruction("add QWORD PTR [rbp - 24], 1");                         // advance the entry-scan index to the next hash slot
-    emitter.instruction("jmp __rt_hash_free_deep_loop");                        // continue scanning occupied entries until the whole table has been released
+    emitter.instruction("mov r10, QWORD PTR [rbp - 24]");                       // reload the slot just released
+    emitter.instruction("mov r11, QWORD PTR [rbp - 8]");                        // reload the hash-table pointer
+    hash_layout::emit_entry_address(emitter, "rcx", "r11", "r10");
+    emitter.instruction("mov r10, QWORD PTR [rcx + 56]");                       // follow the insertion-order link to the next entry
+    emitter.instruction("mov QWORD PTR [rbp - 24], r10");                       // save the next slot
+    emitter.instruction("jmp __rt_hash_free_deep_loop");                        // continue with the next inserted entry
 
     emitter.label("__rt_hash_free_deep_struct");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the hash-table pointer after finishing the deep-free scan
