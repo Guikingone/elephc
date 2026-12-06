@@ -88,7 +88,13 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
             &format!("phpversion(): Argument #1 ($extension) must be of type ?string, {given} given"),
         ));
     }
-    if ty.codegen_repr() != PhpType::Str {
+    // A scalar is coerced to a string as php does: no extension is named `1`, `1.5`, `` or
+    // `1`, and null selects the version itself; `lower_phpversion` answers each statically.
+    let coerced_scalar = matches!(
+        ty,
+        PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False | PhpType::Void
+    );
+    if !coerced_scalar && ty.codegen_repr() != PhpType::Str {
         return Err(CompileError::new(
             cx.span,
             "phpversion() extension argument must be string",

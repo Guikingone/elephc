@@ -587,6 +587,19 @@ pub(crate) fn lower_phpversion(ctx: &mut FunctionContext<'_>, inst: &Instruction
         emit_reported_php_version(ctx);
         return store_if_result(ctx, inst);
     };
+    // php coerces a scalar to the `?string` parameter: no extension is named `1`, `1.5` or the
+    // empty string, so a number or a bool answers `false`; null asks for the version itself.
+    let operand_type = ctx.value_php_type(value)?.codegen_repr();
+    if matches!(operand_type, PhpType::Void) {
+        emit_reported_php_version(ctx);
+        crate::codegen::emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Str);
+        return store_if_result(ctx, inst);
+    }
+    if matches!(operand_type, PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False) {
+        emit_static_bool(ctx, false);
+        crate::codegen::emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Bool);
+        return store_if_result(ctx, inst);
+    }
     if let Some(extension_name) = maybe_const_string_operand(ctx, value)? {
         if extension_is_loaded(ctx, &extension_name, strict_php) {
             emit_reported_php_version(ctx);
