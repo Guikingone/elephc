@@ -459,6 +459,9 @@ pub(crate) fn lower_implode(ctx: &mut FunctionContext<'_>, inst: &Instruction, n
     ) {
         emit_boxed_implode_array_type_guard(ctx, inst, array, name)?;
     }
+    if array_index == 1 {
+        emit_implode_null_separator_deprecation(ctx, inst, name)?;
+    }
     let runtime_label = implode_runtime_label(ctx, inst, array_index)?;
     let normalized_copy = implode_normalized_value_type(ctx, inst, array_index)?;
     match ctx.emitter.target.arch {
@@ -467,6 +470,45 @@ pub(crate) fn lower_implode(ctx: &mut FunctionContext<'_>, inst: &Instruction, n
     }
     super::implode_owners::emit_owned_implode(ctx, runtime_label, normalized_copy);
     store_if_result(ctx, inst)
+}
+
+/// Raises php's deprecation for a null `$separator` (`implode(null, $parts)`), which then joins
+/// with the empty string: a statically null operand warns unconditionally, a boxed one when its
+/// runtime tag is null.
+fn emit_implode_null_separator_deprecation(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    name: &str,
+) -> Result<()> {
+    let glue = expect_operand(inst, 0)?;
+    let message = format!(
+        "Deprecated: {name}(): Passing null to parameter #1 ($separator) of type array|string is deprecated\n"
+    );
+    match ctx.value_php_type(glue)?.codegen_repr() {
+        PhpType::Void => {
+            crate::codegen::lower_inst::builtins::internal_warning::emit_static_diag_warning(ctx, &message);
+        }
+        PhpType::Mixed | PhpType::Union(_) => {
+            let result_reg = abi::int_result_reg(ctx.emitter);
+            ctx.load_value_to_reg(glue, result_reg)?;
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+            let not_null = ctx.next_label("implode_separator_not_null");
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => {
+                    ctx.emitter.instruction("cmp x0, #8");                      // is the unboxed separator PHP null?
+                    ctx.emitter.instruction(&format!("b.ne {}", not_null));     // only null is deprecated
+                }
+                Arch::X86_64 => {
+                    ctx.emitter.instruction("cmp rax, 8");                      // is the unboxed separator PHP null?
+                    ctx.emitter.instruction(&format!("jne {}", not_null));      // only null is deprecated
+                }
+            }
+            crate::codegen::lower_inst::builtins::internal_warning::emit_static_diag_warning(ctx, &message);
+            ctx.emitter.label(&not_null);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Raises php's `TypeError` for `implode(a, b)` whose second operand is statically a string, int

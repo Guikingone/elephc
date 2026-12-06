@@ -18,6 +18,23 @@ use crate::ir::Instruction;
 
 use super::store_if_result;
 
+/// Raises one complete diagnostic line known at compile time through the suppressible channel.
+pub(crate) fn emit_static_diag_warning(ctx: &mut FunctionContext<'_>, message: &str) {
+    let (label, len) = ctx.data.add_string(message.as_bytes());
+    match ctx.emitter.target.arch {
+        crate::codegen_support::platform::Arch::AArch64 => {
+            ctx.emitter.adrp("x1", &label);
+            ctx.emitter.add_lo12("x1", "x1", &label);
+            ctx.emitter.instruction(&format!("mov x2, #{}", len));              // pass the diagnostic line byte length
+        }
+        crate::codegen_support::platform::Arch::X86_64 => {
+            abi::emit_symbol_address(ctx.emitter, "rdi", &label);
+            ctx.emitter.instruction(&format!("mov esi, {}", len));              // pass the diagnostic line byte length
+        }
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_diag_warning");
+}
+
 /// Loads the message into the diagnostic fragment registers and raises it.
 pub(crate) fn lower_elephc_internal_warning(
     ctx: &mut FunctionContext<'_>,
