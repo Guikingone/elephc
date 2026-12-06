@@ -1773,6 +1773,11 @@ fn declared_type_is_a_safe_fallback(declared: &PhpType, checked: Option<&PhpType
     is_a_php_value(checked) == is_a_php_value(declared)
 }
 
+/// Whether a result type is carried as a boxed `Mixed` cell rather than as its own value.
+fn result_is_boxed(ty: &PhpType) -> bool {
+    matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+}
+
 /// Is a boxed builtin result cast back to the raw word the checker typed the call as?
 ///
 /// `array_pop()` and `array_shift()` declare `mixed` (an empty array yields null) and check as
@@ -1834,20 +1839,20 @@ pub(super) fn resolve_registry_builtin_result_type(
     );
     // A call no checker pass named (a synthesized one, such as a prelude wrapper's, carries a
     // dummy span) is typed by the routine a checked call goes through, never by the declared type,
-    // whose representation the call's own result need not have.
+    // whose representation the call's own result need not have. The routine's answer is taken
+    // only when it has the representation the builtin's lowering declares: a lowering that boxes
+    // its result (`__elephc_eval_reflection_class_build` declares `mixed`, its check names the
+    // `ReflectionClass` it stands for) keeps the declared type.
     let checked = checked.or_else(|| {
         (matches!(
             def.spec.semantics.result_type,
             crate::builtins::semantics::BuiltinResultType::Checked
         ) && span.line == 0
-            // A compiler-internal builtin (`__elephc_*`) has one fixed representation its
-            // lowering emits whatever the checker names it: the eval reflector's class build
-            // is checked as the `ReflectionClass` it stands for but returns a boxed Mixed.
-            && !name.starts_with("__elephc_")
             && !args.is_empty()
             && args.len() == operands.len())
         .then(|| super::direct_call_result_type(ctx, name, args, operands, span))
         .flatten()
+        .filter(|derived| result_is_boxed(derived) == result_is_boxed(&def.return_type))
     });
     let arg_types = operands
         .iter()
