@@ -187,15 +187,15 @@
   ],
   "coverage": {
     "classes": {
-      "have": 205,
+      "have": 221,
       "total": 329
     },
     "constants": {
-      "have": 1673,
+      "have": 1866,
       "total": 3181
     },
     "functions": {
-      "have": 1143,
+      "have": 1198,
       "total": 2169
     }
   },
@@ -205,7 +205,10 @@
   "eval_only": {
     "classes": [],
     "constants": [],
-    "functions": []
+    "functions": [
+      "register_tick_function",
+      "unregister_tick_function"
+    ]
   },
   "extensions": [
     {
@@ -702,13 +705,13 @@
     },
     {
       "classes": {
-        "eval": 10,
-        "have": 10,
+        "eval": 17,
+        "have": 17,
         "total": 50
       },
       "constants": {
-        "eval": 0,
-        "have": 0,
+        "eval": 45,
+        "have": 45,
         "total": 61
       },
       "docs": "docs/php/dom-html.md#functions",
@@ -904,8 +907,8 @@
       "docs": null,
       "extension": "hash",
       "functions": {
-        "eval": 9,
-        "have": 9,
+        "eval": 10,
+        "have": 10,
         "total": 20
       },
       "name": "hash",
@@ -935,8 +938,8 @@
         "total": 22
       },
       "constants": {
-        "eval": 0,
-        "have": 0,
+        "eval": 1,
+        "have": 1,
         "total": 170
       },
       "docs": null,
@@ -993,20 +996,20 @@
     },
     {
       "classes": {
-        "eval": 0,
-        "have": 0,
+        "eval": 1,
+        "have": 1,
         "total": 1
       },
       "constants": {
-        "eval": 18,
-        "have": 18,
+        "eval": 29,
+        "have": 29,
         "total": 29
       },
       "docs": null,
       "extension": "libxml",
       "functions": {
-        "eval": 0,
-        "have": 0,
+        "eval": 5,
+        "have": 5,
         "total": 8
       },
       "name": "libxml",
@@ -1123,8 +1126,8 @@
       "docs": "docs/php/regex.md#functions",
       "extension": "pcre",
       "functions": {
-        "eval": 8,
-        "have": 8,
+        "eval": 11,
+        "have": 11,
         "total": 11
       },
       "name": "pcre",
@@ -1252,8 +1255,8 @@
     },
     {
       "classes": {
-        "eval": 3,
-        "have": 3,
+        "eval": 4,
+        "have": 4,
         "total": 4
       },
       "constants": null,
@@ -1320,8 +1323,8 @@
     },
     {
       "classes": {
-        "eval": 16,
-        "have": 16,
+        "eval": 20,
+        "have": 20,
         "total": 26
       },
       "constants": null,
@@ -1451,8 +1454,8 @@
     },
     {
       "classes": {
-        "eval": 0,
-        "have": 0,
+        "eval": 1,
+        "have": 1,
         "total": 1
       },
       "constants": {
@@ -1463,8 +1466,8 @@
       "docs": null,
       "extension": "sodium",
       "functions": {
-        "eval": 0,
-        "have": 0,
+        "eval": 4,
+        "have": 4,
         "total": 104
       },
       "name": "sodium",
@@ -1472,8 +1475,8 @@
     },
     {
       "classes": {
-        "eval": 54,
-        "have": 54,
+        "eval": 55,
+        "have": 55,
         "total": 55
       },
       "constants": null,
@@ -1506,20 +1509,20 @@
     },
     {
       "classes": {
-        "eval": 3,
-        "have": 3,
+        "eval": 4,
+        "have": 4,
         "total": 6
       },
       "constants": {
-        "eval": 153,
-        "have": 174,
+        "eval": 289,
+        "have": 310,
         "total": 400
       },
       "docs": null,
       "extension": "standard",
       "functions": {
-        "eval": 355,
-        "have": 396,
+        "eval": 422,
+        "have": 438,
         "total": 545
       },
       "name": "standard",
@@ -1777,6 +1780,12 @@
   },
   "pecl": [
     {
+      "classes": 0,
+      "constants": 18,
+      "functions": 0,
+      "name": "apcu"
+    },
+    {
       "classes": 26,
       "constants": 0,
       "functions": 48,
@@ -1807,6 +1816,21 @@
     "mysqlnd"
   ],
   "unavailable_on_baseline": [
+    {
+      "kind": "constants",
+      "name": "PHP_WINDOWS_VERSION_BUILD",
+      "reason": "target-specific"
+    },
+    {
+      "kind": "constants",
+      "name": "PHP_WINDOWS_VERSION_MAJOR",
+      "reason": "target-specific"
+    },
+    {
+      "kind": "constants",
+      "name": "PHP_WINDOWS_VERSION_MINOR",
+      "reason": "target-specific"
+    },
     {
       "kind": "functions",
       "name": "pcntl_getcpu",
