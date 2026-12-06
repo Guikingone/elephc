@@ -224,6 +224,7 @@ pub(super) fn emit_platform_runtime(emitter: &mut Emitter, features: RuntimeFeat
     io::emit_phar_write(emitter);
     io::emit_phar_read(emitter);
     io::emit_file_get_contents_url(emitter, features.user_stream_wrapper);
+    io::emit_http_open_url(emitter);
     if features.user_stream_wrapper {
         io::emit_file_get_contents_wrapper(emitter);
     }

@@ -32,6 +32,7 @@ mod file_get_contents;
 mod file_get_contents_stdin;
 mod file_get_contents_range;
 mod file_get_contents_url;
+mod http_open_url;
 mod file_get_contents_wrapper;
 mod file_put_contents;
 mod fileinfo_streams;
@@ -174,6 +175,7 @@ pub(crate) use file_get_contents_range::{
     emit_file_get_contents_range, FILE_GET_CONTENTS_SEEK_MESSAGES,
 };
 pub(crate) use file_get_contents_url::emit_file_get_contents_url;
+pub(crate) use http_open_url::emit_http_open_url;
 pub(crate) use file_get_contents_wrapper::emit_file_get_contents_wrapper;
 pub(crate) use fd_write::emit_fd_write;
 pub(crate) use file_put_contents::emit_file_put_contents;

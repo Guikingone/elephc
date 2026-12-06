@@ -8783,6 +8783,31 @@ echo get_resource_type($a), '|', $a == $b ? 'same' : 'distinct';
     }
 }
 
+/// An `http://` URL only known at run time opens like a literal one, with and without a context.
+/// Expected output is `php -n` against the same echo server (php 8.5.6): `GET /p|POST /q|GET /p`.
+#[test]
+fn test_fopen_http_url_held_in_a_variable_opens_like_a_literal() {
+    let (_server, port) = spawn_http_echo_server_for(6);
+    let source = r#"<?php
+$base = "http://127.0.0.1:PHP_TEST_PORT/" . ($argc > 0 ? "p" : "x");
+$other = "HTTP://127.0.0.1:PHP_TEST_PORT/" . ($argc > 0 ? "q" : "x");
+$post = stream_context_create(['http' => ['method' => 'POST']]);
+$f = fopen($base, 'r');
+echo substr(stream_get_contents($f), 0, 6), '|';
+fclose($f);
+$f = fopen($other, 'r', false, $post);
+echo substr(stream_get_contents($f), 0, 7), '|';
+fclose($f);
+$f = fopen($base, 'rb');
+echo substr(stream_get_contents($f), 0, 6);
+fclose($f);
+"#
+    .replace("PHP_TEST_PORT", &port.to_string());
+    for out in [compile_and_run(&source), without_ir_opt(|| compile_and_run(&source))] {
+        assert_eq!(out, "GET /p|POST /q|GET /p");
+    }
+}
+
 /// A `notification` callable reaches a context at run time, through `stream_context_set_params()`
 /// of a callable held in a variable or through the `stream_context_create()` params, and fires only
 /// for opens given that context: the default context has none. Only the CONNECT (2) and COMPLETED

@@ -507,6 +507,32 @@ fn emit_fopen_body(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("b __rt_fopen_opened");                                 // clear the stale EOF state and return the descriptor
     emitter.label("__rt_fopen_not_data");
 
+    // -- a read-mode "http://" URL known only at run time opens through the HTTP wrapper --
+    emitter.instruction("cmp x2, #7");                                          // room for "http://"?
+    emitter.instruction("b.lt __rt_fopen_not_http");                            // no
+    emitter.instruction("ldrb w9, [x3]");                                       // first mode byte
+    emitter.instruction("cmp w9, #114");                                        // 'r'? only reads go over the wire
+    emitter.instruction("b.ne __rt_fopen_not_http");                            // write modes keep their plain-file handling
+    emitter.instruction("ldr w9, [x1]");                                        // first four path bytes
+    emitter.instruction("orr w9, w9, #0x20202020");                             // scheme names compare case-insensitively
+    abi::emit_load_int_immediate(emitter, "x10", i64::from_le_bytes(*b"http\0\0\0\0"));
+    emitter.instruction("cmp w9, w10");                                         // "http"?
+    emitter.instruction("b.ne __rt_fopen_not_http");                            // no
+    emitter.instruction("ldrb w9, [x1, #4]");                                   // fifth byte
+    emitter.instruction("cmp w9, #58");                                         // ':'?
+    emitter.instruction("b.ne __rt_fopen_not_http");                            // no
+    emitter.instruction("ldrb w9, [x1, #5]");                                   // sixth byte
+    emitter.instruction("cmp w9, #47");                                         // '/'?
+    emitter.instruction("b.ne __rt_fopen_not_http");                            // no
+    emitter.instruction("ldrb w9, [x1, #6]");                                   // seventh byte
+    emitter.instruction("cmp w9, #47");                                         // '/'?
+    emitter.instruction("b.ne __rt_fopen_not_http");                            // no
+    emitter.instruction("bl __rt_http_open_url");                               // x0 = response-body descriptor or -1
+    emitter.instruction("cmp x0, #0");                                          // failed?
+    emitter.instruction("b.lt __rt_fopen_return");                              // return the failure
+    emitter.instruction("b __rt_fopen_opened");                                 // clear the stale EOF state and return the descriptor
+    emitter.label("__rt_fopen_not_http");
+
     // -- recognise user-registered stream wrappers before opening a real file
     //    (Phase 10 dispatch v1: silent-false on match; the wrapper class is
     //    not yet invoked) --
@@ -818,6 +844,27 @@ fn emit_fopen_linux_x86_64(emitter: &mut Emitter, user_stream_wrapper: bool) {
     emitter.instruction("js __rt_fopen_return_x86");                            // return the failure
     emitter.instruction("jmp __rt_fopen_opened_x86");                           // clear the stale EOF state and return the descriptor
     emitter.label("__rt_fopen_not_data_x86");
+
+    // -- a read-mode "http://" URL known only at run time opens through the HTTP wrapper --
+    emitter.instruction("cmp rdx, 7");                                          // room for "http://"?
+    emitter.instruction("jl __rt_fopen_not_http_x86");                          // no
+    emitter.instruction("cmp BYTE PTR [rdi], 114");                             // 'r'? only reads go over the wire
+    emitter.instruction("jne __rt_fopen_not_http_x86");                         // write modes keep their plain-file handling
+    emitter.instruction("mov r11d, DWORD PTR [rax]");                           // first four path bytes
+    emitter.instruction("or r11d, 0x20202020");                                 // scheme names compare case-insensitively
+    emitter.instruction("cmp r11d, 0x70747468");                                // "http"?
+    emitter.instruction("jne __rt_fopen_not_http_x86");                         // no
+    emitter.instruction("cmp BYTE PTR [rax + 4], 58");                          // ':'?
+    emitter.instruction("jne __rt_fopen_not_http_x86");                         // no
+    emitter.instruction("cmp BYTE PTR [rax + 5], 47");                          // '/'?
+    emitter.instruction("jne __rt_fopen_not_http_x86");                         // no
+    emitter.instruction("cmp BYTE PTR [rax + 6], 47");                          // '/'?
+    emitter.instruction("jne __rt_fopen_not_http_x86");                         // no
+    emitter.instruction("call __rt_http_open_url");                             // rax = response-body descriptor or -1
+    emitter.instruction("test rax, rax");                                       // failed?
+    emitter.instruction("js __rt_fopen_return_x86");                            // return the failure
+    emitter.instruction("jmp __rt_fopen_opened_x86");                           // clear the stale EOF state and return the descriptor
+    emitter.label("__rt_fopen_not_http_x86");
 
     // -- recognise user-registered stream wrappers before opening a real file --
     emitter.instruction(&format!("mov r9d, {}", MIN_WRAPPER_SCHEME_LEN));       // wrapper scheme scan index: a one-letter scheme is never a wrapper
