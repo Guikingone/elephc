@@ -334,3 +334,24 @@ fn emit_given_name(ctx: &mut FunctionContext<'_>, name: &str, regs: (&str, &str)
     abi::emit_symbol_address(ctx.emitter, regs.0, &label);
     abi::emit_load_int_immediate(ctx.emitter, regs.1, len as i64);
 }
+
+/// Throws php's `TypeError` for a boxed operand a runtime array helper refused.
+///
+/// The helper only reported "not an array"; the operand is still live, so unbox it again and let
+/// the shared wrong-tag dispatch spell the type php names: `{prefix} must be of type array, X given`
+/// (`ArrayIterator given`, `int given`). One routine serves every boxed array lowering instead of
+/// each keeping a static message that lacks the "given" word. Never returns.
+pub(in crate::codegen::lower_inst) fn emit_boxed_array_operand_type_error(
+    ctx: &mut FunctionContext<'_>,
+    source: crate::ir::ValueId,
+    prefix: &str,
+) -> Result<()> {
+    let result_reg = abi::int_result_reg(ctx.emitter);
+    ctx.load_value_to_reg(source, result_reg)?;
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+    let entry = ctx.next_label("boxed_array_operand_type_error");
+    emit_mixed_wrong_tag_type_error_dispatch(ctx, &entry, &|given| {
+        format!("{prefix} must be of type array, {given} given")
+    });
+    Ok(())
+}

@@ -168,9 +168,14 @@ fn validate_source(ctx: &mut FunctionContext<'_>) {
     }
     abi::emit_jump(ctx.emitter, &valid);
     ctx.emitter.label(&invalid);
+    // Unbox again while the operand is still on the temporary stack so the message names the
+    // given type as php does.
+    abi::emit_temporary_stack_address(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
     abi::emit_release_temporary_stack(ctx.emitter, BORROWED_BYTES);
-    crate::codegen::lower_inst::exceptions::emit_type_error(
-        ctx, "array_reduce(): Argument #1 ($array) must be of type array",
-    );
+    let entry = ctx.next_label("array_reduce_type_error");
+    super::union_type_guard::emit_mixed_wrong_tag_type_error_dispatch(ctx, &entry, &|given| {
+        format!("array_reduce(): Argument #1 ($array) must be of type array, {given} given")
+    });
     ctx.emitter.label(&valid);
 }

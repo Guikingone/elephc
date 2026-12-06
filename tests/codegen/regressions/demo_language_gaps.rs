@@ -686,6 +686,74 @@ foreach ([[1, 2], new ArrayIterator([1, 2])] as $c) {
     );
 }
 
+/// `try { array_map($f, $notAnArray) } catch (TypeError)` keeps its handler: the optimizer used to
+/// treat the call as unable to throw, drop the `try`, and the `TypeError` escaped as a fatal.
+#[test]
+fn test_array_map_over_a_non_array_keeps_the_surrounding_catch() {
+    let out = compile_and_run_capture(r#"<?php
+function g(mixed $c) {
+    try { return count(array_map(fn($x) => $x, $c)); } catch (\TypeError $e) { return 'caught'; }
+}
+echo g(new ArrayIterator([1, 2])), g(5), g([1, 2, 3]), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(out.stdout, "caughtcaught3\n");
+}
+
+/// A `mixed` operand at an array-only parameter raises php's `TypeError` ("..., X given") that a
+/// surrounding `catch (TypeError)` receives. `array_map()` over a Traversable used to escape the
+/// `try` as an uncaught fatal (the optimizer treated the call as unable to throw and dropped the
+/// handler) and the boxed array lowerings spelled no "given" type.
+#[test]
+fn test_array_builtins_over_mixed_operands_raise_catchable_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function g(mixed $c, int $which) {
+    try {
+        switch ($which) {
+            case 0: return array_map('strval', $c);
+            case 1: return array_map(fn($x) => $x, $c);
+            case 2: return array_filter($c, fn($x) => true);
+            case 3: return array_sum($c);
+            case 4: return array_values($c);
+            case 5: return array_merge([1], $c);
+            case 6: return array_reduce($c, fn($a, $b) => $a + $b, 0);
+        }
+    } catch (\TypeError $e) { return $e->getMessage(); }
+}
+foreach ([new ArrayIterator([1, 2]), 5, null, [1, 2, 3]] as $c) {
+    for ($i = 0; $i <= 6; $i++) { echo json_encode(g($c, $i)), "\n"; }
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "\"array_map(): Argument #2 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_filter(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_sum(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_values(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_merge(): Argument #2 must be of type array, ArrayIterator given\"\n\
+         \"array_reduce(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, int given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, int given\"\n\
+         \"array_filter(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_sum(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_values(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_merge(): Argument #2 must be of type array, int given\"\n\
+         \"array_reduce(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, null given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, null given\"\n\
+         \"array_filter(): Argument #1 ($array) must be of type array, null given\"\n\
+         \"array_sum(): Argument #1 ($array) must be of type array, null given\"\n\
+         \"array_values(): Argument #1 ($array) must be of type array, null given\"\n\
+         \"array_merge(): Argument #2 must be of type array, null given\"\n\
+         \"array_reduce(): Argument #1 ($array) must be of type array, null given\"\n\
+         [\"1\",\"2\",\"3\"]\n[1,2,3]\n[1,2,3]\n6\n[1,2,3]\n[1,1,2,3]\n6\n"
+    );
+}
+
 /// `[&$this->pauseExpiry, ..., &$this->remaining, &$this->info]` (symfony/http-client's
 /// `NativeResponse::open()`) shares a `float`, a `?int` and an `array` property with the literal:
 /// writes through the slots reach the properties, and a by-value destructure copies them. Only
