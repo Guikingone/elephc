@@ -66,9 +66,10 @@ $slots->fill($argc);
     for optimized in [false, true] {
         let output = run_property_loop(source, optimized);
         assert!(!output.status.success());
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "zero|");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("must not be accessed before initialization"), "{stderr}");
+        // php prints the fatal diagnostic on stdout, after what the script already echoed.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.starts_with("zero|\nFatal error: Typed property "), "{stdout}");
+        assert!(stdout.contains("must not be accessed before initialization"), "{stdout}");
     }
 }
 
@@ -148,8 +149,10 @@ scan($table, $argc);
         for optimized in [false, true] {
             let output = run_property_loop(&source, optimized);
             assert!(!output.status.success());
-            assert_eq!(String::from_utf8_lossy(&output.stdout), "zero|");
-            assert!(String::from_utf8_lossy(&output.stderr).contains("must not be accessed before initialization"));
+            // php prints the fatal diagnostic on stdout, after what the script already echoed.
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.starts_with("zero|\nFatal error: Typed property "), "{stdout}");
+            assert!(stdout.contains("must not be accessed before initialization"), "{stdout}");
         }
     }
 }
