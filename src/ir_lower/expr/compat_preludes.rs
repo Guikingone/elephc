@@ -597,10 +597,24 @@ pub(super) fn lower_backend_gap_builtin_shape(
             Some(arg) => arg.clone(),
             None => Expr::new(ExprKind::Null, expr.span),
         });
-        let helper = if builtin == "array_walk" {
-            crate::array_walk_prelude::ARRAY_WALK_NAME
-        } else {
-            crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_NAME
+        // php takes `array|object`: a statically typed object, and an operand only known as
+        // mixed/iterable (an object at run time), each need their own walker; the typed-array
+        // helper keeps the by-reference widening an array local relies on.
+        #[derive(PartialEq)]
+        enum Operand { Array, Object, Dynamic }
+        let operand = match materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr() {
+            PhpType::Object(_) => Operand::Object,
+            PhpType::Mixed | PhpType::Union(_) | PhpType::Iterable => Operand::Dynamic,
+            _ => Operand::Array,
+        };
+        let recursive = builtin == "array_walk_recursive";
+        let helper = match (recursive, operand) {
+            (false, Operand::Array) => crate::array_walk_prelude::ARRAY_WALK_NAME,
+            (true, Operand::Array) => crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_NAME,
+            (false, Operand::Object) => crate::array_walk_prelude::ARRAY_WALK_OBJECT_NAME,
+            (true, Operand::Object) => crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_OBJECT_NAME,
+            (false, Operand::Dynamic) => crate::array_walk_prelude::ARRAY_WALK_DYNAMIC_NAME,
+            (true, Operand::Dynamic) => crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_DYNAMIC_NAME,
         };
         return Some(lower_function_call(
             ctx,

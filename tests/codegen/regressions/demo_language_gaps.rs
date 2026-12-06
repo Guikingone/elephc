@@ -720,6 +720,36 @@ echo count(loose([1])), "\n";
     assert!(loose_asm.contains("try_catch_dispatch"), "a mixed operand keeps its handler");
 }
 
+/// php's `array_walk()` takes `array|object`: a Traversable or any object is accepted and walked
+/// through its properties (an `ArrayIterator` has none), a by-reference callback writes a public
+/// property back, and a non-walkable value raises php's `TypeError`.
+#[test]
+fn test_array_walk_accepts_objects_and_traversables_like_php() {
+    let out = compile_and_run_capture(r#"<?php
+class P { public $a = 1; public $b = 2; protected $c = 3; }
+function w1(iterable $c) { return array_walk($c, function ($v, $k) { echo "w:$k\n"; }); }
+function w2(mixed $c) { try { return array_walk($c, function ($v, $k) { echo "w:", str_replace("\0", "0", $k), "\n"; }); } catch (\TypeError $e) { return $e->getMessage(); } }
+function w3(object $c) { return array_walk($c, function ($v, $k) { echo "w:", str_replace("\0", "0", $k), "\n"; }); }
+function r1(mixed $c) { return array_walk_recursive($c, function ($v, $k) { echo "r:", str_replace("\0", "0", $k), "\n"; }); }
+echo json_encode(w1(new ArrayIterator([1, 2]))), "\n";
+echo json_encode(w2(new ArrayIterator([1, 2]))), "\n";
+echo json_encode(w2(new P)), "\n";
+echo json_encode(w3(new P)), "\n";
+echo json_encode(w2([5, 6])), "\n";
+echo json_encode(r1(new P)), "\n";
+echo json_encode(w2(5)), "\n";
+$o = new P;
+echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), json_encode($o), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "true\ntrue\nw:a\nw:b\nw:0*0c\ntrue\nw:a\nw:b\nw:0*0c\ntrue\nw:0\nw:1\ntrue\nr:a\nr:b\nr:0*0c\ntrue\n\
+         \"array_walk(): Argument #1 ($array) must be of type array, int given\"\ntrue{\"a\":10,\"b\":20}\n"
+    );
+}
+
 /// An `iterable` that is not a plain variable (a call result, a property, a static property) at an
 /// array-only parameter raises php's `TypeError` whichever lowering the builtin takes: the
 /// prelude-routed builtins used to read the Traversable as an array.

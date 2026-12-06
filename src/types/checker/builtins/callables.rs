@@ -151,7 +151,9 @@ pub(crate) fn array_element_type(arr_ty: &PhpType) -> PhpType {
     match arr_ty {
         PhpType::Array(elem_ty) => (**elem_ty).clone(),
         PhpType::AssocArray { value, .. } => (**value).clone(),
-        PhpType::Mixed | PhpType::Union(_) => PhpType::Mixed,
+        // An object (`array_walk()` walks its properties) or an `iterable` carries no static
+        // element type: the callback declaration is the only contract.
+        PhpType::Mixed | PhpType::Union(_) | PhpType::Object(_) | PhpType::Iterable => PhpType::Mixed,
         _ => PhpType::Int,
     }
 }
@@ -166,7 +168,7 @@ pub(crate) fn array_key_type(arr_ty: &PhpType) -> PhpType {
     match arr_ty {
         PhpType::Array(_) => PhpType::Int,
         PhpType::AssocArray { key, .. } => (**key).clone(),
-        PhpType::Mixed | PhpType::Union(_) => PhpType::Mixed,
+        PhpType::Mixed | PhpType::Union(_) | PhpType::Object(_) | PhpType::Iterable => PhpType::Mixed,
         _ => PhpType::Int,
     }
 }

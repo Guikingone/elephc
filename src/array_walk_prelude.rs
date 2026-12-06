@@ -34,7 +34,8 @@
 
 use crate::parser::ast::{Program, Stmt};
 use crate::synthetic_class::{
-    e_bool, e_call, e_closure_call, e_var, function, php_semantics_declarations, s_foreach_by_ref, s_if,
+    e_bool, e_call, e_closure_call, e_not, e_var, function, php_semantics_declarations, s_foreach,
+    s_foreach_by_ref, s_if,
     s_return, t_array, t_mixed,
 };
 
@@ -67,70 +68,197 @@ pub(crate) fn var_dump_declarations() -> Program {
     })
 }
 
+/// Reserved helper for `array_walk()` over an operand only known as `mixed`/`iterable`/a union:
+/// the value is an array or an object at run time.
+pub(crate) const ARRAY_WALK_DYNAMIC_NAME: &str = "__elephc_array_walk_dynamic";
+
+/// Reserved helper for `array_walk_recursive()` over an operand only known as `mixed`.
+pub(crate) const ARRAY_WALK_RECURSIVE_DYNAMIC_NAME: &str = "__elephc_array_walk_recursive_dynamic";
+
+/// Reserved helper for `array_walk()` over a statically typed object.
+pub(crate) const ARRAY_WALK_OBJECT_NAME: &str = "__elephc_array_walk_object";
+
+/// Reserved helper for `array_walk_recursive()` over a statically typed object.
+pub(crate) const ARRAY_WALK_RECURSIVE_OBJECT_NAME: &str = "__elephc_array_walk_recursive_object";
+
 /// Returns the `array_walk()` family declarations for injection.
 pub(crate) fn declarations() -> Program {
-    php_semantics_declarations(|| vec![array_walk(), array_walk_recursive()])
+    php_semantics_declarations(|| {
+        vec![
+            array_walk(ARRAY_WALK_NAME, false, false),
+            array_walk(ARRAY_WALK_RECURSIVE_NAME, true, false),
+            array_walk(ARRAY_WALK_DYNAMIC_NAME, false, true),
+            array_walk(ARRAY_WALK_RECURSIVE_DYNAMIC_NAME, true, true),
+            object_walker(ARRAY_WALK_OBJECT_NAME, false),
+            object_walker(ARRAY_WALK_RECURSIVE_OBJECT_NAME, true),
+        ]
+    })
 }
 
-/// Builds `__elephc_array_walk(array &$array, $callback, bool $hasArg, mixed $arg): bool`.
+/// Builds `__elephc_array_walk_object(object $array, $callback, bool $hasArg, mixed $arg): bool`.
 ///
-/// The parameter is TYPED `array` on purpose. Untyped, the by-reference `foreach` converted the
-/// caller's `array<int>` to boxed elements in place while the caller still read raw integers, and
-/// `implode()` printed the box addresses. A declared `array` by-reference parameter goes through
-/// `ref_place_args`, which widens the caller's local to `array<mixed>` before the call.
-fn array_walk() -> Stmt {
-    function(ARRAY_WALK_NAME)
-        .param_by_ref("array", Some(t_array()))
+/// An object is a handle, so it needs no by-reference slot; the by-reference helpers take a
+/// `mixed` slot that a statically typed object operand is not passed through.
+fn object_walker(name: &str, recursive: bool) -> Stmt {
+    function(name)
+        .param(
+            "array",
+            crate::parser::ast::TypeExpr::Named(crate::names::Name::unqualified("object")),
+        )
         .param_untyped("callback")
         .param("hasArg", crate::parser::ast::TypeExpr::Bool)
         .param("arg", t_mixed())
         .returns(crate::parser::ast::TypeExpr::Bool)
-        .body(vec![
-            s_foreach_by_ref(
-                e_var("array"),
-                Some("key"),
-                "value",
-                vec![callback_call()],
-            ),
-            s_return(e_bool(true)),
-        ])
+        .body(walk_object_statements(recursive))
         .build()
 }
 
-/// Builds `__elephc_array_walk_recursive(&$array, $callback, bool $hasArg, mixed $arg): bool`.
+/// Builds `__elephc_array_walk[_recursive][_dynamic](&$array, $callback, bool $hasArg, mixed $arg)`.
 ///
-/// An array-valued element recurses INSTEAD of reaching the callback, which is the whole
-/// difference from `array_walk()`; php never hands a nested array to the callback.
-fn array_walk_recursive() -> Stmt {
-    function(ARRAY_WALK_RECURSIVE_NAME)
-        .param_by_ref("array", Some(t_array()))
+/// The static form types the parameter `array` on purpose. Untyped, the by-reference `foreach`
+/// converted the caller's `array<int>` to boxed elements in place while the caller still read raw
+/// integers, and `implode()` printed the box addresses; a declared `array` by-reference parameter
+/// goes through `ref_place_args`, which widens the caller's local to `array<mixed>` first. A
+/// `mixed` parameter does not widen a typed array local ("a by-reference argument was replaced by
+/// an array whose elements its typed variable cannot hold"), so it serves ONLY an operand that is
+/// itself `mixed`: php takes `array|object` there, and the dynamic form walks an object through
+/// its properties and refuses anything else with php's `TypeError`.
+///
+/// For the recursive form an array-valued element recurses INSTEAD of reaching the callback,
+/// which is the whole difference from `array_walk()`; php never hands a nested array to it.
+fn array_walk(name: &str, recursive: bool, dynamic: bool) -> Stmt {
+    let builtin = if recursive { "array_walk_recursive" } else { "array_walk" };
+    let element = if recursive {
+        s_if(
+            e_call("is_array", vec![e_var("value")]),
+            vec![crate::synthetic_class::s_expr(e_call(
+                ARRAY_WALK_RECURSIVE_NAME,
+                vec![e_var("value"), e_var("callback"), e_var("hasArg"), e_var("arg")],
+            ))],
+            Vec::new(),
+            Some(vec![callback_call()]),
+        )
+    } else {
+        callback_call()
+    };
+    let mut body = Vec::new();
+    if dynamic {
+        body.push(reject_non_walkable(builtin));
+        body.push(walk_object(recursive));
+    }
+    body.push(s_foreach_by_ref(e_var("array"), Some("key"), "value", vec![element]));
+    body.push(s_return(e_bool(true)));
+    function(name)
+        .param_by_ref("array", Some(if dynamic { t_mixed() } else { t_array() }))
         .param_untyped("callback")
         .param("hasArg", crate::parser::ast::TypeExpr::Bool)
         .param("arg", t_mixed())
         .returns(crate::parser::ast::TypeExpr::Bool)
-        .body(vec![
-            s_foreach_by_ref(
-                e_var("array"),
+        .body(body)
+        .build()
+}
+
+/// `if (!is_array($array) && !is_object($array)) { throw new TypeError(...); }`, php's check for
+/// its `array|object` parameter (the helper's own is `mixed`, which carries objects by reference).
+fn reject_non_walkable(builtin: &str) -> Stmt {
+    use crate::synthetic_class::{e_concat_all, e_new, e_str, s_throw};
+    s_if(
+        e_not(e_call("is_array", vec![e_var("array")])),
+        vec![s_if(
+            e_not(e_call("is_object", vec![e_var("array")])),
+            vec![s_throw(e_new(
+                "TypeError",
+                vec![e_concat_all(vec![
+                    e_str(&format!("{builtin}(): Argument #1 ($array) must be of type array, ")),
+                    e_call("get_debug_type", vec![e_var("array")]),
+                    e_str(" given"),
+                ])],
+            ))],
+            Vec::new(),
+            None,
+        )],
+        Vec::new(),
+        None,
+    )
+}
+
+/// The object branch:`if (is_object($array)) { ...walk its properties...; return true; }`.
+///
+/// php walks an object through its properties, never through the `Iterator` protocol (an
+/// `ArrayIterator`/`ArrayObject` exposes none), and a by-reference `foreach` over an object runs
+/// the iterator, so the branch reads the properties with `get_object_vars()` and writes a changed
+/// value back, which is what a by-reference callback observes. `$recursive` descends into an
+/// array-valued property instead of calling the callback.
+fn walk_object(recursive: bool) -> Stmt {
+    s_if(e_call("is_object", vec![e_var("array")]), walk_object_statements(recursive), Vec::new(), None)
+}
+
+/// The statements that walk `$array`'s properties and return `true`.
+fn walk_object_statements(recursive: bool) -> Vec<Stmt> {
+    use crate::synthetic_class::{e_assign, e_binop, e_dyn_prop, e_index, s_assign, s_expr};
+    let walker = if recursive { ARRAY_WALK_RECURSIVE_DYNAMIC_NAME } else { ARRAY_WALK_DYNAMIC_NAME };
+    {
+        vec![
+            // The properties go through the array walker itself, so the callback, its
+            // by-reference writes and the recursion are the ones the array form already has.
+            // `$props` is declared `mixed` so it is the boxed cell the walker's `mixed`
+            // by-reference parameter takes; a typed hash local would reach it unboxed.
+            crate::synthetic_class::s_typed_assign(
+                t_mixed(),
+                "props",
+                e_call("get_object_vars", vec![e_var("array")]),
+            ),
+            // A plain object is walked through EVERY property, protected and private ones under
+            // their mangled names (`(array)` is that set). A Traversable keeps the public
+            // properties only: the state of the SPL containers is not a property for php, and
+            // `(array)` would expose this runtime's own fields.
+            s_if(
+                e_not(crate::synthetic_class::e_instance_of(e_var("array"), "Traversable")),
+                vec![s_assign(
+                    "props",
+                    crate::synthetic_class::e_cast(
+                        crate::parser::ast::CastType::Array,
+                        e_var("array"),
+                    ),
+                )],
+                Vec::new(),
+                None,
+            ),
+            s_assign("before", e_var("props")),
+            s_expr(e_call(
+                walker,
+                vec![e_var("props"), e_var("callback"), e_var("hasArg"), e_var("arg")],
+            )),
+            s_foreach(
+                e_var("props"),
                 Some("key"),
                 "value",
+                // A changed PUBLIC property is written back; a mangled (non-public) name cannot
+                // be assigned from here.
                 vec![s_if(
-                    e_call("is_array", vec![e_var("value")]),
-                    vec![crate::synthetic_class::s_expr(e_call(
-                        ARRAY_WALK_RECURSIVE_NAME,
-                        vec![
+                    e_binop(
+                        e_binop(
                             e_var("value"),
-                            e_var("callback"),
-                            e_var("hasArg"),
-                            e_var("arg"),
-                        ],
+                            crate::parser::ast::BinOp::StrictNotEq,
+                            e_index(e_var("before"), e_var("key")),
+                        ),
+                        crate::parser::ast::BinOp::And,
+                        e_not(e_call(
+                            "str_starts_with",
+                            vec![e_var("key"), crate::synthetic_class::e_str("\0")],
+                        )),
+                    ),
+                    vec![s_expr(e_assign(
+                        e_dyn_prop(e_var("array"), e_var("key")),
+                        e_var("value"),
                     ))],
                     Vec::new(),
-                    Some(vec![callback_call()]),
+                    None,
                 )],
             ),
             s_return(e_bool(true)),
-        ])
-        .build()
+        ]
+    }
 }
 
 /// `$callback($value, $key)`, or `$callback($value, $key, $arg)` when the caller supplied one.
