@@ -1799,11 +1799,11 @@ pub(crate) fn emit_runtime_data_fixed(
     // SNI / peer-name to the connection host when no ssl.peer_name context
     // option is set. 256 fds * 16 bytes (ptr + len). A zero len means "unset".
     out.push_str(&comm_directive("_stream_connect_host", 4096, target));
-    // _stream_notification_callback: the callable descriptor pointer for the
-    // stream context's `notification` option, captured at codegen time by
-    // stream_context_create / stream_context_set_params. __rt_http_open fires
-    // it at the CONNECT, COMPLETED, and FAILURE transfer milestones. Zero when
-    // no notification callback is registered (the fire shim is then a no-op).
+    // _stream_notification_callback: the ACTIVE context's `notification` callable descriptor
+    // (retained; zero when none). The default context keeps it here; an opener given a user
+    // context swaps that context's record in around the open (`__rt_stream_context_swap`).
+    // __rt_http_open fires it at the CONNECT, COMPLETED, and FAILURE transfer milestones, and
+    // the fire shim is a no-op when it is zero.
     out.push_str(&comm_directive("_stream_notification_callback", 8, target));
     // _tls_peer_name_default: hardcoded peer-name buffer used as the SNI
     // hint when stream_socket_enable_crypto is called without a context
@@ -1843,6 +1843,7 @@ pub(crate) fn emit_runtime_data_fixed(
         ".globl _ssl_verify_peer_name_key_str\n_ssl_verify_peer_name_key_str:\n    .ascii \"verify_peer_name\"\n",
     );
     // Key literals + request fragments used by __rt_http_build_request.
+    out.push_str(".globl _notification_key_str\n_notification_key_str:\n    .ascii \"notification\"\n");
     out.push_str(".globl _http_key_str\n_http_key_str:\n    .ascii \"http\"\n");
     out.push_str(
         ".globl _http_method_key_str\n_http_method_key_str:\n    .ascii \"method\"\n",
@@ -2069,12 +2070,11 @@ pub(crate) fn emit_runtime_data_fixed(
     // + dir] where dir=0 is read, dir=1 is write. Slot is null when no
     // user filter is attached. 256 fds × 2 dirs × 8 B = 4096 bytes.
     out.push_str(&comm_directive("_user_filter_instances", 4096, target));
-    // _stream_context_options: pointer to the current stream-context
-    // options hash (nested array of `wrapper => option => value`).
-    // stream_context_create() stores its options arg here; consumers
-    // (http://, ftp://, fopen 4th arg) read it back through
-    // __rt_hash_get. v1 limitation: only one active context at a time —
-    // a fresh stream_context_create overwrites the slot.
+    // _stream_context_options: the ACTIVE context's options hash (nested `wrapper => option =>
+    // value`), retained; zero when none. The default context keeps it here and consumers
+    // (http://, ftp://, sockets) read it through __rt_hash_get. A user context owns a heap
+    // record (`__rt_stream_context_new`) whose options and callback an opener given that
+    // context swaps in around the open (`__rt_stream_context_swap`) and back out afterwards.
     out.push_str(&comm_directive("_stream_context_options", 8, target));
     // var_dump body literals (rodata): per-element prefix/suffix bytes used by
     // the array/hash walkers. NONE of them carry a leading indent: every

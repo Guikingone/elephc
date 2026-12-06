@@ -108,6 +108,7 @@ mod apply_socket_opts;
 mod stream_context_get_int_option;
 mod stream_context_get_string_option;
 mod stream_context_set_option_4;
+mod stream_context_state;
 mod stream_copy_to_stream;
 mod stream_get_contents;
 mod stream_get_line;
@@ -246,6 +247,7 @@ pub(crate) use apply_socket_opts::{
 pub(crate) use stream_context_get_int_option::emit_get_int_context_option;
 pub(crate) use stream_context_get_string_option::emit_get_string_context_option;
 pub(crate) use stream_context_set_option_4::emit_stream_context_set_option_4;
+pub(crate) use stream_context_state::emit_stream_context_state;
 pub(crate) use stream_copy_to_stream::emit_stream_copy_to_stream;
 pub(crate) use stream_get_contents::emit_stream_get_contents;
 pub(crate) use stream_get_line::emit_stream_get_line;

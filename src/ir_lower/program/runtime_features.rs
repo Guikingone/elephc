@@ -53,6 +53,7 @@ pub(in crate::ir_lower) fn include_lowered_runtime_features(module: &mut Module)
     module.required_runtime_features.eval_scope |= features.eval_scope;
     module.required_runtime_features.popen_resource |= features.popen_resource;
     module.required_runtime_features.directory_resource |= features.directory_resource;
+    module.required_runtime_features.stream_context_resource |= features.stream_context_resource;
     module.required_runtime_features.handler_state |= features.handler_state;
     module.required_runtime_features.object_clone |= features.object_clone;
     module.required_runtime_features.addcslashes |= features.addcslashes;
@@ -292,6 +293,9 @@ fn lowered_runtime_features_with(module: &Module, count_opcache_links: bool) -> 
                             Some(ResourceCleanupKind::PopenPipe) => features.popen_resource = true,
                             Some(ResourceCleanupKind::Directory) => {
                                 features.directory_resource = true
+                            }
+                            Some(ResourceCleanupKind::StreamContext) => {
+                                features.stream_context_resource = true
                             }
                             Some(ResourceCleanupKind::StreamFd) | None => {}
                         }

@@ -80,13 +80,48 @@ fn promoted_arm(target: RuntimeFnId, operand_index: usize) -> PromotedArm {
     }
 }
 
+/// The operand index of a builtin's `$context` parameter, when the call passes one.
+///
+/// Read from the builtin's contract signature, so every opener that takes a context (fopen,
+/// file_get_contents, file_put_contents, file, readfile, copy, unlink, mkdir, rename, opendir,
+/// scandir, stream_socket_client/server, ...) is covered by one rule instead of a per-builtin
+/// list. The `stream_context_*` builtins manage a context themselves and are left out.
+fn stream_context_operand(inst: &Instruction, target: RuntimeFnId) -> Option<usize> {
+    let name = target.as_eir();
+    if name.starts_with("stream_context_") {
+        return None;
+    }
+    let def = crate::builtins::registry::lookup(name)?;
+    let index = def.params.iter().position(|(param, _)| param == "context")?;
+    (index < inst.operands.len()).then_some(index)
+}
+
+/// Lowers one typed runtime function. A call that passes a `$context` runs with that context's
+/// options and notification callback active (`with_active_context`), so every consumer of the
+/// active slots -- the http request builder, the socket option readers, the notification shim --
+/// sees the options of the context the caller handed over. A call without one is untouched: the
+/// default context already is the active one.
+pub(super) fn lower(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    target: RuntimeFnId,
+) -> Result<()> {
+    if let Some(index) = stream_context_operand(inst, target) {
+        let context = inst.operands[index];
+        return super::builtins::io::with_active_context(ctx, context, |ctx| {
+            lower_promoted_or_static(ctx, inst, target)
+        });
+    }
+    lower_promoted_or_static(ctx, inst, target)
+}
+
 /// Lowers one typed runtime function, routing runtime-promoted arrays to the hash lowering.
 ///
 /// A sparse integer write (`$a = [1, 2]; $a[7] = 3;`) promotes an `array<T>` to hash storage at
 /// run time while its static type stays `array<T>`. For the builtins that read storage through the
 /// static type, the heap kind of each of the first few statically-packed array operands is tested
 /// (one call plus a compare on the packed path); a hash is handled as `promoted_arm` says.
-pub(super) fn lower(
+fn lower_promoted_or_static(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
     target: RuntimeFnId,

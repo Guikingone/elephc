@@ -44,6 +44,9 @@ pub enum ResourceCleanupKind {
     PopenPipe,
     /// Kind 4: an `opendir()` stream released through `__rt_closedir`.
     Directory,
+    /// Kind 10: a `stream_context_create()` context whose payload is a heap record freed
+    /// through `__rt_stream_context_free`.
+    StreamContext,
 }
 
 impl ResourceCleanupKind {
@@ -53,6 +56,7 @@ impl ResourceCleanupKind {
             Self::StreamFd => 1,
             Self::PopenPipe => 3,
             Self::Directory => 4,
+            Self::StreamContext => 10,
         }
     }
 }
@@ -3068,6 +3072,7 @@ impl RuntimeFnId {
         match self {
             RuntimeFnId::Popen => Some(ResourceCleanupKind::PopenPipe),
             RuntimeFnId::Opendir => Some(ResourceCleanupKind::Directory),
+            RuntimeFnId::StreamContextCreate => Some(ResourceCleanupKind::StreamContext),
             _ => None,
         }
     }
@@ -3082,6 +3087,9 @@ impl RuntimeFnId {
                 | RuntimeFnId::Popen
                 | RuntimeFnId::ElephcFdToStream
                 | RuntimeFnId::Tmpfile
+                // A user context owns no OS handle but php lists it in `get_resources()`, so its
+                // inventory node is registered like a stream's and reclaimed by the same reset.
+                | RuntimeFnId::StreamContextCreate
         )
     }
 
@@ -3463,6 +3471,13 @@ impl RuntimeFnId {
                 | RuntimeFnId::ArrayIntersectKey
                 | RuntimeFnId::ArrayFill
                 | RuntimeFnId::ArrayFillKeys
+                // A context is a fresh heap record boxed in its own Mixed cell, and its options
+                // are retained into the record, never aliased from the argument: the literal
+                // options array is released after the call instead of being kept as a presumed
+                // alias of the result. `stream_context_get_options()` hands back an owned
+                // reference to the context's hash (retained, or a new empty one).
+                | RuntimeFnId::StreamContextCreate
+                | RuntimeFnId::StreamContextGetOptions
                 // Every `array_flip` lowering allocates its destination table before writing a
                 // single entry — `__rt_hash_flip` calls `__rt_hash_new`, the indexed helpers
                 // call `__rt_array_new` — so the result can never alias the source. The default

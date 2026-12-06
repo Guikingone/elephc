@@ -154,7 +154,13 @@ pub fn emit_mixed_free_deep(emitter: &mut Emitter, features: RuntimeFeatures) {
         emitter.instruction("b.eq __rt_mixed_free_deep_resource_dir");          // directory streams release their DIR* via __rt_closedir
     }
 
-    emitter.instruction("cmp x9, #6");                                          // is the resource a libcurl easy handle?
+    if features.stream_context_resource {
+        emitter.instruction("cmp x9, #10");                                     // is the resource a user stream context?
+
+        emitter.instruction("b.eq __rt_mixed_free_deep_resource_context");      // a context owns a heap record freed by __rt_stream_context_free
+    }
+
+    emitter.instruction("cmp x9, #6");                                        // is the resource a libcurl easy handle?
 
     emitter.instruction("b.eq __rt_mixed_free_deep_resource_curl");             // CurlHandle needs curl_easy_cleanup via the elephc_curl bridge
 
@@ -234,8 +240,18 @@ pub fn emit_mixed_free_deep(emitter: &mut Emitter, features: RuntimeFeatures) {
     }
 
 
+    if features.stream_context_resource {
+        emitter.label("__rt_mixed_free_deep_resource_context");
+        emitter.instruction("ldr x0, [x0, #8]");                                // load the context record address from the low payload word
+
+        super::deep_cleanup::invoke(emitter, "__rt_stream_context_free", "x0");
+
+        emitter.instruction("b __rt_mixed_free_deep_box");                      // free the mixed box after releasing the record
+    }
+
+
     emitter.label("__rt_mixed_free_deep_global_ref_cell");
-    emitter.instruction("ldr x0, [x0, #8]");                                    // load the shared global ref-cell pointer from the marker
+    emitter.instruction("ldr x0, [x0, #8]");                                  // load the shared global ref-cell pointer from the marker
     emitter.instruction("bl __rt_global_ref_cell_decref");                      // release the marker's ownership share
     emitter.instruction("b __rt_mixed_free_deep_box");                          // free the marker Mixed box itself
 
@@ -416,7 +432,13 @@ fn emit_mixed_free_deep_linux_x86_64(emitter: &mut Emitter, features: RuntimeFea
         emitter.instruction("je __rt_mixed_free_deep_resource_dir");            // directory streams release their DIR* via __rt_closedir
     }
 
-    emitter.instruction("cmp r9, 6");                                           // is the resource a libcurl easy handle?
+    if features.stream_context_resource {
+        emitter.instruction("cmp r9, 10");                                      // is the resource a user stream context?
+
+        emitter.instruction("je __rt_mixed_free_deep_resource_context");        // a context owns a heap record freed by __rt_stream_context_free
+    }
+
+    emitter.instruction("cmp r9, 6");                                         // is the resource a libcurl easy handle?
 
     emitter.instruction("je __rt_mixed_free_deep_resource_curl");               // CurlHandle needs curl_easy_cleanup via the elephc_curl bridge
 
@@ -491,9 +513,18 @@ fn emit_mixed_free_deep_linux_x86_64(emitter: &mut Emitter, features: RuntimeFea
         emitter.instruction("jmp __rt_mixed_free_deep_box");                    // free the mixed box after releasing the directory
     }
 
+    if features.stream_context_resource {
+        emitter.label("__rt_mixed_free_deep_resource_context");
+        emitter.instruction("mov rax, QWORD PTR [rax + 8]");                    // load the context record address from the low payload word
+
+        super::deep_cleanup::invoke(emitter, "__rt_stream_context_free", "rax");
+
+        emitter.instruction("jmp __rt_mixed_free_deep_box");                    // free the mixed box after releasing the record
+    }
+
 
     emitter.label("__rt_mixed_free_deep_global_ref_cell");
-    emitter.instruction("mov rax, QWORD PTR [rax + 8]");                        // load the shared global ref-cell pointer from the marker
+    emitter.instruction("mov rax, QWORD PTR [rax + 8]");                      // load the shared global ref-cell pointer from the marker
     emitter.instruction("call __rt_global_ref_cell_decref");                    // release the marker's ownership share
     emitter.instruction("jmp __rt_mixed_free_deep_box");                        // free the marker Mixed box itself
 

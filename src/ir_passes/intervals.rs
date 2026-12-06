@@ -200,59 +200,15 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
     intervals
 }
 
-/// Returns true for the runtime calls that read a literal params hash's `notification` callable.
-fn is_stream_context_params_call(inst: &crate::ir::Instruction) -> bool {
-    use crate::ir::{Immediate, RuntimeCallTarget, RuntimeFnId};
-    let target = match &inst.immediate {
-        Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(target))) => target,
-        Some(Immediate::RuntimeCall(RuntimeCallTarget::ProfiledFunction { target, .. })) => target,
-        _ => return false,
-    };
-    matches!(target, RuntimeFnId::StreamContextCreate | RuntimeFnId::StreamContextSetParams)
-}
-
-/// Follows ownership forwarding (`Acquire`/`Move`/`Borrow`) and compiler temporaries stored once
-/// back to the value that produced them, so a staged params hash resolves to its literal.
-fn hash_alias_root(func: &Function, mut value: ValueId) -> ValueId {
-    use crate::ir::{Immediate, Op};
-    let mut seen = std::collections::HashSet::new();
-    while seen.insert(value) {
-        let Some(ValueDef::Instruction { inst, .. }) = func.value(value).map(|metadata| metadata.def) else {
-            break;
-        };
-        let Some(instruction) = func.instruction(inst) else { break };
-        match instruction.op {
-            Op::Acquire | Op::Move | Op::Borrow => match instruction.operands.first() {
-                Some(next) => value = *next,
-                None => break,
-            },
-            Op::LoadLocal => {
-                let Some(Immediate::LocalSlot(slot)) = instruction.immediate else { break };
-                let mut stores = func.instructions.iter().filter(|candidate| {
-                    candidate.op == Op::StoreLocal && candidate.immediate == Some(Immediate::LocalSlot(slot))
-                });
-                match (stores.next().and_then(|store| store.operands.first()), stores.next()) {
-                    (Some(next), None) => value = *next,
-                    _ => break,
-                }
-            }
-            _ => break,
-        }
-    }
-    value
-}
-
 /// Every value an instruction re-reads from its producer although it is not an operand.
 ///
 /// This is the single source of truth for that kind of hidden read: codegen locates the producer
-/// it walks back to through it (and debug-asserts membership, see `notification_callback_value`
-/// and `static_callback_name_operand`), and [`build_intervals`] extends each listed value's live
-/// range to the reading instruction. A walk-back added in codegen without being listed here
-/// reads a slot that may already belong to another value. Two kinds exist: the literal callables
-/// stored into the params hash of `stream_context_create()` / `stream_context_set_params()`, and
-/// the receivers a callable literal captured, read where a callback consumer (`usort` and
-/// friends) binds the callable statically. The long-term fix is an explicit operand on the
-/// consuming instruction, which makes the generic liveness see the use.
+/// it walks back to through it (and debug-asserts membership, see `static_callback_name_operand`),
+/// and [`build_intervals`] extends each listed value's live range to the reading instruction. A
+/// walk-back added in codegen without being listed here reads a slot that may already belong to
+/// another value. The one kind is the receivers a callable literal captured, read where a
+/// callback consumer (`usort` and friends) binds the callable statically. The long-term fix is an
+/// explicit operand on the consuming instruction, which makes the generic liveness see the use.
 pub(crate) struct HiddenReads {
     captures: HashMap<ValueId, Vec<ValueId>>,
 }
@@ -264,14 +220,13 @@ impl HiddenReads {
     }
 
     /// The values `inst` reads from their producers besides its operands.
-    pub(crate) fn of(&self, func: &Function, inst: &crate::ir::Instruction) -> Vec<ValueId> {
+    pub(crate) fn of(&self, _func: &Function, inst: &crate::ir::Instruction) -> Vec<ValueId> {
         let mut reads = Vec::new();
         for operand in &inst.operands {
             if let Some(captured) = self.captures.get(operand) {
                 reads.extend(captured.iter().copied());
             }
         }
-        reads.extend(stream_context_notification_reads(func, inst));
         reads
     }
 
@@ -279,46 +234,6 @@ impl HiddenReads {
     pub(crate) fn captured_by(&self, carrier: ValueId) -> &[ValueId] {
         self.captures.get(&carrier).map(Vec::as_slice).unwrap_or(&[])
     }
-}
-
-/// The hidden reads of `call` alone (a convenience over [`HiddenReads`] for one-off assertions).
-pub(crate) fn hidden_producer_reads(func: &Function, call: &crate::ir::Instruction) -> Vec<ValueId> {
-    HiddenReads::new(func).of(func, call)
-}
-
-/// The literal callables a params hash handed to `stream_context_create()` /
-/// `stream_context_set_params()` holds, which those calls re-read from their producers.
-fn stream_context_notification_reads(func: &Function, call: &crate::ir::Instruction) -> Vec<ValueId> {
-    use crate::ir::Op;
-    if !is_stream_context_params_call(call) {
-        return Vec::new();
-    }
-    let Some(root) = call.operands.get(1).map(|hash| hash_alias_root(func, *hash)) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for inst in &func.instructions {
-        if !matches!(inst.op, Op::HashSet | Op::HashSetValue) || inst.operands.len() != 3 {
-            continue;
-        }
-        if hash_alias_root(func, inst.operands[0]) != root {
-            continue;
-        }
-        let value = inst.operands[2];
-        let is_callable = func.value(value).is_some_and(|metadata| match metadata.def {
-            ValueDef::Instruction { inst, .. } => func.instruction(inst).is_some_and(|producer| {
-                matches!(
-                    producer.op,
-                    Op::ClosureNew | Op::FirstClassCallableNew | Op::CallableValueNew | Op::CallableArrayNew
-                )
-            }),
-            _ => false,
-        });
-        if is_callable {
-            found.push(value);
-        }
-    }
-    found
 }
 
 /// Maps every value that carries a callable to the operands that callable captured (see the
