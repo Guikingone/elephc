@@ -2633,6 +2633,29 @@ fn activate_interface_declarations(
     let mut early: Program = Vec::new();
     let mut rest: Program = Vec::with_capacity(program.len());
     for stmt in program {
+        // A class, trait or enum of an autoloaded file is declared when the autoloader includes
+        // the file; its event follows the declaration. (An interface is bound where it is
+        // written, or ahead of the file for one that extends nothing, as below.)
+        let other_kind = match &stmt.kind {
+            StmtKind::ClassDecl { name, .. } if !crate::parser::is_anonymous_class_name(name) => {
+                Some((name.clone(), ClassLikeKind::Class))
+            }
+            StmtKind::TraitDecl { name, .. } => Some((name.clone(), ClassLikeKind::Trait)),
+            StmtKind::EnumDecl { name, .. } => Some((name.clone(), ClassLikeKind::Enum)),
+            _ => None,
+        };
+        if let Some((name, kind)) = other_kind {
+            let declared_at = stmt.span;
+            let eligible = accept(name.trim_start_matches('\\')) && declared_at != crate::span::Span::dummy();
+            rest.push(stmt);
+            if eligible {
+                rest.push(Stmt::new(
+                    StmtKind::ClassLikeActivate { name, kind, source_path: path.to_path_buf() },
+                    declared_at,
+                ));
+            }
+            continue;
+        }
         let StmtKind::InterfaceDecl {
             ref name,
             ref extends,
