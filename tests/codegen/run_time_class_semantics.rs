@@ -130,6 +130,47 @@ echo g(...$m), "\n";
     assert_eq!(out, "x|y\np|q\n");
 }
 
+/// The same binding for every call form and for a list an `unset` turned into a gappy hash, heap
+/// clean. `php -n`: `x|y`, `p|q`, `b|c`, `a|c|d`, `cx|y` (constructor), `p|q` (method, static
+/// method, closure, `call_user_func_array`), `q` (`max`).
+#[test]
+fn test_spread_of_runtime_hash_binds_positionally_for_every_call_form() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function f($a, $b = PHP_EOL) { return "$a|$b"; }
+function g($a, $b) { return "$a|$b"; }
+function h($a, $b, $c) { return "$a|$b|$c"; }
+class K {
+    function __construct($a = 0, $b = 0) { echo "c$a|$b\n"; }
+    function m($a, $b) { return "$a|$b"; }
+    static function s($a, $b) { return "$a|$b"; }
+}
+$args = array_filter(['', 'x', 'y']);
+echo f(...$args), "\n";
+$m = [5 => 'p', 9 => 'q'];
+echo g(...$m), "\n";
+$u = ['a', 'b', 'c'];
+unset($u[0]);
+echo g(...$u), "\n";
+$w = ['a', 'b', 'c', 'd'];
+unset($w[1]);
+echo h(...$w), "\n";
+new K(...$args);
+echo (new K)->m(...$m), "\n";
+echo K::s(...$m), "\n";
+$cl = fn($a, $b) => "$a|$b";
+echo $cl(...$m), "\n";
+echo call_user_func_array('g', $m), "\n";
+echo max(...$m), "\n";
+"#,
+    );
+    assert!(out.success, "stderr={}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "x|y\np|q\nb|c\na|c|d\ncx|y\nc0|0\np|q\np|q\np|q\np|q\nq\n"
+    );
+}
+
 /// A closed-world `extract()` imports into a local read only after the call, and answers php's
 /// count of imported variables, a key naming no local of the frame included.
 #[test]
