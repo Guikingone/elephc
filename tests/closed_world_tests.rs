@@ -514,6 +514,91 @@ echo \T\Decl::X, "\n";
     assert_eq!(text(&output.stdout), "bool(true)\nbool(true)\n7\n", "{}", text(&output.stderr));
 }
 
+/// A file only an autoload callback requires is not active until that callback runs: its class and
+/// function do not exist before the first use (`class_exists(..., false)`, `function_exists()`),
+/// the first use runs the loader (which includes the file, runs its top-level statements and
+/// reaches its `class_alias()`), and the declarations exist afterwards. `php -n` prints the same:
+/// `start bool(false) / bool(false) / use [load:Thing][top-of-file][end-of-file]7 bool(true) /
+/// bool(true) / fn`.
+#[test]
+fn closed_world_file_only_a_loader_requires_activates_when_the_loader_runs() {
+    let dir = make_test_dir("cw_loader_activation");
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+spl_autoload_register(function (string $class): void {
+    echo "[load:$class]";
+    if ($class === 'Thing') {
+        require __DIR__ . '/Thing.php';
+    }
+});
+echo "start ";
+var_dump(class_exists('Thing', false));
+var_dump(function_exists('late_fn'));
+echo "use ";
+echo Thing::C, " ";
+var_dump(class_exists('ThingAlias', false));
+var_dump(function_exists('late_fn'));
+echo late_fn(), "\n";
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Thing.php"),
+        r#"<?php
+echo "[top-of-file]";
+function late_fn() { return "fn"; }
+class Thing { const C = 7; }
+class_alias("Thing", "ThingAlias");
+echo "[end-of-file]";
+"#,
+    )
+    .unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    assert_eq!(
+        text(&output.stdout),
+        "start bool(false)\nbool(false)\nuse [load:Thing][top-of-file][end-of-file]7 bool(true)\nbool(true)\nfn\n",
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+/// A class no loader can load is php's `Class "X" not found` Error, not a silent use of the
+/// compiled declaration, even though the declaring file is part of the binary.
+#[test]
+fn closed_world_use_of_a_class_whose_file_nobody_includes_is_class_not_found() {
+    let dir = make_test_dir("cw_loader_missing");
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+spl_autoload_register(function (string $class): void {
+    echo "[load:$class]";
+    if ($class === 'Never') {
+        require __DIR__ . '/Never.php';
+    }
+});
+function never_called() { require __DIR__ . '/Other.php'; }
+try {
+    echo Other::C;
+} catch (Error $e) {
+    echo get_class($e), ": ", $e->getMessage(), "\n";
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("Never.php"), "<?php\nclass Never { const C = 1; }\n").unwrap();
+    fs::write(dir.join("Other.php"), "<?php\nclass Other { const C = 2; }\n").unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    assert_eq!(
+        text(&output.stdout),
+        "[load:Other]Error: Class \"Other\" not found\n",
+        "{}",
+        text(&output.stderr)
+    );
+}
+
 #[test]
 fn closed_world_program_carries_no_interpreter_symbol() {
     let dir = include_fixture("cw_symbols");

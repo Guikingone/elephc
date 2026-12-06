@@ -1187,6 +1187,84 @@ fn test_require_with_a_parenthesised_prefix_includes_the_whole_expression() {
     assert_eq!(out, "piece\n7\npiece\ndone\n");
 }
 
+/// `include_once` runs a file once and `include` runs it each time: the function a file declares
+/// does not exist before the first `require_once`, and a second `require_once` or `include_once`
+/// neither runs the file again nor redeclares anything. `php -n` prints the same.
+#[test]
+fn test_function_of_a_required_once_file_exists_after_the_first_require_only() {
+    let out = compile_and_run_files(
+        &[
+            (
+                "main.php",
+                "<?php\nvar_dump(function_exists('twice_fn'));\nrequire_once __DIR__ . '/p.php';\nrequire_once __DIR__ . '/p.php';\nvar_dump(function_exists('twice_fn'));\nvar_dump(include_once __DIR__ . '/p.php');\necho \"done\\n\";\n",
+            ),
+            ("p.php", "<?php\necho \"[inc]\";\nfunction twice_fn() { return 1; }\n"),
+        ],
+        "main.php",
+    );
+    assert_eq!(out, "bool(false)\n[inc]bool(true)\nbool(true)\ndone\n");
+}
+
+/// A class declared under `if (!class_exists(..., false))` in an included file exists once that
+/// branch has run, not before. `php -n` prints the same.
+#[test]
+fn test_conditionally_declared_class_exists_after_its_branch_runs() {
+    let out = compile_and_run_files(
+        &[
+            (
+                "main.php",
+                "<?php\nvar_dump(class_exists('Zed', false));\ninclude __DIR__ . '/q.php';\nvar_dump(class_exists('Zed', false));\nvar_dump(class_exists('Zed'));\n",
+            ),
+            (
+                "q.php",
+                "<?php\necho \"[inc]\";\nif (!class_exists('Zed', false)) { class Zed {} }\nvar_dump(class_exists('Zed', false));\n",
+            ),
+        ],
+        "main.php",
+    );
+    assert_eq!(out, "bool(false)\n[inc]bool(true)\nbool(true)\nbool(true)\n");
+}
+
+/// A function of an included file is declared when the include starts, so a repeat include is
+/// php's redeclaration fatal before any of the file's output, and it names the function with `()`.
+#[test]
+fn test_function_redeclaration_by_a_second_include_is_an_uncatchable_fatal() {
+    let out = compile_and_run_files_expect_failure(
+        &[
+            ("main.php", "<?php\nfunction load() { include __DIR__ . '/decl.php'; }\nload();\necho \"|\";\nload();\necho \"after\\n\";\n"),
+            ("decl.php", "<?php\necho \"a\";\nfunction late_fn() { return 1; }\n"),
+        ],
+        "main.php",
+    );
+    assert!(out.starts_with("a|\n") || out.starts_with("a|"), "only the first include runs its output: {out}");
+    assert!(!out.starts_with("a|a"), "the repeat include fatals before the file's output: {out}");
+    assert!(
+        out.contains("Fatal error: Cannot redeclare function late_fn() (previously declared in ") && out.contains("decl.php:3) in "),
+        "php's redeclaration fatal names the function: {out}"
+    );
+    assert!(!out.contains("after"), "the redeclaration stops the program: {out}");
+}
+
+/// A class php-src binds while compiling its file is declared before the file's first statement,
+/// but a repeat include fails that early bind silently and fatals at the class statement, after
+/// the file's earlier output (php -n prints `aba` then the fatal).
+#[test]
+fn test_early_bound_class_redeclaration_fatals_at_the_statement() {
+    let out = compile_and_run_files_expect_failure(
+        &[
+            ("main.php", "<?php\nfunction load() { include __DIR__ . '/decl.php'; }\nload();\nload();\necho \"after\\n\";\n"),
+            ("decl.php", "<?php\necho \"a\";\nclass K {}\necho \"b\";\n"),
+        ],
+        "main.php",
+    );
+    assert!(out.starts_with("aba"), "the second include runs up to the class statement: {out}");
+    assert!(
+        out.contains("Fatal error: Cannot redeclare class K (previously declared in ") && out.contains("decl.php:3) in "),
+        "php's redeclaration fatal names the declaration: {out}"
+    );
+    assert!(!out.contains("after"), "the redeclaration stops the program: {out}");
+}
+
 /// Including a file that declares a trait, an enum or a class a second time at run time is php's
 /// redeclaration FATAL for that kind, as it is for an interface: it names the kind and the
 /// declaration, and no `catch` sees it.
