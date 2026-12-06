@@ -76,6 +76,7 @@ use super::array_sum_int_sink::ArraySumIntSink;
 use super::array_sum_loop::ArraySumLoop;
 use super::branch_simplify::BranchSimplify;
 use super::borrowed_receiver_roots::BorrowedReceiverRoots;
+use super::borrowed_mixed_params::BorrowedMixedParams;
 use super::bounded_mixed_counter::{BoundedMixedCounter, LoopCounterVersioning};
 use super::raw_promotable_loop::RawPromotableLoop;
 use super::lazy_boxed_accumulator::LazyBoxedAccumulator;
@@ -215,6 +216,7 @@ fn default_passes(module: &Module) -> Vec<Box<dyn IrPass>> {
         Box::new(BorrowedReceiverRoots::new(module)),
         Box::new(IdentityArith),
         Box::new(Peephole),
+        Box::new(BorrowedMixedParams::new(module)),
         Box::new(Mem2Reg),
         Box::new(ImmutableLocalLoads),
         Box::new(CheckedIntSink),

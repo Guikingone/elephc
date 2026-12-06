@@ -390,3 +390,28 @@ echo $p->count(), "\n";
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A closure that only reads its Mixed parameters shares the caller's boxes instead of cloning
+/// them; one that writes a parameter still works on a private copy, and the heap stays clean.
+#[test]
+fn test_closure_parameters_stay_private_whether_read_or_written() {
+    let source = r#"<?php
+$s = "abc";
+$a = [1, 2];
+$f = function ($x, $y) { $x .= "!"; $y[] = 9; return $x . count($y); };
+echo $f($s, $a), "|", $s, "|", count($a), "\n";
+$g = function ($x, $y) { return strcmp($x, $y); };
+echo $g("abc", "abd"), $g($s, $s), "\n";
+$h = function ($x, $y) { return $x <=> $y; };
+echo $h(1, 2), $h("b", "a"), $h($s, $s), "\n";
+$k = function ($x) { return (string)$x . "-" . (int)$x; };
+echo $k("12"), $k(7), $k(1.5), $k(true), "\n";
+$total = 0;
+for ($i = 0; $i < 50; $i++) { $total += $g("k" . $i, "k25"); }
+echo $total, "|", $s, "\n";
+"#;
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "abc!3|abc|2\n-10\n-110\n12-127-71.5-11-1\n39|abc\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
