@@ -88,8 +88,12 @@ if ($argc < 0) {
         instruction(&mut asm, "str x9, [sp, #24]", "mov QWORD PTR [rsp + 24], r10");
         instruction(&mut asm, "add x0, sp, #16", "lea rdi, [rsp + 16]");
         call(&mut asm, &elephc::names::function_symbol("nativeHeaderlessStringMutation"));
+        // The body assigns a `mixed` value through `string &$target`, which php does not coerce
+        // back to string, so the parameter is Mixed and the slot ends up holding a boxed Mixed
+        // (php: `gettype()` of the written value). Retire it as a box: a plain heap free left the
+        // box's string payload behind, the 48-byte residue `_gc_live` reported as status 0.
         load(&mut asm, 16);
-        call(&mut asm, "__rt_heap_free_safe");
+        call(&mut asm, "__rt_decref_mixed");
         load(&mut asm, 8);
         call(&mut asm, "__rt_reference_cell_release");
         expect_zero(&mut asm, "_rt_reference_validation_pins_top");
