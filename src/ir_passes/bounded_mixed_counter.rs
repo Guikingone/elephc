@@ -365,6 +365,13 @@ impl CounterProof {
                     Op::ArrayGetMixedKey | Op::ArrayGetMixedKeySilent
                         if pass.lowering_trial && inst.operands.get(1) == Some(&value)
                             && inst.operands.first() != Some(&value) => {}
+                    // The operand check of `%`, `<<` and `>>` beside a boxed operand
+                    // (`$i % 97` while the trial reads `$i` as Mixed) only exists because the
+                    // trial's slot is boxed. Once the range proof holds, the replay lowers `$i` as
+                    // the integer it is and emits no check (the IR rewrite has no such
+                    // conversion, so only the trial accepts it).
+                    Op::RuntimeCall if pass.lowering_trial
+                        && runtime_call_is_mixed_arith_check(inst, value) => {}
                     // Numeric helpers borrow their inputs. The unchanged opcode accepts
                     // a raw integer after the recurrence's complete range proof succeeds.
                     Op::MixedNumericBinop if matches!(inst.immediate,
@@ -906,6 +913,15 @@ fn int_constant(function: &Function, mut value: ValueId) -> Option<i64> {
         }
     }
     None
+}
+
+/// Returns whether `inst` is the `%`/shift operand check reading `value` as one of its operands.
+fn runtime_call_is_mixed_arith_check(inst: &Instruction, value: ValueId) -> bool {
+    use crate::ir::{RuntimeCallTarget, RuntimeFnId};
+    matches!(
+        &inst.immediate,
+        Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(RuntimeFnId::MixedArithOperands)))
+    ) && inst.operands.iter().skip(2).all(|operand| *operand != value)
 }
 
 /// Returns whether a typed runtime call accepts `value` as a concrete integer operand.
