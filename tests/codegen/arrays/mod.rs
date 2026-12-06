@@ -26,6 +26,7 @@ mod boxed_global_and_property_receivers;
 mod indexed;
 mod internal_pointer;
 mod key_sort;
+mod zend_sort;
 mod key_sort_flags;
 mod gradual_array_builtins;
 mod assoc_helpers;

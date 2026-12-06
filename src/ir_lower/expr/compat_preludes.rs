@@ -1034,6 +1034,50 @@ pub(super) fn lower_backend_gap_builtin_shape(
         }
         _ => None,
     };
+    // A typed list local (a user variable; places staged through hidden temporaries keep the native sorter)
+    // keeps its element layout, which a by-reference helper would widen: sort it by permuting its
+    // own elements, so it stays the `array<int>` (or any typed list) it was. The comparator sees
+    // the original list, as in php, because the local is replaced only once the order is known.
+    if builtin == "usort" && args.len() == 2 && !args.iter().any(is_spread_arg) {
+        if let ExprKind::Variable(tmp) = &args[0].kind {
+            if matches!(ctx.local_type(tmp).codegen_repr(), PhpType::Array(_))
+                && !tmp.contains(crate::names::SYNTHETIC_PLACE_LOCAL_STEM)
+            {
+                use crate::synthetic_class::{
+                    e_array, e_call, e_index, e_str, e_var, s_array_push, s_assign, s_foreach,
+                };
+                let callback = runtime_named_comparator_wrapper_args(ctx, args)[1].clone();
+                let list = format!("{tmp}_zs_list");
+                let sorted = format!("{tmp}_zs_sorted");
+                let order = format!("{tmp}_zs_order");
+                // The working lists carry the temporary's own element layout, so the permuted
+                // list stores back into the place without a representation change.
+                let layout = ctx.local_type(tmp);
+                ctx.declare_local(&list, layout.clone());
+                ctx.declare_local(&sorted, layout);
+                let stmts = vec![
+                    s_assign(&list, e_var(tmp)),
+                    s_assign(
+                        &order,
+                        e_call(
+                            crate::array_gradual_prelude::ZS_ORDER_NAME,
+                            vec![e_var(&list), callback, e_str("usort")],
+                        ),
+                    ),
+                    s_assign(&sorted, e_array(vec![])),
+                    s_foreach(e_var(&order), None, "__elephc_zs_position", vec![s_array_push(
+                        &sorted,
+                        e_index(e_var(&list), e_var("__elephc_zs_position")),
+                    )]),
+                    s_assign(tmp, e_var(&sorted)),
+                ];
+                for stmt in stmts {
+                    crate::ir_lower::stmt::lower_stmt(ctx, &stmt);
+                }
+                return Some(lower_bool_literal(ctx, true, expr));
+            }
+        }
+    }
     if let Some(helper) = gradual_sort_helper {
         let wrapped;
         let args = match runtime_named_comparator_wrapper(ctx, args) {
@@ -1462,6 +1506,13 @@ pub(super) fn lower_gradual_array_merge(
 /// as is and the helper's `$callback(...)` jumped into the string's bytes (SIGBUS). A variable
 /// call on the string is supported, so the closure resolves the name at runtime exactly as
 /// `$name($l, $r)` would. Returns `None` when the comparator is not a string variable.
+pub(super) fn runtime_named_comparator_wrapper_args(
+    ctx: &LoweringContext<'_, '_>,
+    args: &[Expr],
+) -> Vec<Expr> {
+    runtime_named_comparator_wrapper(ctx, args).unwrap_or_else(|| args.to_vec())
+}
+
 fn runtime_named_comparator_wrapper(
     ctx: &LoweringContext<'_, '_>,
     args: &[Expr],

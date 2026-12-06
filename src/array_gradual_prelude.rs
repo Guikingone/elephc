@@ -28,7 +28,7 @@
 //!   reachable from interpreted code.
 //! - Built as AST, never parsed from PHP source.
 
-use crate::parser::ast::{BinOp, CastType, Expr, ExprKind, Program, Stmt, StmtKind};
+use crate::parser::ast::{BinOp, CastType, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
 use crate::synthetic_class::{
     closure,
     e_array,
@@ -37,6 +37,13 @@ use crate::synthetic_class::{
     e_call,
     e_cast,
     e_closure_call,
+    e_expr_call,
+    e_post_dec,
+    s_return_void,
+    s_static,
+    s_while,
+    s_continue,
+    t_class,
     e_float,
     e_index,
     e_int,
@@ -108,6 +115,23 @@ pub(crate) const RANGE_GRADUAL_NAME: &str = "__elephc_range_gradual";
 pub(crate) const ITERATOR_SOURCE_ERROR_NAME: &str = "__elephc_iterator_source_error";
 /// `pcntl_sigprocmask()` and the wait functions over a signal set known only at run time.
 pub(crate) const SIGNAL_SET_NAME: &str = "__elephc_signal_set";
+/// The zend_sort permutation behind `usort()`, `uasort()` and `uksort()`.
+pub(crate) const ZS_ORDER_NAME: &str = "__elephc_zs_order";
+/// The sorted list of a list, used where the caller sorts a private working copy.
+pub(crate) const ZS_SORTED_NAME: &str = "__elephc_zs_sorted";
+/// The steps `ZS_ORDER_NAME` runs: php's insertion sort, hybrid quicksort and comparator retry.
+const ZS_STEPS: &[&str] = &[
+    "__elephc_zs_warn",
+    "__elephc_zs_slow",
+    "__elephc_zs_gt",
+    "__elephc_zs_swp",
+    "__elephc_zs_sort3",
+    "__elephc_zs_sort4",
+    "__elephc_zs_sort5",
+    "__elephc_zs_insert",
+    "__elephc_zs_sort",
+    "__elephc_zs_sorted",
+];
 /// The recursive combination step of `array_merge_recursive()`.
 const MERGE_RECURSIVE_INTO_NAME: &str = "__elephc_array_merge_recursive_into";
 /// The double walk behind `range()` over floats.
@@ -167,10 +191,18 @@ pub(crate) fn record_call_shape(
         "sort" | "rsort" if positional == 2 => {
             record(SORT_COMPARATOR_NAME);
             record("usort");
+            record(ZS_ORDER_NAME);
         }
         "asort" | "arsort" if positional == 2 => {
             record(SORT_COMPARATOR_NAME);
             record("uasort");
+            record(ZS_ORDER_NAME);
+        }
+        // The key-preserving gradual helpers of `asort()` and `natsort()` sort through the same
+        // permutation.
+        "usort" | "uasort" | "uksort" | "asort" | "natsort" | "natcasesort" => {
+            record(ZS_ORDER_NAME);
+            record(ZS_SORTED_NAME);
         }
         "array_unique" if positional == 2 => record(ARRAY_UNIQUE_NAME),
         "array_merge_recursive" => record(ARRAY_MERGE_RECURSIVE_SPREAD_NAME),
@@ -197,12 +229,14 @@ pub(crate) fn record_call_shape(
 /// The helpers each entry point needs besides itself.
 fn dependencies(helper: &str) -> &'static [&'static str] {
     match helper {
+        ZS_ORDER_NAME => ZS_STEPS,
+        ZS_SORTED_NAME => &[ZS_ORDER_NAME],
         SORT_COMPARATOR_NAME => &[SORT_COMPARE_NAME],
         ARRAY_UNIQUE_NAME => &[REQUIRE_ARRAY_NAME, SORT_COMPARE_NAME, ARRAY_UNIQUE_REFS_NAME],
         ARRAY_UNIQUE_REFS_NAME => &[REQUIRE_ARRAY_NAME, SORT_COMPARE_NAME],
         ARRAY_REVERSE_PRESERVE_NAME => &[REQUIRE_ARRAY_NAME, ARRAY_REVERSE_PRESERVE_REFS_NAME],
         ARRAY_PAD_NAME => &[REQUIRE_ARRAY_NAME, ARRAY_PAD_REFS_NAME],
-        ARRAY_MULTISORT_NAME => &[SORT_COMPARE_NAME],
+        ARRAY_MULTISORT_NAME => &[SORT_COMPARE_NAME, ZS_ORDER_NAME, ZS_SORTED_NAME],
         ARRAY_MERGE_RECURSIVE_SPREAD_NAME => &[REQUIRE_ARRAY_NAME, MERGE_RECURSIVE_INTO_NAME],
         ARRAY_DIFF_ASSOC_NAME
         | ARRAY_INTERSECT_ASSOC_NAME
@@ -240,6 +274,17 @@ pub(crate) const FUNCTIONS: &[&str] = &[
     ITERATOR_SOURCE_ERROR_NAME,
     SIGNAL_SET_NAME,
     REQUIRE_ARRAY_NAME,
+    ZS_ORDER_NAME,
+    ZS_SORTED_NAME,
+    "__elephc_zs_warn",
+    "__elephc_zs_slow",
+    "__elephc_zs_gt",
+    "__elephc_zs_swp",
+    "__elephc_zs_sort3",
+    "__elephc_zs_sort4",
+    "__elephc_zs_sort5",
+    "__elephc_zs_insert",
+    "__elephc_zs_sort",
 ];
 
 /// Returns every declaration, in the order `FUNCTIONS` lists the names.
@@ -1237,6 +1282,33 @@ fn decl_fn_elephc_signal_set() -> Stmt {
         .build()
 }
 
+/// `__elephc_zs_sorted` — the sorted list of a list, for a working copy sorted by value.
+fn decl_fn_elephc_zs_sorted() -> Stmt {
+    function("__elephc_zs_sorted")
+        .param("values", t_array())
+        .param("callback", t_class("callable"))
+        .returns(t_array())
+        .body(vec![
+            s_assign("values", e_call("array_values", vec![e_var("values")])),
+            s_assign("order", e_call(ZS_ORDER_NAME, vec![e_var("values"), e_var("callback"), e_str("usort")])),
+            s_assign("sorted", e_array(vec![])),
+            // An element held by reference moves with its cell, so a reference taken before the
+            // sort still reaches the element afterwards.
+            s_if(
+                e_call("__elephc_array_has_refs", vec![e_var("values")]),
+                vec![s_foreach(e_var("order"), None, "position", vec![
+                    s_bind_or_copy(true, "sorted", None, "values", e_var("position"), e_index(e_var("values"), e_var("position"))),
+                ])],
+                vec![],
+                Some(vec![s_foreach(e_var("order"), None, "position", vec![
+                    s_bind_or_copy(false, "sorted", None, "values", e_var("position"), e_index(e_var("values"), e_var("position"))),
+                ])]),
+            ),
+            s_return(e_var("sorted")),
+        ])
+        .build()
+}
+
 /// Builds the whole surface, one declaration per helper above.
 fn helper_declarations() -> Program {
     internal_declarations(|| {
@@ -1262,6 +1334,566 @@ fn helper_declarations() -> Program {
             decl_fn_elephc_range_spread(),
             decl_fn_elephc_iterator_source_error(),
             decl_fn_elephc_signal_set(),
+            decl_fn_elephc_zs_warn(),
+            decl_fn_elephc_zs_slow(),
+            decl_fn_elephc_zs_gt(),
+            decl_fn_elephc_zs_swp(),
+            decl_fn_elephc_zs_sort3(),
+            decl_fn_elephc_zs_sort4(),
+            decl_fn_elephc_zs_sort5(),
+            decl_fn_elephc_zs_insert(),
+            decl_fn_elephc_zs_sort(),
+            decl_fn_elephc_zs_order(),
+            decl_fn_elephc_zs_sorted(),
         ]
     })
 }
+
+// ---- zend_sort port behind usort()/uasort()/uksort() (see zend_sort.c) ----
+/// `__elephc_zs_warn` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_warn() -> Stmt {
+    function("__elephc_zs_warn")
+        .param("name", TypeExpr::Str)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_static("thrown", e_bool(false)),
+            s_if(
+                e_binop(e_var("name"), BinOp::StrictEq, e_str("")),
+                vec![
+                    s_assign("thrown", e_bool(false)),
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_not(e_var("thrown")),
+                vec![
+                    s_assign("thrown", e_bool(true)),
+                    s_expr(e_call("__elephc_internal_warning", vec![e_binop(e_binop(e_str("Deprecated: "), BinOp::Concat, e_var("name")), BinOp::Concat, e_str("(): Returning bool from comparison function is deprecated, return an integer less than, equal to, or greater than zero\n"))])),
+                ],
+                vec![],
+                None,
+            ),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_slow` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_slow() -> Stmt {
+    function("__elephc_zs_slow")
+        .param("name", TypeExpr::Str)
+        .param_untyped("cb")
+        .param("v", t_array())
+        .param("x", TypeExpr::Int)
+        .param("y", TypeExpr::Int)
+        .param_untyped("r")
+        .keep_unread_params()
+        .returns(TypeExpr::Int)
+        .body(vec![
+            s_if(
+                e_binop(e_binop(e_var("r"), BinOp::StrictEq, e_bool(false)), BinOp::Or, e_binop(e_var("r"), BinOp::StrictEq, e_bool(true))),
+                vec![
+                    s_expr(e_call("__elephc_zs_warn", vec![e_var("name")])),
+                    s_if(
+                        e_binop(e_var("r"), BinOp::StrictEq, e_bool(false)),
+                        vec![
+                            s_assign("n", e_cast(CastType::Int, e_closure_call("cb", vec![e_index(e_var("v"), e_var("y")), e_index(e_var("v"), e_var("x"))]))),
+                            s_assign("res", e_ternary(e_binop(e_var("n"), BinOp::Gt, e_int(0)), e_neg(e_int(1)), e_ternary(e_binop(e_var("n"), BinOp::Lt, e_int(0)), e_int(1), e_int(0)))),
+                            s_return(e_ternary(e_binop(e_var("res"), BinOp::StrictNotEq, e_int(0)), e_var("res"), e_ternary(e_binop(e_var("x"), BinOp::Gt, e_var("y")), e_int(1), e_neg(e_int(1))))),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                ],
+                vec![],
+                None,
+            ),
+            s_assign("n", e_cast(CastType::Int, e_var("r"))),
+            s_assign("res", e_ternary(e_binop(e_var("n"), BinOp::Gt, e_int(0)), e_int(1), e_ternary(e_binop(e_var("n"), BinOp::Lt, e_int(0)), e_neg(e_int(1)), e_int(0)))),
+            s_return(e_ternary(e_binop(e_var("res"), BinOp::StrictNotEq, e_int(0)), e_var("res"), e_ternary(e_binop(e_var("x"), BinOp::Gt, e_var("y")), e_int(1), e_neg(e_int(1))))),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_gt` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_gt() -> Stmt {
+    function("__elephc_zs_gt")
+        .param("st", t_array())
+        .param_by_ref("p", Some(t_array()))
+        .param("i", TypeExpr::Int)
+        .param("j", TypeExpr::Int)
+        .returns(TypeExpr::Bool)
+        .body(vec![
+            s_assign("x", e_index(e_var("p"), e_var("i"))),
+            s_assign("y", e_index(e_var("p"), e_var("j"))),
+            s_assign("r", e_expr_call(e_index(e_var("st"), e_int(0)), vec![e_index(e_index(e_var("st"), e_int(1)), e_var("x")), e_index(e_index(e_var("st"), e_int(1)), e_var("y"))])),
+            s_if(
+                e_call("is_int", vec![e_var("r")]),
+                vec![
+                    s_if(
+                        e_binop(e_var("r"), BinOp::Gt, e_int(0)),
+                        vec![
+                            s_return(e_bool(true)),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_if(
+                        e_binop(e_var("r"), BinOp::Lt, e_int(0)),
+                        vec![
+                            s_return(e_bool(false)),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_return(e_binop(e_var("x"), BinOp::Gt, e_var("y"))),
+                ],
+                vec![],
+                None,
+            ),
+            s_return(e_binop(e_call("__elephc_zs_slow", vec![e_index(e_var("st"), e_int(2)), e_index(e_var("st"), e_int(0)), e_index(e_var("st"), e_int(1)), e_var("x"), e_var("y"), e_var("r")]), BinOp::Gt, e_int(0))),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_swp` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_swp() -> Stmt {
+    function("__elephc_zs_swp")
+        .param_by_ref("p", Some(t_array()))
+        .param("i", TypeExpr::Int)
+        .param("j", TypeExpr::Int)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_assign("t", e_index(e_var("p"), e_var("i"))),
+            s_array_assign("p", e_var("i"), e_index(e_var("p"), e_var("j"))),
+            s_array_assign("p", e_var("j"), e_var("t")),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_sort3` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_sort3() -> Stmt {
+    function("__elephc_zs_sort3")
+        .param("st", t_array())
+        .param_by_ref("p", Some(t_array()))
+        .param("a", TypeExpr::Int)
+        .param("b", TypeExpr::Int)
+        .param("c", TypeExpr::Int)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_if(
+                e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("a"), e_var("b")])),
+                vec![
+                    s_if(
+                        e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("b"), e_var("c")])),
+                        vec![
+                            s_return_void(),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("b"), e_var("c")])),
+                    s_if(
+                        e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("a"), e_var("b")]),
+                        vec![
+                            s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("a"), e_var("b")])),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("c"), e_var("b")])),
+                vec![
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("a"), e_var("c")])),
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("a"), e_var("b")])),
+            s_if(
+                e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("b"), e_var("c")]),
+                vec![
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("b"), e_var("c")])),
+                ],
+                vec![],
+                None,
+            ),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_sort4` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_sort4() -> Stmt {
+    function("__elephc_zs_sort4")
+        .param("st", t_array())
+        .param_by_ref("p", Some(t_array()))
+        .param("a", TypeExpr::Int)
+        .param("b", TypeExpr::Int)
+        .param("c", TypeExpr::Int)
+        .param("d", TypeExpr::Int)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_expr(e_call("__elephc_zs_sort3", vec![e_var("st"), e_var("p"), e_var("a"), e_var("b"), e_var("c")])),
+            s_if(
+                e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("c"), e_var("d")]),
+                vec![
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("c"), e_var("d")])),
+                    s_if(
+                        e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("b"), e_var("c")]),
+                        vec![
+                            s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("b"), e_var("c")])),
+                            s_if(
+                                e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("a"), e_var("b")]),
+                                vec![
+                                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("a"), e_var("b")])),
+                                ],
+                                vec![],
+                                None,
+                            ),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                ],
+                vec![],
+                None,
+            ),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_sort5` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_sort5() -> Stmt {
+    function("__elephc_zs_sort5")
+        .param("st", t_array())
+        .param_by_ref("p", Some(t_array()))
+        .param("a", TypeExpr::Int)
+        .param("b", TypeExpr::Int)
+        .param("c", TypeExpr::Int)
+        .param("d", TypeExpr::Int)
+        .param("e", TypeExpr::Int)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_expr(e_call("__elephc_zs_sort4", vec![e_var("st"), e_var("p"), e_var("a"), e_var("b"), e_var("c"), e_var("d")])),
+            s_if(
+                e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("d"), e_var("e")]),
+                vec![
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("d"), e_var("e")])),
+                    s_if(
+                        e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("c"), e_var("d")]),
+                        vec![
+                            s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("c"), e_var("d")])),
+                            s_if(
+                                e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("b"), e_var("c")]),
+                                vec![
+                                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("b"), e_var("c")])),
+                                    s_if(
+                                        e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("a"), e_var("b")]),
+                                        vec![
+                                            s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("a"), e_var("b")])),
+                                        ],
+                                        vec![],
+                                        None,
+                                    ),
+                                ],
+                                vec![],
+                                None,
+                            ),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                ],
+                vec![],
+                None,
+            ),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_insert` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_insert() -> Stmt {
+    function("__elephc_zs_insert")
+        .param("st", t_array())
+        .param_by_ref("p", Some(t_array()))
+        .param("start", TypeExpr::Int)
+        .param("n", TypeExpr::Int)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_if(
+                e_binop(e_var("n"), BinOp::LtEq, e_int(1)),
+                vec![
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(e_var("n"), BinOp::Eq, e_int(2)),
+                vec![
+                    s_if(
+                        e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("start"), e_binop(e_var("start"), BinOp::Add, e_int(1))]),
+                        vec![
+                            s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("start"), e_binop(e_var("start"), BinOp::Add, e_int(1))])),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(e_var("n"), BinOp::Eq, e_int(3)),
+                vec![
+                    s_expr(e_call("__elephc_zs_sort3", vec![e_var("st"), e_var("p"), e_var("start"), e_binop(e_var("start"), BinOp::Add, e_int(1)), e_binop(e_var("start"), BinOp::Add, e_int(2))])),
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(e_var("n"), BinOp::Eq, e_int(4)),
+                vec![
+                    s_expr(e_call("__elephc_zs_sort4", vec![e_var("st"), e_var("p"), e_var("start"), e_binop(e_var("start"), BinOp::Add, e_int(1)), e_binop(e_var("start"), BinOp::Add, e_int(2)), e_binop(e_var("start"), BinOp::Add, e_int(3))])),
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(e_var("n"), BinOp::Eq, e_int(5)),
+                vec![
+                    s_expr(e_call("__elephc_zs_sort5", vec![e_var("st"), e_var("p"), e_var("start"), e_binop(e_var("start"), BinOp::Add, e_int(1)), e_binop(e_var("start"), BinOp::Add, e_int(2)), e_binop(e_var("start"), BinOp::Add, e_int(3)), e_binop(e_var("start"), BinOp::Add, e_int(4))])),
+                    s_return_void(),
+                ],
+                vec![],
+                None,
+            ),
+            s_assign("end", e_binop(e_var("start"), BinOp::Add, e_var("n"))),
+            s_assign("sentry", e_binop(e_var("start"), BinOp::Add, e_int(6))),
+            s_for(Some(s_assign("i", e_binop(e_var("start"), BinOp::Add, e_int(1)))), Some(e_binop(e_var("i"), BinOp::Lt, e_var("sentry"))), Some(s_expr(e_post_inc("i"))), vec![
+                s_assign("j", e_binop(e_var("i"), BinOp::Sub, e_int(1))),
+                s_if(
+                    e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("j"), e_var("i")])),
+                    vec![
+                        s_continue(1),
+                    ],
+                    vec![],
+                    None,
+                ),
+                s_while(e_binop(e_var("j"), BinOp::NotEq, e_var("start")), vec![
+                    s_expr(e_post_dec("j")),
+                    s_if(
+                        e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("j"), e_var("i")])),
+                        vec![
+                            s_expr(e_post_inc("j")),
+                            s_break(1),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                ]),
+                s_for(Some(s_assign("k", e_var("i"))), Some(e_binop(e_var("k"), BinOp::Gt, e_var("j"))), Some(s_expr(e_post_dec("k"))), vec![
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("k"), e_binop(e_var("k"), BinOp::Sub, e_int(1))])),
+                ]),
+            ]),
+            s_for(Some(s_assign("i", e_var("sentry"))), Some(e_binop(e_var("i"), BinOp::Lt, e_var("end"))), Some(s_expr(e_post_inc("i"))), vec![
+                s_assign("j", e_binop(e_var("i"), BinOp::Sub, e_int(1))),
+                s_if(
+                    e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("j"), e_var("i")])),
+                    vec![
+                        s_continue(1),
+                    ],
+                    vec![],
+                    None,
+                ),
+                s_while(e_bool(true), vec![
+                    s_assign("j", e_binop(e_var("j"), BinOp::Sub, e_int(2))),
+                    s_if(
+                        e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("j"), e_var("i")])),
+                        vec![
+                            s_expr(e_post_inc("j")),
+                            s_if(
+                                e_not(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("j"), e_var("i")])),
+                                vec![
+                                    s_expr(e_post_inc("j")),
+                                ],
+                                vec![],
+                                None,
+                            ),
+                            s_break(1),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_if(
+                        e_binop(e_var("j"), BinOp::Eq, e_var("start")),
+                        vec![
+                            s_break(1),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_if(
+                        e_binop(e_var("j"), BinOp::Eq, e_binop(e_var("start"), BinOp::Add, e_int(1))),
+                        vec![
+                            s_expr(e_post_dec("j")),
+                            s_if(
+                                e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("i"), e_var("j")]),
+                                vec![
+                                    s_expr(e_post_inc("j")),
+                                ],
+                                vec![],
+                                None,
+                            ),
+                            s_break(1),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                ]),
+                s_for(Some(s_assign("k", e_var("i"))), Some(e_binop(e_var("k"), BinOp::Gt, e_var("j"))), Some(s_expr(e_post_dec("k"))), vec![
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("k"), e_binop(e_var("k"), BinOp::Sub, e_int(1))])),
+                ]),
+            ]),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_sort` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_sort() -> Stmt {
+    function("__elephc_zs_sort")
+        .param("st", t_array())
+        .param_by_ref("p", Some(t_array()))
+        .param("base", TypeExpr::Int)
+        .param("nmemb", TypeExpr::Int)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_while(e_bool(true), vec![
+                s_if(
+                    e_binop(e_var("nmemb"), BinOp::LtEq, e_int(16)),
+                    vec![
+                        s_expr(e_call("__elephc_zs_insert", vec![e_var("st"), e_var("p"), e_var("base"), e_var("nmemb")])),
+                        s_return_void(),
+                    ],
+                    vec![],
+                    None,
+                ),
+                s_assign("start", e_var("base")),
+                s_assign("end", e_binop(e_var("start"), BinOp::Add, e_var("nmemb"))),
+                s_assign("offset", e_binop(e_var("nmemb"), BinOp::ShiftRight, e_int(1))),
+                s_assign("pivot", e_binop(e_var("start"), BinOp::Add, e_var("offset"))),
+                s_if(
+                    e_binop(e_var("nmemb"), BinOp::ShiftRight, e_int(10)),
+                    vec![
+                        s_assign("delta", e_binop(e_var("offset"), BinOp::ShiftRight, e_int(1))),
+                        s_expr(e_call("__elephc_zs_sort5", vec![e_var("st"), e_var("p"), e_var("start"), e_binop(e_var("start"), BinOp::Add, e_var("delta")), e_var("pivot"), e_binop(e_var("pivot"), BinOp::Add, e_var("delta")), e_binop(e_var("end"), BinOp::Sub, e_int(1))])),
+                    ],
+                    vec![],
+                    Some(vec![
+                    s_expr(e_call("__elephc_zs_sort3", vec![e_var("st"), e_var("p"), e_var("start"), e_var("pivot"), e_binop(e_var("end"), BinOp::Sub, e_int(1))])),
+                ]),
+                ),
+                s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_binop(e_var("start"), BinOp::Add, e_int(1)), e_var("pivot")])),
+                s_assign("pivot", e_binop(e_var("start"), BinOp::Add, e_int(1))),
+                s_assign("i", e_binop(e_var("pivot"), BinOp::Add, e_int(1))),
+                s_assign("j", e_binop(e_var("end"), BinOp::Sub, e_int(1))),
+                s_while(e_bool(true), vec![
+                    s_while(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("pivot"), e_var("i")]), vec![
+                        s_expr(e_post_inc("i")),
+                        s_if(
+                            e_binop(e_var("i"), BinOp::Eq, e_var("j")),
+                            vec![
+                                s_break(2),
+                            ],
+                            vec![],
+                            None,
+                        ),
+                    ]),
+                    s_expr(e_post_dec("j")),
+                    s_if(
+                        e_binop(e_var("j"), BinOp::Eq, e_var("i")),
+                        vec![
+                            s_break(1),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    s_while(e_call("__elephc_zs_gt", vec![e_var("st"), e_var("p"), e_var("j"), e_var("pivot")]), vec![
+                        s_expr(e_post_dec("j")),
+                        s_if(
+                            e_binop(e_var("j"), BinOp::Eq, e_var("i")),
+                            vec![
+                                s_break(2),
+                            ],
+                            vec![],
+                            None,
+                        ),
+                    ]),
+                    s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("i"), e_var("j")])),
+                    s_expr(e_post_inc("i")),
+                    s_if(
+                        e_binop(e_var("i"), BinOp::Eq, e_var("j")),
+                        vec![
+                            s_break(1),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                ]),
+                s_expr(e_call("__elephc_zs_swp", vec![e_var("p"), e_var("pivot"), e_binop(e_var("i"), BinOp::Sub, e_int(1))])),
+                s_if(
+                    e_binop(e_binop(e_binop(e_var("i"), BinOp::Sub, e_int(1)), BinOp::Sub, e_var("start")), BinOp::Lt, e_binop(e_var("end"), BinOp::Sub, e_var("i"))),
+                    vec![
+                        s_expr(e_call("__elephc_zs_sort", vec![e_var("st"), e_var("p"), e_var("start"), e_binop(e_binop(e_var("i"), BinOp::Sub, e_var("start")), BinOp::Sub, e_int(1))])),
+                        s_assign("base", e_var("i")),
+                        s_assign("nmemb", e_binop(e_var("end"), BinOp::Sub, e_var("i"))),
+                    ],
+                    vec![],
+                    Some(vec![
+                    s_expr(e_call("__elephc_zs_sort", vec![e_var("st"), e_var("p"), e_var("i"), e_binop(e_var("end"), BinOp::Sub, e_var("i"))])),
+                    s_assign("nmemb", e_binop(e_binop(e_var("i"), BinOp::Sub, e_var("start")), BinOp::Sub, e_int(1))),
+                ]),
+                ),
+            ]),
+        ])
+        .build()
+}
+
+/// `__elephc_zs_order` — transcribed from the PHP form.
+fn decl_fn_elephc_zs_order() -> Stmt {
+    function("__elephc_zs_order")
+        .param("values", t_array())
+        .param("callback", t_class("callable"))
+        .param("name", TypeExpr::Str)
+        .returns(t_array())
+        .body(vec![
+            s_assign("count", e_call("count", vec![e_var("values")])),
+            s_assign("order", e_array(vec![])),
+            s_for(Some(s_assign("index", e_int(0))), Some(e_binop(e_var("index"), BinOp::Lt, e_var("count"))), Some(s_expr(e_post_inc("index"))), vec![
+                s_array_push("order", e_var("index")),
+            ]),
+            s_expr(e_call("__elephc_zs_warn", vec![e_str("")])),
+            s_assign("state", e_array(vec![e_var("callback"), e_var("values"), e_var("name")])),
+            s_if(
+                e_binop(e_var("count"), BinOp::Gt, e_int(1)),
+                vec![
+                    s_expr(e_call("__elephc_zs_sort", vec![e_var("state"), e_var("order"), e_int(0), e_var("count")])),
+                ],
+                vec![],
+                None,
+            ),
+            s_return(e_var("order")),
+        ])
+        .build()
+}
+

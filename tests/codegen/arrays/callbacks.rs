@@ -504,7 +504,7 @@ foreach ($uasorted as $value) {
     let (user_asm, _runtime_asm, _required_libraries) =
         compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
     assert!(
-        user_asm.contains("__rt_usort") && user_asm.contains("callable_invoker"),
+        user_asm.contains("elephc_u_zs_u_order") && user_asm.contains("callable_invoker"),
         "sort callback runtime string paths should route through descriptor invokers:\n{}",
         user_asm
     );

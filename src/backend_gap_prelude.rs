@@ -727,21 +727,12 @@ function __elephc_uasort_mixed(array &$values, callable $callback): bool {
     foreach ($values as $key => $value) {
         $keys[] = $key;
     }
-    $count = count($keys);
-    $outer = $count;
-    while ($outer > 1) {
-        $inner = 0;
-        while ($inner + 1 < $outer) {
-            $next = $inner + 1;
-            if ($callback($values[$keys[$inner]], $values[$keys[$next]]) > 0) {
-                $temporary = $keys[$inner];
-                $keys[$inner] = $keys[$next];
-                $keys[$next] = $temporary;
-            }
-            $inner++;
-        }
-        $outer--;
+    $order = __elephc_zs_order(array_values($values), $callback, "uasort");
+    $ordered = [];
+    foreach ($order as $position) {
+        $ordered[] = $keys[$position];
     }
+    $keys = $ordered;
     // Binding by reference moves each element's reference cell with its key; a plain copy would
     // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
@@ -759,26 +750,11 @@ function __elephc_uasort_mixed(array &$values, callable $callback): bool {
 }
 
 function __elephc_usort_mixed(array &$values, callable $callback): bool {
-    $values = array_values($values);
-    $count = count($values);
-    $order = [];
-    for ($index = 0; $index < $count; $index++) {
-        $order[] = $index;
-    }
-    $outer = $count;
-    while ($outer > 1) {
-        $inner = 0;
-        while ($inner + 1 < $outer) {
-            $next = $inner + 1;
-            if ($callback($values[$order[$inner]], $values[$order[$next]]) > 0) {
-                $temporary = $order[$inner];
-                $order[$inner] = $order[$next];
-                $order[$next] = $temporary;
-            }
-            $inner++;
-        }
-        $outer--;
-    }
+    // The comparator sees the original array, as in php (which sorts a copy): `$values` is
+    // renumbered only once the order is known.
+    $list = array_values($values);
+    $order = __elephc_zs_order($list, $callback, "usort");
+    $values = $list;
     // Binding by reference moves each element's reference cell to its new place; swapping the
     // values in `$values` would write through the cells instead.
     $sorted = [];
@@ -799,21 +775,12 @@ function __elephc_uksort_mixed(array &$values, callable $callback): bool {
     foreach ($values as $key => $value) {
         $keys[] = $key;
     }
-    $count = count($keys);
-    $outer = $count;
-    while ($outer > 1) {
-        $inner = 0;
-        while ($inner + 1 < $outer) {
-            $next = $inner + 1;
-            if ($callback($keys[$inner], $keys[$next]) > 0) {
-                $temporary = $keys[$inner];
-                $keys[$inner] = $keys[$next];
-                $keys[$next] = $temporary;
-            }
-            $inner++;
-        }
-        $outer--;
+    $order = __elephc_zs_order($keys, $callback, "uksort");
+    $ordered = [];
+    foreach ($order as $position) {
+        $ordered[] = $keys[$position];
     }
+    $keys = $ordered;
     // Binding by reference moves each element's reference cell with its key; a plain copy would
     // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
