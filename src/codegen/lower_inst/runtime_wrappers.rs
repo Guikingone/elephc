@@ -868,7 +868,21 @@ fn build_runtime_call_wrapper_function(
                     name,
                 ))
             })?;
+            let uncast = operands.clone();
             let operands = coerce_gradual_wrapper_operands(&mut builder, name, sig, operands);
+            // `mb_convert_variables` returns a fresh native string and never aliases an operand,
+            // so the persisted copy that casting its boxed `$to_encoding` made is the wrapper's
+            // to release: one heap string leaked per call through `call_user_func_array()`.
+            let owned_string_casts: Vec<ValueId> = if name.eq_ignore_ascii_case("mb_convert_variables") {
+                let declared = crate::types::first_class_callable_builtin_sig(name);
+                operands.iter().zip(&uncast).enumerate().filter(|(index, (cast, original))| {
+                    cast != original && declared.as_ref().is_some_and(|declared| {
+                        declared.params.get(*index).is_some_and(|(_, ty)| ty.codegen_repr() == PhpType::Str)
+                    })
+                }).map(|(_, (cast, _))| *cast).collect()
+            } else {
+                Vec::new()
+            };
             let mut lowering = WrapperBuiltinLoweringContext {
                 builder: &mut builder,
                 data: &mut data,
@@ -888,6 +902,19 @@ fn build_runtime_call_wrapper_function(
                 ))
             })?
             .value;
+            for cast in owned_string_casts {
+                builder.set_value_ownership(cast, Ownership::Owned);
+                builder.emit_with_effects(
+                    Op::Release,
+                    vec![cast],
+                    None,
+                    IrType::Void,
+                    PhpType::Void,
+                    Ownership::NonHeap,
+                    Op::Release.default_effects(),
+                    None,
+                );
+            }
             if builtin_wrapper_string_cast_is_owning(name, sig) {
                 // The gradual cast owns a detached string (heap for a string payload, scratch for
                 // a number). Persisting it hands the invoker one heap owner whatever the payload
@@ -1004,6 +1031,20 @@ fn coerce_gradual_wrapper_operands(
                 PhpType::Str | PhpType::Int | PhpType::Float | PhpType::Bool
             ) {
                 return operand;
+            }
+            if target == PhpType::Str && name.eq_ignore_ascii_case("mb_convert_variables") {
+                // An owning cast: its persisted copy is the wrapper's to release after the call
+                // (a bare `RuntimeCall` cast reads as scratch, whose release is a no-op).
+                return builder
+                    .emit(
+                        Op::Cast,
+                        vec![operand],
+                        Some(Immediate::CastTarget(IrType::Str)),
+                        IrType::Str,
+                        PhpType::Str,
+                        Ownership::Owned,
+                    )
+                    .unwrap_or(operand);
             }
             builder
                 .emit(
