@@ -432,7 +432,7 @@ mod tests {
     }
 
     /// Verifies only a literal-null default on a type that rejects null is widened, a
-    /// by-reference parameter keeps its type, and each declaration deprecates exactly once.
+    /// by-reference parameter widens like any other, and each declaration deprecates exactly once.
     #[test]
     fn widens_implicitly_nullable_params_and_queues_one_deprecation_each() {
         let _ = crate::errors::take_deferred_warnings();
@@ -448,7 +448,7 @@ mod tests {
                 Some(TypeExpr::Named(Name::unqualified("mixed"))),
                 Some(TypeExpr::Int),
                 Some(TypeExpr::Union(vec![TypeExpr::Int, TypeExpr::Str, TypeExpr::Void])),
-                Some(TypeExpr::Int),
+                Some(TypeExpr::Nullable(Box::new(TypeExpr::Int))),
                 None,
             ]
         );
