@@ -70,7 +70,7 @@ pub(in crate::interpreter) fn eval_default_context_install_options(
     }
     // php merges the new wrapper options into the default context's: categories and options
     // already present are overwritten, every other one is kept.
-    let current = values.runtime_default_context_options()?;
+    let current = values.runtime_context_options(crate::stream_resources::EVAL_DEFAULT_CONTEXT_PAYLOAD)?;
     let merged = values.assoc_new(0)?;
     if let Some(current) = current {
         let copied = copy_array_entries(merged, current, values);
@@ -98,7 +98,7 @@ pub(in crate::interpreter) fn eval_default_context_install_options(
         let _ = values.release(entry);
         let _ = values.release(wrapper);
     }
-    values.runtime_set_default_context_options(merged)?;
+    values.runtime_set_context_options(crate::stream_resources::EVAL_DEFAULT_CONTEXT_PAYLOAD, merged)?;
     let _ = values.release(merged);
     Ok(())
 }

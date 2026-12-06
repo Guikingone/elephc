@@ -286,12 +286,12 @@ pub trait RuntimeValueOps {
     }
 
     /// Reads the options of the host's default stream context, when a native runtime shares it.
-    fn runtime_default_context_options(&mut self) -> Result<Option<RuntimeCellHandle>, EvalStatus> {
+    fn runtime_context_options(&mut self, _payload: i64) -> Result<Option<RuntimeCellHandle>, EvalStatus> {
         Ok(None)
     }
 
     /// Replaces the options of the host's default stream context; false when none is shared.
-    fn runtime_set_default_context_options(&mut self, _options: RuntimeCellHandle) -> Result<bool, EvalStatus> {
+    fn runtime_set_context_options(&mut self, _payload: i64, _options: RuntimeCellHandle) -> Result<bool, EvalStatus> {
         Ok(false)
     }
 

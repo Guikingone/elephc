@@ -245,6 +245,32 @@ eval('echo json_encode(stream_context_get_options(stream_context_get_default()))
     );
 }
 
+/// Verifies a context the compiled program created keeps its options when eval reads or edits
+/// it, and the host sees what eval wrote (`php -n` 8.5.6 output).
+#[test]
+fn eval_reads_and_edits_the_options_of_a_host_context() {
+    let source = r#"<?php
+$c = stream_context_create(["http" => ["method" => "GET"]]);
+$empty = stream_context_create();
+eval('
+echo json_encode(stream_context_get_options($c)), "\n";
+stream_context_set_option($c, "http", "timeout", 2);
+stream_context_set_option($c, "ftp", "x", 1);
+echo json_encode(stream_context_get_options($c)), "\n";
+echo json_encode(stream_context_get_options($empty)), "\n";
+stream_context_set_option($empty, "ssl", "verify_peer", false);
+');
+echo json_encode(stream_context_get_options($c)), "\n";
+echo json_encode(stream_context_get_options($empty)), "\n";
+echo json_encode(stream_context_get_options(stream_context_get_default())), "\n";
+"#;
+    assert_program_output(
+        "elephc_eval_rid_host_context_options",
+        source,
+        "{\"http\":{\"method\":\"GET\"}}\n{\"http\":{\"method\":\"GET\",\"timeout\":2},\"ftp\":{\"x\":1}}\n[]\n{\"http\":{\"method\":\"GET\",\"timeout\":2},\"ftp\":{\"x\":1}}\n{\"ssl\":{\"verify_peer\":false}}\n[]\n",
+    );
+}
+
 /// Verifies the SAME program without `eval()` keeps the numbering it always had.
 ///
 /// Guards the direction a change to the eval namespace base would most plausibly break:

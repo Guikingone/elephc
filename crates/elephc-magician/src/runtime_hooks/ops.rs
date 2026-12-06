@@ -121,14 +121,14 @@ impl RuntimeValueOps for ElephcRuntimeOps {
     }
 
     /// Reads the options of the host's one default stream context.
-    fn runtime_default_context_options(&mut self) -> Result<Option<RuntimeCellHandle>, EvalStatus> {
-        let cell = unsafe { __elephc_eval_default_context_options() };
+    fn runtime_context_options(&mut self, payload: i64) -> Result<Option<RuntimeCellHandle>, EvalStatus> {
+        let cell = unsafe { __elephc_eval_context_options(payload) };
         Ok((!cell.is_null()).then(|| RuntimeCellHandle::from_raw(cell)))
     }
 
     /// Replaces the options of the host's one default stream context.
-    fn runtime_set_default_context_options(&mut self, options: RuntimeCellHandle) -> Result<bool, EvalStatus> {
-        Ok(unsafe { __elephc_eval_default_context_set_options(options.as_ptr()) } != 0)
+    fn runtime_set_context_options(&mut self, payload: i64, options: RuntimeCellHandle) -> Result<bool, EvalStatus> {
+        Ok(unsafe { __elephc_eval_context_set_options(payload, options.as_ptr()) } != 0)
     }
 
     /// Uses the same filtered and ownership-safe inventory as native get_resources().
