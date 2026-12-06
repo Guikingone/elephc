@@ -104,7 +104,7 @@ impl Checker {
                 self.collect_widened_ref_params(&key, &params, &method.body, &mut widened);
             }
         }
-        self.widen_dynamic_target_scalar_ref_params(program, &mut widened);
+        self.widen_dynamic_target_scalar_ref_params(program, classes, &mut widened);
         let after_stores = widened.len();
         self.widen_overflowing_int_ref_params(program, classes, &mut widened);
         let after_overflow = widened.len();
@@ -174,24 +174,59 @@ impl Checker {
     fn widen_dynamic_target_scalar_ref_params(
         &self,
         program: &Program,
+        classes: &[FlattenedClass],
         widened: &mut Vec<(String, String)>,
     ) {
         let mut names: crate::fast_hash::FastSet<String> = crate::fast_hash::FastSet::default();
+        // Method names a callable can reach: `[$o, 'm']` / `'C::m'` strings and `$o->m(...)` /
+        // `C::m(...)`. A method is matched by NAME alone (any class), which errs towards
+        // widening.
+        let mut method_names: crate::fast_hash::FastSet<String> =
+            crate::fast_hash::FastSet::default();
         crate::parser::ast::visit::walk_nodes(program, &mut |node| {
             if let crate::parser::ast::visit::Node::Expr(expr) = node {
                 match &expr.kind {
                     ExprKind::StringLiteral(text) => {
                         names.insert(php_symbol_key(text.trim_start_matches('\\')));
+                        method_names.insert(php_symbol_key(
+                            text.rsplit_once("::").map_or(text.as_str(), |(_, method)| method),
+                        ));
                     }
-                    ExprKind::FirstClassCallable(crate::parser::ast::CallableTarget::Function(
-                        name,
-                    )) => {
-                        names.insert(php_symbol_key(name.as_str().trim_start_matches('\\')));
-                    }
+                    ExprKind::FirstClassCallable(target) => match target {
+                        crate::parser::ast::CallableTarget::Function(name) => {
+                            names.insert(php_symbol_key(name.as_str().trim_start_matches('\\')));
+                        }
+                        crate::parser::ast::CallableTarget::StaticMethod { method, .. }
+                        | crate::parser::ast::CallableTarget::Method { method, .. } => {
+                            method_names.insert(php_symbol_key(method));
+                        }
+                    },
                     _ => {}
                 }
             }
         });
+        for class in classes {
+            for method in &class.methods {
+                if !method.has_body || !method_names.contains(&php_symbol_key(&method.name)) {
+                    continue;
+                }
+                let scope = format!("{}::{}", class.name, method.name);
+                for (param, type_expr, _, by_ref) in &method.params {
+                    if !*by_ref {
+                        continue;
+                    }
+                    let Some(type_expr) = type_expr else { continue };
+                    let Ok(declared) = self.resolve_type_expr(type_expr, Span::dummy()) else {
+                        continue;
+                    };
+                    if matches!(declared, PhpType::Int | PhpType::Float)
+                        && !widened.iter().any(|(s, p)| *s == scope && p == param)
+                    {
+                        widened.push((scope.clone(), param.clone()));
+                    }
+                }
+            }
+        }
         for stmt in program {
             let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
                 continue;

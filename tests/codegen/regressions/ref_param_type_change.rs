@@ -257,6 +257,35 @@ $arr = ["1", "2"]; array_walk($arr, 'bump'); var_dump($arr);
     assert!(out.ends_with("array(2) {\n  [0]=>\n  int(2)\n  [1]=>\n  int(3)\n}\n"), "{out}");
 }
 
+/// A method reached as an array callable, a first-class callable or `Closure::fromCallable`
+/// binds the caller's variable like a function does, including a method that keeps the
+/// reference (`$this->r = &$x`).
+#[test]
+fn test_method_callable_binds_by_ref_scalar_param_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class K {
+    public $r;
+    function bump(int &$x) { $x++; }
+    function keep(int &$x) { $this->r = &$x; }
+    static function sbump(int &$x) { $x += 2; }
+}
+function go(K $k, mixed $a, mixed $b, mixed $c) {
+    $f = [$k, 'bump']; $f($a); var_dump($a);
+    $g = $k->bump(...); $g($b); var_dump($b);
+    $h = Closure::fromCallable([$k, 'keep']); $h($c); $k->r = 99; var_dump($c);
+    $s = 'K::sbump'; $d = "4"; $s($d); var_dump($d);
+}
+go(new K, "5", "6", "7");
+$arr = ["1", "2"]; array_walk($arr, [new K, 'bump']); var_dump($arr);
+"#,
+    );
+    assert_eq!(
+        out,
+        "int(6)\nint(7)\nint(99)\nint(6)\narray(2) {\n  [0]=>\n  int(2)\n  [1]=>\n  int(3)\n}\n"
+    );
+}
+
 /// The same check names a method `C::m()` and a static method `C::s()`, as php does.
 #[test]
 fn test_ref_param_scalar_entry_type_error_names_the_method() {
