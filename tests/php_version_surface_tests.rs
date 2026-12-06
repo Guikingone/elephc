@@ -536,6 +536,22 @@ t(fn() => phpversion(new stdClass));
     );
 }
 
+/// A `?string` `phpversion()` argument: null asks for the version itself, a name answers as a
+/// string does. Reference PHP 8.5.6 (`php -n`): `true true false`.
+#[test]
+fn phpversion_of_a_nullable_string_variable_follows_php() {
+    let source = r#"<?php
+function v(?string $e) { return phpversion($e); }
+var_dump(v(null) === phpversion());
+var_dump(v("json") === phpversion());
+var_dump(v("nope_xyz"));
+"#;
+    assert_eq!(
+        run_for_profile("elephc_pv_nullable", source, "8.5"),
+        "bool(true)\nbool(true)\nbool(false)\n"
+    );
+}
+
 /// A scalar `phpversion()` argument is coerced as php does.
 ///
 /// Reference PHP 8.5.6 (`php -n`): `phpversion(1)`, `phpversion(1.5)` and `phpversion(true)` are
