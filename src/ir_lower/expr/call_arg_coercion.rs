@@ -987,6 +987,16 @@ pub(crate) fn coerce_scalar_arg_to_param_storage(
     }
     let source_php_ty = ctx.builder.value_php_type(value.value).clone();
     let source_ty = source_php_ty.codegen_repr();
+    if source_ty == PhpType::Iterable
+        && matches!(
+            sig.param_type_exprs.get(index).and_then(Option::as_ref),
+            Some(TypeExpr::Named(name)) if name.as_str().eq_ignore_ascii_case("array")
+        )
+    {
+        if let Some(checked) = reserved_helper_iterable_guard(ctx, value, index) {
+            return checked;
+        }
+    }
     // The union's boxed storage (`Mixed`) is what the later boxing returns early with, so the
     // class check has to come first.
     let value = if bindable {
@@ -1653,17 +1663,47 @@ fn coerce_nullable_int_to_string_param(
 /// The builtin a reserved `__elephc_<builtin>[_<suffix>]` helper stands in for, with the name php
 /// gives its parameter at `index`: the longest underscore prefix of the helper's name that is a
 /// builtin in the shared contract.
-fn reserved_helper_builtin(callable: &str, index: usize) -> Option<(String, String)> {
+fn reserved_helper_builtin(callable: &str, index: usize) -> Option<(String, Option<String>)> {
     let rest = callable.strip_prefix("__elephc_")?;
     let mut end = rest.len();
     loop {
         let candidate = &rest[..end];
         if let Some(contract) = elephc_builtin_contract::lookup(candidate) {
-            let param = contract.params.get(index)?;
-            return Some((contract.name.to_string(), param.name.to_string()));
+            let param = contract.params.get(index).map(|param| param.name.to_string());
+            return Some((contract.name.to_string(), param));
         }
         end = rest[..end].rfind('_')?;
     }
+}
+
+/// Binds an `iterable` value to a reserved helper's `array` parameter the way php binds it to the
+/// builtin the helper stands in for: an array converts, a Traversable raises php's `TypeError`
+/// with the builtin's own message. `None` when the callee is not such a helper.
+fn reserved_helper_iterable_guard(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    index: usize,
+) -> Option<LoweredValue> {
+    let (builtin, param) = ctx
+        .call_description
+        .as_deref()
+        .and_then(|callable| reserved_helper_builtin(callable, index))?;
+    let context = match param {
+        Some(param) => format!("{builtin}(): Argument #{} (${param})", index + 1),
+        None => format!("{builtin}(): Argument #{}", index + 1),
+    };
+    let context_data = ctx.intern_string(&context);
+    let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, None);
+    let checked = ctx.emit_value(
+        Op::MixedToHash,
+        vec![boxed.value],
+        Some(Immediate::Data(context_data)),
+        PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) },
+        Op::MixedToHash.default_effects(),
+        None,
+    );
+    crate::ir_lower::ownership::release_if_owned(ctx, boxed, None);
+    Some(checked)
 }
 
 /// The message immediate of an argument binding op: `<prefix>\u{1}<tail>`, plus the callee's
@@ -1680,7 +1720,8 @@ fn argument_binding_message(
     // A reserved `__elephc_*` helper stands in for a builtin (`__elephc_array_reverse_gradual`
     // for `array_reverse()`): php's error names the builtin and its parameter, and there is no
     // userland call site to report.
-    let helper_builtin = reserved_helper_builtin(&callable, index);
+    let helper_builtin = reserved_helper_builtin(&callable, index)
+        .and_then(|(builtin, param)| param.map(|param| (builtin, param)));
     if let Some((builtin, param)) = &helper_builtin {
         callable = builtin.clone();
         param_name = param.as_str();
@@ -3210,6 +3251,14 @@ pub(super) fn coerce_operands_to_params(
             // something it reads as fixed-size slots, and it segfaults. Keys are preserved, which
             // is both `iterator_to_array()`'s default and what php does when the value is already
             // an array.
+            //
+            // A reserved helper stands in for a builtin, whose array parameter php does NOT
+            // widen: a Traversable raises php's `TypeError`. The checked conversion is the same
+            // boundary a boxed operand takes, with the builtin's own message.
+            let iterable = LoweredValue { value, ir_type: crate::ir_lower::context::value_ir_type(&PhpType::Iterable) };
+            if let Some(checked) = reserved_helper_iterable_guard(ctx, iterable, index) {
+                operands[index] = checked.value;
+            } else {
             operands[index] = ctx
                 .emit_value(
                     Op::RuntimeCall,
@@ -3227,6 +3276,7 @@ pub(super) fn coerce_operands_to_params(
                     None,
                 )
                 .value;
+            }
         } else if param_ty == PhpType::Float
             && matches!(operand_ty, PhpType::Int | PhpType::Bool)
         {

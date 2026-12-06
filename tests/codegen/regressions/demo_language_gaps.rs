@@ -720,6 +720,39 @@ echo count(loose([1])), "\n";
     assert!(loose_asm.contains("try_catch_dispatch"), "a mixed operand keeps its handler");
 }
 
+/// An `iterable` that is not a plain variable (a call result, a property, a static property) at an
+/// array-only parameter raises php's `TypeError` whichever lowering the builtin takes: the
+/// prelude-routed builtins used to read the Traversable as an array.
+#[test]
+fn test_prelude_routed_array_builtins_over_iterable_expressions_raise_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function it(): iterable { return new ArrayIterator([1, 2]); }
+class H { public iterable $p; public static iterable $s;
+  function __construct() { $this->p = new ArrayIterator([1, 2]); self::$s = new ArrayIterator([3]); } }
+$h = new H;
+function run(string $n, callable $f) { try { echo json_encode($f()), "\n"; } catch (\TypeError $e) { echo $e->getMessage(), "\n"; } }
+run('u', fn() => array_unique(it()));
+run('r', fn() => array_reverse($h->p));
+run('r', fn() => array_reverse(H::$s));
+run('d', fn() => array_diff(it(), [1]));
+run('d', fn() => array_diff([1], $h->p));
+run('c', fn() => array_chunk($h->p, 1));
+run('k', fn() => array_combine(H::$s, H::$s));
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "array_unique(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_diff(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_diff(): Argument #2 must be of type array, ArrayIterator given\n\
+         array_chunk(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_combine(): Argument #1 ($keys) must be of type array, ArrayIterator given\n"
+    );
+}
+
 /// `array_reverse()` over a `mixed` operand runs through a reserved helper; its `TypeError` names
 /// the builtin and its parameter, with no userland call site, as php does.
 #[test]
