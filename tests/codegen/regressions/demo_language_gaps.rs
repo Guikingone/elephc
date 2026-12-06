@@ -720,6 +720,31 @@ echo count(loose([1])), "\n";
     assert!(loose_asm.contains("try_catch_dispatch"), "a mixed operand keeps its handler");
 }
 
+/// php's `array_intersect*`, `array_diff*`, `array_udiff` and `array_uintersect` take any number
+/// of arrays; the compiled lowering refused every call past two with 'takes exactly 2 arguments'.
+#[test]
+fn test_set_operations_over_three_or_more_arrays_match_php() {
+    let out = compile_and_run_capture(r#"<?php
+$a = [1, 2, 3, 4]; $b = [2, 3, 4, 5]; $c = [3, 4, 9];
+echo json_encode(array_intersect($a, $b, $c)), "\n";
+echo json_encode(array_intersect_key(['x' => 1, 'y' => 2, 'z' => 3], ['x' => 0, 'y' => 0], ['y' => 0, 'z' => 0])), "\n";
+echo json_encode(array_intersect_assoc(['a' => 1, 'b' => 2], ['a' => 1, 'b' => 2], ['a' => 1, 'b' => 3])), "\n";
+echo json_encode(array_diff($a, $b, $c)), "\n";
+echo json_encode(array_diff_key(['x' => 1, 'y' => 2, 'z' => 3], ['x' => 0], ['y' => 0])), "\n";
+echo json_encode(array_diff_assoc(['a' => 1, 'b' => 2, 'c' => 3], ['a' => 1], ['b' => 2])), "\n";
+echo json_encode(array_intersect($a)), "\n";
+echo json_encode(array_intersect($a, $b, $c, [4])), "\n";
+echo json_encode(array_udiff($a, $b, $c, fn($x, $y) => $x <=> $y)), "\n";
+echo json_encode(array_uintersect($a, $b, $c, fn($x, $y) => $x <=> $y)), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "{\"2\":3,\"3\":4}\n{\"y\":2}\n{\"a\":1}\n[1]\n{\"z\":3}\n{\"c\":3}\n[1,2,3,4]\n{\"3\":4}\n[1]\n{\"2\":3,\"3\":4}\n"
+    );
+}
+
 /// implode() over an `iterable`, a Traversable object, the reversed pre-8.0 order and the
 /// separator-only overload raise php's exact `TypeError` texts instead of refusing to compile.
 #[test]

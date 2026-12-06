@@ -1211,13 +1211,48 @@ pub(super) fn lower_variadic_array_replace(
     expr: &Expr,
 ) -> Option<LoweredValue> {
     let key = php_symbol_key(name.trim_start_matches('\\'));
-    if key != "array_replace" && key != "array_replace_recursive" {
+    // `array_intersect*`/`array_diff*` fold the same way: the result against the first array is
+    // the result against each later one in turn (`array_diff($a, $b, $c)` is
+    // `array_diff(array_diff($a, $b), $c)`; an entry survives an intersection only if every
+    // array holds it).
+    if !matches!(
+        key.as_str(),
+        "array_replace"
+            | "array_replace_recursive"
+            | "array_intersect"
+            | "array_intersect_key"
+            | "array_intersect_assoc"
+            | "array_diff"
+            | "array_diff_key"
+            | "array_diff_assoc"
+            | "array_udiff"
+            | "array_uintersect"
+    ) {
         return None;
     }
-    if args.len() == 2 || args.is_empty() || crate::types::call_args::has_named_args(args) {
+    if args.iter().any(is_spread_arg) || crate::types::call_args::has_named_args(args) {
         return None;
     }
-    if args.iter().any(is_spread_arg) {
+    // `array_udiff($a, $b, $c, $cmp)`: the comparator trails the arrays and joins every step.
+    if matches!(key.as_str(), "array_udiff" | "array_uintersect") {
+        if args.len() <= 3 {
+            return None;
+        }
+        let callee = crate::names::Name::unqualified(name.trim_start_matches('\\'));
+        let comparator = &args[args.len() - 1];
+        let mut folded = args[0].clone();
+        for next in &args[1..args.len() - 1] {
+            folded = Expr::new(
+                ExprKind::FunctionCall {
+                    name: callee.clone(),
+                    args: vec![folded, next.clone(), comparator.clone()],
+                },
+                expr.span,
+            );
+        }
+        return Some(lower_expr(ctx, &folded));
+    }
+    if args.len() == 2 || args.is_empty() {
         return None;
     }
     // One array replaces nothing: php returns it as it is. The two-operand backend helpers have
