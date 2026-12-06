@@ -536,20 +536,22 @@ t(fn() => phpversion(new stdClass));
     );
 }
 
-/// A scalar non-string `phpversion()` argument is rejected at compile time (php coerces it:
-/// `phpversion(1)` is `false`, `phpversion(null)` the version; a known divergence kept from
-/// before). stderr is filtered to elephc's own diagnostics so the host linker cannot influence
-/// the assertion.
+/// A scalar `phpversion()` argument is coerced as php does.
+///
+/// Reference PHP 8.5.6 (`php -n`): `phpversion(1)`, `phpversion(1.5)` and `phpversion(true)` are
+/// `false` (no extension has that name); `phpversion(null)` is the version string, equal to
+/// `phpversion()`.
 #[test]
-fn phpversion_rejects_bad_argument_type_at_compile_time() {
-    let dir = make_test_dir("elephc_pv_bad");
-    let wrong_type = compile_raw(&dir, "<?php phpversion(1);", "wrong_type", &[]);
-    assert!(!wrong_type.status.success());
-    assert!(
-        elephc_diagnostics(&String::from_utf8_lossy(&wrong_type.stderr))
-            .contains("phpversion() extension argument must be string"),
-        "unexpected diagnostics: {}",
-        String::from_utf8_lossy(&wrong_type.stderr),
+fn phpversion_scalar_arguments_are_coerced_like_php() {
+    let source = r#"<?php
+var_dump(phpversion(1));
+var_dump(phpversion(1.5));
+var_dump(phpversion(true));
+var_dump(phpversion(null) === phpversion());
+"#;
+    assert_eq!(
+        run_for_profile("elephc_pv_scalar", source, "8.5"),
+        "bool(false)\nbool(false)\nbool(false)\nbool(true)\n"
     );
 }
 
