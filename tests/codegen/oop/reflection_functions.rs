@@ -297,6 +297,36 @@ echo count($user->getClosureUsedVariables());
     assert_eq!(out, "0:0:0");
 }
 
+/// Verifies a closure's captured variables come back by name with their current values,
+/// `$this` left out, as php's `getClosureUsedVariables()` / `getStaticVariables()` answer.
+#[test]
+fn test_reflection_function_reports_closure_captured_variables() {
+    let out = compile_and_run(
+        r#"<?php
+$x = 5; $y = [1, 2];
+$c = function () use ($x, &$y) { return $x; };
+$vars = (new ReflectionFunction($c))->getClosureUsedVariables();
+echo implode(",", array_keys($vars)), "|", $vars["x"], "|", count($vars["y"]);
+$y[] = 3;
+echo "|", count((new ReflectionFunction($c))->getClosureUsedVariables()["y"]), "\n";
+$s = "str"; $f = 1.5; $b = true; $o = new stdClass; $n = null;
+$d = function () use ($s, $f, $b, $o, $n) {};
+$v = (new ReflectionFunction($d))->getStaticVariables();
+echo $v["s"], "|", $v["f"], "|", var_export($v["b"], true), "|", get_class($v["o"]), "|", var_export($v["n"], true), "\n";
+$a = fn() => $x + 1;
+echo json_encode((new ReflectionFunction($a))->getClosureUsedVariables()), "\n";
+echo count((new ReflectionFunction(function () {}))->getClosureUsedVariables()), "\n";
+class K { function m() { $q = 7; return function () use ($q) { return $this; }; } }
+$kc = (new K)->m();
+echo json_encode(array_keys((new ReflectionFunction($kc))->getClosureUsedVariables())), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "x,y|5|2|3\nstr|1.5|true|stdClass|NULL\n{\"x\":5}\n0\n[\"q\"]\n"
+    );
+}
+
 /// Verifies `ReflectionFunction::invoke()` calls declared AOT functions.
 #[test]
 fn test_reflection_function_invoke_calls_declared_aot_functions() {

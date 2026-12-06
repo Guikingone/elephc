@@ -1094,6 +1094,11 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
             vec![e_this_prop("__callable")],
         ))],
     );
+    // The variables a closure captured by `use`, or an arrow function took from its parent, by
+    // name. `$this` is a capture too, but php lists it only through `getClosureThis`.
+    for method in ["getClosureUsedVariables", "getStaticVariables"] {
+        replace_body(class, method, closure_captures_body());
+    }
     for method in ["getClosureScopeClass", "getClosureCalledClass"] {
         replace_body(class, method, closure_class_body());
     }
@@ -1105,6 +1110,49 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
         "isUserDefined",
         vec![s_return(crate::synthetic_class::e_not(internal()))],
     );
+}
+
+/// `$out = []; for ($i = 0; $i < count; $i++) { $out[name($i)] = value($i); } return $out;` over
+/// the captures of the reflected closure's descriptor (see `__elephc_refl_closure_capture`).
+fn closure_captures_body() -> Vec<Stmt> {
+    use crate::synthetic_class::{e_assign, e_index, e_post_inc};
+    let capture = |index: Expr, fact: i64| {
+        e_call(
+            "__elephc_refl_closure_capture",
+            vec![e_this_prop("__callable"), index, e_int(fact)],
+        )
+    };
+    vec![
+        s_assign("__n", e_cast(CastType::Int, capture(e_int(0), 0))),
+        s_assign("__out", e_array(Vec::new())),
+        s_for(
+            Some(s_assign("__i", e_int(0))),
+            Some(e_binop(e_var("__i"), BinOp::Lt, e_var("__n"))),
+            Some(s_expr(e_post_inc("__i"))),
+            vec![
+                s_assign("__name", e_cast(CastType::String, capture(e_var("__i"), 1))),
+                s_if(
+                    // `$this` and the compiler's own hidden captures (`__elephc_…`) are no
+                    // variable of the closure's.
+                    e_binop(
+                        e_binop(e_var("__name"), BinOp::StrictNotEq, e_str("this")),
+                        BinOp::And,
+                        crate::synthetic_class::e_not(e_call(
+                            "str_starts_with",
+                            vec![e_var("__name"), e_str("__elephc_")],
+                        )),
+                    ),
+                    vec![s_expr(e_assign(
+                        e_index(e_var("__out"), e_var("__name")),
+                        capture(e_var("__i"), 2),
+                    ))],
+                    vec![],
+                    None,
+                ),
+            ],
+        ),
+        s_return(e_var("__out")),
+    ]
 }
 
 /// The internal accessor `ReflectionMethod($closure, '__invoke')` copies its signature through.

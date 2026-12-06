@@ -1514,6 +1514,10 @@ pub enum Op {
     /// The `$this` a closure descriptor (operand 0, a boxed callable) carries in its runtime
     /// capture slots, as a fresh Mixed; null when it carries none or the operand is no closure.
     ReflClosureThis,
+    /// One fact about the captured variables of a closure descriptor (operand 0, a boxed
+    /// callable): operand 2 picks the capture count (0), the name (1) or the value (2) of the
+    /// capture whose index is operand 1, as a fresh Mixed.
+    ReflClosureCapture,
     /// Runs the compiled member filler whose address a class reflector recorded (operand 0, a
     /// raw code address) on that reflector (operand 1), filling its member-reflector slots.
     ReflectionFillMembers,
@@ -2207,6 +2211,7 @@ impl Op {
             // Pure reads of immutable module tables.
             ReflRowLookup | ReflWord | ReflPoolStr | ReflAt | ReflCallableName => E::READS_GLOBAL,
             ReflClosureThis => E::READS_GLOBAL | E::ALLOC_HEAP,
+            ReflClosureCapture => E::READS_GLOBAL | E::READS_HEAP | E::ALLOC_HEAP,
             ReflectionFillMembers => E::READS_HEAP | E::WRITES_HEAP | E::ALLOC_HEAP,
             ObjectHandleReserve | ObjectHandlePend | ObjectHandleUnpend => {
                 E::READS_GLOBAL | E::WRITES_GLOBAL
@@ -2576,6 +2581,7 @@ impl Op {
             ReflPoolStr => "refl_pool_str",
             ReflCallableName => "refl_callable_name",
             ReflClosureThis => "refl_closure_this",
+            ReflClosureCapture => "refl_closure_capture",
             ReflAt => "refl_at",
             ReflectionFillMembers => "reflection_fill_members",
             ObjectHandleReserve => "object_handle_reserve",

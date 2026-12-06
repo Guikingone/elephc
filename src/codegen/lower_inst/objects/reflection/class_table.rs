@@ -1006,6 +1006,229 @@ pub(in crate::codegen::lower_inst) fn lower_refl_callable_name(
     ctx.store_result_value(destination)
 }
 
+/// Lowers `ReflClosureCapture`: one fact about the variables the closure descriptor in operand 0
+/// captured, as a fresh Mixed.
+///
+/// Operand 1 is the capture index and operand 2 the fact: 0 the capture count, 1 the capture's
+/// name, 2 its current value. The environment record lists the captures by name (32-byte binding
+/// rows: name pointer, name length, runtime tag, by-reference flag); their values sit in the
+/// descriptor's runtime capture slots, 16 bytes each. A by-reference capture's slot holds the
+/// address of the payload words it shares, so the value is read through it. A descriptor that is
+/// no closure, or an index past the last capture, answers 0 for the count and null otherwise.
+pub(in crate::codegen::lower_inst) fn lower_refl_closure_capture(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    use crate::codegen_support::callable_descriptor::{
+        CALLABLE_DESC_ENVIRONMENT_OFFSET, CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET,
+    };
+    let [callable, index, fact] = inst.operands.as_slice() else {
+        return Err(CodegenIrError::invalid_module(
+            "refl_closure_capture needs a callable, an index and a fact",
+        ));
+    };
+    let (callable, index, fact) = (*callable, *index, *fact);
+    let callable_type = ctx.value_php_type(callable)?;
+    ctx.load_value_to_result(callable)?;
+    let none = ctx.next_label("refl_capture_none");
+    let count = ctx.next_label("refl_capture_count");
+    let count_zero = ctx.next_label("refl_capture_count_zero");
+    let name = ctx.next_label("refl_capture_name");
+    let direct = ctx.next_label("refl_capture_direct");
+    let not_tagged = ctx.next_label("refl_capture_not_tagged");
+    let plain = ctx.next_label("refl_capture_plain");
+    let done = ctx.next_label("refl_capture_done");
+    let null_tag = crate::codegen::runtime_value_tag(&PhpType::Void) as i64;
+    let from_value = "__rt_mixed_from_value";
+    let unbox = "__rt_mixed_unbox";
+    let boxed = !matches!(callable_type.codegen_repr(), PhpType::Callable);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            if boxed {
+                abi::emit_call_label(ctx.emitter, unbox);
+                ctx.emitter.instruction("cmp x0, #10");                         // a callable descriptor?
+                ctx.emitter.instruction("mov x0, x1");                          // the descriptor
+                ctx.emitter.instruction("csel x0, x0, xzr, eq");                // anything else has no captures
+            }
+            abi::emit_push_reg(ctx.emitter, "x0");                              // keep the descriptor
+            ctx.load_value_to_result(index)?;
+            abi::emit_push_reg(ctx.emitter, "x0");                              // keep the capture index
+            ctx.load_value_to_result(fact)?;
+            ctx.emitter.instruction("mov x6, x0");                              // the fact asked for
+            abi::emit_pop_reg(ctx.emitter, "x1");                               // capture index
+            abi::emit_pop_reg(ctx.emitter, "x2");                               // descriptor
+            ctx.emitter.instruction(&format!("cbz x2, {none}"));                // no descriptor
+            ctx.emitter.instruction(&format!("ldr x9, [x2, #{CALLABLE_DESC_ENVIRONMENT_OFFSET}]")); // the environment record
+            ctx.emitter.instruction(&format!("cbz x9, {none}"));                // no captures at all
+            ctx.emitter.instruction("ldr x10, [x9]");                           // capture count
+            ctx.emitter.instruction(&format!("cbz x6, {count}"));               // the count was asked for
+            ctx.emitter.instruction("ldr x11, [x9, #16]");                      // capture binding table (32-byte rows)
+            ctx.emitter.instruction(&format!("cbz x11, {none}"));               // no capture table
+            ctx.emitter.instruction("cmp x1, x10");                             // index inside the captures?
+            ctx.emitter.instruction(&format!("b.hs {none}"));                   // past the last capture
+            ctx.emitter.instruction("lsl x12, x1, #5");                         // 32 bytes per binding row
+            ctx.emitter.instruction("add x12, x11, x12");                       // this capture's binding row
+            ctx.emitter.instruction("cmp x6, #1");                              // the name?
+            ctx.emitter.instruction(&format!("b.eq {name}"));                   // answer the name
+            ctx.emitter.instruction("ldr x4, [x12, #16]");                      // the capture's runtime tag
+            ctx.emitter.instruction("ldr x5, [x12, #24]");                      // by-reference flag
+            ctx.emitter.instruction("lsl x3, x1, #4");                          // 16 bytes per runtime capture slot
+            ctx.emitter.instruction(&format!("add x3, x3, #{CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET}")); // past the static descriptor
+            ctx.emitter.instruction("add x3, x2, x3");                          // the capture slot
+            ctx.emitter.instruction(&format!("cbz x5, {direct}"));              // a by-value capture holds its payload
+            ctx.emitter.instruction("ldr x3, [x3]");                            // a reference capture holds the payload address
+            ctx.emitter.label(&direct);
+            ctx.emitter.instruction("ldr x1, [x3]");                            // low payload word
+            ctx.emitter.instruction("ldr x2, [x3, #8]");                        // high payload word
+            ctx.emitter.instruction("cmp x4, #16");                             // a tagged scalar {payload, tag}?
+            ctx.emitter.instruction(&format!("b.ne {not_tagged}"));             // another representation
+            ctx.emitter.instruction("mov x0, x2");                              // its tag is the runtime tag
+            ctx.emitter.instruction("mov x2, xzr");                             // no high payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));                      // a fresh box
+            ctx.emitter.label(&not_tagged);
+            ctx.emitter.instruction("cmp x4, #7");                              // already a boxed Mixed?
+            ctx.emitter.instruction(&format!("b.ne {plain}"));                  // box the raw payload
+            ctx.emitter.instruction(&format!("cbz x1, {none}"));                // an unset slot has no value
+            ctx.emitter.instruction("mov x0, x1");                              // the box
+            abi::emit_call_label(ctx.emitter, unbox);
+            crate::codegen_support::emit_box_runtime_payload_as_mixed(
+                ctx.emitter, "x0", "x1", "x2",
+            );
+            ctx.emitter.instruction(&format!("b {done}"));                      // a fresh box of the value
+            ctx.emitter.label(&plain);
+            ctx.emitter.instruction("mov x0, x4");                              // the capture's runtime tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));                      // a fresh box
+            ctx.emitter.label(&name);
+            ctx.emitter.instruction("ldr x1, [x12]");                           // name bytes
+            ctx.emitter.instruction("ldr x2, [x12, #8]");                       // name length
+            ctx.emitter.instruction("mov x0, #1");                              // string tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));                      // a fresh string box
+            ctx.emitter.label(&count);
+            ctx.emitter.instruction("mov x1, x10");                             // the capture count
+            ctx.emitter.instruction("mov x2, xzr");                             // no high payload
+            ctx.emitter.instruction("mov x0, xzr");                             // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));                      // a fresh int box
+            ctx.emitter.label(&none);
+            ctx.emitter.instruction(&format!("cbz x6, {count_zero}"));          // no captures counts zero
+            abi::emit_load_int_immediate(ctx.emitter, "x0", null_tag);
+            ctx.emitter.instruction("mov x1, xzr");                             // null has no payload
+            ctx.emitter.instruction("mov x2, xzr");                             // null has no payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));                      // a fresh null box
+            ctx.emitter.label(&count_zero);
+            ctx.emitter.instruction("mov x1, xzr");                             // zero captures
+            ctx.emitter.instruction("mov x2, xzr");                             // no high payload
+            ctx.emitter.instruction("mov x0, xzr");                             // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.label(&done);
+        }
+        Arch::X86_64 => {
+            if boxed {
+                abi::emit_call_label(ctx.emitter, unbox);
+                ctx.emitter.instruction("cmp rax, 10");                         // a callable descriptor?
+                ctx.emitter.instruction("mov rax, rdi");                        // the descriptor
+                ctx.emitter.instruction("mov rcx, 0");                          // no descriptor
+                ctx.emitter.instruction("cmovne rax, rcx");                     // anything else has no captures
+            }
+            abi::emit_push_reg(ctx.emitter, "rax");                             // keep the descriptor
+            ctx.load_value_to_result(index)?;
+            abi::emit_push_reg(ctx.emitter, "rax");                             // keep the capture index
+            ctx.load_value_to_result(fact)?;
+            ctx.emitter.instruction("mov r11, rax");                            // the fact asked for
+            abi::emit_pop_reg(ctx.emitter, "r9");                               // capture index
+            abi::emit_pop_reg(ctx.emitter, "r8");                               // descriptor
+            ctx.emitter.instruction("test r8, r8");                             // no descriptor
+            ctx.emitter.instruction(&format!("jz {none}"));                     // no descriptor
+            ctx.emitter.instruction(&format!("mov rcx, QWORD PTR [r8 + {CALLABLE_DESC_ENVIRONMENT_OFFSET}]")); // the environment record
+            ctx.emitter.instruction("test rcx, rcx");                           // no captures at all
+            ctx.emitter.instruction(&format!("jz {none}"));                     // no captures at all
+            ctx.emitter.instruction("mov r10, QWORD PTR [rcx]");                // capture count
+            ctx.emitter.instruction("test r11, r11");                           // the count was asked for?
+            ctx.emitter.instruction(&format!("jz {count}"));                    // answer the count
+            ctx.emitter.instruction("mov rdx, QWORD PTR [rcx + 16]");           // capture binding table (32-byte rows)
+            ctx.emitter.instruction("test rdx, rdx");                           // no capture table
+            ctx.emitter.instruction(&format!("jz {none}"));                     // no capture table
+            ctx.emitter.instruction("cmp r9, r10");                             // index inside the captures?
+            ctx.emitter.instruction(&format!("jae {none}"));                    // past the last capture
+            ctx.emitter.instruction("mov rcx, r9");                             // capture index
+            ctx.emitter.instruction("shl rcx, 5");                              // 32 bytes per binding row
+            ctx.emitter.instruction("add rcx, rdx");                            // this capture's binding row
+            ctx.emitter.instruction("cmp r11, 1");                              // the name?
+            ctx.emitter.instruction(&format!("je {name}"));                     // answer the name
+            ctx.emitter.instruction("mov rsi, QWORD PTR [rcx + 16]");           // the capture's runtime tag
+            ctx.emitter.instruction("mov rdi, QWORD PTR [rcx + 24]");           // by-reference flag
+            ctx.emitter.instruction("mov rdx, r9");                             // capture index
+            ctx.emitter.instruction("shl rdx, 4");                              // 16 bytes per runtime capture slot
+            ctx.emitter.instruction(&format!("add rdx, {CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET}")); // past the static descriptor
+            ctx.emitter.instruction("add rdx, r8");                             // the capture slot
+            ctx.emitter.instruction("test rdi, rdi");                           // by value?
+            ctx.emitter.instruction(&format!("jz {direct}"));                   // a by-value capture holds its payload
+            ctx.emitter.instruction("mov rdx, QWORD PTR [rdx]");                // a reference capture holds the payload address
+            ctx.emitter.label(&direct);
+            ctx.emitter.instruction("mov r10, QWORD PTR [rdx]");                // low payload word
+            ctx.emitter.instruction("mov r9, QWORD PTR [rdx + 8]");             // high payload word
+            ctx.emitter.instruction("cmp rsi, 16");                             // a tagged scalar {payload, tag}?
+            ctx.emitter.instruction(&format!("jne {not_tagged}"));              // another representation
+            ctx.emitter.instruction("mov rax, r9");                             // its tag is the runtime tag
+            ctx.emitter.instruction("mov rdi, r10");                            // the payload
+            ctx.emitter.instruction("xor esi, esi");                            // no high payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));                    // a fresh box
+            ctx.emitter.label(&not_tagged);
+            ctx.emitter.instruction("cmp rsi, 7");                              // already a boxed Mixed?
+            ctx.emitter.instruction(&format!("jne {plain}"));                   // box the raw payload
+            ctx.emitter.instruction("test r10, r10");                           // an unset slot has no value
+            ctx.emitter.instruction(&format!("jz {none}"));                     // an unset slot has no value
+            ctx.emitter.instruction("mov rax, r10");                            // the box
+            abi::emit_call_label(ctx.emitter, unbox);
+            crate::codegen_support::emit_box_runtime_payload_as_mixed(
+                ctx.emitter, "rax", "rdi", "rdx",
+            );
+            ctx.emitter.instruction(&format!("jmp {done}"));                    // a fresh box of the value
+            ctx.emitter.label(&plain);
+            ctx.emitter.instruction("mov rax, rsi");                            // the capture's runtime tag
+            ctx.emitter.instruction("mov rdi, r10");                            // low payload word
+            ctx.emitter.instruction("mov rsi, r9");                             // high payload word
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));                    // a fresh box
+            ctx.emitter.label(&name);
+            ctx.emitter.instruction("mov rdi, QWORD PTR [rcx]");                // name bytes
+            ctx.emitter.instruction("mov rsi, QWORD PTR [rcx + 8]");            // name length
+            ctx.emitter.instruction("mov eax, 1");                              // string tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));                    // a fresh string box
+            ctx.emitter.label(&count);
+            ctx.emitter.instruction("mov rdi, r10");                            // the capture count
+            ctx.emitter.instruction("xor esi, esi");                            // no high payload
+            ctx.emitter.instruction("xor eax, eax");                            // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));                    // a fresh int box
+            ctx.emitter.label(&none);
+            ctx.emitter.instruction("test r11, r11");                           // no captures counts zero
+            ctx.emitter.instruction(&format!("jz {count_zero}"));               // no captures counts zero
+            abi::emit_load_int_immediate(ctx.emitter, "rax", null_tag);
+            ctx.emitter.instruction("xor edi, edi");                            // null has no payload
+            ctx.emitter.instruction("xor esi, esi");                            // null has no payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));                    // a fresh null box
+            ctx.emitter.label(&count_zero);
+            ctx.emitter.instruction("xor edi, edi");                            // zero captures
+            ctx.emitter.instruction("xor esi, esi");                            // no high payload
+            ctx.emitter.instruction("xor eax, eax");                            // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.label(&done);
+        }
+    }
+    let destination = inst
+        .result
+        .ok_or_else(|| CodegenIrError::invalid_module("refl_closure_capture missing result"))?;
+    ctx.store_result_value(destination)
+}
+
 /// Lowers `ReflClosureThis`: the `$this` the closure descriptor boxed in operand 0 carries.
 ///
 /// A closure that reads `$this` keeps it in a runtime capture slot named `this` (boxed Mixed, so
