@@ -229,6 +229,9 @@ fn emit_clone(emitter: &mut Emitter) {
     }
     // A closure `static` copy skips the owner-count gate above: its cell is separated even while
     // the original closure and the copy both lease it (`__rt_closure_bind`).
+    // A global label starts its own linker atom (and its own section on Linux), so reaching it
+    // is an explicit jump, never a fall-through.
+    abi::emit_jump(emitter, "__rt_reference_cell_clone_force");
     emitter.label_global("__rt_reference_cell_clone_force");
     abi::emit_frame_prologue(emitter, 48);
     abi::store_at_offset(emitter, result, 8);
