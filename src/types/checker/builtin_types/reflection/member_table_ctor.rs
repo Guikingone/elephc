@@ -1096,9 +1096,8 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
     );
     // The variables a closure captured by `use`, or an arrow function took from its parent, by
     // name. `$this` is a capture too, but php lists it only through `getClosureThis`.
-    for method in ["getClosureUsedVariables", "getStaticVariables"] {
-        replace_body(class, method, closure_captures_body());
-    }
+    replace_body(class, "getClosureUsedVariables", closure_captures_body(false));
+    replace_body(class, "getStaticVariables", closure_captures_body(true));
     for method in ["getClosureScopeClass", "getClosureCalledClass"] {
         replace_body(class, method, closure_class_body());
     }
@@ -1114,7 +1113,8 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
 
 /// `$out = []; for ($i = 0; $i < count; $i++) { $out[name($i)] = value($i); } return $out;` over
 /// the captures of the reflected closure's descriptor (see `__elephc_refl_closure_capture`).
-fn closure_captures_body() -> Vec<Stmt> {
+fn closure_captures_body(statics: bool) -> Vec<Stmt> {
+    use crate::closure_statics::CLOSURE_STATIC_PREFIX;
     use crate::synthetic_class::{e_assign, e_index, e_post_inc};
     let capture = |index: Expr, fact: i64| {
         e_call(
@@ -1131,21 +1131,46 @@ fn closure_captures_body() -> Vec<Stmt> {
             Some(s_expr(e_post_inc("__i"))),
             vec![
                 s_assign("__name", e_cast(CastType::String, capture(e_var("__i"), 1))),
+                // `$this` is no variable of the closure's; a hidden `__elephc_cs_` capture is one
+                // of its `static` variables; any other `__elephc_…` capture is the compiler's.
                 s_if(
-                    // `$this` and the compiler's own hidden captures (`__elephc_…`) are no
-                    // variable of the closure's.
-                    e_binop(
-                        e_binop(e_var("__name"), BinOp::StrictNotEq, e_str("this")),
-                        BinOp::And,
-                        crate::synthetic_class::e_not(e_call(
+                    e_binop(e_var("__name"), BinOp::StrictNotEq, e_str("this")),
+                    vec![s_if(
+                        e_call(
                             "str_starts_with",
-                            vec![e_var("__name"), e_str("__elephc_")],
-                        )),
-                    ),
-                    vec![s_expr(e_assign(
-                        e_index(e_var("__out"), e_var("__name")),
-                        capture(e_var("__i"), 2),
-                    ))],
+                            vec![e_var("__name"), e_str(CLOSURE_STATIC_PREFIX)],
+                        ),
+                        if statics {
+                            vec![s_expr(e_assign(
+                                e_index(
+                                    e_var("__out"),
+                                    e_call(
+                                        "substr",
+                                        vec![
+                                            e_var("__name"),
+                                            e_int(CLOSURE_STATIC_PREFIX.len() as i64),
+                                        ],
+                                    ),
+                                ),
+                                capture(e_var("__i"), 2),
+                            ))]
+                        } else {
+                            Vec::new()
+                        },
+                        vec![],
+                        Some(vec![s_if(
+                            crate::synthetic_class::e_not(e_call(
+                                "str_starts_with",
+                                vec![e_var("__name"), e_str("__elephc_")],
+                            )),
+                            vec![s_expr(e_assign(
+                                e_index(e_var("__out"), e_var("__name")),
+                                capture(e_var("__i"), 2),
+                            ))],
+                            vec![],
+                            None,
+                        )]),
+                    )],
                     vec![],
                     None,
                 ),

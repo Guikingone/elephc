@@ -228,3 +228,33 @@ try { Closure::fromCallable([new M(1), "absent"]); } catch (TypeError $e) { echo
         "TypeError\n",
     ));
 }
+
+/// Every closure OBJECT has its own `static` variables; an assigned alias shares them. Two closures
+/// made from one declaration shared a counter, a silent wrong value.
+#[test]
+fn test_closure_objects_own_their_static_variables() {
+    assert_factory_output(
+        r#"<?php
+$mk = function () { return function () { static $n = 0; return ++$n; }; };
+$a = $mk();
+$b = $mk();
+$a();
+echo $a(), "|", $b(), "\n";
+$c = $a;
+$a();
+echo $c(), "\n";
+$w = function () { static $s = PHP_INT_SIZE * 2; static $t = [1]; return $s . count($t); };
+echo $w(), "\n";
+$x = 5;
+$u = function ($d) use ($x) { static $k = 10; $k += $d; return $x + $k; };
+echo $u(1), $u(1), "\n";
+$v = $mk();
+$v(); $v(); $v();
+echo json_encode((new ReflectionFunction($v))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionFunction($mk()))->getStaticVariables()), "\n";
+echo json_encode(array_keys((new ReflectionFunction($u))->getClosureUsedVariables())), "\n";
+echo json_encode(array_keys((new ReflectionFunction($u))->getStaticVariables())), "\n";
+"#,
+        "2|1\n4\n161\n1617\n{\"n\":3}\n{\"n\":0}\n[\"x\"]\n[\"x\",\"k\"]\n",
+    );
+}

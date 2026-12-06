@@ -7137,6 +7137,11 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                     .is_some_and(|name| name.starts_with("filter_var$"));
             }
         }
+        if inst.op == Op::ReflClosureCapture {
+            // Every path of the capture read boxes a fresh Mixed (or answers null): the consumer
+            // owns the box and must retire it.
+            return true;
+        }
         match inst.immediate {
             Some(Immediate::I64(selector)) if inst.op == Op::CoreBuiltin => {
                 crate::ir::CoreBuiltinOp::from_i64(selector).is_some_and(|operation| {
