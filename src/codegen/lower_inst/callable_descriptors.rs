@@ -119,6 +119,13 @@ pub(super) fn declared_callable_name_cases(
         if candidate_names.is_some_and(|candidates| !candidates.iter().any(|candidate| *candidate == key))
             || ctx.module.functions.iter().any(|function| php_symbol_key(&function.name) == key)
             || crate::builtins::registry::lookup(&key).is_none()
+            // The prelude's callable wrapper answers this name (`runtime_string_descriptor_cases`
+            // offers it under the builtin's own name): a builtin descriptor would lower the
+            // builtin over the wrapper's untyped operands.
+            || crate::builtin_callable_prelude::has_prelude_callable_wrapper(
+                ctx.module.functions.iter().map(|function| function.name.as_str()),
+                &key,
+            )
             || !declared_callable_wrapper_helpers_present(ctx, &key)
         {
             continue;
