@@ -420,6 +420,43 @@ pub(super) fn guard_scalar_param(
     )
 }
 
+/// Checks a `mixed` local bound to the plain scalar by-reference parameter `index` under the
+/// CALLER's `strict_types`, as `guard_scalar_param` does for a by-value argument: the same
+/// `TypeError` with its `called in` suffix, and an `int` binding's precision deprecation naming
+/// the parameter's declaration line. The converted scalar is discarded; the caller's own
+/// conversion (a typed temporary or an in-place cast) binds the value afterwards.
+pub(crate) fn guard_reference_scalar_local(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    declared: &PhpType,
+    local: &str,
+    span: Span,
+) {
+    let argument = sig.params.iter().take(index).filter(|(name, _)| {
+        name != crate::func_args::HIDDEN_ARGC_PARAM && name != crate::func_args::HIDDEN_ARGS_PARAM
+    }).count() + 1;
+    let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
+    let source_path = ctx.source_path().unwrap_or("unknown").to_string();
+    let line = ctx.call_site_span.map_or(span.line, |call| call.line);
+    let prefix = format!(
+        "{}(): Argument #{argument} (${}) must be of type {}, ",
+        guard_callee_label(ctx, &callable),
+        sig.params[index].0,
+        crate::types::diagnostic_names::php_type_name(declared),
+    );
+    let suffix = format!(" given, called in {source_path} on line {line}");
+    let diagnostic_span = match declared {
+        PhpType::Int => param_decl_site(&callable, index).unwrap_or(span),
+        _ => span,
+    };
+    let value = ctx.load_local(local, Some(span));
+    emit_scalar_guard(
+        ctx, value, declared, &prefix, &suffix, span,
+        ScalarGuardEmit { release_on_refusal: false, also_release: Vec::new(), diagnostic_span },
+    );
+}
+
 /// Per-site options of [`emit_scalar_guard`].
 #[derive(Clone)]
 pub(crate) struct ScalarGuardEmit {

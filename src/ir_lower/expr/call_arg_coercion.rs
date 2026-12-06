@@ -2744,12 +2744,7 @@ pub(super) fn check_scalar_reference_local(
     if !crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared) {
         return;
     }
-    let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
-    let source = ctx.source_path().unwrap_or("unknown").to_string();
-    crate::ir_lower::expr::enum_argument_guards::check_reference_argument_value(
-        ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
-        &format!(", called in {source} on line {}", span.line),
-    );
+    super::scalar_param_guards::guard_reference_scalar_local(ctx, sig, index, &declared, local, span);
 }
 
 /// Checks the current value of `local`, bound to by-reference parameter `index`, against the
@@ -2760,12 +2755,21 @@ fn emit_reference_object_param_guard(
     let (declared, boundary) = match reference_param_check(ctx, sig, index) {
         Some(ReferenceParamCheck::Object(declared, boundary)) => (declared, boundary),
         Some(ReferenceParamCheck::Entry(declared)) => {
-            let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
-            let source = ctx.source_path().unwrap_or("unknown").to_string();
-            crate::ir_lower::expr::guard_reference_argument_value(
-                ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
-                &format!(", called in {source} on line {}", span.line),
-            );
+            if crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared) {
+                super::scalar_param_guards::guard_reference_scalar_local(
+                    ctx, sig, index, &declared, local, span,
+                );
+                crate::ir_lower::expr::enum_argument_guards::coerce_reference_scalar_in_place(
+                    ctx, &declared, local, Span::synthetic(),
+                );
+            } else {
+                let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
+                let source = ctx.source_path().unwrap_or("unknown").to_string();
+                crate::ir_lower::expr::guard_reference_argument_value(
+                    ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
+                    &format!(", called in {source} on line {}", span.line),
+                );
+            }
             return;
         }
         None => return,

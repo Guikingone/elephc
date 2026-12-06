@@ -65,14 +65,15 @@ fn guard_parameter_at(
         Expr::new(ExprKind::StringLiteral(" given".to_string()), span), span), span);
     throw_message(ctx, "TypeError", message, span);
     ctx.builder.position_at_end(ok);
-    bind_implicit_integer(ctx, ty, variable, span, true);
+    bind_implicit_integer(ctx, ty, variable, span, true, false);
 }
 
 /// Diagnoses and snapshots a selected integer conversion before a union erases its source tag.
 fn bind_implicit_integer(
     ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, variable: &Expr, span: Span, store: bool,
+    force_weak: bool,
 ) {
-    if crate::source::current_strict_types() { return; }
+    if crate::source::current_strict_types() && !force_weak { return; }
     let Some(condition) = crate::types::param_binding::runtime_int_binding_needs_diagnostics(ty, variable)
         else { return; };
     let ExprKind::Variable(name) = &variable.kind else {
@@ -487,14 +488,10 @@ pub(crate) fn check_reference_argument_value(
 ) {
     let span = Span::synthetic();
     let variable = Expr::new(ExprKind::Variable(local.to_string()), span);
-    // The caller's `strict_types` decides, as for a by-value parameter: no weak coercion, and
-    // only int-to-float widening.
-    let accepted = if crate::source::current_strict_types() {
-        crate::types::param_binding::runtime_strict_param_acceptance(ty, &variable)
-    } else {
-        accepts_type(ty, &variable, span)
-    };
-    let Some(accepted) = accepted else { return; };
+    // The callee-entry check serves calls no caller-side guard converted (callbacks, dynamic
+    // calls): php binds those weakly whatever this file declares, as the engine is the caller.
+    // A direct call is guarded in the caller under the caller's own `strict_types`.
+    let Some(accepted) = accepts_type(ty, &variable, span) else { return; };
     let accepted = lower_expr(ctx, &accepted);
     let ok = ctx.builder.create_named_block("ref.param.type.ok", Vec::new());
     let bad = ctx.builder.create_named_block("ref.param.type.bad", Vec::new());
@@ -514,7 +511,7 @@ pub(crate) fn check_reference_argument_value(
     ctx.builder.position_at_end(ok);
     // A fractional float bound to `int &$x` converts the variable with php's deprecation.
     if matches!(ty, PhpType::Int) {
-        bind_implicit_integer(ctx, ty, &variable, span, false);
+        bind_implicit_integer(ctx, ty, &variable, span, false, true);
     }
 }
 
@@ -527,7 +524,7 @@ pub(crate) fn reference_scalar_needs_entry_guard(ty: &PhpType) -> bool {
 /// Converts the value `local` holds to the scalar `ty` a by-reference parameter declares, in
 /// place, once the acceptance check passed: php binds `int &$x` to a variable holding `"12"` or
 /// `2.0` by converting the VARIABLE, so the caller reads `int(12)` afterwards.
-fn coerce_reference_scalar_in_place(
+pub(crate) fn coerce_reference_scalar_in_place(
     ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, local: &str, span: Span,
 ) {
     let (already, target) = match ty {
