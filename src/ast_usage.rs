@@ -24,6 +24,9 @@ use crate::parser::ast::{
     Program, StaticReceiver, Stmt, StmtKind,
 };
 
+/// Pseudo function name recorded for every unpacked argument (`f(...$args)`).
+pub(crate) const SPREAD_RENUMBER_REFERENCE: &str = "__elephc_spread_renumber";
+
 /// Function-reference summary for one AST subtree.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Usage {
@@ -773,11 +776,17 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         | ExprKind::Clone(inner)
         | ExprKind::ErrorSuppress(inner)
         | ExprKind::Print(inner)
-        | ExprKind::Spread(inner)
         | ExprKind::Reference(inner)
         | ExprKind::Cast { expr: inner, .. }
         | ExprKind::PtrCast { expr: inner, .. }
         | ExprKind::YieldFrom(inner) => scan_expr(inner, usage),
+        // An unpacked call argument can hold hash storage behind a list type, which the call
+        // renumbers through the `array_merge` prelude (`array_merge_prelude`), so a spread
+        // counts as a reference to it. The prelude inventory prunes it again when nothing calls it.
+        ExprKind::Spread(inner) => {
+            usage.functions.insert(php_symbol_key(SPREAD_RENUMBER_REFERENCE));
+            scan_expr(inner, usage);
+        }
         ExprKind::Runtime(runtime) => {
             for value in runtime.exprs() {
                 scan_expr(value, usage);
