@@ -465,6 +465,21 @@ pub(crate) fn guard_reference_argument_value(
     ty: &PhpType,
     suffix: &str,
 ) {
+    check_reference_argument_value(ctx, function, position, name, local, ty, suffix);
+    coerce_reference_scalar_in_place(ctx, ty, local, Span::synthetic());
+}
+
+/// The acceptance check of `guard_reference_argument_value` alone: a caller that converts the
+/// value itself, through a typed temporary it writes back, must not convert the local twice.
+pub(crate) fn check_reference_argument_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    function: &str,
+    position: usize,
+    name: &str,
+    local: &str,
+    ty: &PhpType,
+    suffix: &str,
+) {
     let span = Span::synthetic();
     let variable = Expr::new(ExprKind::Variable(local.to_string()), span);
     let Some(accepted) = accepts_type(ty, &variable, span) else { return; };
@@ -485,4 +500,35 @@ pub(crate) fn guard_reference_argument_value(
         literal(format!(" given{suffix}")), span), span);
     throw_message(ctx, "TypeError", message, span);
     ctx.builder.position_at_end(ok);
+}
+
+/// Whether a by-reference parameter declared as plain scalar `ty` checks and converts the value
+/// its caller's variable holds when that variable is `mixed`.
+pub(crate) fn reference_scalar_needs_entry_guard(ty: &PhpType) -> bool {
+    matches!(ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+}
+
+/// Converts the value `local` holds to the scalar `ty` a by-reference parameter declares, in
+/// place, once the acceptance check passed: php binds `int &$x` to a variable holding `"12"` or
+/// `2.0` by converting the VARIABLE, so the caller reads `int(12)` afterwards.
+fn coerce_reference_scalar_in_place(
+    ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, local: &str, span: Span,
+) {
+    let (already, target) = match ty {
+        PhpType::Int => ("is_int", CastType::Int),
+        PhpType::Float => ("is_float", CastType::Float),
+        PhpType::Str => ("is_string", CastType::String),
+        PhpType::Bool => ("is_bool", CastType::Bool),
+        _ => return,
+    };
+    let variable = Expr::new(ExprKind::Variable(local.to_string()), span);
+    let convert = Stmt::new(StmtKind::If {
+        condition: Expr::new(ExprKind::Not(Box::new(predicate(already, &variable, span))), span),
+        then_body: vec![Stmt::assign(local, Expr::new(ExprKind::Cast {
+            target, expr: Box::new(variable.clone()),
+        }, span))],
+        elseif_clauses: Vec::new(),
+        else_body: None,
+    }, span);
+    crate::ir_lower::stmt::lower_stmt(ctx, &convert);
 }

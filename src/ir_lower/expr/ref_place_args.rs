@@ -831,8 +831,14 @@ pub(super) fn lower_ref_place_function_call(
             return Some(result);
         }
     }
-    let (call_args, plans) =
-        prepare_ref_place_args_for(ctx, &sig, args, mb_variables, builtin_callee)?;
+    // The preparation checks a `mixed` variable bound to a scalar by-reference parameter, and
+    // its `TypeError` names the callee.
+    let outer_description = (!builtin_callee).then(|| ctx.call_description.replace(canonical.to_string()));
+    let prepared = prepare_ref_place_args_for(ctx, &sig, args, mb_variables, builtin_callee);
+    if let Some(previous) = outer_description {
+        ctx.call_description = previous;
+    }
+    let (call_args, plans) = prepared?;
     let result = lower_function_call(ctx, name, &call_args, expr);
     write_back_ref_place_args(ctx, plans);
     Some(result)
@@ -983,6 +989,13 @@ fn prepare_ref_place_args_for(
         } else {
             normalize_value_php_type(ctx.builder.value_php_type(read.value))
         };
+        if needs_adapter && !builtin_callee && !mb_variables {
+            if let ExprKind::Variable(local) = &place_arg.kind {
+                super::call_arg_coercion::check_scalar_reference_local(
+                    ctx, sig, param_index, local, place_arg.span,
+                );
+            }
+        }
         let read = if needs_adapter {
             crate::ir_lower::gradual_coercions::coerce_gradual_value_to_boundary(
                 ctx,

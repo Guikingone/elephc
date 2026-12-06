@@ -2315,6 +2315,22 @@ fn lower_body_into_function(
             }
             if by_ref && crate::ir_lower::expr::reference_parameter_needs_entry_guard(php_type) {
                 guards.push((display.clone(), position, name.clone(), php_type.clone()));
+            } else if let Some(scalar) = by_ref
+                .then(|| function.signature.as_ref())
+                .flatten()
+                .filter(|_| !variadic && *php_type == PhpType::Mixed)
+                .and_then(|signature| {
+                    // A plain scalar by-reference parameter the program widened to a boxed cell
+                    // (`int &$x` stored a string by another path) keeps its declaration: the
+                    // referenced value is checked, and converted in place, on entry.
+                    let at = signature.params.iter().position(|(candidate, _)| candidate == name)?;
+                    let expr = signature.param_type_exprs.get(at)?.as_ref()?;
+                    let declared = crate::ir_lower::context::type_expr_to_php_type(expr);
+                    crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared)
+                        .then_some(declared)
+                })
+            {
+                guards.push((display.clone(), position, name.clone(), scalar));
             } else if !variadic && php_type.declares_callable() {
                 // A declared `callable` keeps the PHP value it received, so PHP's binding
                 // check (`must be of type callable, T given`) runs here, on entry. A by-reference

@@ -154,6 +154,41 @@ $q = 1; lex2($q, "str"); var_dump($q);
     assert_eq!(out, "bool(true)\nint(3)\nint(3)\nint(2)\nstring(3) \"str\"\n");
 }
 
+/// A `mixed` variable bound to a plain scalar by-reference parameter is checked at the call: php
+/// raises `g(): Argument #N ($x) must be of type T, U given, called in F on line N` for a
+/// non-numeric string, null or an array, and converts a numeric string, a bool or a whole float
+/// in place (the caller reads the converted value afterwards).
+#[test]
+fn test_ref_param_scalar_entry_type_error_from_mixed_variable() {
+    let out = compile_and_run(
+        r#"<?php
+function g(int &$x): void { $x = $x . "" === "x" ? 0 : $x; }
+function r(int &$x): int { return $x + 1; }
+function t(string &$s): void { }
+function mk(mixed $v): mixed { return $v; }
+$s = mk("abc"); $ns = mk("12"); $fl = mk(2.0); $nu = mk(null); $arr = mk([1]); $b = mk(true); $i = mk(7);
+try { g($s); echo "ok\n"; } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+var_dump($s);
+try { g($nu); echo "ok\n"; } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+var_dump($nu);
+try { g($arr); echo "ok\n"; } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+try { var_dump(r($ns)); } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+var_dump($ns);
+try { var_dump(r($fl)); } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+var_dump($fl);
+try { var_dump(r($b)); } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+var_dump($b);
+try { t($i); echo "ok\n"; } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+var_dump($i);
+try { t($arr); echo "ok\n"; } catch (TypeError $e) { echo str_replace(__FILE__, 'F', $e->getMessage()), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "g(): Argument #1 ($x) must be of type int, string given, called in F on line 7\nstring(3) \"abc\"\ng(): Argument #1 ($x) must be of type int, null given, called in F on line 9\nNULL\ng(): Argument #1 ($x) must be of type int, array given, called in F on line 11\nint(13)\nint(12)\nint(3)\nint(2)\nint(2)\nint(1)\nok\nstring(1) \"7\"\nt(): Argument #1 ($s) must be of type string, array given, called in F on line 20\n"
+    );
+}
+
 /// A local that is by-ref bound, captured by reference, a list()/foreach target or stored a
 /// string on a branch, and a by-value parameter the body overwrites, stay unknown: the by-ref
 /// int parameter widens and reads back what php prints. A plain counting loop reads back an int.

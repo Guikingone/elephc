@@ -611,6 +611,21 @@ fn guard_boxed_object_reference_argument(
     if defer_reference_object_param_check(ctx, sig, index, arg) {
         return;
     }
+    // A plain scalar parameter (`int &$x`) given a `mixed` local, in a call that defers nothing:
+    // the value is checked, and converted in place, right here.
+    if let (Some(ReferenceParamCheck::Entry(declared)), ExprKind::Variable(name)) =
+        (reference_param_check(ctx, sig, index), &arg.kind)
+    {
+        if crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared)
+            && name != "this"
+            && !crate::names::is_generated_local_name(name)
+            && !name.starts_with("__eir_")
+            && ctx.local_type(name).codegen_repr() == PhpType::Mixed
+        {
+            emit_reference_object_param_guard(ctx, sig, index, name, arg.span);
+            return;
+        }
+    }
     let declared_object = match sig.params.get(index).map(|(_, ty)| ty) {
         Some(PhpType::Object(class_name)) => Some(class_name.as_str()),
         Some(PhpType::Mixed) => match sig.param_type_exprs.get(index).and_then(Option::as_ref) {
@@ -2675,7 +2690,11 @@ fn reference_param_check(
     if let Some(boundary) = crate::types::object_boundary::declared_object_boundary(&declared) {
         return Some(ReferenceParamCheck::Object(declared, boundary));
     }
-    crate::ir_lower::expr::reference_parameter_needs_entry_guard(&declared)
+    (crate::ir_lower::expr::reference_parameter_needs_entry_guard(&declared)
+        // A builtin's by-reference scalar is an output (`similar_text(.., float &$percent)`):
+        // php checks only a parameter whose source declaration spells a type.
+        || (crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared)
+            && sig.param_type_exprs.get(index).is_some_and(Option::is_some)))
         .then_some(ReferenceParamCheck::Entry(declared))
 }
 
@@ -2705,6 +2724,32 @@ fn defer_reference_object_param_check(
         reference_local: Some(name.clone()),
         callable: false,
     })
+}
+
+/// Checks a `mixed` variable bound to a plain scalar by-reference parameter that the caller
+/// converts through a typed temporary: php's `TypeError` for a value the declaration refuses,
+/// with the `, called in` suffix. The temporary's own cast performs the conversion.
+pub(super) fn check_scalar_reference_local(
+    ctx: &mut LoweringContext<'_, '_>, sig: &FunctionSig, index: usize, local: &str, span: Span,
+) {
+    if crate::names::is_generated_local_name(local) || local.starts_with("__eir_") || local == "this" {
+        return;
+    }
+    if ctx.local_type(local).codegen_repr() != PhpType::Mixed {
+        return;
+    }
+    let Some(ReferenceParamCheck::Entry(declared)) = reference_param_check(ctx, sig, index) else {
+        return;
+    };
+    if !crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared) {
+        return;
+    }
+    let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
+    let source = ctx.source_path().unwrap_or("unknown").to_string();
+    crate::ir_lower::expr::enum_argument_guards::check_reference_argument_value(
+        ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
+        &format!(", called in {source} on line {}", span.line),
+    );
 }
 
 /// Checks the current value of `local`, bound to by-reference parameter `index`, against the

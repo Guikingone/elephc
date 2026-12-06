@@ -221,6 +221,10 @@ fn signature_has_nominal_object_boundary(signature: &FunctionSig) -> bool {
             declares_nominal_object_boundary(ty)
                 || (signature.declared_params.get(index).copied().unwrap_or(false)
                     && declares_int_coercion_boundary(ty))
+                // A by-reference scalar checks the value its variable holds on entry.
+                || (signature.declared_params.get(index).copied().unwrap_or(false)
+                    && signature.ref_params.get(index).copied().unwrap_or(false)
+                    && matches!(ty, PhpType::Float | PhpType::Str | PhpType::Bool))
         })
 }
 
@@ -304,10 +308,13 @@ fn declaration_has_nominal_boundary(
     return_type: Option<&TypeExpr>,
 ) -> bool {
     return_type.is_some_and(type_expr_declares_nominal_object_boundary)
-        || params.iter().any(|(_, param_type, _, _)| {
+        || params.iter().any(|(_, param_type, _, by_ref)| {
             param_type.as_ref().is_some_and(|ty| {
                 type_expr_declares_nominal_object_boundary(ty)
                     || type_expr_declares_int_coercion_boundary(ty)
+                    // A by-reference scalar checks the value its variable holds on entry.
+                    || (*by_ref
+                        && matches!(ty, TypeExpr::Float | TypeExpr::Str | TypeExpr::Bool))
             })
         })
 }
