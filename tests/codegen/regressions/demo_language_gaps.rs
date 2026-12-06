@@ -819,6 +819,30 @@ echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), json_enc
     );
 }
 
+/// The undefined-property Warning names the object's own class, not the class whose method or
+/// function typed the receiver (php -n: `Q::$d` for a `Q` read through `P`).
+#[test]
+fn test_undefined_property_warning_names_the_runtime_class() {
+    let out = compile_and_run_capture(r#"<?php
+class P { public $d = 4; function clr() { unset($this->d); } function show() { return "[" . $this->d . "]"; } }
+class Q extends P { }
+class R extends Q { }
+function look(P $p) { return "<" . $p->d . ">"; }
+$q = new Q; $q->clr(); echo $q->show(), look($q), "\n";
+$r = new R; $r->clr(); echo $r->show(), look($r), "\n";
+$p = new P; $p->clr(); echo $p->show(), look($p), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let all = format!("{}{}", out.stdout, out.stderr);
+    let warnings: Vec<&str> = all.lines().filter(|line| line.starts_with("Warning:"))
+        .map(|line| line.split(" in ").next().unwrap()).collect();
+    assert_eq!(warnings, [
+        "Warning: Undefined property: Q::$d", "Warning: Undefined property: Q::$d",
+        "Warning: Undefined property: R::$d", "Warning: Undefined property: R::$d",
+        "Warning: Undefined property: P::$d", "Warning: Undefined property: P::$d",
+    ]);
+}
+
 /// A native `buffer<T>` local has no PHP value: eval code that reads, tests or writes its name
 /// gets the loud `Cannot use a value of type buffer as a PHP value` Error, not an undefined
 /// variable (and not a silent shadowing assignment). elephc-only type, so no php reference.

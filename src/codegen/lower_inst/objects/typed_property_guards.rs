@@ -236,6 +236,16 @@ pub(super) fn emit_property_read_state_guard(
         if ctx.row_mode {
             // A shared body of a table row names the receiver's class and the name at run time.
             super::dyn_prop_rows::emit_row_undefined_property_warning(ctx);
+        } else if !super::property_resolution::module_descendants(ctx, &slot.class_name).is_empty() {
+            // php names the object's own class (`Q::$d` for a `Q` reached through `P::show()`),
+            // so a receiver that a subclass can stand in for gives it at run time.
+            let result_reg = abi::int_result_reg(ctx.emitter);
+            if object_reg != result_reg {
+                abi::emit_reg_move(ctx.emitter, result_reg, object_reg);
+            }
+            super::mixed_property_reads::emit_undefined_property_warning_for_loaded_object(
+                ctx, &slot.property,
+            );
         } else {
             emit_undefined_property_warning(ctx, &slot.class_name, &slot.property);
         }
