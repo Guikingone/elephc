@@ -158,6 +158,9 @@ pub struct ElephcEvalScope {
     local_types: HashMap<String, crate::eval_ir::EvalParameterType>,
     native_storage_types: HashMap<String, crate::eval_ir::EvalParameterType>,
     native_detached_names: HashSet<String>,
+    /// PHP-visible native locals with no PHP value (a buffer, a packed record, a pointer), mapped
+    /// to the Error message any use of the name raises.
+    unrepresentable_names: HashMap<String, String>,
     aot_visible_names: HashSet<String>,
     global_aliases: HashMap<String, String>,
     /// Names bound to a per-function `static` slot, mapped to that slot's function key.
@@ -245,6 +248,7 @@ impl ElephcEvalScope {
             local_types: HashMap::new(),
             native_storage_types: HashMap::new(),
             native_detached_names: HashSet::new(),
+            unrepresentable_names: HashMap::new(),
             aot_visible_names: HashSet::new(),
             global_aliases: HashMap::new(),
             static_aliases: HashMap::new(),
@@ -273,6 +277,16 @@ impl ElephcEvalScope {
     pub(crate) fn set_native_storage_type(&mut self, name: String, ty: Option<crate::eval_ir::EvalParameterType>) {
         self.native_storage_types.remove(&name);
         if let Some(ty) = ty { self.native_storage_types.insert(name, ty); }
+    }
+
+    /// Records that a native local has no PHP value, with the Error message its use raises.
+    pub(crate) fn mark_unrepresentable(&mut self, name: String, message: String) {
+        self.unrepresentable_names.insert(name, message);
+    }
+
+    /// Returns the Error message for a name that is a native buffer/packed/pointer local.
+    pub(crate) fn unrepresentable_message(&self, name: &str) -> Option<&str> {
+        self.unrepresentable_names.get(name).map(String::as_str)
     }
 
     /// Remembers name detachment independently of a later present-value scope entry.

@@ -143,6 +143,13 @@ pub(in crate::interpreter) fn set_scope_cell(
     values: &mut impl RuntimeValueOps,
 ) -> Result<Vec<RuntimeCellHandle>, EvalStatus> {
     let name = name.into();
+    // Writing a native buffer/packed/pointer local's name would only shadow it with an unrelated
+    // eval variable the compiled code never sees; php-visible storage has no such value.
+    if let Some(message) = scope.unrepresentable_message(&name) {
+        let message = message.to_string();
+        if ownership == ScopeCellOwnership::Owned { let _ = eval_release_value(context, values, cell); }
+        return super::throwables::eval_throw_error(&message, context, values);
+    }
     if let Err(status) = validate_generic_local_contracts(scope, &name, cell, context, values) {
         if ownership == ScopeCellOwnership::Owned { let _ = eval_release_value(context, values, cell); }
         return Err(status);
@@ -203,6 +210,11 @@ pub(in crate::interpreter) fn set_owned_scope_cell(
     cell: RuntimeCellHandle,
     values: &mut impl RuntimeValueOps,
 ) -> Result<Vec<RuntimeCellHandle>, EvalStatus> {
+    if let Some(message) = scope.unrepresentable_message(&name) {
+        let message = message.to_string();
+        let _ = eval_release_value(context, values, cell);
+        return super::throwables::eval_throw_error(&message, context, values);
+    }
     if let Err(status) = validate_generic_local_contracts(scope, &name, cell, context, values) {
         let _ = eval_release_value(context, values, cell);
         return Err(status);

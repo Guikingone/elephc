@@ -819,6 +819,27 @@ echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), json_enc
     );
 }
 
+/// A native `buffer<T>` local has no PHP value: eval code that reads, tests or writes its name
+/// gets the loud `Cannot use a value of type buffer as a PHP value` Error, not an undefined
+/// variable (and not a silent shadowing assignment). elephc-only type, so no php reference.
+#[test]
+fn test_eval_over_a_buffer_local_raises_the_unrepresentable_error() {
+    let out = compile_and_run_capture(r#"<?php
+buffer_use($argc);
+function buffer_use(int $argc) {
+    $buf = buffer_new<int>(4);
+    $n = 5;
+    $codes = ['return isset($buf) ? "set" : "unset";', 'return $buf;', '$buf = 3; return "wrote";', 'return $n + 1;'];
+    foreach ($codes as $code) {
+        try { echo eval($code), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    }
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let message = "Error: Cannot use a value of type buffer as a PHP value; only its elements can be read and written\n";
+    assert_eq!(out.stdout, format!("{message}{message}{message}6\n"));
+}
+
 /// A closure bound to an ANCESTOR scope reaches the ancestor's private slot, not the same-named
 /// private its descendant redeclares, for read, write, isset and unset with a literal or a runtime
 /// property name; `unset($this->p)` in a closure written outside a class lowers at all.

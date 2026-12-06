@@ -111,6 +111,10 @@ fn eval_isset_arg_quiet(
     }
     if let EvalExpr::LoadVar(name) = arg {
         let Some(value) = visible_scope_cell(context, scope, name) else {
+            if let Some(message) = scope.unrepresentable_message(name) {
+                let message = message.to_string();
+                return crate::interpreter::throwables::eval_throw_error(&message, context, values);
+            }
             return Ok(false);
         };
         return Ok(!values.is_null(value)?);

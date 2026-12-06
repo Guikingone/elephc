@@ -513,6 +513,12 @@ fn eval_expr_with_result_ownership(
                         };
                     }
                 }
+                // A native buffer/packed/pointer local has no PHP value: using the name is the
+                // loud Error, never an undefined variable (`isset`, `??` and `@` included).
+                if let Some(message) = scope.unrepresentable_message(name) {
+                    let message = message.to_string();
+                    return super::throwables::eval_throw_error(&message, context, values);
+                }
                 // php: `Warning: Undefined variable $x`, and the value is still null -- an unset
                 // variable is a WARNING, never an error. 18 cases in the php-src sweep printed
                 // the right value and no diagnostic at all.
