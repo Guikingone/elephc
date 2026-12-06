@@ -643,8 +643,17 @@ PRELUDE_SOURCES: dict[str, tuple[tuple[tuple[str, ...], ...], str]] = {
         "crates/elephc-builtin-contract/src/catalog_data.rs",
     ),
     # `preg_grep` (`PhpModule::Pcre`), keyed by module ahead of its `system` area.
+    # `preg_filter` is `PhpModule::Pcre` too: the module key wins over its `system` area, and the
+    # function lives in `preg_array_prelude.rs` with its signature in `catalog_surfaces.rs`.
     "pcre": (
-        (("pcre_prelude.rs", "PCRE"),),
+        (
+            ("pcre_prelude.rs", "PCRE"),
+            (
+                "preg_array_prelude.rs",
+                "preg-array",
+                "crates/elephc-builtin-contract/src/catalog_surfaces.rs",
+            ),
+        ),
         "crates/elephc-builtin-contract/src/catalog_data.rs",
     ),
     "random": (
