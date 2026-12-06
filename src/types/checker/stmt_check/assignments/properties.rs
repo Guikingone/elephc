@@ -88,6 +88,9 @@ pub(super) fn check_property_assign(
     }
     if matches!(obj_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
         || untyped_parameter
+        // An interface-typed receiver names no layout either: the write is resolved on the
+        // run-time object, and a name no implementer declares creates a dynamic property.
+        || matches!(&obj_ty, PhpType::Object(name) if receiver_is_interface_only(checker, name))
     {
         scope_dynamic_storage::record_scope_dynamic_mixed_receiver_mutation(checker, property);
     }
