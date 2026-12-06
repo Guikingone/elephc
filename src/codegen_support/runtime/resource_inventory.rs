@@ -16,7 +16,7 @@ use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 use crate::codegen_support::RuntimeFeatures;
 
-/// Synthetic payload reserved for PHP's implicit default stream context, resource id 4.
+/// Synthetic payload reserved for PHP's implicit default stream context, resource id bound at its first use (`_default_context_id`).
 pub(crate) const DEFAULT_CONTEXT_PAYLOAD: i64 = (1_i64 << 62) - 1;
 
 /// Number of payload bytes in one append-only resource inventory node.
@@ -148,8 +148,9 @@ fn emit_reset_aarch64(emitter: &mut Emitter, features: RuntimeFeatures) {
     emitter.label("__rt_resource_inventory_reset_done");
     abi::emit_store_zero_to_symbol(emitter, "_resource_inventory_head", 0);
     abi::emit_store_zero_to_symbol(emitter, "_resource_inventory_tail", 0);
-    abi::emit_load_int_immediate(emitter, "x9", 5);
+    abi::emit_load_int_immediate(emitter, "x9", 4);
     abi::emit_store_reg_to_symbol(emitter, "x9", "_resource_id_next", 0);
+    abi::emit_store_zero_to_symbol(emitter, "_default_context_id", 0);
     emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore caller frame state
     emitter.instruction("add sp, sp, #32");                                     // release reset storage
     emitter.instruction("ret");                                                 // return with an empty inventory
@@ -316,9 +317,9 @@ fn emit_get_resources_aarch64(emitter: &mut Emitter) {
     }
 
     emitter.label("__rt_get_resources_context");
-    abi::emit_symbol_address(emitter, "x9", "_resource_inventory_head");
-    emitter.instruction("ldr x9, [x9]");                                        // any user resource implies PHP's default context exists
-    emitter.instruction("cbz x9, __rt_get_resources_nodes");                    // startup-only inventories contain no context id 4
+    abi::emit_symbol_address(emitter, "x9", "_default_context_id");
+    emitter.instruction("ldr x9, [x9]");                                        // the id PHP bound its default context to at first use, 0 while unbound
+    emitter.instruction("cbz x9, __rt_get_resources_nodes");                    // an unbound default context is not listed
     emitter.instruction("ldr x10, [sp, #0]");                                   // inspect requested resource type
     emitter.instruction("cmn x10, #1");                                         // all types include the default context
     emitter.instruction("b.eq __rt_get_resources_add_context");                 // add it before user resources to preserve PHP order
@@ -326,7 +327,8 @@ fn emit_get_resources_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.ne __rt_get_resources_nodes");                       // other filters skip the context
     emitter.label("__rt_get_resources_add_context");
     emitter.instruction("ldr x0, [sp, #8]");                                    // destination hash
-    emitter.instruction("mov x1, #4");                                          // PHP reserves resource id 4 for the default context
+    abi::emit_symbol_address(emitter, "x1", "_default_context_id");
+    emitter.instruction("ldr x1, [x1]");                                        // the id the default context was bound to
     abi::emit_load_int_immediate(emitter, "x2", DEFAULT_CONTEXT_PAYLOAD);
     emitter.instruction("mov x3, #10");                                         // subtype 10 = stream-context
     abi::emit_call_label(emitter, "__rt_resource_inventory_insert");
@@ -461,8 +463,9 @@ fn emit_reset_x86_64(emitter: &mut Emitter, features: RuntimeFeatures) {
     emitter.label("__rt_resource_inventory_reset_done_x86");
     abi::emit_store_zero_to_symbol(emitter, "_resource_inventory_head", 0);
     abi::emit_store_zero_to_symbol(emitter, "_resource_inventory_tail", 0);
-    abi::emit_load_int_immediate(emitter, "r10", 5);
+    abi::emit_load_int_immediate(emitter, "r10", 4);
     abi::emit_store_reg_to_symbol(emitter, "r10", "_resource_id_next", 0);
+    abi::emit_store_zero_to_symbol(emitter, "_default_context_id", 0);
     emitter.instruction("leave");                                               // release reset storage and restore rbp
     emitter.instruction("ret");                                                 // return with an empty inventory
 }
@@ -638,10 +641,10 @@ fn emit_get_resources_x86_64(emitter: &mut Emitter) {
     }
 
     emitter.label("__rt_get_resources_context_x86");
-    abi::emit_symbol_address(emitter, "r10", "_resource_inventory_head");
-    emitter.instruction("mov r10, QWORD PTR [r10]");                            // any user resource implies default context id 4
-    emitter.instruction("test r10, r10");                                       // is the inventory still startup-only?
-    emitter.instruction("jz __rt_get_resources_nodes_x86");                     // no context before a user resource exists
+    abi::emit_symbol_address(emitter, "r10", "_default_context_id");
+    emitter.instruction("mov r10, QWORD PTR [r10]");                            // the id PHP bound its default context to at first use, 0 while unbound
+    emitter.instruction("test r10, r10");                                       // is the default context bound?
+    emitter.instruction("jz __rt_get_resources_nodes_x86");                     // an unbound default context is not listed
     emitter.instruction("mov r11, QWORD PTR [rbp - 8]");                        // reload selector
     emitter.instruction("cmp r11, -1");                                         // all types include context
     emitter.instruction("je __rt_get_resources_add_context_x86");               // insert it before user resources
@@ -649,7 +652,8 @@ fn emit_get_resources_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jne __rt_get_resources_nodes_x86");                    // other filters skip context
     emitter.label("__rt_get_resources_add_context_x86");
     emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // destination hash
-    emitter.instruction("mov rdi, 4");                                          // reserved default-context id
+    abi::emit_symbol_address(emitter, "rdi", "_default_context_id");
+    emitter.instruction("mov rdi, QWORD PTR [rdi]");                            // the id the default context was bound to
     abi::emit_load_int_immediate(emitter, "rsi", DEFAULT_CONTEXT_PAYLOAD);
     emitter.instruction("mov rdx, 10");                                         // subtype 10 = stream-context
     abi::emit_call_label(emitter, "__rt_resource_inventory_insert");

@@ -64,7 +64,7 @@
 //!   structure: a descriptor is 3, a `DIR*` and a HashContext handle come from the
 //!   C allocator outside elephc's heap entirely. Hashing is the only mapping that
 //!   covers all three.
-//! - SLOT 0 OF THE VALUE ARRAY MEANS EMPTY. Ids start at 5, so a zero value word
+//! - SLOT 0 OF THE VALUE ARRAY MEANS EMPTY. Ids start at 4, so a zero value word
 //!   is unambiguous and the zero-initialized `.comm` needs no runtime setup pass.
 //! - PAYLOADS 0, 1 AND 2 ARE NEVER STORED. They are the standard streams, whose
 //!   ids PHP fixes at 1, 2 and 3 (`get_resource_id(STDIN)` is 1 under 8.5.6), and
@@ -117,6 +117,7 @@ const STD_STREAM_MAX_PAYLOAD: u64 = 2;
 
 /// Emits both resource-id entry points for the active target.
 pub(crate) fn emit_resource_ids(emitter: &mut Emitter) {
+    emit_default_context_ensure(emitter);
     match emitter.target.arch {
         Arch::AArch64 => {
             emit_resource_id_mint_aarch64(emitter);
@@ -125,6 +126,54 @@ pub(crate) fn emit_resource_ids(emitter: &mut Emitter) {
         Arch::X86_64 => {
             emit_resource_id_mint_x86_64(emitter);
             emit_resource_id_of_x86_64(emitter);
+        }
+    }
+}
+
+/// Emits `__rt_default_context_ensure`: binds PHP's default stream context to its resource id the
+/// first time an opener runs without a context, exactly where PHP allocates it.
+///
+/// Every register is preserved. The common case (already bound) is a load, a compare and a
+/// return; nothing on the opener's path costs more than that next to the open itself.
+fn emit_default_context_ensure(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: default_context_ensure (php allocates the default context at first use) ---");
+    emitter.label_global("__rt_default_context_ensure");
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("stp x9, x10, [sp, #-32]!");                    // preserve the address and value scratch pair
+            emitter.instruction("str x11, [sp, #16]");                          // preserve the cursor-address scratch
+            abi::emit_symbol_address(emitter, "x9", "_default_context_id");
+            emitter.instruction("ldr x10, [x9]");                               // the id the default context is bound to, 0 while unbound
+            emitter.instruction("cbnz x10, __rt_default_context_ensure_done");  // bound: nothing to do
+            abi::emit_symbol_address(emitter, "x11", "_resource_id_next");
+            emitter.instruction("ldr x10, [x11]");                              // the next never-used resource id
+            emitter.instruction("str x10, [x9]");                               // the default context takes it
+            emitter.instruction("add x10, x10, #1");                            // advance the never-used id cursor
+            emitter.instruction("str x10, [x11]");                              // publish the advanced cursor
+            emitter.label("__rt_default_context_ensure_done");
+            emitter.instruction("ldr x11, [sp, #16]");                          // restore the cursor-address scratch
+            emitter.instruction("ldp x9, x10, [sp], #32");                      // restore the address and value scratch pair
+            emitter.instruction("ret");                                         // return with every register untouched
+        }
+        Arch::X86_64 => {
+            emitter.instruction("push r10");                                    // preserve the address scratch
+            emitter.instruction("push r11");                                    // preserve the value scratch
+            abi::emit_symbol_address(emitter, "r10", "_default_context_id");
+            emitter.instruction("mov r11, QWORD PTR [r10]");                    // the id the default context is bound to, 0 while unbound
+            emitter.instruction("test r11, r11");                               // is it bound already?
+            emitter.instruction("jnz __rt_default_context_ensure_done");        // bound: nothing to do
+            emitter.instruction("push rax");                                    // preserve the caller's rax
+            abi::emit_symbol_address(emitter, "r11", "_resource_id_next");
+            emitter.instruction("mov rax, QWORD PTR [r11]");                    // the next never-used resource id
+            emitter.instruction("mov QWORD PTR [r10], rax");                    // the default context takes it
+            emitter.instruction("add rax, 1");                                  // advance the never-used id cursor
+            emitter.instruction("mov QWORD PTR [r11], rax");                    // publish the advanced cursor
+            emitter.instruction("pop rax");                                     // restore the caller's rax
+            emitter.label("__rt_default_context_ensure_done");
+            emitter.instruction("pop r11");                                     // restore the value scratch
+            emitter.instruction("pop r10");                                     // restore the address scratch
+            emitter.instruction("ret");                                         // return with every register untouched
         }
     }
 }
@@ -217,7 +266,14 @@ fn emit_resource_id_of_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b __rt_resource_id_of_done");                          // closed handles never consult or mint into the table
 
     emitter.label("__rt_resource_id_of_context");
-    emitter.instruction("mov x0, #4");                                          // PHP reserves id 4 for its implicit default stream context
+    abi::emit_symbol_address(emitter, "x11", "_default_context_id");
+    emitter.instruction("ldr x0, [x11]");                                       // the id PHP bound its default stream context to at first use
+    emitter.instruction("cbnz x0, __rt_resource_id_of_done");                   // bound: that is its id
+    abi::emit_symbol_address(emitter, "x13", "_resource_id_next");
+    emitter.instruction("ldr x0, [x13]");                                       // unbound: PHP allocates the context now, taking the next id
+    emitter.instruction("str x0, [x11]");                                       // remember it as the default context's id
+    emitter.instruction("add x9, x0, #1");                                      // advance the never-used id cursor
+    emitter.instruction("str x9, [x13]");                                       // publish the advanced cursor
     emitter.instruction("b __rt_resource_id_of_done");                          // the synthetic context never enters the payload hash
 
     emitter.label("__rt_resource_id_of_lookup");
@@ -374,7 +430,16 @@ fn emit_resource_id_of_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_resource_id_of_done_x86");                    // closed handles never consult or mint into the table
 
     emitter.label("__rt_resource_id_of_context_x86");
-    emitter.instruction("mov rax, 4");                                          // PHP reserves id 4 for its implicit default stream context
+    abi::emit_symbol_address(emitter, "r10", "_default_context_id");
+    emitter.instruction("mov rax, QWORD PTR [r10]");                            // the id PHP bound its default stream context to at first use
+    emitter.instruction("test rax, rax");                                       // is it bound already?
+    emitter.instruction("jnz __rt_resource_id_of_done_x86");                    // bound: that is its id
+    abi::emit_symbol_address(emitter, "r11", "_resource_id_next");
+    emitter.instruction("mov rax, QWORD PTR [r11]");                            // unbound: PHP allocates the context now, taking the next id
+    emitter.instruction("mov QWORD PTR [r10], rax");                            // remember it as the default context's id
+    emitter.instruction("add rax, 1");                                          // advance the never-used id cursor
+    emitter.instruction("mov QWORD PTR [r11], rax");                            // publish the advanced cursor
+    emitter.instruction("sub rax, 1");                                          // answer the id just taken
     emitter.instruction("jmp __rt_resource_id_of_done_x86");                    // the synthetic context never enters the payload hash
 
     emitter.label("__rt_resource_id_of_lookup_x86");

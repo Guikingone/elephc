@@ -1042,14 +1042,17 @@ pub(crate) fn emit_runtime_data_fixed(
     // object is `#1`, so the pool starts at 1 and handle 0 is reserved to mean
     // "this block never acquired a handle".
     out.push_str(".globl _obj_handle_next\n_obj_handle_next:\n    .quad 1\n");
-    // `_resource_id_next` is the never-used PHP RESOURCE id cursor. It starts at 5,
-    // not at 1, and that number is measured rather than chosen: under PHP 8.5.6 CLI
-    // the three standard streams occupy ids 1..3 (`get_resource_id(STDIN|STDOUT|STDERR)`
-    // returns 1, 2, 3), id 4 is consumed by the SAPI before user code runs, and the
-    // first resource a script opens is therefore id 5 — identically for `php file.php`
-    // and for `php -r`. elephc already renders STDIN/STDOUT/STDERR as 1/2/3, so
-    // starting user resources at 5 reproduces reference numbering end to end.
-    out.push_str(".globl _resource_id_next\n_resource_id_next:\n    .quad 5\n");
+    // `_resource_id_next` is the never-used PHP RESOURCE id cursor. It starts at 4, not at 1,
+    // and that number is measured rather than chosen: under PHP 8.5.6 CLI the three standard
+    // streams occupy ids 1..3 (`get_resource_id(STDIN|STDOUT|STDERR)` returns 1, 2, 3).
+    // elephc already renders STDIN/STDOUT/STDERR as 1/2/3.
+    // php allocates its default stream context lazily, at the first opener that is not handed a
+    // context, and it takes the next id then: a program that creates a context before any
+    // opener sees that context as id 4, and the default as 5. `_default_context_id` is the id
+    // the default context was bound to, 0 while unbound; so the cursor starts at 4 and the
+    // first plain `fopen()` still reports 5 because it binds the default first.
+    out.push_str(".globl _resource_id_next\n_resource_id_next:\n    .quad 4\n");
+    out.push_str(".globl _default_context_id\n_default_context_id:\n    .quad 0\n");
     out.push_str(".globl _resource_id_skip\n_resource_id_skip:\n    .quad 0\n");
     out.push_str(&format!(".globl _heap_max\n_heap_max:\n    .quad {}\n", heap_size));
     out.push_str(&format!(

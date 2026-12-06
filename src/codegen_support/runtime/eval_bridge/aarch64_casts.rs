@@ -327,7 +327,10 @@ pub(super) fn emit_aarch64_casts(emitter: &mut Emitter) {
     emitter.instruction("b __rt_mixed_from_value");                             // box the integer payload and return to Rust
 
     label_c_global(emitter, "__elephc_eval_value_resource");
-    emitter.instruction("mov x1, x0");                                          // move the C resource id into the mixed payload slot
+    emitter.instruction("str x30, [sp, #-16]!");                                // keep the return address across the ensure call
+    emitter.instruction("bl __rt_default_context_ensure");                      // php binds its default context's id before the first stream resource of a run
+    emitter.instruction("ldr x30, [sp], #16");                                  // restore the return address for the tail call
+    emitter.instruction("mov x1, x0");                                         // move the C resource id into the mixed payload slot
     emitter.instruction("mov x0, #9");                                          // runtime tag 9 = resource
     emitter.instruction("mov x2, xzr");                                         // resource payloads do not use a high word
     emitter.instruction("b __rt_mixed_from_value");                             // box the resource payload and return to Rust

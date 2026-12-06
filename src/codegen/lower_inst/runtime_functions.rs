@@ -100,6 +100,18 @@ fn stream_context_operand(inst: &Instruction, target: RuntimeFnId) -> Option<usi
     (index < inst.operands.len()).then_some(index)
 }
 
+/// Whether the call is an opener whose `$context` parameter was left out: php allocates its
+/// default stream context at that moment, so it takes the next resource id then.
+fn opener_without_context(inst: &Instruction, target: RuntimeFnId) -> bool {
+    let name = target.as_eir();
+    if name.starts_with("stream_context_") || name == "stream_socket_enable_crypto" {
+        return false;
+    }
+    crate::builtins::registry::lookup(name)
+        .and_then(|def| def.params.iter().position(|(param, _)| param == "context"))
+        .is_some_and(|index| index >= inst.operands.len())
+}
+
 /// Lowers one typed runtime function. A call that passes a `$context` runs with that context's
 /// options and notification callback active (`with_active_context`), so every consumer of the
 /// active slots -- the http request builder, the socket option readers, the notification shim --
@@ -122,6 +134,9 @@ pub(super) fn lower(
             }
             Ok(())
         });
+    }
+    if opener_without_context(inst, target) {
+        crate::codegen_support::abi::emit_call_label(ctx.emitter, "__rt_default_context_ensure");
     }
     lower_promoted_or_static(ctx, inst, target)
 }

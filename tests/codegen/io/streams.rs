@@ -6027,6 +6027,52 @@ echo json_encode(stream_context_get_options(stream_context_get_default()));
     }
 }
 
+/// php allocates its default stream context lazily, at the first opener without a context, and it
+/// takes the next resource id then: a context created first is 4 and the next plain fopen 6; a
+/// plain fopen first is 5. Output is `php -n` 8.5.6.
+#[test]
+fn test_default_stream_context_takes_its_resource_id_at_first_use() {
+    let context_first = r#"<?php
+$c = stream_context_create();
+echo get_resource_id($c), "\n";
+$f = fopen(__FILE__, 'r');
+echo get_resource_id($f), "\n";
+$d = stream_context_get_default();
+echo get_resource_id($d), "\n";
+$g = fopen(__FILE__, 'r', false, $c);
+echo get_resource_id($g), "\n";
+$c2 = stream_context_create();
+echo get_resource_id($c2), "\n";
+$h = opendir('.');
+echo get_resource_id($h), "\n";
+var_dump($d);
+"#;
+    assert_eq!(
+        compile_and_run(context_first),
+        "4\n6\n5\n7\n8\n9\nresource(5) of type (stream-context)\n"
+    );
+    let plain_first = r#"<?php
+$f = fopen(__FILE__, 'r');
+echo get_resource_id($f), "\n";
+$c = stream_context_create();
+echo get_resource_id($c), "\n";
+$d = stream_context_get_default();
+echo get_resource_id($d), "\n";
+$t = tmpfile();
+echo get_resource_id($t), "\n";
+"#;
+    assert_eq!(compile_and_run(plain_first), "5\n6\n4\n7\n");
+    let tmpfile_first = r#"<?php
+$t = tmpfile();
+echo get_resource_id($t), "\n";
+$f = fopen(__FILE__, 'r');
+echo get_resource_id($f), "\n";
+$c = stream_context_create();
+echo get_resource_id($c), "\n";
+"#;
+    assert_eq!(compile_and_run(tmpfile_first), "4\n6\n7\n");
+}
+
 /// A socket stream keeps the context it was opened with: `stream_context_get_options($stream)`
 /// answers with it, a stream opened without one answers `[]`. Output is `php -n` 8.5.6.
 #[test]
