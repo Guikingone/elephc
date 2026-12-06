@@ -424,7 +424,8 @@ impl Rewriter {
             // trace must not list (php lists only the arguments passed), or the objects the
             // callee stored through it outlive the unwind until the exception dies.
             used: (self.capture_all_frames
-                || params.iter().any(|(_, _, default, by_ref)| *by_ref && default.is_some()))
+                || (!self.detect_only
+                    && params.iter().any(|(_, _, default, by_ref)| *by_ref && default.is_some())))
                 && !opts_out
                 && !(params.len() + 2
                     > crate::codegen_support::runtime::GENERATOR_START_ARGS_MAX as usize
