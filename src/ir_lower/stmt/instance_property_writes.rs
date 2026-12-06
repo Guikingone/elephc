@@ -250,7 +250,12 @@ pub(super) fn lower_property_assign(
     if plain_write && !unset_slot_guard {
         use crate::ir_lower::erased_writes::{self as erased, Form};
         if erased::eligible(ctx, receiver.value, &Form::Assign, property, None, Some(lowered_value)) {
+            // The helper only borrows its operands and the receiver guard has retired its own
+            // record, so an owning RHS is rooted here: the replaced value's destructor can throw
+            // out of the helper, and the temporary would otherwise never be released.
+            let source_pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[lowered_value.value], span);
             erased::call(ctx, receiver.value, Form::Assign, None, property, None, Some(lowered_value), span);
+            crate::ir_lower::expr::unpin_in_flight_owners(ctx, source_pins, span);
             // The inline store adopts or copies an owning source and then releases it; the helper
             // received a box of its own, so the source is released here.
             if ctx.value_is_owning_temporary(lowered_value) {
