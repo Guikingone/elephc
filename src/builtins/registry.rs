@@ -176,6 +176,19 @@ pub fn lookup(name: &str) -> Option<&'static BuiltinDef> {
     registry().get(&lower)
 }
 
+/// Whether parameter `index` of `def` is a by-value array operand of an array builtin.
+///
+/// The catalog types some array parameters `mixed` (`array_search()`'s haystack), so a parameter
+/// php names as an array operand of an Array-area builtin counts too. An `iterable` argument
+/// there is accepted and checked when the call runs.
+pub fn is_array_only_param(def: &BuiltinDef, index: usize) -> bool {
+    let Some(param) = def.spec.params.get(index) else { return false };
+    !param.by_ref
+        && (matches!(param.ty, elephc_builtin_contract::TypeSpec::Array)
+            || (def.spec.area == elephc_builtin_contract::Area::Array
+                && matches!(param.name, "array" | "array1" | "array2" | "arrays" | "haystack")))
+}
+
 /// Looks up the AOT binding for a boxed-runtime builtin without PHP-name dispatch.
 ///
 /// The map is derived from the same shared contract ID used by Magician. Implemented

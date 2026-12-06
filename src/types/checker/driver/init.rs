@@ -133,6 +133,7 @@ impl Checker {
             demotable_runtime_faults: false,
             tolerating_runtime_faults_in: None,
             tolerable_fault_spans: HashSet::default(),
+            iterable_as_mixed_spans: HashSet::default(),
             body_tolerated_faults: Vec::new(),
             tolerated_runtime_faults: Vec::new(),
             current_method_is_static: false,

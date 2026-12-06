@@ -9,6 +9,53 @@
 
 use super::*;
 
+/// Boxes an `iterable` operand that reaches an array-only builtin parameter.
+///
+/// php accepts the call and raises `TypeError: f(): Argument #N ($x) must be of type array,
+/// ArrayIterator given` when the iterable is a Traversable. A boxed value takes the boxed path
+/// every array builtin already has for a `mixed` argument, whose runtime tag guard raises exactly
+/// that error and runs the array code for a real array, so one conversion here serves every
+/// builtin instead of an `Iterable` arm in each lowering. The boxed value is checked and handed
+/// over as the hash storage every array builtin accepts, with the `name(): Argument #N ($param)`
+/// prefix php's message carries. By-reference parameters keep their storage.
+pub(super) fn box_iterable_array_operands(
+    ctx: &mut LoweringContext<'_, '_>,
+    def: &crate::builtins::registry::BuiltinDef,
+    operands: &mut [crate::ir::ValueId],
+    span: Span,
+) {
+    for (index, operand) in operands.iter_mut().enumerate() {
+        let Some(param) = def.spec.params.get(index) else { break };
+        if !crate::builtins::registry::is_array_only_param(def, index) {
+            continue;
+        }
+        if ctx.builder.value_php_type(*operand).codegen_repr() != PhpType::Iterable {
+            continue;
+        }
+        let ir_type = crate::ir_lower::context::value_ir_type(&PhpType::Iterable);
+        let boxed = ctx.box_value_as_mixed(
+            LoweredValue { value: *operand, ir_type },
+            PhpType::Mixed,
+            Some(span),
+        );
+        let context = format!("{}(): Argument #{} (${})", def.name, index + 1, param.name);
+        // The checked conversion raises php's TypeError for a Traversable; its hash is dropped and
+        // the builtin keeps the boxed operand, whose array path every array builtin has.
+        let boxed_value = LoweredValue { value: boxed.value, ir_type: boxed.ir_type };
+        let context_data = ctx.intern_string(&context);
+        let checked = ctx.emit_value(
+            Op::MixedToHash,
+            vec![boxed.value],
+            Some(crate::ir::Immediate::Data(context_data)),
+            PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) },
+            Op::MixedToHash.default_effects(),
+            Some(span),
+        );
+        crate::ir_lower::ownership::release_if_owned(ctx, checked, Some(span));
+        *operand = boxed_value.value;
+    }
+}
+
 /// Reports source-located storage incompatibility when boxed parameters reach a typed hash push.
 pub(super) fn validate_typed_array_push_operands(
     ctx: &LoweringContext<'_, '_>, def: &crate::builtins::registry::BuiltinDef,

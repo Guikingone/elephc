@@ -41,6 +41,12 @@ impl Checker {
     /// validation, and optimizer-visible type metadata.
     pub fn infer_type(&mut self, expr: &Expr, env: &TypeEnv) -> Result<PhpType, CompileError> {
         let result = self.infer_type_of_kind(expr, env);
+        if !self.iterable_as_mixed_spans.is_empty()
+            && matches!(result, Ok(PhpType::Iterable))
+            && self.iterable_as_mixed_spans.contains(&expr.span)
+        {
+            return Ok(PhpType::Mixed);
+        }
         match result {
             Err(error)
                 if self.tolerating_runtime_faults_in.is_some()

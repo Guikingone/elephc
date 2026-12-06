@@ -610,6 +610,32 @@ echo probe(new ArrayIterator([1])), "\n";
     assert_eq!(out.stdout, "1,3\n2\ntrue\nin_array(): Argument #2 ($haystack) must be of type array, ArrayIterator given\n");
 }
 
+/// One guard serves every array-only builtin that receives an `iterable`: an array runs the
+/// builtin, a Traversable raises php's TypeError naming the parameter and the class.
+#[test]
+fn test_array_builtins_over_iterable_parameters_raise_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function a1(iterable $c) { try { return array_search(1, $c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a2(iterable $c) { try { return array_values($c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a3(iterable $c) { try { return array_flip($c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a4(iterable $c) { try { return array_key_exists(0, $c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a5(iterable $c) { try { return array_sum($c); } catch (\TypeError $e) { return $e->getMessage(); } }
+foreach ([[1, 2], new ArrayIterator([1, 2])] as $c) {
+    echo json_encode(a1($c)), json_encode(a2($c)), json_encode(a3($c)), json_encode(a4($c)), json_encode(a5($c)), "\n";
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "0[1,2]{\"1\":0,\"2\":1}true3\n\
+         \"array_search(): Argument #2 ($haystack) must be of type array, ArrayIterator given\"\
+         \"array_values(): Argument #1 ($array) must be of type array, ArrayIterator given\"\
+         \"array_flip(): Argument #1 ($array) must be of type array, ArrayIterator given\"\
+         \"array_key_exists(): Argument #2 ($array) must be of type array, ArrayIterator given\"\
+         \"array_sum(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n"
+    );
+}
+
 /// `[&$this->pauseExpiry, ..., &$this->remaining, &$this->info]` (symfony/http-client's
 /// `NativeResponse::open()`) shares a `float`, a `?int` and an `array` property with the literal:
 /// writes through the slots reach the properties, and a by-value destructure copies them. Only

@@ -29,7 +29,7 @@ pub(crate) fn union_member_is_countable_array(ty: &PhpType) -> bool {
 /// member can be an array; lowering retains the runtime tag guard for the non-array branches.
 pub(crate) fn array_arg_is_gradually_acceptable(ty: &PhpType) -> bool {
     match ty {
-        PhpType::Array(_) | PhpType::AssocArray { .. } | PhpType::Mixed => true,
+        PhpType::Array(_) | PhpType::AssocArray { .. } | PhpType::Mixed | PhpType::Iterable => true,
         // A boxed union lowers as a Mixed cell whatever its members, and the boxed path raises
         // php's `TypeError` at run time for a payload that is not an array: `int|string` at
         // `array_values()` compiles, as php compiles it. A compact nullable (`?int`) has no boxed
@@ -53,7 +53,7 @@ pub(crate) fn array_arg_is_gradually_acceptable(ty: &PhpType) -> bool {
 /// error, exactly as `count()` treats it.
 pub(crate) fn boxed_value_may_hold_array(ty: &PhpType) -> bool {
     match ty {
-        PhpType::Mixed => true,
+        PhpType::Mixed | PhpType::Iterable => true,
         PhpType::Union(members) => members.iter().any(union_member_is_countable_array),
         _ => false,
     }
