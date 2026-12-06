@@ -110,3 +110,59 @@ $n = 4; t_null($n); var_dump($n);
 array(1) {\n  [0]=>\n  int(1)\n}\narray(1) {\n  [0]=>\n  int(1)\n}\n"
     );
 }
+
+/// A cursor stored from a local that is only ever an int stays a raw int cell, and a local that
+/// may hold a string widens the parameter: both read back as php prints them.
+#[test]
+fn test_ref_param_store_from_typed_local() {
+    let out = compile_and_run(
+        r#"<?php
+function lex(string $s, int &$i): int {
+    $j = $i;
+    while ($j < strlen($s) && $s[$j] !== ',') { $j = $j + 1; }
+    $i = $j;
+    return $j;
+}
+function lex2(int &$i, $m) {
+    $j = $i;
+    if ($m) { $j = $m; }
+    $i = $j;
+}
+$p = 0; lex("ab,c", $p); var_dump($p);
+$q = 1; lex2($q, "str"); var_dump($q);
+"#,
+    );
+    assert_eq!(out, "int(2)\nstring(3) \"str\"\n");
+}
+
+/// A local that is by-ref bound, captured by reference, a list()/foreach target or stored a
+/// string on a branch, and a by-value parameter the body overwrites, stay unknown: the by-ref
+/// int parameter widens and reads back what php prints. A plain counting loop reads back an int.
+#[test]
+fn test_ref_param_store_from_unprovable_local() {
+    let out = compile_and_run(
+        r#"<?php
+function byref(&$z) { $z = "s"; }
+function a(int &$i, $m) { $j = 5; byref($j); $i = $j; }
+function b(int &$i) { $j = 5; $r =& $j; $r = "x"; $i = $j; }
+function c(int &$i) { $j = 5; $f = function () use (&$j) { $j = "cap"; }; $f(); $i = $j; }
+function d(int &$i, array $p) { $j = 5; [$j] = $p; $i = $j; }
+function e(int &$i, array $p) { $j = 5; foreach ($p as $j) {} $i = $j; }
+function f(int &$i, $m) { if ($m) { $j = "late"; } $i = $j; }
+function g(int &$i, int $x) { $x = "str"; $i = $x; }
+function h(int &$i, string $s) { $cur = $i; $n = strlen($s); while ($cur < $n) { $cur = $cur + 1; } $i = $cur; }
+$v=1; a($v,1); var_dump($v);
+$v=1; b($v); var_dump($v);
+$v=1; c($v); var_dump($v);
+$v=1; d($v,["l"]); var_dump($v);
+$v=1; e($v,["l"]); var_dump($v);
+$v=1; f($v,1); var_dump($v);
+$v=1; g($v,2); var_dump($v);
+$v=1; h($v,"abcd"); var_dump($v);
+"#,
+    );
+    assert_eq!(
+        out,
+        "string(1) \"s\"\nstring(1) \"x\"\nstring(3) \"cap\"\nstring(1) \"l\"\nstring(1) \"l\"\nstring(4) \"late\"\nstring(3) \"str\"\nint(4)\n"
+    );
+}

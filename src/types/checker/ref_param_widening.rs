@@ -627,6 +627,8 @@ impl Checker {
         // having a boxed representation — `?string &$args` assigned `explode`'s array is exactly
         // `ProxyHelper::exportParameters`, whose cell is boxed already and whose BINDING the
         // checker still refuses.
+        let locals =
+            self.infer_scalar_locals(params, body, scope.split_once("::").map(|(class, _)| class));
         for (name, declared) in by_ref_declared {
             let aliases: &[String] = alias_groups
                 .iter()
@@ -635,6 +637,8 @@ impl Checker {
             let store_ctx = StoreCtx {
                 params,
                 class: scope.split_once("::").map(|(class, _)| class),
+                locals: &locals.types,
+                unreliable: &locals.unreliable,
             };
             let values: Vec<&Expr> = std::iter::once(name)
                 .chain(aliases.iter().map(String::as_str))
@@ -773,13 +777,36 @@ impl Checker {
     /// surrounding flow — a literal, a cast, a concatenation, a container literal, a constructor,
     /// and a call whose signature is already registered (every builtin, and a user function or
     /// method that DECLARED its return type).
-    fn stored_value_type(&self, value: &Expr, ctx: &StoreCtx<'_>) -> Option<PhpType> {
+    pub(super) fn stored_value_type(&self, value: &Expr, ctx: &StoreCtx<'_>) -> Option<PhpType> {
         use crate::parser::ast::BinOp;
         match &value.kind {
             // A parameter reads as its DECLARED type: the call boundary validated it on entry.
             ExprKind::Variable(name) => {
+                if let Some(local) = ctx.locals.get(name) {
+                    return Some(local.clone());
+                }
+                if ctx.unreliable.contains(name) {
+                    return None;
+                }
                 let (_, type_expr, _) = ctx.params.iter().find(|(param, _, _)| param == name)?;
                 self.resolve_type_expr(type_expr.as_ref()?, value.span).ok()
+            }
+            // A method with a DECLARED return type: `$this->m()`, `self::m()`, `Foo::m()`.
+            ExprKind::MethodCall { object, method, .. } if matches!(object.kind, ExprKind::This) => {
+                let sig = self.classes.get(ctx.class?)?.methods.get(&php_symbol_key(method))?;
+                (sig.declared_return && !sig.by_ref_return).then(|| sig.return_type.clone())
+            }
+            ExprKind::StaticMethodCall { receiver, method, .. } => {
+                use crate::parser::ast::StaticReceiver;
+                let class = match receiver {
+                    StaticReceiver::Named(name) => name.as_str().trim_start_matches('\\').to_string(),
+                    StaticReceiver::Self_ | StaticReceiver::Static => ctx.class?.to_string(),
+                    _ => return None,
+                };
+                let info = self.classes.get(&class)?;
+                let key = php_symbol_key(method);
+                let sig = info.static_methods.get(&key).or_else(|| info.methods.get(&key))?;
+                (sig.declared_return && !sig.by_ref_return).then(|| sig.return_type.clone())
             }
             ExprKind::BinaryOp { left, op, right } => match op {
                 BinOp::Add | BinOp::Sub | BinOp::Mul => {
@@ -887,9 +914,14 @@ impl Checker {
 
 /// What the body around a store lets [`Checker::stored_value_type`] read off the syntax: the
 /// parameters' declarations, and the class a `$this->p` read names.
-struct StoreCtx<'a> {
-    params: &'a [(String, Option<TypeExpr>, bool)],
-    class: Option<&'a str>,
+pub(super) struct StoreCtx<'a> {
+    pub(super) params: &'a [(String, Option<TypeExpr>, bool)],
+    pub(super) class: Option<&'a str>,
+    /// Plain locals and by-value parameters whose scalar type the body's own stores prove
+    /// (`Checker::infer_scalar_locals`).
+    pub(super) locals: &'a HashMap<String, PhpType>,
+    /// By-value parameters the body overwrites or hands away: their declaration says nothing.
+    pub(super) unreliable: &'a crate::fast_hash::FastSet<String>,
 }
 
 /// For each by-reference parameter, the locals a `$a =& $b` between plain locals links to it, in
