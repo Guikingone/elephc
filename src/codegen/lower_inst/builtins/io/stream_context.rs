@@ -389,6 +389,8 @@ pub(crate) fn lower_stream_context_get_params(
     let context = expect_operand(inst, 0)?;
     with_active_context(ctx, context, |ctx| {
         let (key, key_len) = ctx.data.add_string(b"options");
+        let (note_key, note_len) = ctx.data.add_string(b"notification");
+        let no_note = ctx.next_label("scgp_no_note");
         let have = ctx.next_label("scgp_have");
         let set = ctx.next_label("scgp_set");
         match ctx.emitter.target.arch {
@@ -397,6 +399,19 @@ pub(crate) fn lower_stream_context_get_params(
                 ctx.emitter.instruction("mov x1, #7");                          // Mixed values
                 abi::emit_call_label(ctx.emitter, "__rt_hash_new");
                 abi::emit_push_reg(ctx.emitter, "x0");
+                abi::emit_symbol_address(ctx.emitter, "x9", "_stream_notification_callback");
+                ctx.emitter.instruction("ldr x0, [x9]");                        // the active context's notification value (a Mixed cell)
+                ctx.emitter.instruction(&format!("cbz x0, {}", no_note));       // none registered
+                abi::emit_call_label(ctx.emitter, "__rt_incref");               // the params hash owns its own reference
+                ctx.emitter.instruction("mov x3, x0");                          // value_lo = the cell
+                ctx.emitter.instruction("mov x4, #0");                          // value_hi unused
+                ctx.emitter.instruction("mov x5, #7");                          // tag: boxed Mixed
+                abi::emit_pop_reg(ctx.emitter, "x0");
+                abi::emit_symbol_address(ctx.emitter, "x1", &note_key);
+                abi::emit_load_int_immediate(ctx.emitter, "x2", note_len as i64);
+                abi::emit_call_label(ctx.emitter, "__rt_hash_set");
+                abi::emit_push_reg(ctx.emitter, "x0");                          // the possibly grown params hash
+                ctx.emitter.label(&no_note);
                 abi::emit_symbol_address(ctx.emitter, "x9", "_stream_context_options");
                 ctx.emitter.instruction("ldr x0, [x9]");                        // the active context's options
                 ctx.emitter.instruction(&format!("cbnz x0, {}", have));         // use them when present
@@ -420,6 +435,20 @@ pub(crate) fn lower_stream_context_get_params(
                 ctx.emitter.instruction("mov esi, 7");                          // Mixed values
                 abi::emit_call_label(ctx.emitter, "__rt_hash_new");
                 abi::emit_push_reg(ctx.emitter, "rax");
+                abi::emit_symbol_address(ctx.emitter, "r9", "_stream_notification_callback");
+                ctx.emitter.instruction("mov rax, QWORD PTR [r9]");             // the active context's notification value (a Mixed cell)
+                ctx.emitter.instruction("test rax, rax");                       // none registered?
+                ctx.emitter.instruction(&format!("jz {}", no_note));            // skip the entry
+                abi::emit_call_label(ctx.emitter, "__rt_incref");               // the params hash owns its own reference
+                ctx.emitter.instruction("mov rcx, rax");                        // value_lo = the cell
+                ctx.emitter.instruction("xor r8d, r8d");                        // value_hi unused
+                ctx.emitter.instruction("mov r9d, 7");                          // tag: boxed Mixed
+                abi::emit_pop_reg(ctx.emitter, "rdi");
+                abi::emit_symbol_address(ctx.emitter, "rsi", &note_key);
+                abi::emit_load_int_immediate(ctx.emitter, "rdx", note_len as i64);
+                abi::emit_call_label(ctx.emitter, "__rt_hash_set");
+                abi::emit_push_reg(ctx.emitter, "rax");                         // the possibly grown params hash
+                ctx.emitter.label(&no_note);
                 abi::emit_symbol_address(ctx.emitter, "r9", "_stream_context_options");
                 ctx.emitter.instruction("mov rax, QWORD PTR [r9]");             // the active context's options
                 ctx.emitter.instruction("test rax, rax");                       // present?

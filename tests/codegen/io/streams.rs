@@ -5978,6 +5978,30 @@ echo json_encode(stream_context_get_params($d));
     }
 }
 
+/// `stream_context_get_params()` returns the `notification` value the context was given, the
+/// closure itself or a callable string, next to `options`. Expected output is `php -n` 8.5.6 (`var_dump`).
+#[test]
+fn test_stream_context_get_params_returns_the_notification_value() {
+    let source = r#"<?php
+function note($code) {}
+$f = function ($code) {};
+$a = stream_context_create(['http' => ['method' => 'GET']], ['notification' => $f]);
+$p = stream_context_get_params($a);
+var_dump(array_keys($p), $p['notification'] === $f, $p['options']);
+$b = stream_context_create([], ['notification' => 'note']);
+$p = stream_context_get_params($b);
+var_dump($p['notification']);
+$c = stream_context_create();
+stream_context_set_params($c, ['notification' => $f]);
+$p = stream_context_get_params($c);
+var_dump($p['notification'] === $f, count($p));
+"#;
+    let expected = "array(2) {\n  [0]=>\n  string(12) \"notification\"\n  [1]=>\n  string(7) \"options\"\n}\nbool(true)\narray(1) {\n  [\"http\"]=>\n  array(1) {\n    [\"method\"]=>\n    string(3) \"GET\"\n  }\n}\nstring(4) \"note\"\nbool(true)\nint(2)\n";
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, expected);
+    }
+}
+
 /// A socket stream keeps the context it was opened with: `stream_context_get_options($stream)`
 /// answers with it, a stream opened without one answers `[]`. Output is `php -n` 8.5.6.
 #[test]

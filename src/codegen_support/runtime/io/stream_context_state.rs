@@ -104,7 +104,7 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [sp]");                                        // reload the record
     emitter.instruction("ldr x0, [x9, #8]");                                    // the record's notification descriptor
     emitter.instruction("cbz x0, __rt_stream_context_free_record");             // no callback was registered
-    abi::emit_call_label(emitter, "__rt_callable_descriptor_release");
+    abi::emit_call_label(emitter, "__rt_decref_any");
     emitter.label("__rt_stream_context_free_record");
     emitter.instruction("ldr x0, [sp]");                                        // reload the record for the final free
     abi::emit_call_label(emitter, "__rt_heap_free");
@@ -145,7 +145,7 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x0, [x9]");                                        // publish the replacement (the caller's retain is adopted)
     emitter.instruction("mov x0, x1");                                          // release the replaced descriptor
     emitter.instruction("cbz x0, __rt_stream_context_callback_set_done");       // nothing was registered before
-    abi::emit_call_label(emitter, "__rt_callable_descriptor_release");
+    abi::emit_call_label(emitter, "__rt_decref_any");
     emitter.label("__rt_stream_context_callback_set_done");
     emitter.instruction("ldp x29, x30, [sp]");                                  // restore the caller frame
     emitter.instruction("add sp, sp, #16");                                     // release the frame record
@@ -167,10 +167,17 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x2, #12");                                         // strlen("notification")
     abi::emit_call_label(emitter, "__rt_hash_get");
     emitter.instruction("cbz x0, __rt_stream_context_apply_params_done");       // the params carry no notification entry
-    emitter.instruction("cmp x3, #10");                                         // only a callable descriptor can be fired by the shim
-    emitter.instruction("b.ne __rt_stream_context_apply_params_done");          // any other value is not a callback this runtime can invoke
-    emitter.instruction("mov x0, x1");                                          // the descriptor stored in the params hash
-    abi::emit_call_label(emitter, "__rt_incref");
+    // The slot keeps the original php value as a Mixed cell: stream_context_get_params() returns
+    // it, and the notification shim fires it when it is a callable.
+    emitter.instruction("cmp x3, #7");                                          // an already boxed Mixed entry?
+    emitter.instruction("b.ne __rt_stream_context_apply_params_box");           // box every other value
+    emitter.instruction("mov x0, x1");                                          // the entry's own cell
+    abi::emit_call_label(emitter, "__rt_incref");                               // the context owns its own reference
+    emitter.instruction("b __rt_stream_context_apply_params_set");              // publish it
+    emitter.label("__rt_stream_context_apply_params_box");
+    emitter.instruction("mov x0, x3");                                          // value tag
+    abi::emit_call_label(emitter, "__rt_mixed_from_value");                     // x0 = owned Mixed cell holding the value
+    emitter.label("__rt_stream_context_apply_params_set");
     abi::emit_call_label(emitter, "__rt_stream_context_callback_set");
     emitter.label("__rt_stream_context_apply_params_done");
     emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore the caller frame
@@ -286,7 +293,7 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [r10 + 8]");                        // the record's notification descriptor
     emitter.instruction("test rax, rax");                                       // no callback was registered
     emitter.instruction("jz __rt_stream_context_free_record");                  // skip the descriptor release
-    abi::emit_call_label(emitter, "__rt_callable_descriptor_release");
+    abi::emit_call_label(emitter, "__rt_decref_any");
     emitter.label("__rt_stream_context_free_record");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the record for the final free
     abi::emit_call_label(emitter, "__rt_heap_free");
@@ -327,7 +334,7 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, rcx");                                        // release the replaced descriptor
     emitter.instruction("test rax, rax");                                       // nothing was registered before
     emitter.instruction("jz __rt_stream_context_callback_set_done");            // skip the release
-    abi::emit_call_label(emitter, "__rt_callable_descriptor_release");
+    abi::emit_call_label(emitter, "__rt_decref_any");
     emitter.label("__rt_stream_context_callback_set_done");
     emitter.instruction("pop rbp");                                             // restore the caller frame
     emitter.instruction("ret");                                                 // the active callback is the new one
@@ -350,14 +357,17 @@ fn emit_x86_64(emitter: &mut Emitter) {
     abi::emit_call_label(emitter, "__rt_hash_get");
     emitter.instruction("test rax, rax");                                       // the params carry no notification entry
     emitter.instruction("jz __rt_stream_context_apply_params_done");            // nothing to register
-    emitter.instruction("cmp rcx, 10");                                         // only a callable descriptor can be fired by the shim
-    emitter.instruction("jne __rt_stream_context_apply_params_done");           // any other value is not a callback this runtime can invoke
-    emitter.instruction("mov rax, rdi");                                        // the descriptor stored in the params hash
-    emitter.instruction("push rax");                                            // keep it across the retain
-    emitter.instruction("sub rsp, 8");                                          // keep the stack aligned for the call
+    // The slot keeps the original php value as a Mixed cell: stream_context_get_params() returns
+    // it, and the notification shim fires it when it is a callable.
+    emitter.instruction("cmp rcx, 7");                                          // an already boxed Mixed entry?
+    emitter.instruction("jne __rt_stream_context_apply_params_box");            // box every other value
+    emitter.instruction("mov rax, rdi");                                        // the entry's own cell
     abi::emit_call_label(emitter, "__rt_incref");                               // x86_64 incref takes and returns the pointer in rax
-    emitter.instruction("add rsp, 8");                                          // drop the alignment slot
-    emitter.instruction("pop rax");                                             // the retained descriptor
+    emitter.instruction("jmp __rt_stream_context_apply_params_set");            // publish it
+    emitter.label("__rt_stream_context_apply_params_box");
+    emitter.instruction("mov rax, rcx");                                        // value tag (rdi = lo, rsi = hi already in place)
+    abi::emit_call_label(emitter, "__rt_mixed_from_value");                     // rax = owned Mixed cell holding the value
+    emitter.label("__rt_stream_context_apply_params_set");
     abi::emit_call_label(emitter, "__rt_stream_context_callback_set");
     emitter.label("__rt_stream_context_apply_params_done");
     emitter.instruction("leave");                                               // restore the caller frame
