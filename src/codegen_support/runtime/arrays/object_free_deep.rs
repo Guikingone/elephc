@@ -273,6 +273,21 @@ pub fn emit_object_free_deep(emitter: &mut Emitter, features: RuntimeFeatures) {
     emitter.instruction("str x11, [sp, #8]");                                   // save descriptor pointer for the cleanup loop
     emitter.instruction("str xzr, [sp, #24]");                                  // initialize property index = 0
 
+    // -- php's zend_object_std_dtor destroys the dynamic-property table before the declared slots --
+    emitter.instruction("ldr x0, [sp, #0]");                                    // reload the object pointer for the dynamic-table pass
+    emitter.instruction("ldr x10, [x0]");                                       // reload the runtime class_id for the layout tables
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x11", "_class_object_dynamic_prop_flags");
+    emitter.instruction("ldr x11, [x11, x10, lsl #3]");                         // load the class-declared dynamic-property-tail flag
+    emitter.instruction("cbz x11, __rt_object_free_deep_loop");                 // classes without the tail go straight to the declared slots
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x11", "_class_object_payload_sizes");
+    emitter.instruction("ldr x9, [x11, x10, lsl #3]");                          // load the exact class-declared object payload size
+    emitter.instruction("sub x9, x9, #8");                                      // the dynamic-property pointer occupies the final eight bytes
+    emitter.instruction("ldr x11, [x0, x9]");                                   // load the dyn_props hashtable pointer from the slot
+    emitter.instruction("cbz x11, __rt_object_free_deep_loop");                 // no table was ever created
+    emitter.instruction("str xzr, [x0, x9]");                                   // detach the table so the final pass releases nothing twice
+    emitter.instruction("mov x0, x11");                                         // pass the hashtable pointer to the uniform decref helper
+    super::deep_cleanup::invoke(emitter, "__rt_decref_any", "x0");
+
     // -- walk each property and release heap-backed values based on the descriptor tags --
     emitter.label("__rt_object_free_deep_loop");
     emitter.instruction("ldr x12, [sp, #24]");                                  // reload the current property index
@@ -576,6 +591,23 @@ fn emit_object_free_deep_linux_x86_64(emitter: &mut Emitter, features: RuntimeFe
     emitter.instruction("mov r11, QWORD PTR [r11 + r10 * 8]");                  // load the property-tag descriptor pointer for this object class
     emitter.instruction("mov QWORD PTR [rbp - 16], r11");                       // save the descriptor pointer for the object-property cleanup loop
     emitter.instruction("mov QWORD PTR [rbp - 32], 0");                         // initialize the object-property loop index to zero
+
+    // -- php's zend_object_std_dtor destroys the dynamic-property table before the declared slots --
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the object pointer for the dynamic-table pass
+    emitter.instruction("mov r10, QWORD PTR [rax]");                            // reload the runtime class id for the layout tables
+    abi::emit_symbol_address(emitter, "r11", "_class_object_dynamic_prop_flags"); // materialize the dynamic-property-tail flag table
+    emitter.instruction("mov r11, QWORD PTR [r11 + r10 * 8]");                  // load whether this class owns a dynamic-property tail
+    emitter.instruction("test r11, r11");                                       // does this exact class layout reserve the tail slot?
+    emitter.instruction("jz __rt_object_free_deep_loop");                       // classes without the tail go straight to the declared slots
+    abi::emit_symbol_address(emitter, "r11", "_class_object_payload_sizes");    // materialize the exact class payload-size table
+    emitter.instruction("mov r10, QWORD PTR [r11 + r10 * 8]");                  // load the exact class-declared payload size
+    emitter.instruction("sub r10, 8");                                          // the dynamic-property pointer occupies the final eight bytes
+    emitter.instruction("mov r11, QWORD PTR [rax + r10]");                      // load the dyn_props hashtable pointer from the slot
+    emitter.instruction("test r11, r11");                                       // null hashtables need no cleanup
+    emitter.instruction("jz __rt_object_free_deep_loop");                       // no table was ever created
+    emitter.instruction("mov QWORD PTR [rax + r10], 0");                        // detach the table so the final pass releases nothing twice
+    emitter.instruction("mov rax, r11");                                        // pass the hashtable pointer to the uniform decref helper
+    super::deep_cleanup::invoke(emitter, "__rt_decref_any", "rax");
 
     emitter.label("__rt_object_free_deep_loop");
     emitter.instruction("mov r10, QWORD PTR [rbp - 32]");                       // reload the current object-property index at the top of every loop iteration

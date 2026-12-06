@@ -56,3 +56,36 @@ e();
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// An object cast, stdClass and a user class free dynamic properties first, in insertion order.
+#[test]
+fn object_dynamic_properties_destruct_immediately_and_before_declared_ones() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class V { public function __construct(public string $n) {} public function __destruct() { echo "drop:", $this->n, "|"; } }
+#[AllowDynamicProperties]
+class D { public $x; public $y; }
+function a() { $o = (object)['a' => new V("oa"), 'b' => new V("ob")]; $o = null; echo "a\n"; }
+a();
+function b() { $arr = ['a' => new V("ba"), 'b' => new V("bb")]; $o = (object)$arr; $o = null; echo "b-o|"; $arr = null; echo "b\n"; }
+b();
+function c() { $o = new stdClass; $o->a = new V("ca"); $o->b = new V("cb"); $o = null; echo "c\n"; }
+c();
+function d() { $o = new D; $o->x = new V("dx"); $o->dyn1 = new V("d1"); $o->y = new V("dy"); $o->dyn2 = new V("d2"); $o = null; echo "d\n"; }
+d();
+function e() { $o = new D; $o->dyn1 = new V("e1"); $o->y = new V("ey"); $o->x = new V("ex"); unset($o->dyn1); echo "e-un|"; $o->dyn1 = new V("e1b"); $o = null; echo "e\n"; }
+e();
+function f() { $o = (object)['p' => 1]; $o->q = new V("fq"); $o->r = new V("fr"); $o = null; echo "f\n"; }
+f();
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "drop:oa|drop:ob|a\n\
+         b-o|drop:ba|drop:bb|b\n\
+         drop:ca|drop:cb|c\n\
+         drop:d1|drop:d2|drop:dx|drop:dy|d\n\
+         drop:e1|e-un|drop:e1b|drop:ex|drop:ey|e\n\
+         drop:fq|drop:fr|f\n"
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
