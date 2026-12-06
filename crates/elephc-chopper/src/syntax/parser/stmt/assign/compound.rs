@@ -134,6 +134,11 @@ fn parse_ref_assign(
 /// (`$t = &$items[0]` leaves `$items === [0 => null]`), and `??` replaces exactly those two
 /// states, so every defined non-null container is left alone.
 pub(crate) fn vivify_reference_root(source: &Expr, span: Span) -> Option<Stmt> {
+    // Compiler-generated sources spell out what they need: a prelude's reference must print and
+    // parse back to the same statement.
+    if crate::syntax::source::current_parse_mode() == crate::syntax::source::SourceMode::Internal {
+        return None;
+    }
     let mut root = source;
     if !matches!(root.kind, ExprKind::ArrayAccess { .. }) {
         return None;

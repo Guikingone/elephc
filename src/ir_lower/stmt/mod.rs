@@ -235,6 +235,22 @@ fn assigned_place_spelling(ctx: &LoweringContext<'_, '_>, stmt: &Stmt) -> Option
     }
 }
 
+/// Whether `$name = $name ?? [];` is the parser's vivification of a reference root and `$name`
+/// holds an object, so the statement has nothing to do.
+fn is_object_reference_root_vivify(
+    ctx: &LoweringContext<'_, '_>,
+    name: &str,
+    value: &crate::parser::ast::Expr,
+) -> bool {
+    use crate::parser::ast::ExprKind;
+    let ExprKind::NullCoalesce { value: read, default } = &value.kind else {
+        return false;
+    };
+    matches!(&read.kind, ExprKind::Variable(read_name) if read_name == name)
+        && matches!(&default.kind, ExprKind::ArrayLiteral(items) if items.is_empty())
+        && matches!(ctx.local_type_fact(name), Some(PhpType::Object(_)))
+}
+
 /// Lowers one statement exactly once against the current local representations.
 ///
 /// The terminated-block guard that used to live here now sits in `lower_stmt`, above the
@@ -245,6 +261,11 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
     predeclare_loop_array_pointer_cursors(ctx, stmt);
     match &stmt.kind {
         StmtKind::Echo(expr) => lower_echo(ctx, expr, stmt.span),
+        StmtKind::Assign { name, value } if is_object_reference_root_vivify(ctx, name, value) => {
+            // The `$root = $root ?? [];` the parser puts before `&$root[...]` has nothing to do
+            // for a local that holds an object (a WeakMap): lowering it would turn the local
+            // into an array-or-object union and lose the object's element-reference lowering.
+        }
         StmtKind::Assign { name, value } => {
             lower_assign(ctx, name, value, stmt.span);
             super::scoped_writes::register_store(ctx, name, stmt.span);
