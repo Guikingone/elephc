@@ -701,6 +701,25 @@ echo g(new ArrayIterator([1, 2])), g(5), g([1, 2, 3]), "\n";
     assert_eq!(out.stdout, "caughtcaught3\n");
 }
 
+/// The `try` around `array_map()` survives only when the operand is not a proven array: a typed
+/// array operand cannot raise the argument `TypeError`, so the handler stays elided as before.
+#[test]
+fn test_try_around_array_map_is_elided_only_for_a_proven_array_operand() {
+    let dir = make_cli_test_dir("elephc_array_map_try_elision");
+    let typed = r#"<?php
+function typed() { $c = [1, 2]; try { return array_map(fn($x) => $x + 1, $c); } catch (\TypeError $e) { return []; } }
+echo count(typed()), "\n";
+"#;
+    let loose = r#"<?php
+function loose(mixed $c) { try { return array_map(fn($x) => $x + 1, $c); } catch (\TypeError $e) { return []; } }
+echo count(loose([1])), "\n";
+"#;
+    let (typed_asm, _, _) = compile_source_to_asm_with_options(typed, &dir, 8_388_608, false, false);
+    let (loose_asm, _, _) = compile_source_to_asm_with_options(loose, &dir, 8_388_608, false, false);
+    assert!(!typed_asm.contains("try_catch_dispatch"), "a proven array operand keeps no handler");
+    assert!(loose_asm.contains("try_catch_dispatch"), "a mixed operand keeps its handler");
+}
+
 /// A `mixed` operand at an array-only parameter raises php's `TypeError` ("..., X given") that a
 /// surrounding `catch (TypeError)` receives. `array_map()` over a Traversable used to escape the
 /// `try` as an uncaught fatal (the optimizer treated the call as unable to throw and dropped the

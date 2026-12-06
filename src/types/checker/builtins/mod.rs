@@ -244,6 +244,37 @@ impl Checker {
         spans
     }
 
+    /// Records the array-only arguments whose static type is not a proven array.
+    ///
+    /// php raises `TypeError` when such a call runs (`array_map($f, $mixedHoldingAnIterator)`).
+    /// The optimizer's exception flow reads these sites like the scalar binding verdicts, so a
+    /// `catch (TypeError)` survives exactly around the calls that can raise it, and an operand
+    /// already typed as an array keeps the call and its `try` elidable.
+    fn record_array_operand_rejection_sites(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        env: &TypeEnv,
+    ) {
+        let Some(def) = elephc_builtin_contract::lookup(&crate::names::php_symbol_key(
+            name.trim_start_matches('\\'),
+        )) else {
+            return;
+        };
+        for (index, arg) in args.iter().enumerate() {
+            if !crate::builtins::registry::contract_has_array_only_arg(def, index, args.len()) {
+                continue;
+            }
+            let proven_array = matches!(
+                self.infer_type(arg, env).map(|ty| ty.codegen_repr()),
+                Ok(PhpType::Array(_) | PhpType::AssocArray { .. })
+            );
+            if !proven_array {
+                self.binding_type_error_sites.insert(arg.span);
+            }
+        }
+    }
+
     /// Type-checks a PHP builtin function call, returning the inferred return type or `None` if unhandled.
     pub fn check_builtin(
         &mut self,
@@ -587,6 +618,7 @@ impl Checker {
                     }
                 }
             }
+            self.record_array_operand_rejection_sites(name, args, env);
             return Ok(Some(ret));
         }
 

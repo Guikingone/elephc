@@ -33,15 +33,7 @@ pub(in crate::optimize) fn function_call_effect(name: &str, args: &[Expr]) -> Ef
                     .get(callback_index)
                     .map(expr_call_effect)
                     .unwrap_or_else(conservative_call_effect);
-                let call_effect = Effect::from_eir(intrinsic_effects).combine(callback_effect);
-                // An array-only operand that is not an array literal can hold a non-array, and
-                // php raises `TypeError` when the call runs (`array_map($f, $notAnArray)`):
-                // the call is no pure read and a surrounding `catch (TypeError)` must survive.
-                let operand_may_reject = args.iter().enumerate().any(|(index, arg)| {
-                    crate::builtins::registry::is_array_only_arg(def, index, args.len())
-                        && !matches!(arg.kind, ExprKind::ArrayLiteral(_) | ExprKind::ArrayLiteralAssoc(_))
-                });
-                return if operand_may_reject { call_effect.with_may_throw() } else { call_effect };
+                return Effect::from_eir(intrinsic_effects).combine(callback_effect);
             }
             Effect::from_eir(effects)
         } else {
