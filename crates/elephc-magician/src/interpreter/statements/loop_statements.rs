@@ -10,6 +10,24 @@
 
 use super::*;
 
+/// Combines the loop body's outcome with the release of the loop's subject.
+///
+/// A subject destructor can throw. The loop then fails with that error, and whatever the body
+/// was carrying out (a `return` value, or an exception on its way up) is displaced: nothing else
+/// owns it, so it is released here instead of leaking.
+fn retire_loop_subject(
+    released: Result<(), EvalStatus>,
+    result: Result<EvalControl, EvalStatus>,
+    context: &mut ElephcEvalContext,
+    values: &mut impl RuntimeValueOps,
+) -> Result<EvalControl, EvalStatus> {
+    let Err(status) = released else { return result; };
+    if let Ok(EvalControl::Return(cell) | EvalControl::Throw(cell)) = result {
+        let _ = eval_release_value(context, values, cell);
+    }
+    Err(status)
+}
+
 /// Executes a PHP `static $name = expr;` declaration in the current eval scope.
 pub(in crate::interpreter) fn execute_static_var_stmt(
     name: &str,
@@ -232,7 +250,7 @@ pub(in crate::interpreter) fn execute_foreach_stmt(
             } else {
                 Ok(())
             };
-            released.and(result)
+            retire_loop_subject(released, result, context, values)
         }
         EVAL_TAG_OBJECT => execute_foreach_object_stmt(
             array,
@@ -424,7 +442,7 @@ pub(super) fn execute_foreach_object_stmt(
     } else {
         Ok(())
     };
-    released.and(result)
+    retire_loop_subject(released, result, context, values)
 }
 
 /// Runs the arm that matches the object's iteration protocol.
@@ -537,7 +555,7 @@ fn execute_foreach_object_body(
         // `getIterator()` handed its return value over, so the loop owns it whatever the subject
         // was: the aggregate may be a plain variable and the iterator still a fresh object.
         let released = eval_release_value(context, values, iterator);
-        return released.and(result);
+        return retire_loop_subject(released, result, context, values);
     }
     execute_foreach_plain_object_stmt(
         object,
