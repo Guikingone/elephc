@@ -100,3 +100,87 @@ ERR[8192] usort(): Returning bool from comparison function is deprecated, return
 "#
     );
 }
+
+/// `sort()`/`rsort()` over ints and strings run the same zend_sort engine as the callback sorts,
+/// so elements that compare equal (`"10"`, `"1e1"`, `"010"`, `"10.0"`) land where php puts them,
+/// and strings order by php's numeric-string rule rather than by bytes.
+#[test]
+fn test_builtin_sorts_order_equal_elements_like_php() {
+    let out = compile_and_run(
+        r##"<?php
+$loose = ["10", "1e1", "9", "010", "10.0", "1e1", "abc", "2", "0x1", "1e1 ", " 10", "10"];
+$c = $loose; sort($c); echo json_encode($c), "\n";
+$c = $loose; rsort($c); echo json_encode($c), "\n";
+$vals = ["5", "5.0", "5e0", "05", "7", "7.0", "7e0", "007", "3", "3.0", "3e0", "03"];
+$x = 11; $big = [];
+for ($i = 0; $i < 60; $i++) { $x = ($x * 1103515245 + 12345) % 2147483648; $big[] = $vals[$x % 12]; }
+$c = $big; sort($c); echo implode(",", $c), "\n";
+$c = $big; rsort($c); echo implode(",", $c), "\n";
+$x = 3; $ints = [];
+for ($i = 0; $i < 3000; $i++) { $x = ($x * 1103515245 + 12345) % 2147483648; $ints[] = ($x % 200) - 100; }
+$c = $ints; sort($c); echo md5(implode(",", $c)), "\n";
+$c = $ints; rsort($c); echo md5(implode(",", $c)), "\n";
+$s = [];
+foreach ($ints as $v) { $s[] = "k" . $v; }
+sort($s); echo md5(implode(",", $s)), "\n";
+rsort($s); echo md5(implode(",", $s)), "\n";
+$t = [5]; sort($t); echo json_encode($t), "\n";
+$t = []; sort($t); echo json_encode($t), "\n";
+"##,
+    );
+    assert_eq!(
+        out,
+        r##"["0x1","2","9","10","1e1","010","10.0","1e1","1e1 "," 10","10","abc"]
+["abc","10","1e1","010","10.0","1e1","1e1 ","9","2","0x1"," 10","10"]
+3,3.0,3.0,3e0,3,3,3e0,3e0,3,03,3.0,3e0,3,3,3,3,3.0,03,3.0,05,5,5.0,5e0,05,5.0,5e0,05,5,05,5.0,5,5,5.0,05,5.0,5.0,5e0,5.0,5.0,5e0,05,5,7e0,007,007,7,7.0,7.0,7e0,007,7e0,7e0,007,007,7,7e0,007,7e0,7e0,007
+7e0,007,007,7,7.0,7.0,7e0,007,7e0,7e0,007,007,7,7e0,007,7e0,7e0,007,05,5,5.0,5e0,05,5.0,5e0,05,5,05,5.0,5,5,5.0,05,5.0,5.0,5e0,5.0,5.0,5e0,05,5,3,3.0,3.0,3e0,3,3,3e0,3e0,3,03,3.0,3e0,3,3,3,3,3.0,03,3.0
+afc831783830e79ff6e106d7ce43aeab
+2bca023a59cd0990e11f52467293883b
+db505824066bd66ee32974b243b9661f
+8b18c044988e68795a0d31e6735bbf51
+[5]
+[]
+"##
+    );
+}
+
+/// `sort()` over ints and strings stays near n log n: growing the input 8x costs about 10x, where
+/// the insertion sorts this replaced cost about 64x. The bound (30x) leaves room for a loaded host.
+#[test]
+fn test_builtin_sorts_scale_near_n_log_n() {
+    let out = compile_and_run(
+        r#"<?php
+function make(int $n, bool $strings): array {
+    $a = [];
+    $x = 12345;
+    for ($i = 0; $i < $n; $i++) {
+        $x = ($x * 1103515245 + 12345) % 2147483648;
+        $a[] = $strings ? "k" . $x : $x;
+    }
+    return $a;
+}
+function once(array $base): int {
+    $a = $base;
+    $a[] = $a[0];
+    $t = hrtime(true);
+    sort($a);
+    return hrtime(true) - $t;
+}
+function best(int $n, bool $strings): int {
+    $base = make($n, $strings);
+    $best = PHP_INT_MAX;
+    for ($r = 0; $r < 5; $r++) {
+        $d = once($base);
+        if ($d < $best) { $best = $d; }
+    }
+    return $best;
+}
+foreach ([false, true] as $strings) {
+    $small = best(5000, $strings);
+    $large = best(40000, $strings);
+    echo $large < $small * 30 ? "ok" : "quadratic", "\n";
+}
+"#,
+    );
+    assert_eq!(out, "ok\nok\n");
+}

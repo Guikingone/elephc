@@ -10,6 +10,7 @@
 //! - Comparisons use the shared PHP comparator, and every target uses the same sort graph.
 
 mod asm;
+mod int_str;
 mod range;
 mod small;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub fn emit_float_sort(emitter: &mut Emitter) {
     small::emit_small(&mut a);
     range::emit_range(&mut a);
     range::emit_insert(&mut a);
+    int_str::emit_int_str_sorts(&mut a);
 }
 
 /// Sorts `(array, descending)` while keeping temporary original positions outside the PHP heap.
