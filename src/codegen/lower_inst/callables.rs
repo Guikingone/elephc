@@ -7856,8 +7856,13 @@ mod array_dispatch_join_tests {
             );
             let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
             let function = body(&assembly, "invokeArrayJoin");
-            assert_eq!(function.matches("__rt_callable_invoke_owned_args").count(), 1,
+            // A mixed receiver resolves through the scope's one shared array lookup and invokes
+            // the descriptor it returns through the owning path; only the string-only form keeps
+            // the borrowed persistent-descriptor path.
+            assert_eq!(function.matches("__rt_callable_invoke_owned_args").count(), usize::from(string_only),
                 "{target}: persistent static descriptors share one borrowed invocation path");
+            assert_eq!(function.contains("_eir_shared_callable_array_lookup_"), !string_only,
+                "{target}: a mixed receiver searches through the scope's one shared lookup");
             assert_eq!(function.matches("__rt_callable_invoke_owned_descriptor_args").count(),
                 usize::from(!string_only),
                 "{target}: receiver-captured descriptors share one owning invocation path");
