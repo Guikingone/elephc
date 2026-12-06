@@ -2956,20 +2956,23 @@ fn closed_world_psr4_walk_survives_a_symlink_loop_under_the_source_directory() {
 #[cfg(unix)]
 #[test]
 fn closed_world_indexes_the_manifests_below_a_symlinked_vendor_directory() {
-    let dir = make_test_dir("cw_symlinked_vendor");
-    fs::create_dir_all(dir.join("shared/acme/lib/src")).unwrap();
+    // The real package tree lies OUTSIDE the project, so only the `vendor` link reaches it.
+    let root = make_test_dir("cw_symlinked_vendor");
+    let dir = root.join("proj");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(root.join("shared/acme/lib/src")).unwrap();
     fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#).unwrap();
     fs::write(
-        dir.join("shared/acme/lib/composer.json"),
+        root.join("shared/acme/lib/composer.json"),
         r#"{"autoload":{"psr-4":{"Acme\\Lib\\":"src/"}}}"#,
     )
     .unwrap();
     fs::write(
-        dir.join("shared/acme/lib/src/Greeter.php"),
+        root.join("shared/acme/lib/src/Greeter.php"),
         "<?php\nnamespace Acme\\Lib;\nclass Greeter { public function hello(): string { return 'hi'; } }\n",
     )
     .unwrap();
-    std::os::unix::fs::symlink("shared", dir.join("vendor")).unwrap();
+    std::os::unix::fs::symlink("../shared", dir.join("vendor")).unwrap();
     fs::write(
         dir.join("main.php"),
         "<?php\n$g = new Acme\\Lib\\Greeter();\necho $g->hello(), \"\\n\";\n",
