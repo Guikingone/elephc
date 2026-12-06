@@ -974,3 +974,130 @@ array(6) {
         out.stderr
     );
 }
+
+/// The source of an element reference (`$a[$k] = &$value`) may be retyped afterwards: the element
+/// shares the cell, so every read through it shows the new value and type (callable to array, object
+/// to int), also after a conditional `unset($value)` and in the goto-heavy shape Symfony's DeepClone
+/// polyfill uses. The checker used to refuse the later write as `cannot reassign $value`. Expected
+/// output is `php -n`.
+#[test]
+fn test_element_reference_source_may_be_retyped_and_reads_through_the_element() {
+    let out = compile_and_run(
+        r####"<?php
+function loc(): ?array { return ['ref']; }
+
+// 1. the element shares the cell: a retyped source shows through the element
+function shared(): void
+{
+    $a = [];
+    $value = function () { return 1; };
+    $a[0] = &$value;
+    var_dump($a[0] instanceof \Closure);
+    $value = ['now', 'an', 'array'];
+    var_dump($a[0]);
+    $value = 42;
+    var_dump($a[0]);
+    $value = new \stdClass;
+    var_dump($a[0] instanceof \stdClass);
+    $value = 'str';
+    var_dump($a[0]);
+}
+shared();
+
+// 2. the source is retyped under a branch, element read after each path
+function branchy(bool $flag): void
+{
+    $a = [];
+    $value = 7;
+    $a[0] = &$value;
+    if ($flag) {
+        $value = 'seven';
+    }
+    var_dump($a[0]);
+    $value = [1, 2];
+    var_dump($a[0]);
+}
+branchy(true);
+branchy(false);
+
+// 3. conditional unset breaks the link only when it runs
+function detach(bool $flag): void
+{
+    $a = [];
+    $value = 1;
+    $a[0] = &$value;
+    if ($flag) {
+        unset($value);
+    }
+    $value = 'after';
+    var_dump($a[0]);
+}
+detach(true);
+detach(false);
+
+// 4. the DeepClone shape: foreach value, element reference, conditional unset, goto
+function prepare(array $values): array
+{
+    $out = [];
+    foreach ($values as $k => $value) {
+        if ($k === 1) {
+            $values[$k] = &$value;
+            unset($value);
+            $value = $values[$k];
+        }
+        if (is_array($value)) {
+            goto handle;
+        } elseif (!is_object($value)) {
+            goto handle;
+        }
+        if ($value instanceof \Closure) {
+            if (null !== $ref = loc()) {
+                $value = $ref;
+                goto handle;
+            }
+            $value = 'closure';
+        } elseif ($value instanceof \Serializable) {
+            $value = 7;
+        }
+        handle:
+        $out[$k] = $value;
+    }
+    return [$out, $values[1] instanceof \Closure];
+}
+echo json_encode(prepare([1, function () {}, 3])), "\n";
+"####,
+    );
+    assert_eq!(
+        out,
+        r####"bool(true)
+array(3) {
+  [0]=>
+  string(3) "now"
+  [1]=>
+  string(2) "an"
+  [2]=>
+  string(5) "array"
+}
+int(42)
+bool(true)
+string(3) "str"
+string(5) "seven"
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+}
+int(7)
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+}
+int(1)
+string(5) "after"
+[[1,["ref"],3],true]
+"####
+    );
+}
