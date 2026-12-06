@@ -190,6 +190,50 @@ foreach ([false, true] as $strings) {
     assert_eq!(out, "ok\nok\n");
 }
 
+/// `usort()` over a static or instance property, typed list or int-keyed typed hash, runs php's
+/// zend_sort order and stores the sorted list back in the property's own layout (a hash property
+/// used to crash on the write-back). Expected output is `php -n`'s for the same program with
+/// untyped properties.
+#[test]
+fn test_usort_over_typed_properties_and_int_keyed_hashes_matches_php() {
+    let out = compile_and_run(
+        r##"<?php
+class Bag {
+    public static array<int> $sitems = [5, 3, 9, 1, 3];
+    public array<int> $items = [4, 8, 2, 8, 6];
+    public array<string> $words = ["pear", "fig", "apple", "fig"];
+    public array<int, int> $hash = [7 => 30, 3 => 10, 9 => 20, 1 => 10];
+    public static array<int, string> $shash = [7 => "b", 3 => "a", 9 => "c"];
+}
+$o = new Bag;
+usort(Bag::$sitems, fn($a, $b) => $b <=> $a);
+echo json_encode(Bag::$sitems), "\n";
+usort(Bag::$shash, fn($a, $b) => strcmp($a, $b));
+echo json_encode(Bag::$shash), "\n";
+usort($o->items, fn($a, $b) => $a <=> $b);
+echo json_encode($o->items), "\n";
+usort($o->words, function ($a, $b) { echo "[$a,$b]"; return strcmp($a, $b); });
+echo "\n", json_encode($o->words), "\n";
+usort($o->hash, fn($a, $b) => $b <=> $a);
+echo json_encode($o->hash), "\n";
+$copy = $o->items;
+usort($o->items, fn($a, $b) => $b <=> $a);
+echo json_encode($o->items), json_encode($copy), "\n";
+"##,
+    );
+    assert_eq!(
+        out,
+        r##"[9,5,3,3,1]
+["a","b","c"]
+[2,4,6,8,8]
+[pear,fig][apple,fig][pear,fig][fig,fig]
+["apple","fig","fig","pear"]
+[30,20,10,10]
+[8,8,6,4,2][2,4,6,8,8]
+"##
+    );
+}
+
 /// `asort`/`arsort` over string-keyed hashes use the native hash sorter on the zend_sort engine:
 /// ties keep their original order, and values php's loose comparison leaves in a cycle
 /// (`2`, `"2"`, `true`, `"abc"`, null) land where php puts them.

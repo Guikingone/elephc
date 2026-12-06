@@ -1224,8 +1224,14 @@ fn lower_declared_array_usort_ref_place_call(
         .enumerate()
         .find_map(|(index, arg)| ref_param_place(sig, index, arg).map(|place| (index, arg, place)))?;
     let place_type = static_place_type(ctx, place_arg)?;
+    // A list place of concrete element type is only taken for `usort`, which sorts it through
+    // zend_sort below; `shuffle` and the other typed lists keep the generic hidden-local path.
+    let concrete_list_for_usort = canonical == "usort"
+        && matches!(place_type.codegen_repr(), PhpType::Array(element)
+            if element.codegen_repr() != PhpType::Mixed);
     if !is_candidate_place_shape(place_arg)
         || !(place_type.is_php_array()
+            || concrete_list_for_usort
             || matches!(place_type.codegen_repr(), PhpType::AssocArray { .. }))
     {
         return None;
@@ -1233,6 +1239,118 @@ fn lower_declared_array_usort_ref_place_call(
 
     let place = stabilize_place(ctx, place_arg);
     let source = lower_expr(ctx, &place);
+    // A place of concrete element type (`array<int>`, `array<int, string>`) is sorted through
+    // php's own zend_sort order and rebuilt in the place's own layout, so the write-back stores
+    // the type the place declares: the `array<mixed>` normalization below cannot be stored into
+    // typed storage (a static or instance property of `array<int, T>` crashed on it).
+    if canonical == "usort"
+        && args.len() == 2
+        && !crate::types::call_args::has_named_args(args)
+        && !args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_)))
+    {
+        let layout = place_type.codegen_repr();
+        let element = match &layout {
+            PhpType::Array(element) => Some(element.as_ref().clone()),
+            PhpType::AssocArray { key, value } if key.codegen_repr() == PhpType::Int => {
+                Some(value.as_ref().clone())
+            }
+            _ => None,
+        };
+        if let Some(element) = element.filter(|element| element.codegen_repr() != PhpType::Mixed) {
+            use crate::synthetic_class::{
+                e_call, e_index, e_str, e_var, s_assign, s_foreach,
+            };
+            let values_ty = PhpType::Array(Box::new(element));
+            let values_value = super::emit_builtin_call_value(
+                ctx,
+                "array_values",
+                vec![source.value],
+                values_ty.clone(),
+                place_arg.span,
+                None,
+            );
+            let values = ctx.declare_synthetic_php_local(values_ty.clone());
+            ctx.store_local(&values, values_value, values_ty.clone(), Some(place_arg.span));
+            // A list place takes the sorted elements through the ordinary typed element write
+            // (`place[$slot] = $values[$position]`): rebuilding a list local and storing it back
+            // retyped it to `array<mixed>`, which a static property's exact-type store rejects.
+            // The first write separates the place from `$values`, so reads still see the
+            // unsorted list.
+            if matches!(layout, PhpType::Array(_)) {
+                let order = format!("{values}_zs_order");
+                let callback =
+                    super::compat_preludes::runtime_named_comparator_wrapper_args(ctx, args)
+                        [1 - index]
+                        .clone();
+                let int = |name: &str| {
+                    crate::synthetic_class::e_cast(crate::parser::ast::CastType::Int, e_var(name))
+                };
+                let stmts = vec![
+                    s_assign(
+                        &order,
+                        e_call(
+                            crate::array_gradual_prelude::ZS_ORDER_NAME,
+                            vec![e_var(&values), callback, e_str("usort")],
+                        ),
+                    ),
+                    s_foreach(
+                        e_var(&order),
+                        Some("__elephc_zs_slot"),
+                        "__elephc_zs_position",
+                        vec![crate::synthetic_class::s_expr(crate::synthetic_class::e_assign(
+                            e_index(place.clone(), int("__elephc_zs_slot")),
+                            e_index(e_var(&values), int("__elephc_zs_position")),
+                        ))],
+                    ),
+                ];
+                for stmt in stmts {
+                    crate::ir_lower::stmt::lower_stmt(ctx, &stmt);
+                }
+                return Some(super::scalar_literals::lower_bool_literal(ctx, true, expr));
+            }
+            // The sorted list starts as a copy of the values and is overwritten slot by slot, so
+            // it keeps the place's element layout (building it with `$sorted = []` and pushes
+            // retypes the local to `array<mixed>`, which a typed store rejects). The first write
+            // separates the copy, so the reads still see the unsorted list.
+            let sorted = format!("{values}_zs_sorted");
+            ctx.declare_local(&sorted, values_ty.clone());
+            let stored = sorted.clone();
+            let order = format!("{values}_zs_order");
+            let callback =
+                super::compat_preludes::runtime_named_comparator_wrapper_args(ctx, args)
+                    [1 - index]
+                    .clone();
+            let int = |name: &str| {
+                crate::synthetic_class::e_cast(crate::parser::ast::CastType::Int, e_var(name))
+            };
+            let stmts = vec![
+                s_assign(
+                    &order,
+                    e_call(
+                        crate::array_gradual_prelude::ZS_ORDER_NAME,
+                        vec![e_var(&values), callback, e_str("usort")],
+                    ),
+                ),
+                s_assign(&sorted, e_var(&values)),
+                s_foreach(
+                    e_var(&order),
+                    Some("__elephc_zs_slot"),
+                    "__elephc_zs_position",
+                    vec![crate::synthetic_class::s_array_assign(
+                        &sorted,
+                        int("__elephc_zs_slot"),
+                        e_index(e_var(&values), int("__elephc_zs_position")),
+                    )],
+                ),
+            ];
+            for stmt in stmts {
+                crate::ir_lower::stmt::lower_stmt(ctx, &stmt);
+            }
+            let value = Expr::new(ExprKind::Variable(stored), place.span);
+            lower_non_local_assignment_write(ctx, &place, &value, place.span);
+            return Some(super::scalar_literals::lower_bool_literal(ctx, true, expr));
+        }
+    }
     let normalized_ty = PhpType::Array(Box::new(PhpType::Mixed));
     let normalized = super::emit_builtin_call_value(
         ctx,
