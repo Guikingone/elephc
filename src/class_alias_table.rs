@@ -26,6 +26,14 @@ pub(crate) fn set(mut aliases: Vec<(String, String)>) {
     CLASS_ALIASES.with(|cell| *cell.borrow_mut() = aliases);
 }
 
+/// Whether `name` (any case, with or without a leading backslash) is a recorded alias.
+pub(crate) fn contains(name: &str) -> bool {
+    let name = name.trim_start_matches('\\');
+    CLASS_ALIASES.with(|cell| {
+        cell.borrow().iter().any(|(alias, _)| alias.trim_start_matches('\\').eq_ignore_ascii_case(name))
+    })
+}
+
 /// The recorded `(alias, original)` pairs.
 pub(crate) fn all() -> Vec<(String, String)> {
     CLASS_ALIASES.with(|cell| cell.borrow().clone())
