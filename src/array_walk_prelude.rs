@@ -91,8 +91,71 @@ pub(crate) fn declarations() -> Program {
             array_walk(ARRAY_WALK_RECURSIVE_DYNAMIC_NAME, true, true),
             object_walker(ARRAY_WALK_OBJECT_NAME, false),
             object_walker(ARRAY_WALK_RECURSIVE_OBJECT_NAME, true),
+            set_mangled_property(),
         ]
     })
+}
+
+/// Reserved helper writing a property named by its mangled `(array)` key.
+pub(crate) const ARRAY_WALK_SET_PROPERTY_NAME: &str = "__elephc_array_walk_set_property";
+
+/// Builds `__elephc_array_walk_set_property(object $object, string $name, mixed $value): void`.
+///
+/// `"\0*\0c"` is the protected `c` and `"\0P\0d"` the private `d` of class `P`; the write runs
+/// in a closure bound to the object with that class as its scope, so visibility holds as it does
+/// inside the class (`$this->$name = $value`).
+fn set_mangled_property() -> Stmt {
+    use crate::synthetic_class::{
+        closure, e_assign, e_binop, e_dyn_prop, e_index, e_int, e_static_call, e_str, e_ternary,
+        e_this, s_assign, s_expr,
+    };
+    function(ARRAY_WALK_SET_PROPERTY_NAME)
+        .param(
+            "object",
+            crate::parser::ast::TypeExpr::Named(crate::names::Name::unqualified("object")),
+        )
+        .param("name", crate::parser::ast::TypeExpr::Str)
+        .param("value", t_mixed())
+        .returns(crate::parser::ast::TypeExpr::Void)
+        .body(vec![
+            s_assign("parts", e_call("explode", vec![e_str("\0"), e_var("name")])),
+            s_assign(
+                "scope",
+                e_ternary(
+                    e_binop(
+                        e_index(e_var("parts"), e_int(1)),
+                        crate::parser::ast::BinOp::StrictEq,
+                        e_str("*"),
+                    ),
+                    e_call("get_class", vec![e_var("object")]),
+                    e_index(e_var("parts"), e_int(1)),
+                ),
+            ),
+            s_assign(
+                "write",
+                closure()
+                    .param("property", crate::parser::ast::TypeExpr::Str)
+                    .param("stored", t_mixed())
+                    .body(vec![s_expr(e_assign(
+                        e_dyn_prop(e_this(), e_var("property")),
+                        e_var("stored"),
+                    ))])
+                    .build(),
+            ),
+            s_assign(
+                "bound",
+                e_static_call(
+                    "Closure",
+                    "bind",
+                    vec![e_var("write"), e_var("object"), e_var("scope")],
+                ),
+            ),
+            s_expr(e_closure_call(
+                "bound",
+                vec![e_index(e_var("parts"), e_int(2)), e_var("value")],
+            )),
+        ])
+        .build()
 }
 
 /// Builds `__elephc_array_walk_object(object $array, $callback, bool $hasArg, mixed $arg): bool`.
@@ -203,24 +266,81 @@ fn walk_object_statements(recursive: bool) -> Vec<Stmt> {
             // by-reference writes and the recursion are the ones the array form already has.
             // `$props` is declared `mixed` so it is the boxed cell the walker's `mixed`
             // by-reference parameter takes; a typed hash local would reach it unboxed.
+            // An object is walked through EVERY property, protected and private ones under their
+            // mangled names (`(array)` is that set). The state an SPL container declares itself
+            // is not a property for php, and `(array)` would expose this runtime's own fields
+            // for it, so a Traversable drops the non-public properties an internal class declares.
             crate::synthetic_class::s_typed_assign(
                 t_mixed(),
                 "props",
-                e_call("get_object_vars", vec![e_var("array")]),
+                crate::synthetic_class::e_cast(
+                    crate::parser::ast::CastType::Array,
+                    e_var("array"),
+                ),
             ),
-            // A plain object is walked through EVERY property, protected and private ones under
-            // their mangled names (`(array)` is that set). A Traversable keeps the public
-            // properties only: the state of the SPL containers is not a property for php, and
-            // `(array)` would expose this runtime's own fields.
             s_if(
-                e_not(crate::synthetic_class::e_instance_of(e_var("array"), "Traversable")),
-                vec![s_assign(
-                    "props",
-                    crate::synthetic_class::e_cast(
-                        crate::parser::ast::CastType::Array,
-                        e_var("array"),
+                crate::synthetic_class::e_instance_of(e_var("array"), "Traversable"),
+                vec![
+                    s_assign("kept", crate::synthetic_class::e_array(Vec::new())),
+                    s_foreach(
+                        e_var("props"),
+                        Some("name"),
+                        "item",
+                        vec![s_if(
+                            e_not(e_call(
+                                "str_starts_with",
+                                vec![e_var("name"), crate::synthetic_class::e_str("\0")],
+                            )),
+                            vec![s_expr(e_assign(e_index(e_var("kept"), e_var("name")), e_var("item")))],
+                            Vec::new(),
+                            Some(vec![
+                                s_assign(
+                                    "parts",
+                                    e_call(
+                                        "explode",
+                                        vec![crate::synthetic_class::e_str("\0"), e_var("name")],
+                                    ),
+                                ),
+                                s_assign(
+                                    "declaring",
+                                    crate::synthetic_class::e_method_call(
+                                        crate::synthetic_class::e_new(
+                                            "ReflectionProperty",
+                                            vec![
+                                                crate::synthetic_class::e_ternary(
+                                                    e_binop(
+                                                        e_index(e_var("parts"), crate::synthetic_class::e_int(1)),
+                                                        crate::parser::ast::BinOp::StrictEq,
+                                                        crate::synthetic_class::e_str("*"),
+                                                    ),
+                                                    e_var("array"),
+                                                    e_index(e_var("parts"), crate::synthetic_class::e_int(1)),
+                                                ),
+                                                e_index(e_var("parts"), crate::synthetic_class::e_int(2)),
+                                            ],
+                                        ),
+                                        "getDeclaringClass",
+                                        Vec::new(),
+                                    ),
+                                ),
+                                s_if(
+                                    e_not(crate::synthetic_class::e_method_call(
+                                        e_var("declaring"),
+                                        "isInternal",
+                                        Vec::new(),
+                                    )),
+                                    vec![s_expr(e_assign(
+                                        e_index(e_var("kept"), e_var("name")),
+                                        e_var("item"),
+                                    ))],
+                                    Vec::new(),
+                                    None,
+                                ),
+                            ]),
+                        )],
                     ),
-                )],
+                    s_assign("props", e_var("kept")),
+                ],
                 Vec::new(),
                 None,
             ),
@@ -233,25 +353,30 @@ fn walk_object_statements(recursive: bool) -> Vec<Stmt> {
                 e_var("props"),
                 Some("key"),
                 "value",
-                // A changed PUBLIC property is written back; a mangled (non-public) name cannot
-                // be assigned from here.
+                // A changed property is written back. A mangled (non-public) name goes through
+                // a closure bound to the declaring class, which is the scope php's own
+                // property table write has.
                 vec![s_if(
                     e_binop(
-                        e_binop(
-                            e_var("value"),
-                            crate::parser::ast::BinOp::StrictNotEq,
-                            e_index(e_var("before"), e_var("key")),
-                        ),
-                        crate::parser::ast::BinOp::And,
-                        e_not(e_call(
+                        e_var("value"),
+                        crate::parser::ast::BinOp::StrictNotEq,
+                        e_index(e_var("before"), e_var("key")),
+                    ),
+                    vec![s_if(
+                        e_call(
                             "str_starts_with",
                             vec![e_var("key"), crate::synthetic_class::e_str("\0")],
-                        )),
-                    ),
-                    vec![s_expr(e_assign(
-                        e_dyn_prop(e_var("array"), e_var("key")),
-                        e_var("value"),
-                    ))],
+                        ),
+                        vec![s_expr(e_call(
+                            ARRAY_WALK_SET_PROPERTY_NAME,
+                            vec![e_var("array"), e_var("key"), e_var("value")],
+                        ))],
+                        Vec::new(),
+                        Some(vec![s_expr(e_assign(
+                            e_dyn_prop(e_var("array"), e_var("key")),
+                            e_var("value"),
+                        ))]),
+                    )],
                     Vec::new(),
                     None,
                 )],

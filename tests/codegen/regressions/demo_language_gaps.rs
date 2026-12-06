@@ -819,6 +819,29 @@ echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), json_enc
     );
 }
 
+/// A by-reference `array_walk()` callback writes protected and private properties back, and a
+/// user Traversable is walked through its non-public properties like any object.
+#[test]
+fn test_array_walk_writes_non_public_properties_back_like_php() {
+    let out = compile_and_run_capture(r#"<?php
+class P { public $a = 1; protected $c = 3; private $d = 4; function show() { return "$this->a $this->c $this->d"; } }
+class S { public $x = 5; private $y = 6; function show() { return "$this->x $this->y"; } }
+$o = new P;
+echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), " ", $o->show(), "\n";
+function f(object $o) { array_walk($o, function (&$v) { $v = $v + 1; }); }
+f($o);
+echo $o->show(), "\n";
+function g(mixed $o) { array_walk_recursive($o, function (&$v) { $v = $v . "!"; }); }
+$s = new S; g($s); echo $s->show(), "\n";
+class U implements IteratorAggregate { public $p = 1; protected $q = 2; function getIterator(): Iterator { return new ArrayIterator([]); } }
+function h(iterable $u) { array_walk($u, function ($v, $k) { echo str_replace("\0", "0", $k), "=$v\n"; }); }
+h(new U);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(out.stdout, "true 10 30 40\n11 31 41\n5! 6!\np=1\n0*0q=2\n");
+}
+
 /// An `iterable` that is not a plain variable (a call result, a property, a static property) at an
 /// array-only parameter raises php's `TypeError` whichever lowering the builtin takes: the
 /// prelude-routed builtins used to read the Traversable as an array.
