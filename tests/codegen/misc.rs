@@ -1532,12 +1532,13 @@ echo '[', $value, ']';
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
-/// A displayed warning keeps PHP's leading newline and `in FILE on line N` suffix.
+/// A warning displayed on stderr keeps php's `in FILE on line N` suffix and, as php does with
+/// `display_errors=stderr`, has no framing newline (stdout display adds it).
 #[test]
 fn warning_display_includes_leading_newline_and_location() {
     let out = compile_and_run_with_heap_debug("<?php\n\necho $missing;\n");
     assert!(out.success, "stderr={}", out.stderr);
-    let expected = "\nWarning: Undefined variable $missing in ";
+    let expected = "Warning: Undefined variable $missing in ";
     assert!(out.stderr.starts_with(expected), "{}", out.stderr);
     let line = out
         .stderr
