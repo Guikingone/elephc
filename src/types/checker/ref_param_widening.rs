@@ -104,10 +104,27 @@ impl Checker {
                 self.collect_widened_ref_params(&key, &params, &method.body, &mut widened);
             }
         }
+        let after_stores = widened.len();
         self.widen_overflowing_int_ref_params(program, classes, &mut widened);
+        let after_overflow = widened.len();
         let (escaping, property_bound) =
             self.propagate_widened_ref_params(program, classes, &mut widened);
+        let after_propagation = widened.len();
         widen_override_families(classes, &mut widened);
+        if std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+            for (index, (scope, param)) in widened.iter().enumerate() {
+                let stage = if index < after_stores {
+                    "store"
+                } else if index < after_overflow {
+                    "overflow"
+                } else if index < after_propagation {
+                    "forwarded"
+                } else {
+                    "override-family"
+                };
+                eprintln!("[ref-widen-stage] {stage} {scope} ${param}");
+            }
+        }
         // A parameter forwarded into a property-bound one carries the same cell, so its callers
         // must hand over a managed cell too.
         for (scope, param) in property_bound {
