@@ -183,15 +183,7 @@ fn lower_reference_bound_static_var(
     span: Span,
 ) {
     let function = ctx.builder.function().name.clone();
-    let mangled: String = function
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    // FNV-1a over the exact function name keeps two functions whose names mangle alike apart.
-    let hash = function
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
-    let storage = format!("__elephc_static_{hash:016x}_{mangled}__{name}");
+    let storage = crate::closure_statics::reference_bound_static_storage(&function, name);
     ctx.bind_static_reference_local(name, &storage, Some(span));
 
     let flag = format!("{name}#static_initialized");

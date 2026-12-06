@@ -26,7 +26,12 @@ pub(super) fn emit_table(data: &mut DataSection) {
     let records: Vec<_> = data
         .static_locals()
         .iter()
-        .filter(|record| !record.variable.contains('#'))
+        // Hidden flags are not variables, except the flag of a reference-bound static, whose
+        // row tells reflection to read the static's hidden global.
+        .filter(|record| {
+            !record.variable.contains('#')
+                || record.variable.ends_with(crate::closure_statics::STATIC_FLAG_SUFFIX)
+        })
         .cloned()
         .collect();
     let mut words = vec![DataWord::U64(records.len() as u64)];

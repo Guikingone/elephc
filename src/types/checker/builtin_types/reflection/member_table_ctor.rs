@@ -1164,6 +1164,21 @@ fn method_statics_body() -> Vec<Stmt> {
 fn static_table_stmts() -> Vec<Stmt> {
     let row = |fact: i64| e_call("__elephc_refl_static", vec![e_var("__r"), e_int(fact)]);
     vec![
+        // Statics a closure captures by reference live in hidden globals, not in the table. The
+        // list also fixes the declaration order of the statics around them: the table rows below
+        // overwrite their null slots in place.
+        crate::synthetic_class::s_foreach(
+            e_call(
+                crate::closure_statics::STATIC_REF_FUNCTION,
+                vec![e_var("__key")],
+            ),
+            Some("__hn"),
+            "__hv",
+            vec![s_expr(crate::synthetic_class::e_assign(
+                crate::synthetic_class::e_index(e_var("__out"), e_var("__hn")),
+                e_var("__hv"),
+            ))],
+        ),
         s_assign(
             "__rows",
             e_cast(CastType::Int, e_call("__elephc_refl_static", vec![e_int(0), e_int(0)])),
@@ -1176,20 +1191,60 @@ fn static_table_stmts() -> Vec<Stmt> {
                 e_binop(e_cast(CastType::String, row(1)), BinOp::StrictEq, e_var("__key")),
                 vec![
                     s_assign("__sv", e_cast(CastType::String, row(2))),
+                    // A static some by-reference use names lives in a hidden global; its row is
+                    // the hidden "initialised" flag (`name#static_initialized`).
                     s_if(
-                        e_binop(e_cast(CastType::Int, row(3)), BinOp::StrictEq, e_int(1)),
-                        vec![s_expr(crate::synthetic_class::e_assign(
-                            crate::synthetic_class::e_index(e_var("__out"), e_var("__sv")),
-                            row(4),
-                        ))],
-                        vec![],
-                        Some(vec![s_expr(crate::synthetic_class::e_assign(
-                            crate::synthetic_class::e_index(e_var("__out"), e_var("__sv")),
-                            e_call(
-                                crate::closure_statics::STATIC_INIT_FUNCTION,
-                                vec![e_var("__key"), e_var("__sv")],
+                        e_call(
+                            "str_ends_with",
+                            vec![e_var("__sv"), e_str(crate::closure_statics::STATIC_FLAG_SUFFIX)],
+                        ),
+                        vec![
+                            s_assign(
+                                "__bv",
+                                e_call(
+                                    "substr",
+                                    vec![
+                                        e_var("__sv"),
+                                        e_int(0),
+                                        e_int(-(crate::closure_statics::STATIC_FLAG_SUFFIX.len() as i64)),
+                                    ],
+                                ),
                             ),
-                        ))]),
+                            s_if(
+                                e_binop(e_cast(CastType::Int, row(3)), BinOp::StrictEq, e_int(1)),
+                                vec![s_expr(crate::synthetic_class::e_assign(
+                                    crate::synthetic_class::e_index(e_var("__out"), e_var("__bv")),
+                                    e_call(
+                                        crate::closure_statics::STATIC_HIDDEN_FUNCTION,
+                                        vec![e_var("__key"), e_var("__bv")],
+                                    ),
+                                ))],
+                                vec![],
+                                Some(vec![s_expr(crate::synthetic_class::e_assign(
+                                    crate::synthetic_class::e_index(e_var("__out"), e_var("__bv")),
+                                    e_call(
+                                        crate::closure_statics::STATIC_INIT_FUNCTION,
+                                        vec![e_var("__key"), e_var("__bv")],
+                                    ),
+                                ))]),
+                            ),
+                        ],
+                        vec![],
+                        Some(vec![s_if(
+                            e_binop(e_cast(CastType::Int, row(3)), BinOp::StrictEq, e_int(1)),
+                            vec![s_expr(crate::synthetic_class::e_assign(
+                                crate::synthetic_class::e_index(e_var("__out"), e_var("__sv")),
+                                row(4),
+                            ))],
+                            vec![],
+                            Some(vec![s_expr(crate::synthetic_class::e_assign(
+                                crate::synthetic_class::e_index(e_var("__out"), e_var("__sv")),
+                                e_call(
+                                    crate::closure_statics::STATIC_INIT_FUNCTION,
+                                    vec![e_var("__key"), e_var("__sv")],
+                                ),
+                            ))]),
+                        )]),
                     ),
                 ],
                 vec![],

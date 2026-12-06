@@ -48,7 +48,28 @@ pub fn give_closures_their_statics(mut program: Program) -> Program {
 /// Name of the function answering the initial value of a named function's or method's `static`
 /// variable before its first call (`ReflectionFunction::getStaticVariables()` reads it).
 pub const STATIC_INIT_FUNCTION: &str = "__elephc_static_init";
+/// The compiler-synthesised function returning the current values of the statics a closure
+/// captures by reference (kept in hidden globals), keyed like [`STATIC_INIT_FUNCTION`].
+pub const STATIC_REF_FUNCTION: &str = "__elephc_static_ref";
+/// The compiler-synthesised function returning the current value of one reference-bound static
+/// (keyed function, variable) from its hidden global.
+pub const STATIC_HIDDEN_FUNCTION: &str = "__elephc_static_hidden";
+/// Suffix of the hidden "initialised" flag local the lowering gives a reference-bound static.
+pub const STATIC_FLAG_SUFFIX: &str = "#static_initialized";
 
+/// The hidden global that holds static `name` of `function` once some by-reference use names it:
+/// the one place the lowering (`lower_reference_bound_static_var`) and reflection agree on.
+pub fn reference_bound_static_storage(function: &str, name: &str) -> String {
+    let mangled: String = function
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    // FNV-1a over the exact function name keeps two functions whose names mangle alike apart.
+    let hash = function
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
+    format!("__elephc_static_{hash:016x}_{mangled}__{name}")
+}
 /// Adds `__elephc_static_init(string $function, string $variable): mixed`, whose branches return
 /// the constant initializer of every named function's and method's `static` variable, keyed by
 /// the function's IR name (`g`, `Class::method`). A static whose initializer is not constant has
@@ -60,7 +81,61 @@ pub fn add_static_initializers(mut program: Program) -> Program {
     };
     use crate::parser::ast::BinOp;
     let mut branches: Vec<Stmt> = Vec::new();
-    let mut collect = |function_key: String, body: &[Stmt]| {
+    let mut hidden_branches: Vec<Stmt> = Vec::new();
+    let mut reference_branches: Vec<Stmt> = Vec::new();
+    let mut collect = |function_key: String, using: Option<&str>, body: &[Stmt]| {
+        // Statics a closure captures by reference live in hidden globals (see
+        // `static_ref_capture`); their current value is read from there.
+        let mut hidden: Vec<(String, String, Expr)> = Vec::new();
+        hidden_statics(body, &mut hidden);
+        // A static some by-reference use names is bound to a hidden global the lowering names
+        // after the function (see `reference_bound_static_storage`); reflection reads it there
+        // only when the table says the static is of that kind.
+        for (_, local, _) in hidden.iter().filter(|(global, _, _)| global.is_empty()) {
+            let storage = reference_bound_static_storage(&function_key, local);
+            reference_branches.push(s_if(
+                e_binop(
+                    e_binop(e_var("__k"), BinOp::StrictEq, e_str(&function_key)),
+                    BinOp::And,
+                    e_binop(e_var("__v"), BinOp::StrictEq, e_str(local)),
+                ),
+                vec![
+                    crate::synthetic_class::s_global(&storage),
+                    s_return(e_var(&storage)),
+                ],
+                vec![],
+                None,
+            ));
+        }
+        if hidden.iter().any(|(global, _, _)| !global.is_empty()) {
+            let mut stmts: Vec<Stmt> = Vec::new();
+            let mut entries = Vec::new();
+            for (global, local, source) in hidden {
+                if global.is_empty() {
+                    // Kept in declaration order; the reflector fills it from the table.
+                    entries.push((e_str(&local), crate::synthetic_class::e_null()));
+                    continue;
+                }
+                stmts.push(crate::synthetic_class::s_global(&global));
+                let value = match (&source.kind, using) {
+                    (ExprKind::ArrayAccess { array, .. }, Some(class)) => {
+                        crate::synthetic_class::e_null_coalesce(
+                            crate::synthetic_class::e_index(*array.clone(), e_str(class)),
+                            crate::synthetic_class::e_null(),
+                        )
+                    }
+                    _ => source,
+                };
+                entries.push((e_str(&local), value));
+            }
+            stmts.push(s_return(crate::synthetic_class::e_array_assoc(entries)));
+            hidden_branches.push(s_if(
+                e_binop(e_var("__k"), BinOp::StrictEq, e_str(&function_key)),
+                stmts,
+                vec![],
+                None,
+            ));
+        }
         for stmt in body {
             let StmtKind::StaticVar { name, init } = &stmt.kind else {
                 continue;
@@ -80,15 +155,50 @@ pub fn add_static_initializers(mut program: Program) -> Program {
             ));
         }
     };
+    // php gives every class using a trait its own copy of the trait method's statics, so a trait
+    // method's initialisers are listed once per using class.
+    let mut traits: std::collections::HashMap<String, (&[crate::parser::ast::ClassMethod], &[crate::parser::ast::TraitUse])> =
+        std::collections::HashMap::new();
+    for stmt in &program {
+        if let StmtKind::TraitDecl { name, methods, trait_uses, generics: None, .. } = &stmt.kind {
+            traits.insert(name.trim_start_matches('\\').to_ascii_lowercase(), (methods, trait_uses));
+        }
+    }
+    fn trait_methods<'a>(
+        uses: &[crate::parser::ast::TraitUse],
+        traits: &std::collections::HashMap<String, (&'a [crate::parser::ast::ClassMethod], &'a [crate::parser::ast::TraitUse])>,
+        seen: &mut Vec<String>,
+        out: &mut Vec<&'a crate::parser::ast::ClassMethod>,
+    ) {
+        for trait_use in uses {
+            for trait_name in &trait_use.trait_names {
+                let key = trait_name.as_canonical().trim_start_matches('\\').to_ascii_lowercase();
+                let Some((methods, nested)) = traits.get(&key) else { continue };
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key);
+                out.extend(methods.iter());
+                trait_methods(nested, traits, seen, out);
+            }
+        }
+    }
     for stmt in &program {
         match &stmt.kind {
             StmtKind::FunctionDecl { name, body, type_params, .. } if type_params.is_empty() => {
-                collect(name.clone(), body);
+                collect(name.clone(), None, body);
             }
-            StmtKind::ClassDecl { name, methods, generics: None, .. } => {
+            StmtKind::ClassDecl { name, methods, trait_uses, generics: None, .. } => {
                 for method in methods {
                     if method.has_body && method.type_params.is_empty() {
-                        collect(format!("{name}::{}", method.name), &method.body);
+                        collect(format!("{name}::{}", method.name), None, &method.body);
+                    }
+                }
+                let mut supplied = Vec::new();
+                trait_methods(trait_uses, &traits, &mut Vec::new(), &mut supplied);
+                for method in supplied {
+                    if method.has_body && method.type_params.is_empty() {
+                        collect(format!("{name}::{}", method.name), Some(name), &method.body);
                     }
                 }
             }
@@ -104,7 +214,63 @@ pub fn add_static_initializers(mut program: Program) -> Program {
             .body(branches)
             .build(),
     );
+    reference_branches.push(s_return(crate::synthetic_class::e_null()));
+    program.push(
+        function(STATIC_HIDDEN_FUNCTION)
+            .param("__k", crate::parser::ast::TypeExpr::Str)
+            .param("__v", crate::parser::ast::TypeExpr::Str)
+            .returns(t_mixed())
+            .body(reference_branches)
+            .build(),
+    );
+    hidden_branches.push(s_return(crate::synthetic_class::e_array(Vec::new())));
+    program.push(
+        function(STATIC_REF_FUNCTION)
+            .param("__k", crate::parser::ast::TypeExpr::Str)
+            .returns(crate::synthetic_class::t_array())
+            .body(hidden_branches)
+            .build(),
+    );
     program
+}
+
+/// The `(hidden global, local name, source expression)` of every static the rewrite in
+/// `static_ref_capture` turned into `global $hidden; $local = &<source>;`.
+fn hidden_statics(body: &[Stmt], out: &mut Vec<(String, String, Expr)>) {
+    for stmt in body {
+        match &stmt.kind {
+            StmtKind::Synthetic(inner) => {
+                if let [Stmt { kind: StmtKind::Global { vars }, .. }, Stmt {
+                    kind: StmtKind::RefAssign { target, source },
+                    ..
+                }] = inner.as_slice()
+                {
+                    if let Some(global) = vars.first().filter(|v| v.starts_with("__elephc_static_")) {
+                        out.push((global.clone(), target.clone(), source.clone()));
+                        continue;
+                    }
+                }
+                hidden_statics(inner, out);
+            }
+            StmtKind::StaticVar { name, init } => {
+                out.push((String::new(), name.clone(), init.clone()));
+            }
+            StmtKind::If { then_body, elseif_clauses, else_body, .. } => {
+                hidden_statics(then_body, out);
+                for (_, body) in elseif_clauses {
+                    hidden_statics(body, out);
+                }
+                if let Some(body) = else_body {
+                    hidden_statics(body, out);
+                }
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::Foreach { body, .. } => hidden_statics(body, out),
+            _ => {}
+        }
+    }
 }
 
 /// Whether `expr` is a constant expression php evaluates when the closure is created.

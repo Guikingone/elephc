@@ -808,3 +808,40 @@ echo get_class($f), "|", gettype((string) $f);
 
     assert_eq!(out, "ReflectionFunction|string");
 }
+
+/// `getStaticVariables()` of a trait method (one copy per using class, with its value before the
+/// first call), of statics a closure captures by reference (hidden globals), and of statics some
+/// by-reference use binds (`$y = &$x`), in declaration order (php -n).
+#[test]
+fn test_reflection_reports_trait_and_reference_bound_static_variables() {
+    let out = compile_and_run(
+        r#"<?php
+trait T { public function m() { static $n = 0; static $a = [1]; $n++; $a[] = $n; return $n; } }
+class A { use T; }
+class B { use T; }
+function f() { static $c; static $d = 3; $g = function () use (&$c) { $c = ($c ?? 0) + 1; }; $g(); return $c; }
+function r() { static $x = 5; static $z = [1]; $y = &$x; $y++; return $x; }
+class K { public function m() { static $a = 1; static $b = "s"; $r = &$a; $r += 2; return $a; } }
+echo json_encode((new ReflectionMethod('A', 'm'))->getStaticVariables()), "\n";
+(new A)->m(); (new A)->m(); (new B)->m();
+echo json_encode((new ReflectionMethod('A', 'm'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionMethod('B', 'm'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionFunction('f'))->getStaticVariables()), "\n";
+f();
+echo json_encode((new ReflectionFunction('f'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionFunction('r'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionMethod('K', 'm'))->getStaticVariables()), "\n";
+r(); r(); (new K)->m();
+echo json_encode((new ReflectionFunction('r'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionMethod('K', 'm'))->getStaticVariables()), "\n";
+"#,
+    );
+
+    assert_eq!(
+        out,
+        "{\"n\":0,\"a\":[1]}\n{\"n\":2,\"a\":[1,1,2]}\n{\"n\":1,\"a\":[1,1]}\n\
+         {\"c\":null,\"d\":3}\n{\"c\":1,\"d\":3}\n\
+         {\"x\":5,\"z\":[1]}\n{\"a\":1,\"b\":\"s\"}\n\
+         {\"x\":7,\"z\":[1]}\n{\"a\":3,\"b\":\"s\"}\n"
+    );
+}
