@@ -466,10 +466,18 @@ fn lower_foreach_selected(
     let source = if !value_by_ref
         && !source_is_borrowed_fetch
         && matches!(array.kind, ExprKind::Variable(_))
-        && matches!(
+        && (matches!(
             ctx.builder.value_php_type(source.value).codegen_repr(),
             PhpType::Mixed | PhpType::Union(_)
-        )
+        ) || (
+            // A ref-bound local (a by-reference variadic collector) is read through its cell:
+            // the load is a borrow, and a write in the body splits the table and retires the
+            // cell's previous occupant, which freed the very storage the loop was walking.
+            matches!(
+                ctx.builder.value_php_type(source.value).codegen_repr(),
+                PhpType::Array(_) | PhpType::AssocArray { .. }
+            ) && matches!(&array.kind, ExprKind::Variable(name) if ctx.is_ref_bound_local(name))
+        ))
         && !ctx.value_is_owning_temporary(source)
     {
         crate::ir_lower::ownership::acquire_lifetime_pin_if_refcounted(ctx, source, Some(array.span))

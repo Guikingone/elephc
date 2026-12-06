@@ -187,6 +187,26 @@ $c3 = 1; $d3 = 2; $e3 = 3; p3($c3, $d3, $e3); var_dump($c3, $d3, $e3);
     assert_eq!(out, expected);
 }
 
+/// A by-value foreach over a collector that wrote into it kept walking its own snapshot: the write
+/// split the table and the cell write-back freed the table the loop was on.
+#[test]
+fn test_foreach_over_ref_variadic_collector_survives_writes_in_the_body() {
+    let out = compile_and_run(
+        r#"<?php
+function f1(int &...$xs) { unset($xs[0]); $n = 0; foreach ($xs as $k => $v) { $n++; $xs[$k] = "f$k"; } echo "n=$n\n"; }
+function g1() { $a = 1; $b = 2; $c = 3; $d = 4; f1($a, $b, $c, $d); var_dump($a, $b, $c, $d); }
+g1();
+function f2(int &...$xs) { unset($xs[3]); $n = 0; foreach ($xs as $k => $v) { $n++; $xs[99] = 5; } echo "n=$n\n"; }
+function g2() { $a = 1; $b = 2; $c = 3; $d = 4; f2($a, $b, $c, $d); var_dump($a, $b, $c, $d); }
+g2();
+"#,
+    );
+    assert_eq!(
+        out,
+        "n=3\nint(1)\nstring(2) \"f1\"\nstring(2) \"f2\"\nstring(2) \"f3\"\nn=3\nint(1)\nint(2)\nint(3)\nint(4)\n"
+    );
+}
+
 /// The same check names a method `C::m()` and a static method `C::s()`, as php does.
 #[test]
 fn test_ref_param_scalar_entry_type_error_names_the_method() {
