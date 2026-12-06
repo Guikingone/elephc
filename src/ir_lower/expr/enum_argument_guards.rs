@@ -511,7 +511,8 @@ pub(crate) fn check_reference_argument_value(
     ctx.builder.position_at_end(ok);
     // A fractional float bound to `int &$x` converts the variable with php's deprecation.
     if matches!(ty, PhpType::Int) {
-        bind_implicit_integer(ctx, ty, &variable, span, false, true);
+        let site = super::scalar_param_guards::param_decl_site(function, position.saturating_sub(1)).unwrap_or(span);
+        bind_implicit_integer(ctx, ty, &variable, site, false, true);
     }
 }
 

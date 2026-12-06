@@ -104,6 +104,7 @@ impl Checker {
                 self.collect_widened_ref_params(&key, &params, &method.body, &mut widened);
             }
         }
+        self.widen_dynamic_target_scalar_ref_params(program, &mut widened);
         let after_stores = widened.len();
         self.widen_overflowing_int_ref_params(program, classes, &mut widened);
         let after_overflow = widened.len();
@@ -159,6 +160,70 @@ impl Checker {
             self.widened_ref_params
                 .insert((folded_scope_key(&scope), param.clone()));
             self.widened_ref_param_decls.push((scope, param));
+        }
+    }
+
+    /// Widens the `int &$p` / `float &$p` parameters of a function the program can reach by NAME
+    /// at run time (a string literal naming it, or a first-class callable).
+    ///
+    /// A dynamic call hands the callee the caller's own cell whatever its static type is
+    /// (`$fn = 'f'; $v = "7"; $fn($v)`), and php binds it through the parameter's coercion rules,
+    /// rewriting the variable. A raw int cell cannot take that (the callee read the string's
+    /// pointer as an int), so those callees get the boxed cell their entry guard converts in
+    /// place. Functions never named dynamically keep their raw cells.
+    fn widen_dynamic_target_scalar_ref_params(
+        &self,
+        program: &Program,
+        widened: &mut Vec<(String, String)>,
+    ) {
+        let mut names: crate::fast_hash::FastSet<String> = crate::fast_hash::FastSet::default();
+        crate::parser::ast::visit::walk_nodes(program, &mut |node| {
+            if let crate::parser::ast::visit::Node::Expr(expr) = node {
+                match &expr.kind {
+                    ExprKind::StringLiteral(text) => {
+                        names.insert(php_symbol_key(text.trim_start_matches('\\')));
+                    }
+                    ExprKind::FirstClassCallable(crate::parser::ast::CallableTarget::Function(
+                        name,
+                    )) => {
+                        names.insert(php_symbol_key(name.as_str().trim_start_matches('\\')));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        for stmt in program {
+            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
+                continue;
+            };
+            let key = self
+                .canonical_function_name_folded(name)
+                .unwrap_or_else(|| name.clone());
+            if !names.contains(&php_symbol_key(name.trim_start_matches('\\'))) {
+                continue;
+            }
+            let Some(decl) = self.fn_decls.get(&key) else {
+                continue;
+            };
+            for ((param, type_expr), by_ref) in decl
+                .params
+                .iter()
+                .zip(decl.param_types.iter())
+                .zip(decl.ref_params.iter())
+            {
+                if !*by_ref {
+                    continue;
+                }
+                let Some(type_expr) = type_expr else { continue };
+                let Ok(declared) = self.resolve_type_expr(type_expr, Span::dummy()) else {
+                    continue;
+                };
+                if matches!(declared, PhpType::Int | PhpType::Float)
+                    && !widened.iter().any(|(s, p)| *s == key && p == param)
+                {
+                    widened.push((key.clone(), param.clone()));
+                }
+            }
         }
     }
 

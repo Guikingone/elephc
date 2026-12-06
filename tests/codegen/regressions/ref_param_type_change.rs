@@ -233,6 +233,30 @@ viaMixed(2.0); viaMixed("7");
     assert_eq!(weak, "int(2)\nint(2)\nint(7)\nint(7)\n");
 }
 
+/// A function reached by name binds the caller's variable through php's coercion rules and
+/// rewrites it, whatever the variable's static type; a use(&$x) closure, a re-entrant write and
+/// array_walk all see the converted cell.
+#[test]
+fn test_dynamic_call_binds_by_ref_scalar_param_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+function f(int &$x) { var_dump($x); }
+function bump(int &$x) { $x++; }
+function viaClosure(int &$x) { $c = function () use (&$x) { $x = 77; }; $c(); }
+function reenter(int &$x) { global $outer; $outer = 42; var_dump($x); }
+function run(mixed $v, mixed $w) { $fn = 'f'; $fn($v); var_dump($v); $fn($w); var_dump($w); }
+run("7", 1.5);
+$g = "10"; $f2 = 'bump'; $f2($g); var_dump($g);
+$z = "1"; $f3 = 'viaClosure'; $f3($z); var_dump($z);
+$outer = "4"; $f4 = 'reenter'; $f4($outer); var_dump($outer);
+$arr = ["1", "2"]; array_walk($arr, 'bump'); var_dump($arr);
+"#,
+    );
+    assert!(out.starts_with("int(7)\nint(7)\n"), "{out}");
+    assert!(out.contains("int(1)\nint(1)\nint(11)\nint(77)\nint(42)\nint(42)\n"), "{out}");
+    assert!(out.ends_with("array(2) {\n  [0]=>\n  int(2)\n  [1]=>\n  int(3)\n}\n"), "{out}");
+}
+
 /// The same check names a method `C::m()` and a static method `C::s()`, as php does.
 #[test]
 fn test_ref_param_scalar_entry_type_error_names_the_method() {
