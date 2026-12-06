@@ -171,6 +171,10 @@ pub(crate) struct FunctionContext<'a> {
     /// Typed EIR adopters identify calls whose result remains a transferred reference cell.
     raw_reference_call_results: HashSet<ValueId>,
     current_inst: Option<InstId>,
+    /// A class the current property access is lowered as lexically inside (see
+    /// `lower_per_runtime_scope`): a closure bound to a RUNTIME scope branches on it so a private
+    /// slot an ancestor declares and a descendant hides resolves to the bound scope's own.
+    pub(super) scope_override: Option<&'a str>,
     current_inst_promoted_ref_cells: HashSet<LocalSlotId>,
     try_handler_offsets: HashMap<i64, usize>,
     exception_guard_offsets: HashMap<ValueId, usize>,
@@ -234,6 +238,9 @@ impl<'a> FunctionContext<'a> {
     /// `Function::lexical_class` directly.
     pub(super) fn lexical_class(&self) -> Option<&'a str> {
         let function: &'a Function = self.function;
+        if let Some(scope) = self.scope_override {
+            return Some(scope);
+        }
         match self.current_inst.and_then(|inst| function.inlined_scopes.get(&inst)) {
             Some(scope) => Some(scope.as_str()),
             None => function.lexical_class.as_deref(),
@@ -360,6 +367,7 @@ impl<'a> FunctionContext<'a> {
                 .filter(|inst| inst.op == Op::AdoptRefCellPtr)
                 .filter_map(|inst| inst.operands.first().copied()).collect(),
             current_inst: None,
+            scope_override: None,
             current_inst_promoted_ref_cells: HashSet::default(),
             try_handler_offsets: layout.try_handler_offsets,
             exception_guard_offsets: layout.exception_guard_offsets,

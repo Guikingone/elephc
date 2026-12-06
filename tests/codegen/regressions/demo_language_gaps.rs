@@ -819,6 +819,40 @@ echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), json_enc
     );
 }
 
+/// A closure bound to an ANCESTOR scope reaches the ancestor's private slot, not the same-named
+/// private its descendant redeclares, for read, write, isset and unset with a literal or a runtime
+/// property name; `unset($this->p)` in a closure written outside a class lowers at all.
+#[test]
+fn test_closure_bound_to_parent_scope_reaches_the_hidden_private_slot() {
+    let out = compile_and_run_capture(r#"<?php
+class P { private $d = 4; private $e = 5; function showP() { return "P.d=$this->d P.e=$this->e"; } }
+class Q extends P { private $d = 7; function showQ() { return "Q.d=$this->d"; } }
+$q = new Q;
+$w = function ($x) { $this->d = $x; };
+$r = function () { return $this->d; };
+$i = function () { return isset($this->d); };
+$u = function () { unset($this->d); };
+Closure::bind($w, $q, P::class)(41);
+echo $q->showP(), " ", $q->showQ(), "\n";
+echo Closure::bind($r, $q, P::class)(), " ", Closure::bind($r, $q, Q::class)(), "\n";
+$wd = function ($n, $x) { $this->$n = $x; };
+$rd = function ($n) { return $this->$n; };
+$id = function ($n) { return isset($this->$n); };
+Closure::bind($wd, $q, P::class)("d", 42);
+echo $q->showP(), " ", $q->showQ(), "\n";
+echo Closure::bind($rd, $q, P::class)("d"), " ", Closure::bind($rd, $q, Q::class)("d"), "\n";
+echo json_encode(Closure::bind($id, $q, P::class)("d")), json_encode(Closure::bind($i, $q, Q::class)()), "\n";
+Closure::bind($u, $q, P::class)();
+echo json_encode(Closure::bind($i, $q, P::class)()), json_encode(Closure::bind($i, $q, Q::class)()), " ", $q->showQ(), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "P.d=41 P.e=5 Q.d=7\n41 7\nP.d=42 P.e=5 Q.d=7\n42 7\ntruetrue\nfalsetrue Q.d=7\n"
+    );
+}
+
 /// A boxed first operand of `implode($c, 5)` names php's `$separator` error only for an array or
 /// an object; a scalar one is the separator and the second operand is the bad `?array`.
 #[test]

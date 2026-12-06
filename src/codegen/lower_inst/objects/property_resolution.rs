@@ -1089,6 +1089,10 @@ pub(super) fn runtime_scope_declaring_class(
     property: &str,
 ) -> Option<String> {
     ctx.local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL)?;
+    // A branch of `lower_per_runtime_scope` knows its scope exactly: ordinary lexical resolution.
+    if ctx.scope_override.is_some() {
+        return None;
+    }
     let info = ctx.module.class_infos.get(class_name.trim_start_matches('\\'))?;
     // A builtin's non-public storage is engine-owned (callback environments, raw pointers): its
     // slots cannot take an arbitrary PHP value, and no userland scope reaches them anyway.
