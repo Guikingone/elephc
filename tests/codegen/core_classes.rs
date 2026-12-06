@@ -254,6 +254,26 @@ eval($source);
     assert_eq!(out, "SensitiveParameterValue:eval-password");
 }
 
+/// `debug_print_backtrace()` and a Throwable's `getTrace()` redact interpreted
+/// `#[SensitiveParameter]` arguments as `debug_backtrace()` does (php -n prints
+/// `f(Object(SensitiveParameterValue), 'visible')` and an object in `getTrace()[0]['args'][0]`).
+#[test]
+fn test_core_classes_sensitive_backtrace_in_print_and_throwable_trace() {
+    let out = compile_and_run(r#"<?php
+$source = 'function f(#[SensitiveParameter] $secret, $plain) {
+    debug_print_backtrace();
+    try { throw new Exception("x"); } catch (Exception $e) {
+        $args = $e->getTrace()[0]["args"];
+        echo get_class($args[0]), ":", $args[0]->getValue(), ":", $args[1], "\n";
+    }
+} f("hunter2", "visible");' . ' // ' . $argc;
+eval($source);
+"#);
+    assert!(out.contains("f(Object(SensitiveParameterValue), 'visible')"), "{out}");
+    assert!(!out.contains("'hunter2'"), "{out}");
+    assert!(out.ends_with("SensitiveParameterValue:hunter2:visible\n"), "{out}");
+}
+
 /// WeakMap owns values while key release removes observing entries immediately.
 #[test]
 fn test_core_classes_weak_map_key_lifetime_and_null_values() {

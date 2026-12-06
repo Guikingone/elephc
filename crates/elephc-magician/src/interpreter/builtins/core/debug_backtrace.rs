@@ -143,8 +143,22 @@ pub(crate) fn eval_throwable_trace_value(
         eprintln!("[elephc-eval-trace] phase=throwable_trace frames={listing}");
     }
     let mut result = values.array_new(frames.len())?;
+    // A `#[SensitiveParameter]` argument reaches `getTrace()` as php's redaction wrapper, built
+    // through the interpreter that is running the `new`. With no such interpreter live (a trace
+    // read on the shared context) the wrapper cannot be constructed and the frame keeps its value.
+    let active = crate::context::native_frame_active_eval_context();
+    let any_sensitive = frames.iter().any(|frame| frame.sensitive.iter().any(|flag| *flag));
     for (index, frame) in frames.iter().enumerate() {
-        let entry = eval_backtrace_frame_array(frame, 0, None, values)?;
+        // SAFETY: the owning interpreter frame keeps this context alive until its native call
+        // returns, which is the call that is creating this Throwable.
+        let wrap_context = match active {
+            Some(context) => Some(unsafe { &mut *context }),
+            // `new` from interpreted code reaches the hook without a native frame; the shared
+            // null-handle context carries the AOT class metadata the wrapper's constructor needs.
+            None if any_sensitive => Some(crate::ffi::context::shared_null_handle_context()),
+            None => None,
+        };
+        let entry = eval_backtrace_frame_array(frame, 0, wrap_context, values)?;
         let key = values.int(index as i64)?;
         result = eval_backtrace_store(result, key, entry, values)?;
     }
@@ -268,7 +282,11 @@ fn eval_debug_print_backtrace_result(
         };
         let mut rendered_args = Vec::new();
         if options & EVAL_BACKTRACE_IGNORE_ARGS == 0 {
-            for arg in frame.args.iter().flatten() {
+            for (position, arg) in frame.args.iter().flatten().enumerate() {
+                if frame.sensitive.get(position).copied().unwrap_or(false) {
+                    rendered_args.push("Object(SensitiveParameterValue)".to_string());
+                    continue;
+                }
                 rendered_args.push(render_backtrace_argument(*arg, context, values)?);
             }
         }
