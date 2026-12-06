@@ -94,7 +94,104 @@ const CLASS_ALIAS_MARKER: &str = "\0elephc:class_alias";
 pub fn settle_interface_aliases(program: &mut Program) {
     let mut interfaces = declared_interface_keys(program);
     while settle_pass(program, &mut interfaces) {}
+    settle_class_aliases(program);
     strip_alias_markers(program);
+}
+
+/// Makes every alias of a known class the SAME class as its original, as php does.
+///
+/// The per-file passes synthesize `class Alias extends Orig {}`, a subclass: `get_class()`,
+/// `::class` on an object, `static::class`, reflection, `instanceof Orig` for an alias-made
+/// object and statics all told the two names apart. Here, with the whole program known, those
+/// declarations are dropped and every class-name reference to an alias is rewritten to the
+/// original in one resolver pass (see `name_resolver::rewrite_class_aliases`). An alias whose
+/// original is neither declared nor a builtin class keeps its declaration.
+fn settle_class_aliases(program: &mut Program) {
+    let mut declared: HashSet<String> = HashSet::default();
+    let mut markers: Vec<(String, String)> = Vec::new();
+    collect_class_facts(program, &mut declared, &mut markers);
+    let mut aliases: HashMap<String, String> = HashMap::default();
+    loop {
+        let before = aliases.len();
+        for (alias, parent) in &markers {
+            let alias_key = php_symbol_key(alias);
+            if aliases.contains_key(&alias_key) {
+                continue;
+            }
+            let parent_key = php_symbol_key(parent);
+            if let Some(original) = aliases.get(&parent_key) {
+                let original = original.clone();
+                aliases.insert(alias_key, original);
+            } else if declared.contains(&parent_key)
+                || elephc_builtin_contract::lookup_class(parent).is_some()
+            {
+                aliases.insert(alias_key, parent.clone());
+            }
+        }
+        if aliases.len() == before {
+            break;
+        }
+    }
+    crate::class_alias_table::set(
+        markers
+            .iter()
+            .filter_map(|(alias, _)| {
+                let original = aliases.get(&php_symbol_key(alias))?;
+                Some((alias.clone(), original.clone()))
+            })
+            .collect(),
+    );
+    if aliases.is_empty() {
+        return;
+    }
+    remove_alias_decls(program, &aliases);
+    if let Ok(rewritten) = crate::name_resolver::rewrite_class_aliases(program, aliases) {
+        *program = rewritten;
+    }
+}
+
+/// Gathers the lowercased names of the real class declarations and the (alias, original) pairs
+/// of the marked synthesized ones.
+fn collect_class_facts(
+    stmts: &[Stmt],
+    declared: &mut HashSet<String>,
+    markers: &mut Vec<(String, String)>,
+) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::ClassDecl { name, doc_comment, extends, .. } => {
+                let name = name.trim_start_matches('\\');
+                match extends {
+                    Some(parent) if doc_comment.as_deref() == Some(CLASS_ALIAS_MARKER) => markers
+                        .push((name.to_string(), parent.as_canonical().trim_start_matches('\\').to_string())),
+                    _ => {
+                        declared.insert(php_symbol_key(name));
+                    }
+                }
+            }
+            StmtKind::NamespaceBlock { body, .. }
+            | StmtKind::IncludeOnceGuard { body, .. }
+            | StmtKind::Synthetic(body) => collect_class_facts(body, declared, markers),
+            _ => {}
+        }
+    }
+}
+
+/// Drops the marked declarations of the accepted aliases from every wrapper list.
+fn remove_alias_decls(stmts: &mut Vec<Stmt>, aliases: &HashMap<String, String>) {
+    stmts.retain(|stmt| {
+        !matches!(&stmt.kind, StmtKind::ClassDecl { name, doc_comment, .. }
+            if doc_comment.as_deref() == Some(CLASS_ALIAS_MARKER)
+                && aliases.contains_key(&php_symbol_key(name.trim_start_matches('\\'))))
+    });
+    for stmt in stmts {
+        match &mut stmt.kind {
+            StmtKind::NamespaceBlock { body, .. }
+            | StmtKind::IncludeOnceGuard { body, .. }
+            | StmtKind::Synthetic(body) => remove_alias_decls(body, aliases),
+            _ => {}
+        }
+    }
 }
 
 /// Converts the marked alias declarations whose parent is in `interfaces`, adding each alias

@@ -126,6 +126,9 @@ impl Symbols {
     /// canonical_class_like
     pub(super) fn canonical_class_like(&self, name: &str) -> Option<String> {
         let key = php_symbol_key(name);
+        if let Some(original) = self.class_aliases.get(&key) {
+            return Some(original.clone());
+        }
         self.classes
             .get(&key)
             .or_else(|| self.interfaces.get(&key))
