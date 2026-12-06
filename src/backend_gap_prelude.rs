@@ -472,15 +472,26 @@ function __elephc_array_reverse_gradual(array $input): array {
         $keys[] = $key;
         $values[] = $value;
     }
+    // A reference cell moves with its element (php keeps `[&$x]` bound in the reversed copy); a
+    // plain copy would store the dereferenced value and drop the reference.
+    $byref = __elephc_array_has_refs($input);
     $result = [];
     $position = count($values);
     while ($position > 0) {
         $position--;
         $key = $keys[$position];
         if (is_string($key)) {
-            $result[$key] = $values[$position];
+            if ($byref) {
+                $result[$key] = &$input[$key];
+            } else {
+                $result[$key] = $values[$position];
+            }
         } else {
-            $result[] = $values[$position];
+            if ($byref) {
+                $result[] = &$input[$key];
+            } else {
+                $result[] = $values[$position];
+            }
         }
     }
     return $result;
