@@ -152,6 +152,7 @@ fn lower_on_compiler_stack(
     super::diagnostics::begin_collection();
     super::erased_writes::reset();
     let _class_scans = super::class_scans::install();
+    let _class_activation_guard = super::class_activation_guard::install(program);
     // A transparent literal `eval()` (`prelude_prune::usage::transparent_literal_eval`) loads no
     // code: it can neither add a function nor a class the closed world has not seen. Counting it anyway gave
     // `eval('return 1;')` the run-time fallbacks of a program that loads PHP (ArrayAccess probes

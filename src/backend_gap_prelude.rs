@@ -169,6 +169,15 @@ function __elephc_autoload_call(string $class): void {
         unset(__ElephcAutoloadChain::$loading[$key]);
     }
 }
+function __elephc_class_guard(string $class): void {
+    // The cold path of `crate::ir_lower::class_activation_guard`: the use site found the class's
+    // declaring file not yet included, so php runs the autoloaders, and a class they leave
+    // undeclared is the "Class not found" Error.
+    __elephc_autoload_call($class);
+    if (!class_exists($class, false)) {
+        throw new Error('Class "' . ltrim($class, '\\') . '" not found');
+    }
+}
 function __elephc_autoload_retry(string $class, int $kind): bool {
     __elephc_autoload_call($class);
     if ($kind === 0) {

@@ -455,6 +455,13 @@ pub(crate) fn lower_zero_arg_method_call(
 }
 
 pub(crate) fn lower_expr(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> LoweredValue {
+    // `new X`, `X::m()` and `X::C` on a class whose file may not be included yet.
+    if matches!(
+        expr.kind,
+        ExprKind::NewObject { .. } | ExprKind::StaticMethodCall { .. } | ExprKind::ScopedConstantAccess { .. }
+    ) {
+        crate::ir_lower::class_activation_guard::guard_class_use(ctx, expr);
+    }
     ctx.expression_depth += 1;
     let value = lower_expr_inner(ctx, expr);
     ctx.expression_depth -= 1;
