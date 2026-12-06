@@ -518,12 +518,20 @@ fn emit_implode_scalar_array_operand_error(
             let result_reg = abi::int_result_reg(ctx.emitter);
             ctx.load_value_to_reg(first, result_reg)?;
             abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+            // A scalar first operand is the separator, and the second operand is then the bad
+            // `?array`; an array or object first operand is read as the (invalid) separator.
+            let scalar_first = ctx.next_label("implode_swapped_scalar_first");
+            for tag in [0u8, 1, 2, 3, 8] {
+                super::super::scalar_metadata::emit_branch_on_gettype_mixed_tag(ctx, tag, &scalar_first);
+            }
             let entry = ctx.next_label("implode_swapped_type_error");
             super::super::arrays::union_type_guard::emit_mixed_wrong_tag_type_error_dispatch(
                 ctx,
                 &entry,
                 &|given| format!("{first_error}, {given} given"),
             );
+            ctx.emitter.label(&scalar_first);
+            super::super::exceptions::emit_type_error(ctx, &second_error);
         }
         _ => {
             super::super::exceptions::emit_type_error(ctx, &second_error);

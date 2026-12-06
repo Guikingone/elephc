@@ -819,6 +819,38 @@ echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), json_enc
     );
 }
 
+/// A boxed first operand of `implode($c, 5)` names php's `$separator` error only for an array or
+/// an object; a scalar one is the separator and the second operand is the bad `?array`.
+#[test]
+fn test_implode_boxed_first_operand_names_the_right_argument() {
+    let out = compile_and_run_capture(r#"<?php
+function run(string $n, callable $f) { try { $r = json_encode($f()); echo $n, ': ', $r, "\n"; } catch (\TypeError $e) { echo $n, ': ', $e->getMessage(), "\n"; } }
+function e(mixed $c) { return implode($c, ","); }
+function g(mixed $c) { return implode($c, 5); }
+foreach (["x", 3, 1.5, true, [1, 2], new ArrayIterator([1])] as $i => $v) {
+    run("e$i", fn() => e($v));
+    run("g$i", fn() => g($v));
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "e0: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g0: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e1: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g1: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e2: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g2: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e3: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g3: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e4: implode(): Argument #1 ($separator) must be of type string, array given\n\
+g4: implode(): Argument #1 ($separator) must be of type string, array given\n\
+e5: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n\
+g5: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n"
+    );
+}
+
 /// A by-reference `array_walk()` callback writes protected and private properties back, and a
 /// user Traversable is walked through its non-public properties like any object.
 #[test]
