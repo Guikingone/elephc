@@ -253,6 +253,14 @@ macro_rules! impl_construction_raw_ops {
         Self::handle(unsafe { __elephc_eval_value_invoker_ref_cell(slot) })
     }
 
+    /// Marks a pinned managed cell for the invoker without adding a share a callee could not drop.
+    fn invoker_borrowed_ref_cell(
+        &mut self,
+        slot: *mut *mut crate::value::RuntimeCell,
+    ) -> Result<RuntimeCellHandle, EvalStatus> {
+        Self::handle(unsafe { __elephc_eval_value_invoker_borrowed_ref_cell(slot) })
+    }
+
     /// Gives native reference consumers a managed slot retaining the caller's PHP reference.
     fn native_mixed_reference_cell(
         &mut self,

@@ -1077,6 +1077,16 @@ pub trait RuntimeValueOps {
         slot: *mut *mut crate::value::RuntimeCell,
     ) -> Result<RuntimeCellHandle, EvalStatus>;
 
+    /// Creates the marker for a managed cell whose staging pin owns it until a parameter claims it.
+    /// A marker that kept its own share would hold the PHP reference alive after the callee unset
+    /// its last binding, so a `clone` inside the callee would share instead of separating.
+    fn invoker_borrowed_ref_cell(
+        &mut self,
+        slot: *mut *mut crate::value::RuntimeCell,
+    ) -> Result<RuntimeCellHandle, EvalStatus> {
+        self.invoker_ref_cell(slot)
+    }
+
     /// Allocates a retainable native Mixed slot owning an existing persistent PHP reference.
     /// Embeddings without native managed cells keep the temporary staging representation.
     fn native_mixed_reference_cell(

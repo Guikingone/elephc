@@ -91,8 +91,12 @@ pub(super) fn emit_aarch64_casts(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov x2, #{}", EVAL_RUNTIME_TAG_MIXED));       // source tag 7 tells invoker fallback paths the slot stores Mixed
     emitter.instruction("b __rt_mixed_from_value");                             // box the marker cell and return it to Rust
 
+    label_c_global(emitter, "__elephc_eval_value_invoker_borrowed_ref_cell");
+    emitter.instruction(&format!("mov x1, #{}", EVAL_RUNTIME_TAG_MIXED));       // source tag 7 tells invoker fallback paths the slot stores Mixed
+    emitter.instruction("b __rt_invoker_borrowed_ref_marker");                  // box a marker that owns no share of the staged cell
+
     label_c_global(emitter, "__elephc_eval_value_invoker_raw_ref_cell");
-    emitter.instruction("mov x2, x1");                                          // pass the staged raw slot source tag as marker metadata
+    emitter.instruction("mov x2, x1");                                        // pass the staged raw slot source tag as marker metadata
     emitter.instruction("mov x1, x0");                                          // pass the staged raw slot address as marker payload
     emitter.instruction(&format!("mov x0, #{}", INVOKER_ARG_REF_CELL_TAG));     // runtime tag 11 marks descriptor-invoker by-reference args
     emitter.instruction("b __rt_mixed_from_value");                             // box the marker cell and return it to Rust
