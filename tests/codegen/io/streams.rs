@@ -4787,11 +4787,17 @@ fn spawn_http_server(content: &'static [u8]) -> (std::thread::JoinHandle<()>, u1
 /// back as the response body so tests can assert on the exact wire format
 /// (method, path, headers, AND body) the elephc-built request produced.
 fn spawn_http_echo_server() -> (std::thread::JoinHandle<()>, u16) {
+    spawn_http_echo_server_for(1)
+}
+
+/// `spawn_http_echo_server` serving `connections` requests one after the other.
+fn spawn_http_echo_server_for(connections: usize) -> (std::thread::JoinHandle<()>, u16) {
     use std::io::{Read, Write};
     let listener =
         std::net::TcpListener::bind(("127.0.0.1", 0)).expect("http test: bind port");
     let port = listener.local_addr().expect("http test: local addr").port();
     let handle = std::thread::spawn(move || {
+      for _ in 0..connections {
         let (mut sock, _) = listener.accept().expect("http test: accept");
         let mut req = Vec::new();
         let mut byte = [0u8; 1];
@@ -4827,6 +4833,7 @@ fn spawn_http_echo_server() -> (std::thread::JoinHandle<()>, u16) {
         );
         sock.write_all(header.as_bytes()).unwrap();
         sock.write_all(&req).unwrap();
+      }
     });
     (handle, port)
 }
@@ -5935,7 +5942,8 @@ fclose($m);
 fn test_stream_socket_enable_crypto_client_cert_bad_path_fails() {
     let out = compile_and_run(
         r#"<?php
-$ctx = stream_context_create(['ssl' => ['local_cert' => '/nonexistent/elephc-cc.pem', 'local_pk' => '/nonexistent/elephc-cc-key.pem']]);
+stream_context_set_option(stream_context_get_default(), 'ssl', 'local_cert', '/nonexistent/elephc-cc.pem');
+stream_context_set_option(stream_context_get_default(), 'ssl', 'local_pk', '/nonexistent/elephc-cc-key.pem');
 $m = fopen("php://memory", "r+");
 $r = stream_socket_enable_crypto($m, true);
 echo $r === false ? "no" : "yes";
@@ -8663,7 +8671,7 @@ fn test_stream_notification_callback_fires_failure_on_refused_connection() {
 $ctx = stream_context_create([], ['notification' => function($code, $sev, $msg, $mc, $bt, $bm) {
     echo "N" . $code . ";";
 }]);
-$f = fopen('http://127.0.0.1:1/', 'r');
+$f = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $f === false ? "closed" : "open";
 "#,
     );
@@ -8680,7 +8688,7 @@ fn test_stream_notification_string_callback_not_fired_in_v1() {
         r#"<?php
 function my_notify($code) { echo "S" . $code; }
 $ctx = stream_context_create([], ['notification' => 'my_notify']);
-$f = fopen('http://127.0.0.1:1/', 'r');
+$f = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $f === false ? "ok" : "bad";
 "#,
     );
@@ -8697,7 +8705,7 @@ fn test_stream_notification_callback_cleared_by_later_context() {
         r#"<?php
 $a = stream_context_create([], ['notification' => function($code) { echo "A" . $code; }]);
 $b = stream_context_create([], ['other' => 1]);
-$f = fopen('http://127.0.0.1:1/', 'r');
+$f = fopen('http://127.0.0.1:1/', 'r', false, $b);
 echo $f === false ? "ok" : "bad";
 "#,
     );
@@ -8712,7 +8720,7 @@ fn test_stream_notification_callback_via_set_params() {
         r#"<?php
 $ctx = stream_context_create([]);
 stream_context_set_params($ctx, ['notification' => function($code) { echo "P" . $code . ";"; }]);
-$f = fopen('http://127.0.0.1:1/', 'r');
+$f = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $f === false ? "closed" : "open";
 "#,
     );
@@ -8720,20 +8728,115 @@ echo $f === false ? "closed" : "open";
 }
 
 /// Named source order evaluates and roots the params hash before the context expression.
-/// Callback discovery must follow the staged ownership values back to that literal hash.
+/// The callback reaches the context whatever the argument order; the call itself answers `true`
+/// (php 8.5.6: `var_dump(stream_context_set_params(params: [...], context: $c))` is `bool(true)`).
 #[test]
 fn test_stream_notification_callback_survives_wrapped_named_params() {
     let out = compile_and_run(
         r#"<?php
-$ctx = stream_context_set_params(
+$ctx = stream_context_create();
+$set = stream_context_set_params(
     params: ['notification' => function($code) { echo "W" . $code . ";"; }],
-    context: stream_context_create()
+    context: $ctx
 );
-$f = fopen('http://127.0.0.1:1/', 'r');
+$f = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $f === false ? "closed" : "open";
 "#,
     );
     assert_eq!(out, "W9;closed");
+}
+
+/// Every `stream_context_create()` is a distinct resource with its own options: two contexts used
+/// alternately drive the request line of two different `http://` opens, `stream_context_set_option()`
+/// after creation changes only that context, `stream_context_get_options()` answers per context,
+/// a plain open uses the default context, and `stream_context_set_default()` changes only that one.
+/// Expected output is `php -n` against the same echo server (php 8.5.6).
+#[test]
+fn test_stream_contexts_keep_their_own_options_and_are_used_alternately() {
+    let (_server, port) = spawn_http_echo_server_for(16);
+    let source = r#"<?php
+const URL = "http://127.0.0.1:PHP_TEST_PORT/p";
+$a = stream_context_create(['http' => ['method' => 'POST']]);
+$b = stream_context_create(['http' => ['method' => 'PUT']]);
+function verb($c) {
+    $f = $c === null ? fopen(URL, 'r') : fopen(URL, 'r', false, $c);
+    $r = stream_get_contents($f);
+    fclose($f);
+    return strtok($r, ' ');
+}
+echo verb($a), '|', verb($b), '|', verb($a), '|', verb(null), "|";
+stream_context_set_option($a, 'http', 'method', 'DELETE');
+echo verb($a), '|', verb($b), '|';
+echo json_encode(stream_context_get_options($a)), '|', json_encode(stream_context_get_options($b)), '|';
+stream_context_set_default(['http' => ['method' => 'PATCH']]);
+echo verb(null), '|', verb($a), "|";
+echo json_encode(stream_context_get_options(stream_context_get_default())), "|";
+echo get_resource_type($a), '|', $a == $b ? 'same' : 'distinct';
+"#
+    .replace("PHP_TEST_PORT", &port.to_string());
+    for out in [compile_and_run(&source), without_ir_opt(|| compile_and_run(&source))] {
+        // php -n: POST|PUT|POST|GET|DELETE|PUT|{"http":{"method":"DELETE"}}|{"http":{"method":"PUT"}}|PATCH|DELETE|{"http":{"method":"PATCH"}}|stream-context|distinct
+        assert_eq!(
+            out,
+            "POST|PUT|POST|GET|DELETE|PUT|{\"http\":{\"method\":\"DELETE\"}}|{\"http\":{\"method\":\"PUT\"}}|PATCH|DELETE|{\"http\":{\"method\":\"PATCH\"}}|stream-context|distinct"
+        );
+    }
+}
+
+/// A `notification` callable reaches a context at run time, through `stream_context_set_params()`
+/// of a callable held in a variable or through the `stream_context_create()` params, and fires only
+/// for opens given that context: the default context has none. Only the CONNECT (2) and COMPLETED
+/// (8) milestones are printed, the two both runtimes report; php also reports 5 and 7.
+/// Expected output is `php -n` against the same echo server (php 8.5.6): `N2;N8;|O2;O8;||`.
+#[test]
+fn test_stream_context_notification_is_per_context_and_set_at_run_time() {
+    let (_server, port) = spawn_http_echo_server_for(6);
+    let source = r#"<?php
+const URL = "http://127.0.0.1:PHP_TEST_PORT/p";
+$cb = function ($code) { if ($code == 2 || $code == 8) { echo "N", $code, ";"; } };
+$ctx = stream_context_create();
+$other = stream_context_create([], ['notification' => function ($code) { if ($code == 2 || $code == 8) { echo "O", $code, ";"; } }]);
+stream_context_set_params($ctx, ['notification' => $cb]);
+foreach ([$ctx, $other, null] as $c) {
+    $f = $c === null ? fopen(URL, 'r') : fopen(URL, 'r', false, $c);
+    stream_get_contents($f);
+    fclose($f);
+    echo "|";
+}
+"#
+    .replace("PHP_TEST_PORT", &port.to_string());
+    for out in [compile_and_run(&source), without_ir_opt(|| compile_and_run(&source))] {
+        assert_eq!(out, "N2;N8;|O2;O8;||");
+    }
+}
+
+/// A context frees its record, options and notification callback when its last owner drops:
+/// created and dropped in a function, replaced by reassignment, and released by `unset()`.
+#[test]
+fn test_stream_context_releases_its_state_on_drop_heap_debug_clean() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function make() {
+    $c = stream_context_create(
+        ['http' => ['method' => 'POST', 'header' => 'X-A: 1'], 'ssl' => ['verify_peer' => false]],
+        ['notification' => function ($code) { echo $code; }]
+    );
+    stream_context_set_option($c, 'http', 'content', 'abc');
+    return count(stream_context_get_options($c));
+}
+echo make(), make(), '|';
+$d = stream_context_create(['http' => ['method' => 'PUT']]);
+$d = stream_context_create(['http' => ['method' => 'GET']]);
+echo json_encode(stream_context_get_options($d)), '|';
+unset($d);
+$e = stream_context_create();
+stream_context_set_params($e, ['notification' => function ($code) { echo $code; }]);
+echo 'done';
+"#,
+    );
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "22|{\"http\":{\"method\":\"GET\"}}|done");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
 /// A userspace wrapper whose `stream_cast()` (vtable slot 10) returns a real
@@ -9102,6 +9205,9 @@ fn test_stream_context_set_option_nested_hash_retain_does_not_leak() {
             .lines()
             .find(|line| line.starts_with("HEAP DEBUG: leak summary:"))
             .unwrap_or_else(|| panic!("no heap-debug leak summary in:\n{stderr}"));
+        if summary.ends_with("clean") {
+            return (0, 0);
+        }
         let field = |name: &str| -> u64 {
             summary
                 .split_whitespace()
