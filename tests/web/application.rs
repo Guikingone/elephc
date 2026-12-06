@@ -514,10 +514,10 @@ function install_notification_owner(bool $throws): void {
 class Application implements Elephc\Web\WorkerApplication {
     public function handle(Elephc\Web\Request $request): void {
         global $mutations;
-        install_notification_owner(isset($_GET['throw']));
         $before = $mutations;
         $caught = 'ok';
         try {
+            install_notification_owner(isset($_GET['throw']));
             stream_context_set_params(stream_context_get_default(), [
                 'notification' => static function(int $code): void {},
             ]);
