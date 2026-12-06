@@ -172,7 +172,7 @@ pub(in crate::codegen) fn refuse_invoker_argument_loaded(
             abi::emit_symbol_address(emitter, right_ptr, &given);
             abi::emit_load_int_immediate(emitter, right_len, given_len as i64);
             abi::emit_call_label(emitter, "__rt_concat");
-            emit_called_in_clause(emitter);
+            emit_called_in_clause(emitter, None);
             let (prefix_label, prefix_len) = data.add_string(prefix.as_bytes());
             abi::emit_reg_move(emitter, right_ptr, ptr);
             abi::emit_reg_move(emitter, right_len, len);
@@ -270,9 +270,43 @@ pub(in crate::codegen) fn emit_invoker_called_in_routine(emitter: &mut Emitter, 
 }
 
 /// Appends the call-site clause when the invocation was a call written in the program.
-fn emit_called_in_clause(emitter: &mut Emitter) {
+///
+/// php names the call site of a USER function's argument error only: an internal function's
+/// `TypeError` ends at `given`. A descriptor of a builtin or extern function clears the
+/// language-call bit before the shared routine reads it.
+fn emit_called_in_clause(emitter: &mut Emitter, descriptor_offset: Option<usize>) {
+    use crate::codegen_support::callable_descriptor::{
+        CALLABLE_DESC_KIND_BUILTIN, CALLABLE_DESC_KIND_EXTERN, CALLABLE_DESC_KIND_MASK,
+    };
     let flag = abi::symbol_scratch_reg(emitter);
     abi::load_at_offset(emitter, flag, super::super::runtime_callable_invoker::INVOKER_SCOPE_OFFSET);
+    if let Some(offset) = descriptor_offset {
+        let scratch = abi::secondary_scratch_reg(emitter);
+        let kind = abi::tertiary_scratch_reg(emitter);
+        abi::load_at_offset(emitter, scratch, offset);
+        abi::emit_load_from_address(emitter, kind, scratch, 0);
+        // -- branch-free: `scratch` becomes the flag without its language-call bit, selected when
+        //    the descriptor is a builtin or an extern function --
+        match emitter.target.arch {
+            Arch::AArch64 => {
+                emitter.instruction(&format!("and {kind}, {kind}, #{CALLABLE_DESC_KIND_MASK}")); // the descriptor kind
+                emitter.instruction(&format!("bic {scratch}, {flag}, #1"));     // the flag without the language-call bit
+                emitter.instruction(&format!("cmp {kind}, #{CALLABLE_DESC_KIND_BUILTIN}")); // an internal function?
+                emitter.instruction(&format!("csel {flag}, {scratch}, {flag}, eq")); // internal: no call site
+                emitter.instruction(&format!("cmp {kind}, #{CALLABLE_DESC_KIND_EXTERN}")); // an extern function?
+                emitter.instruction(&format!("csel {flag}, {scratch}, {flag}, eq")); // extern: no call site
+            }
+            Arch::X86_64 => {
+                emitter.instruction(&format!("and {kind}, {CALLABLE_DESC_KIND_MASK}")); // the descriptor kind
+                emitter.instruction(&format!("mov {scratch}, {flag}"));         // copy the flag
+                emitter.instruction(&format!("and {scratch}, -2"));             // without the language-call bit
+                emitter.instruction(&format!("cmp {kind}, {CALLABLE_DESC_KIND_BUILTIN}")); // an internal function?
+                emitter.instruction(&format!("cmove {flag}, {scratch}"));       // internal: no call site
+                emitter.instruction(&format!("cmp {kind}, {CALLABLE_DESC_KIND_EXTERN}")); // an extern function?
+                emitter.instruction(&format!("cmove {flag}, {scratch}"));       // extern: no call site
+            }
+        }
+    }
     abi::emit_call_label(emitter, INVOKER_CALLED_IN);
 }
 
@@ -304,7 +338,7 @@ fn refuse_loaded_type(
     abi::emit_symbol_address(emitter, right_ptr, &given);
     abi::emit_load_int_immediate(emitter, right_len, given_len as i64);
     abi::emit_call_label(emitter, "__rt_concat");
-    emit_called_in_clause(emitter);
+    emit_called_in_clause(emitter, Some(descriptor_offset));
 
     abi::emit_reg_move(emitter, right_ptr, ptr);
     abi::emit_reg_move(emitter, right_len, len);
