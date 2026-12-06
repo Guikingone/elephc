@@ -116,6 +116,20 @@ pub(in crate::interpreter) fn eval_method_call_result_with_evaluated_args(
         );
     }
     eval_rebind_foreign_reflection_target(object, identity, context, values)?;
+    // `getTraceAsString()` is `final` in php, so a COMPILED Throwable never overrides it; the
+    // bridge accessor answered "" there, so render it from the recorded trace like an eval
+    // subclass of a builtin Throwable.
+    if method_name.eq_ignore_ascii_case("getTraceAsString")
+        && evaluated_args.is_empty()
+        && context.dynamic_object_declaring_class(identity).is_none()
+        && eval_foreach_object_is_a(object, "Throwable", context, values)?
+    {
+        let class_name = runtime_object_class_name(object, values)?;
+        let text = crate::interpreter::builtins::eval_throwable_string(
+            object, &class_name, true, context, values,
+        )?;
+        return values.string(&text);
+    }
     // An eval class extending a Reflection owner OVERRIDES the owner's methods, and the fast
     // paths below answer those methods for any reflector without asking which class the object
     // is: Doctrine's `RuntimeReflectionProperty::getValue()` (which reads the mangled property

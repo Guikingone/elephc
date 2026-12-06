@@ -274,6 +274,18 @@ eval($source);
     assert!(out.ends_with("SensitiveParameterValue:hunter2:visible\n"), "{out}");
 }
 
+/// `getTraceAsString()` on a compiled Exception built in interpreted code renders the trace
+/// (php -n: `#0 ...eval()'d code(1): f('v')`, `#1 ...: eval()`, `#2 {main}`), not "".
+#[test]
+fn test_core_classes_trace_as_string_from_eval_on_compiled_exception() {
+    let out = compile_and_run(r#"<?php
+$source = 'function f($plain) { $e = new Exception("x"); echo $e->getTraceAsString(); } f("v");' . ' // ' . $argc;
+eval($source);
+"#);
+    assert!(out.contains("eval()'d code(1): f('v')\n#1 "), "{out}");
+    assert!(out.contains("eval()\n#2 {main}"), "{out}");
+}
+
 /// WeakMap owns values while key release removes observing entries immediately.
 #[test]
 fn test_core_classes_weak_map_key_lifetime_and_null_values() {
