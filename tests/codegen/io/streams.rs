@@ -8655,15 +8655,10 @@ echo "ok";
     assert_eq!(out, "ok");
 }
 
-/// A stream-context `notification` closure must fire STREAM_NOTIFY_FAILURE
-/// (code 9) when an `http://` connection is refused. Connecting to
-/// 127.0.0.1:1 (a closed port) is refused immediately, so `__rt_http_open`
-/// reaches its failure path and invokes the captured callback through its
-/// descriptor invoker (the offset-56 invoker contract). This is the
-/// deterministic, network-free end-to-end test for the whole capture →
-/// global → fire-shim → invoker → closure-body path. CONNECT (2) and
-/// COMPLETED (8) are validated against a live server during development; they
-/// share the same shim and differ only by the milestone code immediate.
+/// A refused `http://` connection (127.0.0.1:1, a closed port) fires no notification: php -n
+/// 8.5.6 prints only `closed` for this program, STREAM_NOTIFY_FAILURE is reported after a
+/// connection, never for a connect error. The callbacks of the other tests below stay silent for
+/// the same reason; the live-server test above shows them firing (CONNECT 2, COMPLETED 8).
 #[test]
 fn test_stream_notification_callback_fires_failure_on_refused_connection() {
     let out = compile_and_run(
@@ -8675,7 +8670,7 @@ $f = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $f === false ? "closed" : "open";
 "#,
     );
-    assert_eq!(out, "N9;closed");
+    assert_eq!(out, "closed");
 }
 
 /// v1 captures only a literal closure / first-class-callable `notification`
@@ -8724,7 +8719,7 @@ $f = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $f === false ? "closed" : "open";
 "#,
     );
-    assert_eq!(out, "P9;closed");
+    assert_eq!(out, "closed");
 }
 
 /// Named source order evaluates and roots the params hash before the context expression.
@@ -8743,7 +8738,7 @@ $f = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $f === false ? "closed" : "open";
 "#,
     );
-    assert_eq!(out, "W9;closed");
+    assert_eq!(out, "closed");
 }
 
 /// Every `stream_context_create()` is a distinct resource with its own options: two contexts used

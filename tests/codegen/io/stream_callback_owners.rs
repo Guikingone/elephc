@@ -20,7 +20,7 @@ $ctx = stream_context_create([], [
 ]);
 $stream = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
 echo $stream === false ? 'closed' : 'open';
-"#), "M9;closed");
+"#), "closed");
 }
 
 /// Raw callable tags and roots do not depend on EIR optimization.
@@ -43,7 +43,7 @@ try {
     $stream = fopen('http://127.0.0.1:1/', 'r', false, $ctx);
     echo $stream === false ? 'closed' : 'open';
 } catch (Throwable $error) { echo 'unexpected'; }
-"#), "B9;closed");
+"#), "closed");
 }
 
 /// Branch-aware callback provenance is independent of EIR optimization.
