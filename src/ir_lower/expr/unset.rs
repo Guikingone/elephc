@@ -224,7 +224,7 @@ pub(super) fn unset_array_access_has_local_array_receiver(
     match ctx.local_type(name).codegen_repr() {
         PhpType::Mixed | PhpType::Union(_) => true,
         PhpType::AssocArray { .. } => true,
-        PhpType::Array(_) => !ctx.is_ref_bound_local(name),
+        PhpType::Array(_) => !ctx.is_ref_bound_local(name) || ctx.is_raw_reference_variadic(name),
         _ => false,
     }
 }
@@ -404,7 +404,7 @@ fn lower_unset_array_access_from_key(
                 let removed = lower_unset_hash_element(ctx, name, array.span, index, expr);
                 return can_gate.then_some(removed);
             }
-            PhpType::Array(elem_ty) if !ctx.is_ref_bound_local(name) => {
+            PhpType::Array(elem_ty) if !ctx.is_ref_bound_local(name) || ctx.is_raw_reference_variadic(name) => {
                 let elem_ty = if *elem_ty == PhpType::Never {
                     PhpType::Mixed
                 } else {

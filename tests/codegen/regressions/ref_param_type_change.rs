@@ -169,6 +169,24 @@ $m = 1; $n = 2; a9($m, $n); var_dump($m, $n);
     assert_eq!(out, "int(2)\nstring(2) \"s0\"\nint(1)\nstring(2) \"r0\"\n");
 }
 
+/// `unset($xs[$i])` on a by-reference variadic collector removes the element and leaves the other
+/// elements bound to the callers' variables, so a later write reaches them.
+#[test]
+fn test_ref_variadic_collector_supports_unset_of_an_element() {
+    let out = compile_and_run(
+        r#"<?php
+function p1(int &...$xs) { unset($xs[1]); $xs[2] = "w2"; return count($xs); }
+$c1 = 1; $d1 = 2; $e1 = 3; var_dump(p1($c1, $d1, $e1)); var_dump($c1, $d1, $e1);
+function p2(int &...$xs) { unset($xs[1]); $xs[0] = "w0"; return array_keys($xs); }
+$c2 = 1; $d2 = 2; $e2 = 3; var_dump(p2($c2, $d2, $e2)); var_dump($c2, $d2, $e2);
+function p3(int &...$xs) { unset($xs[0]); $xs[2] = "w2"; $xs[1] = "w1"; }
+$c3 = 1; $d3 = 2; $e3 = 3; p3($c3, $d3, $e3); var_dump($c3, $d3, $e3);
+"#,
+    );
+    let expected = "int(2)\nint(1)\nint(2)\nstring(2) \"w2\"\narray(2) {\n  [0]=>\n  int(0)\n  [1]=>\n  int(2)\n}\nstring(2) \"w0\"\nint(2)\nint(3)\nint(1)\nstring(2) \"w1\"\nstring(2) \"w2\"\n";
+    assert_eq!(out, expected);
+}
+
 /// The same check names a method `C::m()` and a static method `C::s()`, as php does.
 #[test]
 fn test_ref_param_scalar_entry_type_error_names_the_method() {
