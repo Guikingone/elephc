@@ -35,6 +35,7 @@ var_dump($o instanceof Alias, $o instanceof Orig, (new Orig) instanceof Alias);
 var_dump(get_class(new Alias) === get_class(new Orig));
 class Kid extends Alias {}
 var_dump(get_parent_class(new Kid), get_parent_class('Kid'), new Kid instanceof Orig, new Kid instanceof Alias, is_subclass_of('Kid', 'Alias'));
+var_dump(get_parent_class($o), get_parent_class('Alias'), get_parent_class('Orig'));
 var_dump(class_exists('Alias'), class_exists('alias'));
 Alias::$s = 5; echo Orig::$s, "\n";
 Orig::$s = 7; echo Alias::$s, "\n";
@@ -68,6 +69,9 @@ string(4) "Orig"
 bool(true)
 bool(true)
 bool(true)
+bool(false)
+bool(false)
+bool(false)
 bool(true)
 bool(true)
 5
