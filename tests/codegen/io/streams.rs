@@ -5955,6 +5955,28 @@ fclose($m);
     assert_eq!(out, "no");
 }
 
+/// The two-argument `stream_context_set_option()` merges into the context's options instead of
+/// replacing them, and `stream_context_get_params()` answers `["options" => ...]`.
+/// Expected output is `php -n` 8.5.6.
+#[test]
+fn test_stream_context_set_option_merges_and_get_params_reports_options() {
+    let source = r#"<?php
+$c = stream_context_create(['http' => ['method' => 'PUT', 'header' => 'A: 1']]);
+@stream_context_set_option($c, ['http' => ['method' => 'POST'], 'ssl' => ['verify_peer' => false]]);
+echo json_encode(stream_context_get_options($c)), "|";
+echo json_encode(stream_context_get_params($c)), "|";
+$d = stream_context_create();
+echo json_encode(stream_context_get_params($d)), "|";
+@stream_context_set_option($d, ['http' => ['method' => 'GET']]);
+echo json_encode(stream_context_get_params($d));
+"#;
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(
+            out,
+            r#"{"http":{"method":"POST","header":"A: 1"},"ssl":{"verify_peer":false}}|{"options":{"http":{"method":"POST","header":"A: 1"},"ssl":{"verify_peer":false}}}|{"options":[]}|{"options":{"http":{"method":"GET"}}}"#
+        );
+    }
+}
 
 /// A socket stream keeps the context it was opened with: `stream_context_get_options($stream)`
 /// answers with it, a stream opened without one answers `[]`. Output is `php -n` 8.5.6.

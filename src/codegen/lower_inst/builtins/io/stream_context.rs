@@ -305,7 +305,7 @@ pub(crate) fn lower_stream_context_set_option(
         match inst.operands.len() {
             2 => {
                 let options = expect_operand(inst, 1)?;
-                store_stream_context_options(ctx, options, false)?;
+                merge_stream_context_options(ctx, options)?;
                 emit_bool_result(ctx, true);
             }
             4 => {
@@ -377,13 +377,71 @@ pub(crate) fn lower_stream_context_get_options(
     store_if_result(ctx, inst)
 }
 
-/// Lowers `stream_context_get_params(context)` to an empty associative hash.
+/// Lowers `stream_context_get_params(context)` to php's `["options" => <options>]` array.
+///
+/// php also reports `notification` once a callback is set; a callable descriptor has no value
+/// form to hand back, so only `options` is reported.
 pub(crate) fn lower_stream_context_get_params(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {
     super::super::ensure_arg_count(inst, "stream_context_get_params", 1)?;
-    emit_empty_mixed_hash(ctx);
+    let context = expect_operand(inst, 0)?;
+    with_active_context(ctx, context, |ctx| {
+        let (key, key_len) = ctx.data.add_string(b"options");
+        let have = ctx.next_label("scgp_have");
+        let set = ctx.next_label("scgp_set");
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction("mov x0, #2");                          // initial capacity of the params hash
+                ctx.emitter.instruction("mov x1, #7");                          // Mixed values
+                abi::emit_call_label(ctx.emitter, "__rt_hash_new");
+                abi::emit_push_reg(ctx.emitter, "x0");
+                abi::emit_symbol_address(ctx.emitter, "x9", "_stream_context_options");
+                ctx.emitter.instruction("ldr x0, [x9]");                        // the active context's options
+                ctx.emitter.instruction(&format!("cbnz x0, {}", have));         // use them when present
+                ctx.emitter.instruction("mov x0, #1");                          // an empty options hash otherwise
+                ctx.emitter.instruction("mov x1, #7");                          // Mixed values
+                abi::emit_call_label(ctx.emitter, "__rt_hash_new");
+                ctx.emitter.instruction(&format!("b {}", set));                 // already owned
+                ctx.emitter.label(&have);
+                abi::emit_call_label(ctx.emitter, "__rt_incref");               // the params hash owns its own reference
+                ctx.emitter.label(&set);
+                ctx.emitter.instruction("mov x3, x0");                          // value_lo = the options hash
+                ctx.emitter.instruction("mov x4, #0");                          // value_hi unused for heap pointers
+                ctx.emitter.instruction("mov x5, #5");                          // tag: associative array
+                abi::emit_pop_reg(ctx.emitter, "x0");
+                abi::emit_symbol_address(ctx.emitter, "x1", &key);
+                abi::emit_load_int_immediate(ctx.emitter, "x2", key_len as i64);
+                abi::emit_call_label(ctx.emitter, "__rt_hash_set");
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction("mov edi, 2");                          // initial capacity of the params hash
+                ctx.emitter.instruction("mov esi, 7");                          // Mixed values
+                abi::emit_call_label(ctx.emitter, "__rt_hash_new");
+                abi::emit_push_reg(ctx.emitter, "rax");
+                abi::emit_symbol_address(ctx.emitter, "r9", "_stream_context_options");
+                ctx.emitter.instruction("mov rax, QWORD PTR [r9]");             // the active context's options
+                ctx.emitter.instruction("test rax, rax");                       // present?
+                ctx.emitter.instruction(&format!("jnz {}", have));              // use them when present
+                ctx.emitter.instruction("mov edi, 1");                          // an empty options hash otherwise
+                ctx.emitter.instruction("mov esi, 7");                          // Mixed values
+                abi::emit_call_label(ctx.emitter, "__rt_hash_new");
+                ctx.emitter.instruction(&format!("jmp {}", set));               // already owned
+                ctx.emitter.label(&have);
+                abi::emit_call_label(ctx.emitter, "__rt_incref");               // the params hash owns its own reference
+                ctx.emitter.label(&set);
+                ctx.emitter.instruction("mov rcx, rax");                        // value_lo = the options hash
+                ctx.emitter.instruction("xor r8d, r8d");                        // value_hi unused for heap pointers
+                ctx.emitter.instruction("mov r9d, 5");                          // tag: associative array
+                abi::emit_pop_reg(ctx.emitter, "rdi");
+                abi::emit_symbol_address(ctx.emitter, "rsi", &key);
+                abi::emit_load_int_immediate(ctx.emitter, "rdx", key_len as i64);
+                abi::emit_call_label(ctx.emitter, "__rt_hash_set");
+            }
+        }
+        Ok(())
+    })?;
     store_if_result(ctx, inst)
 }
 

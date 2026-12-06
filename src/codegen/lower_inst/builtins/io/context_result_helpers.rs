@@ -86,6 +86,69 @@ pub(super) fn store_stream_context_options(
     Ok(())
 }
 
+/// Merges an options array into the active context's options, the two-argument
+/// `stream_context_set_option()` contract: categories and options already present are
+/// overwritten, every other one is kept.
+///
+/// The merge is a right-wins recursive replace of the current options with the new ones, stored
+/// back through the usual retaining store; a context without options simply takes the new ones.
+pub(super) fn merge_stream_context_options(
+    ctx: &mut FunctionContext<'_>,
+    options: ValueId,
+) -> Result<()> {
+    if matches!(
+        ctx.raw_value_php_type(options)?.codegen_repr(),
+        PhpType::Void | PhpType::Never
+    ) {
+        return Ok(());
+    }
+    ctx.load_value_to_result(options)?;
+    if ctx.module.web_application { normalize_application_options(ctx); }
+    let fresh = ctx.next_label("scso_fresh");
+    let done = ctx.next_label("scso_done");
+    let result = abi::int_result_reg(ctx.emitter);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbz x0, {}", done));              // null options change nothing
+            abi::emit_push_reg(ctx.emitter, result);
+            abi::emit_symbol_address(ctx.emitter, "x9", "_stream_context_options");
+            ctx.emitter.instruction("ldr x0, [x9]");                            // the active context's current options
+            ctx.emitter.instruction(&format!("cbz x0, {}", fresh));             // nothing to merge into: take the new options as they are
+            abi::emit_pop_reg(ctx.emitter, "x1");
+            abi::emit_call_label(ctx.emitter, "__rt_array_replace_recursive");
+            abi::emit_push_reg(ctx.emitter, result);
+            store_stream_context_options_aarch64(ctx, false);
+            abi::emit_pop_reg(ctx.emitter, result);
+            abi::emit_call_label(ctx.emitter, "__rt_decref_any");
+            ctx.emitter.instruction(&format!("b {}", done));                    // the merged hash is published
+            ctx.emitter.label(&fresh);
+            abi::emit_pop_reg(ctx.emitter, result);
+            store_stream_context_options_aarch64(ctx, false);
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("test rax, rax");                           // null options change nothing
+            ctx.emitter.instruction(&format!("jz {}", done));                   // skip the merge
+            abi::emit_push_reg(ctx.emitter, result);
+            abi::emit_symbol_address(ctx.emitter, "r9", "_stream_context_options");
+            ctx.emitter.instruction("mov rdi, QWORD PTR [r9]");                 // the active context's current options
+            ctx.emitter.instruction("test rdi, rdi");                           // nothing to merge into?
+            ctx.emitter.instruction(&format!("jz {}", fresh));                  // take the new options as they are
+            abi::emit_pop_reg(ctx.emitter, "rsi");
+            abi::emit_call_label(ctx.emitter, "__rt_array_replace_recursive");
+            abi::emit_push_reg(ctx.emitter, result);
+            store_stream_context_options_x86_64(ctx, false);
+            abi::emit_pop_reg(ctx.emitter, result);
+            abi::emit_call_label(ctx.emitter, "__rt_decref_any");
+            ctx.emitter.instruction(&format!("jmp {}", done));                  // the merged hash is published
+            ctx.emitter.label(&fresh);
+            abi::emit_pop_reg(ctx.emitter, result);
+            store_stream_context_options_x86_64(ctx, false);
+        }
+    }
+    ctx.emitter.label(&done);
+    Ok(())
+}
+
 /// Opens a physically boxed array before publishing its borrowed raw-container pointer.
 pub(super) fn normalize_application_options(ctx: &mut FunctionContext<'_>) {
     let boxed = ctx.next_label("application_options_boxed");
