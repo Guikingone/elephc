@@ -65,12 +65,12 @@ fn guard_parameter_at(
         Expr::new(ExprKind::StringLiteral(" given".to_string()), span), span), span);
     throw_message(ctx, "TypeError", message, span);
     ctx.builder.position_at_end(ok);
-    bind_implicit_integer(ctx, ty, variable, span);
+    bind_implicit_integer(ctx, ty, variable, span, true);
 }
 
 /// Diagnoses and snapshots a selected integer conversion before a union erases its source tag.
 fn bind_implicit_integer(
-    ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, variable: &Expr, span: Span,
+    ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, variable: &Expr, span: Span, store: bool,
 ) {
     if crate::source::current_strict_types() { return; }
     let Some(condition) = crate::types::param_binding::runtime_int_binding_needs_diagnostics(ty, variable)
@@ -89,7 +89,12 @@ fn bind_implicit_integer(
     let source = lower_expr(ctx, variable);
     let converted = ctx.emit_value(Op::Cast, vec![source.value], Some(Immediate::ImplicitIntCast),
         PhpType::Int, Op::Cast.default_effects(), Some(span));
-    store_value_into_temp(ctx, name, PhpType::Mixed, converted, span);
+    if store {
+        store_value_into_temp(ctx, name, PhpType::Mixed, converted, span);
+    } else {
+        // Diagnose only: the caller's own conversion binds the value afterwards.
+        crate::ir_lower::ownership::release_if_owned(ctx, converted, Some(span));
+    }
     ctx.builder.terminate(Terminator::Br { target: done, args: Vec::new() });
     ctx.builder.position_at_end(done);
 }
@@ -482,7 +487,14 @@ pub(crate) fn check_reference_argument_value(
 ) {
     let span = Span::synthetic();
     let variable = Expr::new(ExprKind::Variable(local.to_string()), span);
-    let Some(accepted) = accepts_type(ty, &variable, span) else { return; };
+    // The caller's `strict_types` decides, as for a by-value parameter: no weak coercion, and
+    // only int-to-float widening.
+    let accepted = if crate::source::current_strict_types() {
+        crate::types::param_binding::runtime_strict_param_acceptance(ty, &variable)
+    } else {
+        accepts_type(ty, &variable, span)
+    };
+    let Some(accepted) = accepted else { return; };
     let accepted = lower_expr(ctx, &accepted);
     let ok = ctx.builder.create_named_block("ref.param.type.ok", Vec::new());
     let bad = ctx.builder.create_named_block("ref.param.type.bad", Vec::new());
@@ -500,6 +512,10 @@ pub(crate) fn check_reference_argument_value(
         literal(format!(" given{suffix}")), span), span);
     throw_message(ctx, "TypeError", message, span);
     ctx.builder.position_at_end(ok);
+    // A fractional float bound to `int &$x` converts the variable with php's deprecation.
+    if matches!(ty, PhpType::Int) {
+        bind_implicit_integer(ctx, ty, &variable, span, false);
+    }
 }
 
 /// Whether a by-reference parameter declared as plain scalar `ty` checks and converts the value

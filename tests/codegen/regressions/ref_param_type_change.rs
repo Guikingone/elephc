@@ -207,6 +207,32 @@ g2();
     );
 }
 
+/// Under `strict_types` a mixed variable binds to `int &$x` only when it already is an int, and a
+/// fractional float binds weakly with php's deprecation, converting the variable.
+#[test]
+fn test_ref_param_scalar_entry_follows_the_callers_strict_types() {
+    let strict = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+function f(int &$x) { var_dump($x); }
+function viaMixed(mixed $v) { try { f($v); } catch (TypeError $e) { echo substr($e->getMessage(), 0, 62), "\n"; } }
+viaMixed(1.5); viaMixed("7"); viaMixed(5);
+"#,
+    );
+    assert_eq!(
+        strict,
+        "f(): Argument #1 ($x) must be of type int, float given, called\nf(): Argument #1 ($x) must be of type int, string given, calle\nint(5)\n"
+    );
+    let weak = compile_and_run(
+        r#"<?php
+function f(int &$x) { var_dump($x); }
+function viaMixed(mixed $v) { f($v); var_dump($v); }
+viaMixed(2.0); viaMixed("7");
+"#,
+    );
+    assert_eq!(weak, "int(2)\nint(2)\nint(7)\nint(7)\n");
+}
+
 /// The same check names a method `C::m()` and a static method `C::s()`, as php does.
 #[test]
 fn test_ref_param_scalar_entry_type_error_names_the_method() {
