@@ -32,6 +32,7 @@ pub(super) fn lower_classlike_activate(
         crate::parser::ast::ClassLikeKind::Interface => "interface",
         crate::parser::ast::ClassLikeKind::Trait => "trait",
         crate::parser::ast::ClassLikeKind::Enum => "enum",
+        crate::parser::ast::ClassLikeKind::Function => "function",
     };
     let name = ctx
         .module
@@ -58,6 +59,9 @@ pub(super) fn lower_classlike_activate(
         let line = inst.span.map_or(0, |span| span.line);
         (unit.canonical_path.display().to_string(), line)
     });
+    // php names a function with its parameter list marker.
+    let shown = if *kind == crate::parser::ast::ClassLikeKind::Function { format!("{name}()") } else { name.clone() };
+    let name = &shown;
     let message = match location {
         Some((file, line)) => format!(
             "Fatal error: Cannot redeclare {noun} {name} (previously declared in {file}:{line}) in {file} on line {line}\n"
@@ -69,13 +73,34 @@ pub(super) fn lower_classlike_activate(
     let done = ctx.next_label("classlike_activate_done");
     let value = abi::temp_int_reg(ctx.emitter.target);
     abi::emit_load_symbol_to_reg(ctx.emitter, value, &cell, 0);
+    // The early event (dummy site) is php-src binding a class while compiling its file: a bind
+    // that fails because the name is taken is silent, and the declaration statement is where the
+    // redeclaration fatals. It raises a clear cell to 2 ("bound early, statement pending") and
+    // leaves a raised one alone; the statement event consumes a 2 and fatals on a 1.
+    if activation.site == crate::span::Span::dummy() {
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("cbnz {}, {}", value, done));  // already declared: the failed early bind is silent
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("test {}, {}", value, value)); // is the name already declared?
+                ctx.emitter.instruction(&format!("jne {}", done));              // already declared: the failed early bind is silent
+            }
+        }
+        abi::emit_load_int_immediate(ctx.emitter, value, 2);
+        abi::emit_store_reg_to_symbol(ctx.emitter, value, &cell, 0);
+        ctx.emitter.label(&active);
+        ctx.emitter.label(&done);
+        return Ok(());
+    }
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
-            ctx.emitter.instruction(&format!("cbnz {}, {}", value, active));    // an already-raised cell means this is a redeclaration
+            ctx.emitter.instruction(&format!("cmp {}, #1", value));             // a cell at 1 was raised by a completed declaration
+            ctx.emitter.instruction(&format!("b.eq {}", active));               // so this is a redeclaration
         }
         Arch::X86_64 => {
-            ctx.emitter.instruction(&format!("test {}, {}", value, value));     // has an earlier activation raised the cell?
-            ctx.emitter.instruction(&format!("jne {}", active));                // an already-raised cell means this is a redeclaration
+            ctx.emitter.instruction(&format!("cmp {}, 1", value));              // a cell at 1 was raised by a completed declaration
+            ctx.emitter.instruction(&format!("je {}", active));                 // so this is a redeclaration
         }
     }
     abi::emit_load_int_immediate(ctx.emitter, value, 1);

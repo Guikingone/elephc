@@ -137,12 +137,15 @@ pub enum UseKind {
 /// This is deliberately separate from declaration metadata: discovery may make a declaration
 /// known without activating it. The source path and enclosing statement span together preserve
 /// the physical declaration identity until the typed source registry is wired.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ClassLikeKind {
     Class,
     Interface,
     Trait,
     Enum,
+    /// A function declaration: not a class-like, but it has the same request-local activation
+    /// cell (php declares a function only when its file is included).
+    Function,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

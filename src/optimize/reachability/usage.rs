@@ -835,6 +835,8 @@ impl Scanner<'_> {
             }
             // Activation consumes an existing implementation; it does not define
             // metadata here, but that implementation must survive reachability.
+            StmtKind::ClassLikeActivate { kind, .. }
+                if *kind == crate::parser::ast::ClassLikeKind::Function => {}
             StmtKind::ClassLikeActivate { name, .. } => { self.record_class(name); }
             StmtKind::ExternFunctionDecl { name, .. } if declarations => {
                 self.record_callable(name);

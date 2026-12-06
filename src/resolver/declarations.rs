@@ -113,6 +113,9 @@ pub(super) fn strip_discoverable_declarations(
             class.span,
         ));
         // The file binds the class while compiling it: the request-local cell rises with the mark.
+        // The event has a dummy span, which is how the backend tells this early, silent raise
+        // (cell 0 -> 2, a failed early bind is ignored) from the declaration statement's own
+        // event (2 -> 1, and a cell already at 1 is php's redeclaration fatal).
         if let Some(canonical) = canonical {
             push_early_binding(
                 &mut executable,
@@ -122,7 +125,7 @@ pub(super) fn strip_discoverable_declarations(
                         kind: class.kind,
                         source_path: canonical.to_path_buf(),
                     },
-                    class.span,
+                    crate::span::Span::dummy(),
                 ),
                 class.namespace.as_deref(),
             );
@@ -253,6 +256,26 @@ fn strip_stmts(
             &stmt.kind,
             StmtKind::InterfaceDecl { extends, .. } if extends.is_empty()
         );
+        // An unconditional function of an included file binds when the include starts, so its
+        // activation cell rises with the other early bindings.
+        // A function with include-loaded variants gets the event too: the variant mark makes one
+        // implementation callable, the cell is what `function_exists()` and a repeat include see.
+        if let (true, Some(canonical), StmtKind::FunctionDecl { name, .. }) =
+            (allow_early_bindings, canonical, &stmt.kind)
+        {
+            push_early_binding(
+                early_bindings,
+                Stmt::new(
+                    StmtKind::ClassLikeActivate {
+                        name: name.clone(),
+                        kind: ClassLikeKind::Function,
+                        source_path: canonical.to_path_buf(),
+                    },
+                    stmt.span,
+                ),
+                stmt_namespace.as_deref(),
+            );
+        }
         if let Some(stmt) = strip_stmt(
             stmt,
             canonical,
@@ -670,12 +693,15 @@ fn class_binding_stmts(
     span: crate::span::Span,
 ) -> Option<Stmt> {
     let full = canonical_name_for_decl(namespace, &name);
+    let source_path = canonical.map(Path::to_path_buf).unwrap_or_default();
     if early.contains(&full.to_ascii_lowercase()) {
-        return None;
+        // The file's start already raised the cell to "bound early" (see
+        // `strip_discoverable_declarations`); the statement is where a repeat include fatals.
+        return Some(Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path }, span));
     }
     let mark = Stmt::new(StmtKind::IncludeOnceMark { source_path: class_binding_mark_label(&full).into() }, span);
     let event = Stmt::new(
-        StmtKind::ClassLikeActivate { name, kind, source_path: canonical.map(Path::to_path_buf).unwrap_or_default() },
+        StmtKind::ClassLikeActivate { name, kind, source_path },
         span,
     );
     Some(Stmt::new(StmtKind::Synthetic(vec![mark, event]), span))

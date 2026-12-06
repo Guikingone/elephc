@@ -1108,6 +1108,7 @@ pub fn classlike_activation_symbol(
         crate::syntax::parser::ast::ClassLikeKind::Interface => "interface",
         crate::syntax::parser::ast::ClassLikeKind::Trait => "trait",
         crate::syntax::parser::ast::ClassLikeKind::Enum => "enum",
+        crate::syntax::parser::ast::ClassLikeKind::Function => "function",
     };
     let name = php_symbol_key(name.trim_start_matches('\\'));
     join_php_symbol("_classlike_active", &[kind, &name])
