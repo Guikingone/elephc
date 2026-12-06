@@ -879,3 +879,26 @@ echo json_encode((new ReflectionFunction($a))->getStaticVariables()), "\n";
     assert_eq!(out, "1213\n111211\n44\n{\"n\":4,\"m\":12}\n");
 }
 
+/// Functions and methods nothing calls are still reflected with their statics, and one reached
+/// only through a dynamic name keeps its statics across calls (php -n).
+#[test]
+fn test_reflection_reports_statics_of_functions_nothing_calls() {
+    let out = compile_and_run(
+        r#"<?php
+function never_called() { static $z = [1, 2]; static $k = 'v'; $z[] = 3; return $z; }
+class Idle { public function m() { static $q = 7; $q++; return $q; } public static function s() { static $r = [9]; return $r; } }
+function by_name() { static $w = 4; return ++$w; }
+echo json_encode((new ReflectionFunction('never_called'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionMethod('Idle', 'm'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionMethod('Idle', 's'))->getStaticVariables()), "\n";
+$f = 'by_name';
+echo $f(), $f(), "\n";
+echo json_encode((new ReflectionFunction($f))->getStaticVariables()), "\n";
+"#,
+    );
+
+    assert_eq!(
+        out,
+        "{\"z\":[1,2],\"k\":\"v\"}\n{\"q\":7}\n{\"r\":[9]}\n56\n{\"w\":6}\n"
+    );
+}
