@@ -7,14 +7,14 @@ description: "Compiler internals for preg_filter(): lowering path, type checks, 
 
 ## Where it lives
 
-- **Signature**: [`crates/elephc-builtin-contract/src/catalog_surfaces.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-builtin-contract/src/catalog_surfaces.rs)
+- **Signature**: [`crates/elephc-builtin-contract/src/catalog_data.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-builtin-contract/src/catalog_data.rs)
 - **Lowering**: [`src/preg_array_prelude.rs`](https://github.com/illegalstudio/elephc/blob/main/src/preg_array_prelude.rs) (`preg_filter`)
 - **Function symbol**: `preg_filter()`
 
 
 ### Lowering notes
 
-- Implemented by the compiler-injected preg-array prelude.
+- Implemented by the compiler-injected PCRE arrays prelude.
 
 ## Semantic descriptor
 

@@ -48,7 +48,7 @@ function headers_sent(mixed $filename = null, mixed $line = null): bool
 ## Eval interpreter (magician)
 
 - **Declaration**: [`crates/elephc-magician/src/interpreter/builtins/time/headers_sent.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-magician/src/interpreter/builtins/time/headers_sent.rs) (`eval_builtin!`)
-- **Execution**: generated-runtime ABI (`RuntimeBuiltinId(96)`) with a Magician fallback adapter.
+- **Execution**: generated-runtime ABI (`RuntimeBuiltinId(97)`) with a Magician fallback adapter.
 - **Adapter reason**: `additional-signature-semantics`.
 - **Dispatch hooks**: `direct`, `values`
 - **By-reference parameters**: `$filename`, `$line`.
