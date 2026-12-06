@@ -1084,8 +1084,18 @@ fn coerce_weak_int_argument(
         });
         ctx.builder.position_at_end(refused_block);
         let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span));
+        // The thunk only borrows the box and throws: root it as a call-operand owner so the
+        // unwinder that carries the TypeError releases it and its persisted string copy.
+        let operand = if ctx.value_is_owning_temporary(boxed) {
+            let slot = ctx.declare_synthetic_php_local(PhpType::Mixed);
+            store_value_into_temp(ctx, &slot, PhpType::Mixed, boxed, arg.span);
+            register_owned_call_operand(ctx, ctx.local_slots[&slot], arg.span);
+            ctx.load_local(&slot, Some(arg.span)).value
+        } else {
+            boxed.value
+        };
         definite_argument_errors::call_binding_error_thunk(
-            ctx, arg.span, callee_label, &message, decl, &[boxed.value],
+            ctx, arg.span, callee_label, &message, decl, &[operand],
         );
         ctx.builder.terminate(Terminator::Unreachable);
         ctx.builder.position_at_end(accepted_block);
