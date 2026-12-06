@@ -16,6 +16,14 @@ use crate::types::PhpType;
 /// Uses thread-local `ACTIVE_FUNCTION_EFFECTS` for user-defined functions. Falls back to
 /// Registry builtins consume their shared descriptor; unknown calls remain conservative.
 pub(in crate::optimize) fn function_call_effect(name: &str, args: &[Expr]) -> Effect {
+    function_call_effect_with_args(name, args, true)
+}
+
+/// Effect of a named call whose argument list may stand for "whatever the caller passes".
+///
+/// `args_known` is false for the callee of a first-class callable (`strlen(...)`), whose own
+/// argument count is the later call's business: the arity check applies to a real argument list only.
+fn function_call_effect_with_args(name: &str, args: &[Expr], args_known: bool) -> Effect {
     let effect = with_active_function_effects(|effects| effects.and_then(|effects|
         effects.get(name).copied()))
     .unwrap_or_else(|| {
@@ -45,7 +53,7 @@ pub(in crate::optimize) fn function_call_effect(name: &str, args: &[Expr]) -> Ef
             conservative_call_effect()
         }
     });
-    if builtin_string_param_may_reject(name, args) || builtin_arity_may_reject(name, args) {
+    if builtin_string_param_may_reject(name, args) || (args_known && builtin_arity_may_reject(name, args)) {
         // php raises `TypeError` when the call RUNS (an array, or an object without
         // `__toString`, at a `string` parameter); the call is never a droppable pure read.
         return effect.with_may_throw();
@@ -198,7 +206,7 @@ pub(in crate::optimize) fn callable_alias_effect(name: &str) -> Effect {
 /// - `Method { object, method }` → combines `expr_effect(object)` with `instance_method_call_effect`
 pub(super) fn callable_target_call_effect(target: &CallableTarget) -> Effect {
     match target {
-        CallableTarget::Function(name) => function_call_effect(name.as_str(), &[]),
+        CallableTarget::Function(name) => function_call_effect_with_args(name.as_str(), &[], false),
         CallableTarget::StaticMethod { receiver, method } => static_method_call_effect(receiver, method),
         CallableTarget::Method { object, method } => {
             expr_effect(object).combine(instance_method_call_effect(object, method))
