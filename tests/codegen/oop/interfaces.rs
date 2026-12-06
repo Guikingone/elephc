@@ -1266,3 +1266,36 @@ unset($results);
 fn test_interface_generated_collectors_preserve_arguments_and_owners_no_ir_opt() {
     without_ir_opt(test_interface_generated_collectors_preserve_arguments_and_owners);
 }
+
+/// A write through an interface-typed receiver lands in the implementing object's slot, as in
+/// php (Symfony's `MessageCatalogue::addFallbackCatalogue()` sets `$catalogue->parent`). Expected
+/// output is `php -n`.
+#[test]
+fn test_property_write_through_an_interface_typed_receiver_reaches_the_object() {
+    let out = compile_and_run(r####"<?php
+interface Cat { public function name(): string; }
+class MC implements Cat
+{
+    private ?Cat $parent = null;
+    public function __construct(private string $n) {}
+    public function name(): string { return $this->n; }
+    public function setParent(Cat $other): void
+    {
+        $other->parent = $this;
+        echo $other->name(), ' -> ', $this->name(), "\n";
+    }
+    public function parentName(): string { return $this->parent ? $this->parent->name() : 'none'; }
+    public function readParent(Cat $other): string
+    {
+        return $other->parent ? $other->parent->name() : 'none';
+    }
+}
+$a = new MC('a');
+$b = new MC('b');
+$a->setParent($b);
+echo $b->parentName(), "\n";
+echo $a->readParent($b), "\n";
+"####);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "b -> a\na\na\n");
+}
