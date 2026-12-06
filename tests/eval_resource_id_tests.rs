@@ -204,6 +204,18 @@ var_dump($a);
     );
 }
 
+/// Verifies a context created first inside `eval()` takes id 4 and the default context is bound
+/// by the next stream, as in php (`php -n`: `4 6`, then the host's next fopen is 7).
+#[test]
+fn a_context_created_first_in_eval_precedes_the_default_context() {
+    let source = r#"<?php
+eval('$c = stream_context_create([]); $f = fopen("php://memory", "r"); echo get_resource_id($c), " ", get_resource_id($f), "\n";');
+$g = fopen("php://memory", "r");
+echo get_resource_id($g), "\n";
+"#;
+    assert_program_output("elephc_eval_rid_context_first", source, "4 6\n7\n");
+}
+
 /// Verifies the SAME program without `eval()` keeps the numbering it always had.
 ///
 /// Guards the direction a change to the eval namespace base would most plausibly break:

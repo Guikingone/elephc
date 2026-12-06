@@ -237,7 +237,11 @@ macro_rules! impl_lifecycle_scalar_ops {
 
     /// Creates a boxed resource Mixed cell through the generated runtime wrapper.
     fn resource(&mut self, value: i64) -> Result<RuntimeCellHandle, EvalStatus> {
-        let resource = Self::handle(unsafe { __elephc_eval_value_resource(value) })?;
+        let kind = unsafe { self.context.as_ref() }
+            .and_then(|context| context.stream_resources().resource_type(value));
+        let binds_default_context = i64::from(kind != Some("stream-context"));
+        let resource =
+            Self::handle(unsafe { __elephc_eval_value_resource(value, binds_default_context) })?;
         if let Some(context) = unsafe { self.context.as_ref() } {
             let subtype = match context.stream_resources().resource_type(value) {
                 Some("stream-context") => Some(10),

@@ -604,8 +604,10 @@ unsafe extern "C" {
     pub(super) fn __elephc_eval_value_bool(value: u64) -> *mut RuntimeCell;
     /// Allocates a boxed PHP signed integer.
     pub(super) fn __elephc_eval_value_int(value: i64) -> *mut RuntimeCell;
-    /// Boxes a native resource payload for eval operations.
-    pub(super) fn __elephc_eval_value_resource(value: i64) -> *mut RuntimeCell;
+    /// Boxes a native resource payload for eval operations. `binds_default_context` is nonzero
+    /// for everything but a stream-context: php numbers the default context at the first stream
+    /// a run opens, but a context created first takes the id before it.
+    pub(super) fn __elephc_eval_value_resource(value: i64, binds_default_context: i64) -> *mut RuntimeCell;
     /// Boxes an eval hash-context table key as an inert (id-less, destructor-less) resource.
     pub(super) fn __elephc_eval_value_hash_context(value: i64) -> *mut RuntimeCell;
     /// Allocates a boxed PHP floating-point value.
