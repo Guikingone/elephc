@@ -62,3 +62,43 @@ class K {
         out.stderr
     );
 }
+
+/// A by-reference `foreach` over a `static` array writes through to the persistent array (php -n):
+/// a list, a keyed array, and a method's list, read back on the next call after `unset($v)`.
+#[test]
+fn test_foreach_by_reference_over_a_static_array_writes_through() {
+    let out = compile_and_run(
+        r#"<?php
+function first() {
+    static $arr = [1, 2];
+    foreach ($arr as &$v) { $v *= 2; }
+    unset($v);
+    return $arr;
+}
+function second() {
+    static $n = 0;
+    static $rows = ['a' => 1, 'b' => 2];
+    foreach ($rows as $k => &$cell) { $cell += ++$n; }
+    unset($cell);
+    return $rows;
+}
+class K {
+    public function m() {
+        static $list = [1, 2, 3];
+        foreach ($list as &$x) { $x++; }
+        unset($x);
+        return $list;
+    }
+}
+echo json_encode(first()), json_encode(first()), json_encode(first()), "\n";
+echo json_encode(second()), json_encode(second()), "\n";
+$k = new K;
+echo json_encode($k->m()), json_encode($k->m()), "\n";
+"#,
+    );
+
+    assert_eq!(
+        out,
+        "[2,4][4,8][8,16]\n{\"a\":2,\"b\":4}{\"a\":5,\"b\":8}\n[2,3,4][3,4,5]\n"
+    );
+}

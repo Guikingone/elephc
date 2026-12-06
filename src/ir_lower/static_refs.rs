@@ -47,8 +47,13 @@ pub(crate) fn reference_bound_statics(
                     used.insert(name.clone());
                 }
             }
-            StmtKind::Foreach { value_var, value_by_ref: true, .. } => {
+            StmtKind::Foreach { array, value_var, value_by_ref: true, .. } => {
                 used.insert(value_var.clone());
+                // `foreach ($arr as &$v)` takes references into the array and writes it back
+                // (a list becomes a hash), which a plain static slot of the list type refuses.
+                if let ExprKind::Variable(name) = &array.kind {
+                    used.insert(name.clone());
+                }
             }
             _ => {}
         },

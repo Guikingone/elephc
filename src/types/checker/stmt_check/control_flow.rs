@@ -638,6 +638,14 @@ impl Checker {
                 self.foreach_warnings.remove(&warning_site);
                 self.record_foreach_entry_exception_flow(stmt, &arr_ty, env);
                 if *value_by_ref {
+                    // The elements of a `static` array become references and the array is
+                    // written back (a list turns into a hash): its persistent cell is boxed so
+                    // the declaration's own array type is not the one the body works against.
+                    if let ExprKind::Variable(name) = &array.kind {
+                        if self.static_local_names.contains(name) && self.cell_can_widen(name) {
+                            self.request_cell_widening(name);
+                        }
+                    }
                     widen_by_ref_foreach_source_storage(self, array, env)?;
                 }
                 if let PhpType::Array(elem_ty) = &arr_ty {
