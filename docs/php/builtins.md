@@ -768,7 +768,7 @@ Browse by category: [Array](./builtins/array.md) · [Buffer](./builtins/buffer.m
 | [`header_remove()`](./builtins/misc/header_remove.md) | `(string $name = null): void` | `void` | ✓ | ✓ |
 | [`headers_list()`](./builtins/misc/headers_list.md) | `(): array` | `array` | ✓ | ✓ |
 | [`headers_sent()`](./builtins/misc/headers_sent.md) | `(mixed $filename = null, mixed $line = null): bool` | `bool` | ✓ | ✓ |
-| [`http_response_code()`](./builtins/misc/http_response_code.md) | `(int $response_code = 0): int` | `int` | ✓ | ✓ |
+| [`http_response_code()`](./builtins/misc/http_response_code.md) | `(int $response_code = 0): int|bool` | `int|bool` | ✓ | ✓ |
 | [`ini_restore()`](./builtins/misc/ini_restore.md) | `(string $option): void` | `void` | ✓ | - |
 | [`isset()`](./builtins/misc/isset.md) | `(mixed $var, ...$vars): bool` | `bool` | ✓ | ✓ |
 | [`memory_get_allocations()`](./builtins/misc/memory_get_allocations.md) | `(): int` | `int` | ✓ | ✓ |

@@ -45,7 +45,7 @@ sidebar:
 | [`header_remove()`](./misc/header_remove.md) | `(string $name = null): void` | `void` | ✓ | ✓ |
 | [`headers_list()`](./misc/headers_list.md) | `(): array` | `array` | ✓ | ✓ |
 | [`headers_sent()`](./misc/headers_sent.md) | `(mixed $filename = null, mixed $line = null): bool` | `bool` | ✓ | ✓ |
-| [`http_response_code()`](./misc/http_response_code.md) | `(int $response_code = 0): int` | `int` | ✓ | ✓ |
+| [`http_response_code()`](./misc/http_response_code.md) | `(int $response_code = 0): int|bool` | `int|bool` | ✓ | ✓ |
 | [`ini_restore()`](./misc/ini_restore.md) | `(string $option): void` | `void` | ✓ | - |
 | [`isset()`](./misc/isset.md) | `(mixed $var, ...$vars): bool` | `bool` | ✓ | ✓ |
 | [`memory_get_allocations()`](./misc/memory_get_allocations.md) | `(): int` | `int` | ✓ | ✓ |
