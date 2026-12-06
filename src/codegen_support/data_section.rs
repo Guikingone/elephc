@@ -192,6 +192,10 @@ pub struct StaticLocalRecord {
     pub init_symbol: String,
     /// Codegen representation of the static's PHP type (drives release shape).
     pub php_type: PhpType,
+    /// IR name of the owning function (`g`, `Class::method`), as `getStaticVariables()` keys it.
+    pub function: String,
+    /// PHP name of the variable, without the `$`.
+    pub variable: String,
 }
 
 /// Tracks constants and common symbols for the assembly `.data` section.

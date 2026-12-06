@@ -598,6 +598,7 @@ pub(super) fn apply_method_table(class: &mut FlattenedClass) {
     }
     class.methods.push(type_from_method());
     class.methods.push(parameters_fill_method());
+    replace_body(class, "getStaticVariables", method_statics_body());
     replace_body(
         class,
         "getDeclaringClass",
@@ -1111,9 +1112,96 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
     );
 }
 
+/// The captured variables of a closure; for `getStaticVariables`, a named function's or a
+/// first-class callable's statics from the `_refl_statics` table as well.
+fn closure_captures_body(statics: bool) -> Vec<Stmt> {
+    let mut body = closure_captures_loop(statics);
+    body.pop(); // the trailing `return $__out;`
+    if statics {
+        // A function reflected by name carries its name in `$this->name`; a first-class callable
+        // carries its target's (`strlen`, `K::m`) in `__callable_name`.
+        let mut table = vec![
+            s_assign("__key", e_this_prop("name")),
+            s_if(
+                e_binop(e_this_prop("__callable_name"), BinOp::StrictNotEq, e_str("")),
+                vec![s_assign("__key", e_this_prop("__callable_name"))],
+                vec![],
+                None,
+            ),
+        ];
+        table.extend(static_table_stmts());
+        body.push(s_if(
+            crate::synthetic_class::e_not(e_call(
+                "str_starts_with",
+                vec![e_this_prop("__callable_name"), e_str("{closure")],
+            )),
+            table,
+            vec![],
+            None,
+        ));
+    }
+    body.push(s_return(e_var("__out")));
+    body
+}
+
+/// `ReflectionMethod::getStaticVariables()`: the statics of `Class::method` from the table.
+fn method_statics_body() -> Vec<Stmt> {
+    let mut body = vec![
+        s_assign("__out", e_array(Vec::new())),
+        s_assign(
+            "__key",
+            e_concat(e_concat(e_this_prop("class"), e_str("::")), e_this_prop("name")),
+        ),
+    ];
+    body.extend(static_table_stmts());
+    body.push(s_return(e_var("__out")));
+    body
+}
+
+/// Walks the `_refl_statics` table and adds the rows of function `$__key` to `$__out`: the
+/// current value once initialised, otherwise the constant initializer (or null when it is not
+/// constant), as php shows a static before the function's first call.
+fn static_table_stmts() -> Vec<Stmt> {
+    let row = |fact: i64| e_call("__elephc_refl_static", vec![e_var("__r"), e_int(fact)]);
+    vec![
+        s_assign(
+            "__rows",
+            e_cast(CastType::Int, e_call("__elephc_refl_static", vec![e_int(0), e_int(0)])),
+        ),
+        s_for(
+            Some(s_assign("__r", e_int(0))),
+            Some(e_binop(e_var("__r"), BinOp::Lt, e_var("__rows"))),
+            Some(s_expr(crate::synthetic_class::e_post_inc("__r"))),
+            vec![s_if(
+                e_binop(e_cast(CastType::String, row(1)), BinOp::StrictEq, e_var("__key")),
+                vec![
+                    s_assign("__sv", e_cast(CastType::String, row(2))),
+                    s_if(
+                        e_binop(e_cast(CastType::Int, row(3)), BinOp::StrictEq, e_int(1)),
+                        vec![s_expr(crate::synthetic_class::e_assign(
+                            crate::synthetic_class::e_index(e_var("__out"), e_var("__sv")),
+                            row(4),
+                        ))],
+                        vec![],
+                        Some(vec![s_expr(crate::synthetic_class::e_assign(
+                            crate::synthetic_class::e_index(e_var("__out"), e_var("__sv")),
+                            e_call(
+                                crate::closure_statics::STATIC_INIT_FUNCTION,
+                                vec![e_var("__key"), e_var("__sv")],
+                            ),
+                        ))]),
+                    ),
+                ],
+                vec![],
+                None,
+            )],
+        ),
+    ]
+}
+
 /// `$out = []; for ($i = 0; $i < count; $i++) { $out[name($i)] = value($i); } return $out;` over
 /// the captures of the reflected closure's descriptor (see `__elephc_refl_closure_capture`).
-fn closure_captures_body(statics: bool) -> Vec<Stmt> {
+fn closure_captures_loop(statics: bool) -> Vec<Stmt> {
     use crate::closure_statics::CLOSURE_STATIC_PREFIX;
     use crate::synthetic_class::{e_assign, e_index, e_post_inc};
     let capture = |index: Expr, fact: i64| {

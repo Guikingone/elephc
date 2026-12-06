@@ -45,6 +45,68 @@ pub fn give_closures_their_statics(mut program: Program) -> Program {
     program
 }
 
+/// Name of the function answering the initial value of a named function's or method's `static`
+/// variable before its first call (`ReflectionFunction::getStaticVariables()` reads it).
+pub const STATIC_INIT_FUNCTION: &str = "__elephc_static_init";
+
+/// Adds `__elephc_static_init(string $function, string $variable): mixed`, whose branches return
+/// the constant initializer of every named function's and method's `static` variable, keyed by
+/// the function's IR name (`g`, `Class::method`). A static whose initializer is not constant has
+/// no branch and answers null, as php reports it before its first call. The initializer stays
+/// inline in its function too: the first call pays nothing extra.
+pub fn add_static_initializers(mut program: Program) -> Program {
+    use crate::synthetic_class::{
+        e_binop, e_str, e_var, function, s_if, s_return, t_mixed,
+    };
+    use crate::parser::ast::BinOp;
+    let mut branches: Vec<Stmt> = Vec::new();
+    let mut collect = |function_key: String, body: &[Stmt]| {
+        for stmt in body {
+            let StmtKind::StaticVar { name, init } = &stmt.kind else {
+                continue;
+            };
+            if !is_constant_initializer(init) {
+                continue;
+            }
+            branches.push(s_if(
+                e_binop(
+                    e_binop(e_var("__k"), BinOp::StrictEq, e_str(&function_key)),
+                    BinOp::And,
+                    e_binop(e_var("__v"), BinOp::StrictEq, e_str(name)),
+                ),
+                vec![s_return(init.clone())],
+                vec![],
+                None,
+            ));
+        }
+    };
+    for stmt in &program {
+        match &stmt.kind {
+            StmtKind::FunctionDecl { name, body, type_params, .. } if type_params.is_empty() => {
+                collect(name.clone(), body);
+            }
+            StmtKind::ClassDecl { name, methods, generics: None, .. } => {
+                for method in methods {
+                    if method.has_body && method.type_params.is_empty() {
+                        collect(format!("{name}::{}", method.name), &method.body);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    branches.push(s_return(crate::synthetic_class::e_null()));
+    program.push(
+        function(STATIC_INIT_FUNCTION)
+            .param("__k", crate::parser::ast::TypeExpr::Str)
+            .param("__v", crate::parser::ast::TypeExpr::Str)
+            .returns(t_mixed())
+            .body(branches)
+            .build(),
+    );
+    program
+}
+
 /// Whether `expr` is a constant expression php evaluates when the closure is created.
 fn is_constant_initializer(expr: &Expr) -> bool {
     match &expr.kind {

@@ -1229,6 +1229,200 @@ pub(in crate::codegen::lower_inst) fn lower_refl_closure_capture(
     ctx.store_result_value(destination)
 }
 
+/// Lowers `ReflStaticLocal`: one fact about one row of the `_refl_statics` table
+/// (`crate::codegen::reflection_statics`). A row is eight words: function name pointer and
+/// length, variable name pointer and length, the value symbol's address, the init marker's
+/// address, the value's runtime tag (16 for a tagged scalar) and a pad word. Facts: 0 the row
+/// count, 1 the function name, 2 the variable name, 3 the marker as an int, 4 the value as a
+/// fresh Mixed box. An index past the end answers null.
+pub(in crate::codegen::lower_inst) fn lower_refl_static_local(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    let [index, fact] = inst.operands.as_slice() else {
+        return Err(CodegenIrError::invalid_module(
+            "refl_static_local needs an index and a fact",
+        ));
+    };
+    let (index, fact) = (*index, *fact);
+    let none = ctx.next_label("refl_static_none");
+    let count = ctx.next_label("refl_static_count");
+    let name = ctx.next_label("refl_static_name");
+    let var = ctx.next_label("refl_static_var");
+    let flag = ctx.next_label("refl_static_flag");
+    let not_tagged = ctx.next_label("refl_static_not_tagged");
+    let plain = ctx.next_label("refl_static_plain");
+    let done = ctx.next_label("refl_static_done");
+    let null_tag = crate::codegen::runtime_value_tag(&PhpType::Void) as i64;
+    let from_value = "__rt_mixed_from_value";
+    let unbox = "__rt_mixed_unbox";
+    ctx.load_value_to_result(index)?;
+    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));         // keep the row index
+    ctx.load_value_to_result(fact)?;
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("mov x6, x0");                              // the fact asked for
+            abi::emit_pop_reg(ctx.emitter, "x1");                               // row index
+            abi::emit_symbol_address(ctx.emitter, "x2", "_refl_statics");
+            ctx.emitter.instruction("ldr x10, [x2]");                           // row count
+            ctx.emitter.instruction(&format!("cbz x6, {count}"));               // the count was asked for
+            ctx.emitter.instruction("cmp x1, x10");                             // index inside the table?
+            ctx.emitter.instruction(&format!("b.hs {none}"));                   // past the last row
+            ctx.emitter.instruction("lsl x12, x1, #6");                         // 64 bytes per row
+            ctx.emitter.instruction("add x12, x12, #8");                        // past the count word
+            ctx.emitter.instruction("add x12, x2, x12");                        // this row
+            ctx.emitter.instruction("cmp x6, #1");                              // the function name?
+            ctx.emitter.instruction(&format!("b.eq {name}"));
+            ctx.emitter.instruction("cmp x6, #2");                              // the variable name?
+            ctx.emitter.instruction(&format!("b.eq {var}"));
+            ctx.emitter.instruction("cmp x6, #3");                              // the init marker?
+            ctx.emitter.instruction(&format!("b.eq {flag}"));
+            ctx.emitter.instruction("ldr x3, [x12, #32]");                      // the value symbol's address
+            ctx.emitter.instruction("ldr x4, [x12, #48]");                      // the value's runtime tag
+            ctx.emitter.instruction("ldr x1, [x3]");                            // low payload word
+            ctx.emitter.instruction("ldr x2, [x3, #8]");                        // high payload word
+            ctx.emitter.instruction("cmp x4, #16");                             // a tagged scalar {payload, tag}?
+            ctx.emitter.instruction(&format!("b.ne {not_tagged}"));
+            ctx.emitter.instruction("mov x0, x2");                              // its tag is the runtime tag
+            ctx.emitter.instruction("mov x2, xzr");                             // no high payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));
+            ctx.emitter.label(&not_tagged);
+            ctx.emitter.instruction("cmp x4, #7");                              // already a boxed Mixed?
+            ctx.emitter.instruction(&format!("b.ne {plain}"));
+            ctx.emitter.instruction(&format!("cbz x1, {none}"));                // an unset slot has no value
+            ctx.emitter.instruction("mov x0, x1");                              // the box
+            abi::emit_call_label(ctx.emitter, unbox);
+            crate::codegen_support::emit_box_runtime_payload_as_mixed(
+                ctx.emitter, "x0", "x1", "x2",
+            );
+            ctx.emitter.instruction(&format!("b {done}"));
+            ctx.emitter.label(&plain);
+            ctx.emitter.instruction("mov x0, x4");                              // the value's runtime tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));
+            ctx.emitter.label(&name);
+            ctx.emitter.instruction("ldr x1, [x12]");                           // function name bytes
+            ctx.emitter.instruction("ldr x2, [x12, #8]");                       // function name length
+            ctx.emitter.instruction("mov x0, #1");                              // string tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));
+            ctx.emitter.label(&var);
+            ctx.emitter.instruction("ldr x1, [x12, #16]");                      // variable name bytes
+            ctx.emitter.instruction("ldr x2, [x12, #24]");                      // variable name length
+            ctx.emitter.instruction("mov x0, #1");                              // string tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));
+            ctx.emitter.label(&flag);
+            ctx.emitter.instruction("ldr x9, [x12, #40]");                      // the init marker's address
+            ctx.emitter.instruction("ldr x1, [x9]");                            // the marker
+            ctx.emitter.instruction("cmp x1, #0");                              // set?
+            ctx.emitter.instruction("cset x1, ne");                             // 1 when initialised
+            ctx.emitter.instruction("mov x2, xzr");                             // no high payload
+            ctx.emitter.instruction("mov x0, xzr");                             // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));
+            ctx.emitter.label(&count);
+            ctx.emitter.instruction("mov x1, x10");                             // the row count
+            ctx.emitter.instruction("mov x2, xzr");                             // no high payload
+            ctx.emitter.instruction("mov x0, xzr");                             // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("b {done}"));
+            ctx.emitter.label(&none);
+            abi::emit_load_int_immediate(ctx.emitter, "x0", null_tag);
+            ctx.emitter.instruction("mov x1, xzr");                             // null has no payload
+            ctx.emitter.instruction("mov x2, xzr");                             // null has no payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.label(&done);
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("mov r11, rax");                            // the fact asked for
+            abi::emit_pop_reg(ctx.emitter, "r9");                               // row index
+            abi::emit_symbol_address(ctx.emitter, "r8", "_refl_statics");
+            ctx.emitter.instruction("mov r10, QWORD PTR [r8]");                 // row count
+            ctx.emitter.instruction("test r11, r11");                           // the count was asked for?
+            ctx.emitter.instruction(&format!("jz {count}"));
+            ctx.emitter.instruction("cmp r9, r10");                             // index inside the table?
+            ctx.emitter.instruction(&format!("jae {none}"));                    // past the last row
+            ctx.emitter.instruction("mov rcx, r9");                             // row index
+            ctx.emitter.instruction("shl rcx, 6");                              // 64 bytes per row
+            ctx.emitter.instruction("add rcx, 8");                              // past the count word
+            ctx.emitter.instruction("add rcx, r8");                             // this row
+            ctx.emitter.instruction("cmp r11, 1");                              // the function name?
+            ctx.emitter.instruction(&format!("je {name}"));
+            ctx.emitter.instruction("cmp r11, 2");                              // the variable name?
+            ctx.emitter.instruction(&format!("je {var}"));
+            ctx.emitter.instruction("cmp r11, 3");                              // the init marker?
+            ctx.emitter.instruction(&format!("je {flag}"));
+            ctx.emitter.instruction("mov rdx, QWORD PTR [rcx + 32]");           // the value symbol's address
+            ctx.emitter.instruction("mov rsi, QWORD PTR [rcx + 48]");           // the value's runtime tag
+            ctx.emitter.instruction("mov r10, QWORD PTR [rdx]");                // low payload word
+            ctx.emitter.instruction("mov r9, QWORD PTR [rdx + 8]");             // high payload word
+            ctx.emitter.instruction("cmp rsi, 16");                             // a tagged scalar {payload, tag}?
+            ctx.emitter.instruction(&format!("jne {not_tagged}"));
+            ctx.emitter.instruction("mov rax, r9");                             // its tag is the runtime tag
+            ctx.emitter.instruction("mov rdi, r10");                            // the payload
+            ctx.emitter.instruction("xor esi, esi");                            // no high payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));
+            ctx.emitter.label(&not_tagged);
+            ctx.emitter.instruction("cmp rsi, 7");                              // already a boxed Mixed?
+            ctx.emitter.instruction(&format!("jne {plain}"));
+            ctx.emitter.instruction("test r10, r10");                           // an unset slot has no value
+            ctx.emitter.instruction(&format!("jz {none}"));
+            ctx.emitter.instruction("mov rax, r10");                            // the box
+            abi::emit_call_label(ctx.emitter, unbox);
+            crate::codegen_support::emit_box_runtime_payload_as_mixed(
+                ctx.emitter, "rax", "rdi", "rdx",
+            );
+            ctx.emitter.instruction(&format!("jmp {done}"));
+            ctx.emitter.label(&plain);
+            ctx.emitter.instruction("mov rax, rsi");                            // the value's runtime tag
+            ctx.emitter.instruction("mov rdi, r10");                            // low payload word
+            ctx.emitter.instruction("mov rsi, r9");                             // high payload word
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));
+            ctx.emitter.label(&name);
+            ctx.emitter.instruction("mov rdi, QWORD PTR [rcx]");                // function name bytes
+            ctx.emitter.instruction("mov rsi, QWORD PTR [rcx + 8]");            // function name length
+            ctx.emitter.instruction("mov eax, 1");                              // string tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));
+            ctx.emitter.label(&var);
+            ctx.emitter.instruction("mov rdi, QWORD PTR [rcx + 16]");           // variable name bytes
+            ctx.emitter.instruction("mov rsi, QWORD PTR [rcx + 24]");           // variable name length
+            ctx.emitter.instruction("mov eax, 1");                              // string tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));
+            ctx.emitter.label(&flag);
+            ctx.emitter.instruction("mov rdx, QWORD PTR [rcx + 40]");           // the init marker's address
+            ctx.emitter.instruction("xor edi, edi");                            // assume not initialised
+            ctx.emitter.instruction("cmp QWORD PTR [rdx], 0");                  // set?
+            ctx.emitter.instruction("setne dil");                               // 1 when initialised
+            ctx.emitter.instruction("xor esi, esi");                            // no high payload
+            ctx.emitter.instruction("xor eax, eax");                            // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));
+            ctx.emitter.label(&count);
+            ctx.emitter.instruction("mov rdi, r10");                            // the row count
+            ctx.emitter.instruction("xor esi, esi");                            // no high payload
+            ctx.emitter.instruction("xor eax, eax");                            // int tag
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.instruction(&format!("jmp {done}"));
+            ctx.emitter.label(&none);
+            abi::emit_load_int_immediate(ctx.emitter, "rax", null_tag);
+            ctx.emitter.instruction("xor edi, edi");                            // null has no payload
+            ctx.emitter.instruction("xor esi, esi");                            // null has no payload
+            abi::emit_call_label(ctx.emitter, from_value);
+            ctx.emitter.label(&done);
+        }
+    }
+    let destination = inst
+        .result
+        .ok_or_else(|| CodegenIrError::invalid_module("refl_static_local missing result"))?;
+    ctx.store_result_value(destination)
+}
+
 /// Lowers `ReflClosureThis`: the `$this` the closure descriptor boxed in operand 0 carries.
 ///
 /// A closure that reads `$this` keeps it in a runtime capture slot named `this` (boxed Mixed, so

@@ -1518,6 +1518,7 @@ pub enum Op {
     /// callable): operand 2 picks the capture count (0), the name (1) or the value (2) of the
     /// capture whose index is operand 1, as a fresh Mixed.
     ReflClosureCapture,
+    ReflStaticLocal,
     /// Runs the compiled member filler whose address a class reflector recorded (operand 0, a
     /// raw code address) on that reflector (operand 1), filling its member-reflector slots.
     ReflectionFillMembers,
@@ -2212,6 +2213,7 @@ impl Op {
             ReflRowLookup | ReflWord | ReflPoolStr | ReflAt | ReflCallableName => E::READS_GLOBAL,
             ReflClosureThis => E::READS_GLOBAL | E::ALLOC_HEAP,
             ReflClosureCapture => E::READS_GLOBAL | E::READS_HEAP | E::ALLOC_HEAP,
+            ReflStaticLocal => E::READS_GLOBAL | E::READS_HEAP | E::ALLOC_HEAP,
             ReflectionFillMembers => E::READS_HEAP | E::WRITES_HEAP | E::ALLOC_HEAP,
             ObjectHandleReserve | ObjectHandlePend | ObjectHandleUnpend => {
                 E::READS_GLOBAL | E::WRITES_GLOBAL
@@ -2582,6 +2584,7 @@ impl Op {
             ReflCallableName => "refl_callable_name",
             ReflClosureThis => "refl_closure_this",
             ReflClosureCapture => "refl_closure_capture",
+            ReflStaticLocal => "refl_static_local",
             ReflAt => "refl_at",
             ReflectionFillMembers => "reflection_fill_members",
             ObjectHandleReserve => "object_handle_reserve",

@@ -403,6 +403,7 @@ pub(super) fn builtin_reflection_owner_class(
         methods.push(builtin_reflection_get_closure_method(true));
         methods.push(builtin_reflection_method_create_from_method_name_method());
         methods.push(builtin_reflection_set_accessible_method());
+        methods.push(builtin_reflection_constant_empty_array_method("getStaticVariables"));
     }
     if name == "ReflectionFunction" {
         methods.push(builtin_reflection_function_invoke_method());

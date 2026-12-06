@@ -35,6 +35,14 @@ pub(in crate::codegen) fn emit_pending_reflection_class_builders(
 ) -> Result<()> {
     while let Some((class_name, label)) = shared.next_pending_reflection_class_builder() {
         let comment = format!("--- ReflectionClass builder: {} ---", class_name);
+        // The builder sits between the markers the parallel merge reads: each worker chunk (and
+        // each serial body after a parallel pass) drains its own request for the same class, and
+        // without them every copy but the first defined the global label a second time.
+        emitter.comment(&format!(
+            "{}{}",
+            crate::codegen::context::HELPER_MARKER_OPEN,
+            label
+        ));
         emit_global_shared_helper(
             module,
             emitter,
@@ -53,6 +61,7 @@ pub(in crate::codegen) fn emit_pending_reflection_class_builders(
                 emit_reflection_owner_object(ctx, "ReflectionClass", &metadata)
             },
         )?;
+        emitter.comment(crate::codegen::context::HELPER_MARKER_CLOSE);
     }
     Ok(())
 }

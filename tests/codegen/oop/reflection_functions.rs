@@ -297,6 +297,41 @@ echo count($user->getClosureUsedVariables());
     assert_eq!(out, "0:0:0");
 }
 
+/// A named function's and a method's `static` variables, before and after the first call
+/// (php -n: a constant initializer is already evaluated, a non-constant one is null), shared by an
+/// inherited method, and a closure's own.
+#[test]
+fn test_reflection_reports_function_and_method_static_variables() {
+    let out = compile_and_run(
+        r#"<?php
+function g() { static $c = 7; static $d = PHP_INT_SIZE * 2; static $e = [1]; static $f = strlen("abc"); static $s = "x"; static $fl = 1.5; $c++; $e[] = 2; $s .= "y"; }
+$r = new ReflectionFunction('g');
+echo json_encode($r->getStaticVariables()), "\n";
+g();
+echo json_encode($r->getStaticVariables()), "\n";
+class K {
+    function m() { static $q = 'x'; static $n = 0; $n++; return $q . $n; }
+    static function t() { static $z = [1, 2]; return count($z); }
+}
+class L extends K {}
+echo json_encode((new ReflectionMethod('K', 'm'))->getStaticVariables()), "\n";
+(new L)->m();
+echo json_encode((new ReflectionMethod('K', 'm'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionMethod('L', 'm'))->getStaticVariables()), "\n";
+echo json_encode((new ReflectionMethod('K', 't'))->getStaticVariables()), "\n";
+$mk = function () { return function () { static $n = 0; return ++$n; }; };
+$a = $mk(); $a();
+echo json_encode((new ReflectionFunction($a))->getStaticVariables()), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "{\"c\":7,\"d\":16,\"e\":[1],\"f\":null,\"s\":\"x\",\"fl\":1.5}\n\
+         {\"c\":8,\"d\":16,\"e\":[1,2],\"f\":3,\"s\":\"xy\",\"fl\":1.5}\n\
+         {\"q\":\"x\",\"n\":0}\n{\"q\":\"x\",\"n\":1}\n{\"q\":\"x\",\"n\":1}\n{\"z\":[1,2]}\n{\"n\":1}\n"
+    );
+}
+
 /// Verifies a closure's captured variables come back by name with their current values,
 /// `$this` left out, as php's `getClosureUsedVariables()` / `getStaticVariables()` answer.
 #[test]

@@ -1540,6 +1540,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     let ast = crate::static_ref_capture::rewrite_captured_statics(ast);
     // Each closure object gets its own statics, as in php (see `closure_statics`).
     let ast = crate::closure_statics::give_closures_their_statics(ast);
+    let ast = crate::closure_statics::add_static_initializers(ast);
 
     crate::progress::phase("conditional-functions");
     let phase_started = Instant::now();

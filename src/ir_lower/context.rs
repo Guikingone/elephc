@@ -7137,7 +7137,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                     .is_some_and(|name| name.starts_with("filter_var$"));
             }
         }
-        if inst.op == Op::ReflClosureCapture {
+        if matches!(inst.op, Op::ReflClosureCapture | Op::ReflStaticLocal) {
             // Every path of the capture read boxes a fresh Mixed (or answers null): the consumer
             // owns the box and must retire it.
             return true;

@@ -708,6 +708,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // Mirrors `pipeline::compile`: a `static` captured by reference becomes a hidden global.
     let resolved = elephc::static_ref_capture::rewrite_captured_statics(resolved);
     let resolved = elephc::closure_statics::give_closures_their_statics(resolved);
+    let resolved = elephc::closure_statics::add_static_initializers(resolved);
     let resolved = elephc::conditional_functions::hoist_autoload_callback_function_marks(resolved);
     let resolved =
         elephc::conditional_functions::bind_conditional_declarations(resolved, target());

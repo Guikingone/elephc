@@ -596,6 +596,7 @@ pub(super) fn emit_module(
     )?;
     crate::mem_stats::mark("codegen: tail helpers");
     if emit.is_library() {
+        super::reflection_statics::emit_table(data);
         return Ok(shared);
     }
     let main_index = module
@@ -641,6 +642,7 @@ pub(super) fn emit_module(
         shared.mark_merged_helper_scopes(seen_helpers.iter());
     }
     inventory.finish()?;
+    super::reflection_statics::emit_table(data);
     // Generate the per-request reset routine only for `--web`, and only after the
     // handler body is emitted so every function static local (including any in the
     // main body) has been recorded into `data`. The handler prologue's

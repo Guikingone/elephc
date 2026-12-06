@@ -239,6 +239,8 @@ fn resolve_static_local_slot(
         symbol: symbol.clone(),
         init_symbol: init_symbol.clone(),
         php_type: php_type.clone(),
+        function: ctx.function.name.clone(),
+        variable: name.clone(),
     });
     Ok(StaticLocalSlot {
         name,
