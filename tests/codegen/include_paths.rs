@@ -1186,3 +1186,33 @@ fn test_require_with_a_parenthesised_prefix_includes_the_whole_expression() {
     );
     assert_eq!(out, "piece\n7\npiece\ndone\n");
 }
+
+/// Including a file that declares a trait, an enum or a class a second time at run time is php's
+/// redeclaration FATAL for that kind, as it is for an interface: it names the kind and the
+/// declaration, and no `catch` sees it.
+#[test]
+fn test_runtime_class_like_redeclaration_is_an_uncatchable_fatal_per_kind() {
+    for (kind, name, decl) in [
+        ("trait", "Tr", "trait Tr {}"),
+        ("enum", "En", "enum En { case X; }"),
+        ("class", "Cl", "class Cl {}"),
+    ] {
+        let out = compile_and_run_files_expect_failure(
+            &[
+                (
+                    "main.php",
+                    "<?php\nfunction load() { include __DIR__ . '/decl.php'; }\nfor ($i = 0; $i < 2; $i++) {\n    try { load(); echo \"ok $i\\n\"; } catch (\\Error $e) { echo 'caught: ', $e->getMessage(), \"\\n\"; }\n}\necho \"after\\n\";\n",
+                ),
+                ("decl.php", format!("<?php\n{decl}\n").as_str()),
+            ],
+            "main.php",
+        );
+        assert!(out.starts_with("ok 0\n"), "first include declares the {kind}: {out}");
+        assert!(!out.contains("caught") && !out.contains("after"), "the {kind} redeclaration is uncatchable: {out}");
+        assert!(
+            out.contains(&format!("Fatal error: Cannot redeclare {kind} {name} (previously declared in "))
+                && out.contains("decl.php:2) in "),
+            "php's redeclaration fatal names the {kind}: {out}"
+        );
+    }
+}

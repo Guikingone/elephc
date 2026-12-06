@@ -601,9 +601,6 @@ fn emit_native_classlike_activation_resets(
 ) {
     let mut cells = BTreeSet::new();
     for event in super::classlike_activation::activation_events(module).iter() {
-        if event.kind != crate::parser::ast::ClassLikeKind::Interface {
-            continue;
-        }
         let cell = classlike_activation_symbol(event.kind, &event.name);
         if data.has_comm(&cell) {
             cells.insert(cell);
@@ -612,7 +609,7 @@ fn emit_native_classlike_activation_resets(
     if cells.is_empty() {
         return;
     }
-    emitter.comment("reset request-active compiled interface bindings");
+    emitter.comment("reset request-active compiled class-like bindings");
     let zero = abi::temp_int_reg(emitter.target);
     abi::emit_load_int_immediate(emitter, zero, 0);
     for cell in cells {

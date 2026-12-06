@@ -27,11 +27,12 @@ pub(super) fn lower_classlike_activate(
         ));
     };
     let (source, kind, name) = (&activation.source, &activation.kind, &activation.name);
-    if *kind != crate::parser::ast::ClassLikeKind::Interface {
-        return Err(CodegenIrError::unsupported(format!(
-            "class-like activation for {:?}", kind
-        )));
-    }
+    let noun = match kind {
+        crate::parser::ast::ClassLikeKind::Class => "class",
+        crate::parser::ast::ClassLikeKind::Interface => "interface",
+        crate::parser::ast::ClassLikeKind::Trait => "trait",
+        crate::parser::ast::ClassLikeKind::Enum => "enum",
+    };
     let name = ctx
         .module
         .data
@@ -59,9 +60,9 @@ pub(super) fn lower_classlike_activate(
     });
     let message = match location {
         Some((file, line)) => format!(
-            "Fatal error: Cannot redeclare interface {name} (previously declared in {file}:{line}) in {file} on line {line}\n"
+            "Fatal error: Cannot redeclare {noun} {name} (previously declared in {file}:{line}) in {file} on line {line}\n"
         ),
-        None => format!("Fatal error: Cannot redeclare interface {name}\n"),
+        None => format!("Fatal error: Cannot redeclare {noun} {name}\n"),
     };
 
     let active = ctx.next_label("classlike_activate_already_active");

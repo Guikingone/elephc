@@ -468,15 +468,12 @@ fn emit_source_activate(module: &Module, emitter: &mut Emitter, data: &mut DataS
     emit_lookup(emitter, data, &symbol, "source_activate", &table, &keys, OnMatch::RaiseAll);
 }
 
-/// Every interface activation event belonging to a source the autoload pass pre-included, as
+/// Every class-like activation event belonging to a source the autoload pass pre-included, as
 /// (canonical source path, activation cell symbol), deduplicated.
 pub(super) fn preincluded_interface_activation_cells(module: &Module) -> Vec<(std::path::PathBuf, String)> {
     let Some(catalog) = module.source_catalog() else { return Vec::new() };
     let mut cells = std::collections::BTreeSet::new();
     for event in crate::codegen::classlike_activation::activation_events(module).iter() {
-        if event.kind != crate::parser::ast::ClassLikeKind::Interface {
-            continue;
-        }
         let Some(unit) = catalog.get(event.source) else { continue };
         if !module.preincluded_sources.contains(&unit.canonical_path) {
             continue;

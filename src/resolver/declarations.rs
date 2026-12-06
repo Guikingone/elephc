@@ -95,7 +95,7 @@ pub(super) fn strip_discoverable_declarations(
     // Classes and traits php-src binds while compiling the file leave their binding mark at the
     // very start; only an included file (`canonical` set) has marks.
     let early = if canonical.is_some() { compile_time_bound_classes(&stmts) } else { Vec::new() };
-    let early_keys: HashSet<String> = early.iter().map(|(name, _)| name.to_ascii_lowercase()).collect();
+    let early_keys: HashSet<String> = early.iter().map(|class| class.full.to_ascii_lowercase()).collect();
     let body = strip_stmts(
         stmts,
         canonical,
@@ -106,10 +106,28 @@ pub(super) fn strip_discoverable_declarations(
         outcome,
         &early_keys,
     );
-    let mut executable: Vec<Stmt> = early
-        .into_iter()
-        .map(|(name, span)| Stmt::new(StmtKind::IncludeOnceMark { source_path: class_binding_mark_label(&name).into() }, span))
-        .collect();
+    let mut executable: Vec<Stmt> = Vec::new();
+    for class in early {
+        executable.push(Stmt::new(
+            StmtKind::IncludeOnceMark { source_path: class_binding_mark_label(&class.full).into() },
+            class.span,
+        ));
+        // The file binds the class while compiling it: the request-local cell rises with the mark.
+        if let Some(canonical) = canonical {
+            push_early_binding(
+                &mut executable,
+                Stmt::new(
+                    StmtKind::ClassLikeActivate {
+                        name: class.local,
+                        kind: class.kind,
+                        source_path: canonical.to_path_buf(),
+                    },
+                    class.span,
+                ),
+                class.namespace.as_deref(),
+            );
+        }
+    }
     executable.extend(early_bindings);
     executable.extend(body);
     executable
@@ -119,13 +137,25 @@ pub(super) fn strip_discoverable_declarations(
 /// compiling it (CLI, no opcache): top level, no interface, no trait use, and a parent that is
 /// declared outside the file (bound before the file is included) or bound earlier in it.
 /// Each comes with its declaration span.
-fn compile_time_bound_classes(stmts: &[Stmt]) -> Vec<(String, crate::span::Span)> {
+fn compile_time_bound_classes(stmts: &[Stmt]) -> Vec<EarlyClass> {
     let mut declared = HashSet::default();
     collect_file_class_names(stmts, None, &mut declared);
     let mut bound = HashSet::default();
     let mut early = Vec::new();
     collect_compile_time_bound(stmts, None, &declared, &mut bound, &mut early);
     early
+}
+
+/// One class or trait php-src binds while compiling its file.
+struct EarlyClass {
+    /// Fully qualified name (the class-binding mark's label).
+    full: String,
+    span: crate::span::Span,
+    kind: ClassLikeKind,
+    /// Name as written, and the namespace it was written in: the activation event carries the
+    /// local name and the name resolver prefixes the namespace again.
+    local: String,
+    namespace: Option<String>,
 }
 
 /// Collects the lowercased fully qualified names of the classes a file declares at top level.
@@ -150,7 +180,7 @@ fn collect_compile_time_bound(
     namespace: Option<String>,
     declared: &HashSet<String>,
     bound: &mut HashSet<String>,
-    early: &mut Vec<(String, crate::span::Span)>,
+    early: &mut Vec<EarlyClass>,
 ) {
     let mut namespace = namespace;
     for stmt in stmts {
@@ -173,13 +203,25 @@ fn collect_compile_time_bound(
                 if implements.is_empty() && trait_uses.is_empty() && parent_bound {
                     let full = canonical_name_for_decl(namespace.as_deref(), name);
                     bound.insert(full.to_ascii_lowercase());
-                    early.push((full, stmt.span));
+                    early.push(EarlyClass {
+                        full,
+                        span: stmt.span,
+                        kind: ClassLikeKind::Class,
+                        local: name.clone(),
+                        namespace: namespace.clone(),
+                    });
                 }
             }
             StmtKind::TraitDecl { name, trait_uses, .. } if trait_uses.is_empty() => {
                 let full = canonical_name_for_decl(namespace.as_deref(), name);
                 bound.insert(full.to_ascii_lowercase());
-                early.push((full, stmt.span));
+                early.push(EarlyClass {
+                    full,
+                    span: stmt.span,
+                    kind: ClassLikeKind::Trait,
+                    local: name.clone(),
+                    namespace: namespace.clone(),
+                });
             }
             _ => {}
         }
@@ -557,13 +599,23 @@ fn strip_stmt(
         }
         // A class or trait of an included file binds when the include runs: a mark keeps the
         // statement's place for one php-src binds there (see `strip_discoverable_declarations`).
-        StmtKind::ClassDecl { name, .. } | StmtKind::TraitDecl { name, .. }
+        StmtKind::ClassDecl { name, .. }
             if canonical.is_some() && !crate::parser::is_anonymous_class_name(&name) =>
         {
-            let full = canonical_name_for_decl(namespace, &name);
-            (!early.contains(&full.to_ascii_lowercase()))
-                .then(|| Stmt::new(StmtKind::IncludeOnceMark { source_path: class_binding_mark_label(&full).into() }, span))
+            class_binding_stmts(name, ClassLikeKind::Class, namespace, canonical, early, span)
         }
+        StmtKind::TraitDecl { name, .. } if canonical.is_some() => {
+            class_binding_stmts(name, ClassLikeKind::Trait, namespace, canonical, early, span)
+        }
+        // An enum binds when the include reaches it.
+        StmtKind::EnumDecl { name, .. } if canonical.is_some() => Some(Stmt::new(
+            StmtKind::ClassLikeActivate {
+                name,
+                kind: ClassLikeKind::Enum,
+                source_path: canonical.map(Path::to_path_buf).unwrap_or_default(),
+            },
+            span,
+        )),
         kind if is_discoverable_declaration(&kind) => None,
         StmtKind::NamespaceDecl { name } => {
             *current_namespace = Some(namespace_string(&name));
@@ -604,6 +656,29 @@ fn strip_stmt(
         }
         other => Some(Stmt::new(other, span)),
     }
+}
+
+/// Leaves, where an included file binds a class or trait, the class-binding mark and the
+/// activation event that raises its request-local cell. A class php-src binds while compiling the
+/// file (`early`) already got both at the start of the file.
+fn class_binding_stmts(
+    name: String,
+    kind: ClassLikeKind,
+    namespace: Option<&str>,
+    canonical: Option<&Path>,
+    early: &HashSet<String>,
+    span: crate::span::Span,
+) -> Option<Stmt> {
+    let full = canonical_name_for_decl(namespace, &name);
+    if early.contains(&full.to_ascii_lowercase()) {
+        return None;
+    }
+    let mark = Stmt::new(StmtKind::IncludeOnceMark { source_path: class_binding_mark_label(&full).into() }, span);
+    let event = Stmt::new(
+        StmtKind::ClassLikeActivate { name, kind, source_path: canonical.map(Path::to_path_buf).unwrap_or_default() },
+        span,
+    );
+    Some(Stmt::new(StmtKind::Synthetic(vec![mark, event]), span))
 }
 
 /// Rewrites declaration events in an executable nested body without promoting
