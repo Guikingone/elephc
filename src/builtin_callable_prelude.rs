@@ -193,30 +193,6 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
     {
         return None;
     }
-    if name == "array_merge_recursive" {
-        // Any number of arrays, which a spread into the builtin cannot express (it lowers with a
-        // fixed count): fold the arrays through the builtin one at a time. Merging into `[]` first
-        // keeps php's answer for a single array (numeric keys renumbered) and for none (`[]`).
-        use crate::synthetic_class::{e_array, e_call, e_var, s_assign, s_foreach, s_return};
-        return Some(
-            crate::synthetic_class::function(&format!("{WRAPPER_PREFIX}{name}"))
-                .variadic("arrays", Some(crate::synthetic_class::t_mixed()))
-                .body(vec![
-                    s_assign("merged", e_array(vec![])),
-                    s_foreach(
-                        e_var("arrays"),
-                        None,
-                        "array",
-                        vec![s_assign(
-                            "merged",
-                            e_call("array_merge_recursive", vec![e_var("merged"), e_var("array")]),
-                        )],
-                    ),
-                    s_return(e_var("merged")),
-                ])
-                .build(),
-        );
-    }
     let span = Span::dummy();
     let variable = |param: &str| Expr::new(ExprKind::Variable(param.to_string()), span);
     let mut params = Vec::with_capacity(contract.params.len());
@@ -230,12 +206,17 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
         args.push(variable(param.name));
     }
     let variadic = contract.variadic.map(|variadic| variadic.name.to_string());
+    // The body of a variadic wrapper that dispatches on the number of rest arguments.
+    let mut dispatch: Option<Vec<Stmt>> = None;
     if let Some(rest) = &variadic {
         // A spread into a builtin is not lowered. `min` and `max` have an array form that means
-        // the same; any other variadic builtin keeps no wrapper.
+        // the same; any other variadic builtin is called with each possible number of rest
+        // arguments, spelled out, so the builtin keeps its own variadic lowering.
         if !matches!(name, "min" | "max") {
-            return None;
+            dispatch = Some(count_dispatch_body(name, &args, rest, span));
         }
+    }
+    if let (Some(rest), None) = (&variadic, &dispatch) {
         let first = args.pop()?;
         let call = |target: &str, args: Vec<Expr>| {
             Expr::new(ExprKind::FunctionCall { name: global_name(target), args }, span)
@@ -261,10 +242,17 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
             span,
         ));
     }
-    let call = Expr::new(
-        ExprKind::FunctionCall { name: global_name(name), args },
-        span,
-    );
+    let dispatching = dispatch.is_some();
+    let body = match dispatch {
+        Some(body) => body,
+        None => {
+            let call = Expr::new(
+                ExprKind::FunctionCall { name: global_name(name), args },
+                span,
+            );
+            vec![Stmt::new(StmtKind::Return(Some(call)), span)]
+        }
+    };
     Some(Stmt::new(
         StmtKind::FunctionDecl {
             type_params: Vec::new(),
@@ -273,13 +261,88 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
             param_attributes: Vec::new(),
             variadic,
             variadic_by_ref: false,
-            variadic_type: None,
+            // An untyped variadic reads as a list of unknown elements to the builtins' checks;
+            // `mixed` keeps each one a gradual operand.
+            variadic_type: if dispatching { Some(crate::synthetic_class::t_mixed()) } else { None },
             return_type: None,
             by_ref_return: false,
-            body: vec![Stmt::new(StmtKind::Return(Some(call)), span)],
+            body,
         },
         span,
     ))
+}
+
+/// Variadic array builtins whose native form takes exactly two operands and whose n-ary form php
+/// defines as that two-operand step applied left to right.
+const FOLDED_ARRAY_BUILTINS: &[&str] = &[
+    "array_diff",
+    "array_diff_key",
+    "array_diff_assoc",
+    "array_intersect_key",
+    "array_intersect_assoc",
+];
+
+/// The most rest arguments a dispatching variadic wrapper forwards.
+const MAX_FORWARDED_REST: usize = 8;
+
+/// Builds `if (count($rest) === k) { return f(<fixed>, $rest[0], .., $rest[k - 1]); }` for every
+/// `k` up to `MAX_FORWARDED_REST`, then an `ArgumentCountError` for more.
+fn count_dispatch_body(name: &str, fixed: &[Expr], rest: &str, span: Span) -> Vec<Stmt> {
+    use crate::synthetic_class::{e_new_fq, e_str, s_if, s_return, s_throw};
+    let variable = |param: &str| Expr::new(ExprKind::Variable(param.to_string()), span);
+    // A spread whose length is only known at run time has a helper of its own for these.
+    if crate::array_gradual_prelude::spread_helper(name).is_some() {
+        let mut args = fixed.to_vec();
+        args.push(Expr::new(ExprKind::Spread(Box::new(variable(rest))), span));
+        let call = Expr::new(ExprKind::FunctionCall { name: global_name(name), args }, span);
+        return vec![s_return(call)];
+    }
+    // The two-operand array builtins combine left to right, one operand at a time, which is
+    // what php defines for any number of them.
+    if FOLDED_ARRAY_BUILTINS.contains(&name) && fixed.len() == 1 {
+        use crate::synthetic_class::{e_call, e_var, s_assign, s_foreach};
+        return vec![
+            s_assign("__elephc_acc", fixed[0].clone()),
+            s_foreach(
+                e_var(rest),
+                None,
+                "__elephc_next",
+                vec![s_assign("__elephc_acc", e_call(name, vec![e_var("__elephc_acc"), e_var("__elephc_next")]))],
+            ),
+            s_return(e_var("__elephc_acc")),
+        ];
+    }
+    let mut body = Vec::with_capacity(MAX_FORWARDED_REST + 2);
+    for count in 0..=MAX_FORWARDED_REST {
+        let mut args = fixed.to_vec();
+        for index in 0..count {
+            args.push(Expr::new(
+                ExprKind::ArrayAccess {
+                    array: Box::new(variable(rest)),
+                    index: Box::new(Expr::new(ExprKind::IntLiteral(index as i64), span)),
+                },
+                span,
+            ));
+        }
+        let condition = Expr::new(
+            ExprKind::BinaryOp {
+                left: Box::new(Expr::new(
+                    ExprKind::FunctionCall { name: global_name("count"), args: vec![variable(rest)] },
+                    span,
+                )),
+                op: crate::parser::ast::BinOp::StrictEq,
+                right: Box::new(Expr::new(ExprKind::IntLiteral(count as i64), span)),
+            },
+            span,
+        );
+        let call = Expr::new(ExprKind::FunctionCall { name: global_name(name), args }, span);
+        body.push(s_if(condition, vec![s_return(call)], vec![], None));
+    }
+    body.push(s_throw(e_new_fq(
+        "ArgumentCountError",
+        vec![e_str(&format!("{name}() called through a callable with too many arguments"))],
+    )));
+    body
 }
 
 /// The fully qualified name of a global function.
