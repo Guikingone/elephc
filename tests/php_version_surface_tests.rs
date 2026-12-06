@@ -502,23 +502,28 @@ var_dump(phpversion($unknown));
     assert_eq!(out, "known-ok\nunknown-ok\ncase-ok\nbool(false)\n");
 }
 
-/// A non-string `phpversion()` argument and a wrong arity are rejected at compile time.
+/// A wrong `phpversion()` arity compiles and throws `ArgumentCountError` when the call runs.
 ///
-/// Reference PHP raises `TypeError` / `ArgumentCountError` at runtime; elephc rejects both
-/// statically, which is strictly earlier. stderr is filtered to elephc's own diagnostics so the
-/// host linker cannot influence the assertion.
+/// Reference PHP 8.5.6 (`php -n`): `phpversion("a", "b")` raises "phpversion() expects at most 1
+/// argument, 2 given".
 #[test]
-fn phpversion_rejects_bad_arguments_at_compile_time() {
-    let dir = make_test_dir("elephc_pv_bad");
-    let too_many = compile_raw(&dir, "<?php phpversion(\"a\", \"b\");", "too_many", &[]);
-    assert!(!too_many.status.success());
-    assert!(
-        elephc_diagnostics(&String::from_utf8_lossy(&too_many.stderr))
-            .contains("phpversion() takes 0 or 1 arguments"),
-        "unexpected diagnostics: {}",
-        String::from_utf8_lossy(&too_many.stderr),
+fn phpversion_wrong_arity_throws_at_run_time() {
+    let source = r#"<?php
+function t(callable $f) { try { var_dump($f()); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+t(fn() => phpversion("a", "b"));
+"#;
+    assert_eq!(
+        run_for_profile("elephc_pv_bad_arity", source, "8.5"),
+        "ArgumentCountError: phpversion() expects at most 1 argument, 2 given\n"
     );
+}
 
+/// A non-string `phpversion()` argument is rejected at compile time (php returns `false`; a
+/// known divergence kept from before). stderr is filtered to elephc's own diagnostics so the host
+/// linker cannot influence the assertion.
+#[test]
+fn phpversion_rejects_bad_argument_type_at_compile_time() {
+    let dir = make_test_dir("elephc_pv_bad");
     let wrong_type = compile_raw(&dir, "<?php phpversion(1);", "wrong_type", &[]);
     assert!(!wrong_type.status.success());
     assert!(

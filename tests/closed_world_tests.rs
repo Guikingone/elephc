@@ -77,7 +77,7 @@ fn text(bytes: &[u8]) -> String {
 #[test]
 fn closed_world_refuses_to_link_the_bridge_and_lists_every_reason() {
     let dir = make_test_dir("cw_refuse");
-    // The checker refuses `strlen(1, 2, 3)`, so the class file is handed to the runtime
+    // The checker refuses `memory_get_allocations(1, 2)` (an elephc-only builtin; php itself defers a wrong `strlen()` count to run time), so the class file is handed to the runtime
     // autoloader, which only the interpreter can run. The class is the project's, declared to
     // Composer; the autoloader is Composer's, a dependency's: the project's own computed include
     // would link the interpreter by itself.
@@ -86,7 +86,7 @@ fn closed_world_refuses_to_link_the_bridge_and_lists_every_reason() {
     fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\\\":"src/"}}}"#).unwrap();
     fs::write(
         dir.join("src/Lib.php"),
-        "<?php\nnamespace App;\nclass Lib {\n    public function hi(): string { return 'lib'; }\n    public function bad(): int { return strlen(1, 2, 3); }\n}\n",
+        "<?php\nnamespace App;\nclass Lib {\n    public function hi(): string { return 'lib'; }\n    public function bad(): int { return memory_get_allocations(1, 2); }\n}\n",
     )
     .unwrap();
     fs::write(

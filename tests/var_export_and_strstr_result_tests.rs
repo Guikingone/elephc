@@ -557,23 +557,22 @@ fn strstr_in_a_loop_leaves_no_live_heap_blocks() {
 /// Arity: the third parameter is accepted, a fourth is not, and one argument is still too few.
 ///
 /// Reference PHP 8.5.6 raises "strstr() expects at least 2 arguments, 1 given" and "expects at
-/// most 3 arguments, 4 given" — the same 2..=3 window elephc reports as "takes 2 or 3 arguments".
+/// most 3 arguments, 4 given" when the call runs; the program compiles and throws the same.
 #[test]
 fn strstr_accepts_two_or_three_arguments() {
     let dir = make_test_dir("strstr_arity");
-    let too_few = compile_expecting_failure(&dir, "<?php strstr(\"abc\");", "too_few");
-    assert!(
-        too_few.contains("strstr() takes 2 or 3 arguments"),
-        "unexpected diagnostics for a 1-argument call: {too_few}"
-    );
-    let too_many = compile_expecting_failure(
+    let bin = compile(
         &dir,
-        "<?php strstr(\"abc\", \"b\", true, 1);",
-        "too_many",
+        r#"<?php
+function t(callable $f) { try { var_dump($f()); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+t(fn() => strstr("abc"));
+t(fn() => strstr("abc", "b", true, 1));
+"#,
+        "arity",
     );
-    assert!(
-        too_many.contains("strstr() takes 2 or 3 arguments"),
-        "unexpected diagnostics for a 4-argument call: {too_many}"
+    assert_eq!(
+        run_binary(&bin),
+        "ArgumentCountError: strstr() expects at least 2 arguments, 1 given\nArgumentCountError: strstr() expects at most 3 arguments, 4 given\n"
     );
 }
 
