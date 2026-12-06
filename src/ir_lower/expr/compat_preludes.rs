@@ -1468,6 +1468,25 @@ fn runtime_named_comparator_wrapper(
 ) -> Option<Vec<Expr>> {
     use crate::synthetic_class::{closure, e_var, s_return};
     let callback = args.get(1)?;
+    // A literal naming a builtin (`uasort($a, 'strcmp')`) becomes that builtin's first-class
+    // callable, the form the backend links a wrapper for (see `builtin_string_callbacks_as_first_class`).
+    if let ExprKind::StringLiteral(function) = &callback.kind {
+        if crate::name_resolver::is_builtin_function(function) {
+            let key = crate::names::php_symbol_key(function.trim_start_matches('\\'));
+            if crate::builtins::registry::first_class_callable_rejection(&key).is_none()
+                && crate::types::first_class_callable_builtin_sig(&key).is_some()
+            {
+                let mut rewritten = args.to_vec();
+                rewritten[1] = Expr::new(
+                    ExprKind::FirstClassCallable(crate::parser::ast::CallableTarget::Function(
+                        crate::names::Name::from(function.clone()),
+                    )),
+                    callback.span,
+                );
+                return Some(rewritten);
+            }
+        }
+    }
     let ExprKind::Variable(name) = &callback.kind else {
         return None;
     };

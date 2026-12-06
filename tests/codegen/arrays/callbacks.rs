@@ -604,6 +604,30 @@ foreach ($a as $v) { echo $v; }
     assert_eq!(out, "12345");
 }
 
+// A literal naming a builtin is a valid callback for the user-callback sorts; php accepts it and
+// so must the compiler (it used to be refused at compile time, or die at run time for the
+// key-preserving variants). The expected output is php -n's.
+/// Verifies that usort, uasort and uksort accept a literal builtin name as the comparator.
+#[test]
+fn test_user_sorts_accept_a_literal_builtin_name() {
+    let out = compile_and_run(
+        r#"<?php
+$a = ["banana", "apple", "cherry", "Apple"];
+usort($a, 'strcmp');
+echo implode(",", $a), "\n";
+$b = ["b" => "x2", "a" => "x10", "c" => "x1"];
+uasort($b, 'strcmp');
+echo json_encode($b), "\n";
+uksort($b, 'strcasecmp');
+echo json_encode($b), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "Apple,apple,banana,cherry\n{\"c\":\"x1\",\"a\":\"x10\",\"b\":\"x2\"}\n{\"a\":\"x10\",\"b\":\"x2\",\"c\":\"x1\"}\n"
+    );
+}
+
 // Tests `usort` with a comparison callback that reverses order (`b - a`), verifying
 // values are re-sorted in descending order.
 /// Verifies that usort reverse.
