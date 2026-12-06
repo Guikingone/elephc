@@ -154,6 +154,21 @@ $q = 1; lex2($q, "str"); var_dump($q);
     assert_eq!(out, "bool(true)\nint(3)\nint(3)\nint(2)\nstring(3) \"str\"\n");
 }
 
+/// `sort()` / `rsort()` over a by-reference variadic collector move the callers' references, so a
+/// write through an element after the sort reaches the variable now at that position, as php's.
+#[test]
+fn test_ref_variadic_collector_keeps_its_references_through_sort() {
+    let out = compile_and_run(
+        r#"<?php
+function a8(int &...$xs) { sort($xs); $xs[0] = "s0"; }
+$k = 2; $l = 1; a8($k, $l); var_dump($k, $l);
+function a9(int &...$xs) { rsort($xs); $xs[0] = "r0"; }
+$m = 1; $n = 2; a9($m, $n); var_dump($m, $n);
+"#,
+    );
+    assert_eq!(out, "int(2)\nstring(2) \"s0\"\nint(1)\nstring(2) \"r0\"\n");
+}
+
 /// The same check names a method `C::m()` and a static method `C::s()`, as php does.
 #[test]
 fn test_ref_param_scalar_entry_type_error_names_the_method() {

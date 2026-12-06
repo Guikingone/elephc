@@ -153,10 +153,20 @@ pub(super) fn lower_backend_gap_builtin_shape(
         // A hash of boxed values, or a boxed receiver, is where reference cells live: the helper
         // sorts it in place. A list typed `array<mixed>` keeps the copying path, whose result is
         // the list its typed variable promises at the by-reference boundary.
-        let keep_cells = matches!(
-            single_value_arg.map(|arg| materialized_expr_type_for_merge(ctx, arg).codegen_repr()),
-            Some(PhpType::AssocArray { .. } | PhpType::Mixed | PhpType::Union(_))
-        );
+        // A by-reference variadic collector (or a copy of one) is the list that holds the
+        // callers' reference cells: php moves those cells, so `$xs[0] = ...` after the sort
+        // still reaches the variable now first in order.
+        let holds_reference_cells = single_value_arg.is_some_and(|arg| match &arg.kind {
+            ExprKind::Variable(name) => {
+                ctx.is_raw_reference_variadic(name) || ctx.local_may_contain_reference_markers(name)
+            }
+            _ => false,
+        });
+        let keep_cells = holds_reference_cells
+            || matches!(
+                single_value_arg.map(|arg| materialized_expr_type_for_merge(ctx, arg).codegen_repr()),
+                Some(PhpType::AssocArray { .. } | PhpType::Mixed | PhpType::Union(_))
+            );
         let mut helper_args = args.to_vec();
         let flag = Expr::new(ExprKind::BoolLiteral(keep_cells), expr.span);
         // A named `array:` argument keeps the flag out of positional position (positional after
