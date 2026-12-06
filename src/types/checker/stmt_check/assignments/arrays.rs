@@ -34,7 +34,9 @@ fn record_reference_element_source(checker: &mut Checker, value: &Expr) {
     };
     checker.record_reference_alias_root(inner);
     checker.record_ref_assign_alias_root(inner);
-    checker.active_ref_params.insert(name.clone());
+    if checker.active_ref_params.insert(name.clone()) {
+        checker.element_reference_sources.insert(name.clone());
+    }
 }
 
 /// Types the value of `$array[$index] = $value` the way `&$source` is typed in its statement form.
