@@ -79,7 +79,15 @@ impl Fixture {
         self.compile(true, &[]);
         let optimized = self.run(args);
         assert_eq!(optimized, plain, "optimizer changed observable output");
-        assert_eq!(optimized, expected, "output did not match expected PHP output");
+        // `{file}` stands for the fixture's script path, which php prints in its diagnostics.
+        let script = fs::canonicalize(self.0.join("main.php"))
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        assert_eq!(
+            optimized,
+            expected.replace("{file}", &script),
+            "output did not match expected PHP output"
+        );
     }
 }
 
@@ -319,7 +327,8 @@ echo warn_after_near_full_scratch($argc, $pad), "\n";
         count_ir_concat_resets(&opt_ir) >= 3,
         "expected concat_reset before FToI(FloatKeyDiagnostic), before ArrayGet, and at merge to survive:\n{opt_ir}"
     );
-    fixture.assert_equiv(&[], "65536:20:-1:done:1\n");
+    // `php -n` prints both diagnostics on stdout before the echoed line.
+    fixture.assert_equiv(&[], "\nDeprecated: Implicit conversion from float 1.5 to int loses precision in {file} on line 10\n\nWarning: Undefined array key 100 in {file} on line 11\n65536:20:-1:done:1\n");
 }
 
 /// Releasing an array constructed via `Op::HashSpread` (`[...$src]`) whose elements
@@ -367,5 +376,6 @@ echo run_hash_spread_dtor($argc, $pad), "\n";
         count_ir_concat_resets(&opt_ir) >= 4,
         "expected concat_reset after unset($copy) to survive in optimized IR:\n{opt_ir}"
     );
-    fixture.assert_equiv(&[], "Z:101:-1\n");
+    // `php -n` prints the missing-key warning on stdout, after the destructor's "Z".
+    fixture.assert_equiv(&[], "Z\nWarning: Undefined array key 101 in {file} on line 26\n:101:-1\n");
 }
