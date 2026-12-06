@@ -518,9 +518,28 @@ t(fn() => phpversion("a", "b"));
     );
 }
 
-/// A non-string `phpversion()` argument is rejected at compile time (php returns `false`; a
-/// known divergence kept from before). stderr is filtered to elephc's own diagnostics so the host
-/// linker cannot influence the assertion.
+/// An array or object `phpversion()` argument compiles and throws php's `TypeError` when the call
+/// runs.
+///
+/// Reference PHP 8.5.6 (`php -n`): "phpversion(): Argument #1 ($extension) must be of type ?string,
+/// array given" (and `stdClass given` for an object).
+#[test]
+fn phpversion_array_and_object_arguments_throw_type_error_at_run_time() {
+    let source = r#"<?php
+function t(callable $f) { try { var_dump($f()); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+t(fn() => phpversion([]));
+t(fn() => phpversion(new stdClass));
+"#;
+    assert_eq!(
+        run_for_profile("elephc_pv_bad_type", source, "8.5"),
+        "TypeError: phpversion(): Argument #1 ($extension) must be of type ?string, array given\nTypeError: phpversion(): Argument #1 ($extension) must be of type ?string, stdClass given\n"
+    );
+}
+
+/// A scalar non-string `phpversion()` argument is rejected at compile time (php coerces it:
+/// `phpversion(1)` is `false`, `phpversion(null)` the version; a known divergence kept from
+/// before). stderr is filtered to elephc's own diagnostics so the host linker cannot influence
+/// the assertion.
 #[test]
 fn phpversion_rejects_bad_argument_type_at_compile_time() {
     let dir = make_test_dir("elephc_pv_bad");

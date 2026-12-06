@@ -75,6 +75,19 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         return Ok(PhpType::Str);
     };
     let ty = cx.checker.infer_type(arg, cx.env)?;
+    // php raises this `TypeError` when the call RUNS; the checker's deferral turns a message in
+    // this wording into the run-time throw.
+    let given = match &ty {
+        PhpType::Array(_) | PhpType::AssocArray { .. } => Some("array".to_string()),
+        PhpType::Object(class) if !class.is_empty() => Some(class.clone()),
+        _ => None,
+    };
+    if let Some(given) = given {
+        return Err(CompileError::new(
+            cx.span,
+            &format!("phpversion(): Argument #1 ($extension) must be of type ?string, {given} given"),
+        ));
+    }
     if ty.codegen_repr() != PhpType::Str {
         return Err(CompileError::new(
             cx.span,
