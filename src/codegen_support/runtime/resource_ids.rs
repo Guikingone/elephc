@@ -649,12 +649,12 @@ mod tests {
             (
                 Target::new(Platform::MacOS, Arch::AArch64),
                 "__rt_resource_id_of_closed:\n",
-                "__rt_resource_id_of_lookup:\n",
+                "__rt_resource_id_of_context:\n",
             ),
             (
                 Target::new(Platform::Linux, Arch::X86_64),
                 "__rt_resource_id_of_closed_x86:\n",
-                "__rt_resource_id_of_lookup_x86:\n",
+                "__rt_resource_id_of_context_x86:\n",
             ),
         ] {
             let mut emitter = Emitter::new(target);

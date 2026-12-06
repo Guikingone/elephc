@@ -6101,6 +6101,26 @@ unlink($tmp); unlink($tmp . '.c');
     );
 }
 
+/// `get_resources()` lists a user context and a `tmpfile()` handle, in id order with the lazily
+/// bound default context where php numbered it. Output is `php -n` 8.5.6.
+#[test]
+fn test_get_resources_lists_user_contexts_tmpfile_and_the_default_context_in_id_order() {
+    let source = r#"<?php
+$c = stream_context_create(['http' => ['method' => 'GET']]);
+$t = tmpfile();
+$f = fopen('php://memory', 'r');
+foreach (get_resources() as $id => $r) {
+    echo $id, " ", get_resource_type($r), "\n";
+}
+echo get_resource_id($c), " ", get_resource_id($t), " ", get_resource_id($f), "\n";
+echo count(get_resources('stream-context')), "\n";
+"#;
+    assert_eq!(
+        compile_and_run(source),
+        "1 stream\n2 stream\n3 stream\n4 stream-context\n5 stream\n6 stream-context\n7 stream\n4 5 7\n2\n"
+    );
+}
+
 /// A socket stream keeps the context it was opened with: `stream_context_get_options($stream)`
 /// answers with it, a stream opened without one answers `[]`. Output is `php -n` 8.5.6.
 #[test]
