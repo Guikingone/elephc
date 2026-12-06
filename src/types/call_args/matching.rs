@@ -82,6 +82,11 @@ pub(crate) fn positional_param_type(sig: &FunctionSig, index: usize) -> Option<P
     if index < regular {
         return sig.params.get(index).map(|(_, ty)| ty.clone());
     }
+    // The count-only argc is the one parameter past the regular ones of a signature without a
+    // collector; it is a plain integer, passed by whoever materializes the whole frame.
+    if sig.variadic.is_none() && index == regular && crate::func_args::sig_carries_count_only_argc(sig) {
+        return sig.params.get(regular).map(|(_, ty)| ty.clone());
+    }
     sig.variadic.as_ref()?;
     sig.params.get(regular)?;
     // MIXED, NOT THE ELEMENT TYPE. A caller materializing an overflow argument has to BOX it —

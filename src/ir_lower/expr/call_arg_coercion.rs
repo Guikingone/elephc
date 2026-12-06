@@ -4990,7 +4990,41 @@ pub(super) fn lower_args_with_signature_options(
 }
 
 /// Promotes one runtime-parser output when its argument is evaluated in source order.
+///
+/// A signature that carries only the count-only hidden argc (no variadic) receives the static
+/// number of arguments the call passes after its regular operands, or `-1` (unknown) when a
+/// spread or a named argument makes the count dynamic.
 pub(super) fn lower_args_with_signature_options_for_capture(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: Option<&FunctionSig>,
+    args: &[Expr],
+    trim_trailing_defaults: bool,
+    capture_values: bool,
+    capture_output_index: Option<(usize, PhpType)>,
+    pack_tail_spreads: bool,
+) -> Vec<crate::ir::ValueId> {
+    let mut operands = lower_args_with_signature_planned(
+        ctx, sig, args, trim_trailing_defaults, capture_values, capture_output_index,
+        pack_tail_spreads,
+    );
+    if let Some(sig) = sig {
+        // A planner that already filled every declared slot (named arguments, run-time spreads)
+        // spliced the argc parameter's own default, the unknown count.
+        if crate::func_args::sig_carries_count_only_argc(sig)
+            && !trim_trailing_defaults
+            && operands.len() < sig.params.len()
+        {
+            let dynamic = args.iter().any(is_spread_arg)
+                || crate::types::call_args::has_named_args(args);
+            let count = if dynamic { -1 } else { args.len() as i64 };
+            operands.push(emit_i64_at_span(ctx, count, crate::span::Span::dummy()).value);
+        }
+    }
+    operands
+}
+
+/// Plans the regular operands of a call; the count-only argc is appended by the caller.
+fn lower_args_with_signature_planned(
     ctx: &mut LoweringContext<'_, '_>,
     sig: Option<&FunctionSig>,
     args: &[Expr],

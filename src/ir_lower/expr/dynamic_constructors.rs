@@ -277,7 +277,8 @@ fn dynamic_new_class_is_planning_candidate(
 fn dynamic_new_args_need_planning(sig: &FunctionSig, args: &[Expr]) -> bool {
     crate::types::call_args::has_named_args(args)
         || args.iter().any(is_spread_arg)
-        || sig.params.len() != args.len()
+        || (sig.params.len() - usize::from(crate::func_args::sig_carries_count_only_argc(sig)))
+            != args.len()
         || dynamic_new_binds_array_element_by_reference(sig, args)
 }
 
@@ -322,7 +323,13 @@ fn dynamic_new_args_lower_to_exact_arity(
         else {
             return false;
         };
-        return !plan.has_spread_args() && plan.regular_args.len() == sig.params.len();
+        // The count-only argc is appended by the call lowering, not planned from the site.
+        let planned_params = if crate::func_args::sig_carries_count_only_argc(sig) {
+            sig.params.len() - 1
+        } else {
+            sig.params.len()
+        };
+        return !plan.has_spread_args() && plan.regular_args.len() == planned_params;
     }
     if args.iter().any(is_spread_arg) {
         return single_trailing_indexed_spread_arg(ctx, args)

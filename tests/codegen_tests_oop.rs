@@ -45,6 +45,7 @@ mod codegen {
     mod reflection_enum_declaring_class;
     mod weak_map_autoload;
     mod uncaught_locations;
+    mod optional_argument_counts;
     mod mixed_method_surplus_arguments;
     mod outlined_dynamic_properties;
     mod object_property_review;
