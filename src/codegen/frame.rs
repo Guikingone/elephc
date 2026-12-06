@@ -1235,6 +1235,12 @@ fn emit_shutdown_destructor_order(ctx: &mut FunctionContext<'_>) {
         })
         .collect::<Vec<_>>();
     locals.sort_by_key(|(_, slot, _, _)| std::cmp::Reverse(slot.as_raw()));
+    // php repeats the reverse walk while the symbol table keeps changing: a destructor may unset
+    // or add variables, which changes which objects are sole owners. A round that released
+    // nothing ends the loop.
+    let round = ctx.next_label("shutdown_sole_round");
+    ctx.emitter.label(&round);
+    abi::emit_store_zero_to_symbol(ctx.emitter, "_shutdown_released", 0);
     for (name, _, ty, offset) in locals {
         ctx.emitter.comment(&format!("shutdown sole owner ${}", name));
         emit_shutdown_release_sole_object(ctx, ShutdownSlot::Frame(offset), ty == PhpType::Mixed);
@@ -1256,6 +1262,8 @@ fn emit_shutdown_destructor_order(ctx: &mut FunctionContext<'_>) {
         ctx.emitter.comment(&format!("shutdown sole owner global ${}", name));
         emit_shutdown_release_sole_object(ctx, ShutdownSlot::Symbol(symbol), true);
     }
+    abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), "_shutdown_released", 0);
+    abi::emit_branch_if_int_result_nonzero(ctx.emitter, &round);
     abi::emit_call_label(ctx.emitter, "__rt_shutdown_call_destructors");
     abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), "_exc_value", 0);
     abi::emit_branch_if_int_result_nonzero(ctx.emitter, "__rt_throw_current");

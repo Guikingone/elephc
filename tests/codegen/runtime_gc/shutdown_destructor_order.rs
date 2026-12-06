@@ -68,3 +68,48 @@ echo "end|";
     );
     assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
 }
+
+/// php repeats the reverse sole-owner walk while the symbol table keeps changing: a destructor
+/// that unsets a global (here the alias holder becomes the only owner) and one that adds a global
+/// both feed later rounds.
+#[test]
+fn test_shutdown_repeats_the_sole_owner_walk_when_a_destructor_changes_the_globals() {
+    let output = compile_and_run_with_heap_debug(r#"<?php
+class D {
+    public function __construct(public string $n) {}
+    public function __destruct() {
+        echo $this->n, "|";
+        if ($this->n === "c") { unset($GLOBALS['a']); }
+        if ($this->n === "d") { $GLOBALS['late'] = new D("late"); }
+    }
+}
+$a = new D("a");
+$alias = $a;
+$b = new D("b");
+$c = new D("c");
+$d = new D("d");
+echo "end|";
+"#);
+    assert!(output.success, "stdout={} stderr={}", output.stdout, output.stderr);
+    assert_eq!(output.stdout, "end|d|c|b|a|late|");
+    assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
+}
+
+/// Far more pending destructors than any fixed pass limit still run in creation order.
+#[test]
+fn test_shutdown_orders_many_pending_destructors_by_creation() {
+    let output = compile_and_run_with_heap_debug(r#"<?php
+class D {
+    public function __construct(public int $n) {}
+    public function __destruct() { echo $this->n, ","; }
+}
+$list = [];
+for ($i = 0; $i < 1200; $i++) { $list[] = new D($i); }
+$list = array_reverse($list);
+echo "end|";
+"#);
+    assert!(output.success, "stdout={} stderr={}", output.stdout, output.stderr);
+    let expected = format!("end|{}", (0..1200).map(|i| format!("{i},")).collect::<String>());
+    assert_eq!(output.stdout, expected);
+    assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
+}

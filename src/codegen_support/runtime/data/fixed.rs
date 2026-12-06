@@ -521,6 +521,9 @@ pub(crate) fn emit_runtime_data_fixed(
         out.push_str(&format!("    .quad _ctype_prefix_{kind}\n    .quad {}\n", prefix.len()));
     }
     out.push_str(&comm_directive("_exc_value", 8, target));
+    // Variables the shutdown sole-owner walk released: php repeats that walk while the symbol
+    // table keeps changing.
+    out.push_str(&comm_directive("_shutdown_released", 8, target));
     // Set by the shared owner-call helper when the bridge declined the call (the object's
     // interpreter class does not declare the method): the site then dispatches natively.
     out.push_str(&comm_directive("_eval_owner_miss", 8, target));
