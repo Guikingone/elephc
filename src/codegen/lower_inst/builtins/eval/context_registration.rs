@@ -993,6 +993,21 @@ pub(super) fn register_eval_declared_symbols(
             &name,
         );
     }
+    // A constant `class_alias` has no declaration of its own: eval learns each alias here.
+    for (alias, original) in crate::class_alias_table::all() {
+        load_eval_context_source_to_arg(ctx, context_source, 0);
+        for (position, name) in [(1, &alias), (3, &original)] {
+            let (label, len) = ctx.data.add_string(name.as_bytes());
+            abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, position), &label);
+            abi::emit_load_int_immediate(
+                ctx.emitter,
+                abi::int_arg_reg_name(ctx.emitter.target, position + 1),
+                len as i64,
+            );
+        }
+        let symbol = ctx.emitter.target.extern_symbol("__elephc_eval_register_native_class_alias");
+        abi::emit_call_label(ctx.emitter, &symbol);
+    }
 }
 
 /// Emits one declared-name metadata registration call into the eval context.
