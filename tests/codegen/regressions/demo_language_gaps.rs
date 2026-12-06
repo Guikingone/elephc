@@ -843,6 +843,34 @@ $p = new P; $p->clr(); echo $p->show(), look($p), "\n";
     ]);
 }
 
+/// A null `$separator` joins with "" and raises php's Deprecated, for a literal null, a boxed null
+/// and a `join()` spelling alike (php -n: one line per null call, none for a string separator).
+#[test]
+fn test_implode_null_separator_raises_php_deprecation() {
+    let out = compile_and_run_capture(r#"<?php
+$a = ["a", "b"];
+echo implode(null, $a), "\n";
+function f($s, array $x) { return implode($s, $x); }
+echo f(null, $a), "\n";
+echo f(",", $a), "\n";
+echo implode("", $a), "\n";
+$n = null;
+echo join($n, $a), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let all = format!("{}{}", out.stdout, out.stderr);
+    let deprecations: Vec<&str> = all.lines().filter(|line| line.starts_with("Deprecated:"))
+        .map(|line| line.split(" in ").next().unwrap()).collect();
+    assert_eq!(deprecations, [
+        "Deprecated: implode(): Passing null to parameter #1 ($separator) of type array|string is deprecated",
+        "Deprecated: implode(): Passing null to parameter #1 ($separator) of type array|string is deprecated",
+        "Deprecated: join(): Passing null to parameter #1 ($separator) of type array|string is deprecated",
+    ]);
+    let printed: Vec<&str> = out.stdout.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("Deprecated:")).collect();
+    assert_eq!(printed, ["ab", "ab", "a,b", "ab", "ab"]);
+}
+
 /// A native `buffer<T>` local has no PHP value: eval code that reads, tests or writes its name
 /// gets the loud `Cannot use a value of type buffer as a PHP value` Error, not an undefined
 /// variable (and not a silent shadowing assignment). elephc-only type, so no php reference.
@@ -853,15 +881,24 @@ buffer_use($argc);
 function buffer_use(int $argc) {
     $buf = buffer_new<int>(4);
     $n = 5;
-    $codes = ['return isset($buf) ? "set" : "unset";', 'return $buf;', '$buf = 3; return "wrote";', 'return $n + 1;'];
+    $codes = ['return isset($buf) ? "set" : "unset";', 'return $buf;', '$buf = 3; return "wrote";',
+        'return $buf ?? "dflt";', 'return empty($buf) ? "e" : "ne";', 'return $n + 1;'];
     foreach ($codes as $code) {
         try { echo eval($code), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
     }
+    // The same fragments spelled literally take the compiled path when they can: same answers.
+    try { echo eval('return isset($buf) ? "set" : "unset";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return $buf;'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('$buf = 3; return "wrote";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return $buf ?? "dflt";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return empty($buf) ? "e" : "ne";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return $n + 1;'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
 }
 "#);
     assert!(out.success, "{}", out.stderr);
     let message = "Error: Cannot use a value of type buffer as a PHP value; only its elements can be read and written\n";
-    assert_eq!(out.stdout, format!("{message}{message}{message}6\n"));
+    let round = format!("{message}{message}{message}{message}{message}6\n");
+    assert_eq!(out.stdout, format!("{round}{round}"));
 }
 
 /// A closure bound to an ANCESTOR scope reaches the ancestor's private slot, not the same-named

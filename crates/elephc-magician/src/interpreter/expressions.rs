@@ -515,10 +515,7 @@ fn eval_expr_with_result_ownership(
                 }
                 // A native buffer/packed/pointer local has no PHP value: using the name is the
                 // loud Error, never an undefined variable (`isset`, `??` and `@` included).
-                if let Some(message) = scope.unrepresentable_message(name) {
-                    let message = message.to_string();
-                    return super::throwables::eval_throw_error(&message, context, values);
-                }
+                eval_throw_if_unrepresentable(name, context, scope, values)?;
                 // php: `Warning: Undefined variable $x`, and the value is still null -- an unset
                 // variable is a WARNING, never an error. 18 cases in the php-src sweep printed
                 // the right value and no diagnostic at all.
@@ -673,7 +670,8 @@ fn eval_expr_with_result_ownership(
                 match visible_scope_cell(context, scope, name) {
                     Some(value) if own_result => copy_scope_value(value, context, values),
                     Some(value) => Ok(value),
-                    None => values.null(),
+                    None => eval_throw_if_unrepresentable(name, context, scope, values)
+                        .and_then(|()| values.null()),
                 }
             } else {
                 eval_null_coalesce_value(value, own_result, context, scope, values)

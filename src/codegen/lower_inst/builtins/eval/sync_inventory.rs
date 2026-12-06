@@ -417,6 +417,38 @@ pub(super) fn emit_eval_scope_unset_name(ctx: &mut FunctionContext<'_>, name: &s
     emit_eval_status_check(ctx);
 }
 
+/// The Error text a fragment gets for a local whose type has no PHP value, if its type is one.
+fn eval_unrepresentable_message(php_type: &PhpType) -> Option<String> {
+    use crate::codegen_support::runtime::data::{
+        BUFFER_VALUE_NAME, BUFFER_VALUE_PREFIX, BUFFER_VALUE_SUFFIX, PACKED_VALUE_NAME,
+    };
+    match php_type.codegen_repr() {
+        PhpType::Buffer(_) => Some(format!("{BUFFER_VALUE_PREFIX}{BUFFER_VALUE_NAME}{BUFFER_VALUE_SUFFIX}")),
+        PhpType::Packed(_) => Some(format!("{BUFFER_VALUE_PREFIX}{PACKED_VALUE_NAME}{BUFFER_VALUE_SUFFIX}")),
+        PhpType::Pointer(_) => Some(format!("{BUFFER_VALUE_PREFIX}ptr as a PHP value")),
+        _ => None,
+    }
+}
+
+/// Whether any of `names` is a local of the running function that has no PHP value. A literal
+/// fragment naming one must run through the bridge, whose scope raises the loud Error for every
+/// use of the name; the compiled fragment reads and writes the scope entries directly and would
+/// see an undefined variable instead.
+pub(super) fn eval_fragment_names_unrepresentable_local<'a>(
+    ctx: &FunctionContext<'_>,
+    names: impl IntoIterator<Item = &'a String>,
+) -> bool {
+    let names: Vec<&String> = names.into_iter().collect();
+    ctx.function.locals.iter().any(|local| {
+        local.kind == LocalKind::PhpLocal
+            && local.name.as_deref().is_some_and(|stored| {
+                let name = stored.strip_suffix("#cow").unwrap_or(stored);
+                names.iter().any(|candidate| candidate.as_str() == name)
+            })
+            && eval_unrepresentable_message(&local.php_type).is_some()
+    })
+}
+
 /// Marks the PHP-visible locals that have NO PHP value (a `buffer<T>`, a packed record, a raw
 /// pointer) in the eval scope, so a fragment that reads, tests or writes the name raises the loud
 /// `Cannot use a value of type buffer as a PHP value` Error instead of seeing an undefined
@@ -438,25 +470,7 @@ fn emit_eval_unrepresentable_locals(ctx: &mut FunctionContext<'_>) {
         if crate::names::is_generated_local_name(name) {
             continue;
         }
-        let message = match local.php_type.codegen_repr() {
-            PhpType::Buffer(_) => format!(
-                "{}{}{}",
-                crate::codegen_support::runtime::data::BUFFER_VALUE_PREFIX,
-                crate::codegen_support::runtime::data::BUFFER_VALUE_NAME,
-                crate::codegen_support::runtime::data::BUFFER_VALUE_SUFFIX,
-            ),
-            PhpType::Packed(_) => format!(
-                "{}{}{}",
-                crate::codegen_support::runtime::data::BUFFER_VALUE_PREFIX,
-                crate::codegen_support::runtime::data::PACKED_VALUE_NAME,
-                crate::codegen_support::runtime::data::BUFFER_VALUE_SUFFIX,
-            ),
-            PhpType::Pointer(_) => format!(
-                "{}ptr as a PHP value",
-                crate::codegen_support::runtime::data::BUFFER_VALUE_PREFIX,
-            ),
-            _ => continue,
-        };
+        let Some(message) = eval_unrepresentable_message(&local.php_type) else { continue };
         let (name_label, name_len) = ctx.data.add_string(name.as_bytes());
         let (ty, ty_len) = ctx.data.add_string(format!("\u{1}{message}").as_bytes());
         load_eval_scope_to_arg(ctx, 0);

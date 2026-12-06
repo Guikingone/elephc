@@ -133,6 +133,24 @@ pub(in crate::interpreter) fn visible_scope_cell(
         .map(RuntimeCellHandle::borrowed)
 }
 
+/// Raises the loud Error when `name` is a native buffer/packed/pointer local, which has no PHP
+/// value: every reader of an absent variable (plain read, `isset`, `empty`, `??`, the bytecode
+/// path) asks this before treating the name as undefined, so the answer is the same on all of them.
+pub(in crate::interpreter) fn eval_throw_if_unrepresentable(
+    name: &str,
+    context: &mut ElephcEvalContext,
+    scope: &ElephcEvalScope,
+    values: &mut impl RuntimeValueOps,
+) -> Result<(), EvalStatus> {
+    match scope.unrepresentable_message(name) {
+        Some(message) => {
+            let message = message.to_string();
+            super::throwables::eval_throw_error(&message, context, values).map(|_: RuntimeCellHandle| ())
+        }
+        None => Ok(()),
+    }
+}
+
 /// Validates a variable write and consumes owned input on rejection, following global aliases.
 pub(in crate::interpreter) fn set_scope_cell(
     context: &mut ElephcEvalContext,

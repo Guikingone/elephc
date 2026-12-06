@@ -358,10 +358,7 @@ fn load_local(
         copy_scope_value(value, context, values)
     } else {
         // A native buffer/packed/pointer local has no PHP value: the loud Error, never a warning.
-        if let Some(message) = scope.unrepresentable_message(name) {
-            let message = message.to_string();
-            return crate::interpreter::throwables::eval_throw_error(&message, context, values);
-        }
+        crate::interpreter::scope_cells::eval_throw_if_unrepresentable(name, context, scope, values)?;
         // Same rule as the tree-walking read: `@`, `??` and `isset()` keep it quiet.
         if !context.errors_suppressed() && !context.quiet_property_fetch() {
             values.warning(&format!("Undefined variable ${name}"))?;
