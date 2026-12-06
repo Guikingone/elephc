@@ -1650,6 +1650,22 @@ fn coerce_nullable_int_to_string_param(
     coerce_to_string_at_span(ctx, value, Some(span))
 }
 
+/// The builtin a reserved `__elephc_<builtin>[_<suffix>]` helper stands in for, with the name php
+/// gives its parameter at `index`: the longest underscore prefix of the helper's name that is a
+/// builtin in the shared contract.
+fn reserved_helper_builtin(callable: &str, index: usize) -> Option<(String, String)> {
+    let rest = callable.strip_prefix("__elephc_")?;
+    let mut end = rest.len();
+    loop {
+        let candidate = &rest[..end];
+        if let Some(contract) = elephc_builtin_contract::lookup(candidate) {
+            let param = contract.params.get(index)?;
+            return Some((contract.name.to_string(), param.name.to_string()));
+        }
+        end = rest[..end].rfind('_')?;
+    }
+}
+
 /// The message immediate of an argument binding op: `<prefix>\u{1}<tail>`, plus the callee's
 /// declaration file and line when the checker recorded one for this argument.
 fn argument_binding_message(
@@ -1659,9 +1675,17 @@ fn argument_binding_message(
     index: usize,
     arg: &Expr,
 ) -> String {
-    let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
-    let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
-    let tail = if call_description_is_internal_method(ctx) {
+    let mut param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
+    let mut callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
+    // A reserved `__elephc_*` helper stands in for a builtin (`__elephc_array_reverse_gradual`
+    // for `array_reverse()`): php's error names the builtin and its parameter, and there is no
+    // userland call site to report.
+    let helper_builtin = reserved_helper_builtin(&callable, index);
+    if let Some((builtin, param)) = &helper_builtin {
+        callable = builtin.clone();
+        param_name = param.as_str();
+    }
+    let tail = if helper_builtin.is_some() || call_description_is_internal_method(ctx) {
         String::new()
     } else {
         let file = ctx.source_path().unwrap_or("unknown");

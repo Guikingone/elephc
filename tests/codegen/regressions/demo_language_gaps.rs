@@ -720,6 +720,27 @@ echo count(loose([1])), "\n";
     assert!(loose_asm.contains("try_catch_dispatch"), "a mixed operand keeps its handler");
 }
 
+/// `array_reverse()` over a `mixed` operand runs through a reserved helper; its `TypeError` names
+/// the builtin and its parameter, with no userland call site, as php does.
+#[test]
+fn test_array_reverse_over_a_mixed_operand_names_the_builtin_in_its_type_error() {
+    let out = compile_and_run_capture(r#"<?php
+function g(mixed $c) {
+    try { return array_reverse($c); } catch (\TypeError $e) { return $e->getMessage(); }
+}
+foreach ([new ArrayIterator([1]), 5, null, [1, 2]] as $c) { echo json_encode(g($c)), "\n"; }
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "\"array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_reverse(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_reverse(): Argument #1 ($array) must be of type array, null given\"\n\
+         [2,1]\n"
+    );
+}
+
 /// A `mixed` operand at an array-only parameter raises php's `TypeError` ("..., X given") that a
 /// surrounding `catch (TypeError)` receives. `array_map()` over a Traversable used to escape the
 /// `try` as an uncaught fatal (the optimizer treated the call as unable to throw and dropped the
