@@ -1165,7 +1165,10 @@ pub(super) fn lower_backend_gap_builtin_shape(
             let simple_name = args.first().is_some_and(rereadable_class_name);
             let autoloads = match args.len() {
                 1 => true,
-                2 => matches!(args[1].kind, ExprKind::BoolLiteral(true)),
+                // A flag read from a variable decides at run time: php autoloads only when it is
+                // true, so the retry below is guarded by the same read.
+                2 => matches!(args[1].kind, ExprKind::BoolLiteral(true))
+                    || matches!(args[1].kind, ExprKind::Variable(_)),
                 _ => false,
             };
             if !inside_chain && !ctx.autoload_hook_active() && simple_name && autoloads {
@@ -1181,6 +1184,18 @@ pub(super) fn lower_backend_gap_builtin_shape(
                     },
                     expr.span,
                 );
+                let retry = if args.len() == 2 && matches!(args[1].kind, ExprKind::Variable(_)) {
+                    Expr::new(
+                        ExprKind::BinaryOp {
+                            left: Box::new(args[1].clone()),
+                            op: crate::parser::ast::BinOp::And,
+                            right: Box::new(retry),
+                        },
+                        expr.span,
+                    )
+                } else {
+                    retry
+                };
                 let either = Expr::new(
                     ExprKind::BinaryOp {
                         left: Box::new(expr.clone()),
