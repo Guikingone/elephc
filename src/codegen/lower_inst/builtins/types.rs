@@ -530,7 +530,7 @@ pub(crate) fn lower_class_name_lookup(
     super::ensure_arg_count_between(inst, name, 0, 2)?;
     if inst.operands.is_empty() {
         emit_no_arg_class_name_lookup(ctx, name);
-        return store_if_result(ctx, inst);
+        return store_class_name_result(ctx, inst, name);
     }
     let class_constant = name == "get_class" && inst.operands.len() == 2;
 
@@ -601,10 +601,14 @@ pub(crate) fn lower_class_name_lookup(
             }
             ctx.load_value_to_result(value)?;
             emit_mixed_object_class_name(ctx, name, class_constant);
-            if inst.result_php_type.codegen_repr() == PhpType::Mixed {
-                emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Str);
+            if name == "get_parent_class" {
+                store_class_name_result(ctx, inst, name)?;
+            } else {
+                if inst.result_php_type.codegen_repr() == PhpType::Mixed {
+                    emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Str);
+                }
+                store_if_result(ctx, inst)?;
             }
-            store_if_result(ctx, inst)?;
             abi::emit_jump(ctx.emitter, &done);
             ctx.emitter.label(&eval_object);
             super::lower_eval_object_class_name(ctx, inst, value, name)?;
@@ -642,6 +646,34 @@ pub(crate) fn lower_class_name_lookup(
             ctx.load_value_to_result(value)?;
             emit_string_result(ctx, b"");
         }
+    }
+    store_class_name_result(ctx, inst, name)
+}
+
+/// Stores a class-name lookup result held in the string result registers.
+///
+/// `get_parent_class()` is `string|false`: its boxed result carries `false` where the lookup
+/// found no parent (an empty name), and the parent's name otherwise. Every other lookup, and a
+/// `get_parent_class()` whose declared result is a plain string, stores the string as is.
+fn store_class_name_result(ctx: &mut FunctionContext<'_>, inst: &Instruction, name: &str) -> Result<()> {
+    if name == "get_parent_class" && inst.result_php_type.codegen_repr() == PhpType::Mixed {
+        let named = ctx.next_label("parent_class_named");
+        let done = ctx.next_label("parent_class_done");
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("cbnz x2, {named}"));          // a non-empty name is the parent class
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction("test rdx, rdx");                       // the string result length decides between a name and no parent
+                ctx.emitter.instruction(&format!("jnz {named}"));               // a non-empty name is the parent class
+            }
+        }
+        abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
+        emit_box_current_value_as_mixed(ctx.emitter, &PhpType::False);          // no parent class is php's false
+        abi::emit_jump(ctx.emitter, &done);
+        ctx.emitter.label(&named);
+        emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Str);
+        ctx.emitter.label(&done);
     }
     store_if_result(ctx, inst)
 }
