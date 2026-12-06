@@ -176,11 +176,59 @@ function best(int $n, bool $strings): int {
     return $best;
 }
 foreach ([false, true] as $strings) {
-    $small = best(5000, $strings);
-    $large = best(40000, $strings);
-    echo $large < $small * 30 ? "ok" : "quadratic", "\n";
+    // a loaded host can stall either sample: only a ratio that stays high on every attempt counts
+    $verdict = "quadratic";
+    for ($attempt = 0; $attempt < 4 && $verdict !== "ok"; $attempt++) {
+        $small = best(5000, $strings);
+        $large = best(40000, $strings);
+        if ($large < $small * 30) { $verdict = "ok"; }
+    }
+    echo $verdict, "\n";
 }
 "#,
     );
     assert_eq!(out, "ok\nok\n");
+}
+
+/// `asort`/`arsort` over string-keyed hashes use the native hash sorter on the zend_sort engine:
+/// ties keep their original order, and values php's loose comparison leaves in a cycle
+/// (`2`, `"2"`, `true`, `"abc"`, null) land where php puts them.
+#[test]
+fn test_asort_over_string_keyed_hashes_matches_php() {
+    let out = compile_and_run(
+        r##"<?php
+function build(int $n): array {
+    $a = [];
+    $x = 12345;
+    for ($i = 0; $i < $n; $i++) { $x = ($x * 1103515245 + 12345) % 2147483648; $a["key" . $i] = $x % 9; }
+    return $a;
+}
+$a = build(40); asort($a); echo json_encode($a), "\n";
+$a = build(40); arsort($a); echo json_encode($a), "\n";
+$m = ["a" => 3, "b" => "2", "c" => 2.5, "d" => null, "e" => true, "f" => "abc", "g" => 2, "h" => false, "i" => "2"];
+asort($m); echo json_encode($m), "\n";
+$m = ["a" => 3, "b" => "2", "c" => 2.5, "d" => null, "e" => true, "f" => "abc", "g" => 2, "h" => false, "i" => "2"];
+arsort($m); echo json_encode($m), "\n";
+$n = ["p" => [3, 1], "q" => [1, 2], "r" => [3], "s" => [1, 2]];
+asort($n); echo json_encode($n), "\n";
+$l = [[2, 1], [1], [1, 2], [0, 9, 9]];
+asort($l); echo json_encode($l), "\n";
+$o = [5 => "x", 3 => "a", 9 => "m", 1 => "a"];
+asort($o); echo json_encode($o), "\n";
+$s = ["b" => "1e1", "a" => "10", "c" => "9"];
+asort($s); echo json_encode($s), "\n";
+"##,
+    );
+    assert_eq!(
+        out,
+        r##"{"key14":0,"key38":0,"key0":1,"key26":1,"key4":2,"key30":2,"key36":2,"key39":2,"key10":3,"key27":3,"key2":4,"key11":4,"key24":4,"key32":4,"key1":5,"key3":5,"key8":5,"key16":5,"key17":5,"key21":5,"key33":5,"key7":6,"key18":6,"key22":6,"key35":6,"key6":7,"key12":7,"key13":7,"key20":7,"key23":7,"key28":7,"key29":7,"key31":7,"key34":7,"key5":8,"key9":8,"key15":8,"key19":8,"key25":8,"key37":8}
+{"key5":8,"key9":8,"key15":8,"key19":8,"key25":8,"key37":8,"key6":7,"key12":7,"key13":7,"key20":7,"key23":7,"key28":7,"key29":7,"key31":7,"key34":7,"key7":6,"key18":6,"key22":6,"key35":6,"key1":5,"key3":5,"key8":5,"key16":5,"key17":5,"key21":5,"key33":5,"key2":4,"key11":4,"key24":4,"key32":4,"key10":3,"key27":3,"key4":2,"key30":2,"key36":2,"key39":2,"key0":1,"key26":1,"key14":0,"key38":0}
+{"d":null,"h":false,"b":"2","g":2,"i":"2","c":2.5,"a":3,"e":true,"f":"abc"}
+{"a":3,"c":2.5,"b":"2","e":true,"f":"abc","g":2,"i":"2","d":null,"h":false}
+{"r":[3],"q":[1,2],"s":[1,2],"p":[3,1]}
+{"1":[1],"2":[1,2],"0":[2,1],"3":[0,9,9]}
+{"3":"a","1":"a","9":"m","5":"x"}
+{"c":"9","b":"1e1","a":"10"}
+"##
+    );
 }

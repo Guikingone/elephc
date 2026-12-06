@@ -988,7 +988,10 @@ pub(super) fn lower_backend_gap_builtin_shape(
             // boxed or nested values needs the gradual helper.
             materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
             PhpType::AssocArray { key, value }
-                if key.codegen_repr() != PhpType::Int
+                // `asort` orders by value, so the key kind is no reason to leave the native hash
+                // sorter (a string-keyed hash went through the closure helper, one closure call
+                // per comparison); `usort` renumbers, which only an int-keyed hash can take.
+                if (key.codegen_repr() != PhpType::Int && builtin.as_str() != "asort")
                     || !matches!(builtin.as_str(), "asort" | "usort")
                     || !matches!(
                         value.codegen_repr(),
@@ -1021,7 +1024,25 @@ pub(super) fn lower_backend_gap_builtin_shape(
         {
             Some(crate::backend_gap_prelude::SHUFFLE_MIXED_NAME)
         }
-        ("asort", 1) if gradual_sort_operand() => {
+        // A boxed receiver or a hash of scalar or boxed values sorts through the native hash
+        // sorter (`__rt_hash_asort`: stable merge sort over php's ordering); the closure helper
+        // paid one closure call per comparison. Lists of boxed or nested elements keep the helper,
+        // which promotes them to a hash first.
+        ("asort", 1)
+            if gradual_sort_operand()
+                && !matches!(
+                    materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
+                    PhpType::Mixed | PhpType::Union(_)
+                )
+                && !matches!(
+                    materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
+                    PhpType::AssocArray { value, .. }
+                        if matches!(
+                            value.codegen_repr(),
+                            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str | PhpType::Mixed
+                        )
+                ) =>
+        {
             Some(crate::backend_gap_prelude::ASORT_MIXED_NAME)
         }
         ("natsort" | "natcasesort", 1) if gradual_sort_operand() => {
