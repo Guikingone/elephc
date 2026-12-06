@@ -2076,6 +2076,12 @@ pub(crate) fn emit_runtime_data_fixed(
     // record (`__rt_stream_context_new`) whose options and callback an opener given that
     // context swaps in around the open (`__rt_stream_context_swap`) and back out afterwards.
     out.push_str(&comm_directive("_stream_context_options", 8, target));
+    // _stream_fd_context: per-descriptor record address of the user context the stream was
+    // opened with (0 = the default context), so later calls on the stream (enable_crypto,
+    // stream_context_get_options) use that context. 256 descriptors * 8 bytes. The entry is
+    // weak: __rt_stream_context_free clears every slot that names the freed record, fclose
+    // clears its own slot.
+    out.push_str(&comm_directive("_stream_fd_context", 2048, target));
     // var_dump body literals (rodata): per-element prefix/suffix bytes used by
     // the array/hash walkers. NONE of them carry a leading indent: every
     // var_dump line is padded by `__rt_vd_pad`, which writes `_vd_indent`

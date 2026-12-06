@@ -91,6 +91,10 @@ fn stream_context_operand(inst: &Instruction, target: RuntimeFnId) -> Option<usi
     if name.starts_with("stream_context_") {
         return None;
     }
+    if name == "stream_socket_enable_crypto" {
+        // The ssl options come from the context the stream was opened with.
+        return (!inst.operands.is_empty()).then_some(0);
+    }
     let def = crate::builtins::registry::lookup(name)?;
     let index = def.params.iter().position(|(param, _)| param == "context")?;
     (index < inst.operands.len()).then_some(index)
@@ -108,8 +112,15 @@ pub(super) fn lower(
 ) -> Result<()> {
     if let Some(index) = stream_context_operand(inst, target) {
         let context = inst.operands[index];
+        // The opener's stream remembers the context it was handed (the enable_crypto operand is
+        // already a stream, not a context).
+        let remember = target.as_eir() != "stream_socket_enable_crypto";
         return super::builtins::io::with_active_context(ctx, context, |ctx| {
-            lower_promoted_or_static(ctx, inst, target)
+            lower_promoted_or_static(ctx, inst, target)?;
+            if remember {
+                super::builtins::io::note_stream_context(ctx, context, inst.result)?;
+            }
+            Ok(())
         });
     }
     lower_promoted_or_static(ctx, inst, target)

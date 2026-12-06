@@ -5942,15 +5942,37 @@ fclose($m);
 fn test_stream_socket_enable_crypto_client_cert_bad_path_fails() {
     let out = compile_and_run(
         r#"<?php
-stream_context_set_option(stream_context_get_default(), 'ssl', 'local_cert', '/nonexistent/elephc-cc.pem');
-stream_context_set_option(stream_context_get_default(), 'ssl', 'local_pk', '/nonexistent/elephc-cc-key.pem');
-$m = fopen("php://memory", "r+");
+$ctx = stream_context_create(['ssl' => [
+    'local_cert' => '/nonexistent/elephc-cc.pem',
+    'local_pk' => '/nonexistent/elephc-cc-key.pem',
+]]);
+$m = fopen("php://memory", "r+", false, $ctx);
 $r = stream_socket_enable_crypto($m, true);
 echo $r === false ? "no" : "yes";
 fclose($m);
 "#,
     );
     assert_eq!(out, "no");
+}
+
+
+/// A socket stream keeps the context it was opened with: `stream_context_get_options($stream)`
+/// answers with it, a stream opened without one answers `[]`. Output is `php -n` 8.5.6.
+#[test]
+fn test_socket_stream_remembers_its_context() {
+    let source = r#"<?php
+$srv = stream_socket_server("tcp://127.0.0.1:0", $e, $m);
+$addr = stream_socket_get_name($srv, false);
+$ctx = stream_context_create(['ssl' => ['verify_peer' => false], 'socket' => ['tcp_nodelay' => true]]);
+$f = stream_socket_client("tcp://$addr", $en, $es, 5, STREAM_CLIENT_CONNECT, $ctx);
+echo json_encode(stream_context_get_options($f)), '|';
+$g = stream_socket_client("tcp://$addr");
+echo json_encode(stream_context_get_options($g)), '|';
+echo json_encode(stream_context_get_options($srv));
+"#;
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, r#"{"ssl":{"verify_peer":false},"socket":{"tcp_nodelay":true}}|[]|[]"#);
+    }
 }
 
 /// Verifies compiled PHP output for stream context create returns resource.

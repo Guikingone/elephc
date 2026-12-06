@@ -86,6 +86,17 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("stp x29, x30, [sp, #16]");                             // preserve the caller frame
     emitter.instruction("add x29, sp, #16");                                    // establish the frame
     emitter.instruction("str x0, [sp]");                                        // keep the record across the releases
+    abi::emit_symbol_address(emitter, "x9", "_stream_fd_context");
+    emitter.instruction("mov x10, #0");                                         // descriptor index
+    emitter.label("__rt_stream_context_free_unlink");
+    emitter.instruction("ldr x11, [x9, x10, lsl #3]");                          // the context this descriptor was opened with
+    emitter.instruction("cmp x11, x0");                                         // is it the record being freed?
+    emitter.instruction("b.ne __rt_stream_context_free_unlink_next");           // no
+    emitter.instruction("str xzr, [x9, x10, lsl #3]");                          // the stream falls back to the default context
+    emitter.label("__rt_stream_context_free_unlink_next");
+    emitter.instruction("add x10, x10, #1");                                    // next descriptor
+    emitter.instruction("cmp x10, #256");                                       // scanned every slot?
+    emitter.instruction("b.lo __rt_stream_context_free_unlink");                // keep scanning
     emitter.instruction("ldr x0, [x0]");                                        // the record's options hash
     emitter.instruction("cbz x0, __rt_stream_context_free_callback");           // a context without options has nothing to release
     abi::emit_call_label(emitter, "__rt_decref_any");
@@ -166,6 +177,43 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("add sp, sp, #32");                                     // release the frame
     emitter.label("__rt_stream_context_apply_params_none");
     emitter.instruction("ret");                                                 // the active context has its notification, if any
+
+    emitter.blank();
+    emitter.comment("--- runtime: stream_fd_context_get (x0 = descriptor -> x0 = record or 0) ---");
+    emitter.label_global("__rt_stream_fd_context_get");
+    emitter.instruction("cmp x0, #256");                                        // the table covers 256 descriptors
+    emitter.instruction("b.hs __rt_stream_fd_context_get_none");                // anything else has no recorded context
+    abi::emit_symbol_address(emitter, "x9", "_stream_fd_context");
+    emitter.instruction("ldr x0, [x9, x0, lsl #3]");                            // the context record, or 0
+    emitter.instruction("ret");                                                 // the stream's context
+    emitter.label("__rt_stream_fd_context_get_none");
+    emitter.instruction("mov x0, #0");                                          // the default context
+    emitter.instruction("ret");                                                 // no recorded context
+
+    emitter.blank();
+    emitter.comment("--- runtime: stream_fd_context_note (x0 = boxed open result, x1 = record or 0) ---");
+    emitter.label_global("__rt_stream_fd_context_note");
+    emitter.instruction("cbz x1, __rt_stream_fd_context_note_done");            // no context was handed to the opener
+    emitter.instruction("cbz x0, __rt_stream_fd_context_note_done");            // no result cell
+    emitter.instruction("sub sp, sp, #32");                                     // reserve the record slot and the frame record
+    emitter.instruction("stp x29, x30, [sp, #16]");                             // preserve the caller frame
+    emitter.instruction("add x29, sp, #16");                                    // establish the frame
+    emitter.instruction("str x1, [sp]");                                        // keep the record across the unbox
+    abi::emit_call_label(emitter, "__rt_mixed_unbox");
+    emitter.instruction("cmp x0, #9");                                          // only a resource result names a stream
+    emitter.instruction("b.ne __rt_stream_fd_context_note_out");                // false and other results remember nothing
+    emitter.instruction("cmp x2, #1");                                          // only a plain stream descriptor (kind 1)
+    emitter.instruction("b.ne __rt_stream_fd_context_note_out");                // directories, pipes and contexts remember nothing
+    emitter.instruction("cmp x1, #256");                                        // the table covers 256 descriptors
+    emitter.instruction("b.hs __rt_stream_fd_context_note_out");                // higher ones fall back to the default context
+    abi::emit_symbol_address(emitter, "x10", "_stream_fd_context");
+    emitter.instruction("ldr x9, [sp]");                                        // the record
+    emitter.instruction("str x9, [x10, x1, lsl #3]");                           // remember it for this descriptor
+    emitter.label("__rt_stream_fd_context_note_out");
+    emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore the caller frame
+    emitter.instruction("add sp, sp, #32");                                     // release the frame
+    emitter.label("__rt_stream_fd_context_note_done");
+    emitter.instruction("ret");                                                 // done
 }
 
 /// x86_64 helpers. The swap clobbers only r10 and r11; every other register survives.
@@ -219,6 +267,16 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rbp, rsp");                                        // establish the frame
     emitter.instruction("sub rsp, 16");                                         // the record slot, keeping the stack aligned
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // keep the record across the releases
+    abi::emit_symbol_address(emitter, "r10", "_stream_fd_context");
+    emitter.instruction("xor ecx, ecx");                                        // descriptor index
+    emitter.label("__rt_stream_context_free_unlink");
+    emitter.instruction("cmp QWORD PTR [r10 + rcx * 8], rax");                  // was this descriptor opened with the record being freed?
+    emitter.instruction("jne __rt_stream_context_free_unlink_next");            // no
+    emitter.instruction("mov QWORD PTR [r10 + rcx * 8], 0");                    // the stream falls back to the default context
+    emitter.label("__rt_stream_context_free_unlink_next");
+    emitter.instruction("inc rcx");                                             // next descriptor
+    emitter.instruction("cmp rcx, 256");                                        // scanned every slot?
+    emitter.instruction("jb __rt_stream_context_free_unlink");                  // keep scanning
     emitter.instruction("mov rax, QWORD PTR [rax]");                            // the record's options hash
     emitter.instruction("test rax, rax");                                       // a context without options has nothing to release
     emitter.instruction("jz __rt_stream_context_free_callback");                // skip the options release
@@ -305,4 +363,42 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("leave");                                               // restore the caller frame
     emitter.label("__rt_stream_context_apply_params_none");
     emitter.instruction("ret");                                                 // the active context has its notification, if any
+
+    emitter.blank();
+    emitter.comment("--- runtime: stream_fd_context_get (rax = descriptor -> rax = record or 0) ---");
+    emitter.label_global("__rt_stream_fd_context_get");
+    emitter.instruction("cmp rax, 256");                                        // the table covers 256 descriptors
+    emitter.instruction("jae __rt_stream_fd_context_get_none");                 // anything else has no recorded context
+    abi::emit_symbol_address(emitter, "r10", "_stream_fd_context");
+    emitter.instruction("mov rax, QWORD PTR [r10 + rax * 8]");                  // the context record, or 0
+    emitter.instruction("ret");                                                 // the stream's context
+    emitter.label("__rt_stream_fd_context_get_none");
+    emitter.instruction("xor eax, eax");                                        // the default context
+    emitter.instruction("ret");                                                 // no recorded context
+
+    emitter.blank();
+    emitter.comment("--- runtime: stream_fd_context_note (rax = boxed open result, rdi = record or 0) ---");
+    emitter.label_global("__rt_stream_fd_context_note");
+    emitter.instruction("test rdi, rdi");                                       // no context was handed to the opener
+    emitter.instruction("jz __rt_stream_fd_context_note_done");                 // nothing to remember
+    emitter.instruction("test rax, rax");                                       // no result cell
+    emitter.instruction("jz __rt_stream_fd_context_note_done");                 // nothing to attach to
+    emitter.instruction("push rbp");                                            // preserve the caller frame
+    emitter.instruction("mov rbp, rsp");                                        // establish the frame
+    emitter.instruction("sub rsp, 16");                                         // the record slot, keeping the stack aligned
+    emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // keep the record across the unbox
+    abi::emit_call_label(emitter, "__rt_mixed_unbox");
+    emitter.instruction("cmp rax, 9");                                          // only a resource result names a stream
+    emitter.instruction("jne __rt_stream_fd_context_note_out");                 // false and other results remember nothing
+    emitter.instruction("cmp rdx, 1");                                          // only a plain stream descriptor (kind 1)
+    emitter.instruction("jne __rt_stream_fd_context_note_out");                 // directories, pipes and contexts remember nothing
+    emitter.instruction("cmp rdi, 256");                                        // the table covers 256 descriptors
+    emitter.instruction("jae __rt_stream_fd_context_note_out");                 // higher ones fall back to the default context
+    abi::emit_symbol_address(emitter, "r10", "_stream_fd_context");
+    emitter.instruction("mov r9, QWORD PTR [rbp - 8]");                         // the record
+    emitter.instruction("mov QWORD PTR [r10 + rdi * 8], r9");                   // remember it for this descriptor
+    emitter.label("__rt_stream_fd_context_note_out");
+    emitter.instruction("leave");                                               // restore the caller frame
+    emitter.label("__rt_stream_fd_context_note_done");
+    emitter.instruction("ret");                                                 // done
 }

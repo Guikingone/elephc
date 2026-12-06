@@ -105,6 +105,13 @@ pub(crate) fn emit_context_payload_to_result(
     ctx: &mut FunctionContext<'_>,
     operand: ValueId,
 ) -> Result<bool> {
+    if matches!(ctx.raw_value_php_type(operand)?, PhpType::Resource(_)) {
+        // An unboxed resource is a bare descriptor (or the default context's reserved payload):
+        // the per-stream table answers with the record it was opened with, 0 otherwise.
+        ctx.load_value_to_result(operand)?;
+        abi::emit_call_label(ctx.emitter, "__rt_stream_fd_context_get");
+        return Ok(true);
+    }
     if !matches!(
         ctx.raw_value_php_type(operand)?,
         PhpType::Mixed | PhpType::Union(_)
@@ -114,15 +121,22 @@ pub(crate) fn emit_context_payload_to_result(
     ctx.load_value_to_result(operand)?;
     abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
     let zero = ctx.next_label("scx_zero");
+    let stream = ctx.next_label("scx_stream");
     let done = ctx.next_label("scx_done");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction("cmp x0, #9");                              // only a resource cell can carry a context
             ctx.emitter.instruction(&format!("b.ne {}", zero));                 // anything else selects the default context
             ctx.emitter.instruction("cmp x2, #10");                             // kind 10 marks a stream context
-            ctx.emitter.instruction(&format!("b.ne {}", zero));                 // a plain stream selects the default context
+            ctx.emitter.instruction(&format!("b.ne {}", stream));               // a stream answers with the context it was opened with
             ctx.emitter.instruction("mov x0, x1");                              // the record address is the resource payload
             ctx.emitter.instruction(&format!("b {}", done));                    // skip the default-context fallback
+            ctx.emitter.label(&stream);
+            ctx.emitter.instruction("cmp x2, #1");                              // kind 1 marks a plain stream descriptor
+            ctx.emitter.instruction(&format!("b.ne {}", zero));                 // other resources select the default context
+            ctx.emitter.instruction("mov x0, x1");                              // the descriptor indexes the per-stream context table
+            abi::emit_call_label(ctx.emitter, "__rt_stream_fd_context_get");
+            ctx.emitter.instruction(&format!("b {}", done));                    // the recorded record, or 0 for the default context
             ctx.emitter.label(&zero);
             ctx.emitter.instruction("mov x0, #0");                              // payload 0 leaves the active context alone
             ctx.emitter.label(&done);
@@ -131,9 +145,15 @@ pub(crate) fn emit_context_payload_to_result(
             ctx.emitter.instruction("cmp rax, 9");                              // only a resource cell can carry a context
             ctx.emitter.instruction(&format!("jne {}", zero));                  // anything else selects the default context
             ctx.emitter.instruction("cmp rdx, 10");                             // kind 10 marks a stream context
-            ctx.emitter.instruction(&format!("jne {}", zero));                  // a plain stream selects the default context
+            ctx.emitter.instruction(&format!("jne {}", stream));                // a stream answers with the context it was opened with
             ctx.emitter.instruction("mov rax, rdi");                            // the record address is the resource payload
             ctx.emitter.instruction(&format!("jmp {}", done));                  // skip the default-context fallback
+            ctx.emitter.label(&stream);
+            ctx.emitter.instruction("cmp rdx, 1");                              // kind 1 marks a plain stream descriptor
+            ctx.emitter.instruction(&format!("jne {}", zero));                  // other resources select the default context
+            ctx.emitter.instruction("mov rax, rdi");                            // the descriptor indexes the per-stream context table
+            abi::emit_call_label(ctx.emitter, "__rt_stream_fd_context_get");
+            ctx.emitter.instruction(&format!("jmp {}", done));                  // the recorded record, or 0 for the default context
             ctx.emitter.label(&zero);
             ctx.emitter.instruction("xor eax, eax");                            // payload 0 leaves the active context alone
             ctx.emitter.label(&done);
@@ -163,6 +183,40 @@ pub(crate) fn with_active_context(
     abi::emit_pop_reg(ctx.emitter, payload);
     abi::emit_call_label(ctx.emitter, "__rt_stream_context_swap");
     outcome
+}
+
+/// Remembers the context an opener was handed on the stream it returned, so later calls on that
+/// stream (`stream_socket_enable_crypto()`, `stream_context_get_options($stream)`) see it.
+///
+/// A call without a result, with a non-boxed result (a string reader, a bool) or without a user
+/// context does nothing; the runtime ignores every result that is not a plain stream resource.
+pub(crate) fn note_stream_context(
+    ctx: &mut FunctionContext<'_>,
+    context: ValueId,
+    result: Option<ValueId>,
+) -> Result<()> {
+    let Some(result) = result else {
+        return Ok(());
+    };
+    if !matches!(
+        ctx.raw_value_php_type(result)?,
+        PhpType::Mixed | PhpType::Union(_)
+    ) {
+        return Ok(());
+    }
+    if !emit_context_payload_to_result(ctx, context)? {
+        return Ok(());
+    }
+    let payload = abi::int_result_reg(ctx.emitter);
+    abi::emit_push_reg(ctx.emitter, payload);
+    ctx.load_value_to_result(result)?;
+    let record = match ctx.emitter.target.arch {
+        Arch::AArch64 => "x1",
+        Arch::X86_64 => "rdi",
+    };
+    abi::emit_pop_reg(ctx.emitter, record);
+    abi::emit_call_label(ctx.emitter, "__rt_stream_fd_context_note");
+    Ok(())
 }
 
 /// Loads a params operand's hash pointer into the result register for `apply_params`.
