@@ -845,3 +845,37 @@ echo json_encode((new ReflectionMethod('K', 'm'))->getStaticVariables()), "\n";
          {\"x\":7,\"z\":[1]}\n{\"a\":3,\"b\":\"s\"}\n"
     );
 }
+
+/// A `static` declared inside a branch or loop of a closure body is per closure object, like a
+/// top-level one: closures made by one factory do not share it, and a clone copies it (php -n).
+#[test]
+fn test_closure_statics_declared_in_nested_blocks_are_per_closure() {
+    let out = compile_and_run(
+        r#"<?php
+function make() {
+    return function ($go) {
+        if ($go) {
+            static $n = 0;
+            $n++;
+            return $n;
+        }
+        foreach ([1] as $i) {
+            static $m = 10;
+            $m++;
+            return $m;
+        }
+        return -1;
+    };
+}
+$a = make(); $b = make();
+echo $a(true), $a(true), $b(true), $a(true), "\n";
+echo $a(false), $a(false), $b(false), "\n";
+$c = clone $a;
+echo $c(true), $a(true), "\n";
+echo json_encode((new ReflectionFunction($a))->getStaticVariables()), "\n";
+"#,
+    );
+
+    assert_eq!(out, "1213\n111211\n44\n{\"n\":4,\"m\":12}\n");
+}
+

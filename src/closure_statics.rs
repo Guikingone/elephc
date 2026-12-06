@@ -294,53 +294,80 @@ fn is_constant_initializer(expr: &Expr) -> bool {
     }
 }
 
-/// Wraps one closure expression whose body declares top-level `static` variables.
-fn wrap_closure(expr: &mut Expr) -> Option<Expr> {
-    use crate::synthetic_class::{e_assign, e_bool, e_not, e_null, e_var, s_assign, s_if, s_expr};
-    let ExprKind::Closure { body, is_arrow: false, capture_refs, .. } = &expr.kind else {
-        return None;
-    };
-    if capture_refs.iter().any(|name| name.starts_with(CLOSURE_STATIC_PREFIX)) {
-        return None;
-    }
-    // (name, initializer, constant?)
-    let statics: Vec<(String, Expr, bool)> = body
-        .iter()
-        .filter_map(|stmt| match &stmt.kind {
-            StmtKind::StaticVar { name, init } => {
-                Some((name.clone(), init.clone(), is_constant_initializer(init)))
+/// Calls `visit` on every statement list nested in `stmt` (branches, loop and `try` bodies) but
+/// not on closures or classes declared inside it: a `static` there belongs to another function.
+fn for_each_nested_body(stmt: &mut Stmt, visit: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    match &mut stmt.kind {
+        StmtKind::If { then_body, elseif_clauses, else_body, .. } => {
+            visit(then_body);
+            for (_, body) in elseif_clauses {
+                visit(body);
             }
-            _ => None,
-        })
-        .collect();
-    if statics.is_empty() {
-        return None;
+            if let Some(body) = else_body {
+                visit(body);
+            }
+        }
+        StmtKind::IfDef { then_body, else_body, .. } => {
+            visit(then_body);
+            if let Some(body) = else_body {
+                visit(body);
+            }
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::Foreach { body, .. }
+        | StmtKind::Synthetic(body) => visit(body),
+        StmtKind::Switch { cases, default, .. } => {
+            for (_, body) in cases {
+                visit(body);
+            }
+            if let Some(body) = default {
+                visit(body);
+            }
+        }
+        StmtKind::Try { try_body, catches, finally_body } => {
+            visit(try_body);
+            for catch in catches {
+                visit(&mut catch.body);
+            }
+            if let Some(body) = finally_body {
+                visit(body);
+            }
+        }
+        _ => {}
     }
-    let span = expr.span;
-    let mut wrapper = expr.clone();
-    let ExprKind::Closure { body, captures, capture_refs, .. } = &mut expr.kind else {
-        return None;
-    };
+}
+
+/// Every `static` declaration of a closure body, at any statement depth, first of each name.
+fn collect_closure_statics(body: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
+    for stmt in body {
+        if let StmtKind::StaticVar { name, init } = &stmt.kind {
+            if !out.iter().any(|(seen, _, _)| seen == name) {
+                out.push((name.clone(), init.clone(), is_constant_initializer(init)));
+            }
+            continue;
+        }
+        // The walker needs `&mut`; a clone of one statement keeps this reader `&`-only.
+        let mut copy = stmt.clone();
+        for_each_nested_body(&mut copy, &mut |inner| collect_closure_statics(inner, out));
+    }
+}
+
+/// Turns each `static` statement of `body`, at any depth, into the rebinding of its local to the
+/// hidden cell; a lazily initialised one first runs its initializer, once per closure object.
+fn rebind_closure_statics(body: &mut Vec<Stmt>, span: crate::span::Span) {
+    use crate::synthetic_class::{e_assign, e_bool, e_not, e_var, s_assign, s_expr, s_if};
     let cell = |name: &str| format!("{CLOSURE_STATIC_PREFIX}{name}");
     let flag = |name: &str| format!("{CLOSURE_STATIC_FLAG_PREFIX}{name}");
-    for (name, _, constant) in &statics {
-        captures.push(cell(name));
-        capture_refs.push(cell(name));
-        if !constant {
-            captures.push(flag(name));
-            capture_refs.push(flag(name));
-        }
-    }
-    // Each `static` statement turns into the rebinding of its local to the hidden cell; a
-    // lazily initialised one first runs its initializer, once per closure object.
     let old_body = std::mem::take(body);
-    for stmt in old_body {
+    for mut stmt in old_body {
         let StmtKind::StaticVar { name, init } = &stmt.kind else {
+            for_each_nested_body(&mut stmt, &mut |inner| rebind_closure_statics(inner, span));
             body.push(stmt);
             continue;
         };
-        let constant = is_constant_initializer(init);
-        if !constant {
+        if !is_constant_initializer(init) {
             body.push(s_if(
                 e_not(e_var(&flag(name))),
                 vec![
@@ -359,6 +386,39 @@ fn wrap_closure(expr: &mut Expr) -> Option<Expr> {
             span,
         ));
     }
+}
+
+/// Wraps one closure expression whose body declares `static` variables.
+fn wrap_closure(expr: &mut Expr) -> Option<Expr> {
+    use crate::synthetic_class::{e_assign, e_bool, e_not, e_null, e_var, s_assign, s_if, s_expr};
+    let ExprKind::Closure { body, is_arrow: false, capture_refs, .. } = &expr.kind else {
+        return None;
+    };
+    if capture_refs.iter().any(|name| name.starts_with(CLOSURE_STATIC_PREFIX)) {
+        return None;
+    }
+    // (name, initializer, constant?)
+    let mut statics: Vec<(String, Expr, bool)> = Vec::new();
+    collect_closure_statics(body, &mut statics);
+    if statics.is_empty() {
+        return None;
+    }
+    let span = expr.span;
+    let mut wrapper = expr.clone();
+    let ExprKind::Closure { body, captures, capture_refs, .. } = &mut expr.kind else {
+        return None;
+    };
+    let cell = |name: &str| format!("{CLOSURE_STATIC_PREFIX}{name}");
+    let flag = |name: &str| format!("{CLOSURE_STATIC_FLAG_PREFIX}{name}");
+    for (name, _, constant) in &statics {
+        captures.push(cell(name));
+        capture_refs.push(cell(name));
+        if !constant {
+            captures.push(flag(name));
+            capture_refs.push(flag(name));
+        }
+    }
+    rebind_closure_statics(body, span);
     let inner = expr.clone();
 
     let mut wrapper_body: Vec<Stmt> = Vec::new();
