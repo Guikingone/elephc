@@ -821,7 +821,10 @@ fn compile_and_run_files_with_defines_per_argv(
     // runs failed here with "Call to undefined function".
     let resolved =
         elephc::conditional_functions::bind_conditional_declarations(resolved, target());
-    let resolved = elephc::conditional_classes::hoist_unique_conditional_class_likes(resolved);
+    let resolved = elephc::conditional_classes::hoist_unique_conditional_class_likes(
+        resolved,
+        &php_path.canonicalize().unwrap_or_else(|_| php_path.clone()),
+    );
     // ALSO mirrors `pipeline::compile`, and it has to. `Registry::build` above CONSUMED every
     // `spl_autoload_register` call it could collect and stripped it from the AST, so the checker
     // cannot rediscover that this program registers a loader — the pipeline hands the answer in,

@@ -707,10 +707,14 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // runs failed here with "Call to undefined function".
     // Mirrors `pipeline::compile`: a `static` captured by reference becomes a hidden global.
     let resolved = elephc::static_ref_capture::rewrite_captured_statics(resolved);
-    let resolved = elephc::conditional_functions::hoist_autoload_callback_function_marks(resolved);
     let resolved =
         elephc::conditional_functions::bind_conditional_declarations(resolved, target());
-    let resolved = elephc::conditional_classes::hoist_unique_conditional_class_likes(resolved);
+    let resolved = elephc::conditional_classes::hoist_unique_conditional_class_likes(
+        resolved,
+        &synthetic_main
+            .canonicalize()
+            .unwrap_or_else(|_| synthetic_main.clone()),
+    );
     // Mirrors `pipeline::compile`: checking runs to a generic-instantiation fixpoint, so every
     // reachable template has become an ordinary monomorphic declaration before lowering. A
     // plain `check_with_target` here would leave templates in the program and hand the backend

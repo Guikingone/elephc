@@ -28,10 +28,15 @@ use crate::names::php_symbol_key;
 use crate::parser::ast::{Program, Stmt, StmtKind};
 
 /// Hoists every conditionally declared class-like whose name the program declares only once.
-pub fn hoist_unique_conditional_class_likes(program: Program) -> Program {
+///
+/// The declaration moves to the top, and an activation event takes its place: it raises the
+/// request-local cell `class_exists()` and the first-use guards read when php's branch runs, so
+/// the class is declared when php declares it. `entry` is the file the program was parsed from;
+/// a declaration inside an included file's guarded body names that file instead.
+pub fn hoist_unique_conditional_class_likes(program: Program, entry: &std::path::Path) -> Program {
     let mut counts = HashMap::default();
     count_class_likes(&program, &mut counts);
-    let mut hoister = Hoister { counts, hoisted: Vec::new() };
+    let mut hoister = Hoister { counts, hoisted: Vec::new(), sources: vec![entry.to_path_buf()] };
     let program = hoister.rewrite_stmts(program, false);
     if hoister.hoisted.is_empty() {
         return program;
@@ -124,6 +129,8 @@ struct Hoister {
     counts: HashMap<String, usize>,
     /// Declarations lifted to program top level, in source order.
     hoisted: Vec<Stmt>,
+    /// The file each enclosing statement belongs to, innermost last.
+    sources: Vec<std::path::PathBuf>,
 }
 
 impl Hoister {
@@ -135,6 +142,15 @@ impl Hoister {
                 && class_like_name(&stmt.kind)
                     .is_some_and(|name| self.counts.get(&php_symbol_key(name)) == Some(&1))
             {
+                let kind = match &stmt.kind {
+                    StmtKind::InterfaceDecl { .. } => crate::parser::ast::ClassLikeKind::Interface,
+                    StmtKind::TraitDecl { .. } => crate::parser::ast::ClassLikeKind::Trait,
+                    StmtKind::EnumDecl { .. } => crate::parser::ast::ClassLikeKind::Enum,
+                    _ => crate::parser::ast::ClassLikeKind::Class,
+                };
+                let name = class_like_name(&stmt.kind).unwrap_or_default().to_string();
+                let source_path = self.sources.last().cloned().unwrap_or_default();
+                out.push(Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path }, stmt.span));
                 self.hoisted.push(stmt);
                 continue;
             }
@@ -175,10 +191,9 @@ impl Hoister {
             // machinery put them -- lifting those split a file like Symfony's
             // `ContainerConfigurator.php` from the functions it also declares, and the
             // interpreter could not run the remainder.
-            StmtKind::IncludeOnceGuard { source_path, required, body } => StmtKind::IncludeOnceGuard {
-                source_path,
-                required,
-                body: body
+            StmtKind::IncludeOnceGuard { source_path, required, body } => {
+                self.sources.push(source_path.clone());
+                let body = body
                     .into_iter()
                     .map(|mut stmt| match stmt.kind {
                         StmtKind::Synthetic(inner) => {
@@ -190,8 +205,10 @@ impl Hoister {
                             self.rewrite_stmt(stmt, conditional)
                         }
                     })
-                    .collect(),
-            },
+                    .collect();
+                self.sources.pop();
+                StmtKind::IncludeOnceGuard { source_path, required, body }
+            }
             StmtKind::If {
                 condition,
                 then_body,
@@ -324,26 +341,35 @@ mod tests {
     /// A class declared once, under a condition, becomes a top-level declaration.
     #[test]
     fn a_unique_conditional_class_is_hoisted() {
-        let out = hoist_unique_conditional_class_likes(vec![guarded(vec![class_decl("C")], None)]);
+        let out = hoist_unique_conditional_class_likes(
+            vec![guarded(vec![class_decl("C")], None)],
+            std::path::Path::new("/entry.php"),
+        );
         assert_eq!(top_level_names(&out), vec!["C"]);
         let StmtKind::If { then_body, .. } = &out[1].kind else {
             panic!("the guard stays in place");
         };
-        assert!(then_body.is_empty(), "the declaration left its branch");
+        // The declaration left its branch; the activation event that raises its cell took its place.
+        assert!(
+            matches!(then_body.as_slice(), [event] if matches!(&event.kind,
+                StmtKind::ClassLikeActivate { name, kind: crate::parser::ast::ClassLikeKind::Class, source_path }
+                    if name == "C" && source_path == std::path::Path::new("/entry.php"))),
+            "the branch holds only the activation event"
+        );
     }
 
     /// Two declarations of one name keep their branches: neither body can be chosen statically.
     #[test]
     fn competing_conditional_declarations_stay_in_place() {
         let program = vec![guarded(vec![class_decl("C")], Some(vec![class_decl("c")]))];
-        let out = hoist_unique_conditional_class_likes(program);
+        let out = hoist_unique_conditional_class_likes(program, std::path::Path::new("/entry.php"));
         assert!(top_level_names(&out).is_empty());
     }
 
     /// An unconditional declaration is already where the class table looks.
     #[test]
     fn an_unconditional_declaration_is_untouched() {
-        let out = hoist_unique_conditional_class_likes(vec![class_decl("C")]);
+        let out = hoist_unique_conditional_class_likes(vec![class_decl("C")], std::path::Path::new("/entry.php"));
         assert_eq!(top_level_names(&out), vec!["C"]);
         assert_eq!(out.len(), 1);
     }

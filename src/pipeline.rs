@@ -1541,14 +1541,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
 
     crate::progress::phase("conditional-functions");
     let phase_started = Instant::now();
-    let ast = crate::conditional_functions::hoist_autoload_callback_function_marks(ast);
     let ast = crate::conditional_functions::bind_conditional_declarations(ast, target);
     timings.record_since("conditional-functions", phase_started);
     decl_trace("after conditional-functions", &ast);
 
     // A class-like declared under a condition is missing from the class table unless it is lifted
     // to file scope; a name declared only once has one possible body, so lifting it is safe.
-    let ast = crate::conditional_classes::hoist_unique_conditional_class_likes(ast);
+    let ast = crate::conditional_classes::hoist_unique_conditional_class_likes(
+        ast,
+        &entry_source_unit.canonical_path,
+    );
     decl_trace("after conditional-classes", &ast);
 
     crate::progress::phase("typecheck");
