@@ -792,17 +792,6 @@ fn test_error_func_get_arg_requires_position() {
     );
 }
 
-/// Verifies that surplus *named* arguments stay rejected for a function that only carries
-/// the hidden argument-collection parameter: PHP accepts extra positional arguments there
-/// but still rejects an unknown named one.
-#[test]
-fn test_error_surplus_named_argument_to_introspecting_function() {
-    expect_error(
-        "<?php function f($a) { return func_num_args(); } echo f(1, c: 3);",
-        "has no parameter $c",
-    );
-}
-
 /// Verifies a callable string that names nothing is rejected at compile time with the reason
 /// spelled out. PHP throws `TypeError` when the call runs; elephc resolves callables
 /// statically, so the same program cannot be built.
@@ -1228,15 +1217,6 @@ function apply(callable $f): int { return 1; }
 echo apply($argc > 0 ? "strlen" : "no_such_function");
 "#,
         "Undefined function for first-class callable: no_such_function",
-    );
-}
-
-/// The explicit Closure factory rejects names outside its shared visible signature.
-#[test]
-fn test_issue_828_dynamic_first_class_callable_factory_unknown_named_argument() {
-    expect_error(
-        "<?php $name = 'strtoupper'; Closure::fromCallable(nope: $name);",
-        "has no parameter $nope",
     );
 }
 

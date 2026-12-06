@@ -36,3 +36,77 @@ echo f(1, b: 5), "\n";
         "side1\nside3\nError: Unknown named parameter $c\nUnknown named parameter $zz\nUnknown named parameter $yy\nUnknown named parameter $q\nUnknown named parameter $nope\nArgumentCountError: printf() does not accept unknown named parameters\nUnknown named parameter $c\n6\n"
     );
 }
+
+/// A function that only carries the hidden argument collector still rejects an unknown named
+/// argument (php accepts extra positional ones). `php -n`: `Error: Unknown named parameter $c`.
+#[test]
+fn test_surplus_named_argument_to_introspecting_function_throws() {
+    let out = compile_and_run(
+        r#"<?php
+function f($a) { return func_num_args(); }
+try { echo f(1, c: 3); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "Error: Unknown named parameter $c\n");
+}
+
+/// The explicit Closure factory rejects names outside its signature.
+/// `php -n`: `Error: Unknown named parameter $nope`.
+#[test]
+fn test_dynamic_first_class_callable_factory_unknown_named_argument_throws() {
+    let out = compile_and_run(
+        r#"<?php
+$name = 'strtoupper';
+try { Closure::fromCallable(nope: $name); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "Error: Unknown named parameter $nope\n");
+}
+
+/// A user function given a name it does not declare. `php -n`: `Error: Unknown named parameter $age`.
+#[test]
+fn test_named_arguments_unknown_parameter_throws() {
+    let out = compile_and_run(
+        r#"<?php
+function greet($name) { echo $name; }
+try { greet(age: 30); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "Error: Unknown named parameter $age\n");
+}
+
+/// A builtin given a name it does not declare. `php -n`: `Error: Unknown named parameter $value`.
+#[test]
+fn test_named_arguments_unknown_builtin_parameter_throws() {
+    let out = compile_and_run(
+        r#"<?php
+try { strlen(value: "hello"); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "Error: Unknown named parameter $value\n");
+}
+
+/// A variadic builtin cannot be addressed by an undeclared name.
+/// `php -n`: `ArgumentCountError: printf() does not accept unknown named parameters`.
+#[test]
+fn test_named_arguments_builtin_variadic_named_parameter_throws() {
+    let out = compile_and_run(
+        r#"<?php
+try { printf(format: "%s", values: "hello"); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "ArgumentCountError: printf() does not accept unknown named parameters\n");
+}
+
+/// An extern (FFI) function given a name it does not declare. php has no `extern`; the call
+/// throws the same `Error: Unknown named parameter $value` a user function does.
+#[test]
+fn test_named_arguments_unknown_extern_parameter_throws() {
+    let out = compile_and_run(
+        r#"<?php
+extern function abs(int $n): int;
+try { abs(value: -1); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "Error: Unknown named parameter $value\n");
+}

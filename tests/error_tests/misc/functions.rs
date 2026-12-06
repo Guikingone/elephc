@@ -163,16 +163,6 @@ fn test_error_typed_default_parameter_rejects_mismatched_default() {
     );
 }
 
-/// Verifies that passing a named argument that does not match any parameter name
-/// produces an error.
-#[test]
-fn test_error_named_arguments_reject_unknown_parameter() {
-    expect_error(
-        "<?php function greet($name) { echo $name; } greet(age: 30);",
-        "Function 'greet' has no parameter $age",
-    );
-}
-
 /// Verifies an unknown string-literal callback passed to `call_user_func_array` with a
 /// runtime-opaque (non-array-literal) second argument is rejected as an undefined function,
 /// instead of being accepted and deferring to a mangle panic / dangling symbol at codegen.
@@ -231,27 +221,6 @@ fn test_error_named_arguments_reject_duplicate_assoc_spread_literal_assignment()
     );
 }
 
-/// Verifies that named arguments targeting a builtin function with an unknown
-/// parameter name (e.g., `strlen(value: ...)` instead of `strlen(value:)`)
-/// produce an error.
-#[test]
-fn test_error_named_arguments_reject_unknown_builtin_parameter() {
-    expect_error(
-        "<?php strlen(value: \"hello\");",
-        "Builtin 'strlen' has no parameter $value",
-    );
-}
-
-/// Verifies that builtin variadic parameters cannot be addressed by name when the
-/// builtin does not declare that parameter (e.g., `printf(values: ...)` where
-/// `printf` has a variadic `format` and no `values` parameter).
-#[test]
-fn test_error_named_arguments_reject_builtin_variadic_named_parameter() {
-    expect_error(
-        "<?php printf(format: \"%s\", values: \"hello\");",
-        "Builtin 'printf' has no parameter $values",
-    );
-}
 
 /// Verifies that positional arguments cannot follow spread arguments in a call.
 #[test]
@@ -396,15 +365,6 @@ echo sum3(...$args, a: 1, b: 20);
     );
 }
 
-/// Verifies that extern functions (FFI) reject named arguments with unknown
-/// parameter names.
-#[test]
-fn test_error_named_arguments_reject_unknown_extern_parameter() {
-    expect_error(
-        "<?php extern function abs(int $n): int; abs(value: -1);",
-        "Extern function 'abs' has no parameter $value",
-    );
-}
 
 /// Under `declare(strict_types=1)` a function with a declared return type that returns a mismatched
 /// scalar is rejected even if it is never called (weak mode coerces the value like php).
