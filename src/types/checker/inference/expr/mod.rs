@@ -42,6 +42,9 @@ impl Checker {
     pub fn infer_type(&mut self, expr: &Expr, env: &TypeEnv) -> Result<PhpType, CompileError> {
         let result = self.infer_type_of_kind(expr, env);
         match result {
+            Err(error) if error.kind == crate::errors::CompileErrorKind::UnknownNamedArgument => {
+                self.defer_unknown_named_argument(expr, env, error)
+            }
             Err(error)
                 if self.tolerating_runtime_faults_in.is_some()
                     && self.current_function.is_none()
@@ -54,6 +57,59 @@ impl Checker {
             }
             result => result,
         }
+    }
+
+    /// Defers a named argument no parameter declares to the call's run time.
+    ///
+    /// php raises `Error: Unknown named parameter $x` when the call RUNS, so the program loads and
+    /// the error is catchable. The planner reports the refusal at the offending argument; this
+    /// runs at the CALL expression that owns that argument (a nested call converts its own first),
+    /// checks the argument values, and records the site lowering turns into the throw. The call's
+    /// value is never observed -- the throw leaves first -- so it is typed `mixed`.
+    fn defer_unknown_named_argument(
+        &mut self,
+        expr: &Expr,
+        env: &TypeEnv,
+        error: CompileError,
+    ) -> Result<PhpType, CompileError> {
+        let args: &[Expr] = match &expr.kind {
+            ExprKind::FunctionCall { args, .. }
+            | ExprKind::ClosureCall { args, .. }
+            | ExprKind::ExprCall { args, .. }
+            | ExprKind::MethodCall { args, .. }
+            | ExprKind::NullsafeMethodCall { args, .. }
+            | ExprKind::StaticMethodCall { args, .. } => args,
+            _ => return Err(error),
+        };
+        let Some(unknown) = args.iter().find_map(|arg| match &arg.kind {
+            ExprKind::NamedArg { name, .. } if arg.span == error.span => Some(name.clone()),
+            _ => None,
+        }) else {
+            return Err(error);
+        };
+        for arg in args {
+            let value = match &arg.kind {
+                ExprKind::NamedArg { value, .. } => value.as_ref(),
+                _ => arg,
+            };
+            self.infer_type(value, env)?;
+        }
+        crate::types::checker::record_throw_access_site(
+            &mut self.throw_access_sites,
+            self.current_loop_storage_scope.clone(),
+            expr.span,
+            crate::types::ThrowAccessInfo {
+                span: expr.span,
+                kind: crate::types::ThrowAccessKind::UnknownNamedParameter {
+                    message: if error.message.ends_with("does not accept unknown named parameters") {
+                        error.message.clone()
+                    } else {
+                        format!("Unknown named parameter ${unknown}")
+                    },
+                },
+            },
+        );
+        Ok(PhpType::Mixed)
     }
 
     /// Records a fault `CheckOptions::tolerate_runtime_faults` lets through, and types `expr` as

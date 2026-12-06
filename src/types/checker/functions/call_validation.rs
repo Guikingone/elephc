@@ -26,7 +26,20 @@ fn call_arg_plan_error(
 ) -> CompileError {
     match err {
         CallArgPlanError::UnknownNamed { span, name } => {
-            CompileError::new(span, &format!("{} has no parameter ${}", callee_desc, name))
+            // php's variadic internal functions refuse an unknown name with their own wording.
+            let builtin = callee_desc
+                .strip_prefix("Builtin '")
+                .and_then(|rest| rest.strip_suffix('\''));
+            match builtin {
+                Some(function) if sig.variadic.is_some() => CompileError::unknown_named_argument(
+                    span,
+                    &format!("{function}() does not accept unknown named parameters"),
+                ),
+                _ => CompileError::unknown_named_argument(
+                    span,
+                    &format!("{} has no parameter ${}", callee_desc, name),
+                ),
+            }
         }
         CallArgPlanError::Duplicate {
             span,

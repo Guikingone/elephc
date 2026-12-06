@@ -60,4 +60,5 @@ mod codegen {
     mod review_classes_closures;
     mod run_time_class_semantics;
     mod throwable_message_default;
+    mod unknown_named_argument;
 }
