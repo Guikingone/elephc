@@ -385,3 +385,27 @@ fn dominance_membership_across_bitset_words() {
         }
     }
 }
+
+/// `class_exists('X', $autoload)` carries the autoload flag as its optional operand: both the
+/// bare probe and the one with the flag validate (the lowering emits the flagged form, and a
+/// validator that demanded zero operands refused it as an EIR lowering error).
+#[test]
+fn eval_class_exists_accepts_the_optional_autoload_operand() {
+    use crate::ir::{DataId, Immediate};
+    for with_flag in [false, true] {
+        let mut function = Function::new("probe".to_string(), IrType::Void, PhpType::Void);
+        {
+            let mut builder = Builder::new(&mut function);
+            let entry = builder.create_named_block("entry", vec![]);
+            builder.set_entry(entry);
+            builder.position_at_end(entry);
+            let operands = if with_flag { vec![builder.emit_const_bool(false)] } else { Vec::new() };
+            builder.emit(
+                Op::EvalClassExists, operands, Some(Immediate::Data(DataId::from_raw(0))),
+                IrType::from_php(&PhpType::Bool), PhpType::Bool, Ownership::for_php_type(&PhpType::Bool),
+            );
+            builder.terminate(Terminator::Return { value: None });
+        }
+        assert_eq!(validate_function(&function), Ok(()), "with_flag={with_flag}");
+    }
+}
