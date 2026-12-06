@@ -64,7 +64,7 @@ impl Checker {
                     .collect(),
             };
         }
-        let defined = definitely_assigned_first(body);
+        let maybe_unassigned = maybe_unassigned_reads(body);
         let param_names: HashSet<&str> = params.iter().map(|(name, _, _)| name.as_str()).collect();
         let mut types: HashMap<String, PhpType> = HashMap::default();
         for (name, type_expr, by_ref) in params {
@@ -85,29 +85,47 @@ impl Checker {
         }
         // The optimistic seed of a local: the one type its stores agree on when each is read
         // without help from another local.
-        let no_locals: HashMap<String, PhpType> = HashMap::default();
+        // A store that reads a local not seeded yet is skipped, and the next round retries it;
+        // the verification below checks EVERY store against the final types.
         let no_unreliable: HashSet<String> = HashSet::default();
-        let seed_ctx = StoreCtx { params, class, locals: &no_locals, unreliable: &no_unreliable };
-        for (name, values) in &scan.stores {
-            if scan.tainted.contains(*name) || param_names.contains(name) || !defined.contains(*name) {
-                continue;
-            }
-            let mut seed: Option<PhpType> = None;
-            let mut conflict = false;
-            for value in values {
-                match self.stored_value_type(value, &seed_ctx) {
-                    Some(ty) if seed.as_ref().is_none_or(|known| *known == ty) => seed = Some(ty),
-                    Some(_) => conflict = true,
-                    None => {}
+        for _ in 0..MAX_ROUNDS {
+            let mut grew = false;
+            let ctx = StoreCtx { params, class, locals: &types, unreliable: &no_unreliable };
+            let mut seeded: Vec<(String, PhpType)> = Vec::new();
+            for (name, values) in &scan.stores {
+                if scan.tainted.contains(*name)
+                    || param_names.contains(name)
+                    || maybe_unassigned.contains(*name)
+                    || types.contains_key(*name)
+                {
+                    continue;
+                }
+                let mut seed: Option<PhpType> = None;
+                let mut conflict = false;
+                for value in values {
+                    match self.stored_value_type(value, &ctx) {
+                        Some(ty) if seed.as_ref().is_none_or(|known| *known == ty) => {
+                            seed = Some(ty)
+                        }
+                        Some(_) => conflict = true,
+                        None => {}
+                    }
+                }
+                if let (Some(seed), false) = (seed, conflict) {
+                    if matches!(
+                        seed,
+                        PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+                    ) {
+                        seeded.push(((*name).to_string(), seed));
+                    }
                 }
             }
-            if let (Some(seed), false) = (seed, conflict) {
-                if matches!(
-                    seed,
-                    PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
-                ) {
-                    types.insert((*name).to_string(), seed);
-                }
+            for (name, ty) in seeded {
+                types.insert(name, ty);
+                grew = true;
+            }
+            if !grew {
+                break;
             }
         }
         // `$s++` on a string changes its type, and `$n++` on a bool or a string-int does too.
@@ -160,40 +178,162 @@ pub(super) struct ScalarLocals {
     pub(super) unreliable: HashSet<String>,
 }
 
-/// The names whose first statement-level store sits directly in the body (so it runs on every
-/// path before anything after it), reads nothing of its own name, and that no earlier body
-/// statement reads. Every other name may be read before it holds a value (`null`).
-fn definitely_assigned_first(body: &[Stmt]) -> HashSet<String> {
-    let mut read: HashSet<String> = HashSet::default();
-    let mut defined: HashSet<String> = HashSet::default();
-    for stmt in body {
-        let mut reads_here: HashSet<String> = HashSet::default();
-        walk_nodes(std::slice::from_ref(stmt), &mut |node| {
-            if let Node::Expr(expr) = node {
-                match &expr.kind {
-                    ExprKind::Variable(name)
-                    | ExprKind::PreIncrement(name)
-                    | ExprKind::PostIncrement(name)
-                    | ExprKind::PreDecrement(name)
-                    | ExprKind::PostDecrement(name) => {
-                        reads_here.insert(name.clone());
-                    }
-                    ExprKind::Closure { captures, capture_refs, .. } => {
-                        reads_here.extend(captures.iter().cloned());
-                        reads_here.extend(capture_refs.iter().cloned());
-                    }
-                    _ => {}
-                }
-            }
-        });
-        if let StmtKind::Assign { name, .. } = &stmt.kind {
-            if !read.contains(name) && !reads_here.contains(name) {
-                defined.insert(name.clone());
+/// The names that may be READ before they hold a value (`null` plus a warning in php) on some
+/// path through `body`. A name is safe when every read of it follows a statement-level store on
+/// every path: the analysis is a plain forward walk, so a loop or `try` body only contributes
+/// to itself, and an `if`/`else` contributes the stores both sides make.
+fn maybe_unassigned_reads(body: &[Stmt]) -> HashSet<String> {
+    let mut bad: HashSet<String> = HashSet::default();
+    let mut assigned: HashSet<String> = HashSet::default();
+    assigned_block(body, &mut assigned, &mut bad);
+    bad
+}
+
+/// Marks every variable `node` reads (and every closure capture) that `assigned` lacks.
+fn check_reads(stmts: &[Stmt], assigned: &HashSet<String>, bad: &mut HashSet<String>) {
+    walk_nodes(stmts, &mut |node| {
+        if let Node::Expr(expr) = node {
+            check_expr_node(expr, assigned, bad);
+        }
+    });
+}
+
+fn check_expr_node(expr: &Expr, assigned: &HashSet<String>, bad: &mut HashSet<String>) {
+    match &expr.kind {
+        ExprKind::Variable(name)
+        | ExprKind::PreIncrement(name)
+        | ExprKind::PostIncrement(name)
+        | ExprKind::PreDecrement(name)
+        | ExprKind::PostDecrement(name) => {
+            if !assigned.contains(name) {
+                bad.insert(name.clone());
             }
         }
-        read.extend(reads_here);
+        ExprKind::Closure { captures, capture_refs, .. } => {
+            for name in captures.iter().chain(capture_refs) {
+                if !assigned.contains(name) {
+                    bad.insert(name.clone());
+                }
+            }
+        }
+        _ => {}
     }
-    defined
+}
+
+fn check_expr(expr: &Expr, assigned: &HashSet<String>, bad: &mut HashSet<String>) {
+    crate::parser::ast::visit::walk_expr_nodes(expr, &mut |node| {
+        if let Node::Expr(inner) = node {
+            check_expr_node(inner, assigned, bad);
+        }
+    });
+}
+
+/// Walks `stmts` in order growing `assigned`; returns whether the block always diverges
+/// (`return`, `throw`, `break`, `continue`), after which nothing in it runs.
+fn assigned_block(
+    stmts: &[Stmt],
+    assigned: &mut HashSet<String>,
+    bad: &mut HashSet<String>,
+) -> bool {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Assign { name, value } => {
+                check_expr(value, assigned, bad);
+                assigned.insert(name.clone());
+            }
+            StmtKind::Return(value) => {
+                if let Some(value) = value {
+                    check_expr(value, assigned, bad);
+                }
+                return true;
+            }
+            StmtKind::Throw(value) => {
+                check_expr(value, assigned, bad);
+                return true;
+            }
+            StmtKind::Break(_) | StmtKind::Continue(_) => return true,
+            StmtKind::Synthetic(inner) => {
+                if assigned_block(inner, assigned, bad) {
+                    return true;
+                }
+            }
+            StmtKind::If { condition, then_body, elseif_clauses, else_body } => {
+                check_expr(condition, assigned, bad);
+                let mut finals: Vec<HashSet<String>> = Vec::new();
+                let mut run = |body: &[Stmt], bad: &mut HashSet<String>| {
+                    let mut inner = assigned.clone();
+                    if !assigned_block(body, &mut inner, bad) {
+                        finals.push(inner);
+                    }
+                };
+                run(then_body, bad);
+                for (cond, body) in elseif_clauses {
+                    check_expr(cond, assigned, bad);
+                    run(body, bad);
+                }
+                if let Some(body) = else_body {
+                    run(body, bad);
+                    match finals.split_first() {
+                        None => return true,
+                        Some((first, rest)) => {
+                            for name in first {
+                                if rest.iter().all(|set| set.contains(name)) {
+                                    assigned.insert(name.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            StmtKind::While { condition, body } => {
+                check_expr(condition, assigned, bad);
+                assigned_block(body, &mut assigned.clone(), bad);
+            }
+            StmtKind::DoWhile { body, condition } => {
+                assigned_block(body, &mut assigned.clone(), bad);
+                check_expr(condition, assigned, bad);
+            }
+            StmtKind::For { init, condition, update, body } => {
+                if let Some(init) = init {
+                    assigned_block(std::slice::from_ref(init), assigned, bad);
+                }
+                if let Some(condition) = condition {
+                    check_expr(condition, assigned, bad);
+                }
+                assigned_block(body, &mut assigned.clone(), bad);
+                if let Some(update) = update {
+                    check_reads(std::slice::from_ref(update), assigned, bad);
+                }
+            }
+            StmtKind::Foreach { array, body, .. } => {
+                check_expr(array, assigned, bad);
+                assigned_block(body, &mut assigned.clone(), bad);
+            }
+            StmtKind::Switch { subject, cases, default } => {
+                check_expr(subject, assigned, bad);
+                for (labels, body) in cases {
+                    for label in labels {
+                        check_expr(label, assigned, bad);
+                    }
+                    assigned_block(body, &mut assigned.clone(), bad);
+                }
+                if let Some(body) = default {
+                    assigned_block(body, &mut assigned.clone(), bad);
+                }
+            }
+            StmtKind::Try { try_body, catches, finally_body } => {
+                assigned_block(try_body, &mut assigned.clone(), bad);
+                for clause in catches {
+                    assigned_block(&clause.body, &mut assigned.clone(), bad);
+                }
+                if let Some(body) = finally_body {
+                    assigned_block(body, &mut assigned.clone(), bad);
+                }
+            }
+            _ => check_reads(std::slice::from_ref(stmt), assigned, bad),
+        }
+    }
+    false
 }
 
 /// What one walk over a body found.

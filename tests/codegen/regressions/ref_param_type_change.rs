@@ -128,11 +128,30 @@ function lex2(int &$i, $m) {
     if ($m) { $j = $m; }
     $i = $j;
 }
+function skip(string $s, int &$cursor): bool {
+    $n = 0;
+    do {
+        $len = strspn($s, " \t", $cursor);
+        $n += $len;
+        $cursor += $len;
+        if (isset($s[$cursor])) { return 0 < $n; }
+    } while (false);
+    return 0 < $n;
+}
+function tag(string $v, int &$i): int {
+    $tagLength = strcspn($v, ",", $i + 1);
+    $next = $i + $tagLength + 1;
+    $next += strspn($v, " ", $next);
+    $i = $next;
+    return $tagLength;
+}
+$sc = 1; var_dump(skip("a  b", $sc), $sc);
+$tc = 0; tag("!ab, c", $tc); var_dump($tc);
 $p = 0; lex("ab,c", $p); var_dump($p);
 $q = 1; lex2($q, "str"); var_dump($q);
 "#,
     );
-    assert_eq!(out, "int(2)\nstring(3) \"str\"\n");
+    assert_eq!(out, "bool(true)\nint(3)\nint(3)\nint(2)\nstring(3) \"str\"\n");
 }
 
 /// A local that is by-ref bound, captured by reference, a list()/foreach target or stored a
