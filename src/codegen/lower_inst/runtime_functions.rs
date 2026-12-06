@@ -129,6 +129,7 @@ pub(super) fn lower(
         let remember = target.as_eir() != "stream_socket_enable_crypto";
         return super::builtins::io::with_active_context(ctx, context, |ctx| {
             lower_promoted_or_static(ctx, inst, target)?;
+            burn_transient_stream_ids(ctx, inst, target)?;
             if remember {
                 super::builtins::io::note_stream_context(ctx, context, inst.result)?;
             }
@@ -138,7 +139,59 @@ pub(super) fn lower(
     if opener_without_context(inst, target) {
         crate::codegen_support::abi::emit_call_label(ctx.emitter, "__rt_default_context_ensure");
     }
-    lower_promoted_or_static(ctx, inst, target)
+    lower_promoted_or_static(ctx, inst, target)?;
+    burn_transient_stream_ids(ctx, inst, target)
+}
+
+/// How many streams a builtin opens of its own and closes before it returns. php numbers each as
+/// a resource, so the program's next `fopen()` is that many ids later.
+fn transient_stream_count(target: RuntimeFnId) -> usize {
+    match target.as_eir() {
+        "file_get_contents" | "file" | "readfile" | "file_put_contents" | "scandir" | "parse_ini_file"
+        | "highlight_file" | "php_strip_whitespace" | "getimagesize" | "mime_content_type" => 1,
+        "copy" => 2,
+        _ => 0,
+    }
+}
+
+/// The one step every such builtin shares: after a successful call, consume the ids its transient
+/// streams took. A failed open (a `false` or null result) took none.
+fn burn_transient_stream_ids(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    target: RuntimeFnId,
+) -> Result<()> {
+    use crate::codegen_support::abi;
+    let count = transient_stream_count(target);
+    if count == 0 {
+        return Ok(());
+    }
+    let count_reg = match ctx.emitter.target.arch {
+        crate::codegen_support::platform::Arch::AArch64 => "x1",
+        crate::codegen_support::platform::Arch::X86_64 => "rdi",
+    };
+    let Some(result) = inst.result else {
+        abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+        abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn");
+        return Ok(());
+    };
+    match ctx.raw_value_php_type(result)? {
+        PhpType::Mixed | PhpType::Union(_) => {
+            ctx.load_value_to_result(result)?;
+            abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn_mixed");
+        }
+        PhpType::Bool | PhpType::Int => {
+            ctx.load_value_to_result(result)?;
+            abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn_nonzero");
+        }
+        _ => {
+            abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn");
+        }
+    }
+    Ok(())
 }
 
 /// Lowers one typed runtime function, routing runtime-promoted arrays to the hash lowering.

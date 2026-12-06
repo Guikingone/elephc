@@ -118,6 +118,7 @@ const STD_STREAM_MAX_PAYLOAD: u64 = 2;
 /// Emits both resource-id entry points for the active target.
 pub(crate) fn emit_resource_ids(emitter: &mut Emitter) {
     emit_default_context_ensure(emitter);
+    emit_resource_id_burn(emitter);
     match emitter.target.arch {
         Arch::AArch64 => {
             emit_resource_id_mint_aarch64(emitter);
@@ -173,6 +174,84 @@ fn emit_default_context_ensure(emitter: &mut Emitter) {
             emitter.label("__rt_default_context_ensure_done");
             emitter.instruction("pop r11");                                     // restore the value scratch
             emitter.instruction("pop r10");                                     // restore the address scratch
+            emitter.instruction("ret");                                         // return with every register untouched
+        }
+    }
+}
+
+/// Emits the "transient stream id" step shared by every builtin that opens a stream of its own and
+/// closes it before returning (`file_get_contents()`, `file()`, `copy()`, ...): php numbers that
+/// stream as a resource, so the next one the program opens is that many ids later.
+///
+/// - `__rt_resource_id_burn`: input `x1`/`rdi` = how many ids to consume.
+/// - `__rt_resource_id_burn_nonzero`: the same, only when `x0`/`rax` (a bool or int result) is
+///   not zero.
+/// - `__rt_resource_id_burn_mixed`: the same, only when `x0`/`rax` (a boxed `Mixed` result) is
+///   neither `false` nor `null`, which is how a failed open reports.
+///
+/// Every register is preserved.
+fn emit_resource_id_burn(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: resource_id_burn (a transient stream takes ids it never shows) ---");
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.label_global("__rt_resource_id_burn_mixed");
+            emitter.instruction("stp x9, x10, [sp, #-16]!");                    // preserve the scratch pair
+            emitter.instruction("cbz x0, __rt_resource_id_burn_done");          // a null box is a failed open
+            emitter.instruction("ldr x9, [x0]");                                // the box's runtime tag
+            emitter.instruction("cmp x9, #8");                                  // null?
+            emitter.instruction("b.eq __rt_resource_id_burn_done");             // a failed open consumed no id
+            emitter.instruction("cmp x9, #3");                                  // a boolean?
+            emitter.instruction("b.ne __rt_resource_id_burn_take");             // any other value means the open succeeded
+            emitter.instruction("ldr x9, [x0, #8]");                            // the boolean payload
+            emitter.instruction("cbz x9, __rt_resource_id_burn_done");          // false: the open failed
+            emitter.instruction("b __rt_resource_id_burn_take");                // true: it succeeded
+            emitter.label_global("__rt_resource_id_burn_nonzero");
+            emitter.instruction("stp x9, x10, [sp, #-16]!");                    // preserve the scratch pair
+            emitter.instruction("cbz x0, __rt_resource_id_burn_done");          // a zero result is a failed open
+            emitter.instruction("b __rt_resource_id_burn_take");                // otherwise it succeeded
+            emitter.label_global("__rt_resource_id_burn");
+            emitter.instruction("stp x9, x10, [sp, #-16]!");                    // preserve the scratch pair
+            emitter.label("__rt_resource_id_burn_take");
+            abi::emit_symbol_address(emitter, "x9", "_resource_id_next");
+            emitter.instruction("ldr x10, [x9]");                               // the next never-used id
+            emitter.instruction("add x10, x10, x1");                            // the transient streams took `x1` of them
+            emitter.instruction("str x10, [x9]");                               // publish the advanced cursor
+            emitter.label("__rt_resource_id_burn_done");
+            emitter.instruction("ldp x9, x10, [sp], #16");                      // restore the scratch pair
+            emitter.instruction("ret");                                         // return with every register untouched
+        }
+        Arch::X86_64 => {
+            emitter.label_global("__rt_resource_id_burn_mixed");
+            emitter.instruction("push r10");                                    // preserve the scratch
+            emitter.instruction("push r11");                                    // preserve the scratch
+            emitter.instruction("test rax, rax");                               // a null box is a failed open
+            emitter.instruction("jz __rt_resource_id_burn_done");               // nothing was opened
+            emitter.instruction("mov r10, QWORD PTR [rax]");                    // the box's runtime tag
+            emitter.instruction("cmp r10, 8");                                  // null?
+            emitter.instruction("je __rt_resource_id_burn_done");               // a failed open consumed no id
+            emitter.instruction("cmp r10, 3");                                  // a boolean?
+            emitter.instruction("jne __rt_resource_id_burn_take");              // any other value means the open succeeded
+            emitter.instruction("cmp QWORD PTR [rax + 8], 0");                  // the boolean payload
+            emitter.instruction("je __rt_resource_id_burn_done");               // false: the open failed
+            emitter.instruction("jmp __rt_resource_id_burn_take");              // true: it succeeded
+            emitter.label_global("__rt_resource_id_burn_nonzero");
+            emitter.instruction("push r10");                                    // preserve the scratch
+            emitter.instruction("push r11");                                    // preserve the scratch
+            emitter.instruction("test rax, rax");                               // a zero result is a failed open
+            emitter.instruction("jz __rt_resource_id_burn_done");               // nothing was opened
+            emitter.instruction("jmp __rt_resource_id_burn_take");              // otherwise it succeeded
+            emitter.label_global("__rt_resource_id_burn");
+            emitter.instruction("push r10");                                    // preserve the scratch
+            emitter.instruction("push r11");                                    // preserve the scratch
+            emitter.label("__rt_resource_id_burn_take");
+            abi::emit_symbol_address(emitter, "r10", "_resource_id_next");
+            emitter.instruction("mov r11, QWORD PTR [r10]");                    // the next never-used id
+            emitter.instruction("add r11, rdi");                                // the transient streams took `rdi` of them
+            emitter.instruction("mov QWORD PTR [r10], r11");                    // publish the advanced cursor
+            emitter.label("__rt_resource_id_burn_done");
+            emitter.instruction("pop r11");                                     // restore the scratch
+            emitter.instruction("pop r10");                                     // restore the scratch
             emitter.instruction("ret");                                         // return with every register untouched
         }
     }

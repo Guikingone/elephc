@@ -6073,6 +6073,34 @@ echo get_resource_id($c), "\n";
     assert_eq!(compile_and_run(tmpfile_first), "4\n6\n7\n");
 }
 
+/// A builtin that opens a stream of its own and closes it before returning still takes a resource
+/// id in php, so the next resource the program opens is that many ids later; a failed open takes
+/// none. Output is `php -n` 8.5.6.
+#[test]
+fn test_internal_openers_consume_the_resource_ids_php_numbers_them() {
+    let source = r#"<?php
+$tmp = sys_get_temp_dir() . '/elephc_transient_ids.txt';
+file_put_contents($tmp, "a=1\nb=2\n");
+function nextid() { $h = fopen('php://memory', 'r'); return get_resource_id($h); }
+$b = nextid(); $x = file_get_contents(__FILE__); echo "file_get_contents ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = @file_get_contents('/nonexistent/x'); echo "gfc miss ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = file(__FILE__); echo "file ", nextid() - $b - 1, "\n";
+$b = nextid(); ob_start(); readfile(__FILE__); ob_end_clean(); echo "readfile ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = file_put_contents($tmp, 'x'); echo "file_put_contents ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = copy(__FILE__, $tmp . '.c'); echo "copy ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = md5_file(__FILE__); echo "md5_file ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = sha1_file(__FILE__); echo "sha1_file ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = scandir('.'); echo "scandir ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = is_file(__FILE__); $y = filesize(__FILE__); echo "stat ", nextid() - $b - 1, "\n";
+$b = nextid(); $x = glob('*'); echo "glob ", nextid() - $b - 1, "\n";
+unlink($tmp); unlink($tmp . '.c');
+"#;
+    assert_eq!(
+        compile_and_run(source),
+        "file_get_contents 1\ngfc miss 0\nfile 1\nreadfile 1\nfile_put_contents 1\ncopy 2\nmd5_file 1\nsha1_file 1\nscandir 1\nstat 0\nglob 0\n"
+    );
+}
+
 /// A socket stream keeps the context it was opened with: `stream_context_get_options($stream)`
 /// answers with it, a stream opened without one answers `[]`. Output is `php -n` 8.5.6.
 #[test]
