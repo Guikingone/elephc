@@ -87,6 +87,29 @@ pub(super) fn activation_events(module: &Module) -> std::sync::Arc<Vec<Activatio
     })
 }
 
+/// The (kind, lookup key) pairs that carry an activation event anywhere in the module, memoized.
+pub(super) fn activation_keys(
+    module: &Module,
+) -> std::sync::Arc<std::collections::HashSet<(ClassLikeKind, String)>> {
+    module.scan_memo("classlike_activation::keys", || {
+        activation_events(module)
+            .iter()
+            .map(|event| (event.kind, php_symbol_key(event.name.trim_start_matches('\\'))))
+            .collect()
+    })
+}
+
+/// The request-local cell of a class, trait, enum or function whose declaration an activation
+/// event raises, or `None` when the name has no event (it is active from the start, or unknown).
+///
+/// `name` is the name as asked; the lookup is case-insensitive and ignores a leading `\`.
+pub(super) fn activation_cell(module: &Module, kind: ClassLikeKind, name: &str) -> Option<String> {
+    let key = php_symbol_key(name.trim_start_matches('\\'));
+    activation_keys(module)
+        .contains(&(kind, key))
+        .then(|| crate::names::classlike_activation_symbol(kind, name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

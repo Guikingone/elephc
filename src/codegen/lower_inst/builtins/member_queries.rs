@@ -31,6 +31,34 @@ pub(crate) fn lower_class_like_exists(
             }
         }
     }
+    // A literal name an included file declares answers from that file's activation cell: the
+    // declaration exists in the binary from the start, but php declares it only when the include
+    // runs. `class_exists('X')` with autoload asks the cell first too; the autoload chain retry
+    // around it (closed world) loads the file on a miss.
+    if !ctx.module.required_runtime_features.eval_bridge {
+        if let Some(symbol_name) = maybe_const_string_operand(ctx, value)? {
+            use crate::parser::ast::ClassLikeKind;
+            let kinds: &[ClassLikeKind] = match name {
+                "class_exists" => &[ClassLikeKind::Class, ClassLikeKind::Enum],
+                "trait_exists" => &[ClassLikeKind::Trait],
+                "enum_exists" => &[ClassLikeKind::Enum],
+                _ => &[],
+            };
+            let autoloads = match inst.operands.get(1) {
+                None => true,
+                Some(operand) => const_bool_operand(ctx, *operand)?.unwrap_or(true),
+            };
+            if !autoloads || crate::closed_world::is_enabled() {
+                let cell = kinds.iter().find_map(|kind| {
+                    crate::codegen::classlike_activation::activation_cell(ctx.module, *kind, &symbol_name)
+                });
+                if let Some(cell) = cell {
+                    emit_activation_cell_bool(ctx, &cell);
+                    return store_if_result(ctx, inst);
+                }
+            }
+        }
+    }
     if matches!(name, "class_exists" | "interface_exists" | "trait_exists" | "enum_exists")
         && ctx.module.required_runtime_features.eval_bridge
     {
@@ -64,6 +92,27 @@ pub(crate) fn lower_class_like_exists(
         lower_dynamic_class_like_exists(ctx, name, value)?;
     }
     store_if_result(ctx, inst)
+}
+
+/// Leaves `1` in the integer result register when an activation cell is raised, `0` otherwise.
+///
+/// A cell holds 0 (not declared), 1 (declared) or 2 (a class php-src bound early whose statement
+/// has not run yet), so the answer is normalized.
+pub(in crate::codegen::lower_inst) fn emit_activation_cell_bool(ctx: &mut FunctionContext<'_>, cell: &str) {
+    ctx.data.add_comm(cell.to_string(), 8);
+    let result = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_symbol_to_reg(ctx.emitter, result, cell, 0);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cmp {}, #0", result));            // has the declaration's file raised the cell?
+            ctx.emitter.instruction(&format!("cset {}, ne", result));           // any raised state means declared
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {}, {}", result, result));   // has the declaration's file raised the cell?
+            ctx.emitter.instruction("setne al");                                // any raised state means declared
+            ctx.emitter.instruction("movzx eax, al");                           // widen the boolean byte into the result register
+        }
+    }
 }
 
 /// Lowers interface existence through the native activation overlay.
@@ -196,6 +245,74 @@ pub(in crate::codegen::lower_inst) fn lower_dynamic_class_like_exists(
         emit_find_regs_in_packed_name_list(ctx, ptr_reg, len_reg, &list);
     } else {
         emit_find_in_packed_name_list(ctx, value, &list)?;
+    }
+    // A candidate an included file declares exists only once its activation cell is raised: a
+    // parallel table maps each candidate index to its cell (0 for the always-active ones).
+    let kinds: &[crate::parser::ast::ClassLikeKind] = match name {
+        "class_exists" => &[crate::parser::ast::ClassLikeKind::Class, crate::parser::ast::ClassLikeKind::Enum],
+        "trait_exists" => &[crate::parser::ast::ClassLikeKind::Trait],
+        "enum_exists" => &[crate::parser::ast::ClassLikeKind::Enum],
+        _ => &[],
+    };
+    let cells: Vec<Option<String>> = candidates
+        .iter()
+        .map(|candidate| {
+            kinds.iter().find_map(|kind| {
+                crate::codegen::classlike_activation::activation_cell(ctx.module, *kind, candidate)
+            })
+        })
+        .collect();
+    if cells.iter().any(Option::is_some) {
+        let mut words = Vec::with_capacity(cells.len());
+        for cell in &cells {
+            words.push(match cell {
+                Some(cell) => crate::codegen::data_section::DataWord::Symbol(ctx.data.add_comm(cell.clone(), 8)),
+                None => crate::codegen::data_section::DataWord::U64(0),
+            });
+        }
+        let table = ctx.data.add_words(words);
+        let missing = ctx.next_label("class_probe_missing");
+        let always = ctx.next_label("class_probe_always_active");
+        let done = ctx.next_label("class_probe_done");
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction("cmp x0, #0");                          // did the shared lookup find the name?
+                ctx.emitter.instruction(&format!("b.lt {}", missing));          // no: it does not exist
+                abi::emit_symbol_address(ctx.emitter, "x1", &table);
+                ctx.emitter.instruction("ldr x1, [x1, x0, lsl #3]");            // the candidate's activation cell, or 0
+                ctx.emitter.instruction(&format!("cbz x1, {}", always));        // no cell: declared from the start
+                ctx.emitter.instruction("ldr x1, [x1]");                        // read the activation state
+                ctx.emitter.instruction("cmp x1, #0");                          // has the declaring file been included?
+                ctx.emitter.instruction("cset x0, ne");                         // any raised state means declared
+                ctx.emitter.instruction(&format!("b {}", done));                // answer is in x0
+                ctx.emitter.label(&always);
+                ctx.emitter.instruction("mov x0, #1");                          // always-active candidate exists
+                ctx.emitter.instruction(&format!("b {}", done));                // answer is in x0
+                ctx.emitter.label(&missing);
+                ctx.emitter.instruction("mov x0, #0");                          // the name is unknown
+                ctx.emitter.label(&done);
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction("test rax, rax");                       // did the shared lookup find the name?
+                ctx.emitter.instruction(&format!("js {}", missing));            // no: it does not exist
+                abi::emit_symbol_address(ctx.emitter, "rdx", &table);
+                ctx.emitter.instruction("mov rdx, [rdx + rax * 8]");            // the candidate's activation cell, or 0
+                ctx.emitter.instruction("test rdx, rdx");                       // does the candidate have a cell?
+                ctx.emitter.instruction(&format!("je {}", always));             // no cell: declared from the start
+                ctx.emitter.instruction("mov rdx, [rdx]");                      // read the activation state
+                ctx.emitter.instruction("test rdx, rdx");                       // has the declaring file been included?
+                ctx.emitter.instruction("setne al");                            // any raised state means declared
+                ctx.emitter.instruction("movzx eax, al");                       // widen the boolean byte into the result register
+                ctx.emitter.instruction(&format!("jmp {}", done));              // answer is in rax
+                ctx.emitter.label(&always);
+                ctx.emitter.instruction("mov eax, 1");                          // always-active candidate exists
+                ctx.emitter.instruction(&format!("jmp {}", done));              // answer is in rax
+                ctx.emitter.label(&missing);
+                ctx.emitter.instruction("xor eax, eax");                        // the name is unknown
+                ctx.emitter.label(&done);
+            }
+        }
+        return Ok(());
     }
     match ctx.emitter.target.arch {
         Arch::AArch64 => {

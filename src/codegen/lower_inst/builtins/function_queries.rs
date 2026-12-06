@@ -23,7 +23,33 @@ pub(crate) fn lower_function_exists(ctx: &mut FunctionContext<'_>, inst: &Instru
         match function_exists_needle(&function_name) {
             None => emit_static_bool(ctx, false),
             Some(bare) => {
-                if let Some(group_name) = ctx.function_variant_group_name(bare) {
+                // A function an included file declares exists once that include has run.
+                if let Some(cell) = crate::codegen::classlike_activation::activation_cell(
+                    ctx.module,
+                    crate::parser::ast::ClassLikeKind::Function,
+                    bare,
+                ) {
+                    // A conditional declaration of the same name binds through a variant group,
+                    // whose active pointer answers too.
+                    if let Some(group_name) = ctx.function_variant_group_name(bare) {
+                        emit_variant_function_exists(ctx, &group_name);
+                        let done = ctx.next_label("function_exists_done");
+                        let result = abi::int_result_reg(ctx.emitter);
+                        match ctx.emitter.target.arch {
+                            Arch::AArch64 => {
+                                ctx.emitter.instruction(&format!("cbnz {}, {}", result, done)); // a bound variant already answers true
+                            }
+                            Arch::X86_64 => {
+                                ctx.emitter.instruction(&format!("test {}, {}", result, result)); // does a bound variant answer true?
+                                ctx.emitter.instruction(&format!("jne {}", done));              // a bound variant already answers true
+                            }
+                        }
+                        super::member_queries::emit_activation_cell_bool(ctx, &cell);
+                        ctx.emitter.label(&done);
+                    } else {
+                        super::member_queries::emit_activation_cell_bool(ctx, &cell);
+                    }
+                } else if let Some(group_name) = ctx.function_variant_group_name(bare) {
                     emit_variant_function_exists(ctx, &group_name);
                 } else if literal_function_exists(ctx, bare, strict_php) {
                     emit_static_bool(ctx, true);
