@@ -1638,6 +1638,9 @@ impl Checker {
             }
             return;
         }
+        if !value.span.is_from_source() {
+            return;
+        }
         let crate::parser::ast::ExprKind::StringLiteral(name) = &value.kind else {
             self.record_static_callable_literals(value);
             return;
@@ -1833,6 +1836,11 @@ impl Checker {
     /// The builtin a string literal names when its wrapper costs nothing beyond itself (see
     /// [`Self::record_possible_callable_literal_name`]).
     fn possible_callable_literal_name(value: &Expr) -> Option<String> {
+        // A compiler prelude's own string literals name builtins too (`"array_diff_assoc"` in
+        // the operand checks); only the program's source decides which callables it declares.
+        if !value.span.is_from_source() {
+            return None;
+        }
         let crate::parser::ast::ExprKind::StringLiteral(name) = &value.kind else {
             return None;
         };
