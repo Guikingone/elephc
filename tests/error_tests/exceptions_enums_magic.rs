@@ -237,6 +237,14 @@ fn test_error_throw_requires_object() {
     expect_error("<?php throw 123;", "throw requires an object value");
 }
 
+/// The refusal names the type the operand was inferred as, so a Demo-sized build log shows
+/// which value reached the `throw`.
+#[test]
+fn test_error_throw_requires_object_names_the_operand_type() {
+    expect_error("<?php throw 123;", "throw requires an object value (got int)");
+    expect_error("<?php throw 'x';", "throw requires an object value (got string)");
+}
+
 /// Verifies that binding the builtin `Exception::$message` slot to a user by-reference
 /// parameter is refused rather than promoting the native payload slot to a reference cell
 /// for every exception class.

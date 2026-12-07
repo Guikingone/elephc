@@ -57,7 +57,9 @@ impl Checker {
             // so the statement is unreachable rather than wrong.
             PhpType::Never => Ok(()),
             ty if crate::types::checker::type_compat::type_is_gradual_object_family(ty) => Ok(()),
-            _ => Err(CompileError::new(span, "Type error: throw requires an object value")),
+            other => Err(CompileError::new(span, &format!(
+                "Type error: throw requires an object value (got {})",
+                crate::types::diagnostic_names::php_type_name(other)))),
         }
     }
     /// Opens a catch boundary even when it has no finally of its own.
