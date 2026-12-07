@@ -222,6 +222,9 @@ impl Checker {
                     if matches!(declared, PhpType::Int | PhpType::Float)
                         && !widened.iter().any(|(s, p)| *s == scope && p == param)
                     {
+                        if std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+                            eprintln!("[ref-widen-dynamic] {scope} ${param}");
+                        }
                         widened.push((scope.clone(), param.clone()));
                     }
                 }
@@ -256,6 +259,9 @@ impl Checker {
                 if matches!(declared, PhpType::Int | PhpType::Float)
                     && !widened.iter().any(|(s, p)| *s == key && p == param)
                 {
+                    if std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+                        eprintln!("[ref-widen-dynamic] {key} ${param}");
+                    }
                     widened.push((key.clone(), param.clone()));
                 }
             }
