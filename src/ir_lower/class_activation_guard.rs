@@ -54,7 +54,7 @@ impl Drop for Installed {
 }
 
 /// Name of the shared cold helper (declared by `crate::backend_gap_prelude`).
-pub(crate) const GUARD_HELPER_NAME: &str = "__elephc_class_guard";
+pub(crate) const GUARD_HELPER_NAME: &str = crate::backend_gap_prelude::CLASS_GUARD_NAME;
 
 /// Emits the guard for the class an expression is about to use, when that class is tracked.
 pub(super) fn guard_class_use(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) {

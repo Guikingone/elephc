@@ -599,6 +599,43 @@ try {
     );
 }
 
+/// The first-use guard's helper is compiler-internal: the `Class "X" not found` Error's trace
+/// shows the PHP function that used the class and nothing above it, and its line is the
+/// `new`'s. `php -n` prints `o`, then `Error: Class "Missing" not found line 7`, one frame, `f`.
+#[test]
+fn closed_world_class_not_found_trace_hides_the_guard_helper() {
+    let dir = make_test_dir("cw_guard_trace");
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+spl_autoload_register(function (string $class): void {
+    if ($class === 'Other') {
+        require __DIR__ . '/Other.php';
+    }
+});
+function f() { return new Missing(); }
+function g() { return Other::C; }
+function unused() { require __DIR__ . '/Missing.php'; }
+echo g(), "\n";
+try { f(); } catch (Error $e) {
+    echo get_class($e), ': ', $e->getMessage(), ' line ', $e->getLine(), "\n";
+    echo count($e->getTrace()), ' ', $e->getTrace()[0]['function'], "\n";
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("Other.php"), "<?php\nclass Other { const C = 'o'; }\n").unwrap();
+    fs::write(dir.join("Missing.php"), "<?php\nclass Missing {}\n").unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    assert_eq!(
+        text(&output.stdout),
+        "o\nError: Class \"Missing\" not found line 7\n1 f\n",
+        "{}",
+        text(&output.stderr)
+    );
+}
+
 #[test]
 fn closed_world_program_carries_no_interpreter_symbol() {
     let dir = include_fixture("cw_symbols");

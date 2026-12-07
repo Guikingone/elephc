@@ -85,6 +85,9 @@ pub(crate) const AUTOLOAD_FUNCTIONS_NAME: &str = "__elephc_autoload_functions";
 pub(crate) const AUTOLOAD_CALL_NAME: &str = "__elephc_autoload_call";
 /// Retry helper for `class_exists()` and its siblings: runs the chain, then asks again.
 pub(crate) const AUTOLOAD_RETRY_NAME: &str = "__elephc_autoload_retry";
+/// First-use guard helper: runs the chain for a class no activation cell vouches for and raises
+/// php's `Class "X" not found` Error. Compiler-internal, so no PHP trace shows its frame.
+pub(crate) const CLASS_GUARD_NAME: &str = "__elephc_class_guard";
 
 /// The native autoload chain.
 ///
@@ -167,15 +170,6 @@ function __elephc_autoload_call(string $class): void {
         }
     } finally {
         unset(__ElephcAutoloadChain::$loading[$key]);
-    }
-}
-function __elephc_class_guard(string $class): void {
-    // The cold path of `crate::ir_lower::class_activation_guard`: the use site found the class's
-    // declaring file not yet included, so php runs the autoloaders, and a class they leave
-    // undeclared is the "Class not found" Error.
-    __elephc_autoload_call($class);
-    if (!class_exists($class, false)) {
-        throw new Error('Class "' . ltrim($class, '\\') . '" not found');
     }
 }
 function __elephc_autoload_retry(string $class, int $kind): bool {
@@ -893,6 +887,7 @@ pub fn inject_if_used(
 ) -> Program {
     let usage = crate::ast_usage::collect(&program);
     let mut sources = Vec::new();
+    let mut needs_class_guard = false;
     let inject_randomizer = usage.constructs(RANDOMIZER_CLASS_NAME)
         && !program.iter().any(|stmt| {
             matches!(
@@ -951,6 +946,7 @@ pub fn inject_if_used(
             .any(|name| usage.references(name))
     {
         sources.push(AUTOLOAD_CHAIN_SRC);
+        needs_class_guard = true;
     }
     if usage.references("escapeshellarg") {
         sources.push(ESCAPESHELLARG_SRC);
@@ -1385,6 +1381,11 @@ pub fn inject_if_used(
         inventory.record_program(BACKEND_GAP_GROUP, &parsed);
         combined.extend(parsed);
     }
+    if needs_class_guard {
+        let declarations = class_guard_declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
     // These helpers mirror PHP builtins that take arrays (`str_replace` with a count, `implode`
     // over mixed values, `file_put_contents` over an array, ...), so their `foreach` loops never
     // reach a user iterator. Declaring that lets reachability drop the by-name iterator-protocol
@@ -1393,6 +1394,46 @@ pub fn inject_if_used(
     inventory.record_array_iteration_only(BACKEND_GAP_GROUP);
     combined.extend(program);
     combined
+}
+
+/// Builds `__elephc_class_guard(string $class): void`, the cold path of
+/// `crate::ir_lower::class_activation_guard`: the use site found the class's declaring file not
+/// yet included, so php runs the autoloaders, and a class they leave undeclared is the
+/// `Class "X" not found` Error. BUILT with synthetic spans (not parsed), so the Error's line is
+/// the user's call site, as with every other injected helper.
+fn class_guard_declarations() -> Program {
+    use crate::synthetic_class::{
+        e_bool, e_call, e_concat_all, e_new_fq, e_not, e_str, e_var, function,
+        php_semantics_declarations, s_assign, s_expr, s_if, s_throw,
+    };
+    php_semantics_declarations(|| {
+        vec![function(CLASS_GUARD_NAME)
+            .param("class", crate::parser::ast::TypeExpr::Str)
+            .returns(crate::parser::ast::TypeExpr::Void)
+            .body(vec![
+                // The Error is built BEFORE the loaders run: its line is the call site the use
+                // published when it entered this helper, and the loaders' own calls overwrite it.
+                s_assign(
+                    "error",
+                    e_new_fq(
+                        "Error",
+                        vec![e_concat_all(vec![
+                            e_str("Class \""),
+                            e_call("ltrim", vec![e_var("class"), e_str("\\")]),
+                            e_str("\" not found"),
+                        ])],
+                    ),
+                ),
+                s_expr(e_call(AUTOLOAD_CALL_NAME, vec![e_var("class")])),
+                s_if(
+                    e_not(e_call("class_exists", vec![e_var("class"), e_bool(false)])),
+                    vec![s_throw(e_var("error"))],
+                    vec![],
+                    None,
+                ),
+            ])
+            .build()]
+    })
 }
 
 /// Compares canonical PHP class names case-insensitively and without a leading separator.
