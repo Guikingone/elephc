@@ -258,9 +258,10 @@ fn load_reference_value(
     if !owned { return load_ref_cell_content_as(ctx, slot, ty); }
     let payload_ty = ctx.ref_cell_payload_type(slot)?.codegen_repr();
     let offset = ctx.local_offset(slot)?;
+    let owner = retained_parameter_owner_offset(ctx, slot)?;
     let pointer = abi::symbol_scratch_reg(ctx.emitter);
     abi::load_at_offset(ctx.emitter, pointer, offset);
-    super::reference_payloads::load_owned_mixed(ctx, pointer, &payload_ty)
+    super::reference_payloads::load_owned_mixed_with_owner(ctx, pointer, &payload_ty, owner)
 }
 
 /// Keeps a ref-cell read borrowed on the raw side of a conditional promotion.
@@ -356,10 +357,35 @@ pub(super) fn load_ref_cell_local_to_result_as(
     let payload_ty = ctx.ref_cell_payload_type(slot)?.codegen_repr();
     reject_multiword_ref_param_local(&payload_ty, "load")?;
     let offset = ctx.local_offset(slot)?;
+    let owner = retained_parameter_owner_offset(ctx, slot)?;
     let pointer_reg = abi::symbol_scratch_reg(ctx.emitter);
     abi::load_at_offset(ctx.emitter, pointer_reg, offset);
-    super::reference_payloads::load_as(ctx, pointer_reg, &payload_ty, &result_ty)?;
+    super::reference_payloads::load_as_with_owner(ctx, pointer_reg, &payload_ty, &result_ty, owner)?;
     Ok(result_ty)
+}
+
+/// Frame offset of the hidden owner slot an incoming by-reference parameter retained at entry.
+///
+/// While that slot holds the parameter's own cell pointer, the cell is an authenticated, live,
+/// retained managed cell for the whole activation, so each read can skip the allocator lookup.
+fn retained_parameter_owner_offset(
+    ctx: &FunctionContext<'_>, slot: LocalSlotId,
+) -> Result<Option<usize>> {
+    let is_parameter = ctx.function.params.get(slot.as_raw() as usize).is_some();
+    if is_parameter && (!ctx.function.params[slot.as_raw() as usize].by_ref
+        || ctx.function.params[slot.as_raw() as usize].variadic
+        || ctx.function.flags.is_eager_parameter_validator)
+    {
+        return Ok(None);
+    }
+    // An incoming parameter retains its cell into a hidden owner slot at entry; a local this
+    // frame promotes into a cell parks its own lease in the owner slot of the promotion.
+    let wanted = if is_parameter { Op::RetainLocalRefCell } else { Op::PromoteLocalRefCell };
+    let owner = ctx.function.instructions.iter().find_map(|inst| match (&inst.op, &inst.immediate) {
+        (op, Some(Immediate::LocalSlotPair { first, second })) if *op == wanted && *first == slot => Some(*second),
+        _ => None,
+    });
+    owner.map(|owner| ctx.local_offset(owner)).transpose()
 }
 
 /// Reads the boxed Mixed in the integer result register as an OWNED callable descriptor.
