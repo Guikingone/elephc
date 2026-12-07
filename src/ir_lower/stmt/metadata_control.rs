@@ -15,12 +15,14 @@ pub(super) fn lower_class_like_activation(
     name: &str,
     kind: crate::parser::ast::ClassLikeKind,
     source_path: &std::path::Path,
+    starts_inactive: bool,
     span: Span,
 ) {
     let source = ctx.source_catalog.as_ref().and_then(|catalog| catalog.id_for_path(source_path));
     let immediate = match source {
         Some(source) => {
-            Immediate::class_like_activation(source, span, kind, ctx.intern_string(name))
+            let immediate = Immediate::class_like_activation(source, span, kind, ctx.intern_string(name));
+            if starts_inactive { immediate.starting_inactive() } else { immediate }
         }
         None => Immediate::UnresolvedSource(Box::new(source_path.to_path_buf())),
     };

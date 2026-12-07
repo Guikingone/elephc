@@ -124,6 +124,7 @@ pub(super) fn strip_discoverable_declarations(
                         name: class.local,
                         kind: class.kind,
                         source_path: canonical.to_path_buf(),
+                        starts_inactive: false,
                     },
                     crate::span::Span::dummy(),
                 ),
@@ -270,6 +271,7 @@ fn strip_stmts(
                         name: name.clone(),
                         kind: ClassLikeKind::Function,
                         source_path: canonical.to_path_buf(),
+                        starts_inactive: false,
                     },
                     stmt.span,
                 ),
@@ -399,6 +401,7 @@ fn strip_stmt(
                     name,
                     kind: ClassLikeKind::Interface,
                     source_path: canonical.to_path_buf(),
+                    starts_inactive: false,
                 },
                 span,
             )
@@ -636,6 +639,7 @@ fn strip_stmt(
                 name,
                 kind: ClassLikeKind::Enum,
                 source_path: canonical.map(Path::to_path_buf).unwrap_or_default(),
+                starts_inactive: false,
             },
             span,
         )),
@@ -697,11 +701,11 @@ fn class_binding_stmts(
     if early.contains(&full.to_ascii_lowercase()) {
         // The file's start already raised the cell to "bound early" (see
         // `strip_discoverable_declarations`); the statement is where a repeat include fatals.
-        return Some(Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path }, span));
+        return Some(Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive: false }, span));
     }
     let mark = Stmt::new(StmtKind::IncludeOnceMark { source_path: class_binding_mark_label(&full).into() }, span);
     let event = Stmt::new(
-        StmtKind::ClassLikeActivate { name, kind, source_path },
+        StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive: false },
         span,
     );
     Some(Stmt::new(StmtKind::Synthetic(vec![mark, event]), span))

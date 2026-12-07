@@ -451,24 +451,20 @@ fn run_collecting_included_on_compiler_stack(
 
 
 
-/// Moves the activation events of a file nothing in the program names out of the path the
-/// program runs.
+/// Marks the activation events of a file nothing in the program names as starting inactive.
 ///
 /// A closed world compiles every project class, but php declares one only when an include or the
-/// autoloader reaches its file: `class_exists('App\Compiler', false)` is false until then. The
-/// events stay in the program (the activation cells and the first-use guard exist because of
-/// them, and the include table raises the cells when the file is included), behind a condition
-/// that is false in every run, so they do not raise the cells at the start.
-fn defer_root_activation(bundle: Program) -> Program {
-    use crate::synthetic_class::{e_binop, e_int, e_var, s_if};
-    let (events, mut rest): (Program, Program) = bundle
-        .into_iter()
-        .partition(|stmt| matches!(stmt.kind, StmtKind::ClassLikeActivate { .. }));
-    if events.is_empty() {
-        return rest;
+/// autoloader reaches its file: `class_exists('App\Compiler', false)` is false until then. An
+/// event flagged `starts_inactive` still registers the activation cell (so the first-use guard
+/// and the include table know the class) but does not raise it; the include table raises it when
+/// the autoloader's include reaches the file.
+fn defer_root_activation(mut bundle: Program) -> Program {
+    for stmt in &mut bundle {
+        if let StmtKind::ClassLikeActivate { starts_inactive, .. } = &mut stmt.kind {
+            *starts_inactive = true;
+        }
     }
-    rest.push(s_if(e_binop(e_var("argc"), BinOp::Lt, e_int(0)), events, Vec::new(), None));
-    rest
+    bundle
 }
 
 /// Returns whether any include in these statements is still a RUNTIME include.
@@ -2674,7 +2670,7 @@ fn activate_interface_declarations(
             rest.push(stmt);
             if eligible {
                 rest.push(Stmt::new(
-                    StmtKind::ClassLikeActivate { name, kind, source_path: path.to_path_buf() },
+                    StmtKind::ClassLikeActivate { name, kind, source_path: path.to_path_buf(), starts_inactive: false },
                     declared_at,
                 ));
             }
@@ -2701,6 +2697,7 @@ fn activate_interface_declarations(
                 name: name.clone(),
                 kind: ClassLikeKind::Interface,
                 source_path: path.to_path_buf(),
+                starts_inactive: false,
             },
             stmt.span,
         );

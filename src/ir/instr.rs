@@ -107,6 +107,9 @@ pub struct ClassLikeActivationImmediate {
     pub site: Span,
     pub kind: crate::parser::ast::ClassLikeKind,
     pub name: DataId,
+    /// The event registers the activation cell but leaves it clear (see
+    /// `StmtKind::ClassLikeActivate::starts_inactive`).
+    pub starts_inactive: bool,
 }
 
 impl Immediate {
@@ -122,7 +125,16 @@ impl Immediate {
             site,
             kind,
             name,
+            starts_inactive: false,
         }))
+    }
+
+    /// Marks a class-like activation immediate as registering its cell without raising it.
+    pub fn starting_inactive(mut self) -> Self {
+        if let Self::ClassLikeActivation(activation) = &mut self {
+            activation.starts_inactive = true;
+        }
+        self
     }
 }
 

@@ -42,6 +42,11 @@ pub(super) fn lower_classlike_activate(
         .ok_or_else(|| CodegenIrError::missing_entry("data string", name.as_raw()))?;
     let cell = crate::names::classlike_activation_symbol(*kind, name);
     ctx.data.add_comm(cell.clone(), 8);
+    // A declaration the compiler carries but nothing has included yet: the cell exists and stays
+    // clear, and the include that reaches the file raises it (`closed_include`).
+    if activation.starts_inactive {
+        return Ok(());
+    }
     let unit = ctx.module.source_catalog().and_then(|catalog| catalog.get(*source));
     // A source the autoload pass spliced in stands for the AUTOLOADER's inclusion, which php
     // performs at most once and only while the symbol is missing. When something dynamic asked

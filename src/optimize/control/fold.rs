@@ -399,7 +399,7 @@ pub(crate) fn fold_stmt(stmt: Stmt) -> Stmt {
             library,
         },
         StmtKind::ExternClassDecl { name, fields } => StmtKind::ExternClassDecl { name, fields },
-        StmtKind::ClassLikeActivate { name, kind, source_path } => StmtKind::ClassLikeActivate { name, kind, source_path },
+        StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive } => StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive },
         StmtKind::ExternGlobalDecl { name, c_type } => {
             StmtKind::ExternGlobalDecl { name, c_type }
         }

@@ -417,8 +417,8 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
         | StmtKind::ExternFunctionDecl { .. }
         | StmtKind::ExternClassDecl { .. }
         | StmtKind::ExternGlobalDecl { .. } => lower_noop(ctx, stmt.span),
-        StmtKind::ClassLikeActivate { name, kind, source_path } => {
-            lower_class_like_activation(ctx, name, *kind, source_path, stmt.span);
+        StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive } => {
+            lower_class_like_activation(ctx, name, *kind, source_path, *starts_inactive, stmt.span);
         }
         StmtKind::FunctionVariantGroup { name, variants } => {
             lower_function_variant_group(ctx, name, variants, stmt.span);

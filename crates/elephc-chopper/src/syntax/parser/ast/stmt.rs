@@ -396,6 +396,10 @@ pub enum StmtKind {
         name: String,
         kind: ClassLikeKind,
         source_path: PathBuf,
+        /// `true` for a declaration the compiler carries but php would declare only when an
+        /// include or the autoloader reaches its file: the event registers the activation cell
+        /// and leaves it clear (nothing raises it until that include runs).
+        starts_inactive: bool,
     },
     PropertyAssign {
         object: Box<Expr>,

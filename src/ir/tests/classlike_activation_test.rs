@@ -71,11 +71,11 @@ fn classlike_activation_ast_preserves_names_and_source_without_reserving_symbol(
     let program = vec![Stmt::new(StmtKind::NamespaceBlock {
         name: Some(crate::names::Name::unqualified("Scope")),
         body: vec![Stmt::new(StmtKind::ClassLikeActivate {
-            name: "Probe".into(), kind: ClassLikeKind::Interface, source_path: "/unit.php".into(),
+            name: "Probe".into(), kind: ClassLikeKind::Interface, source_path: "/unit.php".into(), starts_inactive: false,
         }, site)],
     }, site)];
     let resolved = crate::name_resolver::resolve(program).unwrap();
-    let StmtKind::ClassLikeActivate { name, kind, source_path } = &resolved[0].kind
+    let StmtKind::ClassLikeActivate { name, kind, source_path, .. } = &resolved[0].kind
         else { panic!("activation must survive namespace resolution") };
     assert_eq!(name, "Scope\\Probe");
     assert_eq!(*kind, ClassLikeKind::Interface);

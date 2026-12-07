@@ -189,7 +189,7 @@ impl Hoister {
                     .unwrap_or_default();
                 let first_copy = !stmt.span.is_from_source()
                     || self.hoisted_at.insert(decl_site(&php_symbol_key(&name), stmt.span));
-                out.push(Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path }, stmt.span));
+                out.push(Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive: false }, stmt.span));
                 if first_copy {
                     self.hoisted.push(stmt);
                 }
@@ -393,7 +393,7 @@ mod tests {
         // The declaration left its branch; the activation event that raises its cell took its place.
         assert!(
             matches!(then_body.as_slice(), [event] if matches!(&event.kind,
-                StmtKind::ClassLikeActivate { name, kind: crate::parser::ast::ClassLikeKind::Class, source_path }
+                StmtKind::ClassLikeActivate { name, kind: crate::parser::ast::ClassLikeKind::Class, source_path, .. }
                     if name == "C" && source_path == std::path::Path::new("/entry.php"))),
             "the branch holds only the activation event"
         );

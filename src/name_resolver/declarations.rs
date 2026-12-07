@@ -446,8 +446,8 @@ pub(super) fn resolve_decl_stmt(
             stmt.span,
             stmt_attributes,
         ))),
-        StmtKind::ClassLikeActivate { name, kind, source_path } => Ok(Some(Stmt::with_attributes(
-            StmtKind::ClassLikeActivate { name: canonical_name_for_decl(namespace, name), kind: *kind, source_path: source_path.clone() },
+        StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive } => Ok(Some(Stmt::with_attributes(
+            StmtKind::ClassLikeActivate { name: canonical_name_for_decl(namespace, name), kind: *kind, source_path: source_path.clone(), starts_inactive: *starts_inactive },
             stmt.span,
             stmt_attributes,
         ))),

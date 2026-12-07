@@ -5708,3 +5708,40 @@ fn web_heap_debug_reports_after_each_request() {
     );
     assert!(diagnostics.contains("HEAP DEBUG: leak summary"), "no leak summary: {diagnostics:?}");
 }
+
+/// A class the closed world compiles only because it is a project class (nothing but
+/// `Compiler::class` names it, and no include reaches its file) is not declared in a `--web`
+/// request: `class_exists(..., false)` answers false, with no warning, as `php -n` does.
+#[test]
+fn web_root_only_class_is_not_declared_until_its_file_is_included() {
+    let dir = make_test_dir("web_root_only_class");
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#).unwrap();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Compiler.php"),
+        "<?php\nnamespace App;\nclass Compiler { public static function compile(Route $r): string { return 'compiled ' . $r->path; } }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/Route.php"),
+        "<?php\nnamespace App;\nclass Route {\n    private array $options;\n    public function __construct(public string $path, array $options = []) { $this->options = array_merge(['compiler_class' => Compiler::class], $options); }\n    public function compile(): string { $class = $this->options['compiler_class']; return $class::compile($this); }\n}\n",
+    )
+    .unwrap();
+    let source = "<?php\nspl_autoload_register(function (string $c): void { $f = __DIR__ . '/src/' . substr($c, 4) . '.php'; if (is_file($f)) { require $f; } });\nvar_dump(class_exists('App\\\\Compiler', false));\necho (new App\\Route('/blog'))->compile(), \"\\n\";\n";
+    let php = dir.join("app.php");
+    fs::write(&php, source).unwrap();
+    let mut cmd = Command::new(elephc_bin());
+    cmd.arg("build");
+    cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
+    cmd.env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir());
+    cmd.env("ELEPHC_CLOSED_WORLD", "1");
+    cmd.current_dir(&dir);
+    cmd.arg("--web").arg(&php);
+    let output = cmd.output().expect("failed to spawn elephc");
+    assert!(output.status.success(), "elephc build --web failed:\n{}", String::from_utf8_lossy(&output.stderr));
+    let bin = dir.join("app");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&bin, &addr, "1");
+    let response = http_get(&addr, "/");
+    assert_eq!(raw_response_body(&response), "bool(false)\ncompiled /blog\n", "{response}");
+}

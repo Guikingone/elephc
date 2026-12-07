@@ -862,8 +862,8 @@ fn propagate_stmt_in_source_mode(stmt: Stmt, env: ConstantEnv) -> (Stmt, Constan
             Stmt::new(StmtKind::ExternClassDecl { name, fields }, span),
             env,
         ),
-        StmtKind::ClassLikeActivate { name, kind, source_path } => (
-            Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path }, span),
+        StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive } => (
+            Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path, starts_inactive }, span),
             env,
         ),
         StmtKind::ExternGlobalDecl { name, c_type } => (

@@ -251,6 +251,7 @@ fn print_immediate(out: &mut String, data: &DataPool, immediate: &Immediate) {
             let _ = write!(out, " declaration[{}:{}:{}:{:?}:data[{}]]",
                 activation.source.as_raw(), activation.site.line, activation.site.col,
                 activation.kind, activation.name.as_raw());
+            if activation.starts_inactive { out.push_str(" inactive"); }
         }
         Immediate::UnresolvedSource(path) => {
             let _ = write!(out, " unresolved_source[{:?}]", path);
