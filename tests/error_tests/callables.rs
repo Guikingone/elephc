@@ -545,6 +545,18 @@ fn test_error_call_user_func_ref_param_requires_variable() {
     );
 }
 
+/// `call_user_func` passes its arguments by value, so a by-reference callback parameter over an
+/// array element is accepted: `php -n` prints "Warning: bump(): Argument #1 ($value) must be passed
+/// by reference, value given" and the script continues (the run-time result is pinned in
+/// `codegen::optimizer::memory_model_propagation`).
+#[test]
+fn test_error_call_user_func_ref_param_accepts_array_element() {
+    expect_php_accepts(
+        "<?php function bump(mixed &$value): void {} $a = [\"k\" => 1]; call_user_func(bump(...), $a[\"k\"]);",
+        "cannot bind an array element by reference through callable descriptor dispatch",
+    );
+}
+
 /// An instance-method first-class callable uses descriptor dispatch and applies the same guard.
 #[test]
 fn test_error_instance_method_fcc_ref_param_rejects_array_element() {
