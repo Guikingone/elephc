@@ -207,3 +207,23 @@ PHP);
     assert_eq!(out.stdout, expected);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A `static` slot owns its initializer's value once: retaining the plain result on top of the
+/// owned cell gave the slot two references and the request-end release returned only one.
+#[test]
+fn test_eval_static_initializer_is_released_once_at_request_end() {
+    let source = r#"<?php
+eval(<<<'PHP'
+function a() { static $s = "abc"; $s .= "x"; return $s; }
+function b() { static $s = [1]; $s[] = 2; return json_encode($s); }
+function c() { static $s = 1; return ++$s; }
+echo a(), a(), b(), b(), c(), c(), "\n";
+PHP);
+"#;
+    // php -n prints exactly this.
+    let expected = "abcxabcxx[1,2][1,2,2]23\n";
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

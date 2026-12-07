@@ -1301,6 +1301,14 @@ fn write_location(
             } else {
                 value
             };
+            // `scope_entry` reports a `static` as Borrowed because the ACTIVATION only borrows
+            // it; the slot is its owner, so a value written into it is owned. Writing it as
+            // Borrowed left the slot's final value unreleased at request end.
+            let ownership = if scope.static_alias_slot(&name).is_some() {
+                ScopeCellOwnership::Owned
+            } else {
+                ownership
+            };
             for replaced in set_scope_cell(context, scope, name, stored, ownership, values)? {
                 eval_release_value(context, values, replaced)?;
             }

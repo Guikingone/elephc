@@ -49,9 +49,10 @@ pub(in crate::interpreter) fn execute_static_var_stmt(
     if context.static_local(&function_name, name).is_none() {
         // Only the FIRST activation runs the initializer; every later one -- including a
         // recursive one already on the stack -- finds the slot and leaves it alone.
-        let value = eval_expr(init, context, scope, values)?;
-        // The slot outlives every activation, so it holds a reference of its own.
-        let value = values.retain(value)?;
+        // The slot outlives every activation, so it owns the initializer's value outright: an
+        // independent owned cell, stored once. Retaining the plain result on top of that gave
+        // the slot two references and the request-end release only gave one back.
+        let value = eval_owned_expr(init, context, scope, values)?;
         if let Some(replaced) =
             context.set_static_local(function_name.clone(), name.to_string(), value)
         {
