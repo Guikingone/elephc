@@ -75,6 +75,7 @@ mod weak_map_places;
 mod static_property_updates;
 use static_property_updates::{finish_static_compound_receiver, guard_static_compound_property_read};
 mod compat_preludes;
+pub(crate) use compat_preludes::by_reference_arity_helper;
 mod gradual_array_calls;
 mod function_calls;
 mod eval_barriers;

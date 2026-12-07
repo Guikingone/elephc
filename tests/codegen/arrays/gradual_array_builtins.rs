@@ -747,3 +747,29 @@ anything([3, 1, 2]);
         "3,1,2,\n3,1,2,\n3,1,2,\n",
     );
 }
+
+/// A builtin whose direct call is a prelude helper filling by-reference outputs (`exec`'s
+/// `$output`/`$result_code`, `str_replace()`'s `$count`) is the same call through a first-class
+/// callable or a string name. The wrapper passes every operand the builtin takes, and used to
+/// hand all of them to the one-operand raw runtime call ("exec expected 1 args, got 3"); the
+/// string-named `exec` also answered the untrimmed output instead of php's last line.
+/// Expected output is php -n's.
+#[test]
+fn test_by_reference_builtins_through_callables_match_php() {
+    assert_matches_php(
+        r##"<?php
+$f = exec(...);
+$r = $f("echo hi; echo there; exit 3", $o, $c);
+var_dump($r, $o, $c);
+var_dump($f("printf 'a\\nb  \\n'"));
+var_dump(call_user_func('exec', 'printf "x\ny  \n"'));
+var_dump(call_user_func_array('exec', ['echo z']));
+$s = str_replace(...);
+var_dump($s("a", "b", "aaa", $n), $n);
+var_dump(call_user_func('str_replace', 'a', 'b', 'aa'));
+$i = str_ireplace(...);
+var_dump($i("A", "b", "aAa", $m), $m);
+"##,
+        "string(5) \"there\"\narray(2) {\n  [0]=>\n  string(2) \"hi\"\n  [1]=>\n  string(5) \"there\"\n}\nint(3)\nstring(1) \"b\"\nstring(1) \"y\"\nstring(1) \"z\"\nstring(3) \"bbb\"\nint(3)\nstring(2) \"bb\"\nstring(3) \"bbb\"\nint(3)\n",
+    );
+}

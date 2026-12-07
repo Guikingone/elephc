@@ -681,12 +681,19 @@ fn wrapper_needs_full_lowering(name: &str, sig: &FunctionSig, kind: RuntimeCallW
         })
     };
     wrapper_lowers_as_checked_call(name, sig)
+        || wrapper_lowers_as_direct_helper_call(name, sig)
         || crate::builtins::registry::lookup(name).is_some_and(|def| matches!(
         def.spec.semantics.argument_lowering,
         crate::builtins::semantics::BuiltinArgumentLowering::WeakStringUnion { .. }
     )) || (runtime_function(crate::ir::RuntimeFnId::ArrayMerge) && sig.variadic.is_some())
         || (runtime_function(crate::ir::RuntimeFnId::Usort)
             && sig.params.first().is_some_and(|(_, ty)| ty.codegen_repr() == PhpType::Mixed))
+}
+
+/// Whether a builtin wrapper passes as many operands as a direct call that a prelude helper
+/// answers (by-reference outputs the raw runtime call cannot fill).
+fn wrapper_lowers_as_direct_helper_call(name: &str, sig: &FunctionSig) -> bool {
+    sig.variadic.is_none() && crate::ir_lower::by_reference_arity_helper(name, sig.params.len()).is_some()
 }
 
 /// Whether a builtin wrapper takes a `mixed` (or union) operand, which only the full lowering of
@@ -778,6 +785,15 @@ fn build_runtime_call_wrapper_function(
             let function = crate::ir_lower::lower_boxed_usort_callable(module, label, sig, strict_php);
             crate::ir::validate_function(&function).map_err(|error| {
                 CodegenIrError::invalid_module(format!("boxed sort callable wrapper: {error:?}"))
+            })?;
+            return Ok(function);
+        }
+        // A builtin whose direct call of this arity is a prelude helper filling by-reference
+        // outputs (`exec($c, $out, $code)`) is that direct call, not a raw runtime call.
+        if wrapper_lowers_as_direct_helper_call(name, sig) {
+            let function = crate::ir_lower::lower_direct_call_callable(module, label, name, sig, strict_php);
+            crate::ir::validate_function(&function).map_err(|error| {
+                CodegenIrError::invalid_module(format!("direct-call builtin callable wrapper: {error:?}"))
             })?;
             return Ok(function);
         }

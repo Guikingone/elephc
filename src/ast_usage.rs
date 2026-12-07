@@ -175,6 +175,18 @@ fn record_name(usage: &mut Usage, name: &str) {
         .insert(php_symbol_key(name.trim_start_matches('\\')));
 }
 
+/// A builtin named as a callable (first-class syntax or a string) is called through a wrapper
+/// that lowers as a direct call of every arity it passes; the prelude helpers those direct calls
+/// take (`exec`'s by-reference form) must be declared.
+fn record_callable_builtin_helpers(usage: &mut Usage, name: &str) {
+    let builtin = php_symbol_key(name.trim_start_matches('\\'));
+    for argc in 0..=4 {
+        if let Some(helper) = crate::ir_lower::by_reference_arity_helper(&builtin, argc) {
+            record_name(usage, helper);
+        }
+    }
+}
+
 /// Records one normalized PHP class name used by `new ClassName(...)`.
 fn record_class_name(usage: &mut Usage, name: &str) {
     usage
@@ -731,6 +743,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         }
         ExprKind::FirstClassCallable(CallableTarget::Function(name)) => {
             record_name(usage, name.as_str());
+            record_callable_builtin_helpers(usage, name.as_str());
             // `usort(...)` reaches the boxed sort at run time, which publishes through the
             // zend_sort prelude without any call shape naming it.
             if matches!(
@@ -990,6 +1003,9 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             // call does (`crate::ir_lower::lower_checked_builtin_callable`), so the array builtins
             // such a string can name keep their helpers.
             let builtin = value.trim_start_matches('\\').to_ascii_lowercase();
+            if expr.span.is_from_source() {
+                record_callable_builtin_helpers(usage, &builtin);
+            }
             if expr.span.is_from_source()
                 && elephc_builtin_contract::lookup(&builtin)
                     .is_some_and(|contract| contract.area == elephc_builtin_contract::Area::Array)

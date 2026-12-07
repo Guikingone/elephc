@@ -1362,6 +1362,22 @@ pub(super) fn lower_backend_gap_builtin_shape(
         ("stream_select", 4..=5) if !inside_stream_select => {
             crate::stream_select_prelude::STREAM_SELECT_NAME
         }
+        _ => match backend_gap_arity_helper(builtin.as_str(), args.len()) {
+            Some(helper) => helper,
+            None => return None,
+        },
+    };
+    Some(lower_function_call(
+        ctx,
+        &crate::names::Name::unqualified(helper),
+        args,
+        expr,
+    ))
+}
+
+/// The prelude helper a direct call of `builtin` with `argc` arguments is routed to by arity.
+fn backend_gap_arity_helper(builtin: &str, argc: usize) -> Option<&'static str> {
+    Some(match (builtin, argc) {
         ("levenshtein", 2) => crate::backend_gap_prelude::LEVENSHTEIN_TWO_ARG_NAME,
         ("str_replace", 4) => crate::str_replace_count_prelude::STR_REPLACE_COUNT_NAME,
         ("str_ireplace", 4) => crate::str_replace_count_prelude::STR_IREPLACE_COUNT_NAME,
@@ -1374,17 +1390,18 @@ pub(super) fn lower_backend_gap_builtin_shape(
         ("cli_set_process_title" | "setproctitle", 1) => {
             crate::backend_gap_prelude::CLI_SET_PROCESS_TITLE_NAME
         }
-        _ => match crate::stream_args_prelude::helper_for(builtin.as_str(), args.len()) {
-            Some(helper) => helper,
-            None => return None,
-        },
-    };
-    Some(lower_function_call(
-        ctx,
-        &crate::names::Name::unqualified(helper),
-        args,
-        expr,
-    ))
+        _ => return crate::stream_args_prelude::helper_for(builtin, argc),
+    })
+}
+
+/// The prelude helper a direct call of `builtin` takes when the call has `argc` operands and
+/// by-reference outputs the raw runtime lowering cannot fill (`exec($c, $out, $code)`,
+/// `str_replace(..., $count)`). A callable wrapper passing that many operands must lower as that
+/// direct call, not as a raw runtime call of a different arity.
+pub(crate) fn by_reference_arity_helper(builtin: &str, argc: usize) -> Option<&'static str> {
+    let by_ref = crate::types::first_class_callable_builtin_sig(builtin)
+        .is_some_and(|sig| sig.ref_params.iter().any(|by_ref| *by_ref));
+    if by_ref { backend_gap_arity_helper(builtin, argc) } else { None }
 }
 /// Folds a variadic `array_replace()` into the nested two-argument form it is defined as.
 ///

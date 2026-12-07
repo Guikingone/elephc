@@ -66,6 +66,27 @@ pub(crate) fn lower_boxed_usort_callable(
     )
 }
 
+/// Lowers `return name($a, $b, ...)` over the wrapper's parameters, so the wrapper takes the route
+/// a direct call of that arity takes (a prelude helper filling by-reference outputs).
+pub(crate) fn lower_direct_call_callable(
+    module: &mut Module,
+    label: &str,
+    name: &str,
+    signature: &FunctionSig,
+    strict_php: bool,
+) -> Function {
+    let span = Span::dummy();
+    let call = Expr::new(ExprKind::FunctionCall {
+        name: Name::unqualified(name),
+        args: signature.params.iter().map(|(param, _)| {
+            Expr::new(ExprKind::Variable(param.clone()), span)
+        }).collect(),
+    }, span);
+    lower_builtin_callable_body(
+        module, label, signature, strict_php, vec![Stmt::new(StmtKind::Return(Some(call)), span)],
+    )
+}
+
 /// Forwards the callable argument pack to `array_merge(...$args)`, which accepts any number of arrays.
 pub(crate) fn lower_array_merge_callable(
     module: &mut Module,

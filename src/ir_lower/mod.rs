@@ -40,7 +40,7 @@ pub(crate) use clone_overrides::driver_function_name as clone_override_driver_fu
 pub(crate) use function::{dynamic_constructor_thunk_name, dynamic_constructor_thunk_owner};
 pub(crate) use function::eval_native_default_helper_name;
 pub(crate) use function::is_reflection_default_helper;
-pub(crate) use function::{lower_array_merge_callable, lower_boxed_usort_callable, lower_prepared_builtin_callable, lower_checked_builtin_callable};
+pub(crate) use function::{lower_array_merge_callable, lower_boxed_usort_callable, lower_direct_call_callable, lower_prepared_builtin_callable, lower_checked_builtin_callable};
 mod ownership;
 mod object_boundaries;
 mod object_boundary_checks;
@@ -73,6 +73,7 @@ pub(crate) use expr::body_contains_eval_call;
 /// so they persist a scratch-backed result instead of handing the arena pointer to a caller.
 pub(crate) use expr::body_writes_local;
 pub(crate) use expr::runtime_call_string_is_fresh;
+pub(crate) use expr::by_reference_arity_helper;
 #[allow(unused_imports)] // used by the binary's pipeline only
 pub(crate) use program::module_runs_interpreted_code;
 #[allow(unused_imports)] // used by the binary's pipeline only
