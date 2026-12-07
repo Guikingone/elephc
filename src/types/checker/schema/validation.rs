@@ -792,6 +792,7 @@ pub(crate) fn validate_override_signature(
     parent_late_static_return: Option<&TypeExpr>,
     is_static: bool,
     parent_declaration_is_source: bool,
+    parent_abi_is_source: bool,
 ) -> Result<(), CompileError> {
     let kind = if is_static { "static method" } else { "method" };
     let class_name = class.name.as_str();
@@ -807,7 +808,7 @@ pub(crate) fn validate_override_signature(
         parent_sig,
         kind,
         "overriding",
-        parent_declaration_is_source && method.span.line != 0,
+        parent_abi_is_source && method.span.line != 0,
         method_parameter_widening(&method.name, is_static),
     )?;
     // A builtin parent's return type is TENTATIVE in php: overriding it with an incompatible one

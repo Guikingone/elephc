@@ -1770,3 +1770,31 @@ echo "done\n";
     );
     assert_eq!(out, "x\nbool(true)\nbool(false)\nx\nTypeError\ndone\n");
 }
+
+/// A program that asks for backtrace arguments gives every source method the hidden argument
+/// collector, but never a builtin's. An override of a builtin method whose php-src return type is
+/// hard (`DateTimeImmutable::setMicrosecond(): static`) is validated like source for its return,
+/// and must not be compared against a collector the builtin never carried (Symfony's `DatePoint`).
+/// php -n prints the expected text.
+#[test]
+fn test_override_of_builtin_hard_static_return_under_frame_capture() {
+    let out = compile_and_run(
+        r#"<?php
+final class DP extends \DateTimeImmutable
+{
+    public function setMicrosecond(int $microsecond): static
+    {
+        if ($microsecond < 0 || $microsecond > 999999) {
+            throw new \DateRangeError('range');
+        }
+        return parent::setMicrosecond($microsecond);
+    }
+}
+$bt = debug_backtrace();
+$d = new DP('2020-01-02 03:04:05');
+echo $d->setMicrosecond(123456)->format('u'), "\n";
+try { $d->setMicrosecond(-1); } catch (\DateRangeError $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "123456\nrange\n");
+}
