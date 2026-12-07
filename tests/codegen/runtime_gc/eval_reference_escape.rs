@@ -227,3 +227,80 @@ PHP);
     assert_eq!(out.stdout, expected);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A property bound by reference to an array element, through a by-reference argument or
+/// directly, owns the element's value once. The bind read the element as an OWNED value, handed
+/// it to the property storage (which retained its own) and never gave its own reference back.
+#[test]
+fn test_eval_property_reference_to_an_array_element_is_heap_clean() {
+    let source = r#"<?php
+eval(<<<'PHP'
+class Bag {
+    protected array $attributes = [];
+    public int $n = 0;
+    public function initialize(array &$attributes): void { $this->attributes = &$attributes; }
+    public function set(string $n, mixed $v): void { $this->attributes[$n] = $v; }
+}
+$s = ['k' => []];
+$bag = new Bag(); $bag->initialize($s['k']); $bag->set('a', 1);
+echo json_encode($s), "|";
+$t = ['k' => 5];
+$bag->n = &$t['k']; $t['k'] = 6;
+echo $bag->n, "\n";
+PHP);
+"#;
+    // php -n prints exactly this.
+    let expected = "{\"k\":{\"a\":1}}|6\n";
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A bag keeping `&$session[$key]` through a `$session = &$_SESSION` alias writes through to
+/// `$_SESSION` after the binding method returned, and releases everything it held.
+#[test]
+fn test_eval_reference_to_a_session_slot_is_heap_clean() {
+    let source = r#"<?php
+eval(<<<'PHP'
+class Bag {
+    protected array $attributes = [];
+    public function __construct(private string $key) {}
+    public function getStorageKey(): string { return $this->key; }
+    public function initialize(array &$attributes): void { $this->attributes = &$attributes; }
+    public function set(string $n, mixed $v): void { $this->attributes[$n] = $v; }
+    public function get(string $n): mixed { return $this->attributes[$n] ?? null; }
+}
+class Storage {
+    private array $bags = [];
+    public function register(Bag $bag): void { $this->bags[$bag->getStorageKey()] = $bag; }
+    public function load(?array &$session = null): void {
+        if (null === $session) {
+            $session = &$_SESSION;
+        }
+        foreach ($this->bags as $bag) {
+            $key = $bag->getStorageKey();
+            $session[$key] = isset($session[$key]) && \is_array($session[$key]) ? $session[$key] : [];
+            $bag->initialize($session[$key]);
+        }
+    }
+}
+$_SESSION = ['_attrs' => ['old' => 1]];
+$bag = new Bag('_attrs');
+$meta = new Bag('_meta');
+$st = new Storage();
+$st->register($bag);
+$st->register($meta);
+$st->load();
+$bag->set('new', 2);
+$meta->set('t', 3);
+echo json_encode($_SESSION), ' ', $bag->get('old'), "\n";
+PHP);
+"#;
+    // php -n prints exactly this.
+    let expected = "{\"_attrs\":{\"old\":1,\"new\":2},\"_meta\":{\"t\":3}} 1\n";
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

@@ -1384,6 +1384,12 @@ pub(super) fn eval_property_reference_bind_result(
         |values| values.property_set(object, &storage_property_name, value),
     );
     context.mark_dynamic_property_initialized(identity, &storage_property_name);
+    // An element or property target hands back an OWNED read (a variable or a cell lends a
+    // borrowed one). The overlay and the native property took their own references above, so
+    // this read's own is still ours to give back: keeping it leaked the bound value.
+    if !value.is_borrowed() {
+        values.release(value)?;
+    }
     Ok(())
 }
 
@@ -1418,7 +1424,7 @@ pub(super) fn eval_property_reference_target(
                 return Ok(EvalReferenceTarget::Cell { cell });
             }
         }
-        return Ok(target);
+        return Ok(anchor_global_alias_root(target, context));
     }
     if context.current_function().is_some() {
         if !generic_local_contracts(scope, source_name, context).is_empty() {
@@ -1438,6 +1444,47 @@ pub(super) fn eval_property_reference_target(
         scope: crate::scope::EvalScopeRef::new(scope),
         name: alias_name,
     })
+}
+
+/// Re-roots a reference target that names a `global` alias (or a superglobal alias such as
+/// `$session = &$_SESSION`) at the global itself.
+///
+/// A property alias outlives the activation that bound it. Its target names the caller's local
+/// by scope, and that scope is gone once the caller returns, so every later write through the
+/// property failed. The local was only ever a name for the global, which lives on.
+fn anchor_global_alias_root(
+    target: EvalReferenceTarget,
+    context: &ElephcEvalContext,
+) -> EvalReferenceTarget {
+    let global_root = |scope: crate::scope::EvalScopeRef, name: &str| -> Option<EvalReferenceTarget> {
+        let live = unsafe { scope.live_mut() }?;
+        let global_name = live.global_alias_target(name)?.to_string();
+        let global = unsafe { context.global_scope_ptr()?.as_mut() }?;
+        Some(EvalReferenceTarget::Variable {
+            scope: crate::scope::EvalScopeRef::new(global),
+            name: global_name,
+        })
+    };
+    match target {
+        EvalReferenceTarget::Variable { scope, name } => global_root(scope, &name)
+            .unwrap_or(EvalReferenceTarget::Variable { scope, name }),
+        EvalReferenceTarget::ArrayElement { scope, array_name, index } => {
+            match global_root(scope, &array_name) {
+                Some(root) => EvalReferenceTarget::NestedArrayElement {
+                    array_target: Box::new(root),
+                    index,
+                },
+                None => EvalReferenceTarget::ArrayElement { scope, array_name, index },
+            }
+        }
+        EvalReferenceTarget::NestedArrayElement { array_target, index } => {
+            EvalReferenceTarget::NestedArrayElement {
+                array_target: Box::new(anchor_global_alias_root(*array_target, context)),
+                index,
+            }
+        }
+        other => other,
+    }
 }
 
 /// Builds the hidden scope variable name that backs one property reference alias.
