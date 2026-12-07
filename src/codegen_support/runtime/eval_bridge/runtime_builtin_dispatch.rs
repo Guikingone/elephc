@@ -619,7 +619,7 @@ fn emit_aarch64_header_case(emitter: &mut Emitter) {
     emitter.instruction("cbz x21, __elephc_runtime_builtin_v1_unsupported");    // require at least the header line
     emitter.instruction("cmp x21, #3");                                         // accept at most line, replace and response code
     emitter.instruction("b.hi __elephc_runtime_builtin_v1_unsupported");        // reject unsupported arity
-    emitter.instruction("sub sp, sp, #16");                                     // scratch slots for the two staged integers
+    emitter.instruction("sub sp, sp, #32");                                     // scratch slots for the two staged integers and the owned line copy
     emitter.instruction("mov x9, #1");                                          // $replace defaults to true
     emitter.instruction("str x9, [sp]");                                        // stage the default replace flag
     emitter.instruction("str xzr, [sp, #8]");                                   // stage the default response code
@@ -636,12 +636,15 @@ fn emit_aarch64_header_case(emitter: &mut Emitter) {
     emitter.instruction("str x0, [sp, #8]");                                    // stage the response code
     emitter.label("__elephc_runtime_builtin_v1_header_line");
     emitter.instruction("ldr x0, [x20]");                                       // reload the borrowed boxed header line
-    emitter.instruction("bl __rt_mixed_cast_string");                           // x1/x2 = the line as a PHP string
+    emitter.instruction("bl __rt_mixed_cast_string");                           // x1/x2 = the line as a PHP string (a string cell hands back an owned copy)
+    emitter.instruction("str x1, [sp, #16]");                                   // keep the copy to release once the head took its own bytes
     emitter.instruction("mov x0, x1");                                          // line pointer as the first bridge argument
     emitter.instruction("mov x1, x2");                                          // line length as the second
     emitter.instruction("ldp x2, x3, [sp]");                                    // staged replace flag and response code
-    emitter.instruction("add sp, sp, #16");                                     // release the scratch slots
     emitter.instruction("bl __rt_header");                                      // edit the response head, or warn when output froze it
+    emitter.instruction("ldr x0, [sp, #16]");                                   // reload the line copy
+    emitter.instruction("add sp, sp, #32");                                     // release the scratch slots
+    emitter.instruction("bl __rt_heap_free");                                   // release it (a no-op for scratch-buffer text)
     emitter.bl_c("__elephc_eval_value_null");
     emitter.instruction("b __elephc_runtime_builtin_v1_result");                // transfer the boxed void result
 }
@@ -653,7 +656,7 @@ fn emit_x86_64_header_case(emitter: &mut Emitter) {
     emitter.instruction("jz __elephc_runtime_builtin_v1_unsupported_x86");      // reject an empty call
     emitter.instruction("cmp r13, 3");                                          // accept at most line, replace and response code
     emitter.instruction("ja __elephc_runtime_builtin_v1_unsupported_x86");      // reject unsupported arity
-    emitter.instruction("sub rsp, 16");                                         // scratch slots for the two staged integers (keeps alignment)
+    emitter.instruction("sub rsp, 32");                                         // scratch slots for the two staged integers and the owned line copy (keeps alignment)
     emitter.instruction("mov QWORD PTR [rsp], 1");                              // $replace defaults to true
     emitter.instruction("mov QWORD PTR [rsp + 8], 0");                          // the response code defaults to 0
     emitter.instruction("cmp r13, 2");                                          // was $replace supplied?
@@ -669,13 +672,16 @@ fn emit_x86_64_header_case(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rsp + 8], rax");                        // stage the response code
     emitter.label("__elephc_runtime_builtin_v1_header_line_x86");
     emitter.instruction("mov rax, QWORD PTR [r12]");                            // reload the borrowed boxed header line
-    emitter.instruction("call __rt_mixed_cast_string");                         // rax/rdx = the line as a PHP string
+    emitter.instruction("call __rt_mixed_cast_string");                         // rax/rdx = the line as a PHP string (a string cell hands back an owned copy)
+    emitter.instruction("mov QWORD PTR [rsp + 16], rax");                       // keep the copy to release once the head took its own bytes
     emitter.instruction("mov rdi, rax");                                        // line pointer as the first bridge argument
     emitter.instruction("mov rsi, rdx");                                        // line length as the second
     emitter.instruction("mov rdx, QWORD PTR [rsp]");                            // staged replace flag
     emitter.instruction("mov rcx, QWORD PTR [rsp + 8]");                        // staged response code
-    emitter.instruction("add rsp, 16");                                         // release the scratch slots
     emitter.instruction("call __rt_header");                                    // edit the response head, or warn when output froze it
+    emitter.instruction("mov rax, QWORD PTR [rsp + 16]");                       // reload the line copy
+    emitter.instruction("add rsp, 32");                                         // release the scratch slots
+    emitter.instruction("call __rt_heap_free");                                 // release it (a no-op for scratch-buffer text)
     emitter.bl_c("__elephc_eval_value_null");
     emitter.instruction("jmp __elephc_runtime_builtin_v1_result_x86");          // transfer the boxed void result
 }
