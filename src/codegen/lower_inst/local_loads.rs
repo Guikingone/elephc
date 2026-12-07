@@ -368,7 +368,7 @@ pub(super) fn load_ref_cell_local_to_result_as(
 ///
 /// While that slot holds the parameter's own cell pointer, the cell is an authenticated, live,
 /// retained managed cell for the whole activation, so each read can skip the allocator lookup.
-fn retained_parameter_owner_offset(
+pub(super) fn retained_parameter_owner_offset(
     ctx: &FunctionContext<'_>, slot: LocalSlotId,
 ) -> Result<Option<usize>> {
     let is_parameter = ctx.function.params.get(slot.as_raw() as usize).is_some();

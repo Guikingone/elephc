@@ -134,6 +134,8 @@ pub(super) fn emit(emitter: &mut Emitter) {
     abi::emit_frame_prologue(emitter, 16);
     abi::emit_branch_if_int_result_zero(emitter, none);
     shape_prefix(emitter);
+    // Only the cell's own identity is skipped; the payload word still goes through the allocator
+    // lookup below, because nothing proves it is never a stale or foreign pointer.
     abi::emit_jump(emitter, "__rt_reference_cell_canonical_payload");
     emitter.blank();
     emitter.label_global("__rt_reference_cell_canonical");

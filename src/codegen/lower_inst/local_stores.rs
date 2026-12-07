@@ -887,11 +887,27 @@ fn guard_property_reference_store(
     // The store target is always addressable here, including a raw stack slot, so loading the
     // slot word gives either the frame address or the managed cell pointer without dereferencing.
     let offset = ctx.local_offset(slot)?;
+    // A cell the frame retained (its owner slot still holds it) is an authenticated managed
+    // cell, so its header can be read directly: only a typed-property cell needs the guard call.
+    let owner = super::local_loads::retained_parameter_owner_offset(ctx, slot)?;
+    let skip = ctx.next_label("property_guard_skip");
+    let call = ctx.next_label("property_guard_call");
+    let flag = crate::codegen_support::runtime::property_ref_cells::PROPERTY_REFERENCE_CELL_FLAG;
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
             abi::load_at_offset(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), offset);
             abi::emit_pop_reg(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1));
+            if let Some(owner) = owner {
+                abi::load_at_offset(ctx.emitter, "x10", owner);
+                ctx.emitter.instruction("cmp x10, x0");                         // is the cell the one this frame retained?
+                ctx.emitter.instruction(&format!("b.ne {call}"));               // anything else takes the full guard
+                ctx.emitter.instruction("ldur x10, [x0, #-8]");                 // the retained cell's header
+                abi::emit_load_int_immediate(ctx.emitter, "x11", flag);
+                ctx.emitter.instruction("tst x10, x11");                        // does it carry the typed-property marker?
+                ctx.emitter.instruction(&format!("b.eq {skip}"));               // an ordinary cell needs no guard
+            }
+            ctx.emitter.label(&call);
             abi::emit_call_label(ctx.emitter, "__rt_property_reference_store_guard");
         }
         Arch::X86_64 => {
@@ -899,9 +915,20 @@ fn guard_property_reference_store(
             abi::load_at_offset(ctx.emitter, "r11", offset);
             ctx.emitter.instruction("mov rdi, r11");                            // pass the ref-cell address in the System V first argument
             abi::emit_pop_reg(ctx.emitter, "rsi");                             // pass the boxed source in the second argument
+            if let Some(owner) = owner {
+                abi::load_at_offset(ctx.emitter, "r10", owner);
+                ctx.emitter.instruction("cmp r10, rdi");                        // is the cell the one this frame retained?
+                ctx.emitter.instruction(&format!("jne {call}"));                // anything else takes the full guard
+                ctx.emitter.instruction("mov r10, QWORD PTR [rdi - 8]");        // the retained cell's header
+                abi::emit_load_int_immediate(ctx.emitter, "r9", flag);
+                ctx.emitter.instruction("test r10, r9");                        // does it carry the typed-property marker?
+                ctx.emitter.instruction(&format!("jz {skip}"));                 // an ordinary cell needs no guard
+            }
+            ctx.emitter.label(&call);
             abi::emit_call_label(ctx.emitter, "__rt_property_reference_store_guard");
         }
     }
+    ctx.emitter.label(&skip);
     ctx.load_value_to_result(value).map(|_| ())
 }
 
