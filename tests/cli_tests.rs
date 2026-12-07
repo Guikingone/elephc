@@ -1209,3 +1209,30 @@ fn scan_option_presence_is_what_counts() {
     assert!(help.contains("Usage: elephc scan"), "{help:.200}");
     assert!(help.contains("Advanced:"), "scan --help --all lost its appendix");
 }
+
+/// In a terminal, `scan --ascii` uses the word-shaped glyph set and the ASCII mid
+/// separator; a piped run stays decoration-free and byte-stable.
+#[test]
+#[cfg(unix)]
+fn scan_ascii_uses_word_glyphs_in_a_terminal() {
+    let dir = std::env::temp_dir().join(format!("elephc-cli-scan-ascii-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let source = dir.join("main.php");
+    std::fs::write(
+        &source,
+        "<?php\nfunction fetch_page(string $url) { $h = curl_init($url); return curl_exec($h); }\necho fetch_page('https://elephc.dev/');\n",
+    )
+    .expect("write fixture");
+    let source = source.to_str().expect("utf-8 temp path");
+
+    let pty = run_in_pty(&["scan", "--ascii", source]);
+    let visible = stdout(&pty);
+    assert!(visible.contains("> packages * 1"), "{visible}");
+    assert!(visible.contains("- package[") || visible.contains("- package "), "{visible}");
+
+    let piped = run(&["scan", source]);
+    let plain = stdout(&piped);
+    assert!(!plain.contains('\u{25b8}'), "piped runs carry no markers: {plain}");
+    assert!(plain.contains("packages \u{00b7} 1"), "{plain}");
+    std::fs::remove_dir_all(&dir).ok();
+}

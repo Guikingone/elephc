@@ -754,7 +754,7 @@ fn test_cli_scan_reports_unscannable_files_behind_a_broken_include() {
     assert!(!scanned.status.success(), "an unscannable closure fails the scan");
     assert_eq!(scanned.status.code(), Some(2));
     let stdout = String::from_utf8_lossy(&scanned.stdout);
-    assert!(stdout.contains("\u{25b8} unscannable \u{00b7} 2"), "{stdout}");
+    assert!(stdout.contains("unscannable \u{00b7} 2"), "{stdout}");
     assert!(
         stdout.contains("failed to parse: Expected '}'"),
         "{stdout}"
@@ -785,7 +785,7 @@ fn test_cli_scan_isolates_per_function_lowering_refusals() {
         .expect("failed to run elephc scan");
     assert_eq!(scanned.status.code(), Some(2), "lowering refusals fail the scan");
     let stdout = String::from_utf8_lossy(&scanned.stdout);
-    assert!(stdout.contains("\u{25b8} blockers \u{00b7} 2"), "{stdout}");
+    assert!(stdout.contains("blockers \u{00b7} 2"), "{stdout}");
     assert!(stdout.contains(":4:41]: Unsupported reference assignment"), "{stdout}");
     assert!(stdout.contains(":5:41]: Unsupported reference assignment"), "{stdout}");
 
@@ -839,7 +839,7 @@ fn test_cli_scan_reports_the_checker_bundle_and_exits_by_threshold() {
     assert!(!scanned.status.success(), "blockers must fail the scan");
     assert_eq!(scanned.status.code(), Some(2), "exit 2 under --fail-on=blocking");
     let stdout = String::from_utf8_lossy(&scanned.stdout);
-    assert!(stdout.contains("\u{25b8} blockers"), "{stdout}");
+    assert!(stdout.contains("blockers \u{00b7}"), "{stdout}");
     assert!(stdout.contains("Function 'a' return type expects int, got string"), "{stdout}");
     assert!(stdout.contains("Function 'b' return type expects string, got int"), "{stdout}");
     assert!(stdout.contains("exit 2 (--fail-on=blocking)"), "{stdout}");

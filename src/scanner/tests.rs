@@ -256,13 +256,13 @@ fn renderer_prints_sections_and_verdict() {
     };
     let text = report::render_text(&outcome, false, FailOn::Blocking);
     assert!(text.starts_with("Scan app.php\n"), "{text:?}");
-    assert!(text.contains("\u{25b8} packages \u{00b7} 1"), "{text:?}");
+    assert!(text.contains("packages \u{00b7} 1"), "{text:?}");
     assert!(text.contains("package[app.php:7:2]: iconv_mime_encode() requires the managed package(s): iconv"), "{text:?}");
-    assert!(text.contains("Result: 0 blockers · 0 unscannable · 0 stubs · 1 packages"), "{text:?}");
+    assert!(text.contains("Result: 1 package · 0 blockers · 0 unscannable · 0 stubs"), "{text:?}");
     assert!(text.contains("Compiles as: elephc build app.php\n"), "{text:?}");
     assert!(text.contains("Declare first: elephc native add iconv"), "{text:?}");
     assert!(!text.contains("--with-iconv"), "a package finding must not put a flag on the build line: {text:?}");
-    assert!(!text.contains("\u{25b8} blockers"), "{text:?}");
+    assert!(!text.contains("\nblockers \u{00b7}"), "an empty tier must not render a section: {text:?}");
 }
 
 /// A failed `--fail-on=blocking` scan leaves advisory findings at exit 0, and one proven

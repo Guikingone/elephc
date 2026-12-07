@@ -62,21 +62,27 @@ Scan app.php
   scope: full analysis (frontend + type checker) · capability sweep
 
 ▸ packages · 1
-• package[src/Http.php:14:5]: curl requires the managed package(s): curl
+• package[src/Http.php:14:5]: curl_* requires the managed package(s): curl
   help: declare it with 'elephc native add curl'
 
-Result: 0 blockers · 0 unscannable · 0 stubs · 1 packages
+Result: 1 package · 0 blockers · 0 unscannable · 0 stubs
 Compiles as: elephc build app.php
 Declare first: elephc native add curl
 exit 0 (--fail-on=blocking)
 ```
+
+Sections open with the tier a build meets first (`packages`), and the counts follow that
+order, singular when one finding carries the tier. Colors, glyphs and `--ascii` follow the
+same terminal policy as help and diagnostics: an interactive terminal gets the colored
+glyphs, section rules and `help:` lines, while a piped or `--color=never` report is
+byte-stable and decoration-free.
 
 ## Options
 
 | Option | Description |
 |---|---|
 | `--json PATH` / `--json=PATH` | Write the machine-readable report to `PATH` (stable `schema_version 1`) instead of only stdout. |
-| `--html PATH` / `--html=PATH` | Write the self-contained report page to `PATH`: the same payload as `--json`, rendered inline (no external asset), in the monitor page's conventions — severity chips that hide what does not match, a per-file sidebar sorted by severity, expandable rows carrying the site's source line and its `help:` hint, hash deep links (`#tier=…&file=…`), and light/dark themes. |
+| `--html PATH` / `--html=PATH` | Write the self-contained report page to `PATH`: the same payload as `--json`, rendered inline (no external asset), in the monitor page's conventions — the brand mark, an icon view switcher per tier, an overflow menu (views, Auto/Light/Dark theme, keyboard shortcuts), a per-file sidebar sorted by severity, expandable rows carrying the site's source line and its `help:` hint, hash deep links (`#tier=…&file=…`), and the verdict bar with the compile command, the required `elephc native add`, and the exit badge. |
 | `--fail-on KIND` / `--fail-on=KIND` | Exit `2` when findings reach this severity: `blocking` (default), `stub`, or `advisory` (any finding). |
 | `--target`, `--php-version`, `--with-*`, `--define`, `--ini` | Shared compile options, honored everywhere a capability decision reads them. Scan accepts build flags but refuses artifact options (`--web`, `--emit`, `--emit-ir`, `--emit-asm`, `--check`, `--source-map`, `--debug-info`, `--keep-symbols`, `--counters`, `--gc-stats`, the monitoring flags): a scan produces no artifact. |
 

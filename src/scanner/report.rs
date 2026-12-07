@@ -13,9 +13,9 @@
 //!   interactive terminal gets. Stripping ANSI from a decorated report reproduces the
 //!   plain report — the same contract the CLI help rendering keeps.
 //! - Tiers with no findings are omitted; the `Result:` line always carries every count.
-//! - Decoration follows `crate::progress::is_decorated()` and uses `console::style` with
-//!   the roles the current diagnostics use (red/yellow/dim), until the Ember terminal
-//!   styling layer (PR #2637) retints them through semantic roles.
+//! - Decoration follows `crate::progress::is_decorated()` and paints through the shared
+//!   `crate::terminal_style` roles and glyphs, so `--color` and `--ascii` affect the
+//!   report exactly as they affect help and diagnostics.
 
 use std::io::BufWriter;
 
@@ -35,7 +35,7 @@ fn section_label(tier: Tier) -> &'static str {
 /// has findings, so empty sections disappear from every renderer.
 fn groups(outcome: &Outcome) -> Vec<(Tier, Vec<&Finding>)> {
     let mut groups = Vec::new();
-    for tier in [Tier::Blocking, Tier::Unscannable, Tier::Stub, Tier::Package] {
+    for tier in [Tier::Package, Tier::Blocking, Tier::Unscannable, Tier::Stub] {
         let matches: Vec<&Finding> = outcome
             .findings
             .iter()
@@ -48,24 +48,24 @@ fn groups(outcome: &Outcome) -> Vec<(Tier, Vec<&Finding>)> {
     groups
 }
 
-/// Count text for the `Result:` line, in report order.
+/// Count text for the `Result:` line, in report order, with the label in the
+/// singular when one finding carries that tier.
 fn result_line(outcome: &Outcome) -> String {
     let counts: Vec<String> = vec![
-        (Tier::Blocking, "blockers"),
-        (Tier::Unscannable, "unscannable"),
-        (Tier::Stub, "stubs"),
-        (Tier::Package, "packages"),
+        (Tier::Package, "package", "packages"),
+        (Tier::Blocking, "blocker", "blockers"),
+        (Tier::Unscannable, "unscannable", "unscannable"),
+        (Tier::Stub, "stub", "stubs"),
     ]
     .into_iter()
-    .map(|(tier, label)| {
-        format!(
-            "{} {label}",
-            outcome
-                .findings
-                .iter()
-                .filter(|finding| finding.tier == tier)
-                .count()
-        )
+    .map(|(tier, one, many)| {
+        let count = outcome
+            .findings
+            .iter()
+            .filter(|finding| finding.tier == tier)
+            .count();
+        let label = if count == 1 { one } else { many };
+        format!("{count} {label}")
     })
     .collect();
     counts.join(" · ")
@@ -86,49 +86,77 @@ fn site_text(outcome: &Outcome, finding: &Finding) -> String {
     }
 }
 
-/// Writes the text report to stdout under the current decoration policy.
+/// Writes the text report to stdout under the current terminal policy.
 pub(crate) fn print_text(outcome: &Outcome, fail_on: FailOn) {
     use std::io::Write as _;
-    let _ = std::io::stdout()
-        .write_all(render_text(outcome, crate::progress::is_decorated(), fail_on).as_bytes());
+    let _ = std::io::stdout().write_all(
+        render_text(outcome, crate::progress::is_decorated(), fail_on).as_bytes(),
+    );
     let _ = std::io::stdout().flush();
 }
 
 /// Builds the full text report; shared by the printer and the layout tests.
-pub(super) fn render_text(outcome: &Outcome, decorated: bool, fail_on: FailOn) -> String {
+///
+/// Colors come from `terminal_style` roles (so `--color` and `NO_COLOR` apply exactly
+/// as they do to help and diagnostics), and `interactive` controls the decorations
+/// that only a terminal gets: glyphs, rules between sections and `help:` lines. Piped
+/// output is byte-stable.
+pub(super) fn render_text(outcome: &Outcome, interactive: bool, fail_on: FailOn) -> String {
     use std::fmt::Write as _;
+    use crate::terminal_style::{self, Glyph, Role};
+    let mid = if terminal_style::is_ascii() { "*" } else { "·" };
+    let marker = if terminal_style::is_ascii() { ">" } else { "\u{25b8}" };
+    let rule = if terminal_style::is_ascii() { "-" } else { "\u{2500}" };
+    let paint = terminal_style::paint;
     let mut text = String::new();
-    let _ = writeln!(text, "Scan {}", outcome.entry);
+    let _ = writeln!(text, "{}", paint(Role::Heading, &format!("Scan {}", outcome.entry)));
     let _ = writeln!(
         text,
-        "  {} files in the include closure · {} scanned · {} withheld",
-        outcome.files_scanned + outcome.files_withheld,
-        outcome.files_scanned,
-        outcome.files_withheld
+        "  {}",
+        paint(Role::Muted, &format!(
+            "{} files in the include closure {mid} {} scanned {mid} {} withheld",
+            outcome.files_scanned + outcome.files_withheld,
+            outcome.files_scanned,
+            outcome.files_withheld
+        ))
     );
     let _ = writeln!(
         text,
-        "  PHP {} · {} · strict_php {} · schema_version 1",
-        outcome.php,
-        outcome.target,
-        if outcome.strict_php { "on" } else { "off" }
+        "  {}",
+        paint(Role::Muted, &format!(
+            "PHP {} {mid} {} {mid} strict_php {} {mid} schema_version 1",
+            outcome.php,
+            outcome.target,
+            if outcome.strict_php { "on" } else { "off" }
+        ))
     );
     let _ = writeln!(
         text,
-        "  scope: full analysis (frontend + type checker) · capability sweep"
+        "  {}",
+        paint(Role::Muted, &format!(
+            "scope: full analysis (frontend + type checker) {mid} capability sweep"
+        ))
     );
     let _ = writeln!(text);
     for (index, (tier, tier_findings)) in groups(outcome).into_iter().enumerate() {
         if index > 0 {
             let _ = writeln!(text);
-            let _ = writeln!(text, "  {}", "\u{2500}".repeat(24));
+            if interactive {
+                let _ = writeln!(text, "  {}", paint(Role::Muted, &rule.repeat(24)));
+            }
         }
         let count = tier_findings.len();
-        let _ = writeln!(
-            text,
-            "{}",
-            console::style(format!("\u{25b8} {} · {count}", section_label(tier))).bold()
-        );
+        if interactive {
+            let _ = writeln!(
+                text,
+                "{} {}{}",
+                paint(Role::Brand, marker),
+                paint(Role::Heading, section_label(tier)),
+                paint(Role::Muted, &format!(" {mid} {count}"))
+            );
+        } else {
+            let _ = writeln!(text, "{} {mid} {count}", section_label(tier));
+        }
         for finding in tier_findings {
             let line = format!(
                 "{}[{}]: {}",
@@ -136,21 +164,36 @@ pub(super) fn render_text(outcome: &Outcome, decorated: bool, fail_on: FailOn) -
                 site_text(outcome, finding),
                 finding.message
             );
-            let _ = writeln!(text, "{}", painted_glyph_line(finding, &line, decorated));
-            if decorated {
+            let painted = match finding.tier {
+                Tier::Blocking => paint(Role::Error, &line),
+                Tier::Stub => paint(Role::Warning, &line),
+                Tier::Package => paint(Role::Link, &line),
+                Tier::Unscannable => paint(Role::Muted, &line),
+            };
+            let glyph = match finding.tier {
+                Tier::Blocking => Glyph::Cross,
+                Tier::Stub => Glyph::Warning,
+                Tier::Package | Tier::Unscannable => Glyph::Bullet,
+            };
+            if interactive {
+                let _ = writeln!(text, "{} {}", paint(Role::Muted, terminal_style::glyph(glyph)), painted);
+            } else {
+                let _ = writeln!(text, "{painted}");
+            }
+            if interactive {
                 if let Some(help) = help_line(outcome, finding) {
                     let _ = writeln!(
                         text,
                         "  {} {}",
-                        console::style("help:").blue(),
-                        console::style(help).dim()
+                        paint(Role::Link, "help:"),
+                        paint(Role::Muted, &help)
                     );
                 }
             }
         }
     }
     let _ = writeln!(text);
-    let _ = writeln!(text, "Result: {}", result_line(outcome));
+    let _ = writeln!(text, "{} {}", paint(Role::Heading, "Result:"), result_line(outcome));
     let flags: Vec<&str> = outcome
         .findings
         .iter()
@@ -163,36 +206,30 @@ pub(super) fn render_text(outcome: &Outcome, decorated: bool, fail_on: FailOn) -
             Remediation::Manual { .. } => None,
         })
         .collect();
-    if flags.is_empty() {
-        let _ = writeln!(text, "Compiles as: elephc build {}", outcome.entry);
+    let compile = if flags.is_empty() {
+        format!("elephc build {}", outcome.entry)
     } else {
-        let _ = writeln!(
-            text,
-            "Compiles as: elephc build {} {}",
-            outcome.entry,
-            flags.join(" ")
-        );
-    }
+        format!("elephc build {} {}", outcome.entry, flags.join(" "))
+    };
+    let _ = writeln!(text, "{} {compile}", paint(Role::Muted, "Compiles as:"));
     let packages = packages_needed(outcome);
     if !packages.is_empty() {
-        let _ = writeln!(text, "Declare first: elephc native add {}", packages.join(" "));
+        let _ = writeln!(
+            text,
+            "{} {}",
+            paint(Role::Muted, "Declare first:"),
+            format!("elephc native add {}", packages.join(" "))
+        );
     }
-    let _ = writeln!(text, "exit {} (--fail-on={})", exit_code(outcome, fail_on), fail_on_name(fail_on));
+    let code = exit_code(outcome, fail_on);
+    let exit_role = if code == 0 { Role::Success } else { Role::Error };
+    let _ = writeln!(
+        text,
+        "{} {}",
+        paint(exit_role, &format!("exit {code}")),
+        paint(Role::Muted, &format!("(--fail-on={})", fail_on_name(fail_on)))
+    );
     text
-}
-
-/// Glyph and color for one finding line under the current decoration policy.
-fn painted_glyph_line(finding: &Finding, line: &str, decorated: bool) -> String {
-    use console::Style;
-    if !decorated {
-        return line.to_string();
-    }
-    match finding.tier {
-        Tier::Blocking => format!("{} {}", Style::new().red().bold().apply_to("\u{2717}"), Style::new().red().bold().apply_to(line)),
-        Tier::Stub => format!("{} {}", Style::new().yellow().bold().apply_to("\u{26a0}"), Style::new().yellow().bold().apply_to(line)),
-        Tier::Package => format!("{} {}", Style::new().blue().apply_to("\u{2022}"), Style::new().blue().apply_to(line)),
-        Tier::Unscannable => format!("{} {}", Style::new().dim().apply_to("\u{2022}"), Style::new().dim().apply_to(line)),
-    }
 }
 
 /// The contextual `help:` text for one finding, matching the colorized diagnostic shape.
