@@ -4634,6 +4634,23 @@ pub(super) fn property_cell_serves_param(
         return false;
     }
     let boxed = |ty: PhpType| matches!(ty, PhpType::Mixed | PhpType::Union(_));
+    // A scalar-typed property bound to a scalar parameter keeps main's shape, a typed reference
+    // cell (`promote_local_property_ref_cell`) written back through the typed property store: php
+    // gives the reference the property's type source, so `int &$x` with `$x = "abc"` throws the
+    // `TypeError`, which the property's own untyped cell cannot enforce. Only a callee that KEEPS
+    // the reference (`__construct(private int &$total)`, recorded by the checker as a
+    // property-bound site) needs the shared cell.
+    if !boxed(param_ty.codegen_repr())
+        && super::ref_place_args::static_place_type(ctx, place).is_some_and(|ty| {
+            matches!(
+                ty.codegen_repr(),
+                PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::False
+            )
+        })
+        && !ctx.property_bound_promotion_is_authorized(place.span)
+    {
+        return false;
+    }
     boxed(param_ty.codegen_repr())
         || !super::ref_place_args::static_place_type(ctx, place)
             .is_some_and(|ty| boxed(ty.codegen_repr()))
