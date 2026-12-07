@@ -479,6 +479,8 @@ impl ElephcEvalScope {
             return owned_cell_except(previous, cell).into_iter().collect();
         }
 
+        // A target that owned a cell other aliases borrow passes it on before being rebound.
+        let target_transferred = self.hand_ownership_to_peer(&target, Some(cell));
         let previous_source = self.entries.insert(
             source,
             ScopeEntry::reference(cell, source_ownership, self.generation),
@@ -487,7 +489,10 @@ impl ElephcEvalScope {
             target,
             ScopeEntry::reference(cell, ScopeCellOwnership::Borrowed, self.generation),
         );
-        owned_cells_except([previous_source, previous_target], cell)
+        owned_cells_except(
+            [previous_source, if target_transferred { None } else { previous_target }],
+            cell,
+        )
     }
 
     /// Rebinds one reference variable to fresh storage without changing prior aliases.
@@ -497,12 +502,55 @@ impl ElephcEvalScope {
         cell: RuntimeCellHandle,
         ownership: ScopeCellOwnership,
     ) -> Option<RuntimeCellHandle> {
+        let name = name.into();
         self.bump_generation();
+        let transferred = self.hand_ownership_to_peer(&name, Some(cell));
         let previous = self.entries.insert(
-            name.into(),
+            name,
             ScopeEntry::reference(cell, ownership, self.generation),
         );
-        owned_cell_except(previous, cell)
+        if transferred {
+            None
+        } else {
+            owned_cell_except(previous, cell)
+        }
+    }
+
+    /// When `name` owns a reference cell that other names only borrow, makes the smallest such
+    /// peer the owner (as `unset_respecting_references` does) so replacing `name`'s entry cannot
+    /// release storage a peer still reads. Returns whether ownership moved.
+    fn hand_ownership_to_peer(&mut self, name: &str, new_cell: Option<RuntimeCellHandle>) -> bool {
+        let Some(previous) = self.entries.get(name).copied() else { return false; };
+        let flags = previous.flags();
+        let old_cell = previous.cell();
+        if !flags.is_visible()
+            || !flags.by_ref
+            || flags.ownership != ScopeCellOwnership::Owned
+            || new_cell == Some(old_cell)
+        {
+            return false;
+        }
+        let heir = self
+            .entries
+            .iter()
+            .filter(|(other, entry)| {
+                other.as_str() != name
+                    && entry.flags().is_visible()
+                    && entry.flags().by_ref
+                    && entry.cell() == old_cell
+            })
+            .map(|(other, _)| other.clone())
+            .min();
+        match heir {
+            Some(heir) => {
+                self.entries.insert(
+                    heir,
+                    ScopeEntry::reference(old_cell, ScopeCellOwnership::Owned, self.generation),
+                );
+                true
+            }
+            None => false,
+        }
     }
 
     /// Records the caller-side storage target for one by-reference local variable.
@@ -527,10 +575,15 @@ impl ElephcEvalScope {
         self.native_storage_types.remove(&name);
         if self.aot_visible_names.contains(&name) { self.native_detached_names.insert(name.clone()); }
         self.reference_targets.remove(&name);
+        let transferred = self.hand_ownership_to_peer(&name, None);
         let previous = self
             .entries
             .insert(name, ScopeEntry::unset(self.generation));
-        owned_cell(previous)
+        if transferred {
+            None
+        } else {
+            owned_cell(previous)
+        }
     }
 
     /// Marks a variable as unset while preserving ownership for remaining references.

@@ -2472,6 +2472,25 @@ PHP);
     assert_eq!(out, "{\"x\":[]}\n{\"x\":{\"y\":1}} {\"y\":1}\n{\"p\":{\"q\":2}}\n");
 }
 
+/// Rebinding the owner of a shared reference cell must not free the cell its peer still reads.
+///
+/// `$c =& $d` leaves `$c` owning the cell; `$c =& $c['x']` released it while `$d` borrowed it,
+/// and the next array allocation reused the address, so `$c['y'] = 1` landed in `$d`'s top level.
+#[test]
+fn test_eval_reference_rebind_keeps_the_peer_cell_alive() {
+    let out = compile_and_run(r###"<?php
+eval(<<<'PHP'
+$d = [];
+$c =& $d;
+$c['x'] = [];
+$c =& $c['x'];
+$c['y'] = 1;
+echo json_encode($d), "\n";
+PHP);
+"###);
+    assert_eq!(out, "{\"x\":{\"y\":1}}\n");
+}
+
 /// A bag that keeps `&$session[$key]` in a property writes through to `$_SESSION`.
 ///
 /// Symfony's `NativeSessionStorage::loadSession()` hands each bag a reference into `$_SESSION`;
