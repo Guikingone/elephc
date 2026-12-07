@@ -126,8 +126,6 @@ header input { padding: .35rem .6rem; border: 1px solid var(--border); border-ra
 .fnrow .sw.stub { background: #d6005e; }
 .fnrow .nm { min-width: 0; display: flex; flex-direction: column; }
 .fnrow .nm .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85rem; line-height: 1.25; }
-.fnrow .nm .m2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl;
-  text-align: left; color: var(--muted); font-size: .68rem; line-height: 1.3; }
 .fnrow .val { display: flex; flex-direction: column; align-items: flex-end; }
 .fnrow .val .pv { font-size: .8rem; font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* -- Findings panels. -- */
@@ -372,11 +370,10 @@ function renderFiles(filter) {
   $('#sortlabel').textContent = `${files.length} files · by severity`;
   $('#fnlist').innerHTML = files.map(file => {
     const info = byFile[file];
-    const [dir] = pathParts(file);
     const [_, base] = pathParts(file);
     return `<li><button class="fnrow ${filter.file === file ? 'sel' : ''}" data-file="${esc(file)}" title="${esc(file)}">
       <span class="sw ${info.status}"></span>
-      <span class="nm"><span class="n">${esc(base)}</span>${dir ? `<span class="m2">${esc(dir)}</span>` : ''}</span>
+      <span class="nm"><span class="n">${esc(base)}</span></span>
       <span class="val"><span class="pv">${info.n || ''}</span></span></button></li>`;
   }).join('');
 }
