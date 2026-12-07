@@ -139,6 +139,11 @@ pub(super) fn lower_class_pending(ctx: &mut FunctionContext<'_>, inst: &Instruct
     abi::emit_reserve_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
     ctx.load_string_value_to_regs(operand, ptr_reg, len_reg)?;
     abi::emit_call_label(ctx.emitter, "__rt_strtolower");
+    // `__rt_strtolower` returns an owned copy: keep it to give it back after the lookup.
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => ctx.emitter.instruction(&format!("str {}, [sp]", ptr_reg)), // the owned lowered copy
+        Arch::X86_64 => ctx.emitter.instruction(&format!("mov QWORD PTR [rsp], {}", ptr_reg)), // the owned lowered copy
+    }
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction(&format!("cbz {}, {}", len_reg, keep));     // an empty name has no leading backslash
@@ -200,6 +205,21 @@ pub(super) fn lower_class_pending(ctx: &mut FunctionContext<'_>, inst: &Instruct
         }
     }
     ctx.emitter.label(&done);
+    // Give the lowered copy back; the answer waits in the second stack slot.
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("str {}, [sp, #8]", result));      // keep the answer across the release
+            ctx.emitter.instruction("ldr x0, [sp]");                            // the owned lowered copy
+            ctx.emitter.instruction("bl __rt_decref_any");                      // give it back
+            ctx.emitter.instruction(&format!("ldr {}, [sp, #8]", result));      // restore the answer
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("mov QWORD PTR [rsp + 8], {}", result)); // keep the answer across the release
+            ctx.emitter.instruction("mov rax, QWORD PTR [rsp]");                // the owned lowered copy
+            ctx.emitter.instruction("call __rt_decref_any");                    // give it back
+            ctx.emitter.instruction(&format!("mov {}, QWORD PTR [rsp + 8]", result)); // restore the answer
+        }
+    }
     abi::emit_release_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
     store_if_result(ctx, inst)
 }

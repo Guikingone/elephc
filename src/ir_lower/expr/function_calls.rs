@@ -220,7 +220,7 @@ pub(super) fn lower_function_call(ctx: &mut LoweringContext<'_, '_>, name: &Name
             expr.span,
         );
         let name_value = super::lower_expr(ctx, &text);
-        return ctx.emit_value(
+        let pending = ctx.emit_value(
             Op::ClassPending,
             vec![name_value.value],
             None,
@@ -228,6 +228,9 @@ pub(super) fn lower_function_call(ctx: &mut LoweringContext<'_, '_>, name: &Name
             Op::ClassPending.default_effects(),
             Some(expr.span),
         );
+        // The string cast of a non-string receiver is an owned copy.
+        crate::ir_lower::ownership::release_if_owned(ctx, name_value, Some(expr.span));
+        return pending;
     }
     // An int-keyed hash read positionally (`...$a`, `vsprintf($f, $a)`) passes its values.
     let rewritten = super::int_keyed_hash_adapters::rewrite_function_call_args(ctx, name.as_str(), args);
