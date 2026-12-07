@@ -273,10 +273,10 @@ tr.open-row .chev { transform: rotate(90deg); }
   <button id="resetbtn" class="mrow mfirst"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg></span><span class="ml">Start over<em>All findings, no file, no search</em></span><kbd>r</kbd></button>
   <div class="mh">Views</div>
   <button class="mrow" data-tier=""><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></span><span class="ml">All findings<em>Every tier, grouped by severity</em></span><kbd>a</kbd></button>
+  <button class="mrow" data-tier="package"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-5 9 5-9 5zM3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg></span><span class="ml">Requires packages<em>Declare the managed native package</em></span><kbd>p</kbd></button>
   <button class="mrow" data-tier="blocking"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></span><span class="ml">Compile blockers<em>A full build is proven to fail here</em></span><kbd>b</kbd></button>
   <button class="mrow" data-tier="unscannable"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><path d="M4 4l16 16"/></svg></span><span class="ml">Unscannable<em>Withheld behind a broken file</em></span><kbd>u</kbd></button>
   <button class="mrow" data-tier="stub"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/></svg></span><span class="ml">Runtime stubs<em>Compiles, throws when reached</em></span><kbd>s</kbd></button>
-  <button class="mrow" data-tier="package"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-5 9 5-9 5zM3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg></span><span class="ml">Requires packages<em>Declare the managed native package</em></span><kbd>p</kbd></button>
   <div class="mh">Appearance</div>
   <div class="mrow mstatic"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></span><span class="ml">Theme</span>
     <span class="mseg" id="themeseg"></span>
@@ -325,14 +325,14 @@ const ICONS = {
 };
 const icon = name => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>';
 const TIERS = [
+  { key: 'package', title: 'Requires packages', head: 'pass', icon: 'package',
+    blurb: 'declare the managed package to build', kind: 'sites' },
   { key: 'blocking', title: 'Compile blockers', head: 'fail', icon: 'blocking',
     blurb: 'a full build is proven to fail here', kind: 'sites' },
   { key: 'unscannable', title: 'Unscannable', head: '', icon: 'unscannable',
     blurb: 'analysis withheld behind a broken file', kind: 'files' },
   { key: 'stub', title: 'Compiles, throws at run time', head: 'accent', icon: 'stub',
     blurb: 'these call sites compile and throw when reached', kind: 'sites' },
-  { key: 'package', title: 'Requires packages', head: 'pass', icon: 'package',
-    blurb: 'declare the managed package to build', kind: 'sites' },
 ];
 const TIER_BY_KEY = Object.fromEntries(TIERS.map(t => [t.key, t]));
 function pathParts(p) {
@@ -359,7 +359,7 @@ function highlightHelp(text) {
   let html = esc(text);
   const quoted = html.match(/'([^']*elephc [^']*)'/);
   if (quoted) {
-    html = html.replace(quoted[0], `'<code class="cmd">${quoted[1]}</code>'`);
+    html = html.replace(quoted[0], `<code class="cmd">${quoted[1]}</code>`);
     return html.replace(/(\(--[^)]*\))/, m =>
       '(' + m.slice(1, -1).replace(/(--[a-z-]+)/g, '<code class="cmd">$1</code>') + ')');
   }
@@ -568,11 +568,13 @@ document.addEventListener('keydown', ev => {
 });
 
 // -- Chrome and verdict bar. --
-$('#title').textContent = 'scan ' + DATA.entry;
+$('#title').textContent = 'scan ' + pathParts(DATA.entry)[1];
+$('#title').title = DATA.entry;
 $('#meta').textContent = `PHP ${DATA.profile.php} · ${DATA.profile.target} · strict_php ${DATA.profile.strict_php ? 'on' : 'off'} · ${DATA.files.scanned}/${DATA.files.total} files scanned`;
 const flags = [...new Set(DATA.findings.flatMap(f => f.remediation.flags || []))];
 const packages = [...new Set(DATA.findings.flatMap(f => f.remediation.packages || []))];
-$('#compile').textContent = 'elephc build ' + DATA.entry + (flags.length ? ' ' + flags.join(' ') : '');
+$('#compile').textContent = 'elephc build ' + pathParts(DATA.entry)[1] + (flags.length ? ' ' + flags.join(' ') : '');
+$('#compile').title = 'elephc build ' + DATA.entry + (flags.length ? ' ' + flags.join(' ') : '');
 if (packages.length) {
   $('#declarelabel').hidden = false;
   $('#declare').hidden = false;
