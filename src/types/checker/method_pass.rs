@@ -1608,6 +1608,14 @@ impl Checker {
         {
             return effective;
         }
+        // An INFERRED ancestor union (`array|assoc` from an untyped `return $r;`) is a storage
+        // fact, not a promise the override keeps: the override returns its own declared type
+        // boxed. Adopting the ancestor's concrete members made a caller typed at the override
+        // (`LineFormatter::format(): string`) read an array. Only a declared ancestor type is a
+        // contract; otherwise the override is a gradual boxed value.
+        if !ancestor.declared_return {
+            return PhpType::Mixed;
+        }
         ancestor.return_type.clone()
     }
 
