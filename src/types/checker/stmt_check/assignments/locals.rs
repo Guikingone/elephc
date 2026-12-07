@@ -651,6 +651,22 @@ pub(super) fn check_ref_assign(
                 promote_ref_call_property_argument(checker, arg, env)?;
             }
             let target_ty = checker.infer_type_with_assignment_effects(source, env)?;
+            // A reference to an untyped slot (getter over an untyped property, untyped
+            // parameter) is a boxed Mixed cell for its whole lifetime, so a later store of any
+            // type goes through it instead of being refused as a retype.
+            let untyped_return = match &source.kind {
+                ExprKind::MethodCall { method, .. } => {
+                    let sigs = checker.named_method_sigs(method);
+                    !sigs.is_empty() && sigs.iter().all(|sig| !sig.declared_return)
+                }
+                ExprKind::FunctionCall { name, .. } => checker
+                    .functions
+                    .get(name.as_str())
+                    .is_some_and(|sig| !sig.declared_return),
+                _ => false,
+            };
+            let target_ty = if untyped_return { PhpType::Mixed } else { target_ty };
+            target_has_boxed_ref_provenance = target_ty.codegen_repr() == PhpType::Mixed;
             env.insert(target.to_string(), target_ty);
             checker.active_ref_params.insert(target.to_string());
             clear_callable_metadata(checker, target);

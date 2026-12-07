@@ -2452,11 +2452,13 @@ function run(): void {
     echo $h->node->v, "|";
     $l =& $h->getLoose();
     $l = "text";
-    echo $h->loose, "\n";
+    echo $h->loose, "|";
+    $l = [1, 2];
+    echo count($l), "\n";
 }
 run();
 "#,
     );
     // php -n prints exactly this.
-    assert_eq!(out, "7|text\n");
+    assert_eq!(out, "7|text|2\n");
 }
