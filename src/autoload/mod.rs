@@ -338,14 +338,12 @@ fn run_collecting_included_on_compiler_stack(
         let mut declared = collect_declared_fqns(&program);
         seed_builtin_declared_fqns(&mut declared);
         let known_functions = collect_declared_functions(&program);
-        // A file the program already carries as a spliced `require_once` is not loaded a second
-        // time for a class it declares under an `if` (`declared` holds file-scope names only).
+        // A class the program already declares under an `if` (a spliced `require_once`, or a
+        // preload's kept guard) is not loaded again from the file that declares it: `declared`
+        // holds file-scope names only, so a second copy of the declaration joined the first.
         // Kept apart from `included`, which is handed on as the files the compiler claims: the
-        // runtime still has to run these includes itself.
-        let spliced: HashSet<PathBuf> = walk::collect_spliced_include_files(&program)
-            .into_iter()
-            .map(|path| crate::source::canonical(&path).unwrap_or(path))
-            .collect();
+        // runtime still has to run those includes itself.
+        let conditionally_declared = walk::collect_conditionally_declared_classes(&program);
         let mut reference_points = collect_reference_points(&program);
         reference_points.extend(
             dynamic_contracts::candidates(&program)
@@ -394,7 +392,10 @@ fn run_collecting_included_on_compiler_stack(
             }
             if let Some(path) = resolve_class(&fqn, registry) {
                 let canonical = crate::source::canonical(&path).unwrap_or(path);
-                if !spliced.contains(&canonical) && included.insert(canonical.clone()) {
+                if !conditionally_declared
+                    .contains(&(crate::names::php_symbol_key(&fqn), canonical.display().to_string()))
+                    && included.insert(canonical.clone())
+                {
                     let bundle = load_autoloaded_bundle(
                         &fqn,
                         &canonical,

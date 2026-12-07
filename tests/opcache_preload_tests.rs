@@ -1229,6 +1229,50 @@ fn a_stale_container_stub_beside_the_preload_loads_its_class_once() {
     }
 }
 
+/// A class the preload names whose file declares it in an `else` branch (Symfony's security-core
+/// `Authorization\ExpressionLanguage`, which shares its short name with the aliased class it
+/// extends) reaches the program once through the preload's kept guard. A class extending it then
+/// resolved to the same file through the autoloader, which loaded it a second time: "Duplicate
+/// class declaration". `php -n` prints `auth+base`.
+#[test]
+fn a_conditional_class_the_preload_names_is_not_autoloaded_a_second_time() {
+    let dir = make_test_dir("opcache_preload_conditional_class_once");
+    fs::create_dir_all(dir.join("Base")).unwrap();
+    fs::create_dir_all(dir.join("Auth")).unwrap();
+    fs::write(
+        dir.join("composer.json"),
+        r#"{"autoload":{"psr-4":{"Base\\":"Base/","Auth\\":"Auth/"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Base/EL.php"),
+        "<?php\nnamespace Base;\nclass EL { public function hi() { return 'base'; } }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("Auth/Prov.php"), "<?php\nnamespace Auth;\nclass Prov {}\n").unwrap();
+    fs::write(
+        dir.join("Auth/EL.php"),
+        "<?php\nnamespace Auth;\nuse Base\\EL as BaseEL;\nif (!class_exists(BaseEL::class)) {\n    throw new \\LogicException('no');\n} else {\n    class_exists(Prov::class);\n    class EL extends BaseEL { public function hi() { return 'auth+' . parent::hi(); } }\n}\n",
+    )
+    .unwrap();
+    let preload = dir.join("preload.php");
+    fs::write(
+        &preload,
+        "<?php\n$classes = [];\n$classes[] = 'Base\\EL';\n$classes[] = 'Auth\\EL';\n",
+    )
+    .unwrap();
+    let bin = compile_source(
+        &dir,
+        "user",
+        "<?php\nspl_autoload_register(function ($c) { $f = __DIR__ . '/' . str_replace('\\\\', '/', $c) . '.php'; if (is_file($f)) require_once $f; });\nclass Sub extends Auth\\EL {}\necho (new Sub)->hi(), \"\\n\";\n",
+        &[
+            "opcache.enable_cli=1".to_string(),
+            format!("opcache.preload={}", preload.display()),
+        ],
+    );
+    assert_eq!(run_binary(&bin), "auth+base\n");
+}
+
 /// One case of `a_stale_container_stub_beside_the_preload_loads_its_class_once`.
 fn assert_stale_container_stub_compiles(with_second_preload: bool) {
     let dir = make_test_dir(if with_second_preload {
