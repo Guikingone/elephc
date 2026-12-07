@@ -36,6 +36,7 @@ pub(crate) struct CompileThreadContext {
     compiling_for_web: bool,
     entry_script: String,
     throwable_message_boxed: bool,
+    open_world: bool,
 }
 
 impl CompileThreadContext {
@@ -57,6 +58,7 @@ impl CompileThreadContext {
             compiling_for_web: crate::superglobals::compiling_for_web(),
             entry_script: crate::superglobals::entry_script(),
             throwable_message_boxed: compilation_context::throwable_message_boxed(),
+            open_world: crate::types::instanceof_intersection::open_world(),
         }
     }
 
@@ -78,6 +80,7 @@ impl CompileThreadContext {
         crate::superglobals::set_compiling_for_web(self.compiling_for_web);
         crate::superglobals::set_entry_script(&self.entry_script);
         compilation_context::set_throwable_message_boxed(self.throwable_message_boxed);
+        crate::types::instanceof_intersection::set_open_world(self.open_world);
     }
 }
 
