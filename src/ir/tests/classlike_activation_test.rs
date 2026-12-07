@@ -95,7 +95,7 @@ fn classlike_activation_ast_preserves_names_and_source_without_reserving_symbol(
 }
 
 #[test]
-fn non_interface_activation_backend_fails_explicitly_on_all_targets_until_implemented() {
+fn non_interface_activation_backend_emits_on_all_targets() {
     use crate::codegen::platform::{AppleVariant, Arch, Platform, Target};
     for target in [
         Target::new(Platform::MacOS, Arch::AArch64),
@@ -109,8 +109,7 @@ fn non_interface_activation_backend_fails_explicitly_on_all_targets_until_implem
         let Some(Immediate::ClassLikeActivation(activation)) =
             &mut module.functions[0].instructions[0].immediate else { panic!("activation expected") };
         activation.kind = ClassLikeKind::Trait;
-        let error = crate::codegen::generate_user_asm_from_ir(&module, false, false)
-            .expect_err("activation must not silently disappear");
-        assert!(error.to_string().contains("class-like activation for Trait"), "{target:?}: {error}");
+        crate::codegen::generate_user_asm_from_ir(&module, false, false)
+            .unwrap_or_else(|error| panic!("{target:?}: trait activation must emit: {error}"));
     }
 }
