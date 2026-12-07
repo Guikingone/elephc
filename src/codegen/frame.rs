@@ -1260,6 +1260,9 @@ fn emit_shutdown_destructor_order(ctx: &mut FunctionContext<'_>) {
             || crate::superglobals::is_superglobal(&name)
             || matches!(name.as_str(), "argc" | "argv")
             || ctx.shared.uses_shared_ref_cell(ctx.module, &name)
+            // A `define()` constant keeps its raw value (an int, a string pointer) in the slot of
+            // the same name, not a boxed Mixed: every variable store boxes, `lower_define` does not.
+            || ctx.module.runtime_define_names.contains(name.trim_start_matches('\\'))
         {
             continue;
         }
