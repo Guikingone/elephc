@@ -242,7 +242,9 @@ fn test_named_mixed_property_writes_share_one_helper_per_name() {
         let defs = count_definitions(&asm, "_eir_shared_named_prop_set_");
         // A write through an untyped receiver is an erased write: each site calls the shared
         // erased-write function of its name, which calls that name's helper once.
-        let site_calls = count_calls(&asm, "erased_u_write");
+        // Only the per-name assign functions: every site also calls the one shared
+        // `erased_write@receiver_error` exit (non-object receiver), a different function.
+        let site_calls = count_calls(&asm, "erased_u_write_x40_assign");
         let helper_calls = count_calls(&asm, "_eir_shared_named_prop_set_");
         assert_eq!(defs, 2, "{target}: expected one helper per name, found {defs}");
         assert_eq!(site_calls, 8, "{target}: expected every site to call a shared function, found {site_calls}");
@@ -554,17 +556,35 @@ fn hierarchy_program(classes: usize) -> String {
 /// The instruction lines inside every function whose label starts with `prefix`.
 fn instructions_in_functions(asm: &str, prefix: &str) -> usize {
     let mut inside = false;
+    let mut enclosing: Vec<bool> = Vec::new();
     let mut count = 0;
     for line in asm.lines() {
+        // A deduplicated shared helper (`@helper key=` .. `@endhelper`, possibly nested) can sit
+        // inline in another body. Its own label is read like any function label (the measured
+        // shared bodies are themselves helpers), and when the region closes the enclosing
+        // function resumes instead of the count stopping at the helper's label.
+        if line.contains("@helper key=") {
+            enclosing.push(inside);
+            continue;
+        }
+        if line.contains("@endhelper") {
+            inside = enclosing.pop().unwrap_or(false);
+            continue;
+        }
         if !line.starts_with(' ') && !line.starts_with('\t') && line.ends_with(':') {
             let label = line.trim_end_matches(':');
-            if !label.starts_with("L_") && !label.starts_with(".L") && !label.starts_with("L") {
+            // A numeric label (`1:`) is a local label inside a function, not a function entry.
+            if !label.starts_with("L_")
+                && !label.starts_with(".L")
+                && !label.starts_with("L")
+                && !label.starts_with(|c: char| c.is_ascii_digit())
+            {
                 inside = label.starts_with(prefix);
             }
             continue;
         }
         let trimmed = line.trim_start();
-        if inside && !trimmed.is_empty() && !trimmed.starts_with('.') && !trimmed.starts_with(';') && !trimmed.starts_with('@') {
+        if inside && !trimmed.is_empty() && !trimmed.starts_with('.') && !trimmed.starts_with(';') && !trimmed.starts_with('#') && !trimmed.starts_with('@') {
             count += 1;
         }
     }

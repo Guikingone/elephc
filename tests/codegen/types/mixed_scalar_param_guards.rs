@@ -2032,3 +2032,88 @@ foreach ([true, 1.5, "ok", 3] as $v) {
          string|integer|"
     );
 }
+
+/// A runtime spread into a method an override replaces binds through the descriptor invoker,
+/// which names the call site php names (`, called in F on line N`) for a call written in the
+/// program, and none for a callback a builtin invokes. Expected output is `php -n` 8.5's.
+#[test]
+fn test_runtime_spread_into_an_overridden_method_names_the_call_site() {
+    let out = compile_and_run(
+        r#"<?php
+function box(mixed $v): mixed { return $v; }
+function side(): array { echo "side\n"; return [2]; }
+class A {
+    public function m(string $s, int ...$rest): string { return "A:" . $s; }
+}
+class B extends A {
+    public function m(string $s, int ...$rest): string { return "B:" . $s; }
+}
+function show(TypeError $e): void { echo str_replace(__FILE__, "F", $e->getMessage()), "\n"; }
+$o = new B();
+$a = new A();
+$v = box(null);
+try { echo $o->m($v, ...side()), "\n"; } catch (TypeError $e) { show($e); }
+try { echo $a->m($v, ...side()), "\n"; } catch (TypeError $e) { show($e); }
+try { echo array_map(fn($x) => $o->m($x), [$v])[0], "\n"; } catch (TypeError $e) { show($e); }
+$f = fn(string $s) => $s;
+try { echo $f($v), "\n"; } catch (TypeError $e) { show($e); }
+try { echo implode(",", array_map($f, [$v])), "\n"; } catch (TypeError $e) { show($e); }
+"#,
+    );
+    assert_eq!(out, "side\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 14\nside\nA::m(): Argument #1 ($s) must be of type string, null given, called in F on line 15\nB::m(): Argument #1 ($s) must be of type string, null given, called in F on line 16\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given, called in F on line 18\n{closure:F:17}(): Argument #1 ($s) must be of type string, null given\n");
+}
+
+/// An open callable (`$cb($v)` on an untyped parameter) and `call_user_func*()` name the call site
+/// in an argument `TypeError` like every call written in the program; `array_map()` does not.
+/// Expected output is `php -n` 8.5's.
+#[test]
+fn test_open_callable_and_call_user_func_name_the_call_site() {
+    let out = compile_and_run(
+        r#"<?php
+function need(int $n) { return $n; }
+class K { public function m(int $n) { return $n; } }
+function show(TypeError $e): void { echo str_replace(__FILE__, "F", $e->getMessage()), "\n"; }
+function run($cb, $v) { try { return $cb($v); } catch (TypeError $e) { show($e); } }
+function viaUser($cb, $v) { try { return call_user_func($cb, $v); } catch (TypeError $e) { show($e); } }
+function viaArray($cb, $v) { try { return call_user_func_array($cb, [$v]); } catch (TypeError $e) { show($e); } }
+function viaMap($cb, $v) { try { return array_map($cb, [$v]); } catch (TypeError $e) { show($e); } }
+$x = $argc > 5 ? 1 : "x";
+run('need', $x);
+run([new K, 'm'], $x);
+run(fn(int $n) => $n, $x);
+viaUser('need', $x);
+viaArray('need', $x);
+viaMap('need', $x);
+"#,
+    );
+    let tail = ", called in F on line";
+    let expected = format!(
+        "need(): Argument #1 ($n) must be of type int, string given{tail} 5\nK::m(): Argument #1 ($n) must be of type int, string given{tail} 5\n{{closure:F:12}}(): Argument #1 ($n) must be of type int, string given{tail} 5\nneed(): Argument #1 ($n) must be of type int, string given{tail} 6\nneed(): Argument #1 ($n) must be of type int, string given{tail} 7\nneed(): Argument #1 ($n) must be of type int, string given\n"
+    );
+    assert_eq!(out, expected);
+}
+
+/// A property write through an interface-typed receiver resolves on the object behind it, as php
+/// does: a class that lacks the name gets the deprecated dynamic property (or its `__set`, or the
+/// readonly class's `Error`), and a declared typed slot still checks the value.
+/// Expected output is `php -n` 8.5's.
+#[test]
+fn test_interface_receiver_write_to_a_property_the_object_lacks_follows_php() {
+    let out = compile_and_run_capture(
+        r#"<?php
+interface Root {}
+class Plain implements Root { public int $value = 1; }
+#[AllowDynamicProperties]
+class Dyn implements Root {}
+class Magic implements Root { public function __set($n, $v) { echo "set $n\n"; } }
+readonly class Frozen implements Root { public function __construct(public int $value = 1) {} }
+function write(Root $r): void { $r->extra = 5; echo isset($r->extra) ? "has\n" : "no\n"; }
+function writeTyped(Root $r): void { $r->value = "x"; }
+foreach ([new Plain, new Dyn, new Magic] as $o) { write($o); }
+try { write(new Frozen); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+try { writeTyped(new Plain); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert!(out.stdout.contains("has\nhas\nset extra\nno\nError: Cannot create dynamic property Frozen::$extra\nCannot assign string to property Plain::$value of type int\n"), "{}", out.stdout);
+    assert!(out.stderr.contains("Deprecated: Creation of dynamic property Plain::$extra is deprecated"), "{}", out.stderr);
+}

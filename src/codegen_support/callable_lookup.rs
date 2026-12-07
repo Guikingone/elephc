@@ -185,6 +185,56 @@ pub(crate) fn emit_string_lookup_table(
     })
 }
 
+/// Emits an open-addressed table of `(name, descriptor)` rows that keeps the FIRST row of each
+/// canonical name, so a lookup answers exactly what a first-match scan over the same rows did.
+///
+/// Rows whose canonical names agree (a name with and without its leading backslash, or two
+/// spellings that differ only in ASCII case) collapse to the earliest one. The table layout and
+/// the resolver are the ones `emit_string_lookup_table` uses for a large universe.
+pub(crate) fn emit_first_match_hashed_table(
+    data: &mut DataSection,
+    rows: &[(String, String)],
+) -> Result<StringLookupTable, String> {
+    let mut entries: Vec<StringLookupEntry> = Vec::with_capacity(rows.len());
+    let mut seen = std::collections::HashSet::new();
+    for (name, descriptor_label) in rows {
+        let key = canonical_name(name)?;
+        if seen.insert(key.clone()) {
+            entries.push(StringLookupEntry { key, descriptor_label: descriptor_label.clone() });
+        }
+    }
+    if entries.is_empty() {
+        return Err("runtime callable metadata table has no entries".to_string());
+    }
+    let capacity = (entries.len() * 2).next_power_of_two();
+    let mask = capacity - 1;
+    let mut buckets = vec![None; capacity];
+    for entry in entries {
+        let hash = fnv1a(&entry.key);
+        let mut index = hash as usize & mask;
+        while buckets[index].is_some() {
+            index = (index + 1) & mask;
+        }
+        buckets[index] = Some((hash, entry));
+    }
+    let mut words = Vec::with_capacity(capacity * 5);
+    for bucket in buckets {
+        if let Some((hash, entry)) = bucket {
+            let (key_label, key_len) = data.add_string(&entry.key);
+            words.extend([
+                DataWord::U64(hash),
+                DataWord::Symbol(key_label),
+                DataWord::U64(key_len as u64),
+                DataWord::Symbol(entry.descriptor_label),
+                DataWord::U64(0),
+            ]);
+        } else {
+            words.extend([DataWord::U64(0), DataWord::U64(0), DataWord::U64(0), DataWord::U64(0), DataWord::U64(0)]);
+        }
+    }
+    Ok(StringLookupTable::Hashed { label: data.add_words(words), mask })
+}
+
 /// Emits a deterministic table keyed by receiver class id and method name.
 pub(crate) fn emit_instance_lookup_table(
     data: &mut DataSection,

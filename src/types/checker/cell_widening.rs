@@ -160,9 +160,46 @@ impl Checker {
             && !self.cell_group_has_ref_variadic(name)
             && self.name_is_fixed_cell(name)
             && !self.cell_is_forced_mixed(name)
+            && !self.alias_group_holds_raw_array_ref_param(name)
             && !self
                 .non_variable_ref_targets
                 .contains(&(self.current_loop_storage_scope.clone(), name.to_string()))
+    }
+
+    /// Returns whether `name`, or a name `$a = &$b` links it to, is a by-reference parameter that
+    /// arrives as a raw array (a by-reference variadic collector). Its slot is part of the call
+    /// ABI, so the group's cell stays a raw-array cell: boxing it `Mixed` left the parameter
+    /// reading `null` (`$alias =& $items; $alias['k'] = 1;`).
+    fn alias_group_holds_raw_array_ref_param(&self, name: &str) -> bool {
+        if self.raw_array_ref_params.is_empty() {
+            return false;
+        }
+        let scope = &self.current_loop_storage_scope;
+        let mut group: Vec<&str> = vec![name];
+        let mut index = 0;
+        while index < group.len() {
+            let current = group[index];
+            index += 1;
+            if self.raw_array_ref_params.contains(current) {
+                return true;
+            }
+            for (pair_scope, a, b) in &self.ref_alias_pairs {
+                if pair_scope != scope {
+                    continue;
+                }
+                let other = if a == current {
+                    b
+                } else if b == current {
+                    a
+                } else {
+                    continue;
+                };
+                if !group.contains(&other.as_str()) {
+                    group.push(other.as_str());
+                }
+            }
+        }
+        false
     }
 
     /// Returns whether storing `stored` into the cell `name` holds as `existing` cannot be done

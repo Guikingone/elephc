@@ -156,6 +156,7 @@ impl Checker {
             active_ref_params: HashSet::default(),
             element_reference_sources: HashSet::default(),
             untyped_ref_params: HashSet::default(),
+            raw_array_ref_params: HashSet::default(),
             active_external_ref_bindings: HashSet::default(),
             active_globals: HashSet::default(),
             // Filled by `check_types_impl` from the whole program before the first walk; an empty

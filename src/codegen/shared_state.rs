@@ -380,6 +380,9 @@ pub(crate) struct SharedCodegenState {
     /// Requested guard helpers whose bodies have not been emitted yet. They are emitted right
     /// after the body that asked, never in the middle of it; see `drain_property_guard_helpers`.
     property_guard_pending: Vec<PendingPropertyGuard>,
+    /// Instance-method descriptor entry wrappers requested and not yet written; they are emitted
+    /// at the function boundary, with the guard helpers, never inside the asking body.
+    instance_method_entry_pending: Vec<PendingInstanceMethodEntry>,
     /// Keys of the runtime-name property helpers this state has already requested.
     dynamic_prop_requested: HashSet<String>,
     /// Requested runtime-name property helpers whose bodies are not emitted yet.
@@ -494,6 +497,18 @@ pub(crate) struct PendingDynamicPropHelper {
     pub(crate) kind: DynamicPropHelperKind,
     /// The php scope class the helper resolves visibility from.
     pub(crate) scope: Option<String>,
+}
+
+/// One instance-method descriptor entry wrapper waiting for its body to be emitted.
+#[derive(Clone, Debug)]
+pub(crate) struct PendingInstanceMethodEntry {
+    /// Cache key: everything the wrapper's code depends on.
+    pub(crate) key: String,
+    /// Entry symbol, derived from the key.
+    pub(crate) label: String,
+    pub(crate) class_name: String,
+    pub(crate) method_key: String,
+    pub(crate) visible_arg_types: Vec<PhpType>,
 }
 
 /// One typed-property guard helper waiting for its body to be emitted.
@@ -1045,6 +1060,7 @@ impl SharedCodegenState {
             op_outline: Default::default(),
             property_guard_requested: HashSet::default(),
             property_guard_pending: Vec::new(),
+            instance_method_entry_pending: Vec::new(),
             dynamic_prop_requested: HashSet::default(),
             dynamic_prop_pending: Vec::new(),
             postponed_helpers: Vec::new(),
@@ -1376,6 +1392,30 @@ impl SharedCodegenState {
     /// The instruction sequences this worker has seen.
     pub(super) fn op_outline_state(&mut self) -> &mut super::op_outline::OpOutlineState {
         &mut self.op_outline
+    }
+
+    /// Queues the instance-method descriptor entry wrapper `key` for emission after the current
+    /// function. The caller has already won `first_keyed_helper_emission(key)`.
+    pub(crate) fn request_instance_method_entry(
+        &mut self,
+        key: &str,
+        label: &str,
+        class_name: &str,
+        method_key: &str,
+        visible_arg_types: &[PhpType],
+    ) {
+        self.instance_method_entry_pending.push(PendingInstanceMethodEntry {
+            key: key.to_string(),
+            label: label.to_string(),
+            class_name: class_name.to_string(),
+            method_key: method_key.to_string(),
+            visible_arg_types: visible_arg_types.to_vec(),
+        });
+    }
+
+    /// Takes the entry wrappers requested since the last drain.
+    pub(crate) fn take_pending_instance_method_entries(&mut self) -> Vec<PendingInstanceMethodEntry> {
+        std::mem::take(&mut self.instance_method_entry_pending)
     }
 
     /// Takes the guard helpers requested since the last drain.

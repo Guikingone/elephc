@@ -465,9 +465,17 @@ pub(super) fn lower_static_method_call_bound(
             .or_else(|| lexical_instance_static_call_signature(ctx, receiver, dispatch_method))
     }
     .cloned();
+    // The preparation checks a `mixed` variable bound to a scalar by-reference parameter, and
+    // its `TypeError` names the callee.
+    let prepare_class = static_receiver_class_name(ctx, receiver)
+        .unwrap_or_else(|| receiver_name(receiver).to_string());
+    let prepare_description = ctx.call_description.replace(
+        super::scalar_param_guards::method_guard_description(ctx, &prepare_class, dispatch_method, true),
+    );
     let prepared = sig.as_ref().and_then(|signature| {
         ref_place_args::prepare_ref_place_args(ctx, signature, call_args)
     });
+    ctx.call_description = prepare_description;
     let call_args = prepared
         .as_ref()
         .map(|(call_args, _)| call_args.as_slice())

@@ -433,6 +433,9 @@ impl Checker {
             pre_bound_own_storage,
             &decl.body,
             |checker| {
+                if let (Some(variadic), true) = (&decl.variadic, decl.variadic_by_ref) {
+                    checker.raw_array_ref_params.insert(variadic.clone());
+                }
                 checker.boxed_parameter_locals.extend(decl.params.iter().enumerate()
                     .filter(|(index, _)| decl.param_types.get(*index).is_none_or(Option::is_none))
                     .map(|(_, name)| name.clone()));

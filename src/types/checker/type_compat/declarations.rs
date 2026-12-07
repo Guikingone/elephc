@@ -1003,6 +1003,12 @@ impl Checker {
             .collect();
         let saved_untyped_ref_params =
             std::mem::replace(&mut self.untyped_ref_params, untyped_ref_params);
+        // Only a by-reference VARIADIC collector is a raw array whose slot is part of the call
+        // ABI; its body walk inserts the name itself. A plain `array &$x` is not listed: its cell
+        // is widened by the program-wide pre-pass when a store needs it, and a closure capture
+        // may box it (`use (&$options)` storing null).
+        let saved_raw_array_ref_params =
+            std::mem::replace(&mut self.raw_array_ref_params, Default::default());
         let saved_local_binding_scope = self.enter_local_binding_scope(param_names);
         self.definitely_bound_locals.extend(pre_bound_own_storage.keys().cloned());
         if self.current_class.is_some() { self.definitely_bound_locals.insert("this".to_string()); }
@@ -1075,6 +1081,7 @@ impl Checker {
         self.active_ref_params = saved_ref_params;
         self.element_reference_sources = saved_element_reference_sources;
         self.untyped_ref_params = saved_untyped_ref_params;
+        self.raw_array_ref_params = saved_raw_array_ref_params;
         self.active_external_ref_bindings = saved_external_ref_bindings;
         self.active_globals = saved_globals;
         self.active_statics = saved_statics;

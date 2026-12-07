@@ -394,12 +394,16 @@ impl Checker {
                         .copied()
                         .unwrap_or(false)
                     {
-                        self.require_strict_types_param_binding(
+                        // A mismatch php throws when the call runs is recorded; no later
+                        // compile-time check may refuse the same argument.
+                        let deferred = self.require_strict_types_param_binding_deferred(
                             expected_ty,
                             &actual_ty,
-                            arg.span,
+                            arg,
                             &format!("Function '{}' variadic parameter ${}", name, vname),
+                            param_idx + 1,
                         )?;
+                        if !deferred {
                         self.require_declared_callable_variadic_arg(
                             expected_ty,
                             &actual_ty,
@@ -424,6 +428,7 @@ impl Checker {
                                 .unwrap_or(false),
                             0,
                         )?;
+                        }
                     } else {
                         self.require_declared_callable_variadic_arg(
                             expected_ty,

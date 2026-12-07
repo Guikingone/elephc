@@ -900,6 +900,41 @@ pub(crate) fn lower_indexed_array_spread_into_array(
     }
 }
 
+/// Reads an `iterable` or object spread source as the array of the values it yields.
+///
+/// `iterator_to_array($source, $keep_keys)` accepts an array as well as a Traversable, so one call
+/// covers every runtime shape of an `iterable`. A call's spread keeps the keys (its string keys
+/// name parameters); an array literal's spread wants the plain list.
+pub(super) fn iterable_spread_source_to_array(
+    ctx: &mut LoweringContext<'_, '_>,
+    source: LoweredValue,
+    keep_keys: bool,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let keep_keys = ctx.emit_value(
+        Op::ConstBool,
+        Vec::new(),
+        Some(Immediate::Bool(keep_keys)),
+        PhpType::Bool,
+        Op::ConstBool.default_effects(),
+        Some(span),
+    );
+    let list = ctx.emit_value(
+        Op::RuntimeCall,
+        vec![source.value, keep_keys.value],
+        Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::Function(
+            crate::ir::RuntimeFnId::IteratorToArray,
+        ))),
+        PhpType::Array(Box::new(PhpType::Mixed)),
+        crate::ir::RuntimeFnId::IteratorToArray.effects(),
+        Some(span),
+    );
+    if ctx.value_is_owning_temporary(source) {
+        crate::ir_lower::ownership::release_if_owned(ctx, source, Some(span));
+    }
+    list
+}
+
 /// Unboxes a gradual spread source after checking that its active runtime value is indexed-array storage.
 pub(super) fn narrow_gradual_indexed_spread_source(
     ctx: &mut LoweringContext<'_, '_>,
@@ -913,28 +948,7 @@ pub(super) fn narrow_gradual_indexed_spread_source(
     // into variadic constructors (`new Patterns(...Uninflected::getSingular())`); the spread loop
     // read the object as an array and the lowering was refused.
     if matches!(source_ty, PhpType::Object(_) | PhpType::Iterable) {
-        let keep_keys = ctx.emit_value(
-            Op::ConstBool,
-            Vec::new(),
-            Some(Immediate::Bool(false)),
-            PhpType::Bool,
-            Op::ConstBool.default_effects(),
-            Some(span),
-        );
-        let list = ctx.emit_value(
-            Op::RuntimeCall,
-            vec![source.value, keep_keys.value],
-            Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::Function(
-                crate::ir::RuntimeFnId::IteratorToArray,
-            ))),
-            PhpType::Array(Box::new(PhpType::Mixed)),
-            crate::ir::RuntimeFnId::IteratorToArray.effects(),
-            Some(span),
-        );
-        if ctx.value_is_owning_temporary(source) {
-            crate::ir_lower::ownership::release_if_owned(ctx, source, Some(span));
-        }
-        return list;
+        return iterable_spread_source_to_array(ctx, source, false, span);
     }
     // A hash spreads its values in order (string keys only matter in a call's named spread, which
     // does not come here). The indexed loop below reads slots, so the hash is listed first:

@@ -1950,13 +1950,21 @@ impl Checker {
                             arg.span,
                             &context,
                         ) {
-                            if self.defer_definite_param_mismatch(
+                            // A call through a descriptor binds by the callee's own parameter
+                            // numbers too: php throws the same TypeError when the call runs.
+                            let outer_position = self.binding_position;
+                            if descriptor_invocation {
+                                self.binding_position = param_idx + 1;
+                            }
+                            let deferred = self.defer_definite_param_mismatch(
                                 &strict_ty,
                                 &actual_ty,
                                 arg,
                                 &context,
                                 supplied_reference,
-                            ) {
+                            );
+                            self.binding_position = outer_position;
+                            if deferred {
                                 // php binds this argument when the call RUNS and throws there.
                                 param_idx += 1;
                                 continue;
@@ -2169,14 +2177,17 @@ impl Checker {
                             0,
                         )?;
                     } else {
-                        if declared_variadic {
-                            self.require_strict_types_param_binding(
+                        // A mismatch php throws when the call runs is recorded; no later
+                        // compile-time check may refuse the same argument.
+                        let deferred = declared_variadic
+                            && self.require_strict_types_param_binding_deferred(
                                 expected_ty,
                                 &actual_ty,
-                                arg.span,
+                                arg,
                                 &format!("{} variadic parameter ${}", callee_desc, vname),
+                                param_idx + 1,
                             )?;
-                        }
+                        if !deferred {
                         self.require_declared_callable_variadic_arg(
                             expected_ty,
                             &actual_ty,
@@ -2191,6 +2202,7 @@ impl Checker {
                             arg.span,
                             &format!("{} variadic parameter ${}", callee_desc, vname),
                         )?;
+                        }
                     }
                     // Same list-to-hash rule as a regular declared parameter: a collected list
                     // is rebuilt as the element hash, or refused when no conversion exists.

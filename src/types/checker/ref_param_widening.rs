@@ -104,9 +104,28 @@ impl Checker {
                 self.collect_widened_ref_params(&key, &params, &method.body, &mut widened);
             }
         }
+        self.widen_dynamic_target_scalar_ref_params(program, classes, &mut widened);
+        let after_stores = widened.len();
+        self.widen_overflowing_int_ref_params(program, classes, &mut widened);
+        let after_overflow = widened.len();
         let (escaping, property_bound) =
             self.propagate_widened_ref_params(program, classes, &mut widened);
+        let after_propagation = widened.len();
         widen_override_families(classes, &mut widened);
+        if std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+            for (index, (scope, param)) in widened.iter().enumerate() {
+                let stage = if index < after_stores {
+                    "store"
+                } else if index < after_overflow {
+                    "overflow"
+                } else if index < after_propagation {
+                    "forwarded"
+                } else {
+                    "override-family"
+                };
+                eprintln!("[ref-widen-stage] {stage} {scope} ${param}");
+            }
+        }
         // A parameter forwarded into a property-bound one carries the same cell, so its callers
         // must hand over a managed cell too.
         for (scope, param) in property_bound {
@@ -141,6 +160,111 @@ impl Checker {
             self.widened_ref_params
                 .insert((folded_scope_key(&scope), param.clone()));
             self.widened_ref_param_decls.push((scope, param));
+        }
+    }
+
+    /// Widens the `int &$p` / `float &$p` parameters of a function the program can reach by NAME
+    /// at run time (a string literal naming it, or a first-class callable).
+    ///
+    /// A dynamic call hands the callee the caller's own cell whatever its static type is
+    /// (`$fn = 'f'; $v = "7"; $fn($v)`), and php binds it through the parameter's coercion rules,
+    /// rewriting the variable. A raw int cell cannot take that (the callee read the string's
+    /// pointer as an int), so those callees get the boxed cell their entry guard converts in
+    /// place. Functions never named dynamically keep their raw cells.
+    fn widen_dynamic_target_scalar_ref_params(
+        &self,
+        program: &Program,
+        classes: &[FlattenedClass],
+        widened: &mut Vec<(String, String)>,
+    ) {
+        let mut names: crate::fast_hash::FastSet<String> = crate::fast_hash::FastSet::default();
+        // Method names a callable can reach: `[$o, 'm']` / `'C::m'` strings and `$o->m(...)` /
+        // `C::m(...)`. A method is matched by NAME alone (any class), which errs towards
+        // widening.
+        let mut method_names: crate::fast_hash::FastSet<String> =
+            crate::fast_hash::FastSet::default();
+        crate::parser::ast::visit::walk_nodes(program, &mut |node| {
+            if let crate::parser::ast::visit::Node::Expr(expr) = node {
+                match &expr.kind {
+                    ExprKind::StringLiteral(text) => {
+                        names.insert(php_symbol_key(text.trim_start_matches('\\')));
+                        method_names.insert(php_symbol_key(
+                            text.rsplit_once("::").map_or(text.as_str(), |(_, method)| method),
+                        ));
+                    }
+                    ExprKind::FirstClassCallable(target) => match target {
+                        crate::parser::ast::CallableTarget::Function(name) => {
+                            names.insert(php_symbol_key(name.as_str().trim_start_matches('\\')));
+                        }
+                        crate::parser::ast::CallableTarget::StaticMethod { method, .. }
+                        | crate::parser::ast::CallableTarget::Method { method, .. } => {
+                            method_names.insert(php_symbol_key(method));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        });
+        for class in classes {
+            for method in &class.methods {
+                if !method.has_body || !method_names.contains(&php_symbol_key(&method.name)) {
+                    continue;
+                }
+                let scope = format!("{}::{}", class.name, method.name);
+                for (param, type_expr, _, by_ref) in &method.params {
+                    if !*by_ref {
+                        continue;
+                    }
+                    let Some(type_expr) = type_expr else { continue };
+                    let Ok(declared) = self.resolve_type_expr(type_expr, Span::dummy()) else {
+                        continue;
+                    };
+                    if matches!(declared, PhpType::Int | PhpType::Float)
+                        && !widened.iter().any(|(s, p)| *s == scope && p == param)
+                    {
+                        if std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+                            eprintln!("[ref-widen-dynamic] {scope} ${param}");
+                        }
+                        widened.push((scope.clone(), param.clone()));
+                    }
+                }
+            }
+        }
+        for stmt in program {
+            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
+                continue;
+            };
+            let key = self
+                .canonical_function_name_folded(name)
+                .unwrap_or_else(|| name.clone());
+            if !names.contains(&php_symbol_key(name.trim_start_matches('\\'))) {
+                continue;
+            }
+            let Some(decl) = self.fn_decls.get(&key) else {
+                continue;
+            };
+            for ((param, type_expr), by_ref) in decl
+                .params
+                .iter()
+                .zip(decl.param_types.iter())
+                .zip(decl.ref_params.iter())
+            {
+                if !*by_ref {
+                    continue;
+                }
+                let Some(type_expr) = type_expr else { continue };
+                let Ok(declared) = self.resolve_type_expr(type_expr, Span::dummy()) else {
+                    continue;
+                };
+                if matches!(declared, PhpType::Int | PhpType::Float)
+                    && !widened.iter().any(|(s, p)| *s == key && p == param)
+                {
+                    if std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+                        eprintln!("[ref-widen-dynamic] {key} ${param}");
+                    }
+                    widened.push((key.clone(), param.clone()));
+                }
+            }
         }
     }
 
@@ -550,6 +674,13 @@ impl Checker {
             .iter()
             .map(|(name, _)| element_write_bucket(name))
             .collect();
+        // `$a =& $p` makes `$a` the same cell: a store through it is a store into the parameter
+        // (`function t(int &$x) { $a =& $x; $a = "s"; }`). Every local linked to a parameter by
+        // such a binding, in either direction and transitively, collects its stores for it.
+        let alias_groups = by_ref_alias_groups(
+            body,
+            by_ref_declared.iter().map(|(name, _)| *name).collect(),
+        );
         let mut stores: HashMap<&str, Vec<&Expr>> = HashMap::default();
         for (name, _) in &by_ref_declared {
             stores.insert(name, Vec::new());
@@ -557,7 +688,41 @@ impl Checker {
         for key in &element_keys {
             stores.insert(key.as_str(), Vec::new());
         }
+        for (_, aliases) in &alias_groups {
+            for alias in aliases {
+                stores.entry(alias.as_str()).or_default();
+            }
+        }
         collect_local_stores(body, &mut stores);
+        // A `use (&$p)` closure writes the PARAMETER's own cell, so its stores are stores into the
+        // parameter: `static function () use (&$options): void { $options = null; }` on an
+        // `array &$options` needs the boxed cell on both sides of the call, as a store in the
+        // body itself does. The closure body is a scope of its own, so it is walked separately.
+        {
+            let mut captured_stores: Vec<(&str, Vec<&Expr>)> = Vec::new();
+            crate::parser::ast::visit::walk_nodes(body, &mut |node| {
+                let crate::parser::ast::visit::Node::Expr(expr) = node else {
+                    return;
+                };
+                let ExprKind::Closure { capture_refs, body: closure_body, .. } = &expr.kind else {
+                    return;
+                };
+                let mut inner: HashMap<&str, Vec<&Expr>> = HashMap::default();
+                for name in capture_refs {
+                    if by_ref_declared.iter().any(|(param, _)| *param == name.as_str()) {
+                        inner.insert(name.as_str(), Vec::new());
+                    }
+                }
+                if inner.is_empty() {
+                    return;
+                }
+                collect_local_stores(closure_body, &mut inner);
+                captured_stores.extend(inner);
+            });
+            for (name, values) in captured_stores {
+                stores.entry(name).or_default().extend(values);
+            }
+        }
         // A `array &$p` parameter's callers may hand it a HASH (`function f(array $params)` fed a
         // `['id' => 1]` route-parameter map hands it on). The indexed-only builtins below rebuild
         // or drop entries by POSITION and renumber integer keys, so over hash storage they read
@@ -585,13 +750,49 @@ impl Checker {
         // having a boxed representation — `?string &$args` assigned `explode`'s array is exactly
         // `ProxyHelper::exportParameters`, whose cell is boxed already and whose BINDING the
         // checker still refuses.
+        let locals =
+            self.infer_scalar_locals(params, body, scope.split_once("::").map(|(class, _)| class));
         for (name, declared) in by_ref_declared {
-            let widens = stores
-                .get(name)
-                .into_iter()
+            let aliases: &[String] = alias_groups
+                .iter()
+                .find(|(parameter, _)| *parameter == name)
+                .map_or(&[], |(_, aliases)| aliases.as_slice());
+            let store_ctx = StoreCtx {
+                params,
+                class: scope.split_once("::").map(|(class, _)| class),
+                locals: &locals.types,
+                unreliable: &locals.unreliable,
+            };
+            let values: Vec<&Expr> = std::iter::once(name)
+                .chain(aliases.iter().map(String::as_str))
+                .filter_map(|member| stores.get(member))
                 .flatten()
-                .filter_map(|value| self.stored_value_type(value))
-                .any(|stored| self.store_leaves_declared_representation(&declared, &stored));
+                .copied()
+                .collect();
+            // A raw plain-scalar cell has room for that scalar alone, and php lets the body store
+            // anything: a value whose type this pass cannot name may be a string or a float
+            // (`$x = $arr['k']`, `$x = f()`), and read back as `int(0)` through the raw cell. The
+            // answer is to widen, not to guess; the shapes that are cheap to name below keep the
+            // common counters and cursors raw.
+            let unnamed_store = matches!(
+                declared,
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+            ) && values
+                .iter()
+                .any(|value| self.stored_value_type(value, &store_ctx).is_none());
+            if unnamed_store && std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
+                for value in &values {
+                    if self.stored_value_type(value, &store_ctx).is_none() {
+                        let shape: String = format!("{:?}", value.kind).chars().take(110).collect();
+                        eprintln!("[ref-widen-unnamed] {scope} ${name} line {}: {shape}", value.span.line);
+                    }
+                }
+            }
+            let widens = unnamed_store
+                || values
+                    .iter()
+                    .filter_map(|value| self.stored_value_type(value, &store_ctx))
+                    .any(|stored| self.store_leaves_declared_representation(&declared, &stored));
             // A string-keyed ELEMENT write is a store too: it promotes an indexed array to a hash,
             // and the promoted hash is what the caller's cell receives. With the declaration still
             // saying "indexed", the next entry re-promoted a hash as if it were a list and
@@ -653,6 +854,21 @@ impl Checker {
         {
             return true;
         }
+        // A plain scalar declaration is a raw cell with room for that scalar only. php checks a
+        // by-reference parameter's type on entry and then lets the body store ANYTHING, so a
+        // store of any other known type (null, a string into an `int`, an int into a `float`)
+        // has no place in it: the cell would read null back as its sentinel
+        // (`int(9223372036854775806)`) or lose the value's type. An UNKNOWN (`mixed`) store
+        // keeps the evidence rule below.
+        if matches!(
+            declared,
+            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+        )
+            && !matches!(stored, PhpType::Mixed)
+            && stored != declared
+        {
+            return true;
+        }
         match self.merged_assignment_type(declared, stored) {
             None => true,
             // An UNKNOWN value stored into a declared CONTAINER is not evidence. `mixed` is what
@@ -684,8 +900,93 @@ impl Checker {
     /// surrounding flow — a literal, a cast, a concatenation, a container literal, a constructor,
     /// and a call whose signature is already registered (every builtin, and a user function or
     /// method that DECLARED its return type).
-    fn stored_value_type(&self, value: &Expr) -> Option<PhpType> {
+    pub(super) fn stored_value_type(&self, value: &Expr, ctx: &StoreCtx<'_>) -> Option<PhpType> {
+        use crate::parser::ast::BinOp;
         match &value.kind {
+            // A parameter reads as its DECLARED type: the call boundary validated it on entry.
+            ExprKind::Variable(name) => {
+                if let Some(local) = ctx.locals.get(name) {
+                    return Some(local.clone());
+                }
+                if ctx.unreliable.contains(name) {
+                    return None;
+                }
+                let (_, type_expr, _) = ctx.params.iter().find(|(param, _, _)| param == name)?;
+                self.resolve_type_expr(type_expr.as_ref()?, value.span).ok()
+            }
+            // A method with a DECLARED return type: `$this->m()`, `self::m()`, `Foo::m()`.
+            ExprKind::MethodCall { object, method, .. } if matches!(object.kind, ExprKind::This) => {
+                let sig = self.classes.get(ctx.class?)?.methods.get(&php_symbol_key(method))?;
+                (sig.declared_return && !sig.by_ref_return).then(|| sig.return_type.clone())
+            }
+            ExprKind::StaticMethodCall { receiver, method, .. } => {
+                use crate::parser::ast::StaticReceiver;
+                let class = match receiver {
+                    StaticReceiver::Named(name) => name.as_str().trim_start_matches('\\').to_string(),
+                    StaticReceiver::Self_ | StaticReceiver::Static => ctx.class?.to_string(),
+                    _ => return None,
+                };
+                let info = self.classes.get(&class)?;
+                let key = php_symbol_key(method);
+                let sig = info.static_methods.get(&key).or_else(|| info.methods.get(&key))?;
+                (sig.declared_return && !sig.by_ref_return).then(|| sig.return_type.clone())
+            }
+            ExprKind::BinaryOp { left, op, right } => match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                    let left = self.stored_value_type(left, ctx)?;
+                    let right = self.stored_value_type(right, ctx)?;
+                    match (left, right) {
+                        (PhpType::Int, PhpType::Int) => Some(PhpType::Int),
+                        (PhpType::Float, PhpType::Int | PhpType::Float)
+                        | (PhpType::Int, PhpType::Float) => Some(PhpType::Float),
+                        _ => None,
+                    }
+                }
+                BinOp::Concat => Some(PhpType::Str),
+                BinOp::Mod | BinOp::Spaceship => Some(PhpType::Int),
+                BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::ShiftLeft
+                | BinOp::ShiftRight => {
+                    // Bitwise operators on two strings yield a string, so both must be ints.
+                    let left = self.stored_value_type(left, ctx)?;
+                    let right = self.stored_value_type(right, ctx)?;
+                    (left == PhpType::Int && right == PhpType::Int).then_some(PhpType::Int)
+                }
+                BinOp::Eq
+                | BinOp::NotEq
+                | BinOp::StrictEq
+                | BinOp::StrictNotEq
+                | BinOp::Lt
+                | BinOp::Gt
+                | BinOp::LtEq
+                | BinOp::GtEq
+                | BinOp::And
+                | BinOp::Or
+                | BinOp::Xor => Some(PhpType::Bool),
+                _ => None,
+            },
+            ExprKind::Not(_) | ExprKind::InstanceOf { .. } => Some(PhpType::Bool),
+            ExprKind::Negate(inner) => match self.stored_value_type(inner, ctx)? {
+                numeric @ (PhpType::Int | PhpType::Float) => Some(numeric),
+                _ => None,
+            },
+            ExprKind::Ternary { then_expr, else_expr, .. } => {
+                let then_type = self.stored_value_type(then_expr, ctx)?;
+                (then_type == self.stored_value_type(else_expr, ctx)?).then_some(then_type)
+            }
+            // A DECLARED property of the enclosing class: its type is the declaration's.
+            ExprKind::PropertyAccess { object, property }
+                if matches!(object.kind, ExprKind::This) =>
+            {
+                let class = self.classes.get(ctx.class?)?;
+                if !class.declared_properties.contains(property) {
+                    return None;
+                }
+                let (_, declared) = class.properties.iter().find(|(name, _)| name == property)?;
+                (!matches!(declared, PhpType::Mixed)).then(|| declared.clone())
+            }
             ExprKind::StringLiteral(_) => Some(PhpType::Str),
             ExprKind::IntLiteral(_) => Some(PhpType::Int),
             ExprKind::FloatLiteral(_) => Some(PhpType::Float),
@@ -713,8 +1014,8 @@ impl Checker {
             ExprKind::NewObject { class_name, .. } => {
                 Some(PhpType::Object(class_name.as_str().to_string()))
             }
-            ExprKind::Clone(inner) => self.stored_value_type(inner),
-            ExprKind::ErrorSuppress(inner) => self.stored_value_type(inner),
+            ExprKind::Clone(inner) => self.stored_value_type(inner, ctx),
+            ExprKind::ErrorSuppress(inner) => self.stored_value_type(inner, ctx),
             ExprKind::FunctionCall { name, .. } => {
                 let key = php_symbol_key(name.trim_start_matches('\\'));
                 if let Some(signature) = crate::types::builtin_call_sig(&key) {
@@ -732,6 +1033,60 @@ impl Checker {
             _ => None,
         }
     }
+}
+
+/// What the body around a store lets [`Checker::stored_value_type`] read off the syntax: the
+/// parameters' declarations, and the class a `$this->p` read names.
+pub(super) struct StoreCtx<'a> {
+    pub(super) params: &'a [(String, Option<TypeExpr>, bool)],
+    pub(super) class: Option<&'a str>,
+    /// Plain locals and by-value parameters whose scalar type the body's own stores prove
+    /// (`Checker::infer_scalar_locals`).
+    pub(super) locals: &'a HashMap<String, PhpType>,
+    /// By-value parameters the body overwrites or hands away: their declaration says nothing.
+    pub(super) unreliable: &'a crate::fast_hash::FastSet<String>,
+}
+
+/// For each by-reference parameter, the locals a `$a =& $b` between plain locals links to it, in
+/// either direction and transitively. Only the statement form binds here; closure bodies are not
+/// descended into, as everywhere in this pass.
+pub(super) fn by_ref_alias_groups<'a>(body: &[Stmt], parameters: Vec<&'a str>) -> Vec<(&'a str, Vec<String>)> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    crate::parser::ast::visit::walk_nodes(body, &mut |node| {
+        if let crate::parser::ast::visit::Node::Stmt(stmt) = node {
+            if let StmtKind::RefAssign { target, source } = &stmt.kind {
+                if let ExprKind::Variable(source) = &source.kind {
+                    pairs.push((target.to_string(), source.clone()));
+                }
+            }
+        }
+    });
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    parameters
+        .into_iter()
+        .map(|parameter| {
+            let mut group: Vec<String> = Vec::new();
+            let mut frontier: Vec<String> = vec![parameter.to_string()];
+            while let Some(current) = frontier.pop() {
+                for (target, source) in &pairs {
+                    let other = if *source == current {
+                        target
+                    } else if *target == current {
+                        source
+                    } else {
+                        continue;
+                    };
+                    if other != parameter && !group.contains(other) {
+                        group.push(other.clone());
+                        frontier.push(other.clone());
+                    }
+                }
+            }
+            (parameter, group)
+        })
+        .collect()
 }
 
 /// Collects every statement-form assignment `$name = <expr>` for the tracked names, at any
@@ -1230,7 +1585,7 @@ struct RefBody<'a> {
 }
 
 /// Whose class a method call's receiver names, when the call says.
-enum ReceiverClass {
+pub(super) enum ReceiverClass {
     /// `$this->m()`, `self::m()`, `static::m()`, `parent::m()`: the calling body's own chain.
     Own,
     /// `Foo::m()`.
@@ -1238,7 +1593,7 @@ enum ReceiverClass {
 }
 
 /// What a call reaches, as far as this pass can tell from syntax.
-enum CallTarget<'a> {
+pub(super) enum CallTarget<'a> {
     Function(String),
     Method {
         method: String,
@@ -1250,9 +1605,9 @@ enum CallTarget<'a> {
 }
 
 /// One call site: its target and its positional arguments.
-struct CallSite<'a> {
-    target: CallTarget<'a>,
-    args: &'a [Expr],
+pub(super) struct CallSite<'a> {
+    pub(super) target: CallTarget<'a>,
+    pub(super) args: &'a [Expr],
 }
 
 /// By-reference array builtins that work by position and renumber integer keys, and so cannot
@@ -1274,7 +1629,7 @@ const POSITIONAL_ARRAY_BUILTINS: &[&str] = &[
 /// forward inside a `[$a, $b] = f($p)`, a `yield`, a `match` arm or a property array write, and a
 /// missed fact costs a wrong value. Closure bodies and nested declarations are not entered, for
 /// the reason `collect_local_stores` gives: their variables are their own.
-fn for_each_call<'a>(stmts: &'a [Stmt], visit: &mut dyn FnMut(CallSite<'a>)) {
+pub(super) fn for_each_call<'a>(stmts: &'a [Stmt], visit: &mut dyn FnMut(CallSite<'a>)) {
     use crate::parser::ast::visit::{walk_nodes, Node};
     // Pre-order: the nodes of a skipped body follow its owner, so they are counted off.
     let mut skip = 0usize;

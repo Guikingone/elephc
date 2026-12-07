@@ -9,6 +9,54 @@
 
 use super::*;
 
+/// Lowers `$x = $x + <int literal>` and `$x = $x - <int literal>` (and so `$x += 3`, `$x -= 3`) on
+/// a boxed Mixed local bound to a reference
+/// cell as `Op::MixedAddInt` / `Op::MixedSubInt`.
+///
+/// A widened by-reference parameter holds a boxed Mixed, and the generic numeric add boxed a fresh
+/// result for every step. `MixedAddInt` updates a sole-owner integer box in place instead and
+/// keeps PHP's overflow, coercion, warnings and TypeErrors for every other payload; the two ops
+/// share one helper that takes the operator, so the diagnostics name the written one. Plain Mixed
+/// locals keep it too, because the numeric-domain passes already optimise their accumulators.
+fn try_lower_ref_local_add_int(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    value: &Expr,
+    span: Span,
+) -> bool {
+    let ExprKind::BinaryOp { left, op: binop, right } = &value.kind else {
+        return false;
+    };
+    let (ExprKind::Variable(variable), ExprKind::IntLiteral(addend)) = (&left.kind, &right.kind) else {
+        return false;
+    };
+    use crate::parser::ast::BinOp;
+    let op = match binop {
+        BinOp::Add => Op::MixedAddInt,
+        BinOp::Sub if *addend != i64::MIN => Op::MixedSubInt,
+        _ => return false,
+    };
+    if variable != name
+        || !ctx.has_local_slot(name)
+        || !ctx.is_ref_bound_local(name)
+        || !matches!(ctx.local_type(name).codegen_repr(), PhpType::Mixed)
+    {
+        return false;
+    }
+    crate::ir_lower::local_definedness::define_before_increment(ctx, name, span);
+    let old = ctx.load_local(name, Some(span));
+    let new = ctx.emit_value(
+        op,
+        vec![old.value],
+        Some(Immediate::I64(*addend)),
+        PhpType::Mixed,
+        op.default_effects(),
+        Some(value.span),
+    );
+    ctx.store_local(name, new, PhpType::Mixed, Some(span));
+    true
+}
+
 /// Lowers a plain PHP local assignment.
 pub(super) fn lower_assign(ctx: &mut LoweringContext<'_, '_>, name: &str, value: &Expr, span: Span) {
     crate::ir_lower::entry_locals::prepare_process_local_for_write(ctx, name);
@@ -33,6 +81,9 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext<'_, '_>, name: &str, value:
     }
 
     if super::string_append::try_lower(ctx, name, value, span) {
+        return;
+    }
+    if try_lower_ref_local_add_int(ctx, name, value, span) {
         return;
     }
 

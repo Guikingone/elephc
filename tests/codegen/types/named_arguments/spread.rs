@@ -342,7 +342,7 @@ echo sum3(...$args, c: 30);
 /// PHP-compatible duplicate named-argument fatal.
 #[test]
 fn test_named_arguments_after_spread_rejects_overwrite() {
-    let out = compile_and_run_capture(
+    let out = compile_and_run_capture_php_stdout(
         r#"<?php
 function sum3($a, $b, $c) {
     return $a + $b + $c;
@@ -365,7 +365,7 @@ echo sum3(...$args, c: 30);
 /// parameter overwrite instead of a generic spread-length mismatch.
 #[test]
 fn test_named_arguments_after_assoc_spread_rejects_numeric_overwrite() {
-    let out = compile_and_run_capture(
+    let out = compile_and_run_capture_php_stdout(
         r#"<?php
 function f($a, $b, ...$rest) {
     echo $a . "," . $b . "," . count($rest);
@@ -388,7 +388,7 @@ f(...$args, a: 5);
 /// argument must report the duplicate named parameter that PHP reports.
 #[test]
 fn test_named_arguments_after_mixed_spread_reports_duplicate_named_parameter() {
-    let out = compile_and_run_capture(
+    let out = compile_and_run_capture_php_stdout(
         r#"<?php
 function f($a, $b, ...$rest) {
     echo $a, ",", $b, ",", count($rest), ",";

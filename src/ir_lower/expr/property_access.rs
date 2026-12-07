@@ -295,6 +295,7 @@ fn bind_property_reference_cell(
     } else {
         ctx.bind_local_ref_cell_ptr(target, cell_ptr, value_type, Some(span));
     }
+    ctx.mark_property_cell_local(target);
 }
 
 /// Returns the payload type every class's reference cell for `$property` stores, when they agree.

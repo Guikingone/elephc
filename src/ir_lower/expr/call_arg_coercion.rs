@@ -698,6 +698,21 @@ fn guard_boxed_object_reference_argument(
     if defer_reference_object_param_check(ctx, sig, index, arg) {
         return;
     }
+    // A plain scalar parameter (`int &$x`) given a `mixed` local, in a call that defers nothing:
+    // the value is checked, and converted in place, right here.
+    if let (Some(ReferenceParamCheck::Entry(declared)), ExprKind::Variable(name)) =
+        (reference_param_check(ctx, sig, index), &arg.kind)
+    {
+        if crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared)
+            && name != "this"
+            && !crate::names::is_generated_local_name(name)
+            && !name.starts_with("__eir_")
+            && ctx.local_type(name).codegen_repr() == PhpType::Mixed
+        {
+            emit_reference_object_param_guard(ctx, sig, index, name, arg.span);
+            return;
+        }
+    }
     let declared_object = match sig.params.get(index).map(|(_, ty)| ty) {
         Some(PhpType::Object(class_name)) => Some(class_name.as_str()),
         Some(PhpType::Mixed) => match sig.param_type_exprs.get(index).and_then(Option::as_ref) {
@@ -3073,7 +3088,11 @@ fn reference_param_check(
     if let Some(boundary) = crate::types::object_boundary::declared_object_boundary(&declared) {
         return Some(ReferenceParamCheck::Object(declared, boundary));
     }
-    crate::ir_lower::expr::reference_parameter_needs_entry_guard(&declared)
+    (crate::ir_lower::expr::reference_parameter_needs_entry_guard(&declared)
+        // A builtin's by-reference scalar is an output (`similar_text(.., float &$percent)`):
+        // php checks only a parameter whose source declaration spells a type.
+        || (crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared)
+            && sig.param_type_exprs.get(index).is_some_and(Option::is_some)))
         .then_some(ReferenceParamCheck::Entry(declared))
 }
 
@@ -3105,6 +3124,27 @@ fn defer_reference_object_param_check(
     })
 }
 
+/// Checks a `mixed` variable bound to a plain scalar by-reference parameter that the caller
+/// converts through a typed temporary: php's `TypeError` for a value the declaration refuses,
+/// with the `, called in` suffix. The temporary's own cast performs the conversion.
+pub(super) fn check_scalar_reference_local(
+    ctx: &mut LoweringContext<'_, '_>, sig: &FunctionSig, index: usize, local: &str, span: Span,
+) {
+    if crate::names::is_generated_local_name(local) || local.starts_with("__eir_") || local == "this" {
+        return;
+    }
+    if ctx.local_type(local).codegen_repr() != PhpType::Mixed {
+        return;
+    }
+    let Some(ReferenceParamCheck::Entry(declared)) = reference_param_check(ctx, sig, index) else {
+        return;
+    };
+    if !crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared) {
+        return;
+    }
+    super::scalar_param_guards::guard_reference_scalar_local(ctx, sig, index, &declared, local, span);
+}
+
 /// Checks the current value of `local`, bound to by-reference parameter `index`, against the
 /// parameter's declaration. The callee entry keeps its own check for other callers.
 fn emit_reference_object_param_guard(
@@ -3113,12 +3153,21 @@ fn emit_reference_object_param_guard(
     let (declared, boundary) = match reference_param_check(ctx, sig, index) {
         Some(ReferenceParamCheck::Object(declared, boundary)) => (declared, boundary),
         Some(ReferenceParamCheck::Entry(declared)) => {
-            let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
-            let source = ctx.source_path().unwrap_or("unknown").to_string();
-            crate::ir_lower::expr::guard_reference_argument_value(
-                ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
-                &format!(", called in {source} on line {}", span.line),
-            );
+            if crate::ir_lower::expr::enum_argument_guards::reference_scalar_needs_entry_guard(&declared) {
+                super::scalar_param_guards::guard_reference_scalar_local(
+                    ctx, sig, index, &declared, local, span,
+                );
+                crate::ir_lower::expr::enum_argument_guards::coerce_reference_scalar_in_place(
+                    ctx, &declared, local, Span::synthetic(),
+                );
+            } else {
+                let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
+                let source = ctx.source_path().unwrap_or("unknown").to_string();
+                crate::ir_lower::expr::guard_reference_argument_value(
+                    ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
+                    &format!(", called in {source} on line {}", span.line),
+                );
+            }
             return;
         }
         None => return,
@@ -4346,6 +4395,11 @@ pub(super) fn coerce_boxed_operands_to_params(
             continue;
         }
         let value = lowered_value_from_id(ctx, operands[index]);
+        // The ordered pass may already have converted the operand to the declared class (a
+        // statically known object keeps its raw representation): only a box needs unboxing.
+        if !matches!(value.ir_type, IrType::Heap(IrHeapKind::Mixed | IrHeapKind::Union)) {
+            continue;
+        }
         let unboxed = ctx.emit_owned_value(Op::MixedUnbox, vec![value.value], None, param_ty.clone(),
             Op::mixed_unbox_effects(&param_ty), Some(span));
         release_coerced_source_if_owned(ctx, value, Some(span));

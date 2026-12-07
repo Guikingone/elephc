@@ -576,6 +576,18 @@ pub(super) fn resolve_property_runtime_action(
                             )?,
                         }
                     }
+                    // php removes a dynamic entry the hash holds WITHOUT asking `__unset`; the IR
+                    // lowering decides on the presence probe whether the accessor runs instead,
+                    // so this arm is the removal only and never the accessor.
+                    PropertyAccessKind::DirectUnset | PropertyAccessKind::RuntimeUnset => {
+                        match dynamic_property_hash_offset_for_class(ctx, class_name, property)? {
+                            Some(hash_offset) => PropertyRuntimeAction::DynamicHash {
+                                hash_offset,
+                                warns_on_miss: false,
+                            },
+                            None => PropertyRuntimeAction::MagicDeferred,
+                        }
+                    }
                     _ => PropertyRuntimeAction::MagicDeferred,
                 });
             }

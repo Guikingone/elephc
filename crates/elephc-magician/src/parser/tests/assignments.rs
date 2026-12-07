@@ -206,6 +206,22 @@ fn parse_fragment_accepts_null_coalesce_assignment_after_concat() {
     ));
 }
 
+/// Verifies an assignment inside an operator chain parses in statement position too, as php binds
+/// it to the adjacent operand: `$a->d . $a->s ??= 'x';` is `$a->d . ($a->s ??= 'x');`.
+#[test]
+fn parse_fragment_accepts_statement_level_assignment_after_binary_operand() {
+    for source in [
+        &br#"$this->d . $this->s ??= 'x';"#[..],
+        br#"$a . $o->s = 'z';"#,
+        br#"$a . $x[0] = 'z';"#,
+        br#"$o->d . $o->s ??= 'z';"#,
+    ] {
+        parse_fragment(source).unwrap_or_else(|error| {
+            panic!("{} should parse: {error:?}", String::from_utf8_lossy(source))
+        });
+    }
+}
+
 /// Verifies a negated static property keeps `??=` bound to that property target.
 #[test]
 fn parse_fragment_accepts_negated_static_property_null_coalesce_assignment() {

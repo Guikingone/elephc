@@ -712,6 +712,24 @@ fn check_object_property_write(
     // `$catalogue->parent` through a `MessageCatalogueInterface`). The runtime selection path
     // answers, as for the XML surface and for interface receivers of element writes.
     if checker.interfaces.contains_key(class_name.trim_start_matches('\\')) {
+        // A class behind the interface that does not declare the name (and has no `__set`) gets
+        // php's deprecated dynamic property: reserve its hash exactly as a write typed with that
+        // class would.
+        let creators: Vec<String> = checker
+            .classes
+            .iter()
+            .filter(|(name, info)| {
+                info.visible_property(property).is_none()
+                    && !info.methods.contains_key("__set")
+                    && checker.class_implements_interface(name, class_name)
+                    && !scope_dynamic_storage::class_forbids_dynamic_properties(checker, name)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for creator in creators {
+            scope_dynamic_storage::record_undeclared_property_creation(checker, &creator, property);
+            scope_dynamic_storage::record_dynamic_property_creation(checker, &creator, property);
+        }
         return Ok(());
     }
     if crate::types::builtin_classes::native_property_method(class_name, property,

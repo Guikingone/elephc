@@ -214,6 +214,11 @@ fn analyze_sink_graph(
         let Some(user) = function.instruction(*use_id) else {
             return false;
         };
+        // The one list of int-only observations (`int_only_observation`), shared with the
+        // by-reference parameter rule so a local and a reference cell cannot drift apart.
+        if !crate::int_only_observation::Observation::of_ir_use(user.op).is_int_only() {
+            return false;
+        }
         match user.op {
             Op::Cast if user.result_php_type == PhpType::Int
                 && matches!(user.immediate, Some(Immediate::CastTarget(IrType::I64))) =>

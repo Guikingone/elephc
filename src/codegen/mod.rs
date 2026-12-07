@@ -774,6 +774,7 @@ fn finalize_user_asm(
         table_reg,
         module.required_runtime_features.eval_bridge || frame::module_materializes_backtrace(module),
     );
+    lower_inst::emit_invoker_called_in_routine(&mut emitter, &mut data);
     lower_inst::emit_dynamic_new_too_few_routine(
         &mut emitter,
         &mut data,

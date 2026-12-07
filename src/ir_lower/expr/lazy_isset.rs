@@ -465,10 +465,7 @@ pub(super) fn lower_lazy_empty_without_native(
         }
         // A class answering undeclared names from its dynamic hash (stdClass, a class allowing
         // dynamic properties): `empty()` is a silent fetch there too, never `Undefined property`.
-        if matches!(
-            property_isset_action(ctx, object, property, &args[0]),
-            Some(IssetPropertyAction::Fallback)
-        ) {
+        if super::native_isset::property_probe_is_silent_hash_fetch(ctx, object, property, &args[0]) {
             // The fetch is quiet in php, so an eval-owned receiver's uninitialized typed property
             // must read as empty here too: the bridge raises for it unless the mode is on.
             let probed = lower_operand_in_quiet_property_fetch(ctx, &args[0], |ctx| {

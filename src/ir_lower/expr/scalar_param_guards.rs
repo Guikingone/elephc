@@ -170,7 +170,7 @@ pub(super) fn register_closure_param_lines(display_name: &str, span: Span) {
 }
 
 /// Returns where parameter `index` of `callee` is declared, if known.
-fn param_decl_site(callee: &str, index: usize) -> Option<Span> {
+pub(crate) fn param_decl_site(callee: &str, index: usize) -> Option<Span> {
     PARAM_DECL_LINES.with(|slot| {
         slot.borrow().get(&crate::names::php_symbol_key(callee)).and_then(|sites| sites.get(index).copied())
     })
@@ -322,6 +322,32 @@ fn overrides_keep_scalar_param(
     })
 }
 
+/// Returns whether no class the call can see overrides the method `description` names
+/// (`Declaring::method`): every receiver binds its arguments through this very signature.
+pub(super) fn method_binds_exactly(ctx: &LoweringContext<'_, '_>, description: &str) -> bool {
+    let Some((declaring, method)) = description.rsplit_once("::") else {
+        return true;
+    };
+    let declaring_key = crate::names::php_symbol_key(declaring);
+    let method_key = crate::names::php_symbol_key(method);
+    let is_declaring = |class: &str| crate::names::php_symbol_key(class) == declaring_key;
+    ctx.classes.iter().all(|(class_name, info)| {
+        let related = super::property_access::class_extends_class(ctx, class_name, declaring)
+            || info.interfaces.iter().any(|interface| is_declaring(interface));
+        if !related {
+            return true;
+        }
+        [
+            (info.methods.get(&method_key), info.method_impl_classes.get(&method_key)),
+            (info.static_methods.get(&method_key), info.static_method_impl_classes.get(&method_key)),
+        ]
+        .into_iter()
+        .all(|(sig, implementation)| {
+            sig.is_none() || implementation.map_or(is_declaring(class_name), |class| is_declaring(class))
+        })
+    })
+}
+
 /// Returns whether positional argument lowering at the current depth leaves guarded operands
 /// boxed for `coerce_operands_to_params_guarded`, and with which source policy.
 ///
@@ -392,6 +418,43 @@ pub(super) fn guard_scalar_param(
         ctx, value, &declared, &prefix, &suffix, span,
         ScalarGuardEmit { release_on_refusal, also_release: also_release.to_vec(), diagnostic_span },
     )
+}
+
+/// Checks a `mixed` local bound to the plain scalar by-reference parameter `index` under the
+/// CALLER's `strict_types`, as `guard_scalar_param` does for a by-value argument: the same
+/// `TypeError` with its `called in` suffix, and an `int` binding's precision deprecation naming
+/// the parameter's declaration line. The converted scalar is discarded; the caller's own
+/// conversion (a typed temporary or an in-place cast) binds the value afterwards.
+pub(crate) fn guard_reference_scalar_local(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    declared: &PhpType,
+    local: &str,
+    span: Span,
+) {
+    let argument = sig.params.iter().take(index).filter(|(name, _)| {
+        name != crate::func_args::HIDDEN_ARGC_PARAM && name != crate::func_args::HIDDEN_ARGS_PARAM
+    }).count() + 1;
+    let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
+    let source_path = ctx.source_path().unwrap_or("unknown").to_string();
+    let line = ctx.call_site_span.map_or(span.line, |call| call.line);
+    let prefix = format!(
+        "{}(): Argument #{argument} (${}) must be of type {}, ",
+        guard_callee_label(ctx, &callable),
+        sig.params[index].0,
+        crate::types::diagnostic_names::php_type_name(declared),
+    );
+    let suffix = format!(" given, called in {source_path} on line {line}");
+    let diagnostic_span = match declared {
+        PhpType::Int => param_decl_site(&callable, index).unwrap_or(span),
+        _ => span,
+    };
+    let value = ctx.load_local(local, Some(span));
+    emit_scalar_guard(
+        ctx, value, declared, &prefix, &suffix, span,
+        ScalarGuardEmit { release_on_refusal: false, also_release: Vec::new(), diagnostic_span },
+    );
 }
 
 /// Per-site options of [`emit_scalar_guard`].

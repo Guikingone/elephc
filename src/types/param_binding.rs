@@ -641,6 +641,23 @@ pub(crate) fn strict_scalar_declaration(ty: &PhpType) -> bool {
     }
 }
 
+/// A union of scalars, `null` and arrays that holds at least one array (`array|string|null`).
+///
+/// Strict mode compares a scalar argument against its scalar members by identity and rejects it
+/// for the array and `null` members; objects, `mixed` and callables keep their runtime checks.
+pub(crate) fn strict_scalar_array_union(ty: &PhpType) -> bool {
+    let PhpType::Union(members) = ty else {
+        return false;
+    };
+    let is_array = |member: &PhpType| {
+        matches!(member, PhpType::Array(_) | PhpType::AssocArray { .. }) || member.is_php_array()
+    };
+    members.iter().any(is_array)
+        && members
+            .iter()
+            .all(|member| is_array(member) || strict_scalar_declaration(member))
+}
+
 /// One of PHP's four scalar type declarations, as strict mode compares them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StrictScalar {
@@ -732,6 +749,31 @@ pub(crate) fn strict_param_binding_rejection(
     expected: &PhpType,
     actual: &PhpType,
 ) -> Option<String> {
+    // A union that mixes scalars with arrays and `null` (`array|string|null`, the internal
+    // `setlocale()` contract) is judged for a scalar argument only: no member accepts a value of a
+    // different scalar identity, and an array member never accepts a scalar.
+    let array_union = !strict_scalar_declaration(expected) && strict_scalar_array_union(expected);
+    if array_union {
+        let accepted = match actual {
+            PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::False => {
+                let PhpType::Union(members) = expected else { return None };
+                members.iter().any(|member| {
+                    strict_scalar_declaration(member) && strict_member_accepts(member, actual)
+                })
+            }
+            _ => true,
+        };
+        if accepted {
+            return None;
+        }
+        return Some(format!(
+            "`declare(strict_types=1)` is active in this file, so PHP performs no conversion here \
+             and throws `TypeError: ... must be of type {}, {} given`; add an explicit cast at the \
+             call site",
+            crate::types::diagnostic_names::php_type_name(expected),
+            crate::types::diagnostic_names::php_type_name(actual),
+        ));
+    }
     if !strict_scalar_declaration(expected) {
         return None;
     }

@@ -10,6 +10,26 @@
 use super::*;
 use crate::ir::{CoreBuiltinOp, ResourceCleanupKind, RuntimeFnId};
 
+/// The builtin functions that need the optional regex runtime when called by name.
+///
+/// Mirrors `RuntimeFnId::uses_regex_runtime`; both a runtime string naming one of them and a
+/// literal eval fragment calling one of them link the regex runtime through this one list.
+const REGEX_BUILTIN_NAMES: [&str; 8] = [
+    "preg_match",
+    "preg_match_all",
+    "preg_replace",
+    "preg_replace_callback",
+    "preg_split",
+    "preg_grep",
+    "preg_last_error",
+    "preg_last_error_msg",
+];
+
+/// Returns true when `name` is a builtin that runs on the regex runtime, ignoring case.
+fn is_regex_builtin_name(name: &str) -> bool {
+    REGEX_BUILTIN_NAMES.iter().any(|builtin| name.eq_ignore_ascii_case(builtin))
+}
+
 /// Adds optional runtime features referenced by synthetic or lowered EIR functions.
 pub(in crate::ir_lower) fn include_lowered_runtime_features(module: &mut Module) {
     let features = lowered_runtime_features(module);
@@ -22,21 +42,14 @@ pub(in crate::ir_lower) fn include_lowered_runtime_features(module: &mut Module)
         .data
         .strings
         .iter()
-        .any(|text| {
-            let text = text.strip_prefix('\\').unwrap_or(text);
-            [
-                "preg_match",
-                "preg_match_all",
-                "preg_replace",
-                "preg_replace_callback",
-                "preg_split",
-                "preg_grep",
-                "preg_last_error",
-                "preg_last_error_msg",
-            ]
-            .iter()
-            .any(|name| text.eq_ignore_ascii_case(name))
-        });
+        .any(|text| is_regex_builtin_name(text.strip_prefix('\\').unwrap_or(text)));
+    // A literal `eval()` fragment that calls a `preg_*` builtin reaches the regex runtime through
+    // the interpreter although no compiled call names it, so its demanded function names count
+    // exactly like the strings above. An opaque eval names nothing and stays regex-free.
+    if let EvalDemand::Names(names) = eval_demand(module) {
+        module.required_runtime_features.regex |=
+            names.functions.iter().any(|name| is_regex_builtin_name(name.trim_start_matches('\\')));
+    }
     module.required_runtime_features.mbstring |= features.mbstring;
     module.required_runtime_features.mbregex |= features.mbregex;
     module.required_runtime_features.mbstring_mime |= features.mbstring_mime;

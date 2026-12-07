@@ -49,6 +49,7 @@ pub mod teardown;
 pub mod attribute_prelude;
 /// Whole-program PHP symbol usage collection for conditional prelude injection.
 pub(crate) mod append_vivify;
+pub(crate) mod int_only_observation;
 pub mod ast_usage;
 mod array_filter_prelude;
 /// `array_any()` / `array_all()` as AST-built prelude declarations.

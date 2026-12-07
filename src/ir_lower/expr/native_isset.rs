@@ -504,6 +504,24 @@ pub(super) fn property_isset_action(
     }
 }
 
+/// Whether an `isset()`/`empty()`/`??` link on `object->property` is a silent fetch the runtime
+/// name path answers: a class that keeps undeclared names in its dynamic hash (stdClass, an
+/// `AllowDynamicProperties` class, a class php 8.5 created a name on). A name only a strict
+/// descendant declares keeps the declared-slot probe, which a runtime-name fetch cannot reach.
+pub(super) fn property_probe_is_silent_hash_fetch(
+    ctx: &LoweringContext<'_, '_>,
+    object: &Expr,
+    property: &str,
+    member: &Expr,
+) -> bool {
+    match property_isset_action(ctx, object, property, member) {
+        Some(IssetPropertyAction::Fallback) => true,
+        Some(IssetPropertyAction::HashProbe) => checked_object_expr_class(ctx, object, member)
+            .is_some_and(|(class_name, _)| !subclass_declares_property(ctx, &class_name, property)),
+        _ => false,
+    }
+}
+
 /// Returns whether a strict descendant of `class_name` has a property of that name.
 fn subclass_declares_property(ctx: &LoweringContext<'_, '_>, class_name: &str, property: &str) -> bool {
     ctx.classes.iter().any(|(name, info)| {

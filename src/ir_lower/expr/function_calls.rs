@@ -546,9 +546,13 @@ fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, name: &Name, 
         ctx.functions.contains_key(canonical) && !extension_builtin && !shadowed_by_extern;
     if is_user_function {
         if let Some(signature) = sig.as_ref() {
-            if let Some(rewrite) =
-                ref_place_args::rewrite_direct_function_property_ref_args(ctx, signature, args)
-            {
+            // The rewrite checks a `mixed` variable bound to a scalar by-reference parameter, and
+            // its `TypeError` names the callee.
+            let outer_description = ctx.call_description.replace(canonical.to_string());
+            let rewritten =
+                ref_place_args::rewrite_direct_function_property_ref_args(ctx, signature, args);
+            ctx.call_description = outer_description;
+            if let Some(rewrite) = rewritten {
                 let previous = ctx.call_description.replace(canonical.to_string());
                 let previous_call_site = ctx.call_site_span.replace(expr.span);
                 let result = lower_function_call(ctx, name, &rewrite.args, expr);

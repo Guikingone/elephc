@@ -98,6 +98,8 @@ pub(super) fn lower_get_defined_functions(
             !internal_keys.contains(&key)
                 && !variant_keys.contains(&key)
                 && !key.starts_with("__elephc")
+                // The compiler's per-class interface-method wrappers are symbols, not functions.
+                && !key.starts_with("_ifacewrap_")
         })
         .map(|function| php_symbol_key(function.name.trim_start_matches('\\')))
         .collect::<Vec<_>>();

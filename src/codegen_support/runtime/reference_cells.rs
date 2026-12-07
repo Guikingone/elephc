@@ -577,10 +577,12 @@ mod tests {
                 .lines()
                 .filter_map(|line| line.trim().strip_suffix(':'))
                 .collect();
-            // The only label is the trailing reject: every branch is forward, so there is no loop.
-            assert_eq!(labels, ["__rt_reference_cell_owner_none"], "{name}: no loop label in the owner check");
-            let offset = format!("{REFERENCE_CELL_CANARY_OFFSET}]");
-            assert!(body.contains(&offset), "{name}: the owner check reads the canary word");
+            // The only label is the numeric forward-skip of the wide zero branch (`cbnz x0, 1f`),
+            // which cannot be a loop target; the allocator identity check is the constant-time
+            // `__rt_gc_candidate_live`, so any named label here would be a loop.
+            assert!(labels.iter().all(|label| *label == "1"), "{name}: no loop label in the owner check: {labels:?}");
+            // Identity comes from the allocator bitmap, a constant-time lookup, not a canary read.
+            assert!(body.contains("__rt_gc_candidate_live"), "{name}: the owner check proves identity through the allocator index");
         }
     }
 

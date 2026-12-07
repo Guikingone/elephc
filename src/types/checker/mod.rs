@@ -83,6 +83,8 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
+mod ref_param_locals;
+mod ref_param_overflow;
 mod ref_param_widening;
 mod promotable_arrays;
 mod array_layout_changes;
@@ -555,6 +557,11 @@ pub(crate) struct Checker {
     /// parameter's cell is `mixed`: its declared type is `mixed`, and the caller boxes its
     /// argument from the callee's effective parameter type. See `merge_local_assignment_type`.
     pub untyped_ref_params: HashSet<String>,
+    /// The by-reference PARAMETERS of the current body bound to a raw array (a by-reference
+    /// variadic collector, a declared array): the caller hands the array itself, so the slot is
+    /// part of the call ABI and a cell widening cannot re-represent it as boxed `Mixed`. See
+    /// `cell_can_widen`.
+    pub raw_array_ref_params: HashSet<String>,
     /// Active incoming by-reference parameters and captures whose storage is owned outside this frame.
     ///
     /// `active_ref_params` additionally accumulates local `=&` targets while checking the body,

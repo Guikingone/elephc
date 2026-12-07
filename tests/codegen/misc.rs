@@ -1532,7 +1532,8 @@ echo '[', $value, ']';
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
-/// A displayed warning keeps PHP's leading newline and `in FILE on line N` suffix.
+/// A warning displayed on stderr keeps php's `in FILE on line N` suffix and, as php does with
+/// `display_errors=stderr`, has no framing newline (stdout display adds it).
 #[test]
 fn warning_display_includes_leading_newline_and_location() {
     // php CLI's `display_errors=1` shows the diagnostic on stdout, behind the leading newline.

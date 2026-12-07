@@ -536,8 +536,7 @@ Warning: Undefined variable $q on line 27
 string(4) "NULL"
 bool(true)
 bool(true)
-[
-Warning: Undefined variable $t on line 29
+[Warning: Undefined variable $t on line 29
 ]
 Warning: Undefined variable $t on line 30
 Warning: Undefined variable $t on line 30

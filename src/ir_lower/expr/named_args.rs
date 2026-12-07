@@ -117,6 +117,17 @@ pub(super) fn lower_named_args_with_signature_options(
     // the output seed and its operand materialization until the source loop finishes.
     let mut deferred_output_sources = Vec::new();
     let mut source_values = Vec::with_capacity(plan.source_args.len());
+    // The locals the deferred seeds will replace: an earlier or later argument that READS one of
+    // them holds the slot's box, which the seed releases, so it is copied before the seed runs.
+    let seeded_locals: Vec<String> = if capture_output_index.is_none() {
+        plan.source_values.iter().filter_map(|source| {
+            let param_index = source.param_idx()?;
+            super::call_arg_coercion::by_ref_array_output_seed_target(ctx, sig, param_index, source.expr())
+                .map(str::to_string)
+        }).collect()
+    } else {
+        Vec::new()
+    };
     for source_index in 0..plan.source_args.len() {
         let deferred = capture_output_index.is_none()
             && plan.source_values.iter().any(|source| {
@@ -144,7 +155,27 @@ pub(super) fn lower_named_args_with_signature_options(
                 promote_captured_reference_argument(ctx, source.expr()); None
             } else { prepare_captured_output_argument(ctx, source.expr(), ty) })
         });
-        let value = lower_planned_source_arg(ctx, sig, &plan, source_index, capture_values);
+        let mut value = lower_planned_source_arg(ctx, sig, &plan, source_index, capture_values);
+        let reads_seeded_local = !seeded_locals.is_empty() && {
+            let mut place = &plan.source_args[source_index];
+            while let ExprKind::NamedArg { value, .. } = &place.kind { place = value; }
+            // `string: $out` and `string: ($out = "b=2")` both hand the operand the slot's string.
+            if let ExprKind::Assignment { target, .. } = &place.kind { place = target; }
+            matches!(&place.kind, ExprKind::Variable(name) if seeded_locals.contains(name))
+        };
+        if reads_seeded_local {
+            let span = plan.source_args[source_index].span;
+            let php_type = ctx.builder.value_php_type(value);
+            if matches!(ctx.builder.value_type(value), IrType::Heap(IrHeapKind::Mixed | IrHeapKind::Union)) {
+                value = ctx.emit_owned_value(Op::MixedClone, vec![value], None, php_type,
+                    Op::MixedClone.default_effects(), Some(span)).value;
+            } else if php_type == crate::types::PhpType::Str {
+                // The seed replaces the slot's string: the operand keeps its own copy, as php's
+                // by-value argument is read before the output is initialized.
+                value = ctx.emit_owned_value(Op::StrPersist, vec![value], None, php_type,
+                    Op::StrPersist.default_effects(), Some(span)).value;
+            }
+        }
         source_values.push(value);
         if let Some((name, ty)) = previous { ctx.set_local_logical_type(&name, ty); }
     }

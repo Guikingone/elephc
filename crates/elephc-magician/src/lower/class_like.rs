@@ -112,11 +112,13 @@ fn lower_contract(scope: &Scope<'_>, property: ClassProperty) -> Option<EvalInte
 
 /// Converts a method signature that has no interface implementation body.
 fn lower_interface_method(scope: &Scope<'_>, method: ClassMethod) -> Option<EvalInterfaceMethod> {
-    if method.has_body || method.is_final
-        || method.visibility != Visibility::Public || !method.type_params.is_empty()
-    {
+    if method.has_body || method.is_final || method.visibility != Visibility::Public {
         return None;
     }
+    // A generic contract has no body to specialize: its own type parameters only have to be in
+    // scope while the signature is lowered, exactly as for a concrete generic method.
+    let type_scope = scope.with_type_parameters(&method.type_params);
+    let scope = &type_scope;
     let signature = lower_signature(scope, super::implicit_nullable::SignatureOwner::Method(&method.name),
         method.params, method.variadic, method.variadic_by_ref, method.variadic_type, method.return_type, true)?;
     Some(EvalInterfaceMethod::new(method.name, signature.names)

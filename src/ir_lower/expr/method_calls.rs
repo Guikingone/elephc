@@ -60,6 +60,14 @@ fn synthesized_magic_call_args(
     if !descendant_provides_call(ctx, class_name.trim_start_matches('\\')) {
         return None;
     }
+    // A class that itself declares or inherits `__call` forwards through the shared magic-call
+    // lowering (`magic_method_calls`), which builds the argument container as an unwind-visible
+    // owner and retires it after the call. The synthesized literal below is for a class that only
+    // a DESCENDANT gives `__call`; passed to a boxed receiver it was never boxed or released, so
+    // every such call leaked the container.
+    if class_method_signature(ctx, class_name.trim_start_matches('\\'), "__call").is_some() {
+        return None;
+    }
     // Preserve positional, named and spread argument semantics in the forwarded array.
     let entries = args
         .iter()
@@ -757,9 +765,16 @@ fn lower_method_call_native(
     let (object, receiver_owner) = root_method_receiver(ctx, object, expr.span);
     emit_native_factory_method_lookup(ctx, object, method, expr.span);
     let mut operands = vec![object.value];
+    let call_description = receiver_class
+        .map(|class_name| super::scalar_param_guards::method_guard_description(ctx, &class_name, dispatch_method, false))
+        .unwrap_or_else(|| dispatch_method.to_string());
+    // The preparation checks a `mixed` variable bound to a scalar by-reference parameter, and
+    // its `TypeError` names the callee.
+    let prepare_description = ctx.call_description.replace(call_description.clone());
     let prepared = sig
         .as_ref()
         .and_then(|signature| ref_place_args::prepare_ref_place_args(ctx, signature, args));
+    ctx.call_description = prepare_description;
     let call_args = prepared
         .as_ref()
         .map(|(call_args, _)| call_args.as_slice())
@@ -770,9 +785,6 @@ fn lower_method_call_native(
         .last_mut()
         .expect("call argument scope")
         .live_property_reference_arguments = !args.iter().any(is_spread_arg);
-    let call_description = receiver_class
-        .map(|class_name| super::scalar_param_guards::method_guard_description(ctx, &class_name, dispatch_method, false))
-        .unwrap_or_else(|| dispatch_method.to_string());
     let previous_description = ctx.call_description.replace(call_description);
     // The typed-property by-reference rewrite runs on what the place-argument preparation left:
     // a place that preparation already staged through a temporary is no longer a property.
@@ -977,6 +989,20 @@ pub(super) fn lower_runtime_spread_method_call(
         && has_statically_indexed_trailing_method_spread(ctx, args)
     {
         return None;
+    }
+    // A method no class overrides binds every receiver's arguments through the one signature the
+    // call site knows, so the call binds in place like a function call's and a refused argument
+    // names the call site (`, called in FILE on line N`), which the shared invoker cannot.
+    if signature.is_some_and(|sig| !sig.params.is_empty()) && !spreads_into_reference {
+        if let Some(class_name) =
+            crate::types::checker::single_object_class_name(&ctx.builder.value_php_type(object.value))
+        {
+            let description =
+                super::scalar_param_guards::method_guard_description(ctx, &class_name, method, false);
+            if super::scalar_param_guards::method_binds_exactly(ctx, &description) {
+                return None;
+            }
+        }
     }
     // `Fiber::start()` has no emitted method body to build a descriptor over: its callback-shaped
     // signature (see `ir_lower::fibers`) places named and spread arguments statically instead.

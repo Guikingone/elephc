@@ -778,6 +778,26 @@ pub(super) fn lower_loaded_bool_to_string(ctx: &mut FunctionContext<'_>) -> Resu
     Ok(())
 }
 
+/// Lowers `Op::MixedAddInt`: `$x = $x + k` on a boxed Mixed value, `k` the integer immediate.
+///
+/// `__rt_mixed_add_int` updates a sole-owner integer box in place, boxes the PHP result for a
+/// shared box, an overflow or a float, and sends every other payload through the numeric add, so
+/// strings, null, bools and arrays keep PHP's coercion, warnings and TypeErrors.
+pub(super) fn lower_mixed_add_int(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    let value = expect_operand(inst, 0)?;
+    let addend = super::expect_i64(inst)?;
+    super::core_builtins::publish_warning_site(ctx, inst)?;
+    ctx.load_value_to_result(value)?;
+    let delta_reg = match ctx.emitter.target.arch {
+        Arch::AArch64 => "x1",
+        Arch::X86_64 => "rdi",
+    };
+    abi::emit_load_int_immediate(ctx.emitter, delta_reg, addend);
+    let helper = if inst.op == Op::MixedSubInt { "__rt_mixed_sub_int" } else { "__rt_mixed_add_int" };
+    abi::emit_call_label(ctx.emitter, helper);
+    store_if_result(ctx, inst)
+}
+
 /// Lowers `Op::StrIncDec`: PHP's `++` / `--` applied to a string value.
 ///
 /// The operand is either a concrete `Str` payload or a boxed `Mixed` cell, and the result is

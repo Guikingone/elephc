@@ -519,7 +519,7 @@ fn executable_frames_publish_non_escaping_local_cleanup_on_all_targets() {
         assert!(asm.matches(&callback).count() >= 2, "{name}: publish and define the executable frame callback");
         let body = asm.split(&format!("{callback}:")).nth(1).unwrap();
         let body = body.split("\n.globl ").next().unwrap();
-        assert!(body.contains("__rt_cleanup_preserve_exception"), "{name}: destructor throws cannot skip later locals");
+        assert!(body.contains("__rt_cleanup_preserve_exception") || body.contains("__rt_release_slot_table_preserving"), "{name}: destructor throws cannot skip later locals");
     }
 }
 

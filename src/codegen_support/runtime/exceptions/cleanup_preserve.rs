@@ -149,21 +149,23 @@ fn emit_release_slot_table_variant(emitter: &mut Emitter, entry: &str, preservin
     emitter.blank();
     emitter.label_global(entry);
     abi::emit_frame_prologue(emitter, FRAME);
-    abi::store_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 0), CURSOR);
-    emitter.label(&loop_label);
     let is_arm = emitter.target.arch == crate::codegen_support::platform::Arch::AArch64;
+    // The cursor and the caller's frame pointer stay in registers across empty slots, which is
+    // nearly every slot of a hot call; only a release (a call) spills the cursor and reloads.
+    let reload_label = format!("{entry}_reload");
     if is_arm {
-        abi::load_at_offset(emitter, "x9", CURSOR);
+        emitter.instruction("mov x9, x0");                                      // the table cursor
+        emitter.instruction("ldr x14, [x29]");                                  // the caller's frame pointer
+        emitter.label(&loop_label);
         emitter.instruction("ldr x10, [x9], #8");                               // the next table word, cursor advanced
-        abi::store_at_offset(emitter, "x9", CURSOR);
         emitter.instruction(&format!("cbz x10, {done_label}"));                 // the table ends with a zero word
-        emitter.instruction("ldr x13, [x29]");                                  // the caller's frame pointer
         emitter.instruction("and x11, x10, #0xffffffff");                       // the slot's distance below it
-        emitter.instruction("sub x13, x13, x11");                               // the slot address
-        emitter.instruction("lsr x12, x10, #32");                               // the release kind
+        emitter.instruction("sub x13, x14, x11");                               // the slot address
         emitter.instruction("ldr x0, [x13]");                                   // the slot's owned value, or 0
         emitter.instruction(&format!("cbz x0, {loop_label}"));                  // an empty slot owns nothing
+        emitter.instruction("lsr x12, x10, #32");                               // the release kind
         emitter.instruction("str xzr, [x13]");                                  // clear the owner before its release can re-enter
+        abi::store_at_offset(emitter, "x9", CURSOR);
         for (index, helper) in RELEASE_SLOT_KINDS.iter().enumerate() {
             let last = index + 1 == RELEASE_SLOT_KINDS.len();
             let next = format!("{entry}_kind_{}", index + 1);
@@ -178,27 +180,28 @@ fn emit_release_slot_table_variant(emitter: &mut Emitter, entry: &str, preservin
             } else {
                 emitter.instruction(&format!("bl {}", helper));                 // release through the slot type's helper
             }
-            emitter.instruction(&format!("b {loop_label}"));                    // next slot
+            emitter.instruction(&format!("b {reload_label}"));                  // next slot, state reloaded
             if !last {
                 emitter.label(&next);
             }
         }
     } else {
-        abi::load_at_offset(emitter, "r9", CURSOR);
+        emitter.instruction("mov r9, rdi");                                     // the table cursor
+        emitter.instruction("mov r8, QWORD PTR [rbp]");                         // the caller's frame pointer
+        emitter.label(&loop_label);
         emitter.instruction("mov r10, QWORD PTR [r9]");                         // the next table word
         emitter.instruction("add r9, 8");                                       // advance the cursor
-        abi::store_at_offset(emitter, "r9", CURSOR);
         emitter.instruction("test r10, r10");                                   // the table ends with a zero word
         emitter.instruction(&format!("jz {done_label}"));
-        emitter.instruction("mov r11, QWORD PTR [rbp]");                        // the caller's frame pointer
-        emitter.instruction("mov rcx, r10");
-        emitter.instruction("mov eax, ecx");                                    // the slot's distance below it
+        emitter.instruction("mov eax, r10d");                                   // the slot's distance below it
+        emitter.instruction("mov r11, r8");
         emitter.instruction("sub r11, rax");                                    // the slot address
-        emitter.instruction("shr r10, 32");                                     // the release kind
         emitter.instruction("mov rax, QWORD PTR [r11]");                        // the slot's owned value, or 0
         emitter.instruction("test rax, rax");                                   // an empty slot owns nothing
         emitter.instruction(&format!("jz {loop_label}"));
+        emitter.instruction("shr r10, 32");                                     // the release kind
         emitter.instruction("mov QWORD PTR [r11], 0");                          // clear the owner before its release can re-enter
+        abi::store_at_offset(emitter, "r9", CURSOR);
         for (index, helper) in RELEASE_SLOT_KINDS.iter().enumerate() {
             let last = index + 1 == RELEASE_SLOT_KINDS.len();
             let next = format!("{entry}_kind_{}", index + 1);
@@ -213,11 +216,22 @@ fn emit_release_slot_table_variant(emitter: &mut Emitter, entry: &str, preservin
             } else {
                 emitter.instruction(&format!("call {}", helper));               // release through the slot type's helper
             }
-            emitter.instruction(&format!("jmp {loop_label}"));                  // next slot
+            emitter.instruction(&format!("jmp {reload_label}"));                // next slot, state reloaded
             if !last {
                 emitter.label(&next);
             }
         }
+    }
+    // After a release the registers are gone: restore the cursor and the caller's frame pointer.
+    emitter.label(&reload_label);
+    if is_arm {
+        abi::load_at_offset(emitter, "x9", CURSOR);
+        emitter.instruction("ldr x14, [x29]");                                  // the caller's frame pointer
+        emitter.instruction(&format!("b {loop_label}"));
+    } else {
+        abi::load_at_offset(emitter, "r9", CURSOR);
+        emitter.instruction("mov r8, QWORD PTR [rbp]");                         // the caller's frame pointer
+        emitter.instruction(&format!("jmp {loop_label}"));
     }
     emitter.label(&done_label);
     abi::emit_frame_restore(emitter, FRAME);

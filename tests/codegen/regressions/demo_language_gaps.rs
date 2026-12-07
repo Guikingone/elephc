@@ -42,6 +42,17 @@ fn test_property_reference_to_an_array_element_is_shared_both_ways() {
     assert_eq!(out, "changed o1\nw\n");
 }
 
+/// The same bind from a string-keyed and a mixed list, at the top level: the hash entry must
+/// stay a reference to the property's cell (it read back null once the entry adopted the
+/// property's raw payload as a boxed Mixed cell). Expected text is `php -n` 8.5's output.
+#[test]
+fn test_property_reference_to_an_array_element_keeps_the_entry_linked() {
+    let out = compile_and_run(
+        "<?php\nclass S { public $in; }\n$s = new S();\n$pipes = ['a' => 'i0', 'b' => 'o1'];\n$s->in = &$pipes['a'];\n$pipes['a'] = 'changed';\necho $s->in, \"|\";\n$s->in = 'w';\necho json_encode($pipes), \"\\n\";\n$m = ['i0', 5];\n$t = new S();\n$t->in = &$m[0];\n$t->in = 7;\necho json_encode($m), \"\\n\";\n",
+    );
+    assert_eq!(out, "changed|{\"a\":\"w\",\"b\":\"o1\"}\n[7,5]\n");
+}
+
 /// `$a[$k] = &$o->p`, `$list[] = &$o->p` and `[&$this->p, ...]` (Symfony's `NativeResponse`)
 /// share the property's cell: before, the element marker wrote boxed values into a property
 /// still stored as a raw int, and the property read back a pointer.

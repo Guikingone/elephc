@@ -1054,6 +1054,28 @@ pub(super) fn lower_inc_dec(
     post: bool,
     expr: &Expr,
 ) -> LoweredValue {
+    lower_inc_dec_discarding(ctx, name, increment, post, expr, false)
+}
+
+/// `lower_inc_dec` for an expression statement whose result is dropped: a boxed local is not
+/// re-read afterwards (that read authenticated the cell and was released at once).
+pub(crate) fn lower_discarded_inc_dec(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    increment: bool,
+    expr: &Expr,
+) -> LoweredValue {
+    lower_inc_dec_discarding(ctx, name, increment, false, expr, true)
+}
+
+fn lower_inc_dec_discarding(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    increment: bool,
+    post: bool,
+    expr: &Expr,
+    discard: bool,
+) -> LoweredValue {
     crate::ir_lower::entry_locals::prepare_process_local_for_write(ctx, name);
     crate::ir_lower::local_definedness::define_before_increment(ctx, name, expr.span);
     let old = ctx.load_local(name, Some(expr.span));
@@ -1101,6 +1123,9 @@ pub(super) fn lower_inc_dec(
             |ctx| lower_str_inc_dec(ctx, old, increment, expr))
             .unwrap_or_else(|| lower_str_inc_dec(ctx, old, increment, expr));
         ctx.store_local(name, new, PhpType::Mixed, Some(expr.span));
+        if discard {
+            return lower_int_literal(ctx, 0, expr);
+        }
         return if post {
             return_old
         } else {
