@@ -77,6 +77,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     strings::emit_str_persist_owned(emitter);
     strings::emit_str_inc_dec(emitter);
     strings::emit_mixed_inc_dec(emitter);
+    strings::emit_mixed_add_int(emitter);
     strings::emit_strtolower(emitter, features.mbstring || features.eval_bridge);
     strings::emit_strtoupper(emitter, features.mbstring || features.eval_bridge);
     strings::emit_trim(emitter);

@@ -4386,7 +4386,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         let transfer_incdec_to_ref_cell = self.is_ref_bound_local(name)
             && previous_kind == LocalKind::PhpLocal
             && source_is_owning_temporary
-            && self.builder.value_defining_op(value.value) == Some(Op::StrIncDec)
+            && matches!(self.builder.value_defining_op(value.value), Some(Op::StrIncDec | Op::MixedAddInt | Op::MixedSubInt))
             && ref_cell_store_type.as_ref().is_some_and(|store_type|
                 matches!(store_type.codegen_repr(), PhpType::Mixed));
         let release_source_after_store =
@@ -6385,6 +6385,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                     | Op::MixedMinMax
                     | Op::ArgumentMixedToUnion
                     | Op::StrIncDec
+                    | Op::MixedAddInt
+                    | Op::MixedSubInt
                     | Op::ICheckedAdd
                     | Op::ICheckedSub
                     | Op::ICheckedMul
@@ -6731,6 +6733,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                     | Op::MixedMinMax
                     | Op::ArgumentMixedToUnion
                     | Op::StrIncDec
+                    | Op::MixedAddInt
+                    | Op::MixedSubInt
                     | Op::ICheckedAdd
                     | Op::ICheckedSub
                     | Op::ICheckedMul

@@ -30,6 +30,7 @@ mod atoi;
 mod grapheme_strrev;
 mod strcopy;
 mod str_inc_dec;
+mod mixed_add_int;
 mod str_new_owned;
 mod str_persist;
 mod str_persist_owned;
@@ -179,6 +180,7 @@ pub(crate) use strbuf::{STRBUF_SIZE, STRBUF_WRITE};
 pub use str_persist::emit_str_persist;
 pub use str_persist_owned::emit_str_persist_owned;
 /// Emit string persistence helper.
+pub use mixed_add_int::emit_mixed_add_int;
 pub use str_inc_dec::{emit_mixed_inc_dec, emit_str_inc_dec, DEC_BOOL, DEC_EMPTY, DEC_NON_NUMERIC, DEC_NULL, INC_BOOL, INC_NON_NUMERIC};
 /// Emit PHP's `++`/`--` on a string value and its boxed dispatch entry point.
 pub use strtolower::emit_strtolower;

@@ -874,6 +874,7 @@ fn validate_instruction_immediate(
             matches!(imm, Imm::I64(rule) if crate::ir::MinMaxRule::from_immediate(*rule)
                 .is_some_and(|rule| rule.accepts_operand_count(inst.operands.len())))
         }),
+        MixedAddInt | MixedSubInt => require_immediate(inst_id, inst, "integer addend", |imm| matches!(imm, Imm::I64(_))),
         StrIncDec => require_immediate(inst_id, inst, "increment delta", |imm| {
             matches!(imm, Imm::I64(1) | Imm::I64(-1))
         }),
@@ -1073,6 +1074,7 @@ fn validate_opcode_rules(
         // The operand is either a concrete `Str` payload or a boxed Mixed cell, so only
         // the arity is pinned here; the backend dispatches on the operand's EIR type.
         StrIncDec => check_count(inst_id, inst, 1, "1"),
+        MixedAddInt | MixedSubInt => check_count(inst_id, inst, 1, "1"),
         ObjectClassId => check_heap_unary(
             function,
             inst_id,

@@ -850,7 +850,7 @@ fn value_is_in_place_increment(ctx: &FunctionContext<'_>, value: ValueId) -> Res
             continue;
         };
         match inst.op {
-            Op::StrIncDec => return Ok(true),
+            Op::StrIncDec | Op::MixedAddInt | Op::MixedSubInt => return Ok(true),
             Op::Acquire | Op::Move | Op::Borrow | Op::EnsureOwned => {
                 pending.extend(inst.operands.first().copied());
             }

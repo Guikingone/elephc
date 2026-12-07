@@ -1302,6 +1302,16 @@ pub enum Op {
     /// operand cell would change when the operand's variable is written through a reference.
     MixedMinMax,
     StrIncDec,
+    /// `$x = $x + k` on a boxed Mixed local, `k` the `I64` immediate (a negated `-` literal).
+    ///
+    /// One boxed Mixed operand, read-only to the program: a sole-owner integer box is updated in
+    /// place, an overflowing integer or a float boxes the PHP result, and every other payload goes
+    /// through the numeric add with PHP's coercion, warnings and TypeErrors. The result is an owned
+    /// Mixed cell, possibly the operand cell itself with one more owner.
+    MixedAddInt,
+    /// `$x = $x - k`: `MixedAddInt` with the subtraction operator, so a non-numeric operand fails
+    /// with `-` in its TypeError text.
+    MixedSubInt,
     ICmp,
     FCmp,
     StrEq,
@@ -2215,6 +2225,8 @@ impl Op {
             // concat scratch while building the carried result, and always allocates the
             // boxed Mixed cell the new value is returned in.
             StrIncDec => E::READS_HEAP | E::ALLOC_CONCAT | E::ALLOC_HEAP | E::MAY_DEOPT,
+            // The numeric add of a non-numeric operand warns or throws like any `+`.
+            MixedAddInt | MixedSubInt => E::READS_HEAP | E::ALLOC_HEAP | E::MAY_DEOPT | E::MAY_WARN | E::MAY_THROW,
             // Reads the operand cells, compares non-numeric ones through `__rt_php_compare`
             // (which saves and restores the concat cursor around any number-to-string leg)
             // and boxes a copy of the winner, retaining a string, array or object payload.
@@ -2454,6 +2466,8 @@ impl Op {
             MixedNumericBinop => "mixed_numeric_binop",
             MixedMinMax => "mixed_min_max",
             StrIncDec => "str_inc_dec",
+            MixedAddInt => "mixed_add_int",
+            MixedSubInt => "mixed_sub_int",
             ICmp => "icmp",
             FCmp => "fcmp",
             StrEq => "str_eq",
