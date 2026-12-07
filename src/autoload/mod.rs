@@ -402,7 +402,14 @@ fn run_collecting_included_on_compiler_stack(
                         0,
                         Some(&program[stmt_idx]),
                     )?;
-                    let bundle = if point >= root_from { defer_root_activation(bundle) } else { bundle };
+                    // A `--web` program wraps the entry before this pass, so a splice "before the statement that
+                    // names the class" lands ahead of the whole request handler: there the first-use guard,
+                    // not the splice, raises the cell, as it does in the CLI.
+                    let bundle = if point >= root_from || crate::superglobals::compiling_for_web() {
+                        defer_root_activation(bundle)
+                    } else {
+                        bundle
+                    };
                     if !bundle.is_empty() {
                         // What this bundle declares is declared from here on, not from the next
                         // pass: php's autoloader is never asked for a class a file it already
