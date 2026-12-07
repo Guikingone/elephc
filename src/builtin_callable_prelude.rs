@@ -221,10 +221,50 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
             span,
         ));
     }
-    let call = Expr::new(
-        ExprKind::FunctionCall { name: global_name(name), args },
-        span,
-    );
+    // A DISTINCT span, so the checker's answer for this call (filed per span) is the one lowering
+    // reads back, as for a call a program wrote; `dummy()` shares one key between every wrapper.
+    let call_with = |args: Vec<Expr>| {
+        Expr::new(
+            ExprKind::FunctionCall { name: global_name(name), args },
+            Span::synthetic(),
+        )
+    };
+    // A trailing optional parameter that defaults to `null` and arrives as `null` was not passed:
+    // a builtin such as `strtr()` reads an explicit `null` as a different call shape.
+    let mut body = Vec::new();
+    if variadic.is_none() {
+        let first_optional = (0..contract.params.len())
+            .rev()
+            .take_while(|index| matches!(contract.params[*index].default, Some(DefaultSpec::Null)))
+            .last();
+        if let Some(first) = first_optional {
+            for index in first..contract.params.len() {
+                let mut all_null = crate::synthetic_class::e_binop(
+                    args[index].clone(),
+                    crate::parser::ast::BinOp::StrictEq,
+                    crate::synthetic_class::e_null(),
+                );
+                for later in &args[index + 1..] {
+                    all_null = crate::synthetic_class::e_binop(
+                        all_null,
+                        crate::parser::ast::BinOp::And,
+                        crate::synthetic_class::e_binop(
+                            later.clone(),
+                            crate::parser::ast::BinOp::StrictEq,
+                            crate::synthetic_class::e_null(),
+                        ),
+                    );
+                }
+                body.push(crate::synthetic_class::s_if(
+                    all_null,
+                    vec![Stmt::new(StmtKind::Return(Some(call_with(args[..index].to_vec()))), span)],
+                    vec![],
+                    None,
+                ));
+            }
+        }
+    }
+    body.push(Stmt::new(StmtKind::Return(Some(call_with(args))), span));
     Some(Stmt::new(
         StmtKind::FunctionDecl {
             type_params: Vec::new(),
@@ -236,7 +276,7 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
             variadic_type: None,
             return_type: None,
             by_ref_return: false,
-            body: vec![Stmt::new(StmtKind::Return(Some(call)), span)],
+            body,
         },
         span,
     ))
