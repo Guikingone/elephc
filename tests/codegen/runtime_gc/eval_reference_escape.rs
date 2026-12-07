@@ -337,3 +337,28 @@ PHP);
     assert_eq!(out.stdout, expected);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A by-reference write whose destructor runs a by-reference call of its own decides each
+/// writeback on its own: the nested call's phase must not leak into the outer one, nor the
+/// outer one into the nested call.
+#[test]
+fn test_eval_nested_by_reference_writeback_in_a_destructor_is_heap_clean() {
+    let source = r#"<?php
+eval(<<<'PHP'
+class Box { public $value = "old"; public $list = [1]; }
+class D { function __destruct() { global $other; setIt($other->value); $other->list[] = 3; } }
+function setIt(&$v) { $v = "inner"; }
+function outer(&$v) { $d = new D; $v[0] = 5; $d = null; $v[1] = 6; }
+$main = new Box(); $other = new Box();
+outer($main->list);
+$c1 = clone $main; $c1->list[] = 9; $c2 = clone $other; $c2->value = "c2"; $c2->list[] = 8;
+echo json_encode($main->list), "|", json_encode($c1->list), "|", $other->value, "|", $c2->value, "|", json_encode($other->list), "|", json_encode($c2->list), "\n";
+PHP);
+"#;
+    // php -n prints exactly this.
+    let expected = "[5,6]|[5,6,9]|inner|c2|[1,3]|[1,3,8]\n";
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
