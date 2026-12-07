@@ -471,13 +471,60 @@ pub(crate) fn guard_reference_argument_value(
     ty: &PhpType,
     suffix: &str,
 ) {
-    check_reference_argument_value(ctx, function, position, name, local, ty, suffix);
-    coerce_reference_scalar_in_place(ctx, ty, local, Span::synthetic());
+    with_exact_type_fast_path(ctx, ty, local, |ctx| {
+        check_reference_argument_value_slow(ctx, function, position, name, local, ty, suffix);
+        coerce_reference_scalar_in_place(ctx, ty, local, Span::synthetic());
+    });
+}
+
+/// Skips a by-reference scalar parameter's whole acceptance and conversion chain when the cell
+/// already holds exactly the declared type: one tag test instead of a dozen cell reads (each
+/// authenticating the cell), which a widened `int &$x` paid on every call.
+fn with_exact_type_fast_path(
+    ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, local: &str,
+    slow: impl FnOnce(&mut LoweringContext<'_, '_>),
+) {
+    let already = match ty {
+        PhpType::Int => "is_int",
+        PhpType::Float => "is_float",
+        PhpType::Str => "is_string",
+        PhpType::Bool => "is_bool",
+        _ => return slow(ctx),
+    };
+    let span = Span::synthetic();
+    let variable = Expr::new(ExprKind::Variable(local.to_string()), span);
+    let exact = lower_expr(ctx, &predicate(already, &variable, span));
+    let slow_block = ctx.builder.create_named_block("ref.param.type.check", Vec::new());
+    let done = ctx.builder.create_named_block("ref.param.type.exact", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: exact.value, then_target: done, then_args: Vec::new(),
+        else_target: slow_block, else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(slow_block);
+    slow(ctx);
+    if !ctx.builder.insertion_block_is_terminated() {
+        ctx.builder.terminate(Terminator::Br { target: done, args: Vec::new() });
+    }
+    ctx.builder.position_at_end(done);
 }
 
 /// The acceptance check of `guard_reference_argument_value` alone: a caller that converts the
 /// value itself, through a typed temporary it writes back, must not convert the local twice.
 pub(crate) fn check_reference_argument_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    function: &str,
+    position: usize,
+    name: &str,
+    local: &str,
+    ty: &PhpType,
+    suffix: &str,
+) {
+    with_exact_type_fast_path(ctx, ty, local, |ctx| {
+        check_reference_argument_value_slow(ctx, function, position, name, local, ty, suffix);
+    });
+}
+
+fn check_reference_argument_value_slow(
     ctx: &mut LoweringContext<'_, '_>,
     function: &str,
     position: usize,

@@ -103,6 +103,11 @@ pub(in crate::codegen) enum RefCellStorePrevious {
     Retire,
     /// The helper returned a separate acquired owner, including when its pointer is unchanged.
     RetireAcquired,
+    /// An in-place `++`/`--` result: the helper mutated a unique cell and returned a fresh owner of
+    /// that same pointer, so the store only drops that extra owner by decrementing the count in
+    /// place (never the last one, hence no destructor and no exception-preserving release).
+    /// A different pointer retires the old cell like `RetireAcquired`.
+    RetireIncremented,
     /// A container write-back: the mutating helper already owns that transition.
     Keep,
 }
@@ -927,7 +932,11 @@ fn store_value_to_raw_ref_cell_as(
     let previous = if previous == RefCellStorePrevious::Retire
         && value_is_in_place_increment(ctx, value)?
     {
-        RefCellStorePrevious::RetireAcquired
+        if target_ty == PhpType::Mixed {
+            RefCellStorePrevious::RetireIncremented
+        } else {
+            RefCellStorePrevious::RetireAcquired
+        }
     } else {
         previous
     };
@@ -1007,6 +1016,31 @@ pub(in crate::codegen) fn publish_current_ref_cell_value(
         // must retire the old owner even when a reference-marker update bypasses COW.
         let published = (previous == RefCellStorePrevious::Retire)
             .then(|| ctx.next_label("ref_cell_store_same_pointer"));
+        let incremented = (previous == RefCellStorePrevious::RetireIncremented
+            && target_ty == PhpType::Mixed)
+            .then(|| (ctx.next_label("ref_cell_store_incremented"), ctx.next_label("ref_cell_store_incremented_done")));
+        if let Some((different, done)) = &incremented {
+            let result = abi::int_result_reg(ctx.emitter);
+            abi::emit_load_from_address(ctx.emitter, result, pointer_reg, 0);
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => {
+                    ctx.emitter.instruction(&format!("cmp {result}, {old_reg}"));       // did the increment mutate the cell in place?
+                    ctx.emitter.instruction(&format!("b.ne {different}"));              // a fresh box retires the old cell normally
+                    let count = abi::secondary_scratch_reg(ctx.emitter).replacen('x', "w", 1);
+                    ctx.emitter.instruction(&format!("ldur {count}, [{old_reg}, #-12]")); // load the cell's reference count
+                    ctx.emitter.instruction(&format!("sub {count}, {count}, #1"));      // drop the extra owner the helper retained (never the last)
+                    ctx.emitter.instruction(&format!("stur {count}, [{old_reg}, #-12]")); // publish the count in place
+                    ctx.emitter.instruction(&format!("b {done}"));                      // nothing else to retire
+                }
+                Arch::X86_64 => {
+                    ctx.emitter.instruction(&format!("cmp {result}, {old_reg}"));       // did the increment mutate the cell in place?
+                    ctx.emitter.instruction(&format!("jne {different}"));               // a fresh box retires the old cell normally
+                    ctx.emitter.instruction(&format!("sub DWORD PTR [{old_reg} - 12], 1")); // drop the extra owner the helper retained (never the last)
+                    ctx.emitter.instruction(&format!("jmp {done}"));                    // nothing else to retire
+                }
+            }
+            ctx.emitter.label(different);
+        }
         if let Some(published) = &published {
             abi::emit_load_from_address(
                 ctx.emitter,
@@ -1043,6 +1077,7 @@ pub(in crate::codegen) fn publish_current_ref_cell_value(
             abi::emit_branch_if_int_result_nonzero(ctx.emitter, "__rt_throw_current");
         }
         if let Some(published) = published { ctx.emitter.label(&published); }
+        if let Some((_, done)) = incremented { ctx.emitter.label(&done); }
     }
     Ok(())
 }

@@ -224,6 +224,7 @@ use weak_string_unions::*;
 use builtin_special_args::*;
 pub(crate) use call_arg_coercion::apply_scalar_param_cast;
 pub(crate) use assignments::lower_descendant_property_assign;
+pub(crate) use assignments::lower_discarded_inc_dec;
 pub(crate) use callable_resolution::instance_callable_object_class_and_nullability;
 pub(crate) use property_access::class_extends_class;
 pub(in crate::ir_lower) use call_arg_coercion::param_accepts_object_without_string_coercion;

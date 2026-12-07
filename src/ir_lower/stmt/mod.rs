@@ -390,20 +390,26 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
             // A discarded `$x++` on a boxed Mixed local (a widened by-ref cell) is the pre-form:
             // the post-form retains the old box to return it, and that second owner keeps
             // `__rt_mixed_inc_dec` off its in-place path, so each step allocated a fresh cell.
-            let pre_form = match &expr.kind {
-                ExprKind::PostIncrement(name)
+            // Its result is dropped, so the boxed local is not re-read afterwards either.
+            let discarded_step = match &expr.kind {
+                ExprKind::PostIncrement(name) | ExprKind::PreIncrement(name)
                     if matches!(ctx.local_type(name).codegen_repr(), PhpType::Mixed) =>
                 {
-                    Some(Expr::new(ExprKind::PreIncrement(name.clone()), expr.span))
+                    Some((name.clone(), true))
                 }
-                ExprKind::PostDecrement(name)
+                ExprKind::PostDecrement(name) | ExprKind::PreDecrement(name)
                     if matches!(ctx.local_type(name).codegen_repr(), PhpType::Mixed) =>
                 {
-                    Some(Expr::new(ExprKind::PreDecrement(name.clone()), expr.span))
+                    Some((name.clone(), false))
                 }
                 _ => None,
             };
-            let value = lower_expr(ctx, pre_form.as_ref().unwrap_or(expr));
+            let value = match &discarded_step {
+                Some((name, increment)) => {
+                    crate::ir_lower::expr::lower_discarded_inc_dec(ctx, name, *increment, expr)
+                }
+                None => lower_expr(ctx, expr),
+            };
             if !ctx.builder.insertion_block_is_terminated() {
                 release_expr_statement_result(ctx, value, expr.span);
             }
