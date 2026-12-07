@@ -1474,6 +1474,18 @@ fn is_rewritable_non_local_ref_place(
     if !is_candidate_place_shape(arg) {
         return false;
     }
+    // A property bound to a user callee's by-reference parameter keeps main's shape: the
+    // typed-property rewrite (`rewrite_typed_property_ref_args`) plus the call-boundary guard
+    // read its CURRENT value strictly. The gradual-local adapter below would weakly coerce that
+    // value first (a `mixed` property holding 3 into `float &`), hiding php's TypeError.
+    if !builtin_callee
+        && matches!(
+            arg.kind,
+            ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. }
+        )
+    {
+        return false;
+    }
     // A reference-promoted property is passed as its own cell to a user callee
     // (`call_arg_coercion::lower_by_ref_property_arg_with_signature`); a copy written back after
     // the call would give the callee a reference to the temporary instead.
