@@ -156,6 +156,15 @@ td.site code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font
   display: inline-flex; align-items: baseline; max-width: 20rem; min-width: 0; overflow: hidden; }
 td.site .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 td.site .base { flex: none; color: var(--ink); }
+td.site .sitefile { border: 0; background: transparent; color: var(--ink); font: inherit;
+  font-weight: 600; cursor: pointer; padding: 0; }
+td.site .sitefile:hover { color: var(--accent); text-decoration: underline; }
+td.site .siteline { color: var(--muted); font-weight: 400; }
+td.site .pathband { margin-top: .3rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .72rem; font-weight: 400; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; padding: .2rem .45rem;
+  white-space: normal; word-break: break-all; max-width: 20rem; }
+td.site .pathband[hidden] { display: none; }
 td.sym code { display: inline-block; padding: .14rem .5rem; border-radius: 8px;
   background: var(--bg); border: 1px solid var(--border); white-space: nowrap;
   max-width: 26ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
@@ -388,7 +397,8 @@ function renderSections(filter) {
     const body = rows.length ? `<table><thead><tr><th></th><th>Site</th><th>Symbol</th><th>Message</th><th>Remediation</th></tr></thead><tbody>` +
       rows.map(f => {
         const site = f.site
-          ? `<code title="${esc(f.site.file)}:${f.site.line}:${f.site.col}">${pathHtml(f.site.file)}<span style="color:var(--muted)">&nbsp;:${f.site.line}:${f.site.col}</span></code>`
+          ? `<code class="sitecode" title="${esc(f.site.file)}:${f.site.line}:${f.site.col}"><button class="sitefile" data-path="${esc(f.site.file)}">${esc(pathParts(f.site.file)[1])}</button><span class="siteline">:${f.site.line}:${f.site.col}</span></code>
+             <div class="pathband" hidden>${esc(f.site.file)}</div>`
           : esc(f.label || fileOf(f) || '');
         const chips = (f.remediation.flags || []).map(flag => `<span class="flagchip">${esc(flag)}</span>`).join('') +
           (f.remediation.packages || []).map(pkg => `<span class="pkgchip">native:${esc(pkg)}</span>`).join('');
@@ -410,12 +420,18 @@ function renderSections(filter) {
   }
   $('#sections').innerHTML = parts.length ? parts.join('')
     : `<div class="pcard pempty" style="max-width:1100px">No findings match the current filter — clear the view, the file or the search box.</div>`;
-  document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', () => {
+  document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', ev => {
+    if (ev.target.closest('.sitefile, .pathband')) return;
     const next = tr.nextElementSibling;
     if (next && next.classList.contains('detail')) {
       next.classList.toggle('open');
       tr.classList.toggle('open-row');
     }
+  }));
+  document.querySelectorAll('.sitefile').forEach(btn => btn.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const band = btn.closest('td').querySelector('.pathband');
+    if (band) band.hidden = !band.hidden;
   }));
 }
 
