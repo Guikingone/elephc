@@ -1,8 +1,8 @@
 //! Purpose:
 //! The self-contained HTML projection of the scan report: one page, no external assets,
 //! the same payload the `--json` sidecar writes, rendered with the monitor/call-graph
-//! page conventions (Material 3 roles over elephc's colours, app bar with the brand
-//! hairline, severity containers, light/dark, hash deep links).
+//! page chrome — app bar with the brand hairline, icon view switcher, overflow menu with
+//! theme and keyboard shortcuts, sidebar list, legend and a verdict bar.
 //!
 //! Called from:
 //! - `crate::scanner::finish` when `--html` names an output file.
@@ -10,7 +10,7 @@
 //! Key details:
 //! - The data is embedded as one JSON script block with every `<` escaped, so a PHP
 //!   string in a finding message can never close the script element.
-//! - Filtering hides what does not match: a tier chip, a picked file, or the search box
+//! - Views hide what does not match: a view (tier), a picked file, or the search box
 //!   hides non-matching panels and rows, and an empty result shows one quiet card.
 //! - Written only when asked: the template lives in the scanner binary, not in every
 //!   compiled program.
@@ -45,7 +45,7 @@ const TEMPLATE: &str = r##"<!doctype html>
   --fail: #ba1a1a; --fail-container: #ffdad6; --on-fail-container: #410002;
   --brand: linear-gradient(90deg, #ff0070 0%, #ff5252 38%, #ff8f2c 68%, #ffb800 100%);
   --sidebar-w: 20rem; --sel: rgba(214,0,94,.08); --hover: rgba(28,27,26,.05);
-  --footer-h: 2.6rem;
+  --nav-h: 3rem;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -68,10 +68,13 @@ const TEMPLATE: &str = r##"<!doctype html>
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
   font-family: Roboto, system-ui, -apple-system, Segoe UI, sans-serif; }
+/* -- App bar: fixed height, logo tile on white, one brand hairline under it. -- */
 header { position: relative; display: flex; gap: .75rem; align-items: center; padding: 0 1rem 2px;
   height: 3.1rem; flex-wrap: nowrap; overflow: hidden; background: var(--panel); }
 header::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--brand); }
 header > * { flex: none; }
+header .logo { flex: none; display: block; padding: 4px; box-sizing: content-box; background: #ffffff;
+  border: 1px solid var(--border); border-radius: 10px; }
 header h1 { font-size: 1.05rem; margin: 0; font-weight: 500; flex: 0 1 auto; min-width: 3rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 header .meta { color: var(--muted); font-size: .82rem; white-space: nowrap;
@@ -79,47 +82,69 @@ header .meta { color: var(--muted); font-size: .82rem; white-space: nowrap;
 header .spacer { flex: 1 1 auto; min-width: .25rem; }
 header input { padding: .35rem .6rem; border: 1px solid var(--border); border-radius: 999px;
   background: var(--bg); color: var(--ink); font-size: .85rem; width: 13rem; }
-header .theme { border: 1px solid var(--border); background: var(--bg); color: var(--muted);
-  border-radius: 999px; height: 1.9rem; padding: 0 .7rem; cursor: pointer; font-size: .85rem; }
-#files { position: absolute; top: 3.1rem; left: 0; bottom: var(--footer-h); width: var(--sidebar-w);
-  overflow: auto; background: var(--panel); border-right: 1px solid var(--line); padding: .9rem .5rem 1.5rem; }
-#files .fshead { font-size: .72rem; letter-spacing: .04em; text-transform: uppercase; color: var(--muted);
-  padding: .4rem .6rem .25rem; }
-#files button { display: flex; align-items: center; gap: .5rem; width: 100%; border: 0; cursor: pointer;
-  background: transparent; color: var(--ink); font: inherit; font-size: .85rem; padding: .3rem .6rem;
-  border-radius: 8px; text-align: left; }
-#files button:hover:not(.on) { background: var(--hover); }
-#files button.on { background: var(--sel); font-weight: 600; }
-#files .pathwrap { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-#files .pfile { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
-#files .pdir { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl;
+/* Outlined icons (the page's ICONS): 24 grid, 2px stroke, the text colour. */
+.ic { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#menubtn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; }
+.htool { padding: .26rem .55rem; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg); color: var(--ink); font-size: .78rem; cursor: pointer; }
+.htool.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+/* -- View switcher: one segmented control, icons + labels. -- */
+#viewbar { display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 999px; }
+#viewbar button { border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  padding: .26rem .55rem; border-radius: 999px; font-size: .78rem; display: inline-flex;
+  align-items: center; gap: .3rem; white-space: nowrap; }
+#viewbar button .g { display: grid; place-items: center; }
+#viewbar button .g .ic { width: 15px; height: 15px; }
+#viewbar button.on { background: var(--accent-container); color: var(--on-accent-container); font-weight: 600; }
+#viewbar button:hover:not(.on) { background: var(--hover); color: var(--ink); }
+@media (max-width: 1000px) {
+  #viewbar button span:not(.g) { display: none; }
+  #viewbar button.on span:not(.g) { display: inline; }
+  #viewbar button { padding: .26rem .4rem; }
+}
+@media (max-width: 880px) { header .meta { display: none; } header input { width: 8rem; } }
+/* -- Sidebar: files, severity dot, stacked path. -- */
+#sidebar { position: absolute; top: 3.1rem; left: 0; bottom: var(--nav-h); width: var(--sidebar-w);
+  display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
+.side-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem;
+  padding: .6rem .85rem; border-bottom: 1px solid var(--border); }
+.side-head .t { font-size: .92rem; font-weight: 500; color: var(--ink); }
+.side-head .sort { margin-left: auto; font-size: .7rem; color: var(--muted); text-transform: uppercase;
+  letter-spacing: .05em; font-variant-numeric: tabular-nums; }
+#fnlist { list-style: none; margin: 0; padding: .3rem; overflow-y: auto; flex: 1; }
+.fnrow { display: grid; grid-template-columns: 8px 1fr auto; gap: .65rem; align-items: center;
+  padding: .45rem .6rem; border-radius: 12px; cursor: pointer; border: 1px solid transparent;
+  background: transparent; color: var(--ink); font: inherit; width: 100%; text-align: left; }
+.fnrow:hover { background: var(--hover); }
+.fnrow.sel { background: var(--sel); }
+.fnrow .sw { width: 8px; height: 8px; border-radius: 50%; background: var(--pass); flex: none; }
+.fnrow .sw.blocking { background: var(--fail); }
+.fnrow .sw.unscannable { background: var(--edge); }
+.fnrow .sw.stub { background: #d6005e; }
+.fnrow .nm { min-width: 0; display: flex; flex-direction: column; }
+.fnrow .nm .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85rem; line-height: 1.25; }
+.fnrow .nm .m2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl;
   text-align: left; color: var(--muted); font-size: .68rem; line-height: 1.3; }
-#files .n { flex: none; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--pass); }
-.dot.blocking { background: var(--fail); } .dot.unscannable { background: var(--edge); }
-.dot.stub { background: #d6005e; } .dot.clean { background: var(--pass); }
-#scan { position: absolute; top: 3.1rem; left: var(--sidebar-w); right: 0; bottom: var(--footer-h);
-  overflow: auto; padding: 1rem 1.25rem 2rem; }
-#chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.1rem; max-width: 1100px; }
-#chips button { display: inline-flex; align-items: center; gap: .45rem; height: 1.7rem; padding: 0 .8rem;
-  border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted);
-  font-size: .78rem; cursor: pointer; }
-#chips button b { color: var(--ink); font-weight: 600; }
-#chips button.fail { border-color: transparent; background: var(--fail-container); color: var(--on-fail-container); }
-#chips button.accent { border-color: transparent; background: var(--accent-container); color: var(--on-accent-container); }
-#chips button.pass { border-color: transparent; background: var(--pass-container); color: var(--on-pass-container); }
-#chips button.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fnrow .val { display: flex; flex-direction: column; align-items: flex-end; }
+.fnrow .val .pv { font-size: .8rem; font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* -- Findings panels. -- */
+#scan { position: absolute; top: 3.1rem; left: var(--sidebar-w); right: 0; bottom: var(--nav-h);
+  overflow: auto; padding: 1rem 1.25rem 2rem; background: var(--bg); }
 .phead { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .6rem; margin: 0 0 .75rem; max-width: 1100px; }
-.phead .pt { font-size: 1rem; font-weight: 500; }
+.phead .pt { font-size: 1rem; font-weight: 500; color: var(--ink); }
 .phead .pnote { font-size: .78rem; color: var(--muted); }
-.phead .pchip { display: inline-flex; align-items: center; height: 1.6rem; padding: 0 .65rem;
+.phead .pchip { display: inline-flex; align-items: center; gap: .3rem; height: 1.6rem; padding: 0 .65rem;
   border: 1px solid var(--border); border-radius: 8px; font-size: .76rem; color: var(--muted); background: var(--panel); }
+.phead .pchip b { color: var(--ink); font-weight: 600; }
 .phead .pchip.fail { border-color: transparent; background: var(--fail-container); color: var(--on-fail-container); }
 .phead .pchip.accent { border-color: transparent; background: var(--accent-container); color: var(--on-accent-container); }
 .phead .pchip.pass { border-color: transparent; background: var(--pass-container); color: var(--on-pass-container); }
 .pcard { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; overflow: hidden;
   max-width: 1100px; margin: 0 0 1.4rem; }
 .pcard.pempty { padding: 1rem 1.25rem; color: var(--muted); font-size: .85rem; }
+#empty { color: var(--muted); font-size: .78rem; padding: 1rem .85rem; }
 table { border-collapse: collapse; width: 100%; }
 th { text-align: left; font-size: .75rem; color: var(--muted); font-weight: 500;
   padding: .65rem 1rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
@@ -151,46 +176,150 @@ tr.open-row .chev { transform: rotate(90deg); }
   font-size: .72rem; font-weight: 600; margin-right: .3rem; }
 .flagchip { background: var(--accent-container); color: var(--on-accent-container); }
 .pkgchip { border: 1px dashed var(--edge); color: var(--muted); }
-footer { position: fixed; left: 0; right: 0; bottom: 0; height: var(--footer-h); z-index: 5;
-  display: flex; align-items: center; gap: 1rem; padding: 0 1.25rem; background: var(--panel);
-  border-top: 1px solid var(--line); font-size: .8rem; color: var(--muted); }
-footer .ex { margin-left: auto; white-space: nowrap; }
+/* -- Overflow menu (views, theme, help). -- */
+#menu { position: fixed; z-index: 25; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 11px; padding: .4rem; min-width: 19rem; max-width: min(23rem, 94vw);
+  box-shadow: 0 14px 44px rgba(20,14,10,.26); }
+#menu[hidden] { display: none; }
+#menu .mfirst { border-bottom: 1px solid var(--border); border-radius: 7px 7px 0 0; margin-bottom: .1rem; }
+#menu .mh { font-size: .66rem; text-transform: uppercase; letter-spacing: .07em;
+  color: var(--muted); font-weight: 700; padding: .5rem .55rem .25rem; }
+#menu .mrow { display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left;
+  background: transparent; border: 0; border-radius: 7px; padding: .42rem .55rem;
+  color: var(--ink); font: inherit; font-size: .85rem; cursor: pointer; }
+#menu button.mrow:hover, #menu label.mrow:hover { background: var(--hover); }
+#menu .mrow.mstatic { cursor: default; }
+#menu .mrow.mstatic:hover { background: transparent; }
+#menu .mrow.on { background: var(--sel); }
+#menu .mi { width: 1.15rem; text-align: center; flex: none; color: var(--muted); }
+#menu .mrow.on .mi { color: var(--accent); }
+#menu .mi .ic { width: 18px; height: 18px; margin: 0 auto; }
+#menu .ml { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+#menu .ml em { font-style: normal; font-size: .73rem; color: var(--muted); margin-top: .05rem; }
+#menu kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .7rem;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+  padding: .04rem .3rem; color: var(--muted); flex: none; }
+#menu .mseg { display: inline-flex; gap: 2px; padding: 2px; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 7px; flex: none; }
+#menu .mseg button { border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  border-radius: 5px; padding: .16rem .42rem; font-size: .76rem; }
+#menu .mseg button.on { background: var(--accent-container); color: var(--on-accent-container); }
+/* -- Keyboard help dialog. -- */
+#help { position: fixed; inset: 0; z-index: 20; background: rgba(20,14,10,.45);
+  display: flex; align-items: center; justify-content: center; }
+#help[hidden] { display: none; }
+#help .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  padding: 1rem 1.2rem; min-width: 20rem; max-width: 90vw; max-height: 80vh; overflow: auto;
+  box-shadow: 0 12px 40px rgba(20,14,10,.28); }
+#help .hh { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--muted); margin-bottom: .6rem; }
+#help dl { display: grid; grid-template-columns: auto 1fr; gap: .38rem .9rem; margin: 0; }
+#help dt { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+  padding: .05rem .4rem; justify-self: start; color: var(--ink); }
+#help dd { margin: 0; font-size: .84rem; color: var(--ink); }
+#help .hf { margin-top: .9rem; font-size: .74rem; color: var(--muted); }
+/* -- Legend and verdict bar. -- */
+.legend { position: fixed; right: .8rem; bottom: calc(var(--nav-h) + .4rem); font-size: .74rem;
+  color: var(--muted); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 12px; padding: .4rem .6rem; max-width: 22rem; z-index: 4; }
+#nav { position: absolute; left: 0; right: 0; bottom: 0; height: var(--nav-h); display: flex; gap: .55rem;
+  align-items: center; padding: .45rem .8rem; background: var(--panel); border-top: 1px solid var(--border);
+  z-index: 5; }
+#nav .label { font-size: .76rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#nav code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem;
+  color: var(--ink); background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: .15rem .5rem; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#nav .spacer { flex: 1 1 auto; }
+#nav .count { border: 1px solid var(--border); border-radius: 999px; padding: .18rem .55rem;
+  font-size: .76rem; color: var(--muted); white-space: nowrap; }
+#nav .count b { color: var(--ink); font-weight: 600; }
+#nav .exit { border: 1px solid transparent; border-radius: 999px; padding: .18rem .6rem;
+  font-size: .76rem; font-weight: 600; white-space: nowrap; }
+#nav .exit.fail { background: var(--fail-container); color: var(--on-fail-container); }
+#nav .exit.pass { background: var(--pass-container); color: var(--on-pass-container); }
 </style>
 </head>
 <body>
 <header>
-  <img class="logo" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='21' viewBox='0 0 20 21'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='%23ff0070'/><stop offset='0.38' stop-color='%23ff5252'/><stop offset='0.68' stop-color='%23ff8f2c'/><stop offset='1' stop-color='%23ffb800'/></linearGradient></defs><rect width='20' height='21' rx='5' fill='url(%23g)'/><text x='10' y='15' text-anchor='middle' font-family='Roboto,system-ui,sans-serif' font-size='11' font-weight='700' fill='white'>e</text></svg>" alt="" width="20" height="21" style="padding:4px;background:#fff;border:1px solid var(--border);border-radius:10px">
+  <img class="logo" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='21' viewBox='0 0 20 21'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='%23ff0070'/><stop offset='0.38' stop-color='%23ff5252'/><stop offset='0.68' stop-color='%23ff8f2c'/><stop offset='1' stop-color='%23ffb800'/></linearGradient></defs><rect width='20' height='21' rx='5' fill='url(%23g)'/><text x='10' y='15' text-anchor='middle' font-family='Roboto,system-ui,sans-serif' font-size='11' font-weight='700' fill='white'>e</text></svg>" alt="" width="20" height="21">
   <h1 id="title"></h1>
   <span class="meta" id="meta"></span>
   <span class="spacer"></span>
-  <input id="q" type="search" placeholder="filter findings…" aria-label="filter findings">
-  <button class="theme" id="theme" title="theme: auto">🌓 auto</button>
+  <div id="viewbar"></div>
+  <input id="search" type="search" placeholder="Find a finding…" autocomplete="off">
+  <button id="menubtn" class="htool" aria-label="Menu" title="Views, appearance and shortcuts"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </header>
-<nav id="files" aria-label="files"></nav>
-<main id="scan">
-  <div id="chips"></div>
-  <div id="sections"></div>
-</main>
-<footer>
-  <span id="footnote"></span>
-  <span class="ex" id="excode"></span>
-</footer>
+<aside id="sidebar">
+  <div class="side-head"><span class="t">Files</span><span class="sort" id="sortlabel"></span></div>
+  <ul id="fnlist"></ul>
+</aside>
+<main id="scan"><div id="sections"></div></main>
+<div id="menu" hidden>
+  <button id="resetbtn" class="mrow mfirst"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg></span><span class="ml">Start over<em>All findings, no file, no search</em></span><kbd>r</kbd></button>
+  <div class="mh">Views</div>
+  <button class="mrow" data-tier=""><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></span><span class="ml">All findings<em>Every tier, grouped by severity</em></span><kbd>a</kbd></button>
+  <button class="mrow" data-tier="blocking"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></span><span class="ml">Compile blockers<em>A full build is proven to fail here</em></span><kbd>b</kbd></button>
+  <button class="mrow" data-tier="unscannable"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><path d="M4 4l16 16"/></svg></span><span class="ml">Unscannable<em>Withheld behind a broken file</em></span><kbd>u</kbd></button>
+  <button class="mrow" data-tier="stub"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/></svg></span><span class="ml">Runtime stubs<em>Compiles, throws when reached</em></span><kbd>s</kbd></button>
+  <button class="mrow" data-tier="package"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-5 9 5-9 5zM3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg></span><span class="ml">Requires packages<em>Declare the managed native package</em></span><kbd>p</kbd></button>
+  <div class="mh">Appearance</div>
+  <div class="mrow mstatic"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></span><span class="ml">Theme</span>
+    <span class="mseg" id="themeseg"></span>
+  </div>
+  <div class="mh">Help</div>
+  <button id="helpbtn" class="mrow"><span class="mi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg></span><span class="ml">Keyboard shortcuts</span><kbd>?</kbd></button>
+</div>
+<div id="help" hidden><div class="card">
+  <div class="hh">Keyboard</div>
+  <dl>
+    <dt>a</dt><dd>All findings</dd>
+    <dt>b</dt><dd>Compile blockers</dd>
+    <dt>u</dt><dd>Unscannable files</dd>
+    <dt>s</dt><dd>Runtime stubs</dd>
+    <dt>p</dt><dd>Requires packages</dd>
+    <dt>/</dt><dd>Focus the search box</dd>
+    <dt>r</dt><dd>Start over (all views, no file, no search)</dd>
+    <dt>?</dt><dd>This dialog</dd>
+    <dt>Esc</dt><dd>Close this dialog, or clear the active filters</dd>
+  </dl>
+  <div class="hf">Esc or ? to close</div>
+</div></div>
+<div class="legend" id="legend">Scan reads the same analysis path build runs; build remains the verdict.</div>
+<div id="nav">
+  <code id="compile"></code>
+  <span class="label" id="declare" hidden></span>
+  <span class="spacer"></span>
+  <span class="count" id="c-blockers"><b>0</b> blockers</span>
+  <span class="count" id="c-stubs"><b>0</b> stubs</span>
+  <span class="count" id="c-packages"><b>0</b> packages</span>
+  <span class="exit" id="exit"></span>
+</div>
 <script>
 'use strict';
 const DATA = __SCAN_DATA__;
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+// Outlined icons (24 grid, 2px stroke, currentColor), as on the monitor pages.
+const ICONS = {
+  all: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  blocking: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+  unscannable: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><path d="M4 4l16 16"/>',
+  stub: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/>',
+  package: '<path d="M3 8l9-5 9 5-9 5zM3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
+};
+const icon = name => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>';
 const TIERS = [
-  { key: 'blocking', title: 'Compile blockers', head: 'fail',
-    blurb: 'a full build is proven to fail here', kind: 'blockers' },
-  { key: 'unscannable', title: 'Unscannable', head: '',
-    blurb: 'analysis withheld behind a broken file', kind: 'unscannable' },
-  { key: 'stub', title: 'Compiles, throws at run time', head: 'accent',
-    blurb: 'these call sites compile and throw when reached', kind: 'stubs' },
-  { key: 'package', title: 'Requires packages', head: 'pass',
-    blurb: 'declare the managed package to build', kind: 'packages' },
+  { key: 'blocking', title: 'Compile blockers', head: 'fail', icon: 'blocking',
+    blurb: 'a full build is proven to fail here', kind: 'sites' },
+  { key: 'unscannable', title: 'Unscannable', head: '', icon: 'unscannable',
+    blurb: 'analysis withheld behind a broken file', kind: 'files' },
+  { key: 'stub', title: 'Compiles, throws at run time', head: 'accent', icon: 'stub',
+    blurb: 'these call sites compile and throw when reached', kind: 'sites' },
+  { key: 'package', title: 'Requires packages', head: 'pass', icon: 'package',
+    blurb: 'declare the managed package to build', kind: 'sites' },
 ];
-const tierOf = k => TIERS.find(t => t.key === k);
+const TIER_BY_KEY = Object.fromEntries(TIERS.map(t => [t.key, t]));
 function pathParts(p) {
   const i = p.lastIndexOf('/');
   return i < 0 ? ['', p] : [p.slice(0, i + 1), p.slice(i + 1)];
@@ -201,12 +330,23 @@ function pathHtml(p) {
 }
 function fileOf(f) {
   if (f.site && f.site.file) return f.site.file;
-  return f.tier === 'unscannable' ? f.symbol : null;
+  return f.tier === 'unscannable' ? f.symbol : (f.label || null);
 }
-function worst(a, b) {
-  const order = ['clean', 'package', 'stub', 'unscannable', 'blocking'];
-  return order.indexOf(b) > order.indexOf(a) ? b : a;
+const worstOrder = ['clean', 'package', 'stub', 'unscannable', 'blocking'];
+function worst(a, b) { return worstOrder.indexOf(b) > worstOrder.indexOf(a) ? b : a; }
+
+// -- View switcher: All + one segment per tier, icons and labels. --
+function renderViewbar(active) {
+  $('#viewbar').innerHTML = [{ key: '', label: 'All', icon: 'all' }]
+    .concat(TIERS.map(t => ({ key: t.key, label: shortLabel(t), icon: t.icon })))
+    .map(v => `<button data-tier="${v.key}" class="${active === v.key ? 'on' : ''}">
+      <span class="g">${icon(v.icon)}</span><span>${esc(v.label)}</span></button>`).join('');
 }
+function shortLabel(t) {
+  return { blocking: 'Blockers', unscannable: 'Unscannable', stub: 'Stubs', package: 'Packages' }[t.key];
+}
+
+// -- Sidebar list: severity-sorted files with stacked paths. --
 function renderFiles(filter) {
   const byFile = {};
   for (const f of DATA.findings) {
@@ -217,44 +357,33 @@ function renderFiles(filter) {
     byFile[file].status = worst(byFile[file].status, f.tier);
   }
   if (!byFile[DATA.entry]) byFile[DATA.entry] = { n: 0, status: 'clean' };
-  const rank = s => ['blocking', 'unscannable', 'stub', 'package', 'clean'].indexOf(s);
   const files = Object.keys(byFile).sort((a, b) =>
-    rank(byFile[a].status) - rank(byFile[b].status) || a.localeCompare(b));
-  $('#files').innerHTML = `<div class="fshead">Files (${files.length})</div>` + files.map(file => {
+    worstOrder.indexOf(byFile[b].status) - worstOrder.indexOf(byFile[a].status) || a.localeCompare(b));
+  $('#sortlabel').textContent = `${files.length} files · by severity`;
+  $('#fnlist').innerHTML = files.map(file => {
     const info = byFile[file];
     const [dir] = pathParts(file);
     const [_, base] = pathParts(file);
-    return `<button class="${filter.file === file ? 'on' : ''}" data-file="${esc(file)}">
-      <span class="dot ${info.status}"></span>
-      <span class="pathwrap" title="${esc(file)}"><span class="pfile">${esc(base)}</span>${
-        dir ? `<span class="pdir">${esc(dir)}</span>` : ''}</span>
-      <span class="n">${info.n || ''}</span></button>`;
+    return `<li><button class="fnrow ${filter.file === file ? 'sel' : ''}" data-file="${esc(file)}" title="${esc(file)}">
+      <span class="sw ${info.status}"></span>
+      <span class="nm"><span class="n">${esc(base)}</span>${dir ? `<span class="m2">${esc(dir)}</span>` : ''}</span>
+      <span class="val"><span class="pv">${info.n || ''}</span></span></button></li>`;
   }).join('');
 }
-function renderChips(activeTier) {
-  const total = DATA.findings.length;
-  const chip = (key, label, cls, count) =>
-    `<button class="${activeTier === key ? 'on ' : ''}${cls}" data-tier="${key}">${label} <b>${count}</b></button>`;
-  $('#chips').innerHTML =
-    `<button class="${activeTier ? '' : 'on'}" data-tier="">All findings <b>${total}</b></button>` +
-    chip('blocking', 'blockers', 'fail', DATA.summary.blockers) +
-    chip('unscannable', 'unscannable files', '', DATA.summary.unscannable) +
-    chip('stub', 'stubs', 'accent', DATA.summary.stubs) +
-    chip('package', 'packages', 'pass', DATA.summary.packages);
-}
+
+// -- Sections: active view only, or every non-empty tier. --
 function renderSections(filter) {
   const q = filter.q.toLowerCase();
   const filtered = !!filter.tier || !!filter.file || !!q;
+  const views = filter.tier ? [TIER_BY_KEY[filter.tier]].filter(Boolean) : TIERS;
   const parts = [];
-  for (const tier of TIERS) {
-    if (filter.tier && tier.key !== filter.tier) continue;
+  for (const tier of views) {
     const rows = DATA.findings.filter(f => f.tier === tier.key)
       .filter(f => !filter.file || fileOf(f) === filter.file)
       .filter(f => !q || (f.symbol + ' ' + f.message).toLowerCase().includes(q));
     if (filtered && !rows.length) continue;
-    const unit = tier.key === 'unscannable' ? 'files' : 'sites';
     const headChip = tier.head
-      ? `<span class="pchip ${tier.head}"><b>${rows.length}</b> ${unit}</span>` : '';
+      ? `<span class="pchip ${tier.head}"><b>${rows.length}</b> ${tier.kind}</span>` : '';
     const body = rows.length ? `<table><thead><tr><th></th><th>Site</th><th>Symbol</th><th>Message</th><th>Remediation</th></tr></thead><tbody>` +
       rows.map(f => {
         const site = f.site
@@ -279,7 +408,7 @@ function renderSections(filter) {
       <div class="pcard">${body}</div></section>`);
   }
   $('#sections').innerHTML = parts.length ? parts.join('')
-    : `<div class="pcard pempty" style="max-width:1100px">No findings match the current filter — clear the chips, the file or the search box.</div>`;
+    : `<div class="pcard pempty" style="max-width:1100px">No findings match the current filter — clear the view, the file or the search box.</div>`;
   document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', () => {
     const next = tr.nextElementSibling;
     if (next && next.classList.contains('detail')) {
@@ -288,6 +417,8 @@ function renderSections(filter) {
     }
   }));
 }
+
+// -- Hash deep links: #tier=…&file=… with literal '/' separators. --
 function readHash() {
   const get = k => {
     const m = location.hash.slice(1).match(new RegExp('(?:^|&)' + k + '=([^&]*)'));
@@ -303,39 +434,112 @@ function writeHash(params) {
 }
 function rerender() {
   const filter = readHash();
-  filter.q = $('#q').value;
+  filter.q = $('#search').value;
+  renderViewbar(filter.tier);
   renderFiles(filter);
-  renderChips(filter.tier);
   renderSections(filter);
+  document.querySelectorAll('#menu [data-tier]').forEach(b =>
+    b.classList.toggle('on', (b.dataset.tier || '') === filter.tier));
 }
-$('#chips').addEventListener('click', e => {
-  const b = e.target.closest('button[data-tier]');
+
+// -- Theme: system / light / dark, remembered per site. --
+const THEME_KEY = 'elephc-scan:theme';
+const THEMES = [
+  { key: 'system', label: 'Auto' },
+  { key: 'light', label: 'Light' },
+  { key: 'dark', label: 'Dark' },
+];
+let themeIdx = 0;
+const themeEls = THEMES.map((t, i) => {
+  const b = document.createElement('button');
+  b.textContent = t.label;
+  b.addEventListener('click', () => { themeIdx = i; applyTheme(); });
+  $('#themeseg').appendChild(b);
+  return b;
+});
+function applyTheme() {
+  const t = THEMES[themeIdx];
+  if (t.key === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', t.key);
+  themeEls.forEach((b, i) => b.classList.toggle('on', i === themeIdx));
+  try { localStorage.setItem(THEME_KEY, t.key); } catch (e) {}
+}
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  themeIdx = Math.max(0, THEMES.findIndex(t => t.key === saved));
+} catch (e) {}
+applyTheme();
+
+// -- Overflow menu and keyboard help. --
+const menu = $('#menu'), menubtn = $('#menubtn'), help = $('#help');
+function menuOpen() { return !menu.hasAttribute('hidden'); }
+function setMenu(on) {
+  menu.toggleAttribute('hidden', !on);
+  menubtn.classList.toggle('on', on);
+  if (!on) return;
+  const r = menubtn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.left = Math.max(6, Math.min(r.right - m.width, window.innerWidth - m.width - 6)) + 'px';
+  menu.style.top = (r.bottom + 6) + 'px';
+}
+function setHelp(on) { help.toggleAttribute('hidden', !on); }
+menubtn.addEventListener('click', ev => { ev.stopPropagation(); setMenu(!menuOpen()); });
+document.addEventListener('click', ev => {
+  if (!ev.target.closest('#menu, #menubtn')) setMenu(false);
+});
+menu.addEventListener('click', ev => {
+  const tier = ev.target.closest('[data-tier]');
+  if (tier) { writeHash({ tier: tier.dataset.tier }); rerender(); setMenu(false); return; }
+  if (ev.target.closest('#helpbtn')) { setMenu(false); setHelp(true); }
+  if (ev.target.closest('#resetbtn')) { resetFilters(); setMenu(false); }
+});
+help.addEventListener('click', ev => { if (ev.target === help) setHelp(false); });
+$('#viewbar').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-tier]');
   if (!b) return;
-  writeHash({ tier: b.dataset.tier }); rerender();
+  writeHash({ tier: b.dataset.tier === readHash().tier ? '' : b.dataset.tier });
+  rerender();
 });
-$('#files').addEventListener('click', e => {
-  const b = e.target.closest('button[data-file]');
+$('#fnlist').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-file]');
   if (!b) return;
-  writeHash({ file: b.dataset.file === readHash().file ? '' : b.dataset.file }); rerender();
+  writeHash({ file: b.dataset.file === readHash().file ? '' : b.dataset.file });
+  rerender();
 });
-$('#q').addEventListener('input', rerender);
-const THEMES = [['auto', '🌓 auto'], ['light', '☀️ light'], ['dark', '🌙 dark']];
-let themeIx = 0;
-$('#theme').addEventListener('click', () => {
-  themeIx = (themeIx + 1) % THEMES.length;
-  const [name, label] = THEMES[themeIx];
-  if (name === 'auto') document.documentElement.removeAttribute('data-theme');
-  else document.documentElement.setAttribute('data-theme', name);
-  $('#theme').textContent = label;
+$('#search').addEventListener('input', rerender);
+function resetFilters() {
+  writeHash({ tier: '', file: '' });
+  $('#search').value = '';
+  rerender();
+}
+document.addEventListener('keydown', ev => {
+  if (ev.target.matches('input, textarea, select')) {
+    if (ev.key === 'Escape') { $('#search').value = ''; rerender(); $('#search').blur(); }
+    return;
+  }
+  const keys = { a: '', b: 'blocking', u: 'unscannable', s: 'stub', p: 'package' };
+  if (ev.key in keys) { writeHash({ tier: keys[ev.key] }); rerender(); }
+  else if (ev.key === '/') { ev.preventDefault(); $('#search').focus(); }
+  else if (ev.key === 'r') resetFilters();
+  else if (ev.key === '?') setHelp(true);
+  else if (ev.key === 'Escape') { if (!help.hasAttribute('hidden')) setHelp(false); else setMenu(false); }
 });
+
+// -- Chrome and verdict bar. --
 $('#title').textContent = 'scan ' + DATA.entry;
-$('#meta').textContent = `PHP ${DATA.profile.php} · ${DATA.profile.target} · strict_php ${DATA.profile.strict_php ? 'on' : 'off'} · ${DATA.files.scanned}/${DATA.files.total} files scanned · schema_version ${DATA.schema_version}`;
+$('#meta').textContent = `PHP ${DATA.profile.php} · ${DATA.profile.target} · strict_php ${DATA.profile.strict_php ? 'on' : 'off'} · ${DATA.files.scanned}/${DATA.files.total} files scanned`;
 const flags = [...new Set(DATA.findings.flatMap(f => f.remediation.flags || []))];
 const packages = [...new Set(DATA.findings.flatMap(f => f.remediation.packages || []))];
-const parts = ['Compiles as: elephc build ' + DATA.entry + (flags.length ? ' ' + flags.join(' ') : '')];
-if (packages.length) parts.push('Declare first: elephc native add ' + packages.join(' '));
-$('#footnote').textContent = parts.join(' · ');
-$('#excode').textContent = `exit ${DATA.exit} (--fail-on=${DATA.fail_on})`;
+$('#compile').textContent = 'elephc build ' + DATA.entry + (flags.length ? ' ' + flags.join(' ') : '');
+if (packages.length) {
+  $('#declare').hidden = false;
+  $('#declare').textContent = 'Declare first: elephc native add ' + packages.join(' ');
+}
+$('#c-blockers').innerHTML = `<b>${DATA.summary.blockers}</b> blockers`;
+$('#c-stubs').innerHTML = `<b>${DATA.summary.stubs}</b> stubs`;
+$('#c-packages').innerHTML = `<b>${DATA.summary.packages}</b> packages`;
+const exit = $('#exit');
+exit.textContent = `exit ${DATA.exit} (--fail-on=${DATA.fail_on})`;
+exit.classList.add(DATA.exit === 2 ? 'fail' : 'pass');
 rerender();
 </script>
 </body>
