@@ -483,6 +483,56 @@ thread_local! {
     static PROBE_THROWABLE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Runs the registered autoloaders for one name, as a compiled `spl_autoload_call()` does.
+///
+/// Answers 0, or 2 when a loader raised a Throwable: the owned box is parked exactly as a class
+/// probe parks it, and the compiled caller takes it with `__elephc_eval_take_probe_throwable`
+/// and throws it, so the exception leaves `spl_autoload_call()` as it does in php.
+///
+/// # Safety
+/// `name_ptr` must be readable for `name_len` bytes when `name_len > 0`.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "C" fn __elephc_eval_spl_autoload_call(name_ptr: *const u8, name_len: u64) -> i32 {
+    crate::ffi::util::trace_eval_ffi_entry("__elephc_eval_spl_autoload_call");
+    std::panic::catch_unwind(|| unsafe {
+        let Ok(name) = abi_name_to_string(name_ptr, name_len) else {
+            return 0;
+        };
+        if name.is_empty() {
+            return 0;
+        }
+        let context = crate::ffi::context::shared_null_handle_context();
+        let context_ptr = context as *mut ElephcEvalContext;
+        let mut values = ElephcRuntimeOps::with_context(context_ptr);
+        let bridge = eval_spl_autoload_class_bridge(&name, &mut *context_ptr, &mut values);
+        let context = &mut *context_ptr;
+        let escaped = if matches!(bridge, Err(EvalStatus::UncaughtThrowable)) {
+            context.take_pending_throw().and_then(|thrown| {
+                if thrown.is_borrowed() {
+                    values.retain(thrown).ok()
+                } else {
+                    Some(thrown)
+                }
+            })
+        } else {
+            None
+        };
+        context.sync_global_eval_classes();
+        if let Some(thrown) = escaped {
+            let previous = PROBE_THROWABLE.with(|slot| slot.replace(thrown.as_ptr() as usize));
+            if previous != 0 {
+                let _ = values.release(crate::value::RuntimeCellHandle::from_raw(
+                    previous as *mut crate::value::RuntimeCell,
+                ));
+            }
+            return PROBE_THROWN_STATUS;
+        }
+        0
+    })
+    .unwrap_or(0)
+}
+
 /// Hands the parked probe Throwable (an owned box, or null) to the compiled caller.
 ///
 /// # Safety

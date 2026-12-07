@@ -125,8 +125,10 @@ pub(crate) fn lower_spl_autoload_void(
                 ctx.emitter.instruction(&format!("mov {}, {}", name_arg, ptr_reg));        // loader name pointer
             }
         }
-        let symbol = ctx.emitter.target.extern_symbol("__elephc_eval_class_autoload");
+        let symbol = ctx.emitter.target.extern_symbol("__elephc_eval_spl_autoload_call");
         abi::emit_call_label(ctx.emitter, &symbol);
+        // Status 2: a loader raised a Throwable; rethrow it out of the call, as php does.
+        super::member_queries::emit_rethrow_probe_throwable(ctx, BRIDGE_STACK_BYTES);
         abi::emit_release_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
         emit_null_result(ctx);
         return store_if_result(ctx, inst);

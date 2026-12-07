@@ -3212,6 +3212,30 @@ fn test_function_declared_in_an_autoloaded_class_file_is_callable() {
     assert_eq!(out, "yes|no|yes");
 }
 
+/// A Throwable a loader raises leaves `spl_autoload_call()`, with the interpreter linked (the
+/// `eval` forces it) as it does in php: the caller catches it.
+///
+/// Oracle: `php -n` prints the three lines asserted.
+#[test]
+fn test_spl_autoload_call_propagates_a_throwable_from_a_loader() {
+    let out = compile_and_run(
+        r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    throw new RuntimeException("boom $c");
+});
+try {
+    spl_autoload_call("Missing\\Thing");
+    echo "no throw\n";
+} catch (RuntimeException $e) {
+    echo "caught ", $e->getMessage(), "\n";
+}
+echo eval($argc > 0 ? 'return "e";' : 'return "x";'), "\n";
+"#,
+    );
+    assert_eq!(out, "load Missing\\Thing\ncaught boom Missing\\Thing\ne\n");
+}
+
 /// Verifies `spl_autoload_functions()` reports the request's runtime registrations.
 ///
 /// PHP keeps ONE autoload queue per request. A compiled registration goes through the shared
