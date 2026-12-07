@@ -299,7 +299,7 @@ pub(crate) fn sweep(
                 // manifest CLASS: an unrelated user class with the same method name must
                 // not be reported as the unsupported builtin.
                 "method" => {
-                    crate::scanner::stubs::identifier_in(stub, &usage.classes)
+                    crate::scanner::stubs::class_in(stub, &usage.classes)
                         && crate::scanner::stubs::identifier_in(stub, &usage.methods)
                 }
                 "class" => crate::scanner::stubs::identifier_in(stub, &usage.classes),

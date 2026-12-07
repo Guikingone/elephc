@@ -64,9 +64,21 @@ pub(crate) fn stubs_for_surface(
     stubs().iter().filter(move |stub| stub.surface == surface)
 }
 
-/// Whether a stub identifier appears in a case-insensitive name set (methods and
-/// classes are PHP-case-insensitive for this advisory purpose).
+/// Whether a stub identifier's METHOD segment appears in a case-insensitive name set
+/// (methods and classes are PHP-case-insensitive for this advisory purpose).
 pub(crate) fn identifier_in(stub: &RuntimeStub, names: &std::collections::HashSet<String>) -> bool {
     let identifier = stub.identifier.rsplit("::").next().unwrap_or(stub.identifier);
     names.iter().any(|name| name.eq_ignore_ascii_case(identifier))
+}
+
+/// Whether a method stub's owning CLASS is referenced by the program. The class gate is
+/// what keeps a user class's same-named method from being reported as the builtin.
+pub(crate) fn class_in(stub: &RuntimeStub, names: &std::collections::HashSet<String>) -> bool {
+    let class = stub.identifier.split("::").next().unwrap_or(stub.identifier);
+    names.iter().any(|name| {
+        name.rsplit('\\')
+            .next()
+            .unwrap_or(name)
+            .eq_ignore_ascii_case(class)
+    })
 }
