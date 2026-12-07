@@ -528,6 +528,54 @@ fn emit_deferred_class_helpers(module: &Module, emitter: &mut Emitter, data: &mu
     emit_reset(emitter, CLASS_RESET, "class_reset", &table, count, None);
 }
 
+/// Label of the hashed name-to-activation-cell lookup `Op::ClassPending` calls.
+pub(in crate::codegen) const CLASS_PENDING_LOOKUP: &str = "__rt_class_pending_cell";
+
+/// Emits `__rt_class_pending_cell`: one hashed lookup from a lowercase class or enum name to the
+/// activation cell an event raises (null for a name no event raises).
+///
+/// `Op::ClassPending` calls it for a dynamic `new $c`, `$c::C` or `$c::m()`; the table is the one
+/// the interpreter's load table is built from, so a name is answered the same way on both sides.
+pub(in crate::codegen) fn emit_class_pending_lookup(module: &Module, emitter: &mut Emitter, data: &mut DataSection) {
+    let mut entries: std::collections::BTreeMap<String, String> = Default::default();
+    for event in crate::codegen::classlike_activation::activation_events(module).iter() {
+        if !matches!(
+            event.kind,
+            crate::parser::ast::ClassLikeKind::Class | crate::parser::ast::ClassLikeKind::Enum
+        ) {
+            continue;
+        }
+        let folded = event.name.trim_start_matches('\\').to_ascii_lowercase();
+        entries.insert(folded, crate::names::classlike_activation_symbol(event.kind, &event.name));
+    }
+    if entries.is_empty() {
+        return;
+    }
+    let mut words = Vec::new();
+    let mut keys = Vec::new();
+    for (name, cell_symbol) in &entries {
+        let (label, length) = data.add_string(name.as_bytes());
+        keys.push(name.as_bytes().to_vec());
+        let cell = data.add_comm(cell_symbol.clone(), 8);
+        words.extend([
+            DataWord::Symbol(label),
+            DataWord::U64(length as u64),
+            DataWord::Symbol(cell),
+            DataWord::U64(0),
+        ]);
+    }
+    let table = data.add_words(words);
+    emit_lookup(
+        emitter,
+        data,
+        CLASS_PENDING_LOOKUP,
+        "class_pending",
+        &table,
+        &keys,
+        OnMatch::Return,
+    );
+}
+
 /// Encodes one lowercase class name into an assembly-safe, collision-free flag symbol.
 pub(in crate::codegen) fn deferred_class_symbol(name: &str) -> String {
     use std::fmt::Write;

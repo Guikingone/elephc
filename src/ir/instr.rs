@@ -1832,6 +1832,9 @@ pub enum Op {
     /// Unlinks the site's synthetic include activation on normal completion.
     IncludeFrameExit,
     ClassLikeActivate,
+    /// True when the string operand names a compiled class or enum whose activation cell is
+    /// still down (its declaring file has not been included yet). One hashed lookup.
+    ClassPending,
     /// Reads a program-wide once flag (the `.comm` symbol named by its data immediate) without
     /// setting it: `true` once an `IncludeOnceGuard` or `IncludeOnceMark` on it has run.
     IncludeOnceTest,
@@ -2249,7 +2252,7 @@ impl Op {
             ArgumentMixedToUnion => {
                 E::READS_HEAP | E::ALLOC_HEAP | E::REFCOUNT_OP | E::MAY_THROW
             }
-            EvalFunctionExists | EvalClassExists | EvalConstantExists => E::READS_GLOBAL,
+            EvalFunctionExists | EvalClassExists | EvalConstantExists | ClassPending => E::READS_GLOBAL,
             EvalScopeGet => E::READS_HEAP | E::MAY_FATAL,
             EvalScopeSet => E::READS_HEAP | E::WRITES_HEAP | E::REFCOUNT_OP | E::MAY_FATAL,
             EvalConstantFetch | EvalConstantFetchOrGlobal => {
@@ -2723,6 +2726,7 @@ impl Op {
             IncludeFrameEnter => "include_frame_enter",
             IncludeFrameExit => "include_frame_exit",
             ClassLikeActivate => "class_like_activate",
+            ClassPending => "class_pending",
             IncludeOnceTest => "include_once_test",
             FunctionVariantMark => "function_variant_mark",
             FunctionVariantDispatch => "function_variant_dispatch",

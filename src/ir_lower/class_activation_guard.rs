@@ -58,6 +58,10 @@ pub(crate) const GUARD_HELPER_NAME: &str = crate::backend_gap_prelude::CLASS_GUA
 
 /// Emits the guard for the class an expression is about to use, when that class is tracked.
 pub(super) fn guard_class_use(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) {
+    if let Some(receiver) = dynamic_receiver(expr) {
+        guard_dynamic_class_use(ctx, expr, receiver);
+        return;
+    }
     let class_name = match &expr.kind {
         ExprKind::NewObject { class_name, .. } => class_name.as_str(),
         ExprKind::StaticMethodCall { receiver: StaticReceiver::Named(name), .. }
@@ -101,6 +105,66 @@ pub(super) fn guard_class_use(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) {
     );
     let guard = Stmt::new(
         StmtKind::If { condition: missing, then_body: vec![call], elseif_clauses: Vec::new(), else_body: None },
+        span,
+    );
+    super::stmt::lower_stmt(ctx, &guard);
+}
+
+/// Name of the internal predicate `lower_expr` turns into `Op::ClassPending`.
+pub(crate) const PENDING_PREDICATE_NAME: &str = "__elephc_class_pending";
+
+/// The receiver expression of a use that names its class at run time (`new $c`, `$c::C`,
+/// `$c::m()`), when it is a plain variable or `$this->property` that may be read twice.
+fn dynamic_receiver(expr: &Expr) -> Option<&Expr> {
+    let receiver: &Expr = match &expr.kind {
+        ExprKind::NewDynamic { name_expr, .. } => name_expr,
+        ExprKind::DynamicScopedConstantAccess { receiver, .. } => receiver,
+        // The parser spells `$c::m(...)` as `call_user_func([$c, 'm'], ...)`.
+        ExprKind::FunctionCall { name, args } if name.as_str().trim_start_matches('\\').eq_ignore_ascii_case("call_user_func") => {
+            match args.first().map(|first| &first.kind) {
+                Some(ExprKind::ArrayLiteral(pair)) if pair.len() == 2 => &pair[0],
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let simple = match &receiver.kind {
+        ExprKind::Variable(_) => true,
+        ExprKind::PropertyAccess { object, .. } => matches!(object.kind, ExprKind::This),
+        _ => false,
+    };
+    simple.then_some(receiver)
+}
+
+/// Guards `new $c`, `$c::C` and `$c::m()`: `if (is_string($c) && __elephc_class_pending($c))
+/// __elephc_class_guard($c);`. One hashed lookup on the hot path; the guard runs only for a name
+/// whose file php has not included yet.
+fn guard_dynamic_class_use(ctx: &mut LoweringContext<'_, '_>, expr: &Expr, receiver: &Expr) {
+    let tracked = TRACKED.with(|slot| slot.borrow().clone());
+    if tracked.is_none() || !ctx.module_declares_function(GUARD_HELPER_NAME) {
+        return;
+    }
+    if ctx.builder.function().name.to_ascii_lowercase().starts_with("__elephc_") {
+        return;
+    }
+    let span = expr.span;
+    let call = |name: &str| {
+        Expr::new(
+            ExprKind::FunctionCall { name: Name::unqualified(name), args: vec![receiver.clone()] },
+            span,
+        )
+    };
+    let condition = Expr::new(
+        ExprKind::BinaryOp {
+            left: Box::new(call("is_string")),
+            op: crate::parser::ast::BinOp::And,
+            right: Box::new(call(PENDING_PREDICATE_NAME)),
+        },
+        span,
+    );
+    let guard_call = Stmt::new(StmtKind::ExprStmt(call(GUARD_HELPER_NAME)), span);
+    let guard = Stmt::new(
+        StmtKind::If { condition, then_body: vec![guard_call], elseif_clauses: Vec::new(), else_body: None },
         span,
     );
     super::stmt::lower_stmt(ctx, &guard);

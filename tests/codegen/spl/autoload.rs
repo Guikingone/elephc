@@ -3236,6 +3236,26 @@ echo eval($argc > 0 ? 'return "e";' : 'return "x";'), "\n";
     assert_eq!(out, "load Missing\\Thing\ncaught boom Missing\\Thing\ne\n");
 }
 
+/// `new $c`, `$c::C` and `$c::m()` on a class whose file only the autoloader includes run the
+/// loader at first use, like a literal name does, and a name's case does not matter.
+///
+/// Oracle: `php -n` prints the asserted lines.
+#[test]
+fn test_dynamic_class_names_run_the_autoloader_at_first_use() {
+    let files = [
+        (
+            "src/Dyn.php",
+            "<?php\nnamespace Lib;\nclass Dyn { const C = 7; public static function m(): string { return 'm'; } public function hi(): string { return 'hi'; } }\n",
+        ),
+        (
+            "main.php",
+            "<?php\nspl_autoload_register(function ($c) {\n    echo \"load $c\\n\";\n    if ($c === 'Lib\\Dyn') { require __DIR__ . '/src/Dyn.php'; }\n});\n$n = 'Lib\\Dyn';\nvar_dump(class_exists($n, false));\n$o = new $n();\necho $o->hi(), \"\\n\";\necho $n::C, \"\\n\";\necho $n::m(), \"\\n\";\n$k = 'lib\\dyn';\necho (new $k())->hi(), \"\\n\";\n",
+        ),
+    ];
+    let out = compile_cli_files_and_run(&files, "main.php");
+    assert_eq!(out, "bool(false)\nload Lib\\Dyn\nhi\n7\nm\nhi\n");
+}
+
 /// Verifies `spl_autoload_functions()` reports the request's runtime registrations.
 ///
 /// PHP keeps ONE autoload queue per request. A compiled registration goes through the shared

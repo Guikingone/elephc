@@ -243,6 +243,7 @@ pub(super) fn emit_module(
     }
     let mut inventory = BackendInventory::from_env();
     super::source_units::emit_state_helpers(module, emitter, data);
+    super::source_units::emit_class_pending_lookup(module, emitter, data);
     crate::mem_stats::mark("codegen: emit_state_helpers");
     function_variants::emit_dispatchers(module, emitter, data);
     crate::mem_stats::mark("codegen: emit_dispatchers");

@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::path::Path;
 mod bridge;
 mod closed_include;
-pub(super) use bridge::{deferred_class_symbol, emit_state_helpers, emit_state_install, PRIMED};
+pub(super) use bridge::{deferred_class_symbol, emit_class_pending_lookup, emit_state_helpers, CLASS_PENDING_LOOKUP, emit_state_install, PRIMED};
 pub(in crate::codegen) use bridge::{emit_lookup, OnMatch};
 pub(in crate::codegen) use closed_include::{CLOSED_INCLUDE, FLAG_DISCARDED, FLAG_ONCE, FLAG_REQUIRED};
 pub(in crate::codegen) use bridge::{

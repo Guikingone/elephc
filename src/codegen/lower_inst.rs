@@ -631,6 +631,7 @@ pub(super) fn lower_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId) 
         Op::IncludeFrameEnter => lower_include_frame_enter(ctx, &inst),
         Op::IncludeFrameExit => lower_include_frame_exit(ctx, &inst),
         Op::ClassLikeActivate => lower_classlike_activate(ctx, &inst),
+        Op::ClassPending => lower_class_pending(ctx, &inst),
         Op::IncludeOnceTest => lower_include_once_test(ctx, &inst),
         Op::FunctionVariantDispatch => Ok(()),
         Op::FunctionVariantMark => lower_function_variant_mark(ctx, &inst),

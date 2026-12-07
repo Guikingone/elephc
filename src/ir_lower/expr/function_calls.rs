@@ -210,6 +210,25 @@ fn lower_regex_call_into_non_local_matches(
 }
 
 pub(super) fn lower_function_call(ctx: &mut LoweringContext<'_, '_>, name: &Name, args: &[Expr], expr: &Expr) -> LoweredValue {
+    // The class guard's own predicate: one hashed lookup of the (string) name's activation cell.
+    if args.len() == 1 && name.as_str() == crate::ir_lower::class_activation_guard::PENDING_PREDICATE_NAME {
+        let text = Expr::new(
+            ExprKind::Cast {
+                target: crate::parser::ast::CastType::String,
+                expr: Box::new(args[0].clone()),
+            },
+            expr.span,
+        );
+        let name_value = super::lower_expr(ctx, &text);
+        return ctx.emit_value(
+            Op::ClassPending,
+            vec![name_value.value],
+            None,
+            PhpType::Bool,
+            Op::ClassPending.default_effects(),
+            Some(expr.span),
+        );
+    }
     // An int-keyed hash read positionally (`...$a`, `vsprintf($f, $a)`) passes its values.
     let rewritten = super::int_keyed_hash_adapters::rewrite_function_call_args(ctx, name.as_str(), args);
     let args = rewritten.as_deref().unwrap_or(args);

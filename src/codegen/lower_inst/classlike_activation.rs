@@ -117,3 +117,76 @@ pub(super) fn lower_classlike_activate(
     ctx.emitter.label(&done);
     Ok(())
 }
+
+/// Lowers `Op::ClassPending`: true when the named compiled class or enum has an activation
+/// cell that is still down.
+///
+/// The name is lowercased and loses a leading backslash, then one hashed lookup finds the cell
+/// (`bridge::emit_class_pending_lookup`). A name no event raises -- a class declared up front, an
+/// intrinsic, a typo -- has no cell and is not pending: the caller's own `new` or constant read
+/// reports what is wrong with it.
+pub(super) fn lower_class_pending(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    const BRIDGE_STACK_BYTES: usize = 16;
+    let operand = *inst
+        .operands
+        .first()
+        .ok_or_else(|| CodegenIrError::invalid_module("class_pending requires a name operand"))?;
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    let none = ctx.next_label("class_pending_none");
+    let keep = ctx.next_label("class_pending_keep");
+    let done = ctx.next_label("class_pending_done");
+    abi::emit_reserve_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
+    ctx.load_string_value_to_regs(operand, ptr_reg, len_reg)?;
+    abi::emit_call_label(ctx.emitter, "__rt_strtolower");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbz {}, {}", len_reg, keep));     // an empty name has no leading backslash
+            ctx.emitter.instruction(&format!("ldrb w9, [{}]", ptr_reg));        // first byte of the lowercased name
+            ctx.emitter.instruction("cmp w9, #92");                             // is it a backslash?
+            ctx.emitter.instruction(&format!("b.ne {}", keep));                 // no: look the name up as it is
+            ctx.emitter.instruction(&format!("add {}, {}, #1", ptr_reg, ptr_reg)); // drop the leading backslash
+            ctx.emitter.instruction(&format!("sub {}, {}, #1", len_reg, len_reg)); // and one byte of length
+            ctx.emitter.label(&keep);
+            ctx.emitter.instruction(&format!("mov x0, {}", ptr_reg));           // key pointer argument
+            ctx.emitter.instruction(&format!("mov x1, {}", len_reg));           // key length argument
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {}, {}", len_reg, len_reg)); // an empty name has no leading backslash
+            ctx.emitter.instruction(&format!("jz {}", keep));                   // look the empty name up as it is
+            ctx.emitter.instruction(&format!("cmp BYTE PTR [{}], 92", ptr_reg)); // is the first byte a backslash?
+            ctx.emitter.instruction(&format!("jne {}", keep));                  // no: look the name up as it is
+            ctx.emitter.instruction(&format!("add {}, 1", ptr_reg));            // drop the leading backslash
+            ctx.emitter.instruction(&format!("sub {}, 1", len_reg));            // and one byte of length
+            ctx.emitter.label(&keep);
+            ctx.emitter.instruction(&format!("mov rsi, {}", len_reg));          // key length argument
+            ctx.emitter.instruction(&format!("mov rdi, {}", ptr_reg));          // key pointer argument
+        }
+    }
+    abi::emit_call_label(ctx.emitter, crate::codegen::source_units::CLASS_PENDING_LOOKUP);
+    let result = abi::int_result_reg(ctx.emitter);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbz {}, {}", result, none));      // no cell: nothing is pending
+            ctx.emitter.instruction(&format!("ldr {}, [{}]", result, result));  // the activation state
+            ctx.emitter.instruction(&format!("cmp {}, #0", result));            // still down?
+            ctx.emitter.instruction(&format!("cset {}, eq", result));           // pending when the cell is clear
+            ctx.emitter.instruction(&format!("b {}", done));                    // answer is in the result register
+            ctx.emitter.label(&none);
+            ctx.emitter.instruction(&format!("mov {}, #0", result));            // not pending
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {}, {}", result, result));   // did the lookup find a cell?
+            ctx.emitter.instruction(&format!("jz {}", none));                   // no cell: nothing is pending
+            ctx.emitter.instruction(&format!("mov {}, QWORD PTR [{}]", result, result)); // the activation state
+            ctx.emitter.instruction(&format!("test {}, {}", result, result));   // still down?
+            ctx.emitter.instruction("sete al");                                 // pending when the cell is clear
+            ctx.emitter.instruction("movzx eax, al");                           // widen the boolean byte
+            ctx.emitter.instruction(&format!("jmp {}", done));                  // answer is in the result register
+            ctx.emitter.label(&none);
+            ctx.emitter.instruction("xor eax, eax");                            // not pending
+        }
+    }
+    ctx.emitter.label(&done);
+    abi::emit_release_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
+    store_if_result(ctx, inst)
+}
