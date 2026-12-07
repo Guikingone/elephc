@@ -304,3 +304,36 @@ PHP);
     assert_eq!(out.stdout, expected);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A property passed by reference is a plain value again once the call returns: php keeps a
+/// property a reference only while another holder of the reference set exists, so a clone made
+/// after the call copies the value, and writing the clone leaves the original alone. A reference
+/// that did escape (`return [&$v]`) stays shared.
+#[test]
+fn test_eval_by_reference_argument_property_is_plain_after_the_call_heap_clean() {
+    let source = r#"<?php
+eval(<<<'PHP'
+class Box { public $value = "old"; public $list = [1]; }
+class Setter { function set(&$v) { $v = "set"; } function push(&$v) { $v[] = 2; } }
+function plain(&$v) { $v = "plain"; }
+function elem(&$v) { $v[0] = 5; }
+function keep(&$v) { return [&$v]; }
+$a = new Box(); plain($a->value);
+$b = clone $a; $b->value = "clone"; echo $a->value, "|", $b->value, "|";
+$s = new Setter(); $c = new Box(); $s->set($c->value); $s->push($c->list);
+$d = clone $c; $d->value = "d"; $d->list[] = 9;
+echo $c->value, "|", json_encode($c->list), "|", json_encode($d->list), "|";
+$g = new Box(); elem($g->list);
+$h = clone $g; $h->list[] = 9;
+echo json_encode($g->list), "|", json_encode($h->list), "|";
+$e = new Box(); $kept = keep($e->value); $f = clone $e; $f->value = "shared";
+echo $e->value, "|", $kept[0], "\n";
+PHP);
+"#;
+    // php -n prints exactly this.
+    let expected = "plain|clone|set|[1,2]|[1,2,9]|[5]|[5,9]|shared|shared\n";
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

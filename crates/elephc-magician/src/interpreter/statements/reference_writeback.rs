@@ -10,6 +10,16 @@
 
 use super::*;
 
+thread_local! {
+    /// True only while a returned call's by-reference parameters are written back to the caller.
+    ///
+    /// php decides whether a property reference outlived its call when the call returns. A write
+    /// made DURING the call (`$v[0] = 5;` on the parameter) reaches the same writeback with the
+    /// parameter's cell momentarily held by the write itself, which reads as "shared"; binding
+    /// an escape alias then made every later `clone` share the property.
+    static FINAL_REF_WRITEBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Returns the calling-scope class when PHP's private-method shadowing rule
 /// selects it as the dispatch scope: `$obj->m()` from class scope S calls S's
 /// own private instance method `m` — never the receiver's override — when S
@@ -341,7 +351,10 @@ pub(in crate::interpreter) fn write_back_method_ref_args(
             // scope's CURRENT reference target names that storage. Writing it over the original
             // turned `Arr::set($config, 'a.b', 1)` into `$config = ['b' => 1]`.
             let target = method_scope.reference_target(param).unwrap_or(original_target);
-            write_back_method_ref_target(target, entry.cell(), context, values)?;
+            let previous = FINAL_REF_WRITEBACK.with(|flag| flag.replace(true));
+            let written = write_back_method_ref_target(target, entry.cell(), context, values);
+            FINAL_REF_WRITEBACK.with(|flag| flag.set(previous));
+            written?;
         }
         write_back_method_variadic_ref_args(param, bound_arg, method_scope, context, values)?;
     }
@@ -804,11 +817,22 @@ pub(super) fn write_back_method_object_property_ref_target(
 ) -> Result<(), EvalStatus> {
     let previous_scope = context.replace_execution_scope(access_scope);
     let result = (|| {
-        if values.supports_persistent_references() && values.is_reference(value)?
+        if FINAL_REF_WRITEBACK.with(std::cell::Cell::get)
+            && values.supports_persistent_references() && values.is_reference(value)?
             && values.reference_is_shared(value)?
             && super::property_reference_owners::bind_escaped_cell(object, property, value, context, values)?
         {
             return Ok(());
+        }
+        // The by-reference parameter's cell is private to the call (or the write is mid-call):
+        // nothing else shares it, so php stores a plain value in the property. Storing the cell
+        // itself left the property (and its native twin) holding a reference nothing else uses,
+        // and a later `clone` shared that cell, so writing the clone wrote the original.
+        if values.supports_persistent_references() && values.is_reference(value)? {
+            let plain = values.copy_value(value)?;
+            let result = eval_property_set_result(object, property, plain, context, values);
+            let released = eval_release_value(context, values, plain);
+            return result.and(released);
         }
         eval_property_set_result(object, property, value, context, values)
     })();
