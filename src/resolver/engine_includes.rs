@@ -90,8 +90,17 @@ pub(super) fn resolve_include_stmt(
         ));
     }
 
-    let included_stmts =
-        parse_file(&resolved, stmt.span, &state.conditional_defines)?;
+    let included_stmts = match parse_file(&resolved, stmt.span, &state.conditional_defines) {
+        Ok(stmts) => stmts,
+        Err(error) => {
+            // In scan mode a broken include no longer aborts the whole program: the
+            // file is recorded with its diagnostic, every file on the include chain
+            // above it is marked withheld, and resolution continues past the empty
+            // file so healthy files still get their full report.
+            crate::scanner::record_broken_file(&resolved, &error, include_chain);
+            Vec::new()
+        }
+    };
 
     let included_dir = resolved.parent().unwrap_or(base_dir);
     include_chain.push(canonical.clone());

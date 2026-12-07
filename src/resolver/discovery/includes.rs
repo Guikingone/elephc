@@ -88,7 +88,16 @@ pub(super) fn discover_include(
         ));
     }
 
-    let included_stmts = parse_file(&resolved, span, &state.conditional_defines)?;
+    let included_stmts = match parse_file(&resolved, span, &state.conditional_defines) {
+        Ok(stmts) => stmts,
+        Err(error) => {
+            // Scan mode: record the broken file (its ancestors recorded by the engine's
+            // own include processing) and skip the discovery of its contents, letting
+            // healthy files keep their full analysis.
+            crate::scanner::record_broken_file(&resolved, &error, include_chain);
+            return Ok(());
+        }
+    };
 
     let included_dir = resolved.parent().unwrap_or(base_dir);
     let mut declaration_state = state.clone();

@@ -511,6 +511,7 @@ fn is_command_token(token: &str) -> bool {
         token,
         "build"
             | "run"
+            | "scan"
             | "check"
             | "test"
             | "repl"

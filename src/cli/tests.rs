@@ -910,7 +910,7 @@ fn help_topics_cover_every_command() {
     for topic in [
         "build",
         "run",
-        "check",
+        "scan",
         "native",
         "extension",
         "repl",
@@ -931,8 +931,12 @@ fn help_topics_cover_every_command() {
     assert!(help_for(Some("trace")).unwrap().contains("monitor --stitch"));
     assert!(help_for(Some("capabilities")).unwrap().contains("--print-capabilities"));
     assert!(help_for(Some("init")).unwrap().contains("--force"));
+    assert!(help_for(Some("scan")).unwrap().contains("--json"));
+    assert!(help_for(Some("scan")).unwrap().contains("--html"));
+    assert!(help_for(Some("scan")).unwrap().contains("--fail-on"));
+    assert!(help_for(Some("check")).is_none(), "the folded check topic is gone");
     for topic in [
-        "build", "run", "check", "native", "extension", "repl", "test", "monitor", "apm",
+        "build", "run", "scan", "native", "extension", "repl", "test", "monitor", "apm",
         "trace", "capabilities", "doctor", "init",
     ] {
         let default = help_for_with(Some(topic), false).expect("default help");
@@ -1298,16 +1302,57 @@ fn monitoring_and_apm_flags_select_their_mechanisms() {
     assert!(web.web);
 }
 
-/// `check` reuses the build parser with analysis-only mode enabled.
+/// The folded `check` token is answered with its `scan` migration hint.
 #[test]
-fn check_command_enables_check_only() {
-    let args = vec!["elephc".into(), "check".into(), "--quiet".into(), "app.php".into()];
-    let Command::Build(config) = parse_args(&args) else {
-        panic!("expected a check build");
+fn check_command_gets_the_scan_migration_hint() {
+    let args: Vec<String> = ["elephc", "check", "app.php"].map(str::to_string).to_vec();
+    let message = unknown_command_message(&args);
+    assert!(message.contains("folded into elephc scan"), "{message:?}");
+    assert!(message.contains("elephc scan [OPTIONS] <source-file>"), "{message:?}");
+}
+
+/// Builds a scan invocation through the same shared parser the CLI runs.
+fn scan_config(args: &[&str]) -> CliConfig {
+    let owned: Vec<String> = ["elephc".to_string(), "scan".to_string()]
+        .into_iter()
+        .chain(args.iter().map(|arg| arg.to_string()))
+        .collect();
+    let Command::Build(config) = parse_args(&owned) else {
+        panic!("expected a scan command");
     };
+    config
+}
+
+/// `scan` reuses the build parser in capability-report mode, with its defaults.
+#[test]
+fn scan_command_enables_scan_mode() {
+    let config = scan_config(&["app.php"]);
     assert_eq!(config.filename, "app.php");
-    assert!(config.check_only);
-    assert!(config.quiet);
+    assert!(config.scan);
+    assert!(!config.check_only);
+    assert_eq!(config.scan_json, None);
+    assert_eq!(config.scan_html, None);
+    assert_eq!(config.scan_fail_on, crate::scanner::FailOn::default());
+}
+
+/// `--json`, `--html` and `--fail-on` parse in both the split and `=` forms, and an
+/// unknown severity is refused by the value parser.
+#[test]
+fn scan_flags_parse_in_both_forms() {
+    let split = scan_config(&[
+        "--json", "report.json", "--html", "report.html", "--fail-on", "advisory", "app.php",
+    ]);
+    assert_eq!(split.scan_json.as_deref(), Some("report.json"));
+    assert_eq!(split.scan_html.as_deref(), Some("report.html"));
+    assert_eq!(split.scan_fail_on, crate::scanner::FailOn::Advisory);
+
+    let joined = scan_config(&["--json=report.json", "--html=report.html", "--fail-on=stub", "app.php"]);
+    assert_eq!(joined.scan_json.as_deref(), Some("report.json"));
+    assert_eq!(joined.scan_html.as_deref(), Some("report.html"));
+    assert_eq!(joined.scan_fail_on, crate::scanner::FailOn::Stub);
+
+    assert!(crate::scanner::FailOn::parse("sometimes").is_err());
+    assert_eq!(crate::scanner::FailOn::parse("blocking"), Ok(crate::scanner::FailOn::Blocking));
 }
 
 /// Global presentation flags are removed before a command parser sees them,

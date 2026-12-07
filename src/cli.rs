@@ -37,7 +37,7 @@ const RUNTIME_CAPABILITY_FLAGS: &[&str] = &["regex", "mysqli"];
 
 /// Short usage line shown after build/check parameter errors, alongside the scoped help hint.
 /// The full categorized reference lives in `COMPILE_HELP`.
-pub(crate) const USAGE: &str = "Usage: elephc build|check [OPTIONS] <source-file>";
+pub(crate) const USAGE: &str = "Usage: elephc build|scan [OPTIONS] <source-file>";
 
 /// Compiler package version embedded into the binary by Cargo.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -142,7 +142,7 @@ fn wants_capabilities(args: &[String]) -> bool {
 pub(crate) const HELP: &str = concat!("Usage: elephc <COMMAND> [OPTIONS]
        elephc help [COMMAND]
        elephc build [OPTIONS] <source-file>
-       elephc check [OPTIONS] <source-file>
+       elephc scan [OPTIONS] <source-file>
 
 A PHP-to-native AOT compiler
 Version: ", env!("CARGO_PKG_VERSION"), "
@@ -150,7 +150,8 @@ Version: ", env!("CARGO_PKG_VERSION"), "
 BUILD:
   build <source-file>     Compile a tagged .php or tagless .lfc source file
   run <source-file>       Build, then run with arguments after `--`
-  check <source-file>     Analyze a source file only, no codegen
+  scan <source-file>      Analyze a source file: capability and blocker report,
+                          --json/--html artifacts, CI exit codes (--fail-on)
   test [PATH]             Compile and run the test suite under PATH, default `tests`
   repl                    Interactive PHP through eval
 
@@ -221,6 +222,26 @@ Examples:
   elephc run -o build/app app.php -- serve 8080
 ";
 
+/// Scoped help for the `scan` command: the analysis path's report surface.
+pub(crate) const SCAN_HELP: &str = "Usage: elephc scan [OPTIONS] <source-file>
+
+Run the compiler's full analysis (frontend, preludes and the type checker) and
+report what a full build needs, as `kind[site]: message` findings grouped by
+severity: blockers the analysis proves, files withheld behind a broken include,
+runtime stubs that compile and throw, and the managed native packages to declare.
+
+Options:
+  --json PATH             Write the machine-readable report (schema_version 1)
+  --html PATH             Write the self-contained HTML report page
+  --fail-on KIND          Exit 2 at this tier: blocking (default), stub, advisory
+  --target TARGET         Compile-time profile the report assumes (default: host)
+  --php-version PROFILE   PHP compatibility profile the analysis assumes
+  -h, --help              Show this help
+
+`--check` remains as a legacy analysis flag for existing scripts; the `check`
+command was folded into `scan`. Every other build option is shared.
+";
+
 /// Scoped help for the top-level `trace` shorthand.
 pub(crate) const TRACE_HELP: &str = "Usage: elephc trace stitch [OPTIONS] <LOG>...
 
@@ -269,11 +290,10 @@ file is protected unless --force is passed.
 /// one the user had, while the typo error beside it — derived from the table —
 /// listed it correctly. Print this const directly and that comes back.
 pub(crate) const COMPILE_HELP: &str = concat!("Usage: elephc build [OPTIONS] <source-file>
-       elephc check [OPTIONS] <source-file>
 
 Compile a tagged .php or tagless .lfc source file to a native artifact.
 The binary is placed next to the source file, named after the source without
-its extension. `elephc check` runs the same analysis and writes nothing.
+its extension. `elephc scan` runs the analysis path and prints its report.
 
 Arguments:
   <source-file>           Tagged .php or tagless .lfc source file
@@ -286,8 +306,8 @@ Modes:
   --strict-locals         Make an incompatible local retype (e.g. int then string) a compile error instead of a warning
 
 Output:
-  --check                 Type-check only, no codegen; `elephc check` is the same
-                          (mutually exclusive with --emit ir/asm and --emit-ir/--emit-asm)
+  --check                 LEGACY analysis-only mode (`elephc scan` is the replacement;
+                          exit 0 prints Checked, failures stop at the first diagnostic)
   --emit-ir               Alias for --emit ir
   --emit-asm              Alias for --emit asm
   --emit KIND             Output kind: executable (default) | cdylib | staticlib | phpext |
@@ -397,6 +417,15 @@ pub(crate) struct CliConfig {
     /// Case-sensitive source constants explicitly selected for a PHP extension.
     pub(crate) export_constants: Vec<String>,
     pub(crate) check_only: bool,
+    /// Run the capability report instead of compiling (`elephc scan`): reads the same
+    /// frontend inputs and prints findings, writing no artifact.
+    pub(crate) scan: bool,
+    /// `--json PATH`: write the machine-readable scan report sidecar (schema_version 1).
+    pub(crate) scan_json: Option<String>,
+    /// `--html PATH`: write the self-contained scan report page.
+    pub(crate) scan_html: Option<String>,
+    /// `--fail-on KIND`: the lowest severity that turns the scan exit into 2.
+    pub(crate) scan_fail_on: crate::scanner::FailOn,
     pub(crate) emit_timings: bool,
     pub(crate) emit_source_map: bool,
     /// Print a per-template summary of monomorphized generic instantiations on stderr.
@@ -472,7 +501,8 @@ pub(crate) enum Command {
     Help(String),
     /// One interactive eval session, or its isolated host build subprocess.
     Repl(crate::repl::ReplCommand),
-    /// A source build selected by `elephc build`, or analysis only through `elephc check`.
+    /// A source build selected by `elephc build`, or the capability report through
+    /// `elephc scan` (the folded `check` analysis).
     Build(CliConfig),
     /// A build followed immediately by running the produced executable.
     Run(RunCommand),
@@ -565,15 +595,20 @@ pub(crate) fn parse_args(args: &[String]) -> Command {
             }
         };
     }
-    if let Some(command @ ("build" | "check")) = args.get(1).map(String::as_str) {
+    if let Some(command @ ("build" | "scan")) = args.get(1).map(String::as_str) {
         let mut build_args = Vec::with_capacity(args.len());
         build_args.push(args[0].clone());
-        // `check` is `build` in analysis-only mode, so both share one parser and its validation.
-        if command == "check" {
-            build_args.push("--check".to_string());
+        // `scan` is `build` in capability-report mode: one parser and its validation.
+        if command == "scan" {
+            build_args.push("--scan".to_string());
         }
         build_args.extend_from_slice(&args[2..]);
-        return Command::Build(parse_compile_args(&build_args));
+        if command == "scan" {
+            set_fail_context(Some("scan"));
+        }
+        let config = parse_compile_args(&build_args);
+        set_fail_context(None);
+        return Command::Build(config);
     }
     if args.get(1).map(String::as_str) == Some("run") {
         if wants_help(&args[2..]) {
@@ -775,6 +810,11 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
             .iter()
             .take_while(|arg| arg.as_str() != "--")
             .any(|arg| arg == "--all");
+        // `elephc scan --help` prints the scan reference, not the build one.
+        if args.iter().any(|arg| arg == "--scan") {
+            crate::terminal_style::print_help(SCAN_HELP);
+            process::exit(0);
+        }
         let text = if all {
             compile_help_text_all()
         } else {
@@ -807,6 +847,10 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     let mut output: Option<String> = None;
     let mut export_constants = Vec::new();
     let mut check_only = false;
+    let mut scan = false;
+    let mut scan_json: Option<String> = None;
+    let mut scan_html: Option<String> = None;
+    let mut scan_fail_on = crate::scanner::FailOn::default();
     let mut emit_timings = false;
     let mut emit_source_map = false;
     let mut report_generics = false;
@@ -955,7 +999,38 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
             }
             export_constants.push(name.to_string());
         } else if arg == "--check" {
+            // Legacy migration aid: the same analysis `elephc scan` now owns. The
+            // command token was removed; the flag keeps process-level suites running.
             check_only = true;
+        } else if arg == "--scan" {
+            // The `elephc scan` command: `build` in capability-report mode.
+            scan = true;
+        } else if arg == "--json" {
+            i += 1;
+            scan_json = Some(required_value(args, i, "--json needs a file path"));
+        } else if let Some(value) = arg.strip_prefix("--json=") {
+            scan_json = Some(value.to_string());
+        } else if arg == "--html" {
+            i += 1;
+            scan_html = Some(required_value(args, i, "--html needs a file path"));
+        } else if let Some(value) = arg.strip_prefix("--html=") {
+            scan_html = Some(value.to_string());
+        } else if arg == "--fail-on" {
+            i += 1;
+            let value = required_value(
+                args,
+                i,
+                "Missing severity after --fail-on (expected blocking|stub|advisory)",
+            );
+            match crate::scanner::FailOn::parse(&value) {
+                Ok(fail_on) => scan_fail_on = fail_on,
+                Err(message) => fail(&message),
+            }
+        } else if let Some(value) = arg.strip_prefix("--fail-on=") {
+            match crate::scanner::FailOn::parse(value) {
+                Ok(fail_on) => scan_fail_on = fail_on,
+                Err(message) => fail(&message),
+            }
         } else if arg == "--timings" {
             emit_timings = true;
         } else if arg == "--source-map" {
@@ -1111,7 +1186,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
              (executable, cdylib, staticlib, phpext)",
         );
     }
-    if let Err(message) = validate_target_output(target, emit, check_only, emit_ir) {
+    if let Err(message) = validate_target_output(target, emit, check_only || scan, emit_ir) {
         fail(message);
     }
     if !export_constants.is_empty() && emit != Emit::Phpext {
@@ -1162,6 +1237,59 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     if web_application && web_isolation != WebIsolation::Worker {
         fail("--web-lifecycle=application requires --web-isolation=worker");
     }
+    // The scan writes no artifact and initializes no runtime: artifact, inspection and
+    // profiling options have no meaning there, so they are refused loudly.
+    if scan {
+        if check_only {
+            fail("--check is the legacy analysis mode; 'elephc scan' runs the same analysis itself");
+        }
+        let mut scan_conflicts: Vec<&str> = Vec::new();
+        if web {
+            scan_conflicts.push("--web");
+        }
+        if emit != Emit::Executable {
+            scan_conflicts.push("--emit");
+        }
+        if output.is_some() {
+            scan_conflicts.push("-o/--output");
+        }
+        if emit_ir {
+            scan_conflicts.push("--emit-ir");
+        }
+        if emit_asm {
+            scan_conflicts.push("--emit-asm");
+        }
+        if emit_source_map {
+            scan_conflicts.push("--source-map");
+        }
+        if emit_debug_info {
+            scan_conflicts.push("--debug-info");
+        }
+        if keep_symbols {
+            scan_conflicts.push("--keep-symbols");
+        }
+        if counters || gc_stats {
+            scan_conflicts.push("--counters/--gc-stats");
+        }
+        if !matches!(instrument, crate::codegen::Instrumentation::Off) {
+            scan_conflicts.push("--instrument flags");
+        }
+        if apm_collector.is_some()
+            || !apm_transactions.is_empty()
+            || with_crates.contains("probe")
+            || with_crates.contains("instrument")
+        {
+            scan_conflicts.push("APM/monitoring flags");
+        }
+        if !scan_conflicts.is_empty() {
+            fail(&format!(
+                "--scan is a capability report and takes no artifact options: {}",
+                scan_conflicts.join(", ")
+            ));
+        }
+    } else if scan_json.is_some() || scan_html.is_some() || scan_fail_on != crate::scanner::FailOn::default() {
+        fail("--json, --html and --fail-on are scan options; pass them to `elephc scan`");
+    }
 
     // With no explicit `--php-version`, take the profile the project already declares. Every
     // source is optional at every level, so a lone `.php` file still resolves to the default
@@ -1194,6 +1322,10 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         output,
         export_constants,
         check_only,
+        scan,
+        scan_json,
+        scan_html,
+        scan_fail_on,
         emit_timings,
         emit_source_map,
         report_generics,
@@ -1476,7 +1608,10 @@ pub(crate) const ADVANCED_HELP: &str = "Advanced:
 /// Returns the command-specific appendix shown by `help <command> --all`.
 fn advanced_help(topic: Option<&str>) -> Option<&'static str> {
     match topic {
-        Some("build" | "check") => Some(ADVANCED_HELP),
+        Some("build") => Some(ADVANCED_HELP),
+        Some("scan") => Some(
+            "Advanced:\n  scan reads the same code paths build reads and never invents a support rule.\n  A report without findings is a capability statement, not a compile verdict; build remains the authority.\n  Managed native packages are declared with `elephc native add`; --with-* only forces dynamic reach.\n",
+        ),
         Some("run") => Some(
             "Advanced:\n  run accepts every build option before `--`; the program receives the rest verbatim.\n  The executable stays on disk and the process status is propagated as the command's status.\n  Web, library, PHP-extension and inspection modes are refused because there is no program to launch.\n",
         ),
@@ -1567,7 +1702,8 @@ fn print_help_for(topic: &str, args: &[String]) -> ! {
 fn help_for_with(topic: Option<&str>, all: bool) -> Option<String> {
     let base = match topic {
         None | Some("-h" | "--help" | "help") => Some(help_text()),
-        Some("build" | "check") => Some(compile_help_text()),
+        Some("build") => Some(compile_help_text()),
+        Some("scan") => Some(SCAN_HELP.to_string()),
         Some("native") => Some(crate::native_deps::native_help()),
         Some("extension") => Some(crate::php_ext::cli::php_ext_help()),
         Some("repl") => Some(crate::repl::HELP.to_string()),
@@ -1940,6 +2076,12 @@ fn format_fail_message_for(context: Option<&'static str>, message: &str) -> Stri
             message
         );
     }
+    if context == Some("scan") {
+        return format!(
+            "error: {}\n\nUsage: elephc scan [OPTIONS] <source-file>\n\nRun 'elephc scan --help' for more information.",
+            message
+        );
+    }
     format!(
         "error: {}\n\n{}\n\nRun 'elephc build --help' for more information.",
         message, USAGE
@@ -2034,6 +2176,11 @@ fn fail_global(message: &str) -> ! {
 /// `.php`/`.lfc` source in first position) gets the full rewritten `elephc build` command.
 fn unknown_command_message(args: &[String]) -> String {
     let command = &args[1];
+    if command == "check" {
+        return "elephc check was folded into elephc scan. Run 'elephc scan [OPTIONS] <source-file>' — \
+            the same analysis path plus capability findings, --json, --html and --fail-on."
+            .to_string();
+    }
     let legacy = command.starts_with('-') || command.ends_with(".php") || command.ends_with(".lfc");
     if !legacy {
         return format!("Unknown command: {command}. Build a source file with `elephc build <source-file>`");

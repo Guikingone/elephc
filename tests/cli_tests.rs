@@ -224,7 +224,7 @@ fn help_topics_render_references() {
     let cases: &[(&[&str], &str, &str)] = &[
         (&["help", "build"], "Usage: elephc build", "--emit"),
         (&["help", "run"], "Usage: elephc run", "-- <program-args>"),
-        (&["help", "check"], "Usage: elephc build", "--emit"),
+        (&["help", "scan"], "Usage: elephc scan", "--json"),
         (&["help", "native"], "Usage:", "native add"),
         (&["help", "extension"], "Usage:", "extension add"),
         (&["help", "repl"], "Usage: elephc repl", "interactive PHP"),
@@ -242,7 +242,7 @@ fn help_topics_render_references() {
         assert!(text.contains(needle), "{} is missing {needle:?}", args.join(" "));
     }
     assert_eq!(success(&["help", "build"]), success(&["build", "--help"]));
-    assert_eq!(success(&["help", "check"]), success(&["check", "--help"]));
+    assert_eq!(success(&["help", "scan"]), success(&["scan", "--help"]));
     assert_eq!(success(&["help", "native"]), success(&["native", "--help"]));
     assert_eq!(success(&["help", "extension"]), success(&["extension", "--help"]));
     assert_eq!(success(&["help", "repl"]), success(&["repl", "--help"]));
@@ -265,7 +265,7 @@ fn short_and_long_help_flags_match_on_every_command() {
     let cases: &[(&[&str], &[&str])] = &[
         (&["build", "-h"], &["build", "--help"]),
         (&["run", "-h"], &["run", "--help"]),
-        (&["check", "-h"], &["check", "--help"]),
+        (&["scan", "-h"], &["scan", "--help"]),
         (&["native", "-h"], &["native", "--help"]),
         (&["native", "add", "-h"], &["native", "add", "--help"]),
         (&["native", "install", "-h"], &["native", "install", "--help"]),
@@ -341,9 +341,9 @@ fn help_outputs_end_with_exactly_one_newline() {
         &["help", "build"],
         &["build", "--help"],
         &["build", "-h"],
-        &["help", "check"],
-        &["check", "--help"],
-        &["check", "-h"],
+        &["help", "scan"],
+        &["scan", "--help"],
+        &["scan", "-h"],
         &["help", "native"],
         &["native", "--help"],
         &["native", "-h"],
@@ -436,17 +436,19 @@ fn build_help_is_command_scoped() {
         !help.contains("Commands:"),
         "build help must not fall back to the global command list"
     );
-    assert_eq!(success(&["check", "--help"]), help);
+    let scan_help = success(&["scan", "--help"]);
+    assert!(scan_help.starts_with("Usage: elephc scan"), "{scan_help:?}");
+    assert!(scan_help.contains("--fail-on"), "{scan_help:?}");
 }
 
-/// `build` and `check` require exactly one source file.
+/// `build` and `scan` require exactly one source file.
 #[test]
 fn build_requires_exactly_one_source() {
     usage_error(&["build"], "no source file given");
-    usage_error(&["check"], "no source file given");
+    usage_error(&["scan"], "no source file given");
     usage_error(&["build", "a.php", "b.php"], "exactly one source file");
     usage_error(&["build", "a.php", "b.php", "c.php"], "exactly one source file");
-    usage_error(&["check", "a.php", "b.php"], "exactly one source file");
+    usage_error(&["scan", "a.php", "b.php"], "exactly one source file");
 }
 
 /// Unknown long and short flags are rejected, not treated as source files.
@@ -596,7 +598,7 @@ fn subcommand_help_is_available() {
 fn help_screens_indent_option_rows() {
     let topics = [
         "build",
-        "check",
+        "scan",
         "run",
         "test",
         "repl",
@@ -672,7 +674,7 @@ fn output_cannot_overwrite_the_source_or_intermediates() {
 
 /// The monitoring spellings reach the shared build parser end-to-end.
 #[test]
-fn monitoring_flags_are_accepted_by_check() {
+fn monitoring_flags_are_accepted_by_build_and_refused_by_scan() {
     let dir = std::env::temp_dir().join(format!("elephc-cli-monitor-flags-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let source = dir.join("main.php");
@@ -680,12 +682,14 @@ fn monitoring_flags_are_accepted_by_check() {
     let source = source.to_str().expect("utf-8 temp path");
 
     for flag in ["--instrument", "--apm"] {
-        let output = run(&["check", flag, source]);
-        assert!(output.status.success(), "`{flag}` failed: {}", stderr(&output));
+        let built = run(&["build", flag, source]);
+        assert!(built.status.success(), "`{flag}` failed: {}", stderr(&built));
+        let scanned = run(&["scan", flag, source]);
+        assert!(!scanned.status.success(), "scan must refuse `{flag}`");
         assert!(
-            stdout(&output).contains("Checked"),
-            "`{flag}` did not reach the checker: {}",
-            stdout(&output)
+            stderr(&scanned).contains("takes no artifact options"),
+            "`{flag}` refusal names the contract: {}",
+            stderr(&scanned)
         );
     }
     std::fs::remove_dir_all(&dir).ok();
@@ -742,7 +746,8 @@ fn piped_timings_keep_the_plain_table() {
     let source = dir.join("ok.php");
     std::fs::write(&source, "<?php\necho 1;\n").expect("write fixture");
     let output = run(&[
-        "check",
+        "build",
+        "--check",
         "--timings",
         source.to_str().expect("utf-8 temp path"),
     ]);
@@ -766,7 +771,7 @@ fn terminal_diagnostics_keep_context_without_color() {
     let source = dir.join("broken.php");
     std::fs::write(&source, "<?php\necho ;\n").expect("write fixture");
     let output = run_in_pty(&[
-        "check",
+        "scan",
         "--quiet",
         "--color=never",
         source.to_str().expect("utf-8 temp path"),
@@ -774,7 +779,7 @@ fn terminal_diagnostics_keep_context_without_color() {
     assert_eq!(
         output.status.code(),
         Some(1),
-        "pty check failed to run: {}",
+        "pty analysis failed to run: {}",
         stderr(&output)
     );
     let mut text = stdout(&output);
@@ -795,7 +800,7 @@ fn plain_failures_do_not_add_a_source_snippet() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let source = dir.join("broken.php");
     std::fs::write(&source, "<?php\necho ;\n").expect("write fixture");
-    let output = run(&["check", source.to_str().expect("utf-8 temp path")]);
+    let output = run(&["scan", source.to_str().expect("utf-8 temp path")]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let err = stderr(&output);
     assert!(err.contains("Unexpected token"), "{err}");
@@ -992,7 +997,7 @@ fn clicolor_force_is_bounded_by_no_color() {
         .env_remove("NO_COLOR")
         .env_remove("TERM")
         .env("CLICOLOR_FORCE", "1")
-        .args(["check"])
+        .args(["scan"])
         .arg(&source)
         .output()
         .expect("spawn elephc");
@@ -1006,7 +1011,7 @@ fn clicolor_force_is_bounded_by_no_color() {
         .env("NO_COLOR", "1")
         .env_remove("TERM")
         .env("CLICOLOR_FORCE", "1")
-        .args(["check"])
+        .args(["scan"])
         .arg(&source)
         .output()
         .expect("spawn elephc");
@@ -1035,7 +1040,7 @@ fn diagnostics_honor_the_color_policy() {
     std::fs::write(&source, "<?php $x = ;").expect("write diagnostic fixture");
 
     let colored = elephc()
-        .args(["check", "--quiet", "--color=always"])
+        .args(["scan", "--quiet", "--color=always"])
         .arg(&source)
         .output()
         .expect("spawn elephc");
@@ -1057,7 +1062,7 @@ fn diagnostics_honor_the_color_policy() {
     );
 
     let plain = elephc()
-        .args(["check", "--color=never"])
+        .args(["scan", "--color=never"])
         .arg(&source)
         .output()
         .expect("spawn elephc");
@@ -1073,7 +1078,7 @@ fn diagnostics_honor_the_color_policy() {
     );
 
     let ascii = elephc()
-        .args(["check", "--ascii", "--color=always"])
+        .args(["scan", "--ascii", "--color=always"])
         .arg(&source)
         .output()
         .expect("spawn elephc");
@@ -1104,4 +1109,68 @@ fn help_and_information_flags_win_in_any_position() {
 
     let report = success(&["--print-capabilities"]);
     assert_eq!(success(&["build", "--print-capabilities", "app.php"]), report);
+}
+
+/// The folded `check` token answers with its `scan` migration hint and exits 1.
+#[test]
+fn check_command_is_folded_into_scan() {
+    let output = run(&["check", "app.php"]);
+    assert_eq!(output.status.code(), Some(1), "the folded token is refused");
+    let err = stderr(&output);
+    assert!(err.contains("folded into elephc scan"), "{err}");
+    assert!(err.contains("elephc scan [OPTIONS] <source-file>"), "{err}");
+
+    // A help request still wins in any position: the global summary renders.
+    let help = run(&["check", "--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(stdout(&help).contains("Usage: elephc <COMMAND>"), "{}", stdout(&help));
+
+    // The legacy build flag keeps its analysis path for existing scripts.
+    let dir = std::env::temp_dir().join(format!("elephc-cli-folded-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let source = dir.join("main.php");
+    std::fs::write(&source, "<?php\necho 1;\n").expect("write fixture");
+    let legacy = run(&[
+        "build",
+        "--check",
+        source.to_str().expect("utf-8 temp path"),
+    ]);
+    assert!(legacy.status.success(), "{}", stderr(&legacy));
+    assert!(stdout(&legacy).contains("Checked"), "{}", stdout(&legacy));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `scan` writes its JSON and HTML artifacts from one run and exits by `--fail-on`.
+#[test]
+fn scan_writes_artifacts_and_exits_by_threshold() {
+    let dir = std::env::temp_dir().join(format!("elephc-cli-scan-artifacts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let source = dir.join("main.php");
+    std::fs::write(
+        &source,
+        "<?php\nfunction fetch_page(string $url) { $h = curl_init($url); return curl_exec($h); }\necho fetch_page('https://elephc.dev/');\n",
+    )
+    .expect("write fixture");
+    let source = source.to_str().expect("utf-8 temp path");
+
+    let scanned = run(&[
+        "scan",
+        source,
+        "--json",
+        dir.join("report.json").to_str().expect("utf-8"),
+        "--html",
+        dir.join("report.html").to_str().expect("utf-8"),
+    ]);
+    assert!(scanned.status.success(), "{}", stderr(&scanned));
+    let report = std::fs::read_to_string(dir.join("report.json")).expect("json sidecar");
+    assert!(report.contains("\"schema_version\": 1"), "{report:.200}");
+    assert!(report.contains("curl"), "the capability finding is in the payload");
+    let page = std::fs::read_to_string(dir.join("report.html")).expect("html page");
+    assert!(page.starts_with("<!doctype html>"), "{page:.100}");
+    assert!(!page.contains("https://"), "the page carries no external asset");
+
+    let advisory = run(&["scan", source, "--fail-on=advisory"]);
+    assert_eq!(advisory.status.code(), Some(2), "advisory findings fail the advisory threshold");
+    assert!(stdout(&advisory).contains("requires the managed package(s): curl"));
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -1,0 +1,435 @@
+//! Purpose:
+//! The catalog sweep: detects every optional capability a program needs, from the same
+//! detectors and requirement tables the build consults at this stage, and turns each need
+//! into a scan finding with a source site where attribution is possible.
+//!
+//! Called from:
+//! - `crate::scanner::run()` after include resolution and the autoload prelude probe.
+//!
+//! Key details:
+//! - Need detection is never invented here: every detector is the exact function the
+//!   pipeline (and the autoload prelude probe) calls before injecting its prelude, and
+//!   every name-based need comes from the shared builtin-contract requirements
+//!   ([`elephc_builtin_contract::lookup`]).
+//! - A capability without a managed native package is linked automatically by `build`, so
+//!   it is not a finding; a capability served by a managed package cannot build unless the
+//!   project declares it, which is the "package" tier.
+//! - Site attribution is best-effort: the shared reference engine
+//!   ([`crate::opcache_prelude::detect`]) names the first call site for contract-driven
+//!   needs. Detector- or vendor-driven needs carry no site, and the report labels them
+//!   instead of guessing a line.
+//! - Names the program itself declares shadow the builtin of the same spelling, so a
+//!   declared name is removed from need attribution instead of being reported as builtin
+//!   usage.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::autoload::prelude_probe::AutoloadedPreludes;
+use elephc_builtin_contract::{self, BuiltinRequirement};
+use crate::opcache_prelude::detect;
+use crate::parser::ast::Stmt;
+use crate::span::Span;
+
+use super::{Finding, Remediation, Tier};
+
+/// Detector table entry: the autoload group name, the flag spelling it takes, the
+/// surface description, and the exact detector `build` runs for it.
+struct Surface {
+    autoload_group: &'static str,
+    flag: &'static str,
+    describe: &'static str,
+    detect: fn(&[Stmt]) -> bool,
+}
+
+/// The entry-program surfaces whose detector decides prelude injection in `build`.
+const SURFACES: &[Surface] = &[
+    Surface {
+        autoload_group: "pdo",
+        flag: "pdo",
+        describe: "PDO / Pdo\\ classes",
+        detect: crate::pdo_prelude::program_uses_pdo,
+    },
+    Surface {
+        autoload_group: "mysqli",
+        flag: "mysqli",
+        describe: "mysqli",
+        detect: crate::mysqli_prelude::program_uses_mysqli,
+    },
+    Surface {
+        autoload_group: "curl",
+        flag: "curl",
+        describe: "curl_*",
+        detect: crate::curl_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "tz",
+        flag: "tz",
+        describe: "timezone surface",
+        detect: crate::tz_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "image",
+        flag: "image",
+        describe: "images (GD / Imagick)",
+        detect: crate::image_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "tokenizer",
+        flag: "tokenizer",
+        describe: "token / PhpToken",
+        detect: crate::tokenizer_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "xml",
+        flag: "xml",
+        describe: "XML / DOM / SimpleXML",
+        detect: crate::xml_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "tidy",
+        flag: "tidy",
+        describe: "tidy",
+        detect: crate::tidy_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "fileinfo",
+        flag: "fileinfo",
+        describe: "fileinfo",
+        detect: crate::fileinfo_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "pcre",
+        flag: "regex",
+        describe: "regex",
+        detect: crate::pcre_prelude::program_uses_surface,
+    },
+    Surface {
+        autoload_group: "gmp",
+        flag: "gmp",
+        describe: "GMP",
+        detect: crate::gmp_prelude::program_uses_gmp,
+    },
+    Surface {
+        autoload_group: "bcmath",
+        flag: "bcmath",
+        describe: "BCMath",
+        detect: crate::bcmath_prelude::program_uses_bcmath,
+    },
+    Surface {
+        autoload_group: "random",
+        flag: "random",
+        describe: "random",
+        detect: crate::random_prelude::program_uses_random,
+    },
+    Surface {
+        autoload_group: "uri",
+        flag: "uri",
+        describe: "Uri\\ / RFC 3986",
+        detect: crate::uri_prelude::program_uses_uri,
+    },
+];
+
+/// Autoload groups that serve core behavior without any bridge or package, so a vendor
+/// match for them is not a finding.
+const CORE_ONLY_GROUPS: &[&str] = &[
+    "hash",
+    "var_export",
+    "web_environment",
+    "web_request",
+    "list_id",
+    "weak_map",
+    "weak_reference",
+];
+
+/// Runtime-capability name to flag spelling; capabilities outside this table carry no
+/// user-visible flag (`oniguruma` rides on the mbstring bridge requirement).
+const CAPABILITY_FLAGS: &[(&str, &str)] = &[("pcre2", "regex")];
+
+/// Names that carry a requirement, grouped by the flag they gate.
+struct RequirementBucket {
+    flag: Option<&'static str>,
+    /// Bridge library name the requirement names, for native package lookup.
+    bridge: Option<&'static str>,
+    /// Runtime capability name behind the requirement, for managed package lookup.
+    capability: Option<&'static str>,
+    names: Vec<&'static str>,
+}
+
+/// Groups every registry builtin by its bridge/capability requirement, skipping
+/// internal-only names a user program cannot call.
+fn requirement_buckets() -> Vec<RequirementBucket> {
+    let mut by_flag: HashMap<&'static str, RequirementBucket> = HashMap::new();
+    for name in crate::builtins::registry::names() {
+        let Some(contract) = elephc_builtin_contract::lookup(name) else {
+            continue;
+        };
+        if contract.internal {
+            continue;
+        }
+        for requirement in contract.requirements {
+            let (flag, bridge, capability) = match *requirement {
+                BuiltinRequirement::Bridge(lib) => {
+                    let Some(flag) = crate::linker::bridge_flag_for_lib(lib) else {
+                        continue;
+                    };
+                    (flag, Some(lib), None)
+                }
+                BuiltinRequirement::RuntimeCapability(cap) => {
+                    let Some(flag) = CAPABILITY_FLAGS
+                        .iter()
+                        .find(|(name, _)| *name == cap)
+                        .map(|(_, flag)| *flag)
+                    else {
+                        continue;
+                    };
+                    (flag, None, Some(cap))
+                }
+                // System and macOS libraries link automatically on every supported target.
+                BuiltinRequirement::SystemLibrary(_) | BuiltinRequirement::MacOsLibrary(_) => {
+                    continue
+                }
+            };
+            let bucket = by_flag
+                .entry(flag)
+                .or_insert_with(|| RequirementBucket {
+                    flag: Some(flag),
+                    bridge,
+                    capability,
+                    names: Vec::new(),
+                });
+            bucket.names.push(name);
+        }
+    }
+    for bucket in by_flag.values_mut() {
+        bucket.names.sort_unstable();
+    }
+    let mut buckets: Vec<RequirementBucket> = by_flag.into_values().collect();
+    buckets.sort_by_key(|bucket| bucket.flag.unwrap_or_default());
+    buckets
+}
+
+/// Managed native packages a need turns into, or none for an automatically-served
+/// capability (then there is nothing to advise and the need is dropped).
+fn packages_for(bridge: Option<&str>, capability: Option<&str>) -> Vec<&'static str> {
+    if let Some(bridge) = bridge {
+        return crate::linker::bridge_native_packages(bridge);
+    }
+    match capability {
+        Some("pcre2") => vec!["pcre2"],
+        _ => Vec::new(),
+    }
+}
+
+/// Runs the catalog sweep over the resolved program.
+pub(crate) fn sweep(
+    program: &[Stmt],
+    autoloaded: &AutoloadedPreludes,
+    forced: &HashSet<String>,
+) -> Vec<Finding> {
+    let mut findings: Vec<Finding> = Vec::new();
+    let buckets = requirement_buckets();
+
+    // Contract-driven needs: one shared walk per bucket over the program's name positions.
+    for bucket in &buckets {
+        let Some(flag) = bucket.flag else {
+            continue;
+        };
+        if forced.contains(flag) {
+            continue;
+        }
+        let referenced =
+            detect::resolved_program_references(program, &bucket.names.clone().into_boxed_slice());
+        let referenced: Vec<&str> = referenced
+            .into_iter()
+            .filter(|name| !detect::program_declares_global(program, name))
+            .collect();
+        if referenced.is_empty() {
+            continue;
+        }
+        let packages = packages_for(bucket.bridge, bucket.capability);
+        if packages.is_empty() {
+            // Automatically linked and needing nothing declared: not a finding.
+            continue;
+        }
+        let (site, symbol) = best_site(program, &referenced)
+            .unwrap_or((None, referenced[0].to_string()));
+        findings.push(package_finding(flag, site, &symbol, &packages, "name"));
+    }
+
+    // Detector-driven needs, for surface shapes the name table cannot fully cover.
+    let mut active_flags: HashSet<&'static str> = HashSet::new();
+    for surface in SURFACES {
+        if forced.contains(surface.flag) || !(surface.detect)(program) {
+            continue;
+        }
+        active_flags.insert(surface.flag);
+        let packages = packages_for(crate::linker::bridge_lib_for_flag(surface.flag), None);
+        if packages.is_empty() {
+            continue;
+        }
+        // Prefer a name-driven site when the shared walk finds one; class-driven
+        // surfaces (PDO, DOM) have no call site and stay site-less.
+        let site = buckets
+            .iter()
+            .find(|bucket| bucket.flag == Some(surface.flag))
+            .and_then(|bucket| best_site(program, &bucket.names))
+            .map(|(site, _)| site)
+            .flatten();
+        findings.push(package_finding(
+            surface.flag,
+            site,
+            surface.describe,
+            &packages,
+            "surface",
+        ));
+    }
+
+    // Runtime stubs (E2): members the compiler ships that compile and throw when the
+    // program reaches them. Attribution is per referenced member, gated on the surface
+    // being active (its own detector matched), so a method name a user class happens
+    // to share stays advisory-only. Site spans for method calls are a later-version
+    // addition; today these findings carry the manifest message itself.
+    let usage = crate::prelude_prune::usage::collect(program);
+    for surface in SURFACES {
+        if !active_flags.contains(surface.flag) {
+            continue;
+        }
+        for stub in crate::scanner::stubs::stubs_for_surface(surface.flag) {
+            let referenced = match stub.kind {
+                "method" => crate::scanner::stubs::identifier_in(stub, &usage.methods),
+                "class" => crate::scanner::stubs::identifier_in(stub, &usage.classes),
+                "const" => usage.constants.contains(stub.identifier),
+                _ => continue,
+            };
+            if !referenced {
+                continue;
+            }
+            let site = stub
+                .kind
+                .eq("const")
+                .then(|| detect::first_reference(program, detect::Symbol::constant(stub.identifier)))
+                .flatten();
+            findings.push(Finding {
+                tier: Tier::Stub,
+                site,
+                symbol: match stub.kind {
+                    "const" => format!("{}()", stub.identifier),
+                    _ => stub.identifier.to_string(),
+                },
+                message: format!("{} (compiles but throws at run time)", stub.message),
+                remediation: Remediation::Package {
+                    packages: Vec::new(),
+                    flag: None,
+                },
+            });
+        }
+    }
+
+    // Vendor coverage: a composer-autoloaded file reaching a probed group needs the same
+    // capability even if the entry program does not spell it.
+    for (group, flag) in AUTOLOAD_GROUP_FLAGS {
+        if !autoloaded.groups.contains(group) || forced.contains(*flag) {
+            continue;
+        }
+        if findings
+            .iter()
+            .any(|finding| finding.remediation.flag() == Some(*flag))
+        {
+            continue;
+        }
+        if CORE_ONLY_GROUPS.contains(group) {
+            continue;
+        }
+        let surface = SURFACES
+            .iter()
+            .find(|surface| surface.autoload_group == *group)
+            .map(|surface| surface.describe)
+            .unwrap_or("unknown surface");
+        findings.push(package_finding(
+            flag,
+            None,
+            surface,
+            &packages_for(crate::linker::bridge_lib_for_flag(flag), None),
+            "autoload",
+        ));
+    }
+
+    // One finding per capability: a bucket (contract requirement) and its surface
+    // detector can both fire, and the first site-attributed entry wins. Findings
+    // without remediation (core surfaces) are absent by construction.
+    let mut seen_flags: Vec<String> = Vec::new();
+    findings.retain(|finding| match finding.remediation.flag() {
+        Some(flag) => {
+            let flag = flag.to_string();
+            if seen_flags.contains(&flag) {
+                false
+            } else {
+                seen_flags.push(flag);
+                true
+            }
+        }
+        None => true,
+    });
+    findings
+}
+
+/// The autoload groups that map to a capability flag; `None`-flagged groups are core.
+const AUTOLOAD_GROUP_FLAGS: &[(&str, &str)] = &[
+    ("pdo", "pdo"),
+    ("mysqli", "mysqli"),
+    ("curl", "curl"),
+    ("tz", "tz"),
+    ("image", "image"),
+    ("tokenizer", "tokenizer"),
+    ("xml", "xml"),
+    ("tidy", "tidy"),
+    ("fileinfo", "fileinfo"),
+    ("pcre", "regex"),
+    ("gmp", "gmp"),
+    ("bcmath", "bcmath"),
+    ("random", "random"),
+    ("uri", "uri"),
+];
+
+/// Finds the earliest call-site span for a list of candidate names. Returns
+/// `(site, name)` for the first hit, or `None` when the program names none.
+fn best_site(program: &[Stmt], names: &[&str]) -> Option<(Option<Span>, String)> {
+    names
+        .iter()
+        .find_map(|name| {
+            detect::first_reference(program, detect::Symbol::call_site(name))
+                .map(|span| (Some(span), (*name).to_string()))
+        })
+        .or_else(|| {
+            names.first().map(|name| (None, (*name).to_string()))
+        })
+}
+
+/// Builds a package-tier finding for one capability need.
+fn package_finding(
+    flag: &'static str,
+    site: Option<Span>,
+    symbol: &str,
+    packages: &[&'static str],
+    via: &str,
+) -> Finding {
+    let _ = via;
+    Finding {
+        tier: Tier::Package,
+        site,
+        symbol: symbol.to_string(),
+        message: build_message(symbol, packages),
+        remediation: Remediation::Package {
+            packages: packages.to_vec(),
+            flag: Some(flag),
+        },
+    }
+}
+
+/// Phrases the requirement sentence for one finding.
+fn build_message(symbol: &str, packages: &[&'static str]) -> String {
+    if packages.is_empty() {
+        return format!("{symbol} requires the capability");
+    }
+    format!("{symbol} requires the managed package(s): {}", packages.join(", "))
+}
