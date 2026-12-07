@@ -3371,3 +3371,81 @@ var_dump($m->total);
          TypeError: Cannot assign string to property Map::$total of type int\nint(7)\n"
     );
 }
+
+/// A `?int` reference parameter over an `int` property shares the property's own cell: the keeper
+/// increments through it (php -n: int(0), then int(2)). This is the Symfony SessionBagProxy shape
+/// (`Session::$usageIndex`); the shared cell once lost the increments after the merge adopted
+/// main's typed-temporary path over f20fe58a3f's exact-type exemption.
+#[test]
+fn test_a_nullable_reference_parameter_over_a_typed_property_shares_its_cell() {
+    let out = compile_and_run(
+        r#"<?php
+interface BagI { public function getName(): string; }
+class Bag implements BagI { public function getName(): string { return "attributes"; } }
+class Proxy {
+    private ?int $usageIndex;
+    private $usageReporter;
+    private array $data;
+    public function __construct(private BagI $bag, array &$data, ?int &$usageIndex, ?callable $usageReporter) {
+        $this->bag = $bag;
+        $this->data = &$data;
+        $this->usageIndex = &$usageIndex;
+        $this->usageReporter = null === $usageReporter ? null : $usageReporter(...);
+    }
+    public function getBag(): BagI {
+        ++$this->usageIndex;
+        return $this->bag;
+    }
+}
+class Session {
+    private array $data = [];
+    private int $usageIndex = 0;
+    private $usageReporter = null;
+    public function reg(BagI $bag): Proxy {
+        return new Proxy($bag, $this->data, $this->usageIndex, $this->usageReporter);
+    }
+    public function used(): int { return $this->usageIndex; }
+}
+$s = new Session();
+$p = $s->reg(new Bag());
+var_dump($s->used());
+$p->getBag();
+$p->getBag();
+var_dump($s->used());
+"#,
+    );
+    assert_eq!(out, "int(0)\nint(2)\n");
+}
+
+/// The keeper of a `?int &` over an `int` property cannot store null through that cell: php
+/// checks the write against the property's type source (php -n output pinned below).
+#[test]
+fn test_a_null_write_through_a_nullable_reference_to_an_int_property_throws() {
+    let out = compile_and_run(
+        r#"<?php
+class Keeper {
+    private ?int $i;
+    public function __construct(?int &$i) { $this->i = &$i; }
+    public function bump() { ++$this->i; }
+    public function nullI() { $this->i = null; }
+}
+class Owner {
+    public int $n = 0;
+    public function keeper() { return new Keeper($this->n); }
+}
+$o = new Owner();
+$k = $o->keeper();
+$k->bump(); $k->bump();
+var_dump($o->n);
+try { $k->nullI(); } catch (TypeError $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+var_dump($o->n);
+$o->n = 9;
+$k->bump();
+var_dump($o->n);
+"#,
+    );
+    assert_eq!(
+        out,
+        "int(2)\nTypeError: Cannot assign null to reference held by property Owner::$n of type int\nint(2)\nint(10)\n"
+    );
+}

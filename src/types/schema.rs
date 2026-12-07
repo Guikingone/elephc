@@ -1092,10 +1092,18 @@ impl ClassInfo {
             .collect()
     }
 
-    /// Collects `(slot offset, property type, starts uninitialized)` for the object-owned
+    /// Collects `(slot offset, property type, starts uninitialized, stamp)` for the object-owned
     /// reference properties, whose ref-cells the object allocates at construction and releases on
     /// destruction. A declared, default-less slot carries the uninitialized sentinel in its cell.
-    pub fn owned_reference_property_slots(&self) -> Vec<(usize, PhpType, bool)> {
+    ///
+    /// `stamp` is the typed-property reference rule a declared scalar or array slot gives its own
+    /// cell (`" to reference held by property C::$p of type int"` plus the acceptance code), so a
+    /// write through ANY alias of the cell is checked against the declaration, as php checks every
+    /// type source of a reference. `class_name` names the class whose layout is described.
+    pub fn owned_reference_property_slots(
+        &self,
+        class_name: &str,
+    ) -> Vec<(usize, PhpType, bool, Option<(String, u8)>)> {
         self.properties
             .iter()
             .enumerate()
@@ -1103,12 +1111,29 @@ impl ClassInfo {
                 // Per SLOT, not per name: a child redeclaring an ancestor's private `$p` has two
                 // `p` slots, and the name-keyed set describes only the child's.
                 if self.property_slot_is_owned_reference(index) {
-                    let starts_uninitialized = self.property_slot_is_declared(index, property)
+                    let declared = self.property_slot_is_declared(index, property);
+                    let starts_uninitialized = declared
                         && self
                             .defaults
                             .get(index)
                             .is_some_and(|default| default.is_none());
-                    Some((8 + index * 16, php_type.clone(), starts_uninitialized))
+                    let stamp = if declared {
+                        crate::types::param_binding::property_ref_type_code(php_type).map(|code| {
+                            let (_, declaring) = self.property_slot_owner(index, class_name);
+                            (
+                                format!(
+                                    " to reference held by property {}::${} of type {}",
+                                    declaring.trim_start_matches('\\'),
+                                    property,
+                                    crate::types::diagnostic_names::php_type_name(php_type),
+                                ),
+                                code,
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    Some((8 + index * 16, php_type.clone(), starts_uninitialized, stamp))
                 } else {
                     None
                 }

@@ -102,7 +102,8 @@ pub(super) fn uninitialized_property_marker_offsets(class_info: &ClassInfo) -> V
 /// Collects the slot offsets of object-owned reference properties, whose ref-cells the
 /// object allocates at construction and releases on destruction.
 pub(super) fn owned_reference_property_offsets(
+    class_name: &str,
     class_info: &ClassInfo,
-) -> Vec<(usize, PhpType, bool)> {
-    class_info.owned_reference_property_slots()
+) -> Vec<(usize, PhpType, bool, Option<(String, u8)>)> {
+    class_info.owned_reference_property_slots(class_name)
 }

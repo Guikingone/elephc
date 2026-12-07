@@ -1113,7 +1113,7 @@ pub(crate) fn emit_runtime_data_user(
 
     emit_class_uninitialized_property_marker_tables(&mut out, max_class_id, &class_info_by_id);
 
-    emit_class_owned_reference_property_tables(&mut out, max_class_id, &class_info_by_id);
+    emit_class_owned_reference_property_tables(&mut out, max_class_id, &class_info_by_id, &class_name_by_id);
 
     // _class_serprop_ptrs: dense class_id-indexed table of serialize property-info
     // tables. Entry = _class_serprop_<id> for an existing class, else
@@ -3823,22 +3823,47 @@ fn emit_class_owned_reference_property_tables(
     out: &mut String,
     max_class_id: Option<u64>,
     class_info_by_id: &HashMap<u64, &ClassInfo>,
+    class_name_by_id: &HashMap<u64, &String>,
 ) {
+    let rows_for = |class_id: u64, class_info: &ClassInfo| {
+        let class_name = class_name_by_id.get(&class_id).map_or("", |name| name.as_str());
+        class_owned_reference_property_offsets(class_name, class_info)
+    };
     if let Some(max_class_id) = max_class_id {
         for class_id in 0..=max_class_id {
             let Some(class_info) = class_info_by_id.get(&class_id) else {
                 continue;
             };
-            let offsets = class_owned_reference_property_offsets(class_info);
+            let offsets = rows_for(class_id, class_info);
             if offsets.is_empty() {
                 continue;
             }
+            // Each row is six words: the slot offset, the payload descriptor tag, the
+            // typed-uninitialized flag, and the typed-property rule of the slot's own cell
+            // (suffix pointer, suffix length, acceptance code; all zero for an unruled slot).
+            for (row, (_, _, _, stamp)) in offsets.iter().enumerate() {
+                if let Some((suffix, _)) = stamp {
+                    out.push_str(&format!(
+                        "_class_ref_prop_suffix_{}_{}:\n    .ascii {:?}\n",
+                        class_id, row, suffix
+                    ));
+                }
+            }
             out.push_str(&format!(
-                ".globl _class_ref_prop_offsets_{0}\n_class_ref_prop_offsets_{0}:\n",
+                ".p2align 3\n.globl _class_ref_prop_offsets_{0}\n_class_ref_prop_offsets_{0}:\n",
                 class_id
             ));
-            for (offset, tag, starts_uninitialized) in offsets {
-                out.push_str(&format!("    .quad {}, {}, {}\n", offset, tag, starts_uninitialized as u8));
+            for (row, (offset, tag, starts_uninitialized, stamp)) in offsets.iter().enumerate() {
+                match stamp {
+                    Some((suffix, code)) => out.push_str(&format!(
+                        "    .quad {}, {}, {}, _class_ref_prop_suffix_{}_{}, {}, {}\n",
+                        offset, tag, *starts_uninitialized as u8, class_id, row, suffix.len(), code
+                    )),
+                    None => out.push_str(&format!(
+                        "    .quad {}, {}, {}, 0, 0, 0\n",
+                        offset, tag, *starts_uninitialized as u8
+                    )),
+                }
             }
         }
     }
@@ -3848,7 +3873,7 @@ fn emit_class_owned_reference_property_tables(
         for class_id in 0..=max_class_id {
             let count = class_info_by_id
                 .get(&class_id)
-                .map(|class_info| class_owned_reference_property_offsets(class_info).len())
+                .map(|class_info| rows_for(class_id, class_info).len())
                 .unwrap_or(0);
             out.push_str(&format!("    .quad {}\n", count));
         }
@@ -3857,9 +3882,9 @@ fn emit_class_owned_reference_property_tables(
     out.push_str(".globl _class_ref_prop_offset_ptrs\n_class_ref_prop_offset_ptrs:\n");
     if let Some(max_class_id) = max_class_id {
         for class_id in 0..=max_class_id {
-            let has_offsets = class_info_by_id.get(&class_id).is_some_and(|class_info| {
-                !class_owned_reference_property_offsets(class_info).is_empty()
-            });
+            let has_offsets = class_info_by_id
+                .get(&class_id)
+                .is_some_and(|class_info| !rows_for(class_id, class_info).is_empty());
             if has_offsets {
                 out.push_str(&format!("    .quad _class_ref_prop_offsets_{}\n", class_id));
             } else {
@@ -3869,14 +3894,23 @@ fn emit_class_owned_reference_property_tables(
     }
 }
 
-/// Returns `(slot offset, descriptor tag, starts uninitialized)` for the object-owned reference
-/// properties of one class layout, exactly what the direct allocator hands `__rt_reference_cell_new`.
-fn class_owned_reference_property_offsets(class_info: &ClassInfo) -> Vec<(usize, i64, bool)> {
+/// Returns `(slot offset, descriptor tag, starts uninitialized, type-source rule)` for the
+/// object-owned reference properties of one class layout, exactly what the direct allocator hands
+/// `__rt_reference_cell_new` / `__rt_property_reference_cell_new`.
+fn class_owned_reference_property_offsets(
+    class_name: &str,
+    class_info: &ClassInfo,
+) -> Vec<(usize, i64, bool, Option<(String, u8)>)> {
     class_info
-        .owned_reference_property_slots()
+        .owned_reference_property_slots(class_name)
         .into_iter()
-        .map(|(offset, php_type, starts_uninitialized)| {
-            (offset, crate::codegen_support::runtime::reference_cells::payload_tag(&php_type), starts_uninitialized)
+        .map(|(offset, php_type, starts_uninitialized, stamp)| {
+            (
+                offset,
+                crate::codegen_support::runtime::reference_cells::payload_tag(&php_type),
+                starts_uninitialized,
+                stamp,
+            )
         })
         .collect()
 }

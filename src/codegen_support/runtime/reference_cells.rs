@@ -241,7 +241,41 @@ fn emit_clone(emitter: &mut Emitter) {
         }
     }
     abi::store_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 0), 24);
-    abi::emit_call_label(emitter, "__rt_reference_cell_new");
+    // A typed-property cell keeps its type source in its clone: the separated cell is allocated
+    // with the same suffix and acceptance code, so a write through the clone's alias is still
+    // checked against the property's declaration.
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            abi::load_at_offset(emitter, "x9", 8);
+            emitter.instruction("ldr x10, [x9, #-8]");                          // reload the source cell header
+            abi::emit_load_int_immediate(emitter, "x11", crate::codegen_support::runtime::property_ref_cells::PROPERTY_REFERENCE_CELL_FLAG);
+            emitter.instruction("tst x10, x11");                                // does the source carry a typed-property rule?
+            emitter.instruction("b.eq __rt_reference_cell_clone_plain_new");    // ordinary cells clone as ordinary cells
+            emitter.instruction("ldr x1, [x9, #16]");                           // copy the diagnostic suffix pointer
+            emitter.instruction("ldr x2, [x9, #24]");                           // copy the diagnostic suffix length
+            emitter.instruction("ldr x3, [x9, #32]");                           // copy the acceptance code
+            abi::emit_call_label(emitter, "__rt_property_reference_cell_new");
+            emitter.instruction("b __rt_reference_cell_clone_new_done");        // the clone carries the source's type source
+            emitter.label("__rt_reference_cell_clone_plain_new");
+            abi::emit_call_label(emitter, "__rt_reference_cell_new");
+            emitter.label("__rt_reference_cell_clone_new_done");
+        }
+        Arch::X86_64 => {
+            abi::load_at_offset(emitter, "r9", 8);
+            emitter.instruction("mov r10, QWORD PTR [r9 - 8]");                 // reload the source cell header
+            abi::emit_load_int_immediate(emitter, "r11", crate::codegen_support::runtime::property_ref_cells::PROPERTY_REFERENCE_CELL_FLAG);
+            emitter.instruction("test r10, r11");                               // does the source carry a typed-property rule?
+            emitter.instruction("je __rt_reference_cell_clone_plain_new");      // ordinary cells clone as ordinary cells
+            emitter.instruction("mov rsi, QWORD PTR [r9 + 16]");                // copy the diagnostic suffix pointer
+            emitter.instruction("mov rdx, QWORD PTR [r9 + 24]");                // copy the diagnostic suffix length
+            emitter.instruction("mov rcx, QWORD PTR [r9 + 32]");                // copy the acceptance code
+            abi::emit_call_label(emitter, "__rt_property_reference_cell_new");
+            emitter.instruction("jmp __rt_reference_cell_clone_new_done");      // the clone carries the source's type source
+            emitter.label("__rt_reference_cell_clone_plain_new");
+            abi::emit_call_label(emitter, "__rt_reference_cell_new");
+            emitter.label("__rt_reference_cell_clone_new_done");
+        }
+    }
     abi::store_at_offset(emitter, result, 16);
     abi::load_at_offset(emitter, scratch, 8);
     let word = abi::tertiary_scratch_reg(emitter);

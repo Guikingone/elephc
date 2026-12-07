@@ -4675,7 +4675,20 @@ fn typed_property_cell_is_the_argument(
         return false;
     }
     let Some((_, param_ty)) = sig.params.get(index) else { return false; };
-    let param_ty = param_ty.clone();
+    let mut param_ty = param_ty.clone();
+    // `?int &$x` over an `int` property: the scalar cell is the same raw word, and only the
+    // callee's null test differs. Symfony's `SessionBagProxy::__construct(?int &$usageIndex)` keeps
+    // a reference to `Session::$usageIndex`, which `AbstractSessionListener` reads back.
+    if let PhpType::Union(members) = &param_ty {
+        let mut inner = members.iter().filter(|member| !matches!(member, PhpType::Void | PhpType::Never));
+        if let (Some(only), None) = (inner.next(), inner.next()) {
+            if members.len() == 2
+                && matches!(only, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+            {
+                param_ty = only.clone();
+            }
+        }
+    }
     // `array` is declared as the union of the two array layouts.
     let array_like = |ty: &PhpType| matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. });
     let plain = match &param_ty {

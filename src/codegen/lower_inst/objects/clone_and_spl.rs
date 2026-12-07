@@ -279,7 +279,7 @@ fn lower_known_class_object_clone(
             })?;
         let retained_offsets = cloned_property_retain_offsets(class_info);
         let persisted_offsets = cloned_property_persist_offsets(class_info);
-        let owned_reference_property_offsets = owned_reference_property_offsets(class_info);
+        let owned_reference_property_offsets = owned_reference_property_offsets(class_name, class_info);
         (
             class_info.class_id,
             class_info.properties.len(),
