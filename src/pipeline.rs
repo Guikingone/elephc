@@ -766,6 +766,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // `password_hash()`/`password_verify()` and friends, bcrypt over `elephc_crypto`; the late
     // gate below covers a call only an autoloaded class makes.
     let ast = crate::password_prelude::inject_if_used(ast, &mut prelude_inventory);
+    let ast = crate::parse_ini_prelude::inject_if_used(ast, &mut prelude_inventory);
     // php 8.5's `array_first()`/`array_last()`; the late gate below covers autoloaded callers.
     let ast = crate::array_edge_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
@@ -1298,6 +1299,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // Symfony's `NativePasswordHasher` is autoloaded, so its `password_verify()` call is only
     // visible here.
     let ast = crate::password_prelude::inject_if_used(ast, &mut prelude_inventory);
+    let ast = crate::parse_ini_prelude::inject_if_used(ast, &mut prelude_inventory);
     // An autoloaded class that streams a hash (`hash_init()` / `HashContext`) is only visible
     // here; the early hash gate saw the entry program alone.
     let ast = crate::hash_prelude::inject_late_if_used(ast, &mut prelude_inventory);

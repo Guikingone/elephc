@@ -167,6 +167,7 @@ fn injected_prelude_programs() -> Vec<(&'static str, crate::parser::ast::Program
         ("preg_array_prelude", crate::preg_array_prelude::declarations()),
         ("sodium_prelude", crate::sodium_prelude::declarations(true, true)),
         ("password_prelude", crate::password_prelude::declarations()),
+        ("parse_ini_prelude", crate::parse_ini_prelude::declarations()),
         ("array_edge_prelude", crate::array_edge_prelude::declarations()),
         ("array_gradual_prelude", crate::array_gradual_prelude::declarations()),
         ("array_ucompare_prelude", crate::array_ucompare_prelude::declarations()),

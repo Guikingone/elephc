@@ -159,6 +159,17 @@ fn syntax_errors_carry_phps_wording() {
 }
 
 #[test]
+fn special_constants_resolve_without_the_caller() {
+    let mut session = Session::open(b"a = ${UNSETVAR:-true}\nb = ${UNSETVAR:-False}\nc = ${UNSETVAR:-NULL}\n", MODE_NORMAL, None);
+    session.finish();
+    assert_eq!(session.failure(), None);
+    assert_eq!(
+        session.events().to_vec(),
+        vec![entry("a", text("1")), entry("b", text("")), entry("c", text(""))]
+    );
+}
+
+#[test]
 fn an_unknown_scanner_mode_is_refused() {
     assert_eq!(error("a=1", 7), "Invalid scanner mode");
 }

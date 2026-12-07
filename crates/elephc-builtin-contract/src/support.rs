@@ -221,6 +221,8 @@ const EVAL_IMPLEMENTED_PRELUDE_SURFACES: &[&str] = &[
     "levenshtein",
     "nl_langinfo",
     "mime_content_type",
+    "parse_ini_file",
+    "parse_ini_string",
     "parse_str",
     "password_algos",
     "password_get_info",

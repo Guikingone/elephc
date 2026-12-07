@@ -113,7 +113,17 @@ impl Session {
     }
 
     /// Parses again with the constants' answers, when there are constants to substitute.
+    ///
+    /// `true`, `false` and `null` are php's special constants (`zend_get_special_const`), matched
+    /// in any case before the caller's answer is consulted: `${v:-true}` yields "1".
     pub fn finish(&mut self) {
+        for (name, value) in &mut self.constants {
+            if name.eq_ignore_ascii_case(b"true") {
+                *value = Some(b"1".to_vec());
+            } else if name.eq_ignore_ascii_case(b"false") || name.eq_ignore_ascii_case(b"null") {
+                *value = Some(Vec::new());
+            }
+        }
         if self.failure.is_none() && !self.constants.is_empty() {
             self.parse(false);
         }

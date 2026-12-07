@@ -50,6 +50,8 @@ pub(in crate::interpreter) enum EvalDirectHook {
     Base64Decode,
     /// Dispatches `highlight_string(...)` and `highlight_file(...)`.
     Highlight,
+    /// Dispatches `parse_ini_file(...)` and `parse_ini_string(...)`.
+    ParseIni,
     /// Dispatches `base64_encode(...)`.
     Base64Encode,
     /// Dispatches `bin2hex(...)`.
@@ -432,6 +434,11 @@ impl EvalDirectHook {
             Self::Highlight => match name {
                 "highlight_file" => eval_builtin_highlight_file(args, context, scope, values),
                 "highlight_string" => eval_builtin_highlight_string(args, context, scope, values),
+                _ => Err(EvalStatus::RuntimeFatal),
+            },
+            Self::ParseIni => match name {
+                "parse_ini_file" => eval_builtin_parse_ini_file(args, context, scope, values),
+                "parse_ini_string" => eval_builtin_parse_ini_string(args, context, scope, values),
                 _ => Err(EvalStatus::RuntimeFatal),
             },
             Self::Base64Encode => eval_builtin_base64_encode(args, context, scope, values),

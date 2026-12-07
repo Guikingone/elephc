@@ -17,11 +17,16 @@ mod parser;
 mod scanner;
 mod session;
 mod tables;
+mod tree;
 mod value;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod tree_tests;
+
 pub use scanner::{MODE_NORMAL, MODE_RAW, MODE_TYPED};
 pub use session::{Failure, Session};
+pub use tree::{build as build_tree, symtable_key, Key, Node};
 pub use value::{Event, OffsetKey, Value};

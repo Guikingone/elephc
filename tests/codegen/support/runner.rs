@@ -199,6 +199,12 @@ const TEST_BRIDGE_STATICLIBS: &[TestBridgeStaticlib] = &[
         php_extensions: &[],
     },
     TestBridgeStaticlib {
+        lib_name: "elephc_ini",
+        package: "elephc-ini",
+        apple_libraries: &[],
+        php_extensions: &[],
+    },
+    TestBridgeStaticlib {
         lib_name: "elephc_tz",
         package: "elephc-tz",
         apple_libraries: &[],

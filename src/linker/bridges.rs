@@ -262,6 +262,19 @@ pub(super) const BRIDGES: &[BridgeStaticlib] = &[
         monitoring: MonitoringPolicy::GenericTiming,
     },
     BridgeStaticlib {
+        lib_name: "elephc_ini",
+        env_var: "ELEPHC_INI_LIB_DIR",
+        crate_name: "elephc-ini",
+        flag_name: "ini",
+        whole_archive: false,
+        apple_frameworks: &[],
+        apple_libraries: &[],
+        needs_libdl: false,
+        // parse_ini_file()/parse_ini_string() belong to the always-present `standard` extension.
+        php_extensions: &[],
+        monitoring: MonitoringPolicy::GenericTiming,
+    },
+    BridgeStaticlib {
         lib_name: "elephc_tz",
         env_var: "ELEPHC_TZ_LIB_DIR",
         crate_name: "elephc-tz",
