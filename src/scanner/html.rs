@@ -178,6 +178,11 @@ tr.detail .dsrc code { display: block; white-space: pre; overflow: auto; font-fa
   border-radius: 8px; padding: .5rem .75rem; margin-bottom: .5rem; }
 tr.detail .dhelp { font-size: .8rem; color: var(--muted); }
 tr.detail .dhelp b { color: var(--ink); font-weight: 600; }
+/* A command in prose sits in a gray chip so it cannot be read as part of the
+   sentence: same recipe on the help line and the verdict bar. */
+.cmd, #nav .cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem;
+  background: var(--line); border: 1px solid var(--border); border-radius: 5px;
+  padding: .04rem .35rem; color: var(--ink); }
 .chev { display: inline-block; width: 1.1rem; color: var(--muted); font-size: .75rem; }
 tr.open-row .chev { transform: rotate(90deg); }
 .flagchip, .pkgchip { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 .55rem;
@@ -297,7 +302,8 @@ tr.open-row .chev { transform: rotate(90deg); }
 <div class="legend" id="legend">Scan reads the same analysis path build runs; build remains the verdict.</div>
 <div id="nav">
   <code id="compile"></code>
-  <span class="label" id="declare" hidden></span>
+  <span class="label" id="declarelabel" hidden>Declare first:</span>
+  <code id="declare" hidden></code>
   <span class="spacer"></span>
   <span class="count" id="c-blockers"><b>0</b> blockers</span>
   <span class="count" id="c-stubs"><b>0</b> stubs</span>
@@ -345,6 +351,21 @@ function siteLabelCell(label) {
   // A label that is itself a path (the entry program, a withheld file) follows the
   // same basename-first rule; a short tag like `autoload` stays plain text.
   return label.includes('/') ? siteCell(label, '', label) : esc(label);
+}
+// The help line names a command in one of three fixed templates: a quoted
+// `elephc native add …` with an optional parenthesised flag note, a bare
+// `elephc build …` tail, or a bare flag. Each run becomes one gray chip.
+function highlightHelp(text) {
+  let html = esc(text);
+  const quoted = html.match(/'([^']*elephc [^']*)'/);
+  if (quoted) {
+    html = html.replace(quoted[0], `'<code class="cmd">${quoted[1]}</code>'`);
+    return html.replace(/(\(--[^)]*\))/, m =>
+      '(' + m.slice(1, -1).replace(/(--[a-z-]+)/g, '<code class="cmd">$1</code>') + ')');
+  }
+  const build = html.match(/(elephc build [^<]*)/);
+  if (build) return html.replace(build[1], '<code class="cmd">' + build[1] + '</code>');
+  return html.replace(/(\b--(?:with|php-version)[^\s<]*)/g, '<code class="cmd">$1</code>');
 }
 function fileOf(f) {
   if (f.site && f.site.file) return f.site.file;
@@ -409,7 +430,7 @@ function renderSections(filter) {
           (f.remediation.packages || []).map(pkg => `<span class="pkgchip">native:${esc(pkg)}</span>`).join('');
         const detail = [];
         if (f.source) detail.push(`<div class="dsrc"><code>${esc(f.source)}</code></div>`);
-        if (f.help) detail.push(`<div class="dhelp"><b>help:</b> ${esc(f.help)}</div>`);
+        if (f.help) detail.push(`<div class="dhelp"><b>help:</b> ${highlightHelp(f.help)}</div>`);
         const hasDetail = detail.length > 0;
         return `<tr class="${hasDetail ? 'row' : ''}"><td style="width:2.4rem">${hasDetail ? '<span class="chev">▸</span>' : ''}</td>
           <td class="site">${site}</td>
@@ -553,8 +574,9 @@ const flags = [...new Set(DATA.findings.flatMap(f => f.remediation.flags || []))
 const packages = [...new Set(DATA.findings.flatMap(f => f.remediation.packages || []))];
 $('#compile').textContent = 'elephc build ' + DATA.entry + (flags.length ? ' ' + flags.join(' ') : '');
 if (packages.length) {
+  $('#declarelabel').hidden = false;
   $('#declare').hidden = false;
-  $('#declare').textContent = 'Declare first: elephc native add ' + packages.join(' ');
+  $('#declare').textContent = 'elephc native add ' + packages.join(' ');
 }
 $('#c-blockers').innerHTML = `<b>${DATA.summary.blockers}</b> blockers`;
 $('#c-stubs').innerHTML = `<b>${DATA.summary.stubs}</b> stubs`;
