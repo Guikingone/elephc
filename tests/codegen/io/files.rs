@@ -39,7 +39,7 @@ echo "after";
     assert!(out.success, "program failed: {}", out.stderr);
     assert_eq!(out.stdout, "after");
     assert!(
-        out.stderr.contains("Warning: file_get_contents()"),
+        out.stderr.contains("Warning: file_get_contents(missing.txt): Failed to open stream: No such file or directory"),
         "expected runtime warning, got stderr={}",
         out.stderr
     );

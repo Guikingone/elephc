@@ -45,13 +45,26 @@ fn write_composer_class(dir: &Path, file: &str, source: &str) {
 
 /// Compiles `main.php` with the production CLI and no prelude force flag.
 fn compile_autoload_project(dir: &Path, bridges: &[&str]) -> std::process::Output {
+    compile_autoload_project_with_ini(dir, bridges, Some("display_errors=stderr"))
+}
+
+/// Compiles the project with an optional `--ini` override; `None` keeps php CLI's shipped
+/// defaults (`ini_get('display_errors')` is `"1"`).
+fn compile_autoload_project_with_ini(
+    dir: &Path,
+    bridges: &[&str],
+    ini: Option<&str>,
+) -> std::process::Output {
     ensure_cli_bridge_staticlibs(bridges);
     let mut command = elephc_cli_command(dir);
     configure_prebuilt_cli_bridges(&mut command);
+    // Runtime diagnostics (a deprecated `lcg_value()`) stay on stderr, like the in-process
+    // harness, so the stdout assertions compare program output only.
+    if let Some(ini) = ini {
+        command.args(["--ini", ini]);
+    }
     command
-        // Runtime diagnostics (a deprecated `lcg_value()`) stay on stderr, like the in-process
-        // harness, so the stdout assertions compare program output only.
-        .args(["--ini", "display_errors=stderr", "--target", target().as_str(), "main.php"])
+        .args(["--target", target().as_str(), "main.php"])
         .output()
         .expect("run autoload prelude compiler")
 }
@@ -383,7 +396,7 @@ final class Settings {
 "#,
     );
     fs::write(dir.join("main.php"), "<?php\nApp\\Settings::report();\n").unwrap();
-    let compiled = compile_autoload_project(dir, &[]);
+    let compiled = compile_autoload_project_with_ini(dir, &[], None);
     assert!(
         compiled.status.success(),
         "autoloaded INI compilation failed: {}",

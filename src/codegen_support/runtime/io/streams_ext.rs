@@ -71,6 +71,18 @@ pub fn emit_streams_ext(emitter: &mut Emitter) {
     emitter.raw("    .p2align 2");                                              // ensure 4-byte alignment for the next runtime helper
     emitter.comment("--- runtime: readfile ---");
     emitter.label_global("__rt_readfile");
+    emitter.instruction("cmp x2, #5");                                          // room for "data:"?
+    emitter.instruction("b.lt __rt_readfile_not_data");                         // no
+    emitter.instruction("ldr w9, [x1]");                                        // first four path bytes
+    emitter.instruction("orr w9, w9, #0x20202020");                             // scheme names compare case-insensitively
+    abi::emit_load_int_immediate(emitter, "x10", i64::from_le_bytes(*b"data\0\0\0\0"));
+    emitter.instruction("cmp w9, w10");                                         // "data"?
+    emitter.instruction("b.ne __rt_readfile_not_data");                         // no
+    emitter.instruction("ldrb w9, [x1, #4]");                                   // fifth byte
+    emitter.instruction("cmp w9, #58");                                         // ':'?
+    emitter.instruction("b.ne __rt_readfile_not_data");                         // not a data: URL
+    emitter.instruction("b __rt_readfile_data");                                // an RFC 2397 URL is decoded in memory
+    emitter.label("__rt_readfile_not_data");
     emitter.instruction(&format!("sub sp, sp, #{}", frame_size));               // allocate frame + read buffer
     emitter.instruction(&format!("stp x29, x30, [sp, #{}]", save_off));         // save frame pointer and return address (low offset for imm range)
     emitter.instruction("mov x29, sp");                                         // establish new frame pointer
@@ -367,6 +379,15 @@ fn emit_streams_ext_linux_x86_64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: readfile ---");
     emitter.label_global("__rt_readfile");
+    emitter.instruction("cmp rdx, 5");                                          // room for "data:"?
+    emitter.instruction("jl __rt_readfile_not_data");                           // no
+    emitter.instruction("mov r11d, DWORD PTR [rax]");                           // first four path bytes
+    emitter.instruction("or r11d, 0x20202020");                                 // scheme names compare case-insensitively
+    emitter.instruction("cmp r11d, 0x61746164");                                // "data"?
+    emitter.instruction("jne __rt_readfile_not_data");                          // no
+    emitter.instruction("cmp BYTE PTR [rax + 4], 58");                          // ':'?
+    emitter.instruction("je __rt_readfile_data");                               // an RFC 2397 URL is decoded in memory
+    emitter.label("__rt_readfile_not_data");
     emitter.instruction("push rbp");                                            // preserve caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish stable frame base
     emitter.instruction(&format!("sub rsp, {}", buf_size + 16));                // reserve frame for buffer + counters

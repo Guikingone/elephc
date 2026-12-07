@@ -692,16 +692,21 @@ class TypedTarget { public int $b; }
 try { unserialize('O:11:"TypedTarget":1:{s:1:"b";s:3:"zzz";}'); echo 'typed=accepted|'; }
 catch (TypeError $error) { echo 'typed=rejected|'; }
 $n = "\x00";
-$e = unserialize('O:9:"Exception":1:{s:16:"' . $n . 'Exception' . $n . 'trace";O:8:"stdClass":0:{}}');
-echo get_class($e), '|', $e->getTraceAsString(), '|';
+try {
+    $e = unserialize('O:9:"Exception":1:{s:16:"' . $n . 'Exception' . $n . 'trace";O:8:"stdClass":0:{}}');
+    echo get_class($e), '|', $e->getTraceAsString(), '|';
+} catch (TypeError $error) { echo get_class($error), ':', $error->getMessage(), '|'; }
 unset($o, $e);
 echo 'survived';
 "#,
     );
     assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    // php 8.5.10: an unserialized ArrayObject subclass keeps its storage and member properties
+    // (count 0, iteration and append work) and the ill-typed Exception $trace is a catchable
+    // TypeError.
     assert_eq!(
         out.stdout,
-        "count=count=EX|iter=EX|it=EX|append=EX|a=a=EX|typed=rejected|Exception||survived",
+        "count=0|iter=ok|it=ok|append=ok|a=object|typed=rejected|TypeError:Cannot assign stdClass to property Exception::$trace of type array|survived",
         "{}",
         out.stderr
     );

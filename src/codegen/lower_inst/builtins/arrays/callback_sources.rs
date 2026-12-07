@@ -31,6 +31,17 @@ pub(super) fn static_callback_name_operand(
 ) -> Result<StaticCallbackName> {
     let inst_ref = static_callback_source_instruction(ctx, value, owner)?;
     let receiver = inst_ref.operands.first().copied();
+    // The receiver is read here, at the consumer, from the literal's producer: a read the
+    // consumer's operand list does not show. `HiddenReads` is what keeps its slot alive until
+    // the consumer, so the receiver must be one it lists for this callback operand.
+    debug_assert!(
+        receiver.map_or(true, |receiver| {
+            crate::ir_passes::HiddenReads::new(ctx.function)
+                .captured_by(value)
+                .contains(&receiver)
+        }),
+        "static callback receiver read without a hidden-read liveness entry ({owner})"
+    );
     let kind = match inst_ref.op {
         Op::ConstStr => StaticCallbackOperandKind::StringLiteral,
         Op::FirstClassCallableNew | Op::CallableValueNew | Op::CallableArrayNew => StaticCallbackOperandKind::FirstClassCallable,

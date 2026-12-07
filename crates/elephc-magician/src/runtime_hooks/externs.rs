@@ -66,6 +66,10 @@ unsafe extern "C" {
     pub(super) fn __elephc_eval_publish_diagnostic_site(descriptor: *const usize, line: i64);
     /// Returns an owned boxed snapshot of the shared native resource inventory.
     pub(super) fn __elephc_eval_resource_inventory(selector: i64) -> *mut RuntimeCell;
+    /// Returns the host's stream-context options of a host payload as an owned boxed array, or null.
+    pub(super) fn __elephc_eval_context_options(payload: i64) -> *mut RuntimeCell;
+    /// Installs boxed options (a non-associative value clears them) on the host's default context.
+    pub(super) fn __elephc_eval_context_set_options(payload: i64, options: *mut RuntimeCell) -> i64;
     /// Gets or replaces the native PHP error-reporting mask.
     pub(super) fn __elephc_eval_error_reporting(replacement: i64, replace: u64) -> i64;
     /// Installs an eval callback into the native user-error-handler stack.
@@ -608,8 +612,10 @@ unsafe extern "C" {
     pub(super) fn __elephc_eval_value_bool(value: u64) -> *mut RuntimeCell;
     /// Allocates a boxed PHP signed integer.
     pub(super) fn __elephc_eval_value_int(value: i64) -> *mut RuntimeCell;
-    /// Boxes a native resource payload for eval operations.
-    pub(super) fn __elephc_eval_value_resource(value: i64) -> *mut RuntimeCell;
+    /// Boxes a native resource payload for eval operations. `binds_default_context` is nonzero
+    /// for everything but a stream-context: php numbers the default context at the first stream
+    /// a run opens, but a context created first takes the id before it.
+    pub(super) fn __elephc_eval_value_resource(value: i64, binds_default_context: i64) -> *mut RuntimeCell;
     /// Boxes an eval hash-context table key as an inert (id-less, destructor-less) resource.
     pub(super) fn __elephc_eval_value_hash_context(value: i64) -> *mut RuntimeCell;
     /// Allocates a boxed PHP floating-point value.

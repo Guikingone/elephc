@@ -1965,7 +1965,7 @@ fn hash_payload_value_type(
 ) -> Result<PhpType> {
     if matches!(storage_value_ty, PhpType::Mixed | PhpType::Iterable) {
         let raw_ty = ctx.raw_value_php_type(value)?;
-        if crate::types::is_nullable_pointer_type(&raw_ty) {
+        if crate::types::is_nullable_pointer_type(&raw_ty) || matches!(raw_ty, PhpType::Resource(_)) {
             return Ok(raw_ty);
         }
     }
@@ -1979,6 +1979,11 @@ fn hash_set_value_tag(value_ty: &PhpType, storage_value_ty: &PhpType) -> i64 {
             || crate::types::is_nullable_pointer_type(value_ty)
         {
             return crate::codegen::runtime_value_tag(&PhpType::Mixed) as i64;
+        }
+        if matches!(value_ty, PhpType::Resource(_)) {
+            // An inline resource entry keeps the resource tag; its integer representation
+            // would otherwise read back as `int(N)`.
+            return crate::codegen::runtime_value_tag(value_ty) as i64;
         }
         crate::codegen::runtime_value_tag(&value_ty.codegen_repr()) as i64
     } else {
@@ -2002,6 +2007,7 @@ fn materialize_hash_concrete_value_aarch64(
         | PhpType::Bool
         | PhpType::Float
         | PhpType::Pointer(_)
+        | PhpType::Resource(_)
         | PhpType::Buffer(_) => {
             ctx.load_value_to_reg(value, "x3")?;
             ctx.emitter.instruction("mov x4, xzr");                             // scalar associative-array payloads leave the high value word empty
@@ -2051,6 +2057,7 @@ fn materialize_hash_concrete_value_x86_64(
         | PhpType::Bool
         | PhpType::Float
         | PhpType::Pointer(_)
+        | PhpType::Resource(_)
         | PhpType::Buffer(_) => {
             ctx.load_value_to_reg(value, "rcx")?;
             ctx.emitter.instruction("xor r8, r8");                              // scalar associative-array payloads leave the high value word empty

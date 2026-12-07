@@ -55,6 +55,8 @@ pub(in crate::interpreter) enum EvalValuesHook {
     Base64Decode,
     /// Dispatches `highlight_string(...)` and `highlight_file(...)`.
     Highlight,
+    /// Dispatches `parse_ini_file(...)` and `parse_ini_string(...)`.
+    ParseIni,
     /// Dispatches `base64_encode(...)`.
     Base64Encode,
     /// Dispatches `bin2hex(...)`.
@@ -449,6 +451,7 @@ impl EvalValuesHook {
                 _ => Err(EvalStatus::RuntimeFatal),
             },
             Self::Highlight => eval_highlight_values(name, evaluated_args, values),
+            Self::ParseIni => eval_parse_ini_values(name, evaluated_args, context, values),
             Self::Base64Encode => one_arg(evaluated_args, values, eval_base64_encode_result),
             Self::Bin2Hex => one_arg(evaluated_args, values, eval_bin2hex_result),
             Self::Unpack => eval_unpack_values_result(evaluated_args, context, values),

@@ -43,6 +43,7 @@ mod codegen {
     mod spl;
     mod generators;
     mod reflection_enum_declaring_class;
+    mod reflection_object_named_argument;
     mod weak_map_autoload;
     mod uncaught_locations;
     mod optional_argument_counts;

@@ -70,6 +70,7 @@ fn emit_close_loaded_stream_fd(ctx: &mut FunctionContext<'_>) {
         ctx.emitter.instruction("mov rdi, rax");                                // pass the descriptor to the user-filter teardown helper
     }
     abi::emit_call_label(ctx.emitter, "__rt_user_filter_close_fd");
+    abi::emit_call_label(ctx.emitter, "__rt_data_uri_forget_fd");               // drop the URL a data: stream stored for stream_get_meta_data()
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_symbol_address(ctx.emitter, "x9", "_stream_read_filters");
@@ -148,9 +149,9 @@ fn retire_fd_metadata(ctx: &mut FunctionContext<'_>) {
     abi::emit_call_label(ctx.emitter, "__rt_heap_free_safe");
     abi::emit_pop_reg(ctx.emitter, fd);
     // -- clear scalar state before the operating system can reuse the descriptor number --
-    for symbol in ["_stream_read_filters", "_stream_write_filters", "_eof_flags", "_stream_chunk_size"] {
+    for symbol in ["_stream_read_filters", "_stream_write_filters", "_eof_flags", "_stream_chunk_size", "_stream_fd_context"] {
         abi::emit_symbol_address(ctx.emitter, base, symbol);
-        if symbol == "_stream_chunk_size" {
+        if symbol == "_stream_chunk_size" || symbol == "_stream_fd_context" {
             ctx.emitter.instruction(if ctx.emitter.target.arch == Arch::AArch64 { "str xzr, [x9, x0, lsl #3]" } else { "mov QWORD PTR [r9 + rax * 8], 0" }); // retire the stream's configured chunk size
         } else {
             ctx.emitter.instruction(if ctx.emitter.target.arch == Arch::AArch64 { "strb wzr, [x9, x0]" } else { "mov BYTE PTR [r9 + rax], 0" }); // retire filter IDs and EOF state with this descriptor

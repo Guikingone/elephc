@@ -210,7 +210,7 @@ pub(crate) fn lower_getservbyport(
 
 /// Lowers `opendir(path)` and boxes the directory stream as `resource|false`.
 pub(crate) fn lower_opendir(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    super::super::ensure_arg_count(inst, "opendir", 1)?;
+    super::super::ensure_arg_count_between(inst, "opendir", 1, 2)?; // the optional $context is applied by the call lowering
     let path = expect_operand(inst, 0)?;
     load_string_to_result(ctx, path, "opendir path")?;
     abi::emit_call_label(ctx.emitter, "__rt_opendir");

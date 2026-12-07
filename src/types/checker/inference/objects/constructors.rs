@@ -115,6 +115,34 @@ impl Checker {
             self.specialize_callback_filter_iterator_callback(args)?;
         }
         if is_reflection_owner_class(&class_name) {
+            // The one-argument `ReflectionMethod` form reads its own names; every other
+            // reflection constructor raises php's run-time `Unknown named parameter` `Error`.
+            let unknown = (class_name != "ReflectionMethod" || args.len() != 1)
+                .then(|| self.classes.get(class_name.as_str())
+                    .and_then(|info| info.methods.get("__construct"))
+                    .and_then(|sig| Self::unknown_named_constructor_argument(sig, args)))
+                .flatten();
+            if let Some(unknown) = unknown {
+                for arg in args {
+                    let value = match &arg.kind {
+                        ExprKind::NamedArg { value, .. } => value.as_ref(),
+                        _ => arg,
+                    };
+                    self.infer_type(value, env)?;
+                }
+                crate::types::checker::record_throw_access_site(
+                    &mut self.throw_access_sites,
+                    self.current_loop_storage_scope.clone(),
+                    expr.span,
+                    crate::types::ThrowAccessInfo {
+                        span: expr.span,
+                        kind: crate::types::ThrowAccessKind::UnknownNamedParameter {
+                            message: format!("Unknown named parameter ${unknown}"),
+                        },
+                    },
+                );
+                return Ok(PhpType::Object(class_name));
+            }
             // php binds the reflected class or method when the constructor RUNS and answers an
             // unusable target with a ReflectionException, so a target the compiler cannot resolve is
             // left to the runtime constructor instead of being refused here.

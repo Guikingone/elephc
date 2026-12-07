@@ -38,6 +38,7 @@ elephc-generics = { path = "../elephc-generics" }
 elephc-builtin-contract = { path = "../elephc-builtin-contract" }
 elephc-crypto = { path = "../elephc-crypto" }
 elephc-highlight = { path = "../elephc-highlight" }
+elephc-ini = { path = "../elephc-ini" }
 elephc-iconv = { path = "../elephc-iconv" }
 elephc-phar = { path = "../elephc-phar" }
 elephc-pcntl = { path = "../elephc-pcntl" }

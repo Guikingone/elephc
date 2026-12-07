@@ -559,6 +559,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     let resolved = elephc::testing_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::sodium_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::password_prelude::inject_if_used(resolved, &mut prelude_inventory);
+    let resolved = elephc::parse_ini_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_edge_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved =
@@ -660,6 +661,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         .expect("builtin callable prelude injection failed");
     let resolved = elephc::sodium_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::password_prelude::inject_if_used(resolved, &mut prelude_inventory);
+    let resolved = elephc::parse_ini_prelude::inject_if_used(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: the hash and random gates read the autoloaded program again.
     let resolved = elephc::hash_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::random_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
@@ -1684,6 +1686,18 @@ pub(crate) fn compile_and_run_capture_with_ini(
     elephc::codegen::set_ini_overrides(ini.to_vec());
     let _guard = IniOverrideGuard;
     compile_and_run_capture(source)
+}
+
+/// Compiles and runs a fixture with compiler-level INI overrides and an explicit heap capacity.
+pub(crate) fn compile_and_run_capture_with_ini_and_heap_size(
+    source: &str,
+    ini: &[(String, String)],
+    heap_size: usize,
+) -> ProgramOutput {
+    TEST_INI_OVERRIDES.with(|slot| *slot.borrow_mut() = ini.to_vec());
+    elephc::codegen::set_ini_overrides(ini.to_vec());
+    let _guard = IniOverrideGuard;
+    compile_and_run_capture_with_heap_size(source, heap_size)
 }
 
 /// Compiles and runs a fixture with the same explicit regex capability as `--with-regex`.

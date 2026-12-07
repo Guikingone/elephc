@@ -139,6 +139,10 @@ pub struct RuntimeFeatures {
     /// all route through `__rt_fopen` and the synthetic-wrapper metadata tables. When
     /// false those helpers and their ~74 KiB of `.bss` are omitted.
     pub user_stream_wrapper: bool,
+    /// True when the program can hold a user stream context, i.e. when its EIR calls
+    /// `RuntimeFnId::StreamContextCreate` — the only producer of resource kind 10 whose payload
+    /// is a heap record. Scope cleanup frees that record through `__rt_stream_context_free`.
+    pub stream_context_resource: bool,
 }
 
 /// Every `RuntimeFeatures` field is a `bool`, so the struct is exactly one byte per feature and
@@ -200,13 +204,14 @@ impl RuntimeFeatures {
             | ((self.filter as u64) << 22)
             | ((self.addcslashes as u64) << 23)
             | ((self.user_stream_wrapper as u64) << 24)
+            | ((self.stream_context_resource as u64) << 25)
     }
 
     /// Number of feature bits `cache_key_bits` packs, which is also the number of fields.
     ///
     /// `runtime_cache::identity` puts the relocation and library-boundary modes in bits 62/63,
     /// so appending features here stays free until bit 62.
-    pub const CACHE_KEY_BIT_COUNT: u32 = 25;
+    pub const CACHE_KEY_BIT_COUNT: u32 = 26;
 
     /// Returns one variant per field, each with exactly that field set and every other clear.
     ///
@@ -252,6 +257,7 @@ impl RuntimeFeatures {
             ("filter", Self { filter: true, ..Self::none() }),
             ("addcslashes", Self { addcslashes: true, ..Self::none() }),
             ("user_stream_wrapper", Self { user_stream_wrapper: true, ..Self::none() }),
+            ("stream_context_resource", Self { stream_context_resource: true, ..Self::none() }),
         ]
     }
 
@@ -283,6 +289,7 @@ impl RuntimeFeatures {
             filter: false,
             addcslashes: false,
             user_stream_wrapper: false,
+            stream_context_resource: false,
         }
     }
 
@@ -315,6 +322,7 @@ impl RuntimeFeatures {
             filter: true,
             addcslashes: true,
             user_stream_wrapper: true,
+            stream_context_resource: true,
         }
     }
 }

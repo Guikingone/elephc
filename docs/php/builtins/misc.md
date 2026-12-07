@@ -61,6 +61,8 @@ sidebar:
 | [`opcache_is_script_cached_in_file_cache()`](./misc/opcache_is_script_cached_in_file_cache.md) | `(mixed $filename): bool` | `bool` | ✓ | ✓ |
 | [`opcache_jit_blacklist()`](./misc/opcache_jit_blacklist.md) | `(mixed $closure): void` | `void` | ✓ | ✓ |
 | [`opcache_reset()`](./misc/opcache_reset.md) | `(): bool` | `bool` | ✓ | ✓ |
+| [`parse_ini_file()`](./misc/parse_ini_file.md) | `(string $filename, bool $process_sections = false, int $scanner_mode = INI_SCANNER_NORMAL): array|false` | `array|false` | ✓ | ✓ |
+| [`parse_ini_string()`](./misc/parse_ini_string.md) | `(string $ini_string, bool $process_sections = false, int $scanner_mode = INI_SCANNER_NORMAL): array|false` | `array|false` | ✓ | ✓ |
 | [`pcntl_alarm()`](./misc/pcntl_alarm.md) | `(int $seconds): int` | `int` | ✓ | ✓ |
 | [`pcntl_async_signals()`](./misc/pcntl_async_signals.md) | `(bool $enable = null): bool` | `bool` | ✓ | ✓ |
 | [`pcntl_daemon()`](./misc/pcntl_daemon.md) | `(bool $no_chdir = false, bool $no_close = false): bool` | `bool` | ✓ | ✓ |

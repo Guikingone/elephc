@@ -11,10 +11,8 @@
 //!   answers `false` when it read nothing (php's `fgets($h, 1)`); a non-positive length is php's
 //!   `ValueError`. psysh's readline and many line readers pass a length.
 //! - `fwrite($stream, $data, $length)` writes the first `$length` bytes (none for a negative one).
-//! - `readfile($filename, $use_include_path, $context)` drops both extra arguments the same way.
-//! - The `$context` of `rmdir()`, `unlink()`, `rename()`, `opendir()` and `file()` is evaluated and
-//!   not consulted: the native calls take the default context, which is php's answer for a context
-//!   without wrapper options (psysh's Hoa `File*` classes pass their stream context through).
+//! - The `$context` of `rmdir()`, `unlink()`, `rename()`, `opendir()`, `file()` and `readfile()` is
+//!   not a helper concern: the builtins take it as an operand and run with that context active.
 //! - The declarations are BUILT, never parsed.
 
 use crate::parser::ast::{BinOp, Program, TypeExpr};
@@ -27,29 +25,11 @@ use crate::synthetic_class::{
 pub(crate) const FGETS_LENGTH_NAME: &str = "__elephc_fgets_length";
 /// `fwrite($stream, $data, $length)` (and its `fputs` alias).
 pub(crate) const FWRITE_LENGTH_NAME: &str = "__elephc_fwrite_length";
-/// `rmdir($directory, $context)`.
-pub(crate) const RMDIR_CONTEXT_NAME: &str = "__elephc_rmdir_context";
-/// `unlink($filename, $context)`.
-pub(crate) const UNLINK_CONTEXT_NAME: &str = "__elephc_unlink_context";
-/// `rename($from, $to, $context)`.
-pub(crate) const RENAME_CONTEXT_NAME: &str = "__elephc_rename_context";
-/// `opendir($directory, $context)`.
-pub(crate) const OPENDIR_CONTEXT_NAME: &str = "__elephc_opendir_context";
-/// `readfile($filename, $use_include_path, $context)`.
-pub(crate) const READFILE_CONTEXT_NAME: &str = "__elephc_readfile_context";
-/// `file($filename, $flags, $context)`.
-pub(crate) const FILE_CONTEXT_NAME: &str = "__elephc_file_context";
 
 /// Every helper, for the usage scan.
 pub(crate) const HELPERS: &[&str] = &[
     FGETS_LENGTH_NAME,
     FWRITE_LENGTH_NAME,
-    RMDIR_CONTEXT_NAME,
-    UNLINK_CONTEXT_NAME,
-    RENAME_CONTEXT_NAME,
-    OPENDIR_CONTEXT_NAME,
-    FILE_CONTEXT_NAME,
-    READFILE_CONTEXT_NAME,
 ];
 
 /// The helper a long-form call of `builtin` with `argc` arguments is lowered to, if any.
@@ -57,12 +37,6 @@ pub(crate) fn helper_for(builtin: &str, argc: usize) -> Option<&'static str> {
     Some(match (builtin, argc) {
         ("fgets", 2) => FGETS_LENGTH_NAME,
         ("fwrite" | "fputs", 3) => FWRITE_LENGTH_NAME,
-        ("rmdir", 2) => RMDIR_CONTEXT_NAME,
-        ("unlink", 2) => UNLINK_CONTEXT_NAME,
-        ("rename", 3) => RENAME_CONTEXT_NAME,
-        ("opendir", 2) => OPENDIR_CONTEXT_NAME,
-        ("file", 3) => FILE_CONTEXT_NAME,
-        ("readfile", 2 | 3) => READFILE_CONTEXT_NAME,
         _ => return None,
     })
 }
@@ -149,56 +123,12 @@ fn fwrite_length() -> crate::parser::ast::Stmt {
         .build()
 }
 
-/// A helper that drops its trailing `$context` and calls `builtin` with the leading parameters.
-fn without_context(name: &str, builtin: &str, params: &[(&str, TypeExpr)]) -> crate::parser::ast::Stmt {
-    let mut builder = function(name);
-    for (param, ty) in params {
-        builder = builder.param(param, ty.clone());
-    }
-    builder
-        .param("context", t_mixed())
-        .returns(t_mixed())
-        .body(vec![s_return(e_call(
-            builtin,
-            params.iter().map(|(param, _)| e_var(param)).collect(),
-        ))])
-        .build()
-}
-
-/// `__elephc_readfile_context(string $filename, bool $use_include_path = false, mixed $context = null)`.
-///
-/// Both extra arguments are evaluated and not consulted, like the `$context` of the helpers above:
-/// the native `readfile()` opens the path as given.
-fn readfile_context() -> crate::parser::ast::Stmt {
-    function(READFILE_CONTEXT_NAME)
-        .param("filename", TypeExpr::Str)
-        .param_default("use_include_path", TypeExpr::Bool, e_bool(false))
-        .param_default("context", t_mixed(), e_null())
-        .returns(t_mixed())
-        .body(vec![s_return(e_call("readfile", vec![e_var("filename")]))])
-        .build()
-}
-
 /// Returns every helper declaration.
 pub(crate) fn declarations() -> Program {
     php_semantics_declarations(|| {
         vec![
-            readfile_context(),
             fgets_length(),
             fwrite_length(),
-            without_context(RMDIR_CONTEXT_NAME, "rmdir", &[("directory", TypeExpr::Str)]),
-            without_context(UNLINK_CONTEXT_NAME, "unlink", &[("filename", TypeExpr::Str)]),
-            without_context(
-                RENAME_CONTEXT_NAME,
-                "rename",
-                &[("from", TypeExpr::Str), ("to", TypeExpr::Str)],
-            ),
-            without_context(OPENDIR_CONTEXT_NAME, "opendir", &[("directory", TypeExpr::Str)]),
-            without_context(
-                FILE_CONTEXT_NAME,
-                "file",
-                &[("filename", TypeExpr::Str), ("flags", TypeExpr::Int)],
-            ),
         ]
     })
 }

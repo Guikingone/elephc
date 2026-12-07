@@ -364,6 +364,22 @@ mod tests {
         }
     }
 
+    /// A store inside another shared helper body (the keyed `_eir_shared_named_prop_set_*`) never
+    /// routes back through this pass: the two helpers called each other until the stack guard
+    /// fired.
+    #[test]
+    fn stores_inside_other_shared_helpers_are_not_shared_again() {
+        let mut module = Module::new(Target::parse("linux-x86_64").unwrap());
+        let data = module.data.intern_string("value");
+        let key = WriteKey { scope: None, property: "value".into(), dynamic: false,
+            value_type: PhpType::Mixed, value_ir: IrType::Heap(IrHeapKind::Mixed), adopt: false };
+        let mut function = helper_function(&key, data, "write_site");
+        let inst = function.instructions.iter().find(|inst| inst.op == Op::PropSet).unwrap().clone();
+        assert!(literal_site(&function, &inst).is_some());
+        function.name = "_eir_shared_named_prop_set_0".into();
+        assert!(literal_site(&function, &inst).is_none());
+    }
+
     /// Shared literal write helpers keep their keys and emit on Linux x86_64.
     #[test]
     fn linux_x86_64() {

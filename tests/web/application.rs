@@ -514,10 +514,10 @@ function install_notification_owner(bool $throws): void {
 class Application implements Elephc\Web\WorkerApplication {
     public function handle(Elephc\Web\Request $request): void {
         global $mutations;
-        install_notification_owner(isset($_GET['throw']));
         $before = $mutations;
         $caught = 'ok';
         try {
+            install_notification_owner(isset($_GET['throw']));
             stream_context_set_params(stream_context_get_default(), [
                 'notification' => static function(int $code): void {},
             ]);
@@ -533,4 +533,29 @@ Elephc\Web\Worker::register(new Application());
     assert_eq!(body(&addr, "/"), "ok:1");
     assert_eq!(body(&addr, "/?throw=1"), "caught:1");
     assert_eq!(body(&addr, "/"), "ok:1");
+}
+
+/// The default stream context is one resource per request: eval sees the host's, the options an
+/// eval `stream_context_set_default()` installs reach the host, and nothing leaks into the next
+/// request (`php -n` ids: the first resource of a request is 4, the default context).
+#[test]
+fn web_application_shares_the_default_context_with_eval_per_request() {
+    let fixture = Fixture(make_test_dir("web_application_default_context_eval"));
+    let binary = application(&fixture, r#"<?php
+class Application implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $before = json_encode(stream_context_get_options(stream_context_get_default()));
+        eval('stream_context_set_default(["http" => ["x" => 1]]); echo get_resource_id(stream_context_get_default()), ":";');
+        $host = stream_context_get_default();
+        echo get_resource_id($host), ":", $before, ":", json_encode(stream_context_get_options($host));
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new Application());
+"#);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    for _ in 0..3 {
+        assert_eq!(body(&addr, "/"), "4:4:[]:{\"http\":{\"x\":1}}");
+    }
 }

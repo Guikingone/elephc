@@ -93,24 +93,28 @@ fn else_block_name<'a>(function: &'a Function, block: &BasicBlock) -> Option<&'a
     }
 }
 
-/// Whether every control path leaving `block` ends in a `Throw`.
-fn every_path_throws(function: &Function, block: &BasicBlock, seen: &mut Vec<u32>) -> bool {
-    let id = function.blocks.iter().position(|candidate| std::ptr::eq(candidate, block)).unwrap() as u32;
-    if seen.contains(&id) {
-        return true;
-    }
-    seen.push(id);
-    let next = |target: &crate::ir::BlockId, seen: &mut Vec<u32>| {
-        every_path_throws(function, &function.blocks[target.as_raw() as usize], seen)
-    };
-    match block.terminator.as_ref() {
-        Some(Terminator::Throw { .. }) => true,
-        Some(Terminator::Br { target, .. }) => next(target, seen),
-        Some(Terminator::CondBr { then_target, else_target, .. }) => {
-            next(then_target, seen) && next(else_target, seen)
+/// The blocks a path from `block` ends in once it follows every branch edge: a block with a
+/// terminator that does not branch is a leaf.
+fn unconditional_leaves<'a>(function: &'a Function, block: &'a BasicBlock) -> Vec<&'a BasicBlock> {
+    let mut leaves = Vec::new();
+    let mut seen = Vec::new();
+    let mut pending = vec![block];
+    while let Some(current) = pending.pop() {
+        if seen.contains(&(current as *const BasicBlock)) {
+            continue;
         }
-        _ => false,
+        seen.push(current as *const BasicBlock);
+        let block_at = |id: &crate::ir::BlockId| &function.blocks[id.as_raw() as usize];
+        match current.terminator.as_ref() {
+            Some(Terminator::Br { target, .. }) => pending.push(block_at(target)),
+            Some(Terminator::CondBr { then_target, else_target, .. }) => {
+                pending.push(block_at(then_target));
+                pending.push(block_at(else_target));
+            }
+            _ => leaves.push(current),
+        }
     }
+    leaves
 }
 
 /// A boxed unpack source is never read through an indexed array header on any target.
@@ -191,16 +195,18 @@ fn boxed_descriptor_unpack_guards_precede_every_write_on_every_target() {
                 // thrower and the block ends unreachable behind that call.
                 let duplicate = block_ops(&function, block)
                     .contains(&Op::ThrowNamedParameterOverwrite);
-                // A fixed-wording guard may first build its message from the offending value's
-                // type (a conditional chain of blocks), so the rule is that every path out of the
-                // block ends in the throw, never in a return or a fall-through.
+                // A message that reads the rejected value's type (`..., null given`) is built
+                // before the throw, so the throw may sit in a block the guard block falls into.
+                let leaves = unconditional_leaves(&function, block);
                 assert!(
-                    match block.terminator {
-                        Some(Terminator::Unreachable) => duplicate,
-                        Some(_) => !duplicate && every_path_throws(&function, block, &mut Vec::new()),
-                        None => false,
-                    },
-                    "{target}/{name}: an unpack guard rejection throws",
+                    !leaves.is_empty()
+                        && leaves.iter().all(|leaf| match leaf.terminator {
+                            Some(Terminator::Throw { .. }) => !duplicate,
+                            Some(Terminator::Unreachable) => duplicate,
+                            _ => false,
+                        }),
+                    "{target}/{name}: an unpack guard rejection throws, not {:?}",
+                    leaves.iter().map(|leaf| leaf.terminator.is_some()).collect::<Vec<_>>(),
                 );
             }
             assert!(

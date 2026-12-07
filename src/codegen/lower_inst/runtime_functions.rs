@@ -80,13 +80,127 @@ fn promoted_arm(target: RuntimeFnId, operand_index: usize) -> PromotedArm {
     }
 }
 
+/// The operand index of a builtin's `$context` parameter, when the call passes one.
+///
+/// Read from the builtin's contract signature, so every opener that takes a context (fopen,
+/// file_get_contents, file_put_contents, file, readfile, copy, unlink, mkdir, rename, opendir,
+/// scandir, stream_socket_client/server, ...) is covered by one rule instead of a per-builtin
+/// list. The `stream_context_*` builtins manage a context themselves and are left out.
+fn stream_context_operand(inst: &Instruction, target: RuntimeFnId) -> Option<usize> {
+    let name = target.as_eir();
+    if name.starts_with("stream_context_") {
+        return None;
+    }
+    if name == "stream_socket_enable_crypto" {
+        // The ssl options come from the context the stream was opened with.
+        return (!inst.operands.is_empty()).then_some(0);
+    }
+    let def = crate::builtins::registry::lookup(name)?;
+    let index = def.params.iter().position(|(param, _)| param == "context")?;
+    (index < inst.operands.len()).then_some(index)
+}
+
+/// Whether the call is an opener whose `$context` parameter was left out: php allocates its
+/// default stream context at that moment, so it takes the next resource id then.
+fn opener_without_context(inst: &Instruction, target: RuntimeFnId) -> bool {
+    let name = target.as_eir();
+    if name.starts_with("stream_context_") || name == "stream_socket_enable_crypto" {
+        return false;
+    }
+    crate::builtins::registry::lookup(name)
+        .and_then(|def| def.params.iter().position(|(param, _)| param == "context"))
+        .is_some_and(|index| index >= inst.operands.len())
+}
+
+/// Lowers one typed runtime function. A call that passes a `$context` runs with that context's
+/// options and notification callback active (`with_active_context`), so every consumer of the
+/// active slots -- the http request builder, the socket option readers, the notification shim --
+/// sees the options of the context the caller handed over. A call without one is untouched: the
+/// default context already is the active one.
+pub(super) fn lower(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    target: RuntimeFnId,
+) -> Result<()> {
+    if let Some(index) = stream_context_operand(inst, target) {
+        let context = inst.operands[index];
+        // The opener's stream remembers the context it was handed (the enable_crypto operand is
+        // already a stream, not a context).
+        let remember = target.as_eir() != "stream_socket_enable_crypto";
+        return super::builtins::io::with_active_context(ctx, context, |ctx| {
+            lower_promoted_or_static(ctx, inst, target)?;
+            burn_transient_stream_ids(ctx, inst, target)?;
+            if remember {
+                super::builtins::io::note_stream_context(ctx, context, inst.result)?;
+            }
+            Ok(())
+        });
+    }
+    if opener_without_context(inst, target) {
+        crate::codegen_support::abi::emit_call_label(ctx.emitter, "__rt_default_context_ensure");
+    }
+    lower_promoted_or_static(ctx, inst, target)?;
+    burn_transient_stream_ids(ctx, inst, target)
+}
+
+/// How many streams a builtin opens of its own and closes before it returns. php numbers each as
+/// a resource, so the program's next `fopen()` is that many ids later.
+fn transient_stream_count(target: RuntimeFnId) -> usize {
+    match target.as_eir() {
+        "file_get_contents" | "file" | "readfile" | "file_put_contents" | "scandir" | "parse_ini_file"
+        | "highlight_file" | "php_strip_whitespace" | "getimagesize" | "mime_content_type" => 1,
+        "copy" => 2,
+        _ => 0,
+    }
+}
+
+/// The one step every such builtin shares: after a successful call, consume the ids its transient
+/// streams took. A failed open (a `false` or null result) took none.
+fn burn_transient_stream_ids(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    target: RuntimeFnId,
+) -> Result<()> {
+    use crate::codegen_support::abi;
+    let count = transient_stream_count(target);
+    if count == 0 {
+        return Ok(());
+    }
+    let count_reg = match ctx.emitter.target.arch {
+        crate::codegen_support::platform::Arch::AArch64 => "x1",
+        crate::codegen_support::platform::Arch::X86_64 => "rdi",
+    };
+    let Some(result) = inst.result else {
+        abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+        abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn");
+        return Ok(());
+    };
+    match ctx.raw_value_php_type(result)? {
+        PhpType::Mixed | PhpType::Union(_) => {
+            ctx.load_value_to_result(result)?;
+            abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn_mixed");
+        }
+        PhpType::Bool | PhpType::Int => {
+            ctx.load_value_to_result(result)?;
+            abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn_nonzero");
+        }
+        _ => {
+            abi::emit_load_int_immediate(ctx.emitter, count_reg, count as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_resource_id_burn");
+        }
+    }
+    Ok(())
+}
+
 /// Lowers one typed runtime function, routing runtime-promoted arrays to the hash lowering.
 ///
 /// A sparse integer write (`$a = [1, 2]; $a[7] = 3;`) promotes an `array<T>` to hash storage at
 /// run time while its static type stays `array<T>`. For the builtins that read storage through the
 /// static type, the heap kind of each of the first few statically-packed array operands is tested
 /// (one call plus a compare on the packed path); a hash is handled as `promoted_arm` says.
-pub(super) fn lower(
+fn lower_promoted_or_static(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
     target: RuntimeFnId,

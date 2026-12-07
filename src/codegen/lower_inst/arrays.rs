@@ -4691,6 +4691,9 @@ fn box_value_for_mixed_container(
     let raw_ty = ctx.raw_value_php_type(value)?;
     let box_ty = if crate::types::is_nullable_pointer_type(&raw_ty) {
         raw_ty
+    } else if matches!(raw_ty, PhpType::Resource(_)) {
+        // The box must carry the resource tag, which the integer representation would drop.
+        raw_ty
     } else {
         value_ty.codegen_repr()
     };

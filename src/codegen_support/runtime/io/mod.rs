@@ -32,6 +32,7 @@ mod file_get_contents;
 mod file_get_contents_stdin;
 mod file_get_contents_range;
 mod file_get_contents_url;
+mod http_open_url;
 mod file_get_contents_wrapper;
 mod file_put_contents;
 mod fileinfo_streams;
@@ -91,6 +92,8 @@ mod opendir_glob;
 mod socket_scheme;
 mod format_sockaddr;
 mod data_stream;
+mod data_uri;
+mod data_uri_meta;
 mod stream_filter;
 mod fsockopen;
 mod ftp;
@@ -106,6 +109,7 @@ mod apply_socket_opts;
 mod stream_context_get_int_option;
 mod stream_context_get_string_option;
 mod stream_context_set_option_4;
+mod stream_context_state;
 mod stream_copy_to_stream;
 mod stream_get_contents;
 mod stream_get_line;
@@ -171,6 +175,7 @@ pub(crate) use file_get_contents_range::{
     emit_file_get_contents_range, FILE_GET_CONTENTS_SEEK_MESSAGES,
 };
 pub(crate) use file_get_contents_url::emit_file_get_contents_url;
+pub(crate) use http_open_url::emit_http_open_url;
 pub(crate) use file_get_contents_wrapper::emit_file_get_contents_wrapper;
 pub(crate) use fd_write::emit_fd_write;
 pub(crate) use file_put_contents::emit_file_put_contents;
@@ -226,6 +231,8 @@ pub(crate) use format_sockaddr::{
     emit_format_sockaddr_in, emit_format_sockaddr_in6, emit_format_sockaddr_unix,
 };
 pub(crate) use data_stream::emit_data_stream;
+pub(crate) use data_uri::{emit_data_uri, DATA_URI_REASONS};
+pub(crate) use data_uri_meta::emit_data_uri_meta;
 pub(crate) use stream_filter::emit_apply_stream_filter;
 pub(crate) use fsockopen::emit_fsockopen;
 pub(crate) use ftp::emit_ftp;
@@ -242,6 +249,7 @@ pub(crate) use apply_socket_opts::{
 pub(crate) use stream_context_get_int_option::emit_get_int_context_option;
 pub(crate) use stream_context_get_string_option::emit_get_string_context_option;
 pub(crate) use stream_context_set_option_4::emit_stream_context_set_option_4;
+pub(crate) use stream_context_state::emit_stream_context_state;
 pub(crate) use stream_copy_to_stream::emit_stream_copy_to_stream;
 pub(crate) use stream_get_contents::emit_stream_get_contents;
 pub(crate) use stream_get_line::emit_stream_get_line;
@@ -326,7 +334,8 @@ pub(crate) use var_dump_walk::{
     emit_var_dump_array_bool, emit_var_dump_array_float, emit_var_dump_array_int,
     emit_var_dump_array_str, emit_var_dump_close_container, emit_var_dump_emit_bool_line,
     emit_var_dump_emit_callable, emit_var_dump_emit_float_line, emit_var_dump_emit_indexed_key,
-    emit_var_dump_emit_int_line, emit_var_dump_emit_null_line, emit_var_dump_emit_string_key,
+    emit_var_dump_emit_int_line, emit_var_dump_emit_null_line, emit_var_dump_emit_resource_line,
+    emit_var_dump_emit_string_key,
     emit_var_dump_emit_string_line, emit_var_dump_hash, emit_var_dump_indent_step,
     emit_var_dump_indexed, emit_var_dump_open_container, emit_var_dump_pad, emit_var_dump_value,
     emit_var_dump_write,

@@ -9198,6 +9198,42 @@ echo unlink("eval-lock.txt") ? "cleanup" : "bad";');
     assert_eq!(out, "dynlock:dyn0:fcclock:fcc0:cleanup");
 }
 
+/// Interpreted `fopen()`, `file_get_contents()` and `file()` word their open failures like
+/// php: `<fn>(<path>): Failed to open stream: <reason>`, with the unknown-wrapper warning in
+/// front for a scheme nothing registered, and `file()` returns false. Expected output is
+/// `php -n` 8.5.10 running the same program.
+#[test]
+fn test_eval_open_failures_use_phps_wording() {
+    let out = compile_and_run(
+        r#"<?php
+set_error_handler(function($n, $m) { echo "H:$m\n"; return true; });
+eval('
+var_dump(fopen("/nonexistent-elephc/x.txt", "r"));
+var_dump(file_get_contents("/nonexistent-elephc/x.txt"));
+var_dump(file("/nonexistent-elephc/x.txt"));
+var_dump(fopen("nosuch-wrapper://x", "r"));
+var_dump(file_get_contents("nosuch-wrapper://x"));
+var_dump(file("nosuch-wrapper://x"));
+');
+"#,
+    );
+    let wrapper = |function: &str| {
+        format!("H:{function}(): Unable to find the wrapper \"nosuch-wrapper\" - did you forget to enable it when you configured PHP?\n")
+    };
+    let expected = format!(
+        "H:fopen(/nonexistent-elephc/x.txt): Failed to open stream: No such file or directory\nbool(false)\n\
+         H:file_get_contents(/nonexistent-elephc/x.txt): Failed to open stream: No such file or directory\nbool(false)\n\
+         H:file(/nonexistent-elephc/x.txt): Failed to open stream: No such file or directory\nbool(false)\n\
+         {}H:fopen(nosuch-wrapper://x): Failed to open stream: No such file or directory\nbool(false)\n\
+         {}H:file_get_contents(nosuch-wrapper://x): Failed to open stream: No such file or directory\nbool(false)\n\
+         {}H:file(nosuch-wrapper://x): Failed to open stream: No such file or directory\nbool(false)\n",
+        wrapper("fopen"),
+        wrapper("file_get_contents"),
+        wrapper("file"),
+    );
+    assert_eq!(out, expected);
+}
+
 /// Verifies eval `call_user_func()` warns for by-value filesystem ref-like outputs.
 #[test]
 fn test_eval_call_user_func_filesystem_ref_like_builtin_args_warn_and_use_value_copy() {

@@ -99,14 +99,14 @@ fn x86_64(emitter: &mut Emitter) {
 /// close the same descriptor twice.
 fn release_wrapper_fd_body(emitter: &mut Emitter) {
     if emitter.target.arch == Arch::AArch64 {
-        emitter.instruction("ldr x9, [sp, #224]");                               // recover the guard record passed as the C argument
-        emitter.instruction("ldr x0, [x9, #24]");                                // load the guarded synthetic descriptor
-        emitter.instruction("str xzr, [x9, #24]");                               // clear ownership before stream_close can throw
+        emitter.instruction(&format!("ldr x9, [sp, #{}]", crate::codegen_support::runtime::exceptions::PROTECTED_INPUT_OFFSET)); // recover the guard record passed as the C argument
+        emitter.instruction(&format!("ldr x0, [x9, #{EXCEPTION_GUARD_OWNER_OFFSET}]")); // load the guarded synthetic descriptor
+        emitter.instruction(&format!("str xzr, [x9, #{EXCEPTION_GUARD_OWNER_OFFSET}]")); // clear ownership before stream_close can throw
         emitter.instruction("cbz x0, __rt_exception_release_wrapper_fd_skip");   // an already-cleared guard has nothing to close
     } else {
-        emitter.instruction("mov r10, QWORD PTR [rsp + 224]");                    // recover the guard record passed as the C argument
-        emitter.instruction("mov rax, QWORD PTR [r10 + 24]");                     // load the guarded synthetic descriptor
-        emitter.instruction("mov QWORD PTR [r10 + 24], 0");                       // clear ownership before stream_close can throw
+        emitter.instruction(&format!("mov r10, QWORD PTR [rsp + {}]", crate::codegen_support::runtime::exceptions::PROTECTED_INPUT_OFFSET)); // recover the guard record passed as the C argument
+        emitter.instruction(&format!("mov rax, QWORD PTR [r10 + {EXCEPTION_GUARD_OWNER_OFFSET}]")); // load the guarded synthetic descriptor
+        emitter.instruction(&format!("mov QWORD PTR [r10 + {EXCEPTION_GUARD_OWNER_OFFSET}], 0")); // clear ownership before stream_close can throw
         emitter.instruction("test rax, rax");                                     // has the guard already been consumed?
         emitter.instruction("jz __rt_exception_release_wrapper_fd_skip");         // an already-cleared guard has nothing to close
         emitter.instruction("mov rdi, rax");                                      // pass the synthetic descriptor to the close helper
@@ -216,5 +216,20 @@ mod tests {
             );
             assert_eq!(assembly.matches("__rt_user_wrapper_fclose").count(), 1, "{name}");
         }
+    }
+
+    /// The wrapper-fd callback reads its guard record from the protected-call input slot, not a
+    /// literal offset: a stale literal read the wrong stack word and closed a garbage descriptor.
+    #[test]
+    fn wrapper_fd_cleanup_reads_the_protected_input_slot() {
+        let offset = crate::codegen_support::runtime::exceptions::PROTECTED_INPUT_OFFSET;
+        let mut emitter = Emitter::new(Target::parse("macos-aarch64").unwrap());
+        emit(&mut emitter);
+        let assembly = emitter.output();
+        assert!(assembly.contains(&format!("ldr x9, [sp, #{offset}]")));
+        let mut emitter = Emitter::new(Target::parse("linux-x86_64").unwrap());
+        emit(&mut emitter);
+        let assembly = emitter.output();
+        assert!(assembly.contains(&format!("mov r10, QWORD PTR [rsp + {offset}]")));
     }
 }

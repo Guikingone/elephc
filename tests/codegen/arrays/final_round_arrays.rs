@@ -9,6 +9,95 @@
 
 use crate::support::*;
 
+/// `array_merge_recursive` selected by a run-time name takes any number of arrays through its
+/// callable wrapper (php-src gh17409 reaches it this way). Output is `php -n` 8.5.6.
+#[test]
+fn test_array_merge_recursive_through_a_runtime_name_takes_any_number_of_arrays() {
+    let source = r#"<?php
+$f = $argc > 0 ? 'array_merge_recursive' : 'strlen';
+echo json_encode($f(['a' => [1], 5 => 'x'])), '|';
+echo json_encode($f(['a' => [1], 'b' => 2], ['a' => [3], 'b' => 4])), '|';
+echo json_encode($f(['k' => 'v'], ['k' => 'w'], ['k' => ['z']])), '|';
+echo json_encode($f());
+"#;
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, r#"{"a":[1],"0":"x"}|{"a":[1,3],"b":[2,4]}|{"k":["v","w","z"]}|[]"#);
+    }
+}
+
+/// Every variadic builtin named at run time answers any number of operands, the zero- and
+/// one-operand forms included, instead of the fixed count the shared descriptor lowered it with.
+/// Output is `php -n` 8.5.6.
+#[test]
+fn test_variadic_builtins_named_at_run_time_take_any_number_of_operands() {
+    let source = r#"<?php
+$names = $argc > 0
+    ? ['array_replace', 'array_replace_recursive', 'array_diff', 'array_intersect', 'array_diff_key', 'array_intersect_key', 'array_diff_assoc', 'array_intersect_assoc']
+    : [];
+foreach ($names as $n) {
+    $a = ['a' => 1, 'b' => 2, 5 => 7, 6 => 8];
+    echo $n, ' ', json_encode([$n($a), $n($a, ['b' => 2, 5 => 7]), $n($a, ['b' => 2], [5 => 7], ['q' => 1])]), "\n";
+}
+$m = $argc > 0 ? 'array_merge_recursive' : 'strlen';
+$b = ['a' => [1], 'b' => 2, 5 => 7];
+echo json_encode([$m(), $m($b), $m($b, ['a' => [3], 'b' => 2]), $m($b, ['b' => 2], ['a' => [1]])]), "\n";
+$s = $argc > 0 ? 'sprintf' : 'strlen';
+echo json_encode([$s('x'), $s('%s-%s', 'p', 'q')]), "\n";
+"#;
+    let expected = concat!(
+        "array_replace [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"a\":1,\"b\":2,\"5\":7,\"6\":8,\"q\":1}]\n",
+        "array_replace_recursive [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"a\":1,\"b\":2,\"5\":7,\"6\":8,\"q\":1}]\n",
+        "array_diff [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"a\":1,\"6\":8},{\"6\":8}]\n",
+        "array_intersect [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"b\":2,\"5\":7},[]]\n",
+        "array_diff_key [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"a\":1,\"6\":8},{\"a\":1,\"6\":8}]\n",
+        "array_intersect_key [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"b\":2,\"5\":7},[]]\n",
+        "array_diff_assoc [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"a\":1,\"6\":8},{\"a\":1,\"6\":8}]\n",
+        "array_intersect_assoc [{\"a\":1,\"b\":2,\"5\":7,\"6\":8},{\"b\":2,\"5\":7},[]]\n",
+        "[[],{\"a\":[1],\"b\":2,\"0\":7},{\"a\":[1,3],\"b\":[2,2],\"0\":7},{\"a\":[1,1],\"b\":[2,2],\"0\":7}]\n",
+        "[\"x\",\"p-q\"]\n",
+    );
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, expected);
+    }
+}
+
+/// The wrapper forwards the whole variadic tail: ten operands per family reach the builtin as php
+/// passes them. Output is `php -n` 8.5.6.
+#[test]
+fn test_variadic_builtins_named_at_run_time_take_ten_operands() {
+    let source = r#"<?php
+$s = $argc > 0 ? 'sprintf' : 'strlen';
+echo $s('%s%s%s%s%s%s%s%s%s%s%s', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), "\n";
+$p = $argc > 0 ? 'pack' : 'strlen';
+echo bin2hex($p('C*', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)), "\n";
+$x = $argc > 0 ? 'max' : 'strlen';
+echo $x(1, 5, 3, 9, 2, 8, 4, 7, 6, 0, 10), "\n";
+$r = $argc > 0 ? 'array_replace' : 'strlen';
+echo json_encode($r([1], [2], [3], [4], [5], [6], [7], [8], [9], [10])), "\n";
+$m = $argc > 0 ? 'array_merge_recursive' : 'strlen';
+echo json_encode($m(['a' => [1]], ['a' => [2]], [3], [4], [5], [6], [7], [8], [9], ['a' => [10]])), "\n";
+$d = $argc > 0 ? 'array_diff' : 'strlen';
+echo json_encode($d([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1], [2], [3], [4], [5], [6], [7], [8], [9])), "\n";
+$k = $argc > 0 ? 'array_intersect_key' : 'strlen';
+echo json_encode($k(['a' => 1, 'b' => 2], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1], ['a' => 1])), "\n";
+$c = $argc > 0 ? 'call_user_func' : 'strlen';
+echo $c('sprintf', '%s%s%s%s%s%s%s%s%s', 1, 2, 3, 4, 5, 6, 7, 8, 9), "\n";
+"#;
+    let expected = concat!(
+        "1234567891011\n",
+        "0102030405060708090a0b\n",
+        "10\n",
+        "[10]\n",
+        "{\"a\":[1,2,10],\"0\":3,\"1\":4,\"2\":5,\"3\":6,\"4\":7,\"5\":8,\"6\":9}\n",
+        "{\"9\":10}\n",
+        "{\"a\":1}\n",
+        "123456789\n",
+    );
+    for out in [compile_and_run(source), without_ir_opt(|| compile_and_run(source))] {
+        assert_eq!(out, expected);
+    }
+}
+
 /// `$GLOBALS['x'][] = v` inside a function appends to the global array instead of replacing it
 /// with a fresh one (the alias has no local slot, so the append seeded an empty array first).
 #[test]

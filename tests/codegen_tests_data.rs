@@ -33,6 +33,7 @@ mod codegen {
     mod magic_constants;
     mod strings;
     mod ctype_php_src;
+    mod parse_ini_php_src;
     mod arrays;
     mod math;
     mod types;

@@ -548,6 +548,7 @@ fn emit_extension_request_state_reset(emitter: &mut Emitter) {
         ("_eof_flags", 256),
         ("_stream_chunk_size", 2_048),
         ("_stream_connect_host", 4_096),
+        ("_stream_fd_context", 2_048),
     ] {
         emit_zero_symbol_bytes(emitter, symbol, byte_len);
     }

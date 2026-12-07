@@ -43,21 +43,49 @@ thread_local! {
     /// (`__elephc_include_variant_<hash>_f` -> `f`); see [`install_param_decl_lines`].
     static VARIANT_PUBLIC_NAMES: std::cell::RefCell<HashMap<String, String>> =
         std::cell::RefCell::new(HashMap::default());
+    /// The case-folded names of the functions a compiler-generated (prelude) statement declares;
+    /// see [`is_prelude_function`].
+    static PRELUDE_FUNCTIONS: std::cell::RefCell<crate::fast_hash::FastSet<String>> =
+        std::cell::RefCell::new(Default::default());
 }
+
+/// The tables a lowering run installs, restored on drop.
+type InstalledTables = (
+    HashMap<String, Vec<Span>>,
+    HashMap<String, String>,
+    crate::fast_hash::FastSet<String>,
+);
 
 /// Restores the previously installed parameter lines and variant names when dropped.
 pub(crate) struct ParamDeclLinesScope {
-    previous: Option<(HashMap<String, Vec<Span>>, HashMap<String, String>)>,
+    previous: Option<InstalledTables>,
 }
 
 impl Drop for ParamDeclLinesScope {
     /// Reinstalls the tables that were active before this lowering run.
     fn drop(&mut self) {
-        if let Some((lines, names)) = self.previous.take() {
+        if let Some((lines, names, prelude)) = self.previous.take() {
             PARAM_DECL_LINES.with(|slot| slot.replace(lines));
             VARIANT_PUBLIC_NAMES.with(|slot| slot.replace(names));
+            PRELUDE_FUNCTIONS.with(|slot| slot.replace(prelude));
         }
     }
+}
+
+/// Whether `name` is a function php implements internally that elephc supplies as injected PHP
+/// (GD's `imagepng()`, curl's `curl_exec()`): a compiler-generated statement declared it and the
+/// builtin contract files it as `PreludeProvided`. Its argument errors carry no
+/// `, called in FILE on line N` clause, as php's internal functions do not. The checker applies
+/// the same rule (`Checker::callee_is_php_internal`).
+pub(crate) fn is_prelude_function(name: &str) -> bool {
+    let name = name.trim_start_matches('\\');
+    PRELUDE_FUNCTIONS.with(|slot| slot.borrow().contains(&crate::names::php_symbol_key(name)))
+        // A surface the contract crate publishes only under a cargo feature (`curl_*`) has no
+        // contract in a build without it, yet its injected declarations are internal all the same.
+        && elephc_builtin_contract::lookup(name).is_none_or(|contract| {
+            contract.kind == elephc_builtin_contract::BuiltinKind::PreludeProvided
+                && !contract.internal
+        })
 }
 
 /// Returns the PHP function name behind an include-variant symbol, as recorded by the
@@ -93,10 +121,19 @@ pub(crate) fn install_param_decl_lines(
             }
         }
     }
+    let prelude: crate::fast_hash::FastSet<String> = program
+        .iter()
+        .filter(|stmt| stmt.source_mode == crate::source::SourceMode::Internal)
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::FunctionDecl { name, .. } => Some(crate::names::php_symbol_key(name)),
+            _ => None,
+        })
+        .collect();
     ParamDeclLinesScope {
         previous: Some((
             PARAM_DECL_LINES.with(|slot| slot.replace(lines)),
             VARIANT_PUBLIC_NAMES.with(|slot| slot.replace(names)),
+            PRELUDE_FUNCTIONS.with(|slot| slot.replace(prelude)),
         )),
     }
 }

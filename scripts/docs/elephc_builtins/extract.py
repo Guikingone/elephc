@@ -665,6 +665,7 @@ PRELUDE_SOURCES: dict[str, tuple[tuple[tuple[str, ...], ...], str]] = {
     "system": (
         (
             ("version_prelude.rs", "version"),
+            ("parse_ini_prelude.rs", "parse_ini"),
             (
                 "proc_prelude.rs",
                 "proc",

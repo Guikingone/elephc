@@ -8,7 +8,7 @@
 //! Key details:
 //! - I/O helpers bridge PHP strings, resources, descriptors, and libc calls while returning runtime arrays or pointer/length strings.
 
-use crate::codegen_support::{emit::Emitter, platform::Arch};
+use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 
 /// Emits the `__rt_file` runtime helper: reads a file and splits it into an array of lines.
 ///
@@ -52,7 +52,11 @@ pub fn emit_file(emitter: &mut Emitter) {
     emitter.instruction("str x0, [sp, #32]");                                   // save the PHP $flags bitmask across every helper call
 
     // -- read entire file contents --
-    emitter.instruction("bl __rt_file_get_contents");                           // read file, x1=ptr, x2=len
+    emitter.instruction("mov x9, #2");                                          // name file() in an open failure
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
+    emitter.instruction("bl __rt_file_read_payload");                           // read file, x1=ptr, x2=len
+    emitter.instruction("mov x9, #0");                                          // back to the fopen() wording for the next opener
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
     emitter.instruction("stp x1, x2, [sp, #0]");                                // save file data ptr and len on stack
     emitter.instruction("cbz x1, __rt_file_failed");                            // a null payload is a FAILED read, which PHP reports as false
 
@@ -185,7 +189,11 @@ fn emit_file_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("sub rsp, 64");                                         // reserve aligned spill slots for the file payload, line scan cursors, and result array pointer
     emitter.instruction("mov QWORD PTR [rbp - 40], rdi");                       // save the PHP $flags bitmask across every helper call
 
-    emitter.instruction("call __rt_file_get_contents");                         // read the full file payload into an owned elephc string before splitting it into lines
+    emitter.instruction("mov r10, 2");                                          // name file() in an open failure
+    abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
+    emitter.instruction("call __rt_file_read_payload");                         // read the full file payload into an owned elephc string before splitting it into lines
+    emitter.instruction("xor r10d, r10d");                                      // back to the fopen() wording for the next opener
+    abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // preserve the owned file payload pointer across the later array allocation and line pushes
     emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // preserve the owned file payload length across the later array allocation and scan loop
     emitter.instruction("test rax, rax");                                       // a null payload is a FAILED read, which PHP reports as false
@@ -318,7 +326,7 @@ mod tests {
             emit_file(&mut emitter);
             let asm = emitter.output();
             let read_at = asm
-                .find("__rt_file_get_contents")
+                .find("__rt_file_read_payload")
                 .expect("file() reads the whole file first");
             let scan_at = asm
                 .find("__rt_file_scan:")

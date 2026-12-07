@@ -132,7 +132,7 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
     // THERE, at the consumer. That read is a use the operand lists do not show, so without it the
     // receiver's slot was handed to a later value and `usort` ran the comparator with the
     // descriptor, or another object, as `$this`.
-    let captures = callable_captures(func);
+    let hidden = HiddenReads::new(func);
     let last_position = numbering.block_end.values().copied().max().unwrap_or(0);
 
     for &block_id in &numbering.order {
@@ -150,17 +150,15 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
             for operand in &inst.operands {
                 extend(*operand, position, &mut ends);
                 *weights.entry(*operand).or_insert(0) += 1;
-                if let Some(captured) = captures.get(operand) {
-                    for value in captured {
-                        // A use placed before the definition is reached through a back edge: the
-                        // receiver has to survive the whole loop, so keep it to the end.
-                        let reach = match starts.get(value) {
-                            Some(start) if *start > position => last_position,
-                            _ => position,
-                        };
-                        extend(*value, reach, &mut ends);
-                    }
-                }
+            }
+            for value in hidden.of(func, inst) {
+                // A use placed before the definition is reached through a back edge: the value
+                // has to survive the whole loop, so keep it to the end.
+                let reach = match starts.get(&value) {
+                    Some(start) if *start > position => last_position,
+                    _ => position,
+                };
+                extend(value, reach, &mut ends);
             }
             if !instruction_is_volatile_safe(func, inst) {
                 clobbers.push(position);
@@ -200,6 +198,42 @@ pub fn build_intervals(func: &Function, liveness: &LivenessInfo) -> Vec<LiveInte
         .collect();
     intervals.sort_by_key(|iv| (iv.start, iv.value.as_raw()));
     intervals
+}
+
+/// Every value an instruction re-reads from its producer although it is not an operand.
+///
+/// This is the single source of truth for that kind of hidden read: codegen locates the producer
+/// it walks back to through it (and debug-asserts membership, see `static_callback_name_operand`),
+/// and [`build_intervals`] extends each listed value's live range to the reading instruction. A
+/// walk-back added in codegen without being listed here reads a slot that may already belong to
+/// another value. The one kind is the receivers a callable literal captured, read where a
+/// callback consumer (`usort` and friends) binds the callable statically. The long-term fix is an
+/// explicit operand on the consuming instruction, which makes the generic liveness see the use.
+pub(crate) struct HiddenReads {
+    captures: HashMap<ValueId, Vec<ValueId>>,
+}
+
+impl HiddenReads {
+    /// Analyses `func` once; [`HiddenReads::of`] is then cheap per instruction.
+    pub(crate) fn new(func: &Function) -> Self {
+        Self { captures: callable_captures(func) }
+    }
+
+    /// The values `inst` reads from their producers besides its operands.
+    pub(crate) fn of(&self, _func: &Function, inst: &crate::ir::Instruction) -> Vec<ValueId> {
+        let mut reads = Vec::new();
+        for operand in &inst.operands {
+            if let Some(captured) = self.captures.get(operand) {
+                reads.extend(captured.iter().copied());
+            }
+        }
+        reads
+    }
+
+    /// The operands a callable carrier captured: what a static callback binding reads at its consumer.
+    pub(crate) fn captured_by(&self, carrier: ValueId) -> &[ValueId] {
+        self.captures.get(&carrier).map(Vec::as_slice).unwrap_or(&[])
+    }
 }
 
 /// Maps every value that carries a callable to the operands that callable captured (see the

@@ -98,7 +98,7 @@ pub(crate) fn emit_preg_replace(emitter: &mut Emitter) {
     emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // subject len
     emitter.instruction("bl __rt_cstr2");                                       // → x0=subject C string
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_cstr_off));       // save subject C string
-    emitter.bl_c("strlen");                                                     // retain the established C-string subject boundary
+    super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_end_off));        // save the subject end offset for every exec range
 
     // -- set up output buffer in concat_buf --
@@ -347,35 +347,11 @@ pub(crate) fn emit_preg_replace(emitter: &mut Emitter) {
     emitter.label("__rt_preg_replace_bad_pattern");
     emitter.instruction("b __rt_preg_replace_fail");                            // same failure path as a pattern PCRE2 cannot compile
 
-    // -- failure: the subject, unchanged, but as a COPY in concat scratch like every other --
-    // -- result: returning the subject itself made the result alias an argument, so the --
-    // -- caller could never release a subject it owned for the call --
+    // -- failure: php returns null for a pattern it rejects or cannot compile; the lowering --
+    // -- boxes the null sentinel as a null Mixed cell and records the error --
     emitter.label("__rt_preg_replace_fail");
-    abi::emit_symbol_address(emitter, "x9", "_concat_off");
-    emitter.instruction("ldr x10, [x9]");                                       // current concat-buffer offset
-    abi::emit_symbol_address(emitter, "x11", "_concat_buf");
-    emitter.instruction("add x11, x11, x10");                                   // x11 = where the copy starts
-    emitter.instruction(&format!("ldr x13, [sp, #{}]", subject_ptr_off));       // subject bytes
-    emitter.instruction(&format!("ldr x14, [sp, #{}]", subject_len_off));       // subject length
-    abi::emit_load_int_immediate(emitter, "x12", cap as i64);                   // load the shared scratch capacity
-    emitter.instruction("cmp x10, x12");                                        // is the concat offset already outside the arena?
-    emitter.instruction("b.hi __rt_preg_replace_overflow");                     // fail closed instead of copying past the arena
-    emitter.instruction("sub x12, x12, x10");                                   // remaining bytes before the arena end
-    emitter.instruction("cmp x14, x12");                                        // does the subject copy still fit?
-    emitter.instruction("b.hi __rt_preg_replace_overflow");                     // fail closed instead of copying past the arena
-    emitter.instruction("mov x12, #0");                                         // copy index
-    emitter.label("__rt_preg_replace_fail_copy");
-    emitter.instruction("cmp x12, x14");                                        // every subject byte copied?
-    emitter.instruction("b.hs __rt_preg_replace_fail_copied");
-    emitter.instruction("ldrb w15, [x13, x12]");                                // load one subject byte
-    emitter.instruction("strb w15, [x11, x12]");                                // append it to the scratch result
-    emitter.instruction("add x12, x12, #1");
-    emitter.instruction("b __rt_preg_replace_fail_copy");
-    emitter.label("__rt_preg_replace_fail_copied");
-    emitter.instruction("add x10, x10, x14");                                   // the copy now belongs to the concat buffer
-    emitter.instruction("str x10, [x9]");                                       // publish the advanced concat offset
-    emitter.instruction("mov x1, x11");                                         // result pointer
-    emitter.instruction("mov x2, x14");                                         // result length
+    abi::emit_load_int_immediate(emitter, "x1", crate::codegen_support::sentinels::NULL_SENTINEL);
+    emitter.instruction("mov x2, #0");                                          // null has no payload bytes
 
     emitter.label("__rt_preg_replace_ret");
     emitter.instruction(&format!("ldr x3, [sp, #{}]", count_off));              // return completed replacement count beside string result
@@ -455,8 +431,7 @@ fn emit_preg_replace_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // reload the elephc subject length before null-terminating it in the secondary scratch buffer
     emitter.instruction("call __rt_cstr2");                                     // materialize a null-terminated subject C string for repeated PCRE2 regex execution probes
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_cstr_off)); // preserve the subject C string pointer across the full replacement loop
-    emitter.instruction("mov rdi, rax");                                        // pass the subject C string to strlen
-    emitter.bl_c("strlen");                                                     // retain the established C-string subject boundary
+    super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_end_off)); // save the subject end offset for every exec range
     abi::emit_symbol_address(emitter, "r10", "_concat_off");
     emitter.instruction("mov r11, QWORD PTR [r10]");                            // load the current concat scratch-buffer offset before appending the replacement output
@@ -683,33 +658,10 @@ fn emit_preg_replace_linux_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_preg_replace_bad_pattern_linux_x86_64");
     emitter.instruction("jmp __rt_preg_replace_fail_linux_x86_64");             // same failure path as a pattern PCRE2 cannot compile
 
-    // A failed call returns the subject unchanged, as a COPY in concat scratch: returning the
-    // subject itself made the result alias an argument the caller then could not release.
+    // A rejected or uncompilable pattern returns the null sentinel; the lowering boxes it as null.
     emitter.label("__rt_preg_replace_fail_linux_x86_64");
-    abi::emit_symbol_address(emitter, "r9", "_concat_off");
-    emitter.instruction("mov r10, QWORD PTR [r9]");                             // current concat-buffer offset
-    abi::emit_symbol_address(emitter, "r11", "_concat_buf");
-    emitter.instruction("add r11, r10");                                        // r11 = where the copy starts
-    emitter.instruction(&format!("mov rsi, QWORD PTR [rsp + {}]", subject_ptr_off)); // subject bytes
-    emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // subject length, also the result length
-    abi::emit_load_int_immediate(emitter, "rax", cap as i64);                   // load the shared scratch capacity
-    emitter.instruction("cmp r10, rax");                                        // is the concat offset already outside the arena?
-    emitter.instruction("ja __rt_preg_replace_overflow_linux_x86_64");          // fail closed instead of copying past the arena
-    emitter.instruction("sub rax, r10");                                        // remaining bytes before the arena end
-    emitter.instruction("cmp rdx, rax");                                        // does the subject copy still fit?
-    emitter.instruction("ja __rt_preg_replace_overflow_linux_x86_64");          // fail closed instead of copying past the arena
-    emitter.instruction("xor r8d, r8d");                                        // copy index
-    emitter.label("__rt_preg_replace_fail_copy_linux_x86_64");
-    emitter.instruction("cmp r8, rdx");                                         // every subject byte copied?
-    emitter.instruction("jae __rt_preg_replace_fail_copied_linux_x86_64");
-    emitter.instruction("movzx eax, BYTE PTR [rsi + r8]");                      // load one subject byte
-    emitter.instruction("mov BYTE PTR [r11 + r8], al");                         // append it to the scratch result
-    emitter.instruction("add r8, 1");
-    emitter.instruction("jmp __rt_preg_replace_fail_copy_linux_x86_64");
-    emitter.label("__rt_preg_replace_fail_copied_linux_x86_64");
-    emitter.instruction("add r10, rdx");                                        // the copy now belongs to the concat buffer
-    emitter.instruction("mov QWORD PTR [r9], r10");                             // publish the advanced concat offset
-    emitter.instruction("mov rax, r11");                                        // result pointer
+    abi::emit_load_int_immediate(emitter, "rax", crate::codegen_support::sentinels::NULL_SENTINEL);
+    emitter.instruction("xor edx, edx");                                        // null has no payload bytes
 
     emitter.label("__rt_preg_replace_ret_linux_x86_64");
     emitter.instruction(&format!("mov rcx, QWORD PTR [rsp + {}]", count_off));  // return completed replacement count beside string result

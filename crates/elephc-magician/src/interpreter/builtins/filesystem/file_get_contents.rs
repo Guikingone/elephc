@@ -119,7 +119,9 @@ fn eval_file_get_contents_windowed_result(
             }
         },
         Err(_) => {
-            values.warning("Warning: file_get_contents(): Failed to open stream\n")?;
+            for warning in crate::stream_wrappers::open_failure_warnings("file_get_contents", &path) {
+                values.warning(&warning)?;
+            }
             values.bool_value(false)
         }
     }

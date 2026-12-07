@@ -54,6 +54,8 @@ pub(super) fn emit_platform_runtime(emitter: &mut Emitter, features: RuntimeFeat
     io::emit_format_sockaddr_in6(emitter);
     io::emit_format_sockaddr_unix(emitter);
     io::emit_data_stream(emitter);
+    io::emit_data_uri(emitter);
+    io::emit_data_uri_meta(emitter);
     io::emit_apply_stream_filter(emitter);
     io::emit_ftp(emitter);
     io::emit_http(emitter);
@@ -94,6 +96,7 @@ pub(super) fn emit_platform_runtime(emitter: &mut Emitter, features: RuntimeFeat
     io::emit_getservbyport(emitter);
     io::emit_stream_copy_to_stream(emitter);
     io::emit_stream_context_set_option_4(emitter);
+    io::emit_stream_context_state(emitter);
     io::emit_get_string_context_option(emitter);
     io::emit_get_int_context_option(emitter);
     io::emit_apply_socket_client_opts(emitter);
@@ -168,6 +171,7 @@ pub(super) fn emit_platform_runtime(emitter: &mut Emitter, features: RuntimeFeat
     io::emit_var_dump_emit_bool_line(emitter);
     io::emit_var_dump_emit_float_line(emitter);
     io::emit_var_dump_emit_null_line(emitter);
+    io::emit_var_dump_emit_resource_line(emitter);
     io::emit_print_r_spaces(emitter);
     io::emit_print_r_open(emitter);
     io::emit_print_r_close(emitter);
@@ -220,6 +224,7 @@ pub(super) fn emit_platform_runtime(emitter: &mut Emitter, features: RuntimeFeat
     io::emit_phar_write(emitter);
     io::emit_phar_read(emitter);
     io::emit_file_get_contents_url(emitter, features.user_stream_wrapper);
+    io::emit_http_open_url(emitter);
     if features.user_stream_wrapper {
         io::emit_file_get_contents_wrapper(emitter);
     }

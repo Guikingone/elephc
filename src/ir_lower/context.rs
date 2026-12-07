@@ -742,6 +742,9 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// (a gradual `float` cast, an `array<mixed>` payload conversion) are skipped for a builtin
     /// argument that carries a shape the builtin-specific passes match.
     pub(crate) builtin_arg_sig: Option<usize>,
+    /// Set around a builtin whose lowering runs php's `int` parameter check on the RAW operand
+    /// (`emit_int_param_guard`): its boxed arguments must not be cast to a scalar first.
+    pub(crate) builtin_guards_raw_operands: bool,
     /// Call span of the `ReflectionMethod::invoke*()` currently dispatching its target.
     ///
     /// Reflection calls run under weak typing in php-src, so an explicitly reflected
@@ -1415,6 +1418,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             pointer_reference_bindings: Vec::new(),
             call_description: None,
             builtin_arg_sig: None,
+            builtin_guards_raw_operands: false,
             reflected_invoke_call_span: None,
             call_site_span: None,
             pending_receiver_layout: None,

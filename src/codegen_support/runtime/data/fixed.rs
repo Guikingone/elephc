@@ -790,6 +790,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // 2 stderr, 3 off. Zero-initialized, so a program that never configures it displays on
     // stdout; `display_errors_startup` and `ini_set('display_errors')` write it.
     out.push_str(&comm_directive("_rt_display_errors", 8, target));
+    // Non-zero when `fatal_error_backtraces=0` was configured: the memory-limit fatal then ends
+    // at its line number instead of printing php 8.5's `Stack trace:` block.
+    out.push_str(&comm_directive("_rt_fatal_backtraces_off", 8, target));
     // One engine diagnostic, accumulated as rendered bytes so it can be offered WHOLE to a
     // `set_error_handler()` callback. Raise sites deliver a diagnostic in fragments — the
     // undefined-array-key warning is prefix, key, newline, three `__rt_diag_warning` calls —
@@ -1042,14 +1045,18 @@ pub(crate) fn emit_runtime_data_fixed(
     // object is `#1`, so the pool starts at 1 and handle 0 is reserved to mean
     // "this block never acquired a handle".
     out.push_str(".globl _obj_handle_next\n_obj_handle_next:\n    .quad 1\n");
-    // `_resource_id_next` is the never-used PHP RESOURCE id cursor. It starts at 5,
-    // not at 1, and that number is measured rather than chosen: under PHP 8.5.6 CLI
-    // the three standard streams occupy ids 1..3 (`get_resource_id(STDIN|STDOUT|STDERR)`
-    // returns 1, 2, 3), id 4 is consumed by the SAPI before user code runs, and the
-    // first resource a script opens is therefore id 5 — identically for `php file.php`
-    // and for `php -r`. elephc already renders STDIN/STDOUT/STDERR as 1/2/3, so
-    // starting user resources at 5 reproduces reference numbering end to end.
-    out.push_str(".globl _resource_id_next\n_resource_id_next:\n    .quad 5\n");
+    // `_resource_id_next` is the never-used PHP RESOURCE id cursor. It starts at 4, not at 1,
+    // and that number is measured rather than chosen: under PHP 8.5.6 CLI the three standard
+    // streams occupy ids 1..3 (`get_resource_id(STDIN|STDOUT|STDERR)` returns 1, 2, 3).
+    // elephc already renders STDIN/STDOUT/STDERR as 1/2/3.
+    // php allocates its default stream context lazily, at the first opener that is not handed a
+    // context, and it takes the next id then: a program that creates a context before any
+    // opener sees that context as id 4, and the default as 5. `_default_context_id` is the id
+    // the default context was bound to, 0 while unbound; so the cursor starts at 4 and the
+    // first plain `fopen()` still reports 5 because it binds the default first.
+    out.push_str(".globl _resource_id_next\n_resource_id_next:\n    .quad 4\n");
+    out.push_str(".globl _default_context_id\n_default_context_id:\n    .quad 0\n");
+    out.push_str(".globl _resource_id_skip\n_resource_id_skip:\n    .quad 0\n");
     out.push_str(&format!(".globl _heap_max\n_heap_max:\n    .quad {}\n", heap_size));
     // `_heap_limit` directly follows `_gc_live`: the allocator's live-budget check reads both
     // through one address (`[_gc_live]` and `[_gc_live + 8]`). Keep the two words adjacent.
@@ -1308,7 +1315,52 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _diag_file_get_contents_failed_msg\n_diag_file_get_contents_failed_msg:\n    .ascii \"Warning: file_get_contents(): Failed to open stream\\n\"\n");
     out.push_str(".globl _diag_fgc_wrapper_prefix\n_diag_fgc_wrapper_prefix:\n    .ascii \"Warning: file_get_contents(\"\n");
     out.push_str(".globl _diag_fgc_wrapper_suffix\n_diag_fgc_wrapper_suffix:\n    .ascii \"): Failed to open stream: operation failed\\n\"\n");
-    out.push_str(".globl _diag_fopen_failed_msg\n_diag_fopen_failed_msg:\n    .ascii \"Warning: fopen(): Failed to open stream\\n\"\n");
+    // Open-failure warning pieces, joined by `__rt_open_failed`:
+    // `Warning: <fn>(<path>): Failed to open stream: <strerror>`; each reason ends in the newline `__rt_diag_warning` expects.
+    out.push_str(".globl _diag_wo_fopen\n_diag_wo_fopen:\n    .ascii \"Warning: fopen(\"\n");
+    out.push_str(".globl _diag_wo_file\n_diag_wo_file:\n    .ascii \"Warning: file(\"\n");
+    out.push_str(".globl _diag_wo_readfile\n_diag_wo_readfile:\n    .ascii \"Warning: readfile(\"\n");
+    out.push_str(".globl _diag_wo_copy\n_diag_wo_copy:\n    .ascii \"Warning: copy(\"\n");
+    out.push_str(".globl _diag_wo_mid\n_diag_wo_mid:\n    .ascii \"): Failed to open stream: \"\n");
+    // The unknown-wrapper warning and the always-known schemes, shared with the interpreter
+    // through `elephc_builtin_contract::stream_wrapper_names` so both print one wording.
+    {
+        use elephc_builtin_contract::stream_wrapper_names::{
+            KNOWN_WRAPPER_SCHEMES, UNKNOWN_WRAPPER_WARNING_END, UNKNOWN_WRAPPER_WARNING_MID,
+        };
+        let ascii = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+        out.push_str(&format!(
+            ".globl _diag_uw_mid\n_diag_uw_mid:\n    .ascii \"{}\"\n",
+            ascii(UNKNOWN_WRAPPER_WARNING_MID)
+        ));
+        out.push_str(&format!(
+            ".globl _diag_uw_end\n_diag_uw_end:\n    .ascii \"{}\"\n",
+            ascii(UNKNOWN_WRAPPER_WARNING_END)
+        ));
+        out.push_str(".globl _known_wrapper_schemes\n_known_wrapper_schemes:\n");
+        for scheme in KNOWN_WRAPPER_SCHEMES {
+            out.push_str(&format!("    .asciz \"{}\"\n", scheme));
+        }
+        out.push_str("    .byte 0\n");
+    }
+    // A user wrapper whose stream_open refused: `"<Class>::stream_open" call failed`.
+    out.push_str(".globl _diag_wo_q\n_diag_wo_q:\n    .ascii \"\\\"\"\n");
+    out.push_str(".globl _diag_wo_callfail\n_diag_wo_callfail:\n    .ascii \"::stream_open\\\" call failed\\n\"\n");
+    out.push_str(".globl _diag_wo_notimpl\n_diag_wo_notimpl:\n    .ascii \"::stream_open\\\" is not implemented\\n\"\n");
+    for (symbol, text) in [
+        ("_diag_wo_r_op", "operation failed"),
+        ("_diag_wo_r_noent", "No such file or directory"),
+        ("_diag_wo_r_eperm", "Operation not permitted"),
+        ("_diag_wo_r_perm", "Permission denied"),
+        ("_diag_wo_r_exist", "File exists"),
+        ("_diag_wo_r_notdir", "Not a directory"),
+        ("_diag_wo_r_isdir", "Is a directory"),
+    ]
+    .into_iter()
+    .chain(crate::codegen_support::runtime::io::DATA_URI_REASONS)
+    {
+        out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii \"{text}\\n\"\n"));
+    }
     out.push_str(".globl _simplexml_wrapper_init_message\n_simplexml_wrapper_init_message:\n    .ascii \"SimpleXMLElement is not properly initialized\"\n");
     out.push_str(".globl _simplexml_wrapper_context_message\n_simplexml_wrapper_context_message:\n    .ascii \"It's not possible to assign a complex type to properties, resource given\"\n");
     out.push_str(".globl _swr_bad_proto_msg\n_swr_bad_proto_msg:\n    .ascii \"Warning: stream_wrapper_register(): Invalid protocol scheme specified.\\n\"\n");
@@ -1466,6 +1518,8 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".p2align 3\n.globl _cstr2_cap\n_cstr2_cap:\n    .quad 4096\n");
     out.push_str(&comm_directive("_cstr_buf2_dynamic", 8, target));
     out.push_str(&comm_directive("_eof_flags", 256, target));
+    // The persisted `data:` URL of each open descriptor (pointer, length), for stream_get_meta_data().
+    out.push_str(&comm_directive("_data_uri_urls", 256 * 16, target));
     // `__rt_tmpfile` resolves TMPDIR once per process, as php does: its length + 1 (0 while
     // unresolved) and a copy of the first 240 bytes that later `putenv()` calls cannot move.
     out.push_str(&comm_directive("_tmpfile_tmpdir_state", 8, target));
@@ -1753,11 +1807,11 @@ pub(crate) fn emit_runtime_data_fixed(
     // SNI / peer-name to the connection host when no ssl.peer_name context
     // option is set. 256 fds * 16 bytes (ptr + len). A zero len means "unset".
     out.push_str(&comm_directive("_stream_connect_host", 4096, target));
-    // _stream_notification_callback: the callable descriptor pointer for the
-    // stream context's `notification` option, captured at codegen time by
-    // stream_context_create / stream_context_set_params. __rt_http_open fires
-    // it at the CONNECT, COMPLETED, and FAILURE transfer milestones. Zero when
-    // no notification callback is registered (the fire shim is then a no-op).
+    // _stream_notification_callback: the ACTIVE context's `notification` callable descriptor
+    // (retained; zero when none). The default context keeps it here; an opener given a user
+    // context swaps that context's record in around the open (`__rt_stream_context_swap`).
+    // __rt_http_open fires it at the CONNECT, COMPLETED, and FAILURE transfer milestones, and
+    // the fire shim is a no-op when it is zero.
     out.push_str(&comm_directive("_stream_notification_callback", 8, target));
     // _tls_peer_name_default: hardcoded peer-name buffer used as the SNI
     // hint when stream_socket_enable_crypto is called without a context
@@ -1797,6 +1851,7 @@ pub(crate) fn emit_runtime_data_fixed(
         ".globl _ssl_verify_peer_name_key_str\n_ssl_verify_peer_name_key_str:\n    .ascii \"verify_peer_name\"\n",
     );
     // Key literals + request fragments used by __rt_http_build_request.
+    out.push_str(".globl _notification_key_str\n_notification_key_str:\n    .ascii \"notification\"\n");
     out.push_str(".globl _http_key_str\n_http_key_str:\n    .ascii \"http\"\n");
     out.push_str(
         ".globl _http_method_key_str\n_http_method_key_str:\n    .ascii \"method\"\n",
@@ -2001,6 +2056,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // safely write to it; elephc v1 zeroes the slot before each call and
     // does not read the value back.
     out.push_str(&comm_directive("_stream_open_opened_path_scratch", 16, target));
+    // _wrapper_open_fn: which builtin is opening a user-wrapper URL (0 fopen, 1
+    // file_get_contents, 2 file), so one shared formatter words the open failure for all of them.
+    out.push_str(&comm_directive("_wrapper_open_fn", 8, target));
     // _user_filter_registry: 128 (filter_name, class_name) registrations,
     // each entry 32 bytes (filter_name_ptr/len + class_name_ptr/len). Slot
     // is free when filter_name_ptr is null. User filter IDs are slot_index
@@ -2020,13 +2078,18 @@ pub(crate) fn emit_runtime_data_fixed(
     // + dir] where dir=0 is read, dir=1 is write. Slot is null when no
     // user filter is attached. 256 fds × 2 dirs × 8 B = 4096 bytes.
     out.push_str(&comm_directive("_user_filter_instances", 4096, target));
-    // _stream_context_options: pointer to the current stream-context
-    // options hash (nested array of `wrapper => option => value`).
-    // stream_context_create() stores its options arg here; consumers
-    // (http://, ftp://, fopen 4th arg) read it back through
-    // __rt_hash_get. v1 limitation: only one active context at a time —
-    // a fresh stream_context_create overwrites the slot.
+    // _stream_context_options: the ACTIVE context's options hash (nested `wrapper => option =>
+    // value`), retained; zero when none. The default context keeps it here and consumers
+    // (http://, ftp://, sockets) read it through __rt_hash_get. A user context owns a heap
+    // record (`__rt_stream_context_new`) whose options and callback an opener given that
+    // context swaps in around the open (`__rt_stream_context_swap`) and back out afterwards.
     out.push_str(&comm_directive("_stream_context_options", 8, target));
+    // _stream_fd_context: per-descriptor record address of the user context the stream was
+    // opened with (0 = the default context), so later calls on the stream (enable_crypto,
+    // stream_context_get_options) use that context. 256 descriptors * 8 bytes. The entry is
+    // weak: __rt_stream_context_free clears every slot that names the freed record, fclose
+    // clears its own slot.
+    out.push_str(&comm_directive("_stream_fd_context", 2048, target));
     // var_dump body literals (rodata): per-element prefix/suffix bytes used by
     // the array/hash walkers. NONE of them carry a leading indent: every
     // var_dump line is padded by `__rt_vd_pad`, which writes `_vd_indent`
@@ -2044,6 +2107,8 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _vd_bool_false_line\n_vd_bool_false_line:\n    .ascii \"bool(false)\\n\"\n");
     out.push_str(".globl _vd_float_prefix\n_vd_float_prefix:\n    .ascii \"float(\"\n");
     out.push_str(".globl _vd_null_line\n_vd_null_line:\n    .ascii \"NULL\\n\"\n");
+    out.push_str(".globl _vd_resource_prefix\n_vd_resource_prefix:\n    .ascii \"resource(\"\n");
+    out.push_str(".globl _vd_resource_mid\n_vd_resource_mid:\n    .ascii \") of type (\"\n");
     // var_dump hash (associative array) string-key delimiters: `["` before the
     // key bytes and `"]=>\n` after, matching PHP's `["key"]=>` line format.
     out.push_str(".globl _vd_str_key_open\n_vd_str_key_open:\n    .ascii \"[\\\"\"\n");
@@ -2114,6 +2179,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _pr_arrow\n_pr_arrow:\n    .ascii \"] => \"\n");
     out.push_str(".globl _pr_nl\n_pr_nl:\n    .ascii \"\\n\"\n");
     out.push_str(".globl _pr_one\n_pr_one:\n    .ascii \"1\"\n");
+    out.push_str(".globl _pr_resource_id\n_pr_resource_id:\n    .ascii \"Resource id #\"\n");
     // print_r object literals: the header suffix PHP writes after the class name
     // (`C Object`, and `C Enum` / `C Enum:int` / `C Enum:string` for an enum case),
     // and the ` *RECURSION*` marker a revisited instance renders instead of a body.
@@ -2224,6 +2290,8 @@ pub(crate) fn emit_runtime_data_fixed(
     // label above: PHP 8.5.6 answers "resource (stream)" while the handle is open and
     // "resource (closed)" once it is closed, where `get_resource_type()` answers "Unknown".
     out.push_str(".globl _resource_debug_type_stream\n_resource_debug_type_stream:\n    .ascii \"resource (stream)\"\n");
+    out.push_str(".globl _resource_debug_type_stream_context\n_resource_debug_type_stream_context:\n    .ascii \"resource (stream-context)\"\n");
+    out.push_str(".globl _resource_debug_type_stream_filter\n_resource_debug_type_stream_filter:\n    .ascii \"resource (stream filter)\"\n");
     out.push_str(".globl _resource_debug_type_closed\n_resource_debug_type_closed:\n    .ascii \"resource (closed)\"\n");
     out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n");
     out.push_str(".globl _fmt_star_e\n_fmt_star_e:\n    .asciz \"%.*e\"\n");
@@ -2339,6 +2407,10 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _meta_wrapper_userspace\n_meta_wrapper_userspace:\n    .ascii \"user-space\"\n");
     out.push_str(".globl _meta_mode_rb\n_meta_mode_rb:\n    .ascii \"rb\"\n");
     out.push_str(".globl _meta_mode_r\n_meta_mode_r:\n    .ascii \"r\"\n");
+    out.push_str(".globl _meta_key_mediatype\n_meta_key_mediatype:\n    .ascii \"mediatype\"\n");
+    out.push_str(".globl _meta_key_base64\n_meta_key_base64:\n    .ascii \"base64\"\n");
+    out.push_str(".globl _meta_wrapper_rfc2397\n_meta_wrapper_rfc2397:\n    .ascii \"RFC2397\"\n");
+    out.push_str(".globl _data_uri_b64_tag\n_data_uri_b64_tag:\n    .ascii \";base64\"\n");
     out.push_str(".globl _meta_mode_w\n_meta_mode_w:\n    .ascii \"w\"\n");
     out.push_str(".globl _meta_mode_rw\n_meta_mode_rw:\n    .ascii \"r+\"\n");
     out.push_str(".p2align 3\n");

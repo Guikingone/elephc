@@ -2055,11 +2055,13 @@ fn flatten_groups(body: Vec<Stmt>) -> Vec<Stmt> {
 /// php's refusal to change a session setting once output has been sent:
 /// `fn(): <what> cannot be changed after headers have already been sent (sent from FILE on line N)`
 /// and `false`, when `$arg` is given (a read still answers).
+///
+/// A function body lists three statements one after another (`late_header_guard_file()`,
+/// `late_header_guard_line()`, then this `if`), because a grouped statement would print and parse
+/// back as separate ones.
 fn late_header_guard(function: &str, what: &str, arg: &str) -> Stmt {
-    Stmt::new(
-        crate::parser::ast::StmtKind::Synthetic(vec![
-            s_assign("__elephc_sent_file", e_str("")),
-            s_assign("__elephc_sent_line", e_int(0)),
+    {
+        {
             s_if(
                 e_binop(
                     e_binop(e_var(arg), BinOp::StrictNotEq, e_null()),
@@ -2080,10 +2082,19 @@ fn late_header_guard(function: &str, what: &str, arg: &str) -> Stmt {
                 ],
                 vec![],
                 None,
-            ),
-        ]),
-        Span::dummy(),
-    )
+            )
+        }
+    }
+}
+
+/// The local `late_header_guard` fills with the file where output started.
+fn late_header_guard_file() -> Stmt {
+    s_assign("__elephc_sent_file", e_str(""))
+}
+
+/// The local `late_header_guard` fills with the line where output started.
+fn late_header_guard_line() -> Stmt {
+    s_assign("__elephc_sent_line", e_int(0))
 }
 
 /// `__elephc_web_trigger_error`, the name every session diagnostic of the CLI and `--web`
@@ -3376,6 +3387,8 @@ fn decl_fn_session_id() -> Stmt {
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
             late_header_guard("session_id", "Session ID", "id"),
             s_assign("old", e_call("elephc_web_session_get_id", vec![])),
             s_if(
@@ -3458,6 +3471,8 @@ fn decl_fn_session_name() -> Stmt {
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
             late_header_guard("session_name", "Session name", "name"),
             s_if(
                 e_binop(e_var("name"), BinOp::StrictNotEq, e_null()),
@@ -3571,6 +3586,8 @@ fn decl_fn_session_save_path() -> Stmt {
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
             late_header_guard("session_save_path", "Session save path", "path"),
             s_if(
                 e_binop(e_var("path"), BinOp::StrictNotEq, e_null()),
@@ -3946,6 +3963,8 @@ fn decl_fn_session_cache_limiter() -> Stmt {
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
             late_header_guard("session_cache_limiter", "Session cache limiter", "value"),
             s_if(
                 e_binop(e_var("value"), BinOp::StrictNotEq, e_null()),
@@ -3982,6 +4001,8 @@ fn decl_fn_session_cache_expire() -> Stmt {
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
             late_header_guard("session_cache_expire", "Session cache expiration", "value"),
             s_if(
                 e_binop(e_var("value"), BinOp::StrictNotEq, e_null()),

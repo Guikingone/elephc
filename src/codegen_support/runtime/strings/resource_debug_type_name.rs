@@ -34,6 +34,13 @@
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
+use crate::codegen_support::runtime::resource_inventory::DEFAULT_CONTEXT_PAYLOAD;
+
+/// Byte length of the stream-context debug name `"resource (stream-context)"`.
+const RESOURCE_DEBUG_TYPE_CONTEXT_LEN: i64 = 25;
+
+/// Byte length of the stream-filter debug name `"resource (stream filter)"`.
+const RESOURCE_DEBUG_TYPE_FILTER_LEN: i64 = 24;
 
 /// Byte length of the open-resource debug name `"resource (stream)"`.
 const RESOURCE_DEBUG_TYPE_STREAM_LEN: i64 = 17;
@@ -63,10 +70,27 @@ pub fn emit_resource_debug_type_name(emitter: &mut Emitter) {
     emitter.comment("--- runtime: resource_debug_type_name (get_debug_type label for a resource) ---");
     emitter.label_global("__rt_resource_debug_type_name");
 
+    abi::emit_load_int_immediate(emitter, "x9", DEFAULT_CONTEXT_PAYLOAD);
+    emitter.instruction("cmp x0, x9");                                          // recognize PHP's stream context, as get_resource_type() does
+    emitter.instruction("b.eq __rt_resource_debug_type_name_context");          // a context displays as (stream-context)
     emitter.instruction("tbnz x0, #63, __rt_resource_debug_type_name_closed");  // a negative payload is the -id sentinel an explicit close stamped
+    emitter.instruction("cmp x3, #10");                                         // user stream contexts carry subtype 10
+    emitter.instruction("b.eq __rt_resource_debug_type_name_context");          // an open context displays as (stream-context)
+    emitter.instruction("cmp x3, #9");                                          // stream-filter resources carry subtype 9
+    emitter.instruction("b.eq __rt_resource_debug_type_name_filter");           // a filter displays as (stream filter)
     abi::emit_symbol_address(emitter, "x1", "_resource_debug_type_stream");
     abi::emit_load_int_immediate(emitter, "x2", RESOURCE_DEBUG_TYPE_STREAM_LEN); // an open handle keeps its display type in the parentheses
     emitter.instruction("ret");                                                 // return the open debug name without touching any other register
+
+    emitter.label("__rt_resource_debug_type_name_context");
+    abi::emit_symbol_address(emitter, "x1", "_resource_debug_type_stream_context");
+    abi::emit_load_int_immediate(emitter, "x2", RESOURCE_DEBUG_TYPE_CONTEXT_LEN); // byte length of resource (stream-context)
+    emitter.instruction("ret");                                                 // return the context debug name
+
+    emitter.label("__rt_resource_debug_type_name_filter");
+    abi::emit_symbol_address(emitter, "x1", "_resource_debug_type_stream_filter");
+    abi::emit_load_int_immediate(emitter, "x2", RESOURCE_DEBUG_TYPE_FILTER_LEN); // byte length of resource (stream filter)
+    emitter.instruction("ret");                                                 // return the filter debug name
 
     emitter.label("__rt_resource_debug_type_name_closed");
     abi::emit_symbol_address(emitter, "x1", "_resource_debug_type_closed");
@@ -83,11 +107,28 @@ fn emit_resource_debug_type_name_x86_64(emitter: &mut Emitter) {
     emitter.comment("--- runtime: resource_debug_type_name (get_debug_type label for a resource) ---");
     emitter.label_global("__rt_resource_debug_type_name");
 
+    abi::emit_load_int_immediate(emitter, "r10", DEFAULT_CONTEXT_PAYLOAD);
+    emitter.instruction("cmp rax, r10");                                        // recognize PHP's stream context, as get_resource_type() does
+    emitter.instruction("je __rt_resource_debug_type_name_context_x86");        // a context displays as (stream-context)
     emitter.instruction("test rax, rax");                                       // inspect the payload sign before rax is reused as the result pointer
     emitter.instruction("js __rt_resource_debug_type_name_closed_x86");         // a negative payload is the -id sentinel an explicit close stamped
+    emitter.instruction("cmp rcx, 10");                                         // user stream contexts carry subtype 10
+    emitter.instruction("je __rt_resource_debug_type_name_context_x86");        // an open context displays as (stream-context)
+    emitter.instruction("cmp rcx, 9");                                          // stream-filter resources carry subtype 9
+    emitter.instruction("je __rt_resource_debug_type_name_filter_x86");         // a filter displays as (stream filter)
     abi::emit_symbol_address(emitter, "rax", "_resource_debug_type_stream");
     abi::emit_load_int_immediate(emitter, "rdx", RESOURCE_DEBUG_TYPE_STREAM_LEN); // an open handle keeps its display type in the parentheses
     emitter.instruction("ret");                                                 // return the open debug name without touching any other register
+
+    emitter.label("__rt_resource_debug_type_name_context_x86");
+    abi::emit_symbol_address(emitter, "rax", "_resource_debug_type_stream_context");
+    abi::emit_load_int_immediate(emitter, "rdx", RESOURCE_DEBUG_TYPE_CONTEXT_LEN); // byte length of resource (stream-context)
+    emitter.instruction("ret");                                                 // return the context debug name
+
+    emitter.label("__rt_resource_debug_type_name_filter_x86");
+    abi::emit_symbol_address(emitter, "rax", "_resource_debug_type_stream_filter");
+    abi::emit_load_int_immediate(emitter, "rdx", RESOURCE_DEBUG_TYPE_FILTER_LEN); // byte length of resource (stream filter)
+    emitter.instruction("ret");                                                 // return the filter debug name
 
     emitter.label("__rt_resource_debug_type_name_closed_x86");
     abi::emit_symbol_address(emitter, "rax", "_resource_debug_type_closed");
@@ -119,10 +160,30 @@ mod tests {
         let asm = emitter.output();
         let expected = concat!(
             "__rt_resource_debug_type_name:\n",
+            "    movz x9, #0xffff\n",
+            "    movk x9, #0xffff, lsl #16\n",
+            "    movk x9, #0xffff, lsl #32\n",
+            "    movk x9, #0x3fff, lsl #48\n",
+            "    cmp x0, x9\n",
+            "    b.eq __rt_resource_debug_type_name_context\n",
             "    tbnz x0, #63, __rt_resource_debug_type_name_closed\n",
+            "    cmp x3, #10\n",
+            "    b.eq __rt_resource_debug_type_name_context\n",
+            "    cmp x3, #9\n",
+            "    b.eq __rt_resource_debug_type_name_filter\n",
             "    adrp x1, _resource_debug_type_stream@PAGE\n",
             "    add x1, x1, _resource_debug_type_stream@PAGEOFF\n",
             "    mov x2, #17\n",
+            "    ret\n",
+            "__rt_resource_debug_type_name_context:\n",
+            "    adrp x1, _resource_debug_type_stream_context@PAGE\n",
+            "    add x1, x1, _resource_debug_type_stream_context@PAGEOFF\n",
+            "    mov x2, #25\n",
+            "    ret\n",
+            "__rt_resource_debug_type_name_filter:\n",
+            "    adrp x1, _resource_debug_type_stream_filter@PAGE\n",
+            "    add x1, x1, _resource_debug_type_stream_filter@PAGEOFF\n",
+            "    mov x2, #24\n",
             "    ret\n",
             "__rt_resource_debug_type_name_closed:\n",
             "    adrp x1, _resource_debug_type_closed@PAGE\n",
@@ -142,10 +203,25 @@ mod tests {
         let asm = emitter.output();
         let expected = concat!(
             "__rt_resource_debug_type_name:\n",
+            "    mov r10, 4611686018427387903\n",
+            "    cmp rax, r10\n",
+            "    je __rt_resource_debug_type_name_context_x86\n",
             "    test rax, rax\n",
             "    js __rt_resource_debug_type_name_closed_x86\n",
+            "    cmp rcx, 10\n",
+            "    je __rt_resource_debug_type_name_context_x86\n",
+            "    cmp rcx, 9\n",
+            "    je __rt_resource_debug_type_name_filter_x86\n",
             "    lea rax, [rip + _resource_debug_type_stream]\n",
             "    mov rdx, 17\n",
+            "    ret\n",
+            "__rt_resource_debug_type_name_context_x86:\n",
+            "    lea rax, [rip + _resource_debug_type_stream_context]\n",
+            "    mov rdx, 25\n",
+            "    ret\n",
+            "__rt_resource_debug_type_name_filter_x86:\n",
+            "    lea rax, [rip + _resource_debug_type_stream_filter]\n",
+            "    mov rdx, 24\n",
             "    ret\n",
             "__rt_resource_debug_type_name_closed_x86:\n",
             "    lea rax, [rip + _resource_debug_type_closed]\n",

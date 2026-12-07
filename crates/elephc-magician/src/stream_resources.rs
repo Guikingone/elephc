@@ -44,7 +44,7 @@
 /// through `raw_value_word()` and `i64::try_from`.
 pub(crate) const EVAL_RESOURCE_PAYLOAD_BASE: i64 = 1 << 62;
 
-/// Synthetic payload whose generated-runtime resource id is PHP's reserved default-context id 4.
+/// Synthetic payload whose generated-runtime resource id is the id PHP binds to its default context at first use.
 pub(crate) const EVAL_DEFAULT_CONTEXT_PAYLOAD: i64 = EVAL_RESOURCE_PAYLOAD_BASE - 1;
 
 use std::collections::{HashMap, HashSet};

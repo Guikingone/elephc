@@ -110,7 +110,7 @@ fn emit_file_get_contents_bytes(
     // an unrecognised scheme still reaches the multiplexer and behaves as it does today.
     let literal_cannot_be_a_wrapper = path_literal
         .as_deref()
-        .is_some_and(|literal| !literal.contains("://"));
+        .is_some_and(|literal| !literal.contains("://") && !literal.to_ascii_lowercase().starts_with("data:"));
     if path_literal.is_none() {
         publish_dynamic_phar_function_pointers(ctx);
     }
@@ -586,7 +586,7 @@ pub(crate) fn lower_hash_file(ctx: &mut FunctionContext<'_>, inst: &Instruction)
 
 /// Lowers `readfile(path)` and boxes the runtime byte-count-or-false result.
 pub(crate) fn lower_readfile(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    super::super::ensure_arg_count(inst, "readfile", 1)?;
+    super::super::ensure_arg_count_between(inst, "readfile", 1, 3)?; // $use_include_path is a no-op, $context is applied by the call lowering
     let path = expect_operand(inst, 0)?;
     load_string_to_result(ctx, path, "readfile")?;
     emit_readfile_wrapper_dispatch(ctx);

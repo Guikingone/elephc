@@ -19,7 +19,7 @@ use crate::ir::Instruction;
 use crate::ir::Op;
 use crate::types::PhpType;
 
-use super::super::super::context::FunctionContext;
+use super::super::super::context::{FunctionContext, MixedLoadOwnership};
 use super::super::expect_operand;
 
 const DEBUG_BACKTRACE_IGNORE_ARGS: i64 = 2;

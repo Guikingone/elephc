@@ -316,6 +316,8 @@ pub fn emit_print_r_value(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_pr_val_hash");                               // recurse into the hash walker
     emitter.instruction("cmp x0, #6");                                          // tag 6 = object
     emitter.instruction("b.eq __rt_pr_val_obj");                                // recurse into the object walker
+    emitter.instruction("cmp x0, #9");                                          // tag 9 = resource
+    emitter.instruction("b.eq __rt_pr_val_resource");                           // render `Resource id #N`
     ref_markers::emit_follow_ref_marker_triple(
         emitter,
         ("x0", "x1", "x2"),
@@ -328,6 +330,16 @@ pub fn emit_print_r_value(emitter: &mut Emitter) {
     emitter.instruction("str x1, [sp, #0]");                                    // save the referenced value's low word
     emitter.instruction("str x2, [sp, #8]");                                    // save the referenced value's high word
     emitter.instruction("b __rt_pr_val_dispatch");                              // render the referenced value
+
+    emitter.label("__rt_pr_val_resource");
+    abi::emit_symbol_address(emitter, "x1", "_pr_resource_id");                 // load the `Resource id #` literal
+    emitter.instruction("mov x2, #13");                                         // len("Resource id #") = 13
+    emitter.instruction("bl __rt_pr_write");                                    // write the label
+    emitter.instruction("ldr x0, [sp, #0]");                                    // reload the resource payload
+    emitter.instruction("bl __rt_resource_id_of");                              // the PHP-visible resource id
+    emitter.instruction("bl __rt_itoa");                                        // x1=digits ptr, x2=digits len
+    emitter.instruction("bl __rt_pr_write");                                    // write the id
+    emitter.instruction("b __rt_pr_val_done");                                  // value rendered
 
     emitter.label("__rt_pr_val_int");
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the integer payload
@@ -424,6 +436,8 @@ fn emit_print_r_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_pr_val_hash_x86");                             // recurse into the hash walker
     emitter.instruction("cmp rax, 6");                                          // tag 6 = object
     emitter.instruction("je __rt_pr_val_obj_x86");                              // recurse into the object walker
+    emitter.instruction("cmp rax, 9");                                          // tag 9 = resource
+    emitter.instruction("je __rt_pr_val_resource_x86");                         // render `Resource id #N`
     ref_markers::emit_follow_ref_marker_triple(
         emitter,
         ("rax", "rsi", "rdx"),
@@ -436,6 +450,17 @@ fn emit_print_r_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 8], rsi");                        // save the referenced value's low word
     emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // save the referenced value's high word
     emitter.instruction("jmp __rt_pr_val_dispatch_x86");                        // render the referenced value
+
+    emitter.label("__rt_pr_val_resource_x86");
+    abi::emit_symbol_address(emitter, "rsi", "_pr_resource_id");                // load the `Resource id #` literal
+    emitter.instruction("mov edx, 13");                                         // len("Resource id #") = 13
+    emitter.instruction("call __rt_pr_write");                                  // write the label
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the resource payload
+    emitter.instruction("call __rt_resource_id_of");                            // the PHP-visible resource id
+    emitter.instruction("call __rt_itoa");                                      // rax=digits ptr, rdx=digits len
+    emitter.instruction("mov rsi, rax");                                        // digits ptr → write buffer
+    emitter.instruction("call __rt_pr_write");                                  // write the id
+    emitter.instruction("jmp __rt_pr_val_done_x86");                            // value rendered
 
     emitter.label("__rt_pr_val_int_x86");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the integer payload

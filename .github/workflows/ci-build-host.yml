@@ -58,6 +58,7 @@ env:
     -p elephc-fileinfo
     -p elephc-tokenizer
     -p elephc-highlight
+    -p elephc-ini
     -p elephc-filter
     -p elephc-magician
     -p elephc-reference
