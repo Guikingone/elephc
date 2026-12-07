@@ -362,3 +362,33 @@ PHP);
     assert_eq!(out.stdout, expected);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// The reload after an `eval()` barrier stores an owned value (null for a name the fragment
+/// never defined, the fragment's own value otherwise) into every synchronized local. A
+/// reference bind of such a name used to overwrite that slot with the cell address and lose the
+/// value: one boxed block leaked per bound name.
+#[test]
+fn test_reference_bind_after_an_eval_barrier_is_heap_clean() {
+    let source = r#"<?php
+class R { public mixed $value = [1]; }
+function run(): void {
+    eval('function f($a) { return $a; }');
+    eval('$defined = 5;');
+    $arr = [1, 2];
+    $t =& $arr;
+    $t[] = 3;
+    $o = new R();
+    $p =& $o->value;
+    $p[] = 4;
+    $defined =& $arr;
+    echo count($arr), "|", count($o->value), "|", count($defined), "\n";
+}
+run();
+"#;
+    // php -n prints exactly this.
+    let expected = "3|2|3\n";
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

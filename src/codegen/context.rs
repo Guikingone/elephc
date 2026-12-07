@@ -2013,6 +2013,30 @@ impl<'a> FunctionContext<'a> {
         }
     }
 
+    /// Retires the raw value an eval reload left in a slot that is about to be bound to a cell.
+    ///
+    /// The IR releases a local's previous value before an ordinary store, but a reference bind
+    /// overwrites the slot with the cell address on the assumption that nothing owned sits
+    /// there. In a function that runs `eval()`, the reload after the barrier stores an owned
+    /// value (null for a name the fragment never defined) into every synchronized local, so the
+    /// bind that follows lost it: one boxed null leaked per bound name. The raw cleanup skips a
+    /// slot whose state word already says it holds a cell, so a rebinding never releases the
+    /// cell's payload.
+    pub(super) fn release_raw_local_before_ref_bind(&mut self, slot: LocalSlotId) -> Result<()> {
+        if self.eval_context_local().is_none() || self.ref_cell_state_offset(slot).is_none() {
+            return Ok(());
+        }
+        let ty = self.local_php_type(slot)?.codegen_repr();
+        if !(matches!(ty, PhpType::Str | PhpType::Callable | PhpType::Mixed | PhpType::Union(_))
+            || ty.is_refcounted())
+        {
+            return Ok(());
+        }
+        let offset = self.local_offset(slot)?;
+        super::frame::emit_owned_local_cleanup(self, slot, offset, &ty);
+        Ok(())
+    }
+
     /// Releases a refcounted or boxed local value before a runtime-owned output replaces it.
     pub(super) fn release_local_before_refcounted_writeback(
         &mut self,
