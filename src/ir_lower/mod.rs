@@ -67,6 +67,7 @@ mod core_methods;
 pub(crate) mod tests;
 
 pub(crate) use expr::body_contains_eval_call;
+pub(crate) use expr::BIND_ERROR_THUNK_PREFIX;
 /// Whether an op writes its string result into the shared concat scratch arena.
 ///
 /// Codegen's synthetic builtin callable wrappers ask the same question return lowering does,
