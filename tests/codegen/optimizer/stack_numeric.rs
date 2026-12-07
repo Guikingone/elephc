@@ -159,10 +159,10 @@ fn test_stack_numeric_reduction_is_heap_clean_and_allocation_bounded() {
     let (small_allocs, _) = parse_gc_stats(&small.1);
     assert!(optimized_allocs.abs_diff(small_allocs) <= 8,
         "frame numeric allocation count must stay bounded: small={small_allocs}, large={optimized_allocs}");
-    assert!(
-        optimized_allocs + 900 < plain_allocs,
-        "numeric allocations: optimized={optimized_allocs}, plain={plain_allocs}"
-    );
+    // The frame-local numeric cell is a backend storage choice that applies with `--ir-opt` on
+    // and off, so the plain run keeps the same constant allocation count.
+    assert!(plain_allocs.abs_diff(small_allocs) <= 8,
+        "numeric allocations: optimized={optimized_allocs}, plain={plain_allocs}, small={small_allocs}");
 }
 
 /// A numeric accumulator observed only through its final string form keeps its frame cell.
