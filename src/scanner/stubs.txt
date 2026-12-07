@@ -4,7 +4,6 @@ class	image	CairoScaledFont	CairoScaledFont requires FreeType, which is not supp
 class	image	CairoSurfacePattern	CairoSurfacePattern is not supported in elephc
 class	image	CairoSvgSurface	CairoSvgSurface is not supported in elephc (no pure-Rust SVG surface)
 class	image	CairoToyFontFace	CairoToyFontFace requires FreeType, which is not supported in elephc
-const	curl	CURLMOPT_PUSHFUNCTION	CURLMOPT_PUSHFUNCTION is not supported by this build (curl_multi_setopt() answers false with an unsupported-option warning)
 method	image	CairoContext::showText	CairoContext::showText() requires FreeType, which is not supported in elephc
 method	image	CairoContext::textExtents	CairoContext::textExtents() requires FreeType, which is not supported in elephc
 method	image	Gmagick::addnoiseimage	Gmagick::addnoiseimage() is not supported in elephc

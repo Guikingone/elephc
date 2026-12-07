@@ -73,94 +73,137 @@ fn sweep_reports_curl_call_as_native_package_need() {
 }
 
 /// The audit gate: the manifest must stay identical to a fresh extraction of the
-/// sources that carry the stubs, so a prelude change that adds or removes a thrown
-/// member fails here until the script regenerates the data.
+/// sources that carry the stubs — every column, messages included — so a prelude change
+/// that adds or removes a thrown member fails here until the script regenerates the data.
+/// The curl rows are re-derived from the prelude arms and the frozen surface, not copied
+/// from the manifest.
 #[test]
 fn stub_manifest_matches_the_prelude_sources() {
     use std::collections::BTreeSet;
-    let image_source = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/image_prelude.rs"
-    ));
+    type Row = (String, String, String, String);
+    let image_source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/image_prelude.rs"));
     let curl_source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/curl_prelude.rs"));
+    let surface_source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/docs/curl_surface.json"
+    ));
     let manifest_source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/scanner/stubs.txt"));
 
-    let extract = |source: &str| -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        let mut cursor = 0;
-        while let Some(start) = source[cursor..].find("e_str(\"") {
-            let start = cursor + start + "e_str(\"".len();
-            let Some(end) = source[start..].find('"') else {
-                break;
-            };
-            let message = &source[start..start + end];
-            cursor = start + end;
-            if !message.contains("is not supported in elephc") {
-                continue;
-            }
-            // Mirrors scripts/scanner/emit_stub_manifest.py's classification: method
-            // rows keep `Class::method`, class rows are bare static names, dynamic
-            // messages are skipped, anything else is a compiler bug.
-            let head = message.split(" (").next().expect("non-empty message");
-            let head = head.split(' ').next().expect("non-empty head");
-            if message.trim_start().starts_with("is not supported") {
-                continue;
-            }
-            if head.contains("::") && head.ends_with("()") {
-                found.insert(head.trim_end_matches("()").to_string());
-            } else if head
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !head.is_empty()
-            {
-                found.insert(head.to_string());
-            } else {
-                panic!("unparsed image stub phrase: {message:?}");
-            }
+    let mut derived: BTreeSet<Row> = BTreeSet::new();
+    let mut cursor = 0;
+    while let Some(start) = image_source[cursor..].find("e_str(\"") {
+        let start = cursor + start + "e_str(\"".len();
+        let Some(end) = image_source[start..].find('"') else {
+            break;
+        };
+        let message = &image_source[start..start + end];
+        cursor = start + end;
+        if !message.contains("is not supported in elephc") {
+            continue;
         }
-        found
-    };
-
-    let mut derived = extract(image_source);
-    // The curl prelude's unsupported arms are one constant per generated row.
-    for line in manifest_source.lines().filter(|line| line.starts_with("const\tcurl")) {
-        let identifier = line.split('\t').nth(2).expect("const row");
-        derived.insert(format!("{identifier}"));
+        let head = message.split(" (").next().expect("non-empty message");
+        let head = head.split(' ').next().expect("non-empty head");
+        if message.trim_start().starts_with("is not supported") {
+            continue; // dynamic message: not a static stub
+        }
+        if let Some((class, method)) = head.split_once("::") {
+            let method = method
+                .strip_suffix("()")
+                .unwrap_or_else(|| panic!("unparsed image stub phrase: {message:?}"));
+            derived.insert((
+                "method".to_string(),
+                "image".to_string(),
+                format!("{class}::{method}"),
+                message.to_string(),
+            ));
+        } else if head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !head.is_empty() {
+            derived.insert((
+                "class".to_string(),
+                "image".to_string(),
+                head.to_string(),
+                message.to_string(),
+            ));
+        } else {
+            panic!("unparsed image stub phrase: {message:?}");
+        }
     }
-    // Class rows surface bare names, method rows keep Class::method.
-    let committed: BTreeSet<String> = manifest_source
+
+    // Curl: every `$option === N` arm guarded by the unsupported-warning call, with N
+    // resolved to its constant name through the frozen surface table.
+    let surface: serde_json::Value =
+        serde_json::from_str(surface_source).expect("curl surface JSON parses");
+    let constants = surface["constants"]
+        .as_object()
+        .expect("curl surface carries constants");
+    let lines: Vec<&str> = curl_source.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
+        if !line.contains("__elephc_curl_multi_setopt_unsupported_warning($option);") {
+            continue;
+        }
+        // The bridge also reports `$applied === 0` generically (an option libcurl itself
+        // refused): that site names no specific constant and is not a manifest row, so
+        // only the explicitly guarded arms derive entries.
+        let Some(guard) = lines[..index]
+            .iter()
+            .rev()
+            .take(3)
+            .find_map(|candidate| candidate.split("$option === ").nth(1))
+        else {
+            continue;
+        };
+        let number: i64 = guard
+            .trim()
+            .trim_end_matches(')')
+            .trim_end_matches(" {")
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("unparsed curl option guard: {guard:?}"));
+        let name = constants
+            .iter()
+            .find(|(_, value)| value.as_i64() == Some(number))
+            .map(|(name, _)| name.clone())
+            .unwrap_or_else(|| panic!("curl option {number} has no surface name"));
+        derived.insert((
+            "const".to_string(),
+            "curl".to_string(),
+            name.clone(),
+            format!(
+                "{name} is not supported by this build (curl_multi_setopt() answers false with an unsupported-option warning)"
+            ),
+        ));
+    }
+
+    let committed: BTreeSet<Row> = manifest_source
         .lines()
         .filter(|line| !line.is_empty())
         .map(|line| {
-            let [_, _, identifier, message] = line.split('\t').collect::<Vec<_>>()[..] else {
+            let parts: Vec<&str> = line.split('\t').collect();
+            let [kind, surface, identifier, message] = parts.as_slice() else {
                 panic!("malformed manifest row {line:?}");
             };
-            let _ = message;
-            identifier.to_string()
+            (
+                kind.to_string(),
+                surface.to_string(),
+                identifier.to_string(),
+                message.to_string(),
+            )
         })
         .collect();
     assert_eq!(derived, committed, "the stub manifest drifted from the sources");
 }
 
-/// A referenced Imagick member becomes a stub finding; unrelated members stay quiet.
+/// A user class method sharing a stub's name must not be attributed to the builtin when
+/// the manifest class is never referenced (the class-qualified gate).
 #[test]
-fn sweep_reports_referenced_imagick_stub_members() {
+fn stub_methods_require_their_manifest_class() {
     let program = parse(
-        "<?php $m = new Imagick();\n$m->distortImage(2, $args);\n$c = new CairoPdfSurface(10, 10);",
+        "<?php class Mine { public function distortImage(int $a, array $b, bool $c): bool { return true; } }\n$m = new Mine(); $m->distortImage(1, [], false);",
     );
     let findings = stub_findings(&program);
-    assert!(findings.iter().any(|s| s.contains("Imagick::distortImage")), "{findings:?}");
-    assert!(findings.iter().any(|s| s.contains("CairoPdfSurface")), "{findings:?}");
-    assert!(!findings.iter().any(|s| s.contains("distortImage is not supported") && s.contains("annotateImage")), "{findings:?}");
-}
-
-/// Only referenced stub members are reported, without an Imagick use there is none.
-#[test]
-fn stubs_stay_quiet_without_surface_or_reference() {
-    let plain = parse("<?php echo 1 + 2;\n");
-    assert!(stub_findings(&plain).is_empty());
-    let reference_free = parse("<?php $g = imagecreate(1, 1);\n");
-    assert!(stub_findings(&reference_free).is_empty());
+    assert!(
+        !findings.iter().any(|line| line.contains("Imagick::distortImage")),
+        "a user method must not be reported as the builtin: {findings:?}"
+    );
 }
 
 /// An ordinary integer program carries no capability finding.
@@ -197,6 +240,8 @@ fn renderer_prints_sections_and_verdict() {
         files_withheld: 0,
         php: "8.5".to_string(),
         target: "macos-aarch64".to_string(),
+        strict_php: false,
+        fail_on: FailOn::Blocking,
         findings: vec![Finding {
             tier: Tier::Package,
             site: Some(Span::new(7, 2)),
@@ -206,6 +251,7 @@ fn renderer_prints_sections_and_verdict() {
                 packages: vec!["iconv"],
                 flag: Some("iconv"),
             },
+            vendor_only: false,
         }],
     };
     let text = report::render_text(&outcome, false, FailOn::Blocking);
@@ -229,18 +275,23 @@ fn exit_code_follows_the_fail_on_threshold() {
         files_withheld: 0,
         php: "8.5".to_string(),
         target: "macos-aarch64".to_string(),
+        strict_php: false,
+        fail_on: FailOn::Blocking,
         findings: vec![Finding {
             tier: Tier::Blocking,
             site: None,
             symbol: "PHP profile".to_string(),
             message: "blocked".to_string(),
             remediation: Remediation::Flag {
-                flag: "--php-version".to_string(),
+                flag: "--php-version <PROFILE>".to_string(),
             },
+            vendor_only: false,
         }],
     };
     assert_eq!(report::exit_code(&blocker, FailOn::Blocking), 2);
     let advisory_only = Outcome {
+        strict_php: false,
+        fail_on: FailOn::Blocking,
         findings: vec![Finding {
             tier: Tier::Package,
             site: None,
@@ -250,6 +301,7 @@ fn exit_code_follows_the_fail_on_threshold() {
                 packages: vec!["iconv"],
                 flag: Some("iconv"),
             },
+            vendor_only: false,
         }],
         entry: "app.php".to_string(),
         files_scanned: 1,

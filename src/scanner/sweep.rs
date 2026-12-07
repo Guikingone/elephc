@@ -224,19 +224,18 @@ fn packages_for(bridge: Option<&str>, capability: Option<&str>) -> Vec<&'static 
 pub(crate) fn sweep(
     program: &[Stmt],
     autoloaded: &AutoloadedPreludes,
-    forced: &HashSet<String>,
+    _forced: &HashSet<String>,
 ) -> Vec<Finding> {
     let mut findings: Vec<Finding> = Vec::new();
     let buckets = requirement_buckets();
 
     // Contract-driven needs: one shared walk per bucket over the program's name positions.
+    // A forced `--with-<flag>` links a bridge but never declares a managed package, so the
+    // package need it implies is still a real prerequisite.
     for bucket in &buckets {
         let Some(flag) = bucket.flag else {
             continue;
         };
-        if forced.contains(flag) {
-            continue;
-        }
         let referenced =
             detect::resolved_program_references(program, &bucket.names.clone().into_boxed_slice());
         let referenced: Vec<&str> = referenced
@@ -253,13 +252,13 @@ pub(crate) fn sweep(
         }
         let (site, symbol) = best_site(program, &referenced)
             .unwrap_or((None, referenced[0].to_string()));
-        findings.push(package_finding(flag, site, &symbol, &packages, "name"));
+        findings.push(package_finding(flag, site, &symbol, &packages, false));
     }
 
     // Detector-driven needs, for surface shapes the name table cannot fully cover.
     let mut active_flags: HashSet<&'static str> = HashSet::new();
     for surface in SURFACES {
-        if forced.contains(surface.flag) || !(surface.detect)(program) {
+        if !(surface.detect)(program) {
             continue;
         }
         active_flags.insert(surface.flag);
@@ -280,7 +279,7 @@ pub(crate) fn sweep(
             site,
             surface.describe,
             &packages,
-            "surface",
+            false,
         ));
     }
 
@@ -296,7 +295,13 @@ pub(crate) fn sweep(
         }
         for stub in crate::scanner::stubs::stubs_for_surface(surface.flag) {
             let referenced = match stub.kind {
-                "method" => crate::scanner::stubs::identifier_in(stub, &usage.methods),
+                // A method stub is only attributed when the program references the
+                // manifest CLASS: an unrelated user class with the same method name must
+                // not be reported as the unsupported builtin.
+                "method" => {
+                    crate::scanner::stubs::identifier_in(stub, &usage.classes)
+                        && crate::scanner::stubs::identifier_in(stub, &usage.methods)
+                }
                 "class" => crate::scanner::stubs::identifier_in(stub, &usage.classes),
                 "const" => usage.constants.contains(stub.identifier),
                 _ => continue,
@@ -309,18 +314,23 @@ pub(crate) fn sweep(
                 .eq("const")
                 .then(|| detect::first_reference(program, detect::Symbol::constant(stub.identifier)))
                 .flatten();
+            let message = if stub.kind == "const" {
+                // The manifest text already states the runtime answer (warning + false),
+                // so a blanket "throws" suffix would contradict it.
+                stub.message.to_string()
+            } else {
+                format!("{} (compiles but throws at run time)", stub.message)
+            };
             findings.push(Finding {
                 tier: Tier::Stub,
                 site,
-                symbol: match stub.kind {
-                    "const" => format!("{}()", stub.identifier),
-                    _ => stub.identifier.to_string(),
+                symbol: stub.identifier.to_string(),
+                message,
+                remediation: Remediation::Manual {
+                    hint: "this member throws at run time; use a supported alternative"
+                        .to_string(),
                 },
-                message: format!("{} (compiles but throws at run time)", stub.message),
-                remediation: Remediation::Package {
-                    packages: Vec::new(),
-                    flag: None,
-                },
+                vendor_only: false,
             });
         }
     }
@@ -328,7 +338,7 @@ pub(crate) fn sweep(
     // Vendor coverage: a composer-autoloaded file reaching a probed group needs the same
     // capability even if the entry program does not spell it.
     for (group, flag) in AUTOLOAD_GROUP_FLAGS {
-        if !autoloaded.groups.contains(group) || forced.contains(*flag) {
+        if !autoloaded.groups.contains(group) {
             continue;
         }
         if findings
@@ -340,18 +350,18 @@ pub(crate) fn sweep(
         if CORE_ONLY_GROUPS.contains(group) {
             continue;
         }
+        // Only a managed package is a prerequisite; an auto-linked capability reached
+        // from vendor source needs nothing declared and must not become a finding.
+        let packages = packages_for(crate::linker::bridge_lib_for_flag(flag), None);
+        if packages.is_empty() {
+            continue;
+        }
         let surface = SURFACES
             .iter()
             .find(|surface| surface.autoload_group == *group)
             .map(|surface| surface.describe)
             .unwrap_or("unknown surface");
-        findings.push(package_finding(
-            flag,
-            None,
-            surface,
-            &packages_for(crate::linker::bridge_lib_for_flag(flag), None),
-            "autoload",
-        ));
+        findings.push(package_finding(flag, None, surface, &packages, true));
     }
 
     // One finding per capability: a bucket (contract requirement) and its surface
@@ -405,15 +415,15 @@ fn best_site(program: &[Stmt], names: &[&str]) -> Option<(Option<Span>, String)>
         })
 }
 
-/// Builds a package-tier finding for one capability need.
+/// Builds a package-tier finding for one capability need. `vendor_only` marks a need
+/// reached through composer-autoloaded source, which the report labels accordingly.
 fn package_finding(
     flag: &'static str,
     site: Option<Span>,
     symbol: &str,
     packages: &[&'static str],
-    via: &str,
+    vendor_only: bool,
 ) -> Finding {
-    let _ = via;
     Finding {
         tier: Tier::Package,
         site,
@@ -423,6 +433,7 @@ fn package_finding(
             packages: packages.to_vec(),
             flag: Some(flag),
         },
+        vendor_only,
     }
 }
 

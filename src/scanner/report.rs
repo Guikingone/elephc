@@ -78,13 +78,11 @@ fn site_text(outcome: &Outcome, finding: &Finding) -> String {
             Some(path) => format!("{path}:{}:{}", span.line, span.col),
             None => format!("{}:{}:{}", outcome.entry, span.line, span.col),
         },
-        // A withheld file's symbol IS its path; other site-less uses label the
-        // autoload closure instead of guessing a line.
+        // A withheld file's symbol IS its path; a vendor-only need names the autoload
+        // closure; everything else happened in the entry program.
         _ if finding.tier == Tier::Unscannable => finding.symbol.clone(),
-        _ => match finding.remediation.flag() {
-            Some(_) => outcome.entry.clone(),
-            None => "autoload".to_string(),
-        },
+        _ if finding.vendor_only => "autoload".to_string(),
+        _ => outcome.entry.clone(),
     }
 }
 
@@ -104,16 +102,20 @@ pub(super) fn render_text(outcome: &Outcome, decorated: bool, fail_on: FailOn) -
     let _ = writeln!(
         text,
         "  {} files in the include closure · {} scanned · {} withheld",
-        outcome.files_scanned, outcome.files_scanned, outcome.files_withheld
+        outcome.files_scanned + outcome.files_withheld,
+        outcome.files_scanned,
+        outcome.files_withheld
     );
     let _ = writeln!(
         text,
-        "  PHP {} · {} · strict_php off · schema_version 1",
-        outcome.php, outcome.target
+        "  PHP {} · {} · strict_php {} · schema_version 1",
+        outcome.php,
+        outcome.target,
+        if outcome.strict_php { "on" } else { "off" }
     );
     let _ = writeln!(
         text,
-        "  scope: full analysis (frontend + type checker) · capability sweep · schema_version 1"
+        "  scope: full analysis (frontend + type checker) · capability sweep"
     );
     let _ = writeln!(text);
     for (index, (tier, tier_findings)) in groups(outcome).into_iter().enumerate() {
@@ -168,11 +170,7 @@ pub(super) fn render_text(outcome: &Outcome, decorated: bool, fail_on: FailOn) -
             text,
             "Compiles as: elephc build {} {}",
             outcome.entry,
-            flags
-                .iter()
-                .map(|flag| format!("--with-{flag}"))
-                .collect::<Vec<_>>()
-                .join(" ")
+            flags.join(" ")
         );
     }
     let packages = packages_needed(outcome);
@@ -208,7 +206,7 @@ fn help_line(outcome: &Outcome, finding: &Finding) -> Option<String> {
             Some(text)
         }
         Remediation::Flag { flag } => Some(format!(
-            "compile with elephc build {} --with-{}",
+            "compile with elephc build {} {}",
             outcome.entry, flag
         )),
         Remediation::Manual { hint } => Some(hint.clone()),
@@ -260,14 +258,8 @@ pub(super) fn report_json(outcome: &Outcome) -> serde_json::Value {
         .iter()
         .map(|finding| {
             let (packages, flags): (Vec<&str>, Vec<String>) = match &finding.remediation {
-                Remediation::Package { packages, flag } => (
-                    packages.to_vec(),
-                    flag.map(|flag| vec![format!("--with-{flag}")]).unwrap_or_default(),
-                ),
-                Remediation::Flag { flag } => (
-                    Vec::new(),
-                    vec![format!("--with-{flag}")],
-                ),
+                Remediation::Package { packages, .. } => (packages.to_vec(), Vec::new()),
+                Remediation::Flag { flag } => (Vec::new(), vec![flag.clone()]),
                 Remediation::Manual { .. } => (Vec::new(), Vec::new()),
             };
             let mut value = serde_json::json!({
@@ -301,13 +293,15 @@ pub(super) fn report_json(outcome: &Outcome) -> serde_json::Value {
         "profile": {
             "php": outcome.php,
             "target": outcome.target,
-            "strict_php": false,
+            "strict_php": outcome.strict_php,
         },
         "files": {
-            "total": outcome.files_scanned,
-            "scanned": outcome.files_scanned - outcome.files_withheld,
+            "total": outcome.files_scanned + outcome.files_withheld,
+            "scanned": outcome.files_scanned,
             "unscannable": outcome.files_withheld,
         },
+        "fail_on": fail_on_name(outcome.fail_on),
+        "exit": exit_code(outcome, outcome.fail_on),
         "findings": findings,
         "summary": {
             "blockers": outcome.findings.iter().filter(|f| f.tier == Tier::Blocking).count(),

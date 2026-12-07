@@ -302,13 +302,13 @@ $('#theme').addEventListener('click', () => {
   $('#theme').textContent = label;
 });
 $('#title').textContent = 'scan ' + DATA.entry;
-$('#meta').textContent = `PHP ${DATA.profile.php} · ${DATA.profile.target} · ${DATA.files.scanned}/${DATA.files.total} files scanned · schema_version ${DATA.schema_version}`;
+$('#meta').textContent = `PHP ${DATA.profile.php} · ${DATA.profile.target} · strict_php ${DATA.profile.strict_php ? 'on' : 'off'} · ${DATA.files.scanned}/${DATA.files.total} files scanned · schema_version ${DATA.schema_version}`;
 const flags = [...new Set(DATA.findings.flatMap(f => f.remediation.flags || []))];
 const packages = [...new Set(DATA.findings.flatMap(f => f.remediation.packages || []))];
-$('#footnote').textContent = flags.length
-  ? 'Compiles as: elephc build ' + DATA.entry + ' ' + flags.join(' ')
-  : (packages.length ? 'Declare first: elephc native add ' + packages.join(' ') : 'Compiles as: elephc build ' + DATA.entry);
-$('#excode').textContent = DATA.summary.blockers || DATA.summary.unscannable ? 'exit 2 (--fail-on=blocking)' : 'exit 0 (--fail-on=blocking)';
+const parts = ['Compiles as: elephc build ' + DATA.entry + (flags.length ? ' ' + flags.join(' ') : '')];
+if (packages.length) parts.push('Declare first: elephc native add ' + packages.join(' '));
+$('#footnote').textContent = parts.join(' · ');
+$('#excode').textContent = `exit ${DATA.exit} (--fail-on=${DATA.fail_on})`;
 rerender();
 </script>
 </body>

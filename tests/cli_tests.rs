@@ -1174,3 +1174,38 @@ fn scan_writes_artifacts_and_exits_by_threshold() {
     assert!(stdout(&advisory).contains("requires the managed package(s): curl"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+
+/// A broken include stays a fatal parse error for `build` and the legacy `--check`:
+/// only a scan turns it into the unscannable tier.
+#[test]
+fn broken_include_stays_fatal_outside_scan() {
+    let dir = std::env::temp_dir().join(format!("elephc-cli-broken-include-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let main = dir.join("main.php");
+    std::fs::write(&main, "<?php\nrequire __DIR__ . '/bad.php';\necho 1;\n").expect("write fixture");
+    std::fs::write(dir.join("bad.php"), "<?php function broken() {\n").expect("write include");
+    let main = main.to_str().expect("utf-8 temp path");
+
+    for args in [vec!["build", main], vec!["build", "--check", main]] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(1), "{args:?} must stay fatal: {}", stderr(&output));
+        assert!(stderr(&output).contains("Expected '}'"), "{args:?}: {}", stderr(&output));
+    }
+    // The scan keeps the healthy subgraph and reports the broken file instead.
+    let scanned = run(&["scan", main, "--fail-on=advisory"]);
+    assert_eq!(scanned.status.code(), Some(2));
+    assert!(stdout(&scanned).contains("unscannable"), "{}", stdout(&scanned));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Scan-only options are refused when their parsed value equals the default, and
+/// `scan --help --all` appends the advanced appendix like every other command.
+#[test]
+fn scan_option_presence_is_what_counts() {
+    usage_error(&["build", "--fail-on=blocking", "app.php"], "are scan options");
+    usage_error(&["scan", "--emit", "executable", "app.php"], "takes no artifact options");
+    let help = success(&["scan", "--help", "--all"]);
+    assert!(help.contains("Usage: elephc scan"), "{help:.200}");
+    assert!(help.contains("Advanced:"), "scan --help --all lost its appendix");
+}

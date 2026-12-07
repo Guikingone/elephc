@@ -37,11 +37,11 @@ without codegen, assembling, or linking. Findings are grouped by severity:
   `elephc native add curl`.
 - **stubs** — constructs that compile and then throw at run time, attributed to the
   referenced member when the program names it (an unsupported
-  `Imagick::distortImage()` call, the `CURLMOPT_PUSHFUNCTION` option). The
-  manifest is generated from the same sources that carry the stubs by
-  `scripts/scanner/emit_stub_manifest.py`, and a test re-derives the extraction,
-  so the manifest cannot drift from the preludes. Method-call spans join a later
-  version; today method stubs attribute to the manifest message itself, and
+  `Imagick::distortImage()` call, for example). The manifest is generated from the
+  same sources that carry the stubs by `scripts/scanner/emit_stub_manifest.py`, and
+  a test re-derives every row — messages included — from the preludes and the frozen
+  curl surface, so the manifest cannot drift from them. Method-call spans join a
+  later version; today method stubs attribute to the manifest message itself, and
   constants to their exact `file:line:col`.
 - **unscannable** — files the report could not analyze. An included file that fails to
   parse is recorded with its diagnostic, every file on the include chain above it is
@@ -59,7 +59,7 @@ $ elephc scan app.php
 Scan app.php
   5 files in the include closure · 5 scanned · 0 withheld
   PHP 8.5 · macos-aarch64 · strict_php off · schema_version 1
-  scope: capability sweep · semantic checks arrive with the full frontend pass
+  scope: full analysis (frontend + type checker) · capability sweep
 
 ▸ packages · 1
 • package[src/Http.php:14:5]: curl requires the managed package(s): curl
@@ -90,12 +90,12 @@ exit 0 (--fail-on=blocking)
 
 ## Honesty contract
 
-Scan runs the compiler's own analysis path and never invents a support rule. A report
-without findings is a capability statement ("nothing the pipeline proves is missing"),
-not a semantic verdict over everything: the type checker runs, but its refusals surface
-with the compiler's fail-fast exit 1, and `build` remains the artifact author of
-record. Exhaustive aggregation of multiple checker findings, and per-function backend
-lowering isolation, arrive with later versions of the scanner.
+Scan runs the compiler's own analysis path and never invents a support rule. The type
+checker's aggregated refusals become blocker findings (one per site), the EIR lowering's
+per-function refusals are collected instead of aborting, and the scan exits by its
+`--fail-on` threshold. A report without findings is a capability statement ("nothing the
+pipeline proves is missing"), not a verdict over everything an artifact could exercise:
+`build` remains the artifact author of record.
 
 **Migration** — `elephc check` was folded into `elephc scan`. The token is answered
 with a migration hint; the legacy `--check` build flag keeps working for process-level

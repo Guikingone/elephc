@@ -152,6 +152,9 @@ pub(crate) struct Finding {
     pub message: String,
     /// What makes the build succeed.
     pub remediation: Remediation,
+    /// Whether the use was reached only through composer-autoloaded source; the report
+    /// labels such site-less findings `autoload` instead of naming the entry file.
+    pub vendor_only: bool,
 }
 
 /// The full scan result handed to the renderers.
@@ -166,6 +169,10 @@ pub(crate) struct Outcome {
     pub php: String,
     /// The compile target the advisories assume.
     pub target: String,
+    /// Whether the analysis ran under `--strict-php`.
+    pub strict_php: bool,
+    /// The `--fail-on` threshold the reported exit reflects.
+    pub fail_on: FailOn,
     /// Every finding, sorted deterministically.
     pub findings: Vec<Finding>,
 }
@@ -175,6 +182,7 @@ struct Active {
     entry: String,
     php: String,
     target: String,
+    strict_php: bool,
     fail_on: FailOn,
     json: Option<String>,
     html: Option<String>,
@@ -184,6 +192,9 @@ struct Active {
     /// Files withheld from analysis because a broken file sits in their include
     /// chain: canonical path -> the root broken file's display path.
     withheld: Vec<(String, String)>,
+    /// Every spelling (resolved and canonical) of the broken and withheld paths, used
+    /// to drop their statements wherever the resolver registered them.
+    held_keys: Vec<String>,
 }
 
 impl Active {
@@ -210,6 +221,7 @@ impl Active {
                 remediation: Remediation::Manual {
                     hint: "fix the file so the closure can be analyzed".to_string(),
                 },
+                vendor_only: false,
             });
         }
         for (path, root) in &self.withheld {
@@ -222,6 +234,7 @@ impl Active {
                     hint: "fix the root file first; this file cannot be analyzed alone"
                         .to_string(),
                 },
+                vendor_only: false,
             });
         }
         findings.sort_by(|left, right| {
@@ -244,6 +257,8 @@ impl Active {
             files_withheld: self.broken.len() + self.withheld.len(),
             php: self.php.clone(),
             target: self.target.clone(),
+            strict_php: self.strict_php,
+            fail_on: self.fail_on,
             findings,
         }
     }
@@ -263,12 +278,14 @@ pub(crate) fn run(mut config: CliConfig) -> i32 {
         entry,
         php,
         target,
+        strict_php: config.strict_php,
         fail_on: config.scan_fail_on,
         json: config.scan_json.clone(),
         html: config.scan_html.clone(),
         findings: Vec::new(),
         broken: Vec::new(),
         withheld: Vec::new(),
+        held_keys: Vec::new(),
     });
     drop(session);
     // Analysis-only: the artifact plan is skipped exactly as `--check` did it.
@@ -304,6 +321,7 @@ pub(crate) fn push_blocker(error: &CompileError, symbol: &str) {
         remediation: Remediation::Manual {
             hint: "fix the reported refusal; the analysis stops here".to_string(),
         },
+        vendor_only: false,
     });
 }
 
@@ -322,6 +340,10 @@ pub(crate) fn record_broken_file(path: &std::path::Path, error: &CompileError, c
         return;
     };
     let display = path.display().to_string();
+    let canonical = path
+        .canonicalize()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|_| display.clone());
     // The broken row is recorded once, but every parse failure still contributes its
     // ancestor chain: a later independent subtree that includes the same broken file
     // must name its own chain as withheld.
@@ -333,12 +355,26 @@ pub(crate) fn record_broken_file(path: &std::path::Path, error: &CompileError, c
         let diagnostic = error.message.clone();
         active.broken.push((display.clone(), error.span, diagnostic));
     }
+    for key in [&display, &canonical] {
+        if !active.held_keys.contains(key) {
+            active.held_keys.push(key.clone());
+        }
+    }
     for ancestor in chain {
-        let ancestor = ancestor.display().to_string();
-        if active.withheld.iter().any(|(path, _)| *path == ancestor) {
+        let ancestor_display = ancestor.display().to_string();
+        let ancestor_canonical = ancestor
+            .canonicalize()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| ancestor_display.clone());
+        for key in [&ancestor_display, &ancestor_canonical] {
+            if !active.held_keys.contains(key) {
+                active.held_keys.push(key.clone());
+            }
+        }
+        if active.withheld.iter().any(|(path, _)| *path == ancestor_display) {
             continue;
         }
-        active.withheld.push((ancestor, display.clone()));
+        active.withheld.push((ancestor_display, display.clone()));
     }
 }
 
@@ -350,12 +386,7 @@ pub(crate) fn drop_withheld(program: &mut Vec<Stmt>) {
         let Some(active) = session.as_ref() else {
             return;
         };
-        active
-            .broken
-            .iter()
-            .map(|(path, _, _)| path.clone())
-            .chain(active.withheld.iter().map(|(path, _)| path.clone()))
-            .collect()
+        active.held_keys.iter().cloned().collect()
     };
     if held.is_empty() {
         return;
@@ -380,8 +411,9 @@ pub(crate) fn push_profile_blocker(error: &CompileError) {
         symbol: "PHP profile".to_string(),
         message: error.message.clone(),
         remediation: Remediation::Flag {
-            flag: "--php-version".to_string(),
+            flag: "--php-version <PROFILE>".to_string(),
         },
+        vendor_only: false,
     });
 }
 
@@ -400,6 +432,7 @@ pub(crate) fn push_validation(symbol: String, message: String) {
         remediation: Remediation::Manual {
             hint: "the lowering rejected this shape; adjust the program".to_string(),
         },
+        vendor_only: false,
     });
 }
 
@@ -415,7 +448,11 @@ pub(crate) fn drain_lowering_refusals() -> Vec<CompileError> {
 pub(crate) fn finish(files_scanned: usize) -> ! {
     let session = {
         let mut lock = ACTIVE.lock().expect("scan session lock");
-        lock.take().expect("scan terminal needs an active session")
+        lock.take()
+    };
+    let Some(session) = session else {
+        eprintln!("error: internal: the scan terminal ran without an active session");
+        std::process::exit(1);
     };
     let outcome = session.outcome(files_scanned);
     crate::progress::clear();

@@ -598,15 +598,13 @@ pub(crate) fn parse_args(args: &[String]) -> Command {
     if let Some(command @ ("build" | "scan")) = args.get(1).map(String::as_str) {
         let mut build_args = Vec::with_capacity(args.len());
         build_args.push(args[0].clone());
-        // `scan` is `build` in capability-report mode: one parser and its validation.
-        if command == "scan" {
-            build_args.push("--scan".to_string());
-        }
         build_args.extend_from_slice(&args[2..]);
         if command == "scan" {
             set_fail_context(Some("scan"));
         }
-        let config = parse_compile_args(&build_args);
+        // `scan` is `build` in capability-report mode, selected programmatically so no
+        // forwarded build option can ever turn it on.
+        let config = parse_compile_args_with_mode(&build_args, command == "scan");
         set_fail_context(None);
         return Command::Build(config);
     }
@@ -802,6 +800,15 @@ pub(crate) fn parse_args(args: &[String]) -> Command {
 /// into a normalized configuration. `elephc build` strips its command word first;
 /// `repl` and `test` build the same layout for their host compilations.
 pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
+    parse_compile_args_with_mode(args, false)
+}
+
+/// Parses a build-style invocation in the given analysis mode.
+///
+/// The mode is a programmatic parameter, never a user flag: `elephc scan` selects it,
+/// and `run`/`test` (which forward build options) can therefore never reach the scan
+/// terminal through a typed argument.
+pub(crate) fn parse_compile_args_with_mode(args: &[String], scan: bool) -> CliConfig {
     if args.len() < 2 {
         fail("no source file given");
     }
@@ -810,9 +817,17 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
             .iter()
             .take_while(|arg| arg.as_str() != "--")
             .any(|arg| arg == "--all");
-        // `elephc scan --help` prints the scan reference, not the build one.
-        if args.iter().any(|arg| arg == "--scan") {
-            crate::terminal_style::print_help(SCAN_HELP);
+        // `elephc scan --help` prints the scan reference, appendix included.
+        if scan {
+            let text = if all {
+                format!(
+                    "{SCAN_HELP}\n{}",
+                    advanced_help(Some("scan")).unwrap_or_default()
+                )
+            } else {
+                SCAN_HELP.to_string()
+            };
+            crate::terminal_style::print_help(&text);
             process::exit(0);
         }
         let text = if all {
@@ -847,7 +862,9 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     let mut output: Option<String> = None;
     let mut export_constants = Vec::new();
     let mut check_only = false;
-    let mut scan = false;
+    let mut scan = scan;
+    let mut emit_seen = false;
+    let mut fail_on_seen = false;
     let mut scan_json: Option<String> = None;
     let mut scan_html: Option<String> = None;
     let mut scan_fail_on = crate::scanner::FailOn::default();
@@ -963,6 +980,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
             emit_asm = true;
         } else if arg == "--emit" {
             i += 1;
+            emit_seen = true;
             apply_emit_choice(
                 parse_required_emit(args, i),
                 &mut emit,
@@ -970,6 +988,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
                 &mut emit_asm,
             );
         } else if let Some(value) = arg.strip_prefix("--emit=") {
+            emit_seen = true;
             apply_emit_choice(
                 parse_emit_choice(value),
                 &mut emit,
@@ -1002,9 +1021,6 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
             // Legacy migration aid: the same analysis `elephc scan` now owns. The
             // command token was removed; the flag keeps process-level suites running.
             check_only = true;
-        } else if arg == "--scan" {
-            // The `elephc scan` command: `build` in capability-report mode.
-            scan = true;
         } else if arg == "--json" {
             i += 1;
             scan_json = Some(required_value(args, i, "--json needs a file path"));
@@ -1017,6 +1033,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
             scan_html = Some(value.to_string());
         } else if arg == "--fail-on" {
             i += 1;
+            fail_on_seen = true;
             let value = required_value(
                 args,
                 i,
@@ -1027,6 +1044,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
                 Err(message) => fail(&message),
             }
         } else if let Some(value) = arg.strip_prefix("--fail-on=") {
+            fail_on_seen = true;
             match crate::scanner::FailOn::parse(value) {
                 Ok(fail_on) => scan_fail_on = fail_on,
                 Err(message) => fail(&message),
@@ -1247,7 +1265,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         if web {
             scan_conflicts.push("--web");
         }
-        if emit != Emit::Executable {
+        if emit_seen {
             scan_conflicts.push("--emit");
         }
         if output.is_some() {
@@ -1287,7 +1305,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
                 scan_conflicts.join(", ")
             ));
         }
-    } else if scan_json.is_some() || scan_html.is_some() || scan_fail_on != crate::scanner::FailOn::default() {
+    } else if scan_json.is_some() || scan_html.is_some() || fail_on_seen {
         fail("--json, --html and --fail-on are scan options; pass them to `elephc scan`");
     }
 

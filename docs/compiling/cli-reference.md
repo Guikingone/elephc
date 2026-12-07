@@ -59,10 +59,10 @@ named like a command must use an explicit path such as `./build`.
 `elephc build --help` / `elephc build -h`) prints every build flag; the same works for
 `scan`, `native`, `extension`, `repl`, `test`, and `monitor`. `elephc help` with no
 topic prints the summary, and `elephc --help` / `elephc -h` do the same.
-`elephc help <command> --all` adds a command-specific advanced appendix: build/check
-list environment overrides, target matrix and emit aliases; run, test, repl,
-monitor, apm, trace, native, extension, capabilities, doctor and init add their own
-mode and export details. `elephc <command> --help --all` is accepted by the
+`elephc help <command> --all` adds a command-specific advanced appendix: build
+lists environment overrides, target matrix and emit aliases, scan lists its honesty
+contract and remediation rules; run, test, repl, monitor, apm, trace, native,
+extension, capabilities, doctor and init add their own mode and export details. `elephc <command> --help --all` is accepted by the
 commands whose reference is printed directly (`build`, `scan`, `run`, `apm`,
 `trace`, `capabilities`, `doctor`, `init`); for `native`, `extension`, `repl`,
 `test` and `monitor`, use `elephc help <command> --all`.

@@ -85,7 +85,7 @@ elephc build --check hello.php   # legacy: the compiler's own success line
 The legacy `--check` build flag runs the same analysis path and prints `Checked '…'`
 (exit 0) or the first compiler diagnostic (exit 1); it accepts the same options, and the
 same combinations are refused. It is kept for process-level suites until they migrate
-to `elephc scan` and is not advertised in help.
+to `elephc scan` and appears in the build reference under Output, marked LEGACY.
 
 `--emit-ir`, `--emit-asm`, and `--check` are mutually exclusive.
 `--json` and `--fail-on` are scan options.
