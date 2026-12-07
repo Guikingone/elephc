@@ -1030,7 +1030,11 @@ impl Checker {
         let actual_is_array =
             actual.is_php_array() || matches!(actual, PhpType::Array(_) | PhpType::AssocArray { .. });
         if self.strict_types && strict_param_binding_rejection(expected, actual).is_some() {
-            return given_scalar(actual);
+            // An array handed to a scalar declaration is the same certain run-time `TypeError`
+            // under the directive as without it; php reports it when the call runs.
+            return given_scalar(actual).or_else(|| {
+                (actual_is_array && !literal_null).then(|| "array".to_string())
+            });
         }
         // Weak mode: a string or float LITERAL php refuses at an `int`/`float` parameter (the
         // non-numeric `"x"`, `"42abc"`, NAN, an out-of-range spelling) is a certain run-time
