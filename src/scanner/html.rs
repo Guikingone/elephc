@@ -149,7 +149,8 @@ th { text-align: left; font-size: .75rem; color: var(--muted); font-weight: 500;
   padding: .65rem 1rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
 td { padding: .6rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: .85rem; }
 tbody tr:last-child td { border-bottom: 0; }
-td.site { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); max-width: 20rem; }
+td.site { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); max-width: 20rem;
+  overflow: hidden; }
 td.site code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem;
   display: inline-flex; align-items: baseline; max-width: 20rem; min-width: 0; overflow: hidden; }
 td.site .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
@@ -336,6 +337,15 @@ function pathHtml(p) {
   const [dir, base] = pathParts(p);
   return `<span class="dir"><bdi>${esc(dir)}</bdi></span><span class="base">${esc(base)}</span>`;
 }
+function siteCell(path, line, title) {
+  return `<code class="sitecode" title="${esc(title)}"><button class="sitefile" data-path="${esc(path)}">${esc(pathParts(path)[1])}</button>${line ? `<span class="siteline">${esc(line)}</span>` : ''}</code>
+    <div class="pathband" hidden>${esc(path)}</div>`;
+}
+function siteLabelCell(label) {
+  // A label that is itself a path (the entry program, a withheld file) follows the
+  // same basename-first rule; a short tag like `autoload` stays plain text.
+  return label.includes('/') ? siteCell(label, '', label) : esc(label);
+}
 function fileOf(f) {
   if (f.site && f.site.file) return f.site.file;
   return f.tier === 'unscannable' ? f.symbol : (f.label || null);
@@ -393,10 +403,8 @@ function renderSections(filter) {
       ? `<span class="pchip ${tier.head}"><b>${rows.length}</b> ${tier.kind}</span>` : '';
     const body = rows.length ? `<table><thead><tr><th></th><th>Site</th><th>Symbol</th><th>Message</th><th>Remediation</th></tr></thead><tbody>` +
       rows.map(f => {
-        const site = f.site
-          ? `<code class="sitecode" title="${esc(f.site.file)}:${f.site.line}:${f.site.col}"><button class="sitefile" data-path="${esc(f.site.file)}">${esc(pathParts(f.site.file)[1])}</button><span class="siteline">:${f.site.line}:${f.site.col}</span></code>
-             <div class="pathband" hidden>${esc(f.site.file)}</div>`
-          : esc(f.label || fileOf(f) || '');
+        const site = f.site ? siteCell(f.site.file, `:${f.site.line}:${f.site.col}`, `${f.site.file}:${f.site.line}:${f.site.col}`)
+          : siteLabelCell(f.label || fileOf(f) || '');
         const chips = (f.remediation.flags || []).map(flag => `<span class="flagchip">${esc(flag)}</span>`).join('') +
           (f.remediation.packages || []).map(pkg => `<span class="pkgchip">native:${esc(pkg)}</span>`).join('');
         const detail = [];
