@@ -1312,6 +1312,14 @@ fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
             globals.push(name.to_string());
         }
     }
+    // A `define()` constant keeps its value raw at its own type in the slot of its name, and the
+    // define owns that value (a persisted string, a retained array): released here at that type,
+    // for a constant nothing reads as well.
+    for name in ctx.module.runtime_define_types.keys() {
+        if !globals.iter().any(|global| global == name) {
+            globals.push(name.clone());
+        }
+    }
     // Pass 0 empties every shared global cell (payload destroyed, cell and slot kept), pass 1
     // retires the cells: a destructor the first pass runs can still `global`-bind any later name
     // and finds its live cell, instead of minting a fresh one over an already released slot.
@@ -1319,7 +1327,10 @@ fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
         if ctx.module.extern_globals.contains_key(&name) {
             continue;
         }
-        let ty = if ctx.module.web && crate::superglobals::is_superglobal(&name) {
+        let defined_type = ctx.module.runtime_define_types.get(name.trim_start_matches('\\')).cloned();
+        let ty = if let Some(defined) = &defined_type {
+            defined.codegen_repr()
+        } else if ctx.module.web && crate::superglobals::is_superglobal(&name) {
             crate::superglobals::superglobal_type().codegen_repr()
         } else {
             PhpType::Mixed
@@ -1328,7 +1339,10 @@ fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
             continue;
         }
         let symbol = ir_global_symbol(&name);
-        if !ctx.data.has_comm(&symbol) {
+        if defined_type.is_some() {
+            // The define may sit in a function lowered after this epilogue: declare the slot.
+            ctx.data.add_comm(symbol.clone(), ty.stack_size().max(8));
+        } else if !ctx.data.has_comm(&symbol) {
             // Blocks are emitted hot first, cold (`throw`/`fatal`/`unreachable`) last, so a `return`
             // block can be lowered BEFORE the cold block that holds the first `store_global` of
             // this name (a top-level `throw` inside a `try`, after the seeded superglobals): the

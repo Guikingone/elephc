@@ -972,6 +972,11 @@ pub(crate) struct Checker {
     /// function, or a file a request never reaches -- so `defined()` on one of these names reads
     /// the define's own flag instead of folding, and a `--web` request clears the flags.
     pub runtime_define_names: HashSet<String>,
+    /// The checked type of the value of the first `define()` call that creates each name in
+    /// `runtime_define_names`. The constant's global slot holds the value raw at this type, and a
+    /// read lowered before the define was (a function body is lowered after the code that calls
+    /// it) must load it back at the same type.
+    pub runtime_define_types: HashMap<String, PhpType>,
     /// The value expression of the first `define()` call that creates each name in
     /// `runtime_define_names`, as the call wrote it. Static Reflection metadata reads a class
     /// constant that names such a constant from it, since the lowering folds the value into
@@ -2590,6 +2595,7 @@ fn check_types_on_compiler_stack(
         stdclass_by_ref_walk_sites: checker.stdclass_by_ref_walk_sites,
         iterator_by_ref_foreach_sites: checker.iterator_by_ref_foreach_sites,
         runtime_define_names: checker.runtime_define_names,
+        runtime_define_types: checker.runtime_define_types,
         runtime_define_values: checker.runtime_define_values,
         undefined_constant_reads: checker.undefined_constant_reads,
         dynamic_ref_local_types: checker.dynamic_ref_local_types,

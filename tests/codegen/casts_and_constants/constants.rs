@@ -126,3 +126,63 @@ echo plugin_folder(PLUGIN_ROOT . '/akismet'), '|', PLUGIN_LABEL, "\n";
     );
     assert_eq!(out, "akismet|string|plugins\n");
 }
+
+/// A `define()` inside a function, a method or a closure keeps its value and type for a read
+/// lowered before it: the read took the syntactic `int` and printed a string's pointer, and an
+/// array the defining function released on return was freed under the constant.
+#[test]
+fn test_define_in_a_function_method_or_closure_keeps_its_type_for_earlier_reads() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function define_in_function(): void
+{
+    define('D_STR', 'constant-string');
+    define('D_FLOAT', 2.5);
+    define('D_BOOL', true);
+    define('D_ARRAY', [1, 2, 3]);
+    define('D_NULL', null);
+    $suffix = str_repeat('x', 3);
+    define('D_COMPUTED', 'computed-' . $suffix);
+}
+
+final class Definer
+{
+    public function run(): void
+    {
+        define('M_STR', 'method-string');
+        define('M_FLOAT', 0.25);
+        define('M_BOOL', false);
+    }
+}
+
+function read_all(): void
+{
+    echo D_STR, '|', D_FLOAT, '|', var_export(D_BOOL, true), '|', implode(',', D_ARRAY), '|', var_export(D_NULL, true), "\n";
+    echo M_STR, '|', M_FLOAT, '|', var_export(M_BOOL, true), '|', D_COMPUTED, "\n";
+    echo C_STR, '|', C_FLOAT, '|', json_encode(C_ARRAY), "\n";
+    echo constant('D_STR'), '|', constant('M_FLOAT'), '|', var_export(defined('D_STR'), true), '|', var_export(defined('NEVER_DEFINED'), true), "\n";
+}
+
+define_in_function();
+(new Definer())->run();
+$closure = function (): void {
+    define('C_STR', 'closure-string');
+    define('C_FLOAT', 1.5);
+    define('C_ARRAY', ['a' => 'b']);
+};
+$closure();
+read_all();
+echo gettype(D_STR), ' ', gettype(D_FLOAT), ' ', gettype(D_BOOL), ' ', gettype(D_ARRAY), ' ', gettype(D_NULL), "\n";
+"#,
+    );
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "constant-string|2.5|true|1,2,3|NULL\n\
+         method-string|0.25|false|computed-xxx\n\
+         closure-string|1.5|{\"a\":\"b\"}\n\
+         constant-string|0.25|true|false\n\
+         string double boolean array NULL\n"
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

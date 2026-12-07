@@ -222,9 +222,16 @@ fn lower_on_compiler_stack(
     );
     module.ref_param_escaping_callees = check_result.ref_param_escaping_callees.clone();
     module.runtime_define_names = check_result.runtime_define_names.iter().cloned().collect();
+    module.runtime_define_types = check_result
+        .runtime_define_types
+        .iter()
+        .map(|(name, ty)| (name.clone(), ty.clone()))
+        .collect();
     module.runtime_define_values = check_result.runtime_define_values.clone();
     let _runtime_define_names =
         super::context::set_runtime_define_names(check_result.runtime_define_names.clone());
+    let _runtime_define_types =
+        super::context::set_runtime_define_types(check_result.runtime_define_types.clone());
     super::expr::reset_method_declarer_index();
     super::builtin_datetime::reset_datetime_descendants();
     let _undefined_constant_reads = crate::types::predefined_constants::set_undefined_constant_reads(

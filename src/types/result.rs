@@ -374,6 +374,8 @@ pub struct CheckResult {
     pub iterator_by_ref_foreach_sites: HashMap<crate::span::Span, (u8, Vec<String>)>,
     /// Names some `define()` call creates; see `Checker::runtime_define_names`.
     pub runtime_define_names: HashSet<String>,
+    /// Checked value type per runtime-defined name; see `Checker::runtime_define_types`.
+    pub runtime_define_types: HashMap<String, PhpType>,
     /// First `define()` value expression per runtime-defined name; see `Checker::runtime_define_values`.
     pub runtime_define_values: std::collections::BTreeMap<String, crate::parser::ast::ExprKind>,
     /// Constant names read but never defined; see `Checker::undefined_constant_reads`.

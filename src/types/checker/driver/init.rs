@@ -251,6 +251,7 @@ impl Checker {
             iterator_by_ref_inner_spans: HashSet::default(),
             program_names_array_iterators: false,
             runtime_define_names: HashSet::default(),
+            runtime_define_types: HashMap::default(),
             runtime_define_values: Default::default(),
             undefined_constant_reads: HashSet::default(),
             widened_ref_params: HashSet::default(),

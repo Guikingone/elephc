@@ -653,7 +653,7 @@ pub(super) fn lower_const_ref(
                 Op::LoadGlobal,
                 Vec::new(),
                 Some(Immediate::GlobalName(data)),
-                super::fallback_expr_type(expr),
+                runtime_defined_constant_type(name.as_str(), expr),
                 Op::LoadGlobal.default_effects(),
                 Some(expr.span),
             );
@@ -680,10 +680,22 @@ pub(super) fn lower_const_ref(
         Op::LoadGlobal,
         Vec::new(),
         Some(Immediate::GlobalName(data)),
-        super::fallback_expr_type(expr),
+        runtime_defined_constant_type(name.as_str(), expr),
         Op::LoadGlobal.default_effects(),
         Some(expr.span),
     )
+}
+
+/// The type a read of a global constant loads its slot at.
+///
+/// A `define()` stores its value raw, at the value's own type. Its prescanned metadata exists only
+/// for the reads lowered after the define was (a function body is lowered after the code that
+/// calls it), so an earlier read takes the checked type of the define's value: the syntactic
+/// guess is `int` and printed a string constant's pointer.
+fn runtime_defined_constant_type(name: &str, expr: &Expr) -> PhpType {
+    crate::ir_lower::context::runtime_define_type(name.trim_start_matches('\\'))
+        .map(super::normalize_value_php_type)
+        .unwrap_or_else(|| super::fallback_expr_type(expr))
 }
 
 /// Lowers a read of a constant php does not define: a catalogued one restricted to other targets

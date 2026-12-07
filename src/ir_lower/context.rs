@@ -564,6 +564,36 @@ pub(crate) fn set_runtime_define_names(names: HashSet<String>) -> RuntimeDefineN
     RuntimeDefineNamesGuard { previous }
 }
 
+thread_local! {
+    /// `CheckResult::runtime_define_types` for the program being lowered.
+    static RUNTIME_DEFINE_TYPES: std::cell::RefCell<HashMap<String, PhpType>> =
+        std::cell::RefCell::new(HashMap::default());
+}
+
+/// Restores the enclosing lowering invocation's define-type table on drop.
+pub(crate) struct RuntimeDefineTypesGuard {
+    previous: HashMap<String, PhpType>,
+}
+
+impl Drop for RuntimeDefineTypesGuard {
+    /// Restores the enclosing invocation's runtime-define types.
+    fn drop(&mut self) {
+        let previous = std::mem::take(&mut self.previous);
+        RUNTIME_DEFINE_TYPES.with(|types| *types.borrow_mut() = previous);
+    }
+}
+
+/// Publishes, for one program-lowering invocation, the checked value type of each `define()` name.
+pub(crate) fn set_runtime_define_types(types: HashMap<String, PhpType>) -> RuntimeDefineTypesGuard {
+    let previous = RUNTIME_DEFINE_TYPES.with(|table| std::mem::replace(&mut *table.borrow_mut(), types));
+    RuntimeDefineTypesGuard { previous }
+}
+
+/// The checked type of the value a `define()` stores for `name` (given without a leading `\`).
+pub(crate) fn runtime_define_type(name: &str) -> Option<PhpType> {
+    RUNTIME_DEFINE_TYPES.with(|types| types.borrow().get(name).cloned())
+}
+
 /// Whether a checked `define()` creates `name` (given without a leading `\`).
 pub(crate) fn is_runtime_define_name(name: &str) -> bool {
     RUNTIME_DEFINE_NAMES.with(|set| set.borrow().contains(name))

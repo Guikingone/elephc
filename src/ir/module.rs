@@ -239,6 +239,9 @@ pub struct Module {
     /// Names some `define()` call creates: `defined()` reads their `_define_seen` flag, and
     /// `__rt_web_reset` clears it so each request starts with them undefined, as php does.
     pub(crate) runtime_define_names: std::collections::BTreeSet<String>,
+    /// Checked value type per runtime-defined name: its global slot holds the value raw at this
+    /// type, which the shutdown release needs to free it.
+    pub(crate) runtime_define_types: std::collections::BTreeMap<String, PhpType>,
     /// First `define()` value expression per runtime-defined name, for static Reflection metadata.
     pub(crate) runtime_define_values: std::collections::BTreeMap<String, crate::parser::ast::ExprKind>,
     /// Physical file of each source identity used by this module's instructions.
@@ -591,6 +594,7 @@ impl Module {
             runtime_bound_functions: Default::default(),
             ref_param_escaping_callees: Default::default(),
             runtime_define_names: Default::default(),
+            runtime_define_types: Default::default(),
             runtime_define_values: Default::default(),
             target,
             source_path: None,
