@@ -465,7 +465,7 @@ fn lower_concrete_array_reference_bind(
     auto_viv: Option<PhpType>,
 ) {
     ctx.promote_local_mixed_ref_cell(source_name, Some(span));
-    let Some(owner_slot) = ctx.ref_cell_owner_slot(source_name) else {
+    let Some(owner_slot) = ctx.ref_cell_ptr_slot(source_name) else {
         return;
     };
     let cell = ctx.emit_value(

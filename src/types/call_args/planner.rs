@@ -62,7 +62,6 @@ pub(crate) fn plan_call_args_with_regular_param_count(
 ) -> Result<CallArgPlan, CallArgPlanError> {
     validate_no_spread_after_named(args)?;
     validate_positional_spread_order(args)?;
-    validate_static_unpack_order(args)?;
     let expanded = expand_static_assoc_spread_args_with_origins(args);
     let assoc_spread_sources = vec![false; expanded.args.len()];
     let (source_args, source_origins, assoc_spread_sources) =
@@ -119,7 +118,6 @@ pub(crate) fn plan_call_args_with_regular_param_count_and_assoc_spreads(
 ) -> Result<CallArgPlan, CallArgPlanError> {
     validate_no_spread_after_named(args)?;
     validate_positional_spread_order(args)?;
-    validate_static_unpack_order(args)?;
     let expanded = expand_static_assoc_spread_args_with_origins(args);
     let expanded_assoc_spread_sources = (0..expanded.args.len())
         .map(|idx| assoc_spread_sources.get(idx).copied().unwrap_or(false))
@@ -201,11 +199,6 @@ fn validate_no_spread_after_named(args: &[Expr]) -> Result<(), CallArgPlanError>
 /// Validates that no positional argument follows an unpack.
 fn validate_positional_spread_order(args: &[Expr]) -> Result<(), CallArgPlanError> {
     elephc_chopper::syntax::call_args::validate_positional_spread_order(args).map_err(call_order_error)
-}
-
-/// Validates the order of a statically known associative unpack.
-fn validate_static_unpack_order(args: &[Expr]) -> Result<(), CallArgPlanError> {
-    elephc_chopper::syntax::call_args::validate_static_unpack_order(args).map_err(call_order_error)
 }
 
 /// Core named-argument planning: resolves named params, spreads, positional prefixes,

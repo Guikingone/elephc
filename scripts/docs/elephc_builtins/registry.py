@@ -372,7 +372,7 @@ PARAM_TYPES: Dict[str, List[Optional[ParamSpec]]] = {
     'array_keys': ['array'],
     'array_last': ['array'],
     'array_map': ['?callable', 'array'],
-    'array_multisort': ['array', 'array'],
+    'array_multisort': ['array'],
     'array_pad': ['array', 'int', 'mixed'],
     'array_pop': ['array'],
     'array_product': ['array'],

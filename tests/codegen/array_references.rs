@@ -13,7 +13,32 @@
 
 use crate::support::*;
 
-/// A plain write to an element that is a reference changes the referenced variable, and the 
+/// An undeclared (dynamic) stdClass property passed by reference: `inc($p->n)` printed 0 because
+/// the staged `$p->n ?? null` read folded to null (the class declares no `n`), `gather($p->n)` of a
+/// by-reference variadic never wrote back, and `array_multisort()` over two dynamic properties took
+/// the native sorter that has no slot for them. `php -n` prints the text asserted here.
+#[test]
+fn test_by_reference_passing_of_dynamic_stdclass_properties() {
+    let out = compile_and_run(
+        r#"<?php
+function inc(&$x) { $x = $x * 2; }
+function gather(&...$refs) { foreach ($refs as &$r) { $r = $r * 2; } }
+$p = new stdClass; $p->n = 4;
+echo $p->n ?? "d", "\n";
+inc($p->n);
+echo $p->n, "\n";
+gather($p->n);
+echo $p->n, "\n";
+$o = new stdClass; $o->a = [3, 1]; $o->b = ["y", "x"];
+sort($o->a);
+array_multisort($o->b, $o->a);
+echo json_encode($o), "\n";
+"#,
+    );
+    assert_eq!(out, "4\n8\n16\n{\"a\":[3,1],\"b\":[\"x\",\"y\"]}\n");
+}
+
+/// A plain write to an element that is a reference changes the referenced variable, and the
 /// variable's writes show in the element. The array used to be cast back to `int` elements, so 
 /// the reference was never stored.
 #[test]
@@ -37,7 +62,42 @@ function f() { $x = 1; $a = [0, 0]; $a[1] = &$x; $a[1] = 2; echo $x, "\n"; $x = 
     );
 }
 
-/// The same through a hash of strings: the write used to replace the reference with the plain 
+/// Binding each by-reference `foreach` element into another array read a null cell: the loop
+/// rebinds its variable every iteration and clears the hidden owner slot, which the entry bind read.
+/// `php -n` prints `{"a":9,"b":2} {"a":1,"b":2}` for the hash and `1,20,3 1,20,3` for the list,
+/// where a write through the collected references reaches the iterated list (the function's by-value
+/// copy of the hash stays unchanged).
+#[test]
+fn test_foreach_by_reference_elements_bound_into_another_array() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function collect(array $input) {
+    $refs = [];
+    foreach ($input as $key => &$item) { $refs[$key] = &$item; }
+    return $refs;
+}
+$data = ["a" => 1, "b" => 2];
+$r = collect($data);
+$r["a"] = 9;
+echo json_encode($r), " ", json_encode($data), "\n";
+$list = [1, 2, 3];
+$z = [];
+foreach ($list as $i => &$it) { $z[$i] = &$it; }
+unset($it);
+$z[1] = 20;
+echo implode(",", $z), " ", implode(",", $list), "\n";
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "{\"a\":9,\"b\":2} {\"a\":1,\"b\":2}\n1,20,3 1,20,3\n");
+    assert!(
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected a clean heap, got: {}",
+        out.stderr
+    );
+}
+
+/// The same through a hash of strings: the write used to replace the reference with the plain
 /// value.
 #[test]
 fn test_a_hash_element_bound_to_a_string_is_written_through() {
@@ -1099,5 +1159,25 @@ int(1)
 string(5) "after"
 [[1,["ref"],3],true]
 "####
+    );
+}
+
+/// `[&$x]` literals in two branches: the second one runs on a path where the earlier
+/// literal's promotion never executed, so it must promote `$x` itself (it read a null cell).
+#[test]
+fn test_reference_literals_in_sibling_branches_promote_on_their_own_path() {
+    let out = compile_and_run(
+        r#"<?php
+function h(array $input): mixed { $out = $input; foreach ($input as $k => $v) { $out[$k] = "f"; } return $out; }
+$x = "abc";
+$mode = 4;
+if ($mode == 3) { $b = [&$x]; $r = h($b); }
+if ($mode == 4) { $b = ['a' => &$x]; $r = h($b); }
+var_dump($r, $x);
+"#,
+    );
+    assert_eq!(
+        out,
+        "array(1) {\n  [\"a\"]=>\n  &string(1) \"f\"\n}\nstring(1) \"f\"\n"
     );
 }

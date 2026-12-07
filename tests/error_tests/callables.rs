@@ -510,7 +510,6 @@ fn test_error_unresolved_member_and_expression_call_argument_order() {
         for (args, detail) in [
             ("...[], 1", "positional arguments after spread arguments"),
             ("value: 1, 2", "positional arguments after named arguments"),
-            ("...[\"value\" => 1, 0 => 2]", "positional argument after named argument during unpacking"),
         ] {
             expect_error(&format!("<?php {}", call.replace("ARGS", args)),
                 &format!("cannot use {detail}"));
@@ -1057,12 +1056,8 @@ fn test_error_by_ref_variadic_arguments_require_supported_lvalues() {
         "variadic parameter $values must be passed a variable",
     );
     expect_error(
-        "<?php function gather(&...$values): void {} $items = ['k' => 1]; gather($items['k']);",
-        "cannot bind an array element by reference for a by-reference variadic call",
-    );
-    expect_error(
         "<?php function gather(&...$values): void {} $callback = gather(...); $items = ['k' => 1]; call_user_func_array($callback, [$items['k']]);",
-        "cannot bind an array element by reference for a by-reference variadic call",
+        "cannot bind an array element by reference through callable descriptor dispatch",
     );
     expect_error(
         "<?php function gather(&...$values): void {} $first = 1; gather($first); gather(2);",

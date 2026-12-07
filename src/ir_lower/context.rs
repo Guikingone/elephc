@@ -397,6 +397,7 @@ pub(crate) struct LoweringSnapshot {
     fiber_start_sigs: HashMap<String, FunctionSig>,
     ref_bound_locals: HashSet<String>,
     interior_ref_locals: HashMap<String, PhpType>,
+    foreach_ref_locals: HashSet<String>,
     capture_bound_locals: HashSet<String>,
     pending_ref_bridges: Vec<(crate::ir::ValueId, String, String)>,
     reference_marker_array_locals: HashSet<String>,
@@ -995,6 +996,7 @@ pub(crate) struct LoweringContext<'m, 'f> {
     fiber_start_sigs: HashMap<String, FunctionSig>,
     ref_bound_locals: HashSet<String>,
     interior_ref_locals: HashMap<String, PhpType>,
+    foreach_ref_locals: HashSet<String>,
     capture_bound_locals: HashSet<String>,
     /// The local whose `unset` null store is being emitted; see `store_unset_local`.
     pending_unset_store: Option<String>,
@@ -1318,6 +1320,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             pending_unset_store: None,
             ref_alias_sources: HashMap::default(),
             interior_ref_locals: HashMap::default(),
+            foreach_ref_locals: HashSet::default(),
             capture_bound_locals: HashSet::default(),
             pending_ref_bridges: Vec::new(),
             borrowed_element_ref_locals: HashSet::default(),
@@ -1436,6 +1439,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             fiber_start_sigs: self.fiber_start_sigs.clone(),
             ref_bound_locals: self.ref_bound_locals.clone(),
             interior_ref_locals: self.interior_ref_locals.clone(),
+            foreach_ref_locals: self.foreach_ref_locals.clone(),
             capture_bound_locals: self.capture_bound_locals.clone(),
             pending_ref_bridges: self.pending_ref_bridges.clone(),
             reference_marker_array_locals: self.reference_marker_array_locals.clone(),
@@ -1565,6 +1569,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.fiber_start_sigs = snapshot.fiber_start_sigs;
         self.ref_bound_locals = snapshot.ref_bound_locals;
         self.interior_ref_locals = snapshot.interior_ref_locals;
+        self.foreach_ref_locals = snapshot.foreach_ref_locals;
         self.capture_bound_locals = snapshot.capture_bound_locals;
         self.pending_ref_bridges = snapshot.pending_ref_bridges;
         self.reference_marker_array_locals = snapshot.reference_marker_array_locals;
@@ -2544,6 +2549,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // A new binding says nothing yet about WHAT it aliases; `foreach` re-marks an interior
         // element right after this call, and every other binding aliases a managed cell.
         self.interior_ref_locals.remove(name);
+        self.foreach_ref_locals.remove(name);
         self.capture_bound_locals.remove(name);
     }
 
@@ -2561,6 +2567,11 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.capture_bound_locals.contains(name)
     }
 
+    /// Records that `name` is a by-reference `foreach` variable: its cell is rebound each iteration.
+    pub(crate) fn mark_foreach_ref_local(&mut self, name: &str) {
+        self.foreach_ref_locals.insert(name.to_string());
+    }
+
     /// Returns true when a local may hold an interior container address.
     pub(crate) fn is_interior_ref_local(&self, name: &str) -> bool {
         self.interior_ref_locals.contains_key(name)
@@ -2570,6 +2581,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     pub(crate) fn unmark_ref_bound_local(&mut self, name: &str) {
         self.ref_bound_locals.remove(name);
         self.interior_ref_locals.remove(name);
+        self.foreach_ref_locals.remove(name);
         self.capture_bound_locals.remove(name);
         self.forget_static_closures_capturing(name);
         self.borrowed_element_ref_locals.remove(name);
@@ -3333,6 +3345,25 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     /// Returns the hidden owner slot for a promoted local ref-cell, if any.
     pub(crate) fn ref_cell_owner_slot(&self, variable: &str) -> Option<LocalSlotId> {
         self.ref_cell_owner_locals.get(variable).copied()
+    }
+
+    /// True for the variable of a by-reference `foreach`, which rebinds its cell every iteration.
+    pub(crate) fn is_foreach_ref_local(&self, name: &str) -> bool {
+        self.foreach_ref_locals.contains(name)
+    }
+
+    /// Returns the slot whose raw word is the managed cell `name` is bound to right now.
+    ///
+    /// That is the hidden owner slot, except for a by-reference `foreach` variable: each
+    /// iteration releases (zeroes) its owner slot and rebinds the next element's cell into the
+    /// variable's own slot only, so the owner slot would read null. Every place that stores the
+    /// cell into a container (`$a[k] = &$v`, `[&$v]`) reads it through here.
+    pub(crate) fn ref_cell_ptr_slot(&self, name: &str) -> Option<LocalSlotId> {
+        let owner = self.ref_cell_owner_slot(name);
+        if owner.is_some() && self.foreach_ref_locals.contains(name) {
+            return self.local_slots.get(name).copied().or(owner);
+        }
+        owner
     }
 
     /// Returns the physical representation of a local's referenced storage.

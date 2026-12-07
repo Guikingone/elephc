@@ -697,6 +697,51 @@ pub(super) fn lower_backend_gap_builtin_shape(
             expr,
         ));
     }
+    // The native two-array sorter takes two integer lists, or two boxed values it validates at run
+    // time; a hash, a string or float list, or an integer flag goes through the helper that
+    // implements php's whole `array_multisort()` (`crate::array_gradual_prelude`).
+    if builtin == "array_multisort"
+        && args.len() == 2
+        && !args.iter().any(is_spread_arg)
+        && !crate::types::call_args::has_named_args(args)
+    {
+        let first = materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr();
+        let second = materialized_expr_type_for_merge(ctx, &args[1]).codegen_repr();
+        let int_list = |ty: &PhpType| {
+            matches!(ty, PhpType::Array(element) if element.codegen_repr() == PhpType::Int)
+        };
+        // A property that is not declared (a dynamic `stdClass` member) has no storage slot the
+        // native sorter can rewrite.
+        let storage_ok = args.iter().all(|arg| {
+            !matches!(arg.kind, ExprKind::PropertyAccess { .. })
+                || super::call_arg_coercion::property_argument_is_declared(ctx, arg)
+        });
+        // The boxed native sorter rewrites each operand's local storage: a property operand has
+        // none (its slot is reached through the receiver), so boxed property operands take the helper.
+        let boxed_ok = !args.iter().any(|arg| matches!(arg.kind, ExprKind::PropertyAccess { .. }));
+        let native = storage_ok
+            && ((int_list(&first) && int_list(&second))
+                || (first == PhpType::Mixed && second == PhpType::Mixed && boxed_ok));
+        if !native {
+            let span = expr.span;
+            let mut helper_args = vec![Expr::new(
+                ExprKind::ArrayLiteral(vec![
+                    Expr::new(ExprKind::Null, span),
+                    Expr::new(ExprKind::Null, span),
+                ]),
+                span,
+            )];
+            helper_args.extend(args.iter().cloned());
+            return Some(lower_function_call(
+                ctx,
+                &crate::names::Name::unqualified(
+                    crate::array_gradual_prelude::ARRAY_MULTISORT_NAME,
+                ),
+                &helper_args,
+                expr,
+            ));
+        }
+    }
     // The native pad helper copies 8-byte slots of a list and fills with a value of the list's
     // own representation; anything else goes through `crate::array_pad_prelude`.
     if builtin == "array_pad"
@@ -943,7 +988,10 @@ pub(super) fn lower_backend_gap_builtin_shape(
             // boxed or nested values needs the gradual helper.
             materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
             PhpType::AssocArray { key, value }
-                if key.codegen_repr() != PhpType::Int
+                // `asort` orders by value, so the key kind is no reason to leave the native hash
+                // sorter (a string-keyed hash went through the closure helper, one closure call
+                // per comparison); `usort` renumbers, which only an int-keyed hash can take.
+                if (key.codegen_repr() != PhpType::Int && builtin.as_str() != "asort")
                     || !matches!(builtin.as_str(), "asort" | "usort")
                     || !matches!(
                         value.codegen_repr(),
@@ -976,7 +1024,25 @@ pub(super) fn lower_backend_gap_builtin_shape(
         {
             Some(crate::backend_gap_prelude::SHUFFLE_MIXED_NAME)
         }
-        ("asort", 1) if gradual_sort_operand() => {
+        // A boxed receiver or a hash of scalar or boxed values sorts through the native hash
+        // sorter (`__rt_hash_asort`: stable merge sort over php's ordering); the closure helper
+        // paid one closure call per comparison. Lists of boxed or nested elements keep the helper,
+        // which promotes them to a hash first.
+        ("asort", 1)
+            if gradual_sort_operand()
+                && !matches!(
+                    materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
+                    PhpType::Mixed | PhpType::Union(_)
+                )
+                && !matches!(
+                    materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
+                    PhpType::AssocArray { value, .. }
+                        if matches!(
+                            value.codegen_repr(),
+                            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str | PhpType::Mixed
+                        )
+                ) =>
+        {
             Some(crate::backend_gap_prelude::ASORT_MIXED_NAME)
         }
         ("natsort" | "natcasesort", 1) if gradual_sort_operand() => {
@@ -989,6 +1055,50 @@ pub(super) fn lower_backend_gap_builtin_shape(
         }
         _ => None,
     };
+    // A typed list local (a user variable; places staged through hidden temporaries keep the native sorter)
+    // keeps its element layout, which a by-reference helper would widen: sort it by permuting its
+    // own elements, so it stays the `array<int>` (or any typed list) it was. The comparator sees
+    // the original list, as in php, because the local is replaced only once the order is known.
+    if builtin == "usort" && args.len() == 2 && !args.iter().any(is_spread_arg) {
+        if let ExprKind::Variable(tmp) = &args[0].kind {
+            if matches!(ctx.local_type(tmp).codegen_repr(), PhpType::Array(_))
+                && !tmp.contains(crate::names::SYNTHETIC_PLACE_LOCAL_STEM)
+            {
+                use crate::synthetic_class::{
+                    e_array, e_call, e_index, e_str, e_var, s_array_push, s_assign, s_foreach,
+                };
+                let callback = runtime_named_comparator_wrapper_args(ctx, args)[1].clone();
+                let list = format!("{tmp}_zs_list");
+                let sorted = format!("{tmp}_zs_sorted");
+                let order = format!("{tmp}_zs_order");
+                // The working lists carry the temporary's own element layout, so the permuted
+                // list stores back into the place without a representation change.
+                let layout = ctx.local_type(tmp);
+                ctx.declare_local(&list, layout.clone());
+                ctx.declare_local(&sorted, layout);
+                let stmts = vec![
+                    s_assign(&list, e_var(tmp)),
+                    s_assign(
+                        &order,
+                        e_call(
+                            crate::array_gradual_prelude::ZS_ORDER_NAME,
+                            vec![e_var(&list), callback, e_str("usort")],
+                        ),
+                    ),
+                    s_assign(&sorted, e_array(vec![])),
+                    s_foreach(e_var(&order), None, "__elephc_zs_position", vec![s_array_push(
+                        &sorted,
+                        e_index(e_var(&list), e_var("__elephc_zs_position")),
+                    )]),
+                    s_assign(tmp, e_var(&sorted)),
+                ];
+                for stmt in stmts {
+                    crate::ir_lower::stmt::lower_stmt(ctx, &stmt);
+                }
+                return Some(lower_bool_literal(ctx, true, expr));
+            }
+        }
+    }
     if let Some(helper) = gradual_sort_helper {
         let wrapped;
         let args = match runtime_named_comparator_wrapper(ctx, args) {
@@ -1434,12 +1544,38 @@ pub(super) fn lower_gradual_array_merge(
 /// as is and the helper's `$callback(...)` jumped into the string's bytes (SIGBUS). A variable
 /// call on the string is supported, so the closure resolves the name at runtime exactly as
 /// `$name($l, $r)` would. Returns `None` when the comparator is not a string variable.
+pub(super) fn runtime_named_comparator_wrapper_args(
+    ctx: &LoweringContext<'_, '_>,
+    args: &[Expr],
+) -> Vec<Expr> {
+    runtime_named_comparator_wrapper(ctx, args).unwrap_or_else(|| args.to_vec())
+}
+
 fn runtime_named_comparator_wrapper(
     ctx: &LoweringContext<'_, '_>,
     args: &[Expr],
 ) -> Option<Vec<Expr>> {
     use crate::synthetic_class::{closure, e_var, s_return};
     let callback = args.get(1)?;
+    // A literal naming a builtin (`uasort($a, 'strcmp')`) becomes that builtin's first-class
+    // callable, the form the backend links a wrapper for (see `builtin_string_callbacks_as_first_class`).
+    if let ExprKind::StringLiteral(function) = &callback.kind {
+        if crate::name_resolver::is_builtin_function(function) {
+            let key = crate::names::php_symbol_key(function.trim_start_matches('\\'));
+            if crate::builtins::registry::first_class_callable_rejection(&key).is_none()
+                && crate::types::first_class_callable_builtin_sig(&key).is_some()
+            {
+                let mut rewritten = args.to_vec();
+                rewritten[1] = Expr::new(
+                    ExprKind::FirstClassCallable(crate::parser::ast::CallableTarget::Function(
+                        crate::names::Name::from(function.clone()),
+                    )),
+                    callback.span,
+                );
+                return Some(rewritten);
+            }
+        }
+    }
     let ExprKind::Variable(name) = &callback.kind else {
         return None;
     };

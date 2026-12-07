@@ -410,13 +410,15 @@ const ARRAY_UNIQUE_ASSOC_MIXED_SRC: &str = r#"<?php
 function __elephc_array_unique_assoc_mixed(array $values): array {
     $seen = ["__elephc_seed" => true];
     unset($seen["__elephc_seed"]);
-    $result = ["__elephc_seed" => null];
-    unset($result["__elephc_seed"]);
+    // The result starts as a copy and drops the repeats: the copy moves every reference cell of
+    // a kept element with it, where `$result[$key] = $value` would copy the value out of its cell.
+    $result = $values;
     foreach ($values as $key => $value) {
         $comparison = (string) $value;
-        if (!isset($seen[$comparison])) {
+        if (isset($seen[$comparison])) {
+            unset($result[$key]);
+        } else {
             $seen[$comparison] = true;
-            $result[$key] = $value;
         }
     }
     return $result;
@@ -467,6 +469,13 @@ function __elephc_array_intersect(array $left, array $right): mixed {
 /// Reverses a gradual array, renumbering integer keys while preserving string keys.
 const ARRAY_REVERSE_GRADUAL_SRC: &str = r#"<?php
 function __elephc_array_reverse_gradual(array $input): array {
+    // A reference cell moves with its element (php keeps `[&$x]` bound in the reversed copy); a
+    // plain copy would store the dereferenced value and drop the reference. The binding lives in
+    // its own function because a `&$input[$key]` anywhere in a body widens `$input` to a boxed
+    // array for every call, which leaked the objects of a plain `array<Object>`.
+    if (__elephc_array_has_refs($input)) {
+        return __elephc_array_reverse_gradual_refs($input);
+    }
     $keys = [];
     $values = [];
     foreach ($input as $key => $value) {
@@ -482,6 +491,21 @@ function __elephc_array_reverse_gradual(array $input): array {
             $result[$key] = $values[$position];
         } else {
             $result[] = $values[$position];
+        }
+    }
+    return $result;
+}
+function __elephc_array_reverse_gradual_refs(array $input): array {
+    $keys = array_keys($input);
+    $result = [];
+    $position = count($keys);
+    while ($position > 0) {
+        $position--;
+        $key = $keys[$position];
+        if (is_string($key)) {
+            $result[$key] = &$input[$key];
+        } else {
+            $result[] = &$input[$key];
         }
     }
     return $result;
@@ -728,47 +752,46 @@ function __elephc_uasort_mixed(array &$values, callable $callback): bool {
     foreach ($values as $key => $value) {
         $keys[] = $key;
     }
-    $count = count($keys);
-    $outer = $count;
-    while ($outer > 1) {
-        $inner = 0;
-        while ($inner + 1 < $outer) {
-            $next = $inner + 1;
-            if ($callback($values[$keys[$inner]], $values[$keys[$next]]) > 0) {
-                $temporary = $keys[$inner];
-                $keys[$inner] = $keys[$next];
-                $keys[$next] = $temporary;
-            }
-            $inner++;
-        }
-        $outer--;
+    $order = __elephc_zs_order(array_values($values), $callback, "uasort");
+    $ordered = [];
+    foreach ($order as $position) {
+        $ordered[] = $keys[$position];
     }
+    $keys = $ordered;
+    // Binding by reference moves each element's reference cell with its key; a plain copy would
+    // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
     unset($sorted["__elephc_seed"]);
+    $byref = __elephc_array_has_refs($values);
     foreach ($keys as $key) {
-        $sorted[$key] = $values[$key];
+        if ($byref) {
+            $sorted[$key] = &$values[$key];
+        } else {
+            $sorted[$key] = $values[$key];
+        }
     }
     $values = $sorted;
     return true;
 }
 
 function __elephc_usort_mixed(array &$values, callable $callback): bool {
-    $values = array_values($values);
-    $count = count($values);
-    $outer = $count;
-    while ($outer > 1) {
-        $inner = 0;
-        while ($inner + 1 < $outer) {
-            $next = $inner + 1;
-            if ($callback($values[$inner], $values[$next]) > 0) {
-                $temporary = $values[$inner];
-                $values[$inner] = $values[$next];
-                $values[$next] = $temporary;
-            }
-            $inner++;
+    // The comparator sees the original array, as in php (which sorts a copy): `$values` is
+    // renumbered only once the order is known.
+    $list = array_values($values);
+    $order = __elephc_zs_order($list, $callback, "usort");
+    $values = $list;
+    // Binding by reference moves each element's reference cell to its new place; swapping the
+    // values in `$values` would write through the cells instead.
+    $sorted = [];
+    $byref = __elephc_array_has_refs($values);
+    foreach ($order as $index) {
+        if ($byref) {
+            $sorted[] = &$values[$index];
+        } else {
+            $sorted[] = $values[$index];
         }
-        $outer--;
     }
+    $values = $sorted;
     return true;
 }
 
@@ -777,25 +800,23 @@ function __elephc_uksort_mixed(array &$values, callable $callback): bool {
     foreach ($values as $key => $value) {
         $keys[] = $key;
     }
-    $count = count($keys);
-    $outer = $count;
-    while ($outer > 1) {
-        $inner = 0;
-        while ($inner + 1 < $outer) {
-            $next = $inner + 1;
-            if ($callback($keys[$inner], $keys[$next]) > 0) {
-                $temporary = $keys[$inner];
-                $keys[$inner] = $keys[$next];
-                $keys[$next] = $temporary;
-            }
-            $inner++;
-        }
-        $outer--;
+    $order = __elephc_zs_order($keys, $callback, "uksort");
+    $ordered = [];
+    foreach ($order as $position) {
+        $ordered[] = $keys[$position];
     }
+    $keys = $ordered;
+    // Binding by reference moves each element's reference cell with its key; a plain copy would
+    // write the dereferenced value and drop the reference.
     $sorted = ["__elephc_seed" => null];
     unset($sorted["__elephc_seed"]);
+    $byref = __elephc_array_has_refs($values);
     foreach ($keys as $key) {
-        $sorted[$key] = $values[$key];
+        if ($byref) {
+            $sorted[$key] = &$values[$key];
+        } else {
+            $sorted[$key] = $values[$key];
+        }
     }
     $values = $sorted;
     return true;

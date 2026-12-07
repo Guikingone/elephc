@@ -116,10 +116,10 @@ pub(crate) fn lower_scandir(ctx: &mut FunctionContext<'_>, inst: &Instruction) -
     }
 
     ctx.emitter.label(&sort_ascending);
-    emit_scandir_string_sort(ctx, "__rt_sort_str");
+    emit_scandir_string_sort(ctx, "__rt_sort_str_bytes");
     abi::emit_jump(ctx.emitter, &done);
     ctx.emitter.label(&sort_descending);
-    emit_scandir_string_sort(ctx, "__rt_rsort_str");
+    emit_scandir_string_sort(ctx, "__rt_rsort_str_bytes");
     ctx.emitter.label(&done);
     store_if_result(ctx, inst)
 }

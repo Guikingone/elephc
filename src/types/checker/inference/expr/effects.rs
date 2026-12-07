@@ -1550,7 +1550,7 @@ impl Checker {
             };
             if param_index >= regular_param_count
                 || !signature.ref_params.get(param_index).copied().unwrap_or(false)
-                || !matches!(place.kind, ExprKind::Variable(_))
+                || !matches!(place.kind, ExprKind::Variable(_) | ExprKind::PropertyAccess { .. })
                 || !place.span.identifies_a_node()
             {
                 continue;
@@ -1558,7 +1558,14 @@ impl Checker {
             let Some((param, _)) = signature.params.get(param_index) else {
                 continue;
             };
-            if self.ref_param_is_property_bound(callee_scope, param) {
+            // A promoted by-reference constructor parameter binds its property like an explicit
+            // `$this->p = &$p`, but the parser models it as a by-reference PROPERTY, so the
+            // body scan behind `ref_param_is_property_bound` has no reference pair to find.
+            let promoted_constructor_param = callee_scope
+                .and_then(|scope| scope.strip_suffix("::__construct"))
+                .and_then(|class| self.classes.get(class))
+                .is_some_and(|info| info.promoted_properties.contains(param));
+            if promoted_constructor_param || self.ref_param_is_property_bound(callee_scope, param) {
                 self.property_bound_promotion_sites
                     .insert((self.current_loop_storage_scope.clone(), place.span));
             }

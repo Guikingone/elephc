@@ -23,13 +23,16 @@
 use crate::optimize::reachability::PreludeInventory;
 use crate::parser::ast::{Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
-    e_array, e_call, e_concat_all, e_int, e_new, e_not, e_post_inc, e_str, e_var, function,
-    php_semantics_declarations, s_array_assign, s_array_push, s_assign, s_expr, s_foreach, s_if,
+    e_array, e_bool, e_call, e_concat_all, e_int, e_new, e_not, e_post_inc, e_str, e_var, function,
+    php_semantics_declarations, s_assign, s_bind_or_copy, s_dispatch_unless_any, s_expr, s_foreach, s_if,
     s_return, s_throw, t_array, t_mixed,
 };
 
 /// The operand check every helper runs before merging.
 const REQUIRE_ARRAY_NAME: &str = "__elephc_array_merge_require_array";
+
+/// The native two-list merge the two-operand helper opens with.
+const PACKED_MERGE_NAME: &str = "__elephc_array_merge_packed";
 
 /// Reserved function name used for gradual `array_merge()` calls.
 pub(crate) const GRADUAL_ARRAY_MERGE_NAME: &str = "__elephc_array_merge_gradual";
@@ -59,12 +62,18 @@ pub(crate) fn declarations() -> Program {
     php_semantics_declarations(|| {
         vec![
             require_array(),
-            fixed_arity(GRADUAL_ARRAY_MERGE_NAME, 2),
-            fixed_arity(GRADUAL_ARRAY_MERGE_THREE_NAME, 3),
-            fixed_arity(GRADUAL_ARRAY_MERGE_FIVE_NAME, 5),
-            fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6),
-            first_and_spread(),
-            only_spread(),
+            fixed_arity(GRADUAL_ARRAY_MERGE_NAME, 2, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_NAME, 2, true),
+            fixed_arity(GRADUAL_ARRAY_MERGE_THREE_NAME, 3, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_THREE_NAME, 3, true),
+            fixed_arity(GRADUAL_ARRAY_MERGE_FIVE_NAME, 5, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_FIVE_NAME, 5, true),
+            fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6, false),
+            fixed_arity(GRADUAL_ARRAY_MERGE_SIX_NAME, 6, true),
+            first_and_spread(false),
+            first_and_spread(true),
+            only_spread(false),
+            only_spread(true),
         ]
     })
 }
@@ -101,32 +110,60 @@ fn check_operand(operand: Expr, position: Expr) -> Stmt {
 
 /// `foreach ($<source> as $key => $value) { if (is_int($key)) { $merged[] = $value; } else {
 /// $merged[$key] = $value; } }`: php's merge rule, renumbering integer keys and keeping string
-/// keys (a later one wins).
-fn merge_into(source: Expr) -> Stmt {
+/// keys (a later one wins). `byref` builds the `_refs` twin: each entry is bound by reference
+/// (`$merged[] = &$<source>[$key]`) so a reference element stays one, as in php.
+fn merge_into(source: &str, byref: bool) -> Stmt {
     s_foreach(
-        source,
+        e_var(source),
         Some("key"),
         "value",
         vec![s_if(
             e_call("is_int", vec![e_var("key")]),
-            vec![s_array_push("merged", e_var("value"))],
+            vec![s_bind_or_copy(byref, "merged", None, source, e_var("key"), e_var("value"))],
             vec![],
-            Some(vec![s_array_assign("merged", e_var("key"), e_var("value"))]),
+            Some(vec![s_bind_or_copy(
+                byref,
+                "merged",
+                Some(e_var("key")),
+                source,
+                e_var("key"),
+                e_var("value"),
+            )]),
         )],
     )
 }
 
 /// `<name>(mixed $first, ..., mixed $<arity-th>): array`: checks every operand, then merges them
 /// in order.
-fn fixed_arity(name: &str, arity: usize) -> Stmt {
+fn fixed_arity(name: &str, arity: usize, byref: bool) -> Stmt {
     let operands = &POSITION_NAMES[..arity];
-    let mut body: Vec<Stmt> = operands
-        .iter()
-        .zip(1..)
-        .map(|(operand, position)| check_operand(e_var(operand), e_int(position)))
-        .collect();
+    let refs_name = format!("{name}_refs");
+    let name = if byref { refs_name.as_str() } else { name };
+    let mut body: Vec<Stmt> = Vec::new();
+    if arity == 2 && !byref {
+        // Two packed lists merge natively; the helper answers null for everything else (hashes,
+        // boxed slots holding a reference, lists of different layouts), which the loops below decide.
+        body.push(s_assign(
+            "packed",
+            e_call(PACKED_MERGE_NAME, vec![e_var("first"), e_var("second")]),
+        ));
+        body.push(s_if(
+            e_not(e_call("is_null", vec![e_var("packed")])),
+            vec![s_return(e_var("packed"))],
+            vec![],
+            None,
+        ));
+    }
+    body.extend(
+        operands
+            .iter()
+            .zip(1..)
+            .map(|(operand, position)| check_operand(e_var(operand), e_int(position))),
+    );
+    // An operand holding a reference hands the call to the `_refs` twin, which binds the entries.
+    body.push(s_dispatch_unless_any(byref, operands, &refs_name, operands));
     body.push(s_assign("merged", e_array(vec![])));
-    body.extend(operands.iter().map(|operand| merge_into(e_var(operand))));
+    body.extend(operands.iter().map(|operand| merge_into(operand, byref)));
     body.push(s_return(e_var("merged")));
     operands
         .iter()
@@ -137,7 +174,7 @@ fn fixed_arity(name: &str, arity: usize) -> Stmt {
 }
 
 /// The loop over a spread operand's arrays: each is checked at its 1-based position, then merged.
-fn merge_each_spread_array(spread: &str) -> Stmt {
+fn merge_each_spread_array(spread: &str, byref: bool) -> Stmt {
     s_foreach(
         e_var(spread),
         None,
@@ -145,42 +182,87 @@ fn merge_each_spread_array(spread: &str) -> Stmt {
         vec![
             s_expr(e_post_inc("position")),
             check_operand(e_var("array"), e_var("position")),
-            merge_into(e_var("array")),
+            merge_into("array", byref),
         ],
     )
 }
 
+/// The plain spread helper's hand-off to its `_refs` twin: `$refs = <first holds a reference>;
+/// foreach ($<spread> as $array) { if (is_array($array)) { if (__elephc_array_has_refs($array)) {
+/// $refs = true; } } } if ($refs) { return <twin>(<params>); }`. Same contract as
+/// `s_dispatch_unless_any`: a spread whose arrays hold no reference never runs a binding.
+fn spread_dispatch(first: Option<&str>, spread: &str, refs_name: &str, params: &[&str]) -> Vec<Stmt> {
+    let initial = match first {
+        Some(first) => e_call("__elephc_array_has_refs", vec![e_var(first)]),
+        None => e_bool(false),
+    };
+    vec![
+        s_assign("refs", initial),
+        s_foreach(
+            e_var(spread),
+            None,
+            "operand",
+            vec![s_if(
+                e_call("is_array", vec![e_var("operand")]),
+                vec![s_if(
+                    e_call("__elephc_array_has_refs", vec![e_var("operand")]),
+                    vec![s_assign("refs", e_bool(true))],
+                    vec![],
+                    None,
+                )],
+                vec![],
+                None,
+            )],
+        ),
+        s_if(
+            e_var("refs"),
+            vec![s_return(e_call(refs_name, params.iter().map(|p| e_var(p)).collect()))],
+            vec![],
+            None,
+        ),
+    ]
+}
+
 /// `__elephc_array_merge_gradual_spread(mixed $first, mixed $rest): array`, for
-/// `array_merge($first, ...$rest)`.
-fn first_and_spread() -> Stmt {
-    function(GRADUAL_ARRAY_MERGE_SPREAD_NAME)
+/// `array_merge($first, ...$rest)`. `byref` builds the `_refs` twin.
+fn first_and_spread(byref: bool) -> Stmt {
+    let refs_name = format!("{GRADUAL_ARRAY_MERGE_SPREAD_NAME}_refs");
+    let name = if byref { refs_name.as_str() } else { GRADUAL_ARRAY_MERGE_SPREAD_NAME };
+    let mut body = vec![check_operand(e_var("first"), e_int(1))];
+    if !byref {
+        body.extend(spread_dispatch(Some("first"), "rest", &refs_name, &["first", "rest"]));
+    }
+    body.extend([
+        s_assign("position", e_int(1)),
+        s_assign("merged", e_array(vec![])),
+        merge_into("first", byref),
+        merge_each_spread_array("rest", byref),
+        s_return(e_var("merged")),
+    ]);
+    function(name)
         .param("first", t_mixed())
         .param("rest", t_mixed())
         .returns(t_array())
-        .body(vec![
-            check_operand(e_var("first"), e_int(1)),
-            s_assign("position", e_int(1)),
-            s_assign("merged", e_array(vec![])),
-            merge_into(e_var("first")),
-            merge_each_spread_array("rest"),
-            s_return(e_var("merged")),
-        ])
+        .body(body)
         .build()
 }
 
 /// `__elephc_array_merge_gradual_only_spread(mixed $arrays): array`, for
-/// `array_merge(...$arrays)`.
-fn only_spread() -> Stmt {
-    function(GRADUAL_ARRAY_MERGE_ONLY_SPREAD_NAME)
-        .param("arrays", t_mixed())
-        .returns(t_array())
-        .body(vec![
-            s_assign("position", e_int(0)),
-            s_assign("merged", e_array(vec![])),
-            merge_each_spread_array("arrays"),
-            s_return(e_var("merged")),
-        ])
-        .build()
+/// `array_merge(...$arrays)`. `byref` builds the `_refs` twin.
+fn only_spread(byref: bool) -> Stmt {
+    let refs_name = format!("{GRADUAL_ARRAY_MERGE_ONLY_SPREAD_NAME}_refs");
+    let name = if byref { refs_name.as_str() } else { GRADUAL_ARRAY_MERGE_ONLY_SPREAD_NAME };
+    let mut body = Vec::new();
+    if !byref {
+        body.extend(spread_dispatch(None, "arrays", &refs_name, &["arrays"]));
+    }
+    body.extend([
+        s_assign("position", e_int(0)),
+        s_assign("merged", e_array(vec![])),
+        merge_each_spread_array("arrays", byref),
+        s_return(e_var("merged")),
+    ]);
+    function(name).param("arrays", t_mixed()).returns(t_array()).body(body).build()
 }
 
 /// Prepends the gradual `array_merge()` prelude when the program references `array_merge`.

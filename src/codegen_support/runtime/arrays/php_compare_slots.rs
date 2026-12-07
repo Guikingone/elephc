@@ -54,9 +54,31 @@ fn emit_mixed_sort_scalar_guard(emitter: &mut Emitter) {
             emitter.label("__rt_mixed_sort_scalar_scan");
             emitter.instruction("cmp x10, x9");                                 // have all live Mixed slots been validated?
             emitter.instruction("b.hs __rt_mixed_sort_scalar_done");            // return once every runtime tag is supported
-            emitter.instruction("ldr x12, [x11, x10, lsl #3]");                 // load the boxed Mixed cell pointer for this slot
-            emitter.instruction("ldr x12, [x12]");                              // read the cell's runtime value tag
-            emitter.instruction("cmp x12, #3");                                 // are int, string, float, or bool semantics sufficient?
+            emitter.instruction("ldr x14, [x11, x10, lsl #3]");                 // load the boxed Mixed cell pointer for this slot
+            emitter.label("__rt_mixed_sort_scalar_peel");
+            emitter.instruction("ldr x12, [x14]");                              // read the cell's runtime value tag
+            emitter.instruction("cmp x12, #7");                                 // does this box wrap another Mixed value?
+            emitter.instruction("b.ne __rt_mixed_sort_scalar_unwrapped");       // no: classify it as stored
+            emitter.instruction("ldr x14, [x14, #8]");                          // follow the nested box
+            emitter.instruction("cbz x14, __rt_mixed_sort_scalar_next");        // a null nested box reads as null
+            emitter.instruction("b __rt_mixed_sort_scalar_peel");               // classify the inner value
+            emitter.label("__rt_mixed_sort_scalar_unwrapped");
+            emitter.instruction("cmp x12, #12");                                // is the slot a reference marker (tags 12 and 13)?
+            emitter.instruction("b.lo __rt_mixed_sort_scalar_checks");          // plain values are checked as stored
+            emitter.instruction("cmp x12, #13");                                // the local marker?
+            emitter.instruction("b.hi __rt_mixed_sort_scalar_checks");          // any other marker tag fails the checks below
+            emitter.instruction("ldr x13, [x14, #8]");                          // the shared reference cell the element owns a share of
+            emitter.instruction("ldr x12, [x14, #16]");                         // the runtime tag of the value the cell stores
+            emitter.instruction("cmp x12, #7");                                 // does the cell hold a boxed Mixed handle?
+            emitter.instruction("b.ne __rt_mixed_sort_scalar_typed_ref");       // typed cells store the payload in place
+            emitter.instruction("ldr x14, [x13]");                              // the referenced value box
+            emitter.instruction("cbz x14, __rt_mixed_sort_scalar_next");        // an unset cell reads as null
+            emitter.instruction("b __rt_mixed_sort_scalar_peel");               // check the referenced value like a plain one
+            emitter.label("__rt_mixed_sort_scalar_typed_ref");
+            emitter.instruction("cmp x12, #6");                                 // a typed cell holding an object has no box to inspect
+            emitter.instruction("b.eq __rt_mixed_sort_non_scalar");             // fail closed
+            emitter.label("__rt_mixed_sort_scalar_checks");
+            emitter.instruction("cmp x12, #3");                               // are int, string, float, or bool semantics sufficient?
             emitter.instruction("b.ls __rt_mixed_sort_scalar_next");            // accept runtime scalar tags 0 through 3
             emitter.instruction("cmp x12, #8");                                 // is this value PHP null?
             emitter.instruction("b.eq __rt_mixed_sort_scalar_next");            // null is a supported scalar comparison operand
@@ -67,8 +89,7 @@ fn emit_mixed_sort_scalar_guard(emitter: &mut Emitter) {
             emitter.instruction("cmp x12, #6");                                 // is this value an object?
             emitter.instruction("b.ne __rt_mixed_sort_non_scalar");             // reject containers, resources, and callables
             // -- objects sort only through a reviewed internal comparison adapter --
-            emitter.instruction("ldr x12, [x11, x10, lsl #3]");                 // reload this slot's boxed Mixed cell
-            emitter.instruction("ldr x12, [x12, #8]");                          // load the object pointer from the cell payload
+            emitter.instruction("ldr x12, [x14, #8]");                       // load the object pointer from the cell payload
             emitter.instruction("ldr x12, [x12]");                              // load the object's runtime class id
             abi::emit_symbol_address(emitter, "x13", "_class_compare_ptrs");    // resolve the per-class comparison adapter table
             emitter.instruction("ldr x13, [x13, x12, lsl #3]");                 // read this class's comparison adapter
@@ -98,9 +119,33 @@ fn emit_mixed_sort_scalar_guard(emitter: &mut Emitter) {
             emitter.label("__rt_mixed_sort_scalar_scan_x86");
             emitter.instruction("cmp rdx, rcx");                                // have all live Mixed slots been validated?
             emitter.instruction("jae __rt_mixed_sort_scalar_done_x86");         // return once every runtime tag is supported
-            emitter.instruction("mov r9, QWORD PTR [r8 + rdx * 8]");            // load the boxed Mixed cell pointer for this slot
-            emitter.instruction("mov r9, QWORD PTR [r9]");                      // read the cell's runtime value tag
-            emitter.instruction("cmp r9, 3");                                   // are int, string, float, or bool semantics sufficient?
+            emitter.instruction("mov r11, QWORD PTR [r8 + rdx * 8]");           // load the boxed Mixed cell pointer for this slot
+            emitter.label("__rt_mixed_sort_scalar_peel_x86");
+            emitter.instruction("mov r9, QWORD PTR [r11]");                     // read the cell's runtime value tag
+            emitter.instruction("cmp r9, 7");                                   // does this box wrap another Mixed value?
+            emitter.instruction("jne __rt_mixed_sort_scalar_unwrapped_x86");    // no: classify it as stored
+            emitter.instruction("mov r11, QWORD PTR [r11 + 8]");                // follow the nested box
+            emitter.instruction("test r11, r11");                               // a null nested box reads as null
+            emitter.instruction("jz __rt_mixed_sort_scalar_next_x86");          // accept it
+            emitter.instruction("jmp __rt_mixed_sort_scalar_peel_x86");         // classify the inner value
+            emitter.label("__rt_mixed_sort_scalar_unwrapped_x86");
+            emitter.instruction("cmp r9, 12");                                  // is the slot a reference marker (tags 12 and 13)?
+            emitter.instruction("jb __rt_mixed_sort_scalar_checks_x86");        // plain values are checked as stored
+            emitter.instruction("cmp r9, 13");                                  // the local marker?
+            emitter.instruction("ja __rt_mixed_sort_scalar_checks_x86");        // any other marker tag fails the checks below
+            emitter.instruction("mov r10, QWORD PTR [r11 + 8]");                // the shared reference cell the element owns a share of
+            emitter.instruction("mov r9, QWORD PTR [r11 + 16]");                // the runtime tag of the value the cell stores
+            emitter.instruction("cmp r9, 7");                                   // does the cell hold a boxed Mixed handle?
+            emitter.instruction("jne __rt_mixed_sort_scalar_typed_ref_x86");    // typed cells store the payload in place
+            emitter.instruction("mov r11, QWORD PTR [r10]");                    // the referenced value box
+            emitter.instruction("test r11, r11");                               // an unset cell reads as null
+            emitter.instruction("jz __rt_mixed_sort_scalar_next_x86");          // null sorts as a scalar
+            emitter.instruction("jmp __rt_mixed_sort_scalar_peel_x86");         // check the referenced value like a plain one
+            emitter.label("__rt_mixed_sort_scalar_typed_ref_x86");
+            emitter.instruction("cmp r9, 6");                                   // a typed cell holding an object has no box to inspect
+            emitter.instruction("je __rt_mixed_sort_non_scalar_x86");           // fail closed
+            emitter.label("__rt_mixed_sort_scalar_checks_x86");
+            emitter.instruction("cmp r9, 3");                                 // are int, string, float, or bool semantics sufficient?
             emitter.instruction("jbe __rt_mixed_sort_scalar_next_x86");         // accept runtime scalar tags 0 through 3
             emitter.instruction("cmp r9, 8");                                   // is this value PHP null?
             emitter.instruction("je __rt_mixed_sort_scalar_next_x86");          // null is a supported scalar comparison operand
@@ -111,8 +156,7 @@ fn emit_mixed_sort_scalar_guard(emitter: &mut Emitter) {
             emitter.instruction("cmp r9, 6");                                   // is this value an object?
             emitter.instruction("jne __rt_mixed_sort_non_scalar_x86");          // reject containers, resources, and callables
             // -- objects sort only through a reviewed internal comparison adapter --
-            emitter.instruction("mov r9, QWORD PTR [r8 + rdx * 8]");            // reload this slot's boxed Mixed cell
-            emitter.instruction("mov r9, QWORD PTR [r9 + 8]");                  // load the object pointer from the cell payload
+            emitter.instruction("mov r9, QWORD PTR [r11 + 8]");                 // load the object pointer from the cell payload
             emitter.instruction("mov r9, QWORD PTR [r9]");                      // load the object's runtime class id
             abi::emit_symbol_address(emitter, "r10", "_class_compare_ptrs");    // resolve the per-class comparison adapter table
             emitter.instruction("cmp QWORD PTR [r10 + r9 * 8], 0");             // does this class declare a comparison adapter?
@@ -240,11 +284,30 @@ pub fn emit_hash_sort_require_scalars(emitter: &mut Emitter) {
             emitter.label("__rt_hash_sort_scalar_reference");
             emitter.instruction("ldr x16, [x13, #24]");                         // load the managed reference cell
             emitter.instruction("ldr x16, [x16]");                              // read the boxed Mixed value the cell owns
-            emitter.instruction("ldr x15, [x16]");                              // read the comparable runtime tag
-            emitter.instruction("b __rt_hash_sort_scalar_classify");            // classify the dereferenced value
+            emitter.instruction("b __rt_hash_sort_scalar_peel");                // classify the referenced box
             emitter.label("__rt_hash_sort_scalar_boxed");
             emitter.instruction("ldr x16, [x13, #24]");                         // load the boxed Mixed cell pointer
+            emitter.label("__rt_hash_sort_scalar_peel");
+            emitter.instruction("cbz x16, __rt_hash_sort_scalar_next");         // an unset box reads as null
             emitter.instruction("ldr x15, [x16]");                              // read the comparison tag from the cell
+            emitter.instruction("cmp x15, #7");                                 // does this box wrap another Mixed value?
+            emitter.instruction("b.ne __rt_hash_sort_scalar_marker");           // no: look for a reference marker
+            emitter.instruction("ldr x16, [x16, #8]");                          // follow the nested box
+            emitter.instruction("b __rt_hash_sort_scalar_peel");                // classify the inner value
+            emitter.label("__rt_hash_sort_scalar_marker");
+            emitter.instruction("sub x17, x15, #12");                           // tags 12 and 13 are the array reference markers
+            emitter.instruction("cmp x17, #1");                                 // is this box a reference marker?
+            emitter.instruction("b.hi __rt_hash_sort_scalar_classify");         // a plain value is classified as stored
+            emitter.instruction("ldr x14, [x16, #16]");                         // the runtime tag of the value the marker's cell stores
+            emitter.instruction("cmp x14, #7");                                 // does the cell hold a boxed Mixed handle?
+            emitter.instruction("b.ne __rt_hash_sort_scalar_typed_ref");        // typed cells store the payload in place
+            emitter.instruction("ldr x14, [x16, #8]");                          // the shared reference cell
+            emitter.instruction("ldr x16, [x14]");                              // the referenced value box
+            emitter.instruction("b __rt_hash_sort_scalar_peel");                // classify the referenced value
+            emitter.label("__rt_hash_sort_scalar_typed_ref");
+            emitter.instruction("mov x15, x14");                                // classify the cell's own tag
+            emitter.instruction("cmp x15, #6");                                 // a typed cell holding an object has no box to inspect
+            emitter.instruction("b.eq __rt_hash_sort_scalar_non_scalar");       // fail closed
             emitter.label("__rt_hash_sort_scalar_classify");
             emitter.instruction("cmp x15, #3");                                 // are int, string, float, or bool semantics sufficient?
             emitter.instruction("b.ls __rt_hash_sort_scalar_next");             // accept runtime scalar tags 0 through 3
@@ -300,11 +363,31 @@ pub fn emit_hash_sort_require_scalars(emitter: &mut Emitter) {
             emitter.label("__rt_hash_sort_scalar_reference_x86");
             emitter.instruction("mov rdx, QWORD PTR [r10 + 24]");               // load the managed reference cell
             emitter.instruction("mov rdx, QWORD PTR [rdx]");                    // read the boxed Mixed value the cell owns
-            emitter.instruction("mov r11, QWORD PTR [rdx]");                    // read the comparable runtime tag
-            emitter.instruction("jmp __rt_hash_sort_scalar_classify_x86");      // classify the dereferenced value
+            emitter.instruction("jmp __rt_hash_sort_scalar_peel_x86");          // classify the referenced box
             emitter.label("__rt_hash_sort_scalar_boxed_x86");
             emitter.instruction("mov rdx, QWORD PTR [r10 + 24]");               // load the boxed Mixed cell pointer
+            emitter.label("__rt_hash_sort_scalar_peel_x86");
+            emitter.instruction("test rdx, rdx");                               // an unset box reads as null
+            emitter.instruction("jz __rt_hash_sort_scalar_next_x86");           // accept it
             emitter.instruction("mov r11, QWORD PTR [rdx]");                    // read the comparison tag from the cell
+            emitter.instruction("cmp r11, 7");                                  // does this box wrap another Mixed value?
+            emitter.instruction("jne __rt_hash_sort_scalar_marker_x86");        // no: look for a reference marker
+            emitter.instruction("mov rdx, QWORD PTR [rdx + 8]");                // follow the nested box
+            emitter.instruction("jmp __rt_hash_sort_scalar_peel_x86");          // classify the inner value
+            emitter.label("__rt_hash_sort_scalar_marker_x86");
+            emitter.instruction("lea rax, [r11 - 12]");                         // tags 12 and 13 are the array reference markers
+            emitter.instruction("cmp rax, 1");                                  // is this box a reference marker?
+            emitter.instruction("ja __rt_hash_sort_scalar_classify_x86");       // a plain value is classified as stored
+            emitter.instruction("mov rsi, QWORD PTR [rdx + 16]");               // the runtime tag of the value the marker's cell stores
+            emitter.instruction("cmp rsi, 7");                                  // does the cell hold a boxed Mixed handle?
+            emitter.instruction("jne __rt_hash_sort_scalar_typed_ref_x86");     // typed cells store the payload in place
+            emitter.instruction("mov rax, QWORD PTR [rdx + 8]");                // the shared reference cell
+            emitter.instruction("mov rdx, QWORD PTR [rax]");                    // the referenced value box
+            emitter.instruction("jmp __rt_hash_sort_scalar_peel_x86");          // classify the referenced value
+            emitter.label("__rt_hash_sort_scalar_typed_ref_x86");
+            emitter.instruction("mov r11, rsi");                                // classify the cell's own tag
+            emitter.instruction("cmp r11, 6");                                  // a typed cell holding an object has no box to inspect
+            emitter.instruction("je __rt_hash_sort_scalar_non_scalar_x86");     // fail closed
             emitter.label("__rt_hash_sort_scalar_classify_x86");
             emitter.instruction("cmp r11, 3");                                  // are int, string, float, or bool semantics sufficient?
             emitter.instruction("jbe __rt_hash_sort_scalar_next_x86");          // accept runtime scalar tags 0 through 3

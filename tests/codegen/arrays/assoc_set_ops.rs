@@ -640,6 +640,117 @@ foreach ($b as $v) { echo $v; }
     assert_eq!(out, "122|102021");
 }
 
+/// `array_multisort()` over one array, sort flags, three arrays, string and numeric comparisons, a
+/// property, a hash (string keys kept, integer keys renumbered), a literal flag and unequal sizes.
+/// The expected text is `php -n`'s output for the same program: the two former error tests
+/// (`array_multisort($a)` "takes exactly 2 arguments", `array_multisort($a, 5)` "could not be
+/// passed by reference") pinned refusals php does not make.
+#[test]
+fn test_array_multisort_arrays_and_flags_as_php() {
+    let out = compile_and_run(
+        r#"<?php
+class Holder { public $list = [3, 1, 2]; }
+function show($label, ...$arrays) { echo $label, ": "; foreach ($arrays as $a) { echo json_encode($a), " "; } echo "\n"; }
+$a = [3, 1, 2]; array_multisort($a); show("one", $a);
+$a = [3, 1, 2]; array_multisort($a, SORT_DESC); show("desc", $a);
+$a = [3, 1, 2]; $b = ["c", "a", "b"]; array_multisort($a, SORT_DESC, $b); show("two-desc", $a, $b);
+$a = [1, 1, 2]; $b = [3, 1, 2]; $c = ["x", "y", "z"]; array_multisort($a, $b, $c); show("three", $a, $b, $c);
+$a = [1, 1, 2]; $b = [3, 1, 2]; array_multisort($a, SORT_ASC, $b, SORT_DESC); show("flags", $a, $b);
+$a = ["b" => 2, "a" => 1, 5 => 0]; array_multisort($a); show("assoc", $a);
+$a = ["10", "9", "2"]; array_multisort($a, SORT_STRING); show("string", $a);
+$a = ["b", "A", "c"]; array_multisort($a, SORT_STRING | SORT_FLAG_CASE); show("case", $a);
+$k = [3, 1]; $v = ["c", "a"]; echo array_multisort($k, SORT_ASC, SORT_NUMERIC, $v) ? "ok\n" : "no\n"; show("numeric", $k, $v);
+$o = new Holder; array_multisort($o->list); show("prop", $o->list);
+try { $a = [1, 2]; $b = [1]; array_multisort($a, SORT_ASC, $b); } catch (ValueError $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+$a = [2, 1]; array_multisort($a, 5); show("lit5", $a);
+"#,
+    );
+    assert_eq!(
+        out,
+        "one: [1,2,3] \ndesc: [3,2,1] \ntwo-desc: [3,2,1] [\"c\",\"b\",\"a\"] \n\
+three: [1,1,2] [1,3,2] [\"y\",\"x\",\"z\"] \nflags: [1,1,2] [3,1,2] \n\
+assoc: {\"0\":0,\"a\":1,\"b\":2} \nstring: [\"10\",\"2\",\"9\"] \ncase: [\"A\",\"b\",\"c\"] \n\
+ok\nnumeric: [1,3] [\"a\",\"c\"] \nprop: [1,2,3] \nValueError: Array sizes are inconsistent\n\
+lit5: [1,2] \n"
+    );
+}
+
+/// Two operands the native integer sorter cannot take: an integer flag in a variable, a hash with a
+/// list, float and string lists, and two properties. Expected text is `php -n`'s output.
+#[test]
+fn test_array_multisort_two_operands_beyond_integer_lists_as_php() {
+    let out = compile_and_run(
+        r#"<?php
+class H { public $a = [3, 1, 2]; public $b = ["c", "a", "b"]; }
+$a = [2, 1]; $b = 5; var_dump(array_multisort($a, $b)); echo implode(",", $a), "\n";
+$h = ["x" => 3, "y" => 1]; $s = ["p", "q"]; var_dump(array_multisort($h, $s)); echo json_encode($h), json_encode($s), "\n";
+$f = [2.5, 1.5]; $g = ["b", "a"]; array_multisort($f, $g); echo json_encode($f), json_encode($g), "\n";
+$o = new H; array_multisort($o->a, $o->b); echo json_encode($o->a), json_encode($o->b), "\n";
+$st = ["b", "a"]; $it = [1, 2]; array_multisort($st, $it); echo json_encode($st), json_encode($it), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\n1,2\nbool(true)\n{\"y\":1,\"x\":3}[\"q\",\"p\"]\n[1.5,2.5][\"a\",\"b\"]\n\
+[1,2,3][\"a\",\"b\",\"c\"]\n[\"a\",\"b\"][2,1]\n"
+    );
+}
+
+/// Array elements as by-reference arguments: `array_multisort($m[0], $m[1])` and a user
+/// `function gather(&...$refs)` called with `$items['k']`. php binds each element by reference (the
+/// calls used to be refused); `php -n` prints the text asserted here.
+#[test]
+fn test_array_multisort_and_by_ref_variadic_element_arguments_as_php() {
+    let out = compile_and_run(
+        r#"<?php
+function gather(&...$refs) { foreach ($refs as &$r) { $r = $r * 2; } }
+$m = [[3, 1, 2], ["c", "a", "b"]];
+array_multisort($m[0], $m[1]);
+echo json_encode($m), "\n";
+$items = ['k' => 5, 'j' => 7];
+gather($items['k'], $items['j']);
+echo json_encode($items), "\n";
+"#,
+    );
+    assert_eq!(out, "[[1,2,3],[\"a\",\"b\",\"c\"]]\n{\"k\":10,\"j\":14}\n");
+}
+
+/// Hashes, which the old checker refused as "arguments must be indexed arrays": php sorts them,
+/// keeps string keys and renumbers integer keys. `php -n` prints the text asserted here.
+#[test]
+fn test_array_multisort_hash_operands_as_php() {
+    let out = compile_and_run(
+        r#"<?php
+$a = ['k' => 1]; $b = ['j' => 2]; var_dump(array_multisort($a, $b)); echo json_encode($a), json_encode($b), "\n";
+$h = ["b" => 2, "a" => 1]; $t = ["x" => "B", "y" => "A"]; array_multisort($h, $t); echo json_encode($h), json_encode($t), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\n{\"k\":1}{\"j\":2}\n{\"a\":1,\"b\":2}{\"y\":\"A\",\"x\":\"B\"}\n"
+    );
+}
+
+/// `array_multisort($a)` with one array: php returns true and sorts it (it was a compile error
+/// "takes exactly 2 arguments"). `php -n` prints `bool(true)` then `[1, 2]`.
+#[test]
+fn test_array_multisort_single_array_as_php() {
+    let out = compile_and_run(
+        "<?php $a = [2, 1]; var_dump(array_multisort($a)); echo implode(',', $a);",
+    );
+    assert_eq!(out, "bool(true)\n1,2");
+}
+
+/// `array_multisort($a, 5)`: php reads the literal as a sort flag (it was refused as "could not be
+/// passed by reference"). `php -n` prints `bool(true)` then `[1, 2]` for `[2, 1]`.
+#[test]
+fn test_array_multisort_literal_flag_as_php() {
+    let out = compile_and_run(
+        "<?php $a = [2, 1]; var_dump(array_multisort($a, 5)); echo implode(',', $a);",
+    );
+    assert_eq!(out, "bool(true)\n1,2");
+}
+
 /// Verifies array_replace() accepts scalar indexed-array inputs: the indexed first array is
 /// converted to an integer-keyed hash and the second array overwrites the matching index.
 /// Fixture: [10,20,30] replaced by {1:99} → 0:10 1:99 2:30.

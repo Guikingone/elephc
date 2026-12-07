@@ -222,7 +222,12 @@ impl Scanner<'_> {
             }
             ExprKind::Negate(e) | ExprKind::Not(e) | ExprKind::BitNot(e) | ExprKind::Throw(e)
             | ExprKind::Clone(e) | ExprKind::ErrorSuppress(e) | ExprKind::Print(e)
-            | ExprKind::Spread(e) | ExprKind::YieldFrom(e) => self.scan_expr(e),
+            | ExprKind::YieldFrom(e) => self.scan_expr(e),
+            ExprKind::Spread(e) => {
+                // A call argument spread over a Traversable is read through the spread helper.
+                self.record_callable(crate::spread_prelude::SPREAD_SOURCE_NAME);
+                self.scan_expr(e);
+            }
             // `ptr_cast<T>` may be the only mention of a packed or extern class `T`, and field
             // access through the resulting `ptr<T>` needs that class's layout at lowering time.
             ExprKind::PtrCast { target_type, expr: e } => {

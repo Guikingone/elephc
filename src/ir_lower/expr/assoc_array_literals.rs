@@ -381,8 +381,14 @@ pub(super) fn bind_reference_literal_entry(
             // The value slot is a dynamic alias (it may hold either a raw value or a cell),
             // so `LoadLocal` would project the payload. `LoadLocalRefCellPtr` reads the raw
             // managed-cell pointer without boxing the slot word.
+            // `is_ref_bound_local` is a lowering-order fact: an earlier literal in another
+            // branch may have promoted the variable, leaving its owner slot empty on this
+            // path. The promotion is idempotent at run time, so every path reaches a cell.
+            if !ctx.is_foreach_ref_local(name) {
+                ctx.promote_local_ref_cell(name, Some(span));
+            }
             let slot = ctx
-                .ref_cell_owner_slot(name)
+                .ref_cell_ptr_slot(name)
                 .or_else(|| ctx.local_slots.get(name).copied());
             if let Some(slot) = slot {
                 let cell = ctx.emit_value(

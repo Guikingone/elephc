@@ -146,8 +146,8 @@ def _check_backend_contracts(
         # procedural zip functions, all implemented by injected preludes. The closed-world
         # branch's preludes (proc_*, password_*, the array callback/lookup family,
         # hash_pbkdf2, get_class_vars) join this count: RE-DERIVE it from the regenerated
-        # registry, the audit prints the real total. 468 is main's count, without them.
-        "prelude": 468,
+        # registry, the audit prints the real total. 505 on this branch (main is 468, without them).
+        "prelude": 505,
         # Calls rewritten from their enclosing lexical function frame.
         "compiler-transform": 3,
         # The date/calendar procedural families the name resolver rewrites onto the

@@ -78,6 +78,22 @@ pub(super) fn begin_descriptor_unpack(
     DescriptorUnpackState { owner, hash_ty, next_index, named_seen }
 }
 
+/// Forgets the named entries seen so far: php rejects a positional entry only after a name from
+/// the SAME unpacked source, so a later source may supply positionals again.
+pub(super) fn reset_descriptor_unpack_named(
+    ctx: &mut LoweringContext<'_, '_>,
+    state: &DescriptorUnpackState,
+    span: Span,
+) {
+    store_expr_into_temp(
+        ctx,
+        &state.named_seen,
+        PhpType::Bool,
+        &Expr::new(ExprKind::BoolLiteral(false), span),
+        span,
+    );
+}
+
 /// Binds one positional value at the container's next integer key.
 pub(super) fn bind_descriptor_unpack_positional(
     ctx: &mut LoweringContext<'_, '_>,

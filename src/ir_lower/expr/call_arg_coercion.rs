@@ -4648,6 +4648,23 @@ pub(super) fn property_cell_serves_param(
         return false;
     }
     let boxed = |ty: PhpType| matches!(ty, PhpType::Mixed | PhpType::Union(_));
+    // A scalar-typed property bound to a scalar parameter keeps main's shape, a typed reference
+    // cell (`promote_local_property_ref_cell`) written back through the typed property store: php
+    // gives the reference the property's type source, so `int &$x` with `$x = "abc"` throws the
+    // `TypeError`, which the property's own untyped cell cannot enforce. Only a callee that KEEPS
+    // the reference (`__construct(private int &$total)`, recorded by the checker as a
+    // property-bound site) needs the shared cell.
+    if !boxed(param_ty.codegen_repr())
+        && super::ref_place_args::static_place_type(ctx, place).is_some_and(|ty| {
+            matches!(
+                ty.codegen_repr(),
+                PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::False
+            )
+        })
+        && !ctx.property_bound_promotion_is_authorized(place.span)
+    {
+        return false;
+    }
     boxed(param_ty.codegen_repr())
         || !super::ref_place_args::static_place_type(ctx, place)
             .is_some_and(|ty| boxed(ty.codegen_repr()))
@@ -4672,7 +4689,20 @@ fn typed_property_cell_is_the_argument(
         return false;
     }
     let Some((_, param_ty)) = sig.params.get(index) else { return false; };
-    let param_ty = param_ty.clone();
+    let mut param_ty = param_ty.clone();
+    // `?int &$x` over an `int` property: the scalar cell is the same raw word, and only the
+    // callee's null test differs. Symfony's `SessionBagProxy::__construct(?int &$usageIndex)` keeps
+    // a reference to `Session::$usageIndex`, which `AbstractSessionListener` reads back.
+    if let PhpType::Union(members) = &param_ty {
+        let mut inner = members.iter().filter(|member| !matches!(member, PhpType::Void | PhpType::Never));
+        if let (Some(only), None) = (inner.next(), inner.next()) {
+            if members.len() == 2
+                && matches!(only, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+            {
+                param_ty = only.clone();
+            }
+        }
+    }
     // `array` is declared as the union of the two array layouts.
     let array_like = |ty: &PhpType| matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. });
     let plain = match &param_ty {
@@ -5056,6 +5086,8 @@ fn lower_args_with_signature_planned(
     // A sorted list stored as an int-keyed hash unpacks its values, as the packed list did.
     let spread_bound = super::int_keyed_hash_adapters::spread_values_for_signature(ctx, sig, args);
     let args = spread_bound.as_deref().unwrap_or(args);
+    let traversable_bound = materialize_traversable_spreads(ctx, args);
+    let args = traversable_bound.as_deref().unwrap_or(args);
     if crate::func_args::sig_collects_surplus_args(sig) {
         if let Some(operands) = dynamic_spreads::lower_boxed_spread_args(ctx, sig, args, "", false) {
             return operands;
@@ -5503,7 +5535,7 @@ pub(super) fn emit_property_type_guard(
 /// Declared properties, `mixed`/union storage, and an untyped property with a recorded
 /// call-boundary type guard all need that temporary; an untyped property without a guard keeps
 /// its ordinary storage path.
-fn property_argument_is_declared(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
+pub(super) fn property_argument_is_declared(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
     let ExprKind::PropertyAccess { object, property } = &arg.kind else {
         return false;
     };

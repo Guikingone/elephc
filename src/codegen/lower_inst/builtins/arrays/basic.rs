@@ -790,8 +790,9 @@ pub(crate) fn lower_array_unique(ctx: &mut FunctionContext<'_>, inst: &Instructi
     // A BOXED element's slot holds a CELL POINTER, so the raw-word scan compared cell ADDRESSES:
     // two separately boxed `1`s never matched and `array_unique([1,"b",1,4])` answered `1,b,1,4`
     // where PHP answers `1,b,4`. `__rt_array_to_hash_unique` now recognizes the boxed value_type
-    // and compares those slots through `__rt_mixed_string_eq`, PHP's own `SORT_STRING` rule for
-    // this builtin, so the boxed shape lowers with the same helper as every other element type.
+    // and keys those slots by their string rendering in the helper's seen-set, PHP's own
+    // `SORT_STRING` rule for this builtin, so the boxed shape lowers with the same helper as every
+    // other element type.
     ctx.load_value_to_result(array)?;
     if ctx.emitter.target.arch == Arch::X86_64 {
         ctx.emitter.instruction("mov rdi, rax");                                // pass the source indexed-array pointer as the dedup helper argument

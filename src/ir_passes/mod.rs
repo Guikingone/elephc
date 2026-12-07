@@ -60,6 +60,7 @@ mod raw_promotable_loop;
 mod lazy_boxed_accumulator;
 mod branch_simplify;
 mod borrowed_receiver_roots;
+mod borrowed_mixed_params;
 mod receiver_local_roots;
 mod buffer_access;
 mod buffer_property_reuse;

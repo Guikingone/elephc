@@ -75,9 +75,19 @@ pub(crate) fn emit_json_encode_mixed(emitter: &mut Emitter, eval_bridge: bool) {
         "x0",
         "x9",
         "__rt_json_encode_mixed",
-        "__rt_json_encode_mixed_null",
+        "__rt_json_encode_mixed_typed_ref",
         "__rt_json_encode_mixed",
     );                                                                          // a reference element encodes its value; resources encode as null
+
+    // A reference marker over a typed cell (`$a[0] =& $int`) has the invoker marker's layout:
+    // cell address at +8, stored representation at +16. Anything else encodes as null.
+    emitter.label("__rt_json_encode_mixed_typed_ref");
+    emitter.instruction("ldr x9, [x0]");                                        // reload the tag the marker follower did not take
+    emitter.instruction("cmp x9, #12");                                         // a global reference marker?
+    emitter.instruction("b.eq __rt_json_encode_mixed_invoker");                 // encode the typed cell like borrowed caller storage
+    emitter.instruction("cmp x9, #13");                                         // a local reference marker?
+    emitter.instruction("b.eq __rt_json_encode_mixed_invoker");                 // encode the typed cell like borrowed caller storage
+    emitter.instruction("b __rt_json_encode_mixed_null");                       // resources and unknown tags encode as null
 
     emitter.label("__rt_json_encode_mixed_nested");
     emitter.instruction("ldr x0, [x0, #8]");                                    // borrow the wrapped Mixed cell
@@ -219,9 +229,18 @@ fn emit_json_encode_mixed_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool)
         "rax",
         "r10",
         "__rt_json_encode_mixed",
-        "__rt_json_encode_mixed_null",
+        "__rt_json_encode_mixed_typed_ref",
         "__rt_json_encode_mixed",
     );                                                                          // a reference element encodes its value; resources encode as null
+
+    // A reference marker over a typed cell has the invoker marker's layout (see AArch64).
+    emitter.label("__rt_json_encode_mixed_typed_ref");
+    emitter.instruction("mov r10, QWORD PTR [rax]");                            // reload the tag the marker follower did not take
+    emitter.instruction("cmp r10, 12");                                         // a global reference marker?
+    emitter.instruction("je __rt_json_encode_mixed_invoker");                   // encode the typed cell like borrowed caller storage
+    emitter.instruction("cmp r10, 13");                                         // a local reference marker?
+    emitter.instruction("je __rt_json_encode_mixed_invoker");                   // encode the typed cell like borrowed caller storage
+    emitter.instruction("jmp __rt_json_encode_mixed_null");                     // resources and unknown tags encode as null
 
     emitter.label("__rt_json_encode_mixed_nested");
     emitter.instruction("mov rax, QWORD PTR [rax + 8]");                        // borrow the wrapped Mixed cell

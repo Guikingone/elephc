@@ -8,6 +8,7 @@
 //! - Preserves source-order evaluation, EIR typing, effects, and ownership contracts.
 
 use super::*;
+use crate::names::NameKind;
 
 /// Lowers one source call argument, unwrapping named syntax while preserving source position.
 pub(super) fn lower_call_source_arg(ctx: &mut LoweringContext<'_, '_>, arg: &Expr) -> crate::ir::ValueId {
@@ -184,7 +185,9 @@ pub(super) fn lower_variadic_tail_array(
             }
         }
         if any_keyed {
-            return lower_array_literal_as_hash_from_lowered(ctx, tail, &lowered, &tail[0]);
+            let entries: Vec<(crate::span::Span, SpreadItem)> =
+                tail.iter().map(|item| item.span).zip(lowered).collect();
+            return lower_unpack_walk_variadic_tail(ctx, entries, span);
         }
         prelowered = Some(lowered);
     }
@@ -327,6 +330,18 @@ pub(super) fn lower_variadic_tail_source_value(
                 expr.span.line, expr.span.col
             ));
             crate::ir_lower::expr::property_access::lower_ref_assign_property(
+                ctx, &alias, expr, expr.span,
+            );
+            return lower_invoker_ref_variadic_arg_marker(ctx, &alias, expr.span);
+        }
+        // An array element binds by reference like `$alias = &$items['k']`; the collector then
+        // transports the alias, so the callee's write reaches the element.
+        if matches!(expr.kind, ExprKind::ArrayAccess { .. }) {
+            let alias = crate::names::generated_local_name(&format!(
+                "by_ref_variadic_element_arg_{}_{}",
+                expr.span.line, expr.span.col
+            ));
+            crate::ir_lower::expr::property_access::lower_ref_assign_array_elem(
                 ctx, &alias, expr, expr.span,
             );
             return lower_invoker_ref_variadic_arg_marker(ctx, &alias, expr.span);
@@ -531,4 +546,70 @@ pub(super) fn expand_static_indexed_spread_args(args: &[Expr]) -> Vec<Expr> {
         }
     }
     expanded
+}
+
+/// Builds a keyed variadic tail through the call's own unpack walk, not the array literal's.
+///
+/// A positional entry after a named one is php's "Cannot use positional argument after named
+/// argument during unpacking" Error, and a repeated name is "Named parameter overwrites".
+pub(super) fn lower_unpack_walk_variadic_tail(
+    ctx: &mut LoweringContext<'_, '_>,
+    entries: Vec<(crate::span::Span, SpreadItem)>,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let hash_ty = PhpType::AssocArray {
+        key: Box::new(PhpType::Mixed),
+        value: Box::new(PhpType::Mixed),
+    };
+    let hash = ctx.emit_value(
+        Op::HashNew,
+        Vec::new(),
+        Some(Immediate::Capacity(entries.len() as u32)),
+        hash_ty.clone(),
+        Op::HashNew.default_effects(),
+        Some(span),
+    );
+    let owner = publish_constructed_container(ctx, hash, span);
+    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), span);
+    let source_count = entries.len();
+    for (item_span, entry) in entries {
+        // Only a name from the SAME source rejects a positional entry; an element here is a
+        // separate literal source the planner already expanded, so it never follows a name.
+        reset_descriptor_unpack_named(ctx, &state, item_span);
+        match entry {
+            SpreadItem::Spread(source) => {
+                lower_descriptor_unpack_source(ctx, &state, source, item_span, None, 0);
+            }
+            SpreadItem::Element(value) => {
+                bind_descriptor_unpack_positional(ctx, &state, value, None, item_span);
+            }
+        }
+    }
+    let walked = take_published_container(ctx, owner, hash_ty.clone(), span);
+    if source_count < 2 {
+        return walked;
+    }
+    // php collects every positional entry of all the unpacked sources ahead of the named ones
+    // (`h(...['a' => 1], ...[2])` gives `[2, 'a' => 1]`): the integer keys renumbered from zero,
+    // then the names. The union of the two disjoint key sets keeps that order.
+    let temp = ctx.declare_hidden_temp(hash_ty.clone());
+    store_value_into_temp(ctx, &temp, hash_ty, walked, span);
+    let kind_filter = |checker: &str| Expr::new(ExprKind::FunctionCall {
+        name: Name::from_parts(NameKind::FullyQualified, vec!["array_filter".to_string()]),
+        args: vec![
+            Expr::new(ExprKind::Variable(temp.clone()), span),
+            Expr::new(ExprKind::StringLiteral(checker.to_string()), span),
+            Expr::new(ExprKind::IntLiteral(2), span),
+        ],
+    }, span);
+    let positional = Expr::new(ExprKind::FunctionCall {
+        name: Name::from_parts(NameKind::FullyQualified, vec!["array_values".to_string()]),
+        args: vec![kind_filter("is_int")],
+    }, span);
+    let merged = Expr::new(ExprKind::BinaryOp {
+        left: Box::new(positional),
+        op: BinOp::Add,
+        right: Box::new(kind_filter("is_string")),
+    }, span);
+    lower_expr(ctx, &merged)
 }

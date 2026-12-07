@@ -205,6 +205,12 @@ fn expand_static_assoc_spread(
     for (key, value) in pairs {
         match static_assoc_spread_key(key)? {
             StaticAssocSpreadKey::Positional(key) => {
+                // php throws "Cannot use positional argument after named argument during
+                // unpacking" at run time here; keeping the literal opaque lets the runtime
+                // unpack walk raise it, where hoisting the positionals would bind silently.
+                if !named_args.is_empty() {
+                    return None;
+                }
                 if !positional_keys.insert(key) {
                     return None;
                 }

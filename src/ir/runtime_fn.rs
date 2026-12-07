@@ -108,6 +108,9 @@ pub enum RuntimeFnId {
     ArrayIntersect,
     ArrayIntersectAssoc,
     ArrayIntersectKey,
+    ArrayHasRefs,
+    ArrayMergePacked,
+    ArrayPadPacked,
     ArrayIsList,
     ArrayKeyExists,
     ArrayKeyFirst,
@@ -1307,6 +1310,17 @@ impl RuntimeFnId {
             {
                 false
             }
+            // The checker answers the bare `array` contract (a boxed cell) when an operand was
+            // dynamic at check time, e.g. `(array) $i` over a counter lowering proves `int`. The
+            // native list merge returns a raw list, so for packed operands the backend derives
+            // that list type itself instead of declaring a cell the helper never builds.
+            RuntimeFnId::ArrayMerge
+                if checked.is_php_array()
+                    && !arg_types.is_empty()
+                    && arg_types.iter().all(|ty| matches!(ty.codegen_repr(), PhpType::Array(_))) =>
+            {
+                false
+            }
             // The boxed merge helper writes Mixed cells into an ordinary hash. The checker's
             // concrete array shape describes the logical values, not that storage, so the
             // backend must derive its own Mixed-valued hash type.
@@ -1653,7 +1667,7 @@ impl RuntimeFnId {
                     | crate::ir::Effects::ALLOC_HEAP.bits()
                     | crate::ir::Effects::MAY_THROW.bits(),
             ),
-            RuntimeFnId::ArrayMerge | RuntimeFnId::ArrayReverse | RuntimeFnId::ArrayValues => crate::ir::Effects::from_bits_retain(
+            RuntimeFnId::ArrayMerge | RuntimeFnId::ArrayMergePacked | RuntimeFnId::ArrayPadPacked | RuntimeFnId::ArrayReverse | RuntimeFnId::ArrayValues => crate::ir::Effects::from_bits_retain(
                 crate::ir::Effects::READS_HEAP.bits()
                     | crate::ir::Effects::ALLOC_HEAP.bits()
                     | crate::ir::Effects::REFCOUNT_OP.bits()
@@ -1679,6 +1693,7 @@ impl RuntimeFnId {
             RuntimeFnId::ArrayIntersect |
             RuntimeFnId::ArrayIntersectAssoc |
             RuntimeFnId::ArrayIntersectKey |
+            RuntimeFnId::ArrayHasRefs |
             RuntimeFnId::ArrayIsList |
             RuntimeFnId::ArrayKeyExists |
             RuntimeFnId::ArrayKeys |
@@ -3835,6 +3850,9 @@ impl RuntimeFnId {
             RuntimeFnId::ArrayIntersect => "array_intersect",
             RuntimeFnId::ArrayIntersectAssoc => "array_intersect_assoc",
             RuntimeFnId::ArrayIntersectKey => "array_intersect_key",
+            RuntimeFnId::ArrayHasRefs => "__elephc_array_has_refs",
+            RuntimeFnId::ArrayMergePacked => "__elephc_array_merge_packed",
+            RuntimeFnId::ArrayPadPacked => "__elephc_array_pad_packed",
             RuntimeFnId::ArrayIsList => "array_is_list",
             RuntimeFnId::ArrayKeyExists => "array_key_exists",
             RuntimeFnId::ArrayKeyFirst => "array_key_first",

@@ -97,12 +97,18 @@ pub(super) fn static_callback_operand_is_recoverable(ctx: &FunctionContext<'_>, 
     let Ok(callback) = static_callback_name_operand(ctx, value, "static callback probe") else {
         return false;
     };
-    !ctx.callable_function_by_name(&callback.name).is_some_and(|callee| {
-        callee
-            .signature
-            .as_ref()
-            .is_some_and(|signature| signature.variadic.is_some())
-    })
+    // A builtin named by a literal (`usort($a, 'strcmp')`) has no user symbol to bind: it takes
+    // the descriptor path a runtime-selected name takes, through the builtin's callable wrapper.
+    let names_builtin_only = ctx.callable_function_by_name(&callback.name).is_none()
+        && !callback.name.contains("::")
+        && crate::builtins::registry::lookup(&callback.name).is_some();
+    !names_builtin_only
+        && !ctx.callable_function_by_name(&callback.name).is_some_and(|callee| {
+            callee
+                .signature
+                .as_ref()
+                .is_some_and(|signature| signature.variadic.is_some())
+        })
 }
 
 /// Returns true when a callback operand is a dynamic callable local, such as a parameter.

@@ -731,6 +731,19 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         }
         ExprKind::FirstClassCallable(CallableTarget::Function(name)) => {
             record_name(usage, name.as_str());
+            // `usort(...)` reaches the boxed sort at run time, which publishes through the
+            // zend_sort prelude without any call shape naming it.
+            if matches!(
+                name.as_str().trim_start_matches('\\').to_ascii_lowercase().as_str(),
+                "usort" | "uasort" | "uksort"
+            ) {
+                for helper in [
+                    crate::array_gradual_prelude::ZS_ORDER_NAME,
+                    crate::array_gradual_prelude::ZS_SORTED_NAME,
+                ] {
+                    record_name(usage, helper);
+                }
+            }
         }
         ExprKind::FirstClassCallable(CallableTarget::Method { object, .. }) => {
             scan_expr(object, usage);
@@ -785,6 +798,8 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         // counts as a reference to it. The prelude inventory prunes it again when nothing calls it.
         ExprKind::Spread(inner) => {
             usage.functions.insert(php_symbol_key(SPREAD_RENUMBER_REFERENCE));
+            // A call argument spread over a Traversable is read through the spread helper.
+            record_name(usage, crate::spread_prelude::SPREAD_SOURCE_NAME);
             scan_expr(inner, usage);
         }
         ExprKind::Runtime(runtime) => {

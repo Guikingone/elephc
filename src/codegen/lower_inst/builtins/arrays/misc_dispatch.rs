@@ -344,6 +344,58 @@ pub(crate) fn lower_array_is_list(ctx: &mut FunctionContext<'_>, inst: &Instruct
     store_if_result(ctx, inst)
 }
 
+/// Lowers the internal `__elephc_array_has_refs()`: does the array hold a reference element?
+pub(crate) fn lower_array_has_refs(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    super::super::ensure_arg_count(inst, "__elephc_array_has_refs", 1)?;
+    let array = expect_operand(inst, 0)?;
+    require_array_like_operand(ctx.value_php_type(array)?, "__elephc_array_has_refs")?;
+    let arg0 = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    ctx.load_value_to_reg(array, arg0)?;
+    abi::emit_call_label(ctx.emitter, "__rt_array_has_refs");
+    store_if_result(ctx, inst)
+}
+
+/// Lowers the internal `__elephc_array_merge_packed()`: the native merge of two boxed packed
+/// lists, or a null result when the gradual prelude's PHP loop has to decide.
+pub(crate) fn lower_array_merge_packed(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    super::super::ensure_arg_count(inst, "__elephc_array_merge_packed", 2)?;
+    let first = expect_operand(inst, 0)?;
+    let second = expect_operand(inst, 1)?;
+    let arg0 = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    let arg1 = abi::int_arg_reg_name(ctx.emitter.target, 1);
+    ctx.load_value_to_reg(first, arg0)?;
+    abi::emit_reserve_temporary_stack(ctx.emitter, 16);                         // park the first box while the second one loads
+    abi::emit_store_to_sp(ctx.emitter, arg0, 0);
+    ctx.load_value_to_reg(second, arg1)?;
+    abi::emit_load_temporary_stack_slot(ctx.emitter, arg0, 0);
+    abi::emit_release_temporary_stack(ctx.emitter, 16);
+    abi::emit_call_label(ctx.emitter, "__rt_array_merge_packed");
+    store_if_result(ctx, inst)
+}
+
+/// Lowers the internal `__elephc_array_pad_packed()`: the native pad of a boxed packed list, or a
+/// null result when the gradual prelude's PHP loop has to decide. The `$length` ValueError guard
+/// is the typed `array_pad()`'s own.
+pub(crate) fn lower_array_pad_packed(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    super::super::ensure_arg_count(inst, "__elephc_array_pad_packed", 3)?;
+    let array = expect_operand(inst, 0)?;
+    let length = expect_operand(inst, 1)?;
+    let value = expect_operand(inst, 2)?;
+    let arg0 = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    let arg1 = abi::int_arg_reg_name(ctx.emitter.target, 1);
+    let arg2 = abi::int_arg_reg_name(ctx.emitter.target, 2);
+    ctx.load_value_to_reg(array, arg0)?;
+    abi::emit_reserve_temporary_stack(ctx.emitter, 16);                         // park the list box while the other operands load
+    abi::emit_store_to_sp(ctx.emitter, arg0, 0);
+    ctx.load_value_to_reg(value, arg2)?;
+    ctx.load_value_to_reg(length, arg1)?;
+    abi::emit_load_temporary_stack_slot(ctx.emitter, arg0, 0);
+    abi::emit_release_temporary_stack(ctx.emitter, 16);
+    super::slice_splice::emit_array_pad_length_guard(ctx);
+    abi::emit_call_label(ctx.emitter, "__rt_array_pad_packed");
+    store_if_result(ctx, inst)
+}
+
 /// Lowers `array_key_first()` through the shared edge-key helper with selector `0`.
 pub(crate) fn lower_array_key_first(
     ctx: &mut FunctionContext<'_>,

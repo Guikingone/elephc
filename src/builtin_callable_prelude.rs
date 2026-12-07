@@ -55,6 +55,22 @@ pub fn builtin_name_of_wrapper(function: &str) -> Option<&str> {
     function.strip_prefix(WRAPPER_PREFIX)
 }
 
+/// Whether the program carries a prelude callable wrapper for builtin `key`, which is then the one
+/// callable a runtime-selected name answers with.
+///
+/// The wrapper exists only when the builtin has no run-time wrapper contract of its own
+/// (`wrapper_of`), so the typed lowering behind the builtin never sees the wrapper's untyped
+/// operands: `array_pad` over a boxed list is `unsupported EIR backend feature: array_pad for PHP
+/// type Mixed` when the name is wrapped as a builtin, and the prelude wrapper reaches the gradual
+/// helper instead. The single predicate every builtin-wrapper selection point asks.
+pub fn has_prelude_callable_wrapper<'a>(
+    mut function_names: impl Iterator<Item = &'a str>,
+    key: &str,
+) -> bool {
+    let wrapper = format!("{WRAPPER_PREFIX}{key}");
+    function_names.any(|name| name.eq_ignore_ascii_case(&wrapper))
+}
+
 /// Declares the wrappers of the builtins this program's string literals name, for the builtins the
 /// compile `target` provides.
 pub fn inject_if_used(

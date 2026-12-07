@@ -267,9 +267,11 @@ pub fn emit_retire_slot(emitter: &mut Emitter) {
                     emitter.instruction(&format!("b.ls {direct}"));                    // cannot run a destructor
                     emitter.instruction("cmp x10, #8");                                // nor can the canonical null
                     emitter.instruction(&format!("b.eq {direct}"));
+                    emit_shared_owner_gate(emitter, name, None, &direct);              // another owner keeps the cell alive
                     emitter.instruction("mov x1, x0");                                 // payload for the bounded release
                     abi::emit_symbol_address(emitter, "x0", "__rt_decref_mixed");
                 } else {
+                    emit_shared_owner_gate(emitter, name, Some(ENTRY_WORD), &none);   // another owner keeps the value alive
                     emitter.instruction("mov x1, x0");                                 // payload for the bounded release
                     abi::load_at_offset(emitter, "x0", ENTRY_WORD);
                 }
@@ -288,9 +290,11 @@ pub fn emit_retire_slot(emitter: &mut Emitter) {
                     emitter.instruction(&format!("jbe {direct}"));                     // cannot run a destructor
                     emitter.instruction("cmp r10, 8");                                 // nor can the canonical null
                     emitter.instruction(&format!("je {direct}"));
+                    emit_shared_owner_gate(emitter, name, None, &direct);              // another owner keeps the cell alive
                     emitter.instruction("mov rsi, rax");                               // payload for the bounded release
                     abi::emit_symbol_address(emitter, "rdi", "__rt_decref_mixed");
                 } else {
+                    emit_shared_owner_gate(emitter, name, Some(ENTRY_WORD), &none);   // another owner keeps the value alive
                     emitter.instruction("mov rsi, rax");                               // payload for the bounded release
                     abi::load_at_offset(emitter, "rdi", ENTRY_WORD);
                 }
@@ -307,6 +311,110 @@ pub fn emit_retire_slot(emitter: &mut Emitter) {
         abi::emit_load_int_immediate(emitter, result, 0);
         abi::emit_frame_restore(emitter, RETIRE_FRAME);
         abi::emit_return(emitter);
+    }
+}
+
+/// The unary release entries whose only effect on a block that still has another owner is one
+/// refcount decrement (and a collector-candidate note), so no PHP code can run.
+const SHARED_SAFE_ENTRIES: [&str; 6] = [
+    "__rt_decref_array",
+    "__rt_decref_hash",
+    "__rt_decref_object",
+    "__rt_decref_mixed",
+    "__rt_decref_any",
+    "__rt_callable_descriptor_release",
+];
+
+/// Emits the shared-owner shortcut of `__rt_retire_slot` / `__rt_retire_mixed_slot`.
+///
+/// The released value is in the integer result register. A managed block whose refcount is at
+/// least two keeps another owner after this release, so the release is a bare decrement that
+/// can neither free a child nor run a destructor: it skips the setjmp-based exception boundary
+/// (`__rt_cleanup_invoke`), which dominated every untyped call's temporary retirements.
+/// `entry_slot` is the frame word holding the unary release entry for the generic variant; it
+/// must be one of [`SHARED_SAFE_ENTRIES`] to qualify, then the release runs and control continues
+/// at `done_label`. The Mixed variant passes `None` and continues at `done_label` (its direct
+/// release path) for any shared cell. Anything else falls through to the bounded path.
+fn emit_shared_owner_gate(
+    emitter: &mut Emitter,
+    name: &str,
+    entry_slot: Option<usize>,
+    done_label: &str,
+) {
+    let kind = if entry_slot.is_some() { "entry" } else { "mixed" };
+    let slow = format!("{name}_shared_slow_{kind}");
+    let call = format!("{name}_shared_call_{kind}");
+    match emitter.target.arch {
+        crate::codegen_support::platform::Arch::AArch64 => {
+            abi::emit_symbol_address(emitter, "x9", "_heap_buf");
+            emitter.instruction("add x10, x9, #16");                                   // the first payload follows the uniform heap header
+            emitter.instruction("cmp x0, x10");                                        // null, literals and sentinels are not shared blocks
+            emitter.instruction(&format!("b.lo {slow}"));
+            abi::emit_symbol_address(emitter, "x10", "_heap_off");
+            emitter.instruction("ldr x10, [x10]");                                     // the bump offset
+            emitter.instruction("add x10, x9, x10");                                   // the allocated heap end
+            emitter.instruction("cmp x0, x10");                                        // reject addresses beyond allocated storage
+            emitter.instruction(&format!("b.hs {slow}"));
+            emitter.instruction("ldr w10, [x0, #-12]");                                // the owner count
+            emitter.instruction("cmp w10, #2");                                        // a sole owner may free children or run destructors
+            emitter.instruction(&format!("b.lo {slow}"));
+            match entry_slot {
+                Some(offset) => {
+                    abi::load_at_offset(emitter, "x11", offset);
+                    for symbol in SHARED_SAFE_ENTRIES {
+                        abi::emit_symbol_address(emitter, "x12", symbol);
+                        emitter.instruction("cmp x11, x12");                           // is this a plain decrement entry?
+                        emitter.instruction(&format!("b.eq {call}"));
+                    }
+                    emitter.instruction(&format!("b {slow}"));                         // any other entry keeps its boundary
+                    emitter.label(&call);
+                    emitter.instruction("blr x11");                                    // decrement without the exception boundary
+                    emitter.instruction(&format!("b {done_label}"));                   // nothing was caught
+                }
+                None => {
+                    emitter.instruction(&format!("b {done_label}"));                   // the direct path decrements the shared cell
+                }
+            }
+            emitter.label(&slow);
+        }
+        crate::codegen_support::platform::Arch::X86_64 => {
+            abi::emit_symbol_address(emitter, "r9", "_heap_buf");
+            emitter.instruction("lea r10, [r9 + 16]");                                 // the first payload follows the uniform heap header
+            emitter.instruction("cmp rax, r10");                                       // null, literals and sentinels are not shared blocks
+            emitter.instruction(&format!("jb {slow}"));
+            abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_off", 0);
+            emitter.instruction("add r10, r9");                                        // the allocated heap end
+            emitter.instruction("cmp rax, r10");                                       // reject addresses beyond allocated storage
+            emitter.instruction(&format!("jae {slow}"));
+            emitter.instruction("cmp DWORD PTR [rax - 12], 2");                        // a sole owner may free children or run destructors
+            emitter.instruction(&format!("jb {slow}"));
+            emitter.instruction("mov r10, QWORD PTR [rax - 8]");                       // the stamped kind word
+            emitter.instruction("shr r10, 32");                                        // isolate the x86 managed-heap marker
+            emitter.instruction(&format!(
+                "cmp r10, {}",
+                crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32
+            ));
+            emitter.instruction(&format!("jne {slow}"));                               // only stamped native allocations qualify
+            match entry_slot {
+                Some(offset) => {
+                    abi::load_at_offset(emitter, "r11", offset);
+                    for symbol in SHARED_SAFE_ENTRIES {
+                        abi::emit_symbol_address(emitter, "r9", symbol);
+                        emitter.instruction("cmp r11, r9");                            // is this a plain decrement entry?
+                        emitter.instruction(&format!("je {call}"));
+                    }
+                    emitter.instruction(&format!("jmp {slow}"));                       // any other entry keeps its boundary
+                    emitter.label(&call);
+                    emitter.instruction("mov rdi, rax");                               // internal and System V unary conventions
+                    emitter.instruction("call r11");                                   // decrement without the exception boundary
+                    emitter.instruction(&format!("jmp {done_label}"));                 // nothing was caught
+                }
+                None => {
+                    emitter.instruction(&format!("jmp {done_label}"));                 // the direct path decrements the shared cell
+                }
+            }
+            emitter.label(&slow);
+        }
     }
 }
 

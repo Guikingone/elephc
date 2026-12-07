@@ -318,6 +318,27 @@ pub(super) fn contextualize_local_assignment(
         return (converted, contextual_ty);
     }
 
+    // A call whose result the checker could only type as the bare `array` contract (an operand
+    // such as `(array) $i` was dynamic when the call was checked) arrives as a boxed cell, while
+    // the loop contract gave the slot an indexed `array<mixed>` layout. Storing the cell as is
+    // left the next iteration reading a Mixed box as an array pointer (`array_merge($acc,
+    // (array) $i)` crashed in `__rt_str_persist`); the boundary conversion unboxes it, raising
+    // php's TypeError for a non-array exactly like a declared parameter would.
+    if has_loop_contract
+        && ctx.has_local_slot(name)
+        && source_ty.is_php_array()
+        && matches!(contextual_repr, PhpType::Array(_))
+        && crate::ir_lower::gradual_coercions::boundary_coercion_narrows_gradual(&contextual_repr)
+    {
+        let converted = crate::ir_lower::gradual_coercions::coerce_gradual_value_to_boundary(
+            ctx,
+            lowered,
+            &contextual_repr,
+            Some(span),
+        );
+        return (converted, contextual_ty);
+    }
+
     if matches!(
         (&source_repr, &contextual_repr),
         (

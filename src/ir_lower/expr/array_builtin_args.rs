@@ -931,7 +931,7 @@ fn lower_planned_builtin_call_args(
                     // carries its `name(): Argument #1 ($array)` prefix as an immediate.
                     let context = format!("{canonical}(): Argument #1 ($array)");
                     operands[0] = convert_mixed_array_to_assoc_hash_with_context(
-                        ctx, array, args[0].span, Some(&context),
+                        ctx, array, args[0].span, Some(&context), canonical == "array_values",
                     );
                 }
             }
@@ -1264,12 +1264,22 @@ fn key_sort_receiver_local(
 ///
 /// A non-array raises php's TypeError naming `context` (`array_values(): Argument #1 ($array)`),
 /// or the anonymous `Value` without one.
+///
+/// `list_target` asks for the list boundary instead (`MixedToHash` keys its behavior on the result
+/// type): an indexed source stays indexed and is widened once to Mixed slots, rather than being
+/// rebuilt as a hash entry by entry. `array_values()` of a list is that list, so it asks for it.
 fn convert_mixed_array_to_assoc_hash_with_context(
     ctx: &mut LoweringContext<'_, '_>,
     value: crate::ir::ValueId,
     span: Span,
     context: Option<&str>,
+    list_target: bool,
 ) -> crate::ir::ValueId {
+    let result_ty = if list_target {
+        PhpType::Array(Box::new(PhpType::Mixed))
+    } else {
+        PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) }
+    };
     let immediate = context.map(|context| crate::ir::Immediate::Data(ctx.intern_string(context)));
     let source = LoweredValue {
         value,
@@ -1280,10 +1290,7 @@ fn convert_mixed_array_to_assoc_hash_with_context(
             Op::MixedToHash,
             vec![value],
             immediate,
-            PhpType::AssocArray {
-                key: Box::new(PhpType::Mixed),
-                value: Box::new(PhpType::Mixed),
-            },
+            result_ty,
             Op::MixedToHash.default_effects(),
             Some(span),
         )

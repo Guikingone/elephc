@@ -7314,9 +7314,13 @@ fn emit_normalized_invoker_arg_container(
     match container_ty {
         PhpType::Array(elem_ty) if elem_ty.codegen_repr() == PhpType::Mixed => {
             ctx.load_value_to_reg(arg_container, dest_reg)?;
+            // A container the call itself built and owns is retained instead of cloned when
+            // nothing else references it; the EIR release after the call drops the caller's share.
+            let share = ctx.value_ownership(arg_container)? == crate::ir::Ownership::Owned;
             let mut labels = [
                 ctx.next_label("invoker_arg_kind_hash"),
                 ctx.next_label("invoker_arg_kind_done"),
+                ctx.next_label("invoker_arg_kind_clone"),
             ]
             .into_iter();
             callable_invoker_args::emit_clone_mixed_array_or_hash_for_invoker(
@@ -7327,6 +7331,7 @@ fn emit_normalized_invoker_arg_container(
                         .next()
                         .expect("codegen bug: missing preallocated invoker-kind label")
                 },
+                share,
             );
             Ok(())
         }

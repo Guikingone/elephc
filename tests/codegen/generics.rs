@@ -2505,8 +2505,8 @@ echo box(...["0" => "abc", "n" => 1]), "|", C::box(...["0" => "def", "n" => 2]);
     assert_eq!(out, "abc:1|def:2");
 }
 
-/// An unpacked array that supplies a positional entry after a named one is refused, as php
-/// refuses it, on ordinary and generic calls.
+/// An unpacked array that supplies a positional entry after a named one throws php's Error, on
+/// ordinary and generic calls.
 ///
 /// The planner hoisted positional entries ahead of named ones, so `show(...["a" => "x", 1 => 2])`
 /// printed `x:2` where php throws "Cannot use positional argument after named argument during
@@ -2514,16 +2514,17 @@ echo box(...["0" => "abc", "n" => 1]), "|", C::box(...["0" => "def", "n" => 2]);
 /// and the valid orders still bind as php binds them.
 #[test]
 fn test_positional_after_named_unpack_is_refused() {
-    for call in [
-        "function show(string $a, int $b): string { return $a . \":\" . $b; }\necho show(...[\"a\" => \"x\", 1 => 2]);",
-        "function show<T>(T $a, int $b): string { return $a . \":\" . $b; }\necho show(...[\"a\" => \"x\", 1 => 2]);",
-    ] {
-        let error = compile_cli_file_with_flags_expect_failure(&format!("<?php\n{call}\n"), &[]);
-        assert!(
-            error.contains("cannot use positional argument after named argument during unpacking"),
-            "{call}: {error}"
-        );
-    }
+    // php -n throws this Error at RUN time; the compiler used to refuse the program.
+    let thrown = compile_and_run(
+        r#"<?php
+function show(string $a, int $b): string { return $a . ":" . $b; }
+function boxed<T>(T $a, int $b): string { return $a . ":" . $b; }
+try { echo show(...["a" => "x", 1 => 2]); } catch (Error $e) { echo $e->getMessage(), "|"; }
+try { echo boxed(...["a" => "x", 1 => 2]); } catch (Error $e) { echo $e->getMessage(), "|"; }
+"#,
+    );
+    let message = "Cannot use positional argument after named argument during unpacking|";
+    assert_eq!(thrown, format!("{message}{message}"));
     let out = compile_and_run(
         r#"<?php
 function show(string $a, int $b): string { return $a . ":" . $b; }

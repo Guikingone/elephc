@@ -189,6 +189,8 @@ pub(super) fn resolve_expr(
                 rewrite_random_procedural_alias(&function_name, &resolved_args)
             {
                 rewritten
+            } else if let Some(rewritten) = rewrite_array_multisort(&function_name, &resolved_args) {
+                rewritten
             } else if let Some(rewritten) = rewrite_compact(name, &resolved_args, symbols) {
                 rewritten
             } else if let Some(rewritten) = rewrite_function_alias(name, &resolved_args, symbols) {
@@ -824,6 +826,60 @@ fn rewrite_random_procedural_alias(name: &str, args: &[Expr]) -> Option<ExprKind
     Some(ExprKind::FunctionCall {
         name: resolved_name("__elephc_array_rand".to_string()),
         args: args.to_vec(),
+    })
+}
+
+/// Desugars `array_multisort()` calls the native two-array helper cannot answer (anything but
+/// exactly two plain variables) into `__elephc_array_multisort($spec, ...$storage)`.
+///
+/// php-src reads each argument as either an array (taken by reference when it names storage) or a
+/// sort flag, deciding when the call runs. The written call decides the split here: an argument
+/// that names storage (a variable, element, or property) goes to the by-reference tail, and the
+/// `$spec` entry for it is `null`; any other argument (a flag constant, a literal, a call result)
+/// is the `$spec` entry itself. A variable holding a flag still works: the helper treats an integer
+/// found in the tail as a flag.
+fn rewrite_array_multisort(name: &str, args: &[Expr]) -> Option<ExprKind> {
+    if !name.trim_start_matches('\\').eq_ignore_ascii_case("array_multisort") || args.is_empty() {
+        return None;
+    }
+    if args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_) | ExprKind::NamedArg { .. })) {
+        return None;
+    }
+    let names_storage = |arg: &Expr| {
+        matches!(
+            arg.kind,
+            ExprKind::Variable(_)
+                | ExprKind::ArrayAccess { .. }
+                | ExprKind::PropertyAccess { .. }
+                | ExprKind::StaticPropertyAccess { .. }
+        )
+    };
+    // Two variables or properties go to the builtin, which sorts them natively when both are
+    // integer arrays (or both boxed) and otherwise redirects to the helper once their types are
+    // known (`compat_preludes`). An element has no local storage the native helper could rewrite.
+    if args.len() == 2
+        && args.iter().all(|arg| {
+            matches!(arg.kind, ExprKind::Variable(_) | ExprKind::PropertyAccess { .. })
+        })
+    {
+        return None;
+    }
+    let span = args[0].span;
+    let spec = args
+        .iter()
+        .map(|arg| {
+            if names_storage(arg) {
+                Expr::new(ExprKind::Null, arg.span)
+            } else {
+                arg.clone()
+            }
+        })
+        .collect();
+    let mut call_args = vec![Expr::new(ExprKind::ArrayLiteral(spec), span)];
+    call_args.extend(args.iter().filter(|arg| names_storage(arg)).cloned());
+    Some(ExprKind::FunctionCall {
+        name: resolved_name("__elephc_array_multisort".to_string()),
+        args: call_args,
     })
 }
 

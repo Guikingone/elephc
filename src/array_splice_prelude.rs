@@ -27,10 +27,12 @@ use crate::synthetic_class::{
 
 /// Reserved helper backing `array_splice()` over hash and gradual receivers.
 pub(crate) const ARRAY_SPLICE_GRADUAL_NAME: &str = "__elephc_array_splice_gradual";
+/// The twin that binds each kept and removed entry by reference, for a receiver holding one.
+pub(crate) const ARRAY_SPLICE_GRADUAL_REFS_NAME: &str = "__elephc_array_splice_gradual_refs";
 
 /// Returns the helper declaration for injection.
 pub(crate) fn declarations() -> Program {
-    php_semantics_declarations(|| vec![splice_gradual()])
+    php_semantics_declarations(|| vec![splice_gradual(false), splice_gradual(true)])
 }
 
 /// `$name = $left <op> $right;`.
@@ -39,7 +41,7 @@ fn assign_binop(name: &str, left: crate::parser::ast::Expr, op: BinOp, right: cr
 }
 
 /// Builds the splice walk.
-fn splice_gradual() -> Stmt {
+fn splice_gradual(byref: bool) -> Stmt {
     // if ($offset < 0) { $offset = $count + $offset; if ($offset < 0) { $offset = 0; } }
     // elseif ($offset > $count) { $offset = $count; }
     let normalize_offset = s_if(
@@ -103,18 +105,24 @@ fn splice_gradual() -> Stmt {
     let keep_entry = |target: &str| {
         s_if(
             e_call("is_string", vec![e_var("key")]),
-            vec![s_array_assign(target, e_var("key"), e_var("value"))],
+            vec![crate::synthetic_class::s_bind_or_copy(byref, target, Some(e_var("key")), "array", e_var("key"), e_var("value"))],
             Vec::new(),
-            Some(vec![s_array_push(target, e_var("value"))]),
+            Some(vec![crate::synthetic_class::s_bind_or_copy(byref, target, None, "array", e_var("key"), e_var("value"))]),
         )
     };
-    function(ARRAY_SPLICE_GRADUAL_NAME)
+    function(if byref { ARRAY_SPLICE_GRADUAL_REFS_NAME } else { ARRAY_SPLICE_GRADUAL_NAME })
         .param_by_ref("array", Some(t_mixed()))
         .param("offset", TypeExpr::Int)
         .param_default("length", t_mixed(), e_null())
         .param_default("replacement", t_mixed(), e_array(Vec::new()))
         .returns(t_mixed())
         .body(vec![
+            crate::synthetic_class::s_dispatch_unless(
+                byref,
+                "array",
+                ARRAY_SPLICE_GRADUAL_REFS_NAME,
+                &["array", "offset", "length", "replacement"],
+            ),
             s_assign("count", e_call("count", vec![e_var("array")])),
             normalize_offset,
             normalize_length,
