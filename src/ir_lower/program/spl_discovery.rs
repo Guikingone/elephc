@@ -186,6 +186,8 @@ pub(super) fn referenced_builtin_spl_methods(
     let mut mixed_method_keys: crate::fast_hash::FastSet<String> = Default::default();
     let mut dynamic_new_mixed = false;
     let mut dynamic_new_without_constructor_mixed = false;
+    // The session library's own `unserialize()` revives only what a program's classes stored.
+    let mut session_unserialize = false;
     let tables = body_tables(module);
     let mut new_bodies = Vec::new();
     for (table, scanned) in tables.iter().zip(progress.tables.iter_mut()) {
@@ -272,7 +274,11 @@ pub(super) fn referenced_builtin_spl_methods(
                     if super::eval_aot::typed_builtin_target(inst)
                         == Some(crate::ir::RuntimeFnId::Unserialize) =>
                 {
-                    dynamic_new_without_constructor_mixed = true;
+                    if crate::ir_lower::builtin_datetime::is_compiler_owned_session_call(function, inst) {
+                        session_unserialize = true;
+                    } else {
+                        dynamic_new_without_constructor_mixed = true;
+                    }
                 }
                 Op::DynamicObjectNewMixed => dynamic_new_mixed = true,
                 Op::DynamicObjectNewWithoutConstructorMixed => {
@@ -319,10 +325,18 @@ pub(super) fn referenced_builtin_spl_methods(
             }
         }
     }
-    if dynamic_new_mixed || dynamic_new_without_constructor_mixed {
+    if dynamic_new_mixed || dynamic_new_without_constructor_mixed || session_unserialize {
         let construct_key = php_method_key("__construct");
         for class_name in module.class_infos.keys() {
             if !is_dynamic_new_mixed_metadata_candidate(class_name) {
+                continue;
+            }
+            // Only the program's own classes can sit in a session the library decodes.
+            if !dynamic_new_mixed
+                && !dynamic_new_without_constructor_mixed
+                && (supported_dynamic_new_builtin_class_name(class_name)
+                    || known_dynamic_new_builtin_class_name(class_name))
+            {
                 continue;
             }
             if dynamic_new_mixed {
