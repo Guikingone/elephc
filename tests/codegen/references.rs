@@ -3159,7 +3159,10 @@ w($n, $f);
 var_dump($n, $f);
 "#,
     );
-    assert_eq!(out, "int(2)\nfloat(3)\nint(2)\nfloat(3)\n");
+    // php -n: the property pair is typed by the property (int(2), float(3), with the float-to-int
+    // deprecation on stderr). A plain local reference has no type source, and the parameter type
+    // is only checked at entry, so the callee's `$x = 2.5` stays float(2.5) and `$y = 3` stays int(3).
+    assert_eq!(out, "int(2)\nfloat(3)\nfloat(2.5)\nint(3)\n");
 }
 
 /// Verifies the string, bool, false, and float typed-property reference guards accept PHP's
