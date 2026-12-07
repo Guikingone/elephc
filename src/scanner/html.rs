@@ -135,6 +135,17 @@ td.sym code { display: inline-block; padding: .14rem .5rem; border-radius: 8px;
   max-width: 26ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; }
 td.msg { color: var(--muted); }
+tr.row:hover { background: var(--hover); cursor: pointer; }
+tr.detail { display: none; }
+tr.detail.open { display: table-row; }
+tr.detail td { background: var(--bg); border-top: 0; padding: .6rem 1rem .9rem 2.4rem; }
+tr.detail .dsrc code { display: block; white-space: pre; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .8rem; color: var(--ink); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; padding: .5rem .75rem; margin-bottom: .5rem; }
+tr.detail .dhelp { font-size: .8rem; color: var(--muted); }
+tr.detail .dhelp b { color: var(--ink); font-weight: 600; }
+.chev { display: inline-block; width: 1.1rem; color: var(--muted); font-size: .75rem; }
+tr.open-row .chev { transform: rotate(90deg); }
 .flagchip, .pkgchip { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 .55rem;
   border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: .72rem; font-weight: 600; margin-right: .3rem; }
@@ -206,7 +217,9 @@ function renderFiles(filter) {
     byFile[file].status = worst(byFile[file].status, f.tier);
   }
   if (!byFile[DATA.entry]) byFile[DATA.entry] = { n: 0, status: 'clean' };
-  const files = Object.keys(byFile).sort();
+  const rank = s => ['blocking', 'unscannable', 'stub', 'package', 'clean'].indexOf(s);
+  const files = Object.keys(byFile).sort((a, b) =>
+    rank(byFile[a].status) - rank(byFile[b].status) || a.localeCompare(b));
   $('#files').innerHTML = `<div class="fshead">Files (${files.length})</div>` + files.map(file => {
     const info = byFile[file];
     const [dir] = pathParts(file);
@@ -225,7 +238,7 @@ function renderChips(activeTier) {
   $('#chips').innerHTML =
     `<button class="${activeTier ? '' : 'on'}" data-tier="">All findings <b>${total}</b></button>` +
     chip('blocking', 'blockers', 'fail', DATA.summary.blockers) +
-    chip('unscannable', 'unscannable', '', DATA.summary.unscannable) +
+    chip('unscannable', 'unscannable files', '', DATA.summary.unscannable) +
     chip('stub', 'stubs', 'accent', DATA.summary.stubs) +
     chip('package', 'packages', 'pass', DATA.summary.packages);
 }
@@ -239,19 +252,26 @@ function renderSections(filter) {
       .filter(f => !filter.file || fileOf(f) === filter.file)
       .filter(f => !q || (f.symbol + ' ' + f.message).toLowerCase().includes(q));
     if (filtered && !rows.length) continue;
+    const unit = tier.key === 'unscannable' ? 'files' : 'sites';
     const headChip = tier.head
-      ? `<span class="pchip ${tier.head}"><b>${rows.length}</b></span>` : '';
-    const body = rows.length ? `<table><thead><tr><th>Site</th><th>Symbol</th><th>Message</th><th>Remediation</th></tr></thead><tbody>` +
+      ? `<span class="pchip ${tier.head}"><b>${rows.length}</b> ${unit}</span>` : '';
+    const body = rows.length ? `<table><thead><tr><th></th><th>Site</th><th>Symbol</th><th>Message</th><th>Remediation</th></tr></thead><tbody>` +
       rows.map(f => {
         const site = f.site
           ? `<code title="${esc(f.site.file)}:${f.site.line}:${f.site.col}">${pathHtml(f.site.file)}<span style="color:var(--muted)">&nbsp;:${f.site.line}:${f.site.col}</span></code>`
-          : esc(fileOf(f) || '');
+          : esc(f.label || fileOf(f) || '');
         const chips = (f.remediation.flags || []).map(flag => `<span class="flagchip">${esc(flag)}</span>`).join('') +
           (f.remediation.packages || []).map(pkg => `<span class="pkgchip">native:${esc(pkg)}</span>`).join('');
-        return `<tr><td class="site">${site}</td>
+        const detail = [];
+        if (f.source) detail.push(`<div class="dsrc"><code>${esc(f.source)}</code></div>`);
+        if (f.help) detail.push(`<div class="dhelp"><b>help:</b> ${esc(f.help)}</div>`);
+        const hasDetail = detail.length > 0;
+        return `<tr class="${hasDetail ? 'row' : ''}"><td style="width:2.4rem">${hasDetail ? '<span class="chev">▸</span>' : ''}</td>
+          <td class="site">${site}</td>
           <td class="sym"><code title="${esc(f.symbol)}">${esc(f.symbol)}</code></td>
           <td class="msg">${esc(f.message)}</td>
-          <td>${chips}</td></tr>`;
+          <td>${chips}</td></tr>` +
+          (hasDetail ? `<tr class="detail"><td colspan="5">${detail.join('')}</td></tr>` : '');
       }).join('') + '</tbody></table>'
       : `<div class="pempty">Nothing ${esc(tier.title.toLowerCase())} for ${esc(filter.file || 'these files')}.</div>`;
     parts.push(`<section><div class="phead"><span class="pt">${tier.title}</span>
@@ -260,6 +280,13 @@ function renderSections(filter) {
   }
   $('#sections').innerHTML = parts.length ? parts.join('')
     : `<div class="pcard pempty" style="max-width:1100px">No findings match the current filter — clear the chips, the file or the search box.</div>`;
+  document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', () => {
+    const next = tr.nextElementSibling;
+    if (next && next.classList.contains('detail')) {
+      next.classList.toggle('open');
+      tr.classList.toggle('open-row');
+    }
+  }));
 }
 function readHash() {
   const get = k => {

@@ -253,6 +253,8 @@ fn fail_on_name(fail_on: FailOn) -> &'static str {
 /// Builds the shared report payload: the JSON sidecar and the HTML page carry the same
 /// document, so the two projections can never disagree.
 pub(super) fn report_json(outcome: &Outcome) -> serde_json::Value {
+    let mut source_cache: std::collections::HashMap<String, Option<Vec<String>>> =
+        std::collections::HashMap::new();
     let findings: Vec<serde_json::Value> = outcome
         .findings
         .iter()
@@ -276,12 +278,23 @@ pub(super) fn report_json(outcome: &Outcome) -> serde_json::Value {
                     "flags": flags,
                 },
             });
+            if let Some(help) = help_line(outcome, finding) {
+                value["help"] = serde_json::json!(help);
+            }
             if let Some(span) = finding.site.filter(|span| span.line > 0) {
+                let file = span.source_path().unwrap_or_else(|| outcome.entry.clone());
+                if let Some(text) = source_line(&mut source_cache, &file, span.line) {
+                    value["source"] = serde_json::json!(text);
+                }
                 value["site"] = serde_json::json!({
-                    "file": span.source_path().unwrap_or_else(|| outcome.entry.clone()),
+                    "file": file,
                     "line": span.line,
                     "col": span.col,
                 });
+            } else {
+                // Site-less findings carry the same label the text report prints
+                // (entry program, autoload closure, or the withheld path).
+                value["label"] = serde_json::json!(site_text(outcome, finding));
             }
             value
         })
@@ -310,6 +323,23 @@ pub(super) fn report_json(outcome: &Outcome) -> serde_json::Value {
             "unscannable": outcome.files_withheld,
         },
     })
+}
+
+/// Returns the source line at `line` (1-based), reading each file at most once per
+/// report; unreadable files simply omit the context.
+fn source_line(
+    cache: &mut std::collections::HashMap<String, Option<Vec<String>>>,
+    file: &str,
+    line: u32,
+) -> Option<String> {
+    let lines = cache
+        .entry(file.to_string())
+        .or_insert_with(|| std::fs::read_to_string(file).ok().map(|text| {
+            text.lines().map(str::to_string).collect::<Vec<_>>()
+        }));
+    let lines = lines.as_ref()?;
+    let index = usize::try_from(line).ok()?.checked_sub(1)?;
+    lines.get(index).cloned()
 }
 
 /// Writes the machine-readable report with a stable schema, for CI consumers.

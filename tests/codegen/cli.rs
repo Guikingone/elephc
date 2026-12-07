@@ -813,7 +813,10 @@ fn test_cli_scan_writes_the_self_contained_html_page() {
     assert!(page.contains("\"schema_version\":1"), "the payload is embedded");
     assert!(page.contains("curl_* requires the managed package(s): curl"));
     assert!(!page.contains("__SCAN_DATA__"), "the placeholder must be replaced");
-    assert!(!page.contains("https://"), "the page must carry no external asset");
+    // Source lines in the embedded payload may legitimately contain URLs; what the
+    // page must never do is FETCH anything.
+    assert!(!page.contains("src=\"http"), "the page must load no external script/image");
+    assert!(!page.contains("href=\"http"), "the page must load no external stylesheet");
 
     let _ = fs::remove_dir_all(&dir);
 }

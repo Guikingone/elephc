@@ -76,7 +76,7 @@ exit 0 (--fail-on=blocking)
 | Option | Description |
 |---|---|
 | `--json PATH` / `--json=PATH` | Write the machine-readable report to `PATH` (stable `schema_version 1`) instead of only stdout. |
-| `--html PATH` / `--html=PATH` | Write the self-contained report page to `PATH`: the same payload as `--json`, rendered inline (no external asset), in the monitor page's conventions — severity chips that hide what does not match, a per-file sidebar, hash deep links (`#tier=…&file=…`), and light/dark themes. |
+| `--html PATH` / `--html=PATH` | Write the self-contained report page to `PATH`: the same payload as `--json`, rendered inline (no external asset), in the monitor page's conventions — severity chips that hide what does not match, a per-file sidebar sorted by severity, expandable rows carrying the site's source line and its `help:` hint, hash deep links (`#tier=…&file=…`), and light/dark themes. |
 | `--fail-on KIND` / `--fail-on=KIND` | Exit `2` when findings reach this severity: `blocking` (default), `stub`, or `advisory` (any finding). |
 | `--target`, `--php-version`, `--with-*`, `--define`, `--ini` | Shared compile options, honored everywhere a capability decision reads them. Scan accepts build flags but refuses artifact options (`--web`, `--emit`, `--emit-ir`, `--emit-asm`, `--check`, `--source-map`, `--debug-info`, `--keep-symbols`, `--counters`, `--gc-stats`, the monitoring flags): a scan produces no artifact. |
 
