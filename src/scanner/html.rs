@@ -45,7 +45,7 @@ const TEMPLATE: &str = r##"<!doctype html>
   --pass: #1b6d3a; --pass-container: #c8f2d2; --on-pass-container: #00210c;
   --fail: #ba1a1a; --fail-container: #ffdad6; --on-fail-container: #410002;
   --brand: linear-gradient(90deg, #ff0070 0%, #ff5252 38%, #ff8f2c 68%, #ffb800 100%);
-  --sidebar-w: 20rem; --sel: rgba(214,0,94,.08); --hover: rgba(28,27,26,.05);
+  --sidebar-w: 18rem; --sel: rgba(214,0,94,.08); --hover: rgba(28,27,26,.05);
   --nav-h: 3rem;
 }
 @media (prefers-color-scheme: dark) {
@@ -86,7 +86,9 @@ header input { padding: .35rem .6rem; border: 1px solid var(--border); border-ra
 /* Outlined icons (the page's ICONS): 24 grid, 2px stroke, the text colour. */
 .ic { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
   stroke-linecap: round; stroke-linejoin: round; flex: none; }
-#menubtn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; }
+#menubtn, #startover { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; }
+#startover[data-idle] { color: var(--muted); }
+#startover:not([data-idle]):hover { border-color: var(--accent); }
 .htool { padding: .26rem .55rem; border: 1px solid var(--border); border-radius: 999px;
   background: var(--bg); color: var(--ink); font-size: .78rem; cursor: pointer; }
 .htool.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
@@ -261,6 +263,7 @@ tr.open-row .chev { transform: rotate(90deg); }
   <span class="meta" id="meta"></span>
   <span class="spacer"></span>
   <div id="viewbar"></div>
+  <button id="startover" class="htool" aria-label="Start over" title="Start over — all findings, no file, no search (r)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg></button>
   <input id="search" type="search" placeholder="Find a finding…" autocomplete="off">
   <button id="menubtn" class="htool" aria-label="Menu" title="Views, appearance and shortcuts"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </header>
@@ -481,6 +484,7 @@ function rerender() {
   renderViewbar(filter.tier);
   renderFiles(filter);
   renderSections(filter);
+  $('#startover').toggleAttribute('data-idle', !(filter.tier || filter.file || filter.q));
   document.querySelectorAll('#menu [data-tier]').forEach(b =>
     b.classList.toggle('on', (b.dataset.tier || '') === filter.tier));
 }
@@ -554,6 +558,7 @@ function resetFilters() {
   $('#search').value = '';
   rerender();
 }
+$('#startover').addEventListener('click', resetFilters);
 document.addEventListener('keydown', ev => {
   if (ev.target.matches('input, textarea, select')) {
     if (ev.key === 'Escape') { $('#search').value = ''; rerender(); $('#search').blur(); }
