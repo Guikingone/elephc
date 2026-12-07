@@ -488,6 +488,10 @@ impl ElephcEvalScope {
             return owned_cell_except(previous, cell).into_iter().collect();
         }
 
+        // Binding a name to another variable ends its `global` / `static` binding: the name now
+        // follows the new reference while the global or static slot keeps its own storage.
+        self.clear_global_alias(&target);
+        self.clear_static_alias(&target);
         // A target that owned a cell other aliases borrow passes it on before being rebound.
         let target_transferred = self.hand_ownership_to_peer(&target, Some(cell));
         let previous_source = self.entries.insert(
@@ -513,6 +517,9 @@ impl ElephcEvalScope {
     ) -> Option<RuntimeCellHandle> {
         let name = name.into();
         self.bump_generation();
+        // Rebinding a name to other storage ends its `global` / `static` binding too.
+        self.clear_global_alias(&name);
+        self.clear_static_alias(&name);
         let transferred = self.hand_ownership_to_peer(&name, Some(cell));
         let previous = self.entries.insert(
             name,

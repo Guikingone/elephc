@@ -171,3 +171,39 @@ eval($source); unset($source);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
     assert!(!out.stderr.contains("Warning:"), "{}", out.stderr);
 }
+
+/// A by-reference loop over a temporary array releases it, and rebinding a `global` name only
+/// rebinds the local.
+///
+/// `foreach ([10, 20] as &$c)` leaked the temporary and every element cell read from it; the
+/// loop variable keeps the last element. `$G =& $o` inside a function that declared `global $G`
+/// left the name resolving to the global, so the local never saw `$o` and the global was written.
+#[test]
+fn test_eval_reference_loop_temporaries_and_global_rebind_are_heap_clean() {
+    let source = r#"<?php
+eval(<<<'PHP'
+foreach ([10, 20] as &$c) { $c++; }
+$x = [7, 7, 7];
+echo $c, json_encode($x), "|";
+$a = [1, 2, 3]; $d =& $a;
+foreach ([30, 40] as &$d) { }
+$y = [5, 5];
+echo json_encode([$a, $d, $y]), "|";
+function mk() { return [1, 2, 3]; }
+foreach (mk() as $k => &$e) { if ($k == 1) { break; } }
+echo $e, "|";
+function rebound() {
+    global $G; $h =& $G; $o = [8, 8]; $G =& $o; $z = [7, 7, 7];
+    return json_encode([$h, $G, $z]);
+}
+$G = [1, 2];
+echo rebound(), json_encode($G), "|";
+PHP);
+"#;
+    // php -n prints exactly this.
+    let expected = "21[7,7,7]|[[1,2,3],40,[5,5]]|2|[[1,2],[8,8],[7,7,7]][1,2]|";
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
