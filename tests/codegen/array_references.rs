@@ -97,6 +97,31 @@ function f() { $x = [1]; $a = []; $a["k"] = &$x; $a["k"][] = 2; echo count($x), 
     );
 }
 
+/// Repeated appends and a doubly nested append through a string-keyed reference element reach
+/// the referenced variable and leave the heap clean (php -n: `41|[[1,2]]`).
+#[test]
+fn test_repeated_nested_appends_through_a_string_keyed_reference_element() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function f() {
+    $x = [1]; $a = []; $a["k"] = &$x;
+    for ($i = 0; $i < 40; $i++) { $a["k"][] = $i; }
+    echo count($x), "|";
+    $y = [[1]]; $b = []; $b["k"] = &$y; $b["k"][0][] = 2;
+    echo json_encode($y), "\n";
+}
+f();
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "41|[[1,2]]\n");
+    assert!(
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected a clean heap, got: {}",
+        out.stderr
+    );
+}
+
 /// Copying an array keeps a reference element shared between both copies, as PHP does.
 #[test]
 fn test_a_copy_shares_the_reference() {
