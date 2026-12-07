@@ -516,14 +516,21 @@ pub(in crate::interpreter) fn eval_autoload_target_exists(
     context: &ElephcEvalContext,
     values: &mut impl RuntimeValueOps,
 ) -> Result<bool, EvalStatus> {
-    Ok(context.has_class(name)
+    if context.has_class(name)
         || context.has_interface(name)
         || context.has_trait(name)
         || context.has_enum(name)
-        || values.class_exists(name)?
+    {
+        return Ok(true);
+    }
+    // A compiled class an included file declares is in the binary from the start, but php has not
+    // declared it until that include runs: its activation cell (read through the generated load
+    // table) says which, so the autoloaders still run for one that is not loaded yet.
+    Ok((values.class_exists(name)?
         || eval_runtime_interface_exists(name, values)?
         || values.trait_exists(name)?
         || values.enum_exists(name)?)
+        && crate::runtime_hooks::compiled_class_is_loaded(name))
 }
 
 /// Runs one foreign context's callbacks through runtime hooks bound to that owner.

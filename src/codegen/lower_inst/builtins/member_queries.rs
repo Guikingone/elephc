@@ -35,7 +35,14 @@ pub(crate) fn lower_class_like_exists(
     // declaration exists in the binary from the start, but php declares it only when the include
     // runs. `class_exists('X')` with autoload asks the cell first too; the autoload chain retry
     // around it (closed world) loads the file on a miss.
-    if !ctx.module.required_runtime_features.eval_bridge {
+    // With an interpreter linked, a probe that allows autoloading goes to the bridge (which loads
+    // and raises the cell); one that does not reads the cell here, the same cell the interpreter's
+    // own `class_exists($name, false)` reads (`compiled_class_is_loaded`).
+    let bridge_probe_autoloads = match inst.operands.get(1) {
+        None => true,
+        Some(operand) => const_bool_operand(ctx, *operand)?.unwrap_or(true),
+    };
+    if !ctx.module.required_runtime_features.eval_bridge || !bridge_probe_autoloads {
         if let Some(symbol_name) = maybe_const_string_operand(ctx, value)? {
             use crate::parser::ast::ClassLikeKind;
             let kinds: &[ClassLikeKind] = match name {

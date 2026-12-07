@@ -465,6 +465,29 @@ pub(crate) fn lower_expr(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> Lowe
     ctx.expression_depth += 1;
     let value = lower_expr_inner(ctx, expr);
     ctx.expression_depth -= 1;
+    // A `class_alias()` call that stayed in the program declares its alias where it runs, so the
+    // alias's activation cell rises right after the call, not at the end of the file.
+    if let ExprKind::FunctionCall { name, args } = &expr.kind {
+        if name.as_str().trim_start_matches('\\').eq_ignore_ascii_case("class_alias") {
+            let source_path = expr.span.source_path().map(std::path::PathBuf::from).unwrap_or_default();
+            let known_source = ctx
+                .source_catalog
+                .as_ref()
+                .is_some_and(|catalog| catalog.id_for_path(&source_path).is_some());
+            if let Some((_, alias)) = crate::autoload::resolved_class_alias_args(args).filter(|_| known_source) {
+                let event = Stmt::new(
+                    StmtKind::ClassLikeActivate {
+                        name: alias,
+                        kind: crate::parser::ast::ClassLikeKind::Class,
+                        source_path,
+                        starts_inactive: false,
+                    },
+                    crate::span::Span::dummy(),
+                );
+                crate::ir_lower::stmt::lower_stmt(ctx, &event);
+            }
+        }
+    }
     if crate::ir_lower::context::is_by_ref_call_result_site(expr.span)
         && crate::types::checker::is_call_result_argument(expr)
     {

@@ -947,6 +947,10 @@ pub fn inject_if_used(
     {
         sources.push(AUTOLOAD_CHAIN_SRC);
         needs_class_guard = true;
+    } else if !crate::closed_world::is_enabled() && usage.references("spl_autoload_register") {
+        // A build that links the interpreter has no compiled chain: the guard asks the
+        // interpreter's queue (`spl_autoload_call`).
+        needs_class_guard = true;
     }
     if usage.references("escapeshellarg") {
         sources.push(ESCAPESHELLARG_SRC);
@@ -1424,7 +1428,12 @@ fn class_guard_declarations() -> Program {
                         ])],
                     ),
                 ),
-                s_expr(e_call(AUTOLOAD_CALL_NAME, vec![e_var("class")])),
+                // A closed world runs its own compiled chain; a build that links the interpreter
+                // asks the interpreter's queue.
+                s_expr(e_call(
+                    if crate::closed_world::is_enabled() { AUTOLOAD_CALL_NAME } else { "spl_autoload_call" },
+                    vec![e_var("class")],
+                )),
                 s_if(
                     e_not(e_call("class_exists", vec![e_var("class"), e_bool(false)])),
                     vec![s_throw(e_var("error"))],

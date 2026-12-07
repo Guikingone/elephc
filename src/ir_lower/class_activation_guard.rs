@@ -67,7 +67,7 @@ pub(super) fn guard_class_use(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) {
     let tracked = TRACKED.with(|slot| slot.borrow().clone());
     let Some(tracked) = tracked else { return };
     let key = php_symbol_key(class_name.trim_start_matches('\\'));
-    if !tracked.contains(&key) || !crate::closed_world::is_enabled() {
+    if !tracked.contains(&key) {
         return;
     }
     if !ctx.module_declares_function(GUARD_HELPER_NAME) {

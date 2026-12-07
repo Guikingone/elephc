@@ -494,10 +494,26 @@ pub(super) fn preincluded_interface_activation_cells(module: &Module) -> Vec<(st
 fn emit_deferred_class_helpers(module: &Module, emitter: &mut Emitter, data: &mut DataSection) {
     let mut words = Vec::new();
     let mut keys = Vec::new();
+    // Every class, trait and enum an activation event raises is listed with ITS activation cell,
+    // so the interpreter's `class_exists($name, false)` and the compiled one read the same cell;
+    // a probe-only class without an event keeps its own deferred flag.
+    let mut entries: std::collections::BTreeMap<String, String> = Default::default();
+    for event in crate::codegen::classlike_activation::activation_events(module).iter() {
+        if event.kind == crate::parser::ast::ClassLikeKind::Interface
+            || event.kind == crate::parser::ast::ClassLikeKind::Function
+        {
+            continue;
+        }
+        let folded = event.name.trim_start_matches('\\').to_ascii_lowercase();
+        entries.insert(folded, crate::names::classlike_activation_symbol(event.kind, &event.name));
+    }
     for name in &module.deferred_class_loads {
+        entries.entry(name.clone()).or_insert_with(|| deferred_class_symbol(name));
+    }
+    for (name, cell_symbol) in &entries {
         let (label, length) = data.add_string(name.as_bytes());
         keys.push(name.as_bytes().to_vec());
-        let cell = data.add_comm(deferred_class_symbol(name), 8);
+        let cell = data.add_comm(cell_symbol.clone(), 8);
         words.extend([
             DataWord::Symbol(label),
             DataWord::U64(length as u64),

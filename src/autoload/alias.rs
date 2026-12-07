@@ -84,6 +84,11 @@ pub fn collect_resolved_aliases(mut program: Program) -> Program {
 /// carries it.
 const CLASS_ALIAS_MARKER: &str = "\0elephc:class_alias";
 
+/// Whether a declaration's doc comment is the marker of a synthesized `class_alias()` subclass.
+pub(super) fn is_alias_marker(doc_comment: Option<&str>) -> bool {
+    doc_comment == Some(CLASS_ALIAS_MARKER)
+}
+
 /// Turns every synthesized alias of an interface into an interface, now that the WHOLE program
 /// is known, and drops the alias marker from the rest.
 ///

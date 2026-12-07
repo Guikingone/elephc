@@ -97,6 +97,40 @@ pub(crate) fn lower_spl_autoload_void(
         "spl_autoload" => super::ensure_arg_count_between(inst, name, 1, 2)?,
         _ => return Err(CodegenIrError::unsupported(format!("autoload void stub {}", name))),
     }
+    // With the interpreter linked, the registered loaders live in its queue: run them for the
+    // name (the compiled chain exists only in a closed world).
+    if name == "spl_autoload_call"
+        && ctx.module.required_runtime_features.eval_bridge
+        && inst.operands.len() == 1
+        && ctx.value_php_type(inst.operands[0])?.codegen_repr() == PhpType::Str
+    {
+        const BRIDGE_STACK_BYTES: usize = 16;
+        let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+        abi::emit_reserve_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
+        ctx.load_string_value_to_regs(inst.operands[0], ptr_reg, len_reg)?;
+        let name_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+        let len_arg = abi::int_arg_reg_name(ctx.emitter.target, 1);
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                if name_arg != ptr_reg {
+                    ctx.emitter.instruction(&format!("mov {}, {}", name_arg, ptr_reg));    // loader name pointer
+                }
+                if len_arg != len_reg {
+                    ctx.emitter.instruction(&format!("mov {}, {}", len_arg, len_reg));     // loader name length
+                }
+            }
+            Arch::X86_64 => {
+                // rax/rdx are the string result registers; the argument registers are rdi/rsi.
+                ctx.emitter.instruction(&format!("mov {}, {}", len_arg, len_reg));         // loader name length
+                ctx.emitter.instruction(&format!("mov {}, {}", name_arg, ptr_reg));        // loader name pointer
+            }
+        }
+        let symbol = ctx.emitter.target.extern_symbol("__elephc_eval_class_autoload");
+        abi::emit_call_label(ctx.emitter, &symbol);
+        abi::emit_release_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
+        emit_null_result(ctx);
+        return store_if_result(ctx, inst);
+    }
     emit_args_for_side_effects(ctx, inst)?;
     emit_null_result(ctx);
     store_if_result(ctx, inst)

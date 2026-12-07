@@ -2664,7 +2664,12 @@ fn activate_interface_declarations(
         // the file; its event follows the declaration. (An interface is bound where it is
         // written, or ahead of the file for one that extends nothing, as below.)
         let other_kind = match &stmt.kind {
-            StmtKind::ClassDecl { name, .. } if !crate::parser::is_anonymous_class_name(name) => {
+            // An alias a retained `class_alias()` call declares rises where the call runs
+            // (`ir_lower::expr::lower_expr`), not after the synthesized declaration.
+            StmtKind::ClassDecl { name, doc_comment, .. }
+                if !crate::parser::is_anonymous_class_name(name)
+                    && !alias::is_alias_marker(doc_comment.as_deref()) =>
+            {
                 Some((name.clone(), ClassLikeKind::Class))
             }
             StmtKind::TraitDecl { name, .. } => Some((name.clone(), ClassLikeKind::Trait)),
