@@ -290,12 +290,17 @@ $scan(null, $argc);
         assert!(!output.status.success());
         // PHP's uncaught report names the throw site and prints the stack trace; the file is the
         // per-run temporary `main.php`, so only its fixed parts are compared.
+        // The harness compiles with `display_errors=stderr`, so the report is on stderr (php -n -d
+        // display_errors=stderr prints `zero|` on stdout and `Fatal error: Uncaught Error: Call to
+        // a member function at() on null in ...` on stderr) and stdout keeps the program's own output.
         let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stdout, "zero|");
         assert!(
-            stdout.starts_with("zero|\nFatal error: Uncaught Error: Call to a member function at() on null in "),
-            "{stdout}"
+            stderr.contains("Fatal error: Uncaught Error: Call to a member function at() on null in "),
+            "{stderr}"
         );
-        assert!(stdout.contains("\nStack trace:\n") && stdout.ends_with(" on line 9\n"), "{stdout}");
+        assert!(stderr.contains("\nStack trace:\n") && stderr.ends_with(" on line 9\n"), "{stderr}");
     }
 }
 
