@@ -3043,6 +3043,25 @@ fn push_loaded_mixed_hash_value_arg(
     widen_callback_arg_type(&widen_callback_arg_type(&ordinary_ty, &direct_ty), &boxed_ty)
 }
 
+/// Branches to `skip_label` unless this invocation is a `call_user_func*()` call, whose arguments
+/// all travel by value. Leaves every argument register untouched.
+fn emit_branch_unless_warn_by_ref(skip_label: &str, emitter: &mut Emitter) {
+    let profile = abi::symbol_scratch_reg(emitter);
+    let profile_mask = abi::tertiary_scratch_reg(emitter);
+    abi::load_at_offset(emitter, profile, INVOKER_SCOPE_OFFSET);
+    abi::emit_load_int_immediate(emitter, profile_mask, CALLABLE_PROFILE_WARN_BY_REF);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("tst {profile}, {profile_mask}"));     // is this a call_user_func-family invocation?
+            emitter.instruction(&format!("b.eq {skip_label}"));                 // ordinary dynamic calls keep writable storage
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("test {profile}, {profile_mask}"));    // is this a call_user_func-family invocation?
+            emitter.instruction(&format!("jz {skip_label}"));                   // ordinary dynamic calls keep writable storage
+        }
+    }
+}
+
 /// Pushes a Mixed hash value as a by-reference argument, honoring invoker ref markers.
 fn push_loaded_mixed_hash_value_ref_arg(
     target_ty: Option<&PhpType>,
@@ -3053,6 +3072,9 @@ fn push_loaded_mixed_hash_value_ref_arg(
     data: &mut DataSection,
 ) -> PhpType {
     let entry_reference_label = ctx.next_label("hash_invoker_entry_reference");
+    let invoker_marker_direct_label = ctx.next_label("hash_invoker_ref_marker_direct");
+    let invoker_marker_boxed_label = ctx.next_label("hash_invoker_ref_marker_boxed");
+    let invoker_marker_keep_label = ctx.next_label("hash_invoker_ref_marker_keep");
     let direct_marker_label = ctx.next_label("hash_invoker_ref_direct");
     let boxed_marker_label = ctx.next_label("hash_invoker_ref_boxed");
     let ordinary_label = ctx.next_label("hash_invoker_ref_ordinary");
@@ -3072,11 +3094,11 @@ fn push_loaded_mixed_hash_value_ref_arg(
             emitter.instruction(&format!("je {entry_reference_label}"));        // forward that cell to the by-reference callee
         }
     }
-    emit_branch_if_invoker_ref_cell_tag(raw_tag_reg, &direct_marker_label, emitter);
+    emit_branch_if_invoker_ref_cell_tag(raw_tag_reg, &invoker_marker_direct_label, emitter);
     emit_branch_if_boxed_invoker_ref_cell(
         raw_lo_reg,
         raw_tag_reg,
-        &boxed_marker_label,
+        &invoker_marker_boxed_label,
         emitter,
         ctx,
     );
@@ -3094,6 +3116,20 @@ fn push_loaded_mixed_hash_value_ref_arg(
         Arch::X86_64 => emitter.instruction("mov rdi, QWORD PTR [r8 + 24]"),    // load the managed reference from its hash entry
     }
     abi::emit_load_int_immediate(emitter, raw_hi_reg, 7);                       // hash reference cells own one boxed Mixed payload
+    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx);
+    abi::emit_jump(emitter, &done_label);
+
+    // -- an invoker marker names the caller's variable. call_user_func*() passes it by value:
+    // warn, then hand the callee a temporary cell holding a copy, as the indexed path does --
+    emitter.label(&invoker_marker_boxed_label);
+    load_boxed_invoker_ref_cell_to_raw_regs(raw_lo_reg, raw_hi_reg, emitter);
+    emitter.label(&invoker_marker_direct_label);
+    emit_branch_unless_warn_by_ref(&invoker_marker_keep_label, emitter);
+    warn_hash_ref_temporary_preserving_value(emitter, ctx, data, sig, owner_index);
+    emit_box_raw_invoker_ref_cell_value_as_mixed(raw_lo_reg, raw_hi_reg, emitter, ctx);
+    reference_args::push_owned_boxed_value(emitter, ctx, data, owner_index, target_ty);
+    abi::emit_jump(emitter, &done_label);
+    emitter.label(&invoker_marker_keep_label);
     push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx);
     abi::emit_jump(emitter, &done_label);
 
