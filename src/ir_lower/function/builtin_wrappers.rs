@@ -87,6 +87,81 @@ pub(crate) fn lower_array_merge_callable(
     )
 }
 
+/// How a builtin's callable wrapper reaches the prelude helper that answers it for operands whose
+/// type is only known at run time.
+#[derive(Clone, Copy)]
+pub(crate) enum PreludeCallableShape {
+    /// `helper([$a, $b, ...$rest])`: the helper takes the whole argument pack as one array.
+    Pack,
+    /// `$r = $a; foreach ($rest as $o) { $r = helper($r, $o); } return $r;`: a two-operand helper
+    /// applied across the pack, which is what a set operation over several arrays means.
+    Fold,
+}
+
+/// Returns the prelude helper and shape that answer a builtin's callable wrapper over operands
+/// the raw runtime lowering cannot take (a boxed `mixed` array, a promoted list), or `None`.
+pub(crate) fn prelude_callable_helper(name: &str) -> Option<(&'static str, PreludeCallableShape)> {
+    use crate::array_gradual_prelude as gradual;
+    match name {
+        "array_diff_assoc" => Some((gradual::ARRAY_DIFF_ASSOC_NAME, PreludeCallableShape::Fold)),
+        "array_intersect_assoc" => Some((gradual::ARRAY_INTERSECT_ASSOC_NAME, PreludeCallableShape::Fold)),
+        "array_intersect" => Some((gradual::ARRAY_INTERSECT_SPREAD_NAME, PreludeCallableShape::Pack)),
+        "range" => Some((gradual::RANGE_SPREAD_NAME, PreludeCallableShape::Pack)),
+        _ => None,
+    }
+}
+
+/// Builds a builtin callable whose body is a call to its prelude helper, so a `mixed` operand
+/// takes the same path as in a direct call instead of the raw runtime lowering.
+pub(crate) fn lower_prelude_helper_callable(
+    module: &mut Module,
+    label: &str,
+    signature: &FunctionSig,
+    strict_php: bool,
+    helper: &str,
+    shape: PreludeCallableShape,
+) -> Function {
+    use crate::synthetic_class::{e_call, e_var, s_assign, s_foreach, s_return};
+    let variadic = signature.variadic.clone();
+    let regular: Vec<String> = signature
+        .params
+        .iter()
+        .map(|(name, _)| name.clone())
+        .filter(|name| variadic.as_deref() != Some(name.as_str()))
+        .collect();
+    let body = match shape {
+        PreludeCallableShape::Pack => {
+            let mut entries: Vec<crate::parser::ast::ArrayEntry> = regular
+                .iter()
+                .map(|name| crate::parser::ast::ArrayEntry::Value(e_var(name)))
+                .collect();
+            if let Some(rest) = &variadic {
+                entries.push(crate::parser::ast::ArrayEntry::Spread(e_var(rest)));
+            }
+            let pack = Expr::new(ExprKind::ArrayLiteralMixed(entries), Span::dummy());
+            vec![s_return(e_call(helper, vec![pack]))]
+        }
+        PreludeCallableShape::Fold => {
+            let first = regular.first().cloned().unwrap_or_default();
+            let mut statements = vec![s_assign("__elephc_fold", e_var(&first))];
+            if let Some(rest) = &variadic {
+                statements.push(s_foreach(
+                    e_var(rest),
+                    None,
+                    "__elephc_operand",
+                    vec![s_assign(
+                        "__elephc_fold",
+                        e_call(helper, vec![e_var("__elephc_fold"), e_var("__elephc_operand")]),
+                    )],
+                ));
+            }
+            statements.push(s_return(e_var("__elephc_fold")));
+            statements
+        }
+    };
+    lower_builtin_callable_body(module, label, signature, strict_php, body)
+}
+
 /// Applies ordinary parameter ownership and exceptional cleanup to a synthetic callable body.
 pub(in crate::ir_lower) fn lower_builtin_callable_body(
     module: &mut Module,

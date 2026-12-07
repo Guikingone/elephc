@@ -970,6 +970,20 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             if value.eq_ignore_ascii_case("array_merge") {
                 record_name(usage, value);
             }
+            // A builtin named by a string a `callable` keeps is called through a wrapper that
+            // reaches the prelude helper answering operands known only at run time, as a direct
+            // call does (`crate::ir_lower::prelude_callable_helper`).
+            let builtin = value.trim_start_matches('\\').to_ascii_lowercase();
+            if crate::ir_lower::prelude_callable_helper(&builtin).is_some() {
+                crate::array_gradual_prelude::record_call_shape(
+                    &mut |helper| record_name(usage, helper),
+                    &builtin,
+                    &[],
+                );
+                if let Some(helper) = crate::array_gradual_prelude::spread_helper(&builtin) {
+                    record_name(usage, helper);
+                }
+            }
         }
         ExprKind::IntLiteral(_)
         | ExprKind::FloatLiteral(_)

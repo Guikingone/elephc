@@ -680,7 +680,8 @@ fn wrapper_needs_full_lowering(name: &str, sig: &FunctionSig, kind: RuntimeCallW
                 == crate::builtins::semantics::BuiltinRuntimeFunctions::One(id)
         })
     };
-    crate::builtins::registry::lookup(name).is_some_and(|def| matches!(
+    crate::ir_lower::prelude_callable_helper(name).is_some()
+        || crate::builtins::registry::lookup(name).is_some_and(|def| matches!(
         def.spec.semantics.argument_lowering,
         crate::builtins::semantics::BuiltinArgumentLowering::WeakStringUnion { .. }
     )) || (runtime_function(crate::ir::RuntimeFnId::ArrayMerge) && sig.variadic.is_some())
@@ -724,6 +725,21 @@ fn build_runtime_call_wrapper_function(
             crate::ir::validate_function(&function).map_err(|error|
                 CodegenIrError::invalid_module(format!("prepared builtin callable: {error:?}")))?;
             return Ok(function);
+        }
+        // A builtin a compiler prelude answers for operands known only at run time (a boxed
+        // `mixed` array, a promoted list) is called through that helper, as a direct call is:
+        // the raw runtime lowering reads one static layout and refuses the rest. The helper is
+        // declared when the program names the builtin where a declared callable keeps the string.
+        if let Some((helper, shape)) = crate::ir_lower::prelude_callable_helper(name) {
+            if module.functions.iter().any(|function| function.name == helper) {
+                let function = crate::ir_lower::lower_prelude_helper_callable(
+                    module, label, sig, strict_php, helper, shape,
+                );
+                crate::ir::validate_function(&function).map_err(|error| {
+                    CodegenIrError::invalid_module(format!("prelude helper callable wrapper: {error:?}"))
+                })?;
+                return Ok(function);
+            }
         }
         let packed_merge = crate::builtins::registry::lookup(name).is_some_and(|def| {
             def.spec.semantics.runtime_functions

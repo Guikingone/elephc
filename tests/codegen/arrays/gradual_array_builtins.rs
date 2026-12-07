@@ -451,6 +451,28 @@ TypeError: iterator_to_array(): Argument #1 ($iterator) must be of type Traversa
     );
 }
 
+/// A builtin a string names where a declared `callable` keeps it is called through a wrapper that
+/// reaches the same prelude helper a direct call does, so operands known only at run time work.
+/// Expected output is php -n's.
+#[test]
+fn test_string_named_set_builtins_accept_operands_known_at_run_time() {
+    assert_matches_php(
+        r##"<?php
+function call(callable $f, ...$args) { return $f(...$args); }
+function pick(mixed $x) { return $x; }
+echo json_encode(call('array_intersect', pick([1, 2, 3]), pick([2, 3, 4]))), "\n";
+echo json_encode(call('array_diff_assoc', pick(['a' => 1, 'b' => 2]), pick(['a' => 1]))), "\n";
+echo json_encode(call('range', pick(1), pick(4))), "\n";
+echo json_encode(call('array_intersect_assoc', pick(['a' => 1, 'b' => 2]), pick(['a' => 1]))), "\n";
+"##,
+        r##"{"1":2,"2":3}
+{"b":2}
+[1,2,3,4]
+{"a":1}
+"##,
+    );
+}
+
 /// iterator_to_array() takes an array, an Iterator, an IteratorAggregate or a generator held by an untyped property, a `mixed` or a union parameter, and raises php's TypeError for anything else.
 #[test]
 fn test_iterator_to_array_over_a_value_known_only_at_run_time() {
