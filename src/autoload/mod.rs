@@ -352,6 +352,9 @@ fn run_collecting_included_on_compiler_stack(
         // are therefore roots, and so is every dependency class such a registration in the
         // compiled code matches. The rest of a dependency is compiled only when something
         // reaches it.
+        // Where the classes no statement names begin: they are compiled, but php would declare
+        // them only when something asks the autoloader (see `defer_root_activation`).
+        let root_from = reference_points.len();
         if let (true, Some(root)) = (crate::closed_world::is_enabled(), project_root(base_dir)) {
             let vendor = root.join("vendor");
             let vendor = crate::source::canonical(&vendor).unwrap_or(vendor);
@@ -377,7 +380,7 @@ fn run_collecting_included_on_compiler_stack(
         // declaration: Demo\Thing"). Refreshed after every bundle, which also extends `declared`.
         let mut declared_keys: HashSet<String> =
             declared.iter().map(|name| crate::names::php_symbol_key(name)).collect();
-        for (stmt_idx, fqn) in reference_points {
+        for (point, (stmt_idx, fqn)) in reference_points.into_iter().enumerate() {
             if declared.contains(&fqn) || declared_keys.contains(&crate::names::php_symbol_key(&fqn)) {
                 continue;
             }
@@ -399,6 +402,7 @@ fn run_collecting_included_on_compiler_stack(
                         0,
                         Some(&program[stmt_idx]),
                     )?;
+                    let bundle = if point >= root_from { defer_root_activation(bundle) } else { bundle };
                     if !bundle.is_empty() {
                         // What this bundle declares is declared from here on, not from the next
                         // pass: php's autoloader is never asked for a class a file it already
@@ -446,6 +450,26 @@ fn run_collecting_included_on_compiler_stack(
 
 
 
+
+/// Moves the activation events of a file nothing in the program names out of the path the
+/// program runs.
+///
+/// A closed world compiles every project class, but php declares one only when an include or the
+/// autoloader reaches its file: `class_exists('App\Compiler', false)` is false until then. The
+/// events stay in the program (the activation cells and the first-use guard exist because of
+/// them, and the include table raises the cells when the file is included), behind a condition
+/// that is false in every run, so they do not raise the cells at the start.
+fn defer_root_activation(bundle: Program) -> Program {
+    use crate::synthetic_class::{e_binop, e_int, e_var, s_if};
+    let (events, mut rest): (Program, Program) = bundle
+        .into_iter()
+        .partition(|stmt| matches!(stmt.kind, StmtKind::ClassLikeActivate { .. }));
+    if events.is_empty() {
+        return rest;
+    }
+    rest.push(s_if(e_binop(e_var("argc"), BinOp::Lt, e_int(0)), events, Vec::new(), None));
+    rest
+}
 
 /// Returns whether any include in these statements is still a RUNTIME include.
 ///
