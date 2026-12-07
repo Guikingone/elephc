@@ -636,6 +636,59 @@ var_dump(function_exists(strtoupper($n)));
     );
 }
 
+/// A conditionally declared class that an included file's loop reaches twice fatals at its
+/// statement the second time, naming the file that declares it (not the including file), as
+/// `php -n` does: `Cannot redeclare class K (previously declared in .../k.php:6) in .../k.php on line 6`.
+#[test]
+fn closed_world_hoisted_conditional_class_redeclares_in_its_own_file() {
+    let dir = make_test_dir("cw_conditional_source");
+    fs::write(
+        dir.join("main.php"),
+        "<?php\necho \"start\\n\";\ninclude __DIR__ . '/k.php';\necho \"unreachable\\n\";\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("k.php"),
+        "<?php\necho \"in k\\n\";\nforeach ([1, 2] as $i) {\n    echo \"pass $i\\n\";\n    if ($GLOBALS['argc']) {\n        class K {}\n    }\n}\n",
+    )
+    .unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    let stdout = text(&output.stdout);
+    assert!(stdout.starts_with("start\nin k\npass 1\npass 2\n"), "{stdout}");
+    assert!(stdout.contains("Cannot redeclare class K (previously declared in "), "{stdout}");
+    assert!(stdout.contains("k.php:6) in "), "{stdout}");
+    assert!(stdout.contains("k.php on line 6"), "{stdout}");
+    assert!(!stdout.contains("unreachable"), "{stdout}");
+}
+
+/// A class declared under a condition in a file that a plain `include` runs twice: each included
+/// copy raises the same class cell and the second one fatals at its statement, after that file's
+/// earlier output, as `php -n` does:
+/// `Cannot redeclare class K (previously declared in .../k.php:4) in .../k.php on line 4`.
+#[test]
+fn closed_world_conditional_class_in_a_file_included_twice_redeclares() {
+    let dir = make_test_dir("cw_conditional_twice");
+    fs::write(
+        dir.join("main.php"),
+        "<?php\necho \"start\\n\";\ninclude __DIR__ . '/k.php';\necho \"second\\n\";\ninclude __DIR__ . '/k.php';\necho \"unreachable\\n\";\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("k.php"),
+        "<?php\necho \"in k\\n\";\nif ($GLOBALS['argc']) {\n    class K {}\n}\n",
+    )
+    .unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    let stdout = text(&output.stdout);
+    assert!(stdout.starts_with("start\nin k\nsecond\nin k\n"), "{stdout}");
+    assert!(stdout.contains("Cannot redeclare class K (previously declared in "), "{stdout}");
+    assert!(stdout.contains("k.php:4) in "), "{stdout}");
+    assert!(stdout.contains("k.php on line 4"), "{stdout}");
+    assert!(!stdout.contains("unreachable"), "{stdout}");
+}
+
 /// The first-use guard's helper is compiler-internal: the `Class "X" not found` Error's trace
 /// shows the PHP function that used the class and nothing above it, and its line is the
 /// `new`'s. `php -n` prints `o`, then `Error: Class "Missing" not found line 7`, one frame, `f`.

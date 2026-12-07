@@ -35,8 +35,14 @@ use crate::parser::ast::{Program, Stmt, StmtKind};
 /// a declaration inside an included file's guarded body names that file instead.
 pub fn hoist_unique_conditional_class_likes(program: Program, entry: &std::path::Path) -> Program {
     let mut counts = HashMap::default();
-    count_class_likes(&program, &mut counts);
-    let mut hoister = Hoister { counts, hoisted: Vec::new(), sources: vec![entry.to_path_buf()] };
+    let mut seen = std::collections::HashSet::new();
+    count_class_likes(&program, &mut counts, &mut seen);
+    let mut hoister = Hoister {
+        counts,
+        hoisted: Vec::new(),
+        hoisted_at: std::collections::HashSet::new(),
+        sources: vec![entry.to_path_buf()],
+    };
     let program = hoister.rewrite_stmts(program, false);
     if hoister.hoisted.is_empty() {
         return program;
@@ -44,6 +50,16 @@ pub fn hoist_unique_conditional_class_likes(program: Program, entry: &std::path:
     let mut out = hoister.hoisted;
     out.extend(program);
     out
+}
+
+/// One declaration's identity: symbol key, file, line and column. Each `include` of a file
+/// parses it under a fresh source identity, so the span alone differs between the two copies; the
+/// file path and position are what they share.
+type DeclSite = (String, Option<String>, u32, u32);
+
+/// The [`DeclSite`] of a declaration statement.
+fn decl_site(key: &str, span: crate::span::Span) -> DeclSite {
+    (key.to_string(), span.source_path(), span.line, span.col)
 }
 
 /// Returns the declared name of a class-like statement.
@@ -58,14 +74,25 @@ fn class_like_name(kind: &StmtKind) -> Option<&str> {
 }
 
 /// Counts every class-like declaration by symbol key, wherever it sits.
-fn count_class_likes(stmts: &[Stmt], counts: &mut HashMap<String, usize>) {
+///
+/// An included file that runs twice (`include`, not `include_once`) is inlined twice, so its
+/// declaration appears twice at one source position: that is ONE declaration, reached twice, and
+/// `seen` keeps it from counting as two competing ones.
+fn count_class_likes(
+    stmts: &[Stmt],
+    counts: &mut HashMap<String, usize>,
+    seen: &mut std::collections::HashSet<DeclSite>,
+) {
     for stmt in stmts {
         if let Some(name) = class_like_name(&stmt.kind) {
-            *counts.entry(php_symbol_key(name)).or_default() += 1;
+            let key = php_symbol_key(name);
+            if !stmt.span.is_from_source() || seen.insert(decl_site(&key, stmt.span)) {
+                *counts.entry(key).or_default() += 1;
+            }
             continue;
         }
         for body in child_bodies(&stmt.kind) {
-            count_class_likes(body, counts);
+            count_class_likes(body, counts, seen);
         }
     }
 }
@@ -129,6 +156,9 @@ struct Hoister {
     counts: HashMap<String, usize>,
     /// Declarations lifted to program top level, in source order.
     hoisted: Vec<Stmt>,
+    /// The (symbol key, position) of every declaration already lifted: the copy an included file
+    /// that runs twice leaves is only an event, the declaration itself is lifted once.
+    hoisted_at: std::collections::HashSet<DeclSite>,
     /// The file each enclosing statement belongs to, innermost last.
     sources: Vec<std::path::PathBuf>,
 }
@@ -149,9 +179,20 @@ impl Hoister {
                     _ => crate::parser::ast::ClassLikeKind::Class,
                 };
                 let name = class_like_name(&stmt.kind).unwrap_or_default().to_string();
-                let source_path = self.sources.last().cloned().unwrap_or_default();
+                // The file the declaration was written in: its own span names it, whether the
+                // include that carried it was `include`, `require_once` or an autoload splice.
+                let source_path = stmt
+                    .span
+                    .source_path()
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| self.sources.last().cloned())
+                    .unwrap_or_default();
+                let first_copy = !stmt.span.is_from_source()
+                    || self.hoisted_at.insert(decl_site(&php_symbol_key(&name), stmt.span));
                 out.push(Stmt::new(StmtKind::ClassLikeActivate { name, kind, source_path }, stmt.span));
-                self.hoisted.push(stmt);
+                if first_copy {
+                    self.hoisted.push(stmt);
+                }
                 continue;
             }
             out.push(self.rewrite_stmt(stmt, conditional));
