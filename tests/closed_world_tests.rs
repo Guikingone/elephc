@@ -689,6 +689,39 @@ fn closed_world_conditional_class_in_a_file_included_twice_redeclares() {
     assert!(!stdout.contains("unreachable"), "{stdout}");
 }
 
+/// A conditional class of a file that a nested include reaches (main includes `sub/mid.php`
+/// twice, which `require_once`s `sub/k.php`) names its own file in the redeclaration fatal, never
+/// the entry file: `php -n` prints
+/// `Cannot redeclare class M (previously declared in .../sub/mid.php:5) in .../sub/mid.php on line 5`.
+#[test]
+fn closed_world_conditional_class_of_a_nested_include_names_its_own_file() {
+    let dir = make_test_dir("cw_conditional_nested");
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\necho \"start\\n\";\nrequire __DIR__ . '/sub/mid.php';\nrequire __DIR__ . '/sub/mid.php';\necho \"unreachable\\n\";\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("sub/mid.php"),
+        "<?php\necho \"mid\\n\";\nrequire_once __DIR__ . '/k.php';\nif ($GLOBALS['argc']) {\n    class M {}\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("sub/k.php"),
+        "<?php\nif ($GLOBALS['argc']) {\n    class K {}\n}\n",
+    )
+    .unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    let stdout = text(&output.stdout);
+    assert!(stdout.starts_with("start\nmid\nmid\n"), "{stdout}");
+    assert!(stdout.contains("Cannot redeclare class M (previously declared in "), "{stdout}");
+    assert!(stdout.contains("sub/mid.php:5) in "), "{stdout}");
+    assert!(stdout.contains("sub/mid.php on line 5"), "{stdout}");
+    assert!(!stdout.contains("unreachable"), "{stdout}");
+}
+
 /// The first-use guard's helper is compiler-internal: the `Class "X" not found` Error's trace
 /// shows the PHP function that used the class and nothing above it, and its line is the
 /// `new`'s. `php -n` prints `o`, then `Error: Class "Missing" not found line 7`, one frame, `f`.
