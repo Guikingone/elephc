@@ -960,7 +960,10 @@ echo call_user_func([$class, $method], "a");
     let _ = fs::remove_dir_all(dir);
 }
 
-/// Verifies static-method positional+spread descriptor calls preserve by-reference variables.
+/// `call_user_func()` passes every argument by value, so a positional+spread call to a static
+/// method with a by-reference parameter warns and leaves the caller's variable alone. `php -n`
+/// prints (stdout) `\nWarning: Bumper::bump(): Argument #1 ($value) must be passed by reference,
+/// value given in %s on line 11\n5`.
 #[test]
 fn test_call_user_func_static_method_array_positional_spread_preserves_by_ref_arg() {
     let source = r#"<?php
@@ -976,8 +979,14 @@ $args = [3];
 call_user_func($callback, $value, ...$args);
 echo $value;
 "#;
-    let out = compile_and_run(source);
-    assert_eq!(out, "13");
+    let out = compile_and_run_capture(source);
+    assert!(out.success, "stdout={:?} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "5");
+    assert!(
+        out.stderr.contains("Warning: Bumper::bump(): Argument #1 ($value) must be passed by reference, value given"),
+        "missing by-ref warning: {}",
+        out.stderr
+    );
 
     let dir = make_cli_test_dir("elephc_static_array_callable_positional_spread_ref_descriptor");
     let (user_asm, _runtime_asm, _required_libraries) =
@@ -1219,7 +1228,10 @@ echo call_user_func([$formatter, "join"], "a", ...$args);
     let _ = fs::remove_dir_all(dir);
 }
 
-/// Verifies receiver-bound positional+spread descriptor calls preserve by-reference variables.
+/// `call_user_func()` passes every argument by value, so a positional+spread call to an instance
+/// method with a by-reference parameter warns and leaves the caller's variable alone. `php -n`
+/// prints (stdout) `\nWarning: Bumper::bump(): Argument #1 ($value) must be passed by reference,
+/// value given in %s on line 20\n5`.
 #[test]
 fn test_call_user_func_instance_method_array_positional_spread_preserves_by_ref_arg() {
     let source = r#"<?php
@@ -1241,8 +1253,14 @@ $args = [2];
 call_user_func([$bumper, "bump"], $value, ...$args);
 echo $value;
 "#;
-    let out = compile_and_run(source);
-    assert_eq!(out, "14");
+    let out = compile_and_run_capture(source);
+    assert!(out.success, "stdout={:?} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "5");
+    assert!(
+        out.stderr.contains("Warning: Bumper::bump(): Argument #1 ($value) must be passed by reference, value given"),
+        "missing by-ref warning: {}",
+        out.stderr
+    );
 
     let dir = make_cli_test_dir("elephc_instance_array_callable_positional_spread_ref_descriptor");
     let (user_asm, _runtime_asm, _required_libraries) =
