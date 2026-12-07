@@ -340,12 +340,17 @@ impl ElephcEvalScope {
         binding: NativeScopeBinding,
     ) -> Option<RuntimeCellHandle> {
         self.bump_generation();
+        let name = name.into();
+        let transferred = self.hand_ownership_to_peer(&name, Some(cell));
         let mut entry = ScopeEntry::present(cell, ownership, self.generation);
         entry.flags.native_binding = binding;
         let previous = self.entries.insert(
-            name.into(),
+            name,
             entry,
         );
+        if transferred {
+            return None;
+        }
         if ownership == ScopeCellOwnership::Borrowed
             && previous.is_some_and(|entry| entry.cell() == cell && entry.flags().ownership == ScopeCellOwnership::Owned)
         {
@@ -380,8 +385,12 @@ impl ElephcEvalScope {
         } else {
             self.aot_visible_names.remove(&name);
         }
+        // An owner another reference still borrows hands the cell to it instead of retiring it.
+        let survives = self.hand_ownership_to_peer(&name, Some(cell));
         let previous = self.entries.get(&name).copied().filter(|entry| {
-            entry.flags().is_visible() && entry.flags().ownership == ScopeCellOwnership::Owned
+            !survives
+                && entry.flags().is_visible()
+                && entry.flags().ownership == ScopeCellOwnership::Owned
         }).map(ScopeEntry::cell);
         self.set_with_native_binding(name, cell, ownership, binding);
         // Native code hands over a fresh lease on every publish, even for an unchanged address
