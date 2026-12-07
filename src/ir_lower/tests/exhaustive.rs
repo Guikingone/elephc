@@ -183,6 +183,7 @@ fn dummy_check_result() -> CheckResult {
         stdclass_by_ref_walk_sites: Default::default(),
         iterator_by_ref_foreach_sites: Default::default(),
         runtime_define_names: Default::default(),
+        runtime_define_types: Default::default(),
         runtime_define_values: Default::default(),
         undefined_constant_reads: Default::default(),
         dynamic_ref_local_types: HashMap::default(),

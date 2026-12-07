@@ -54,6 +54,14 @@ pub(crate) fn lower_define(ctx: &mut FunctionContext<'_>, inst: &Instruction) ->
 
     ctx.emitter.label(&first_label);
     ctx.load_value_to_result(value)?;
+    // The constant outlives the function that defines it, and the value's own owner (a local
+    // slot, a concat buffer) releases it when that function returns: the slot takes a reference
+    // of its own, a persistent copy of a string and a retain of a heap value.
+    if value_ty.codegen_repr() == PhpType::Str {
+        abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    } else {
+        abi::emit_incref_if_refcounted(ctx.emitter, &value_ty.codegen_repr());
+    }
     abi::emit_store_result_to_symbol(ctx.emitter, &global_symbol, &value_ty, false);
     if ctx.module.required_runtime_features.eval_bridge {
         publish_define_to_eval(ctx, &constant_name, value)?;

@@ -62,6 +62,10 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         .runtime_define_names
         .insert(name_str.trim_start_matches('\\').to_string());
     cx.checker
+        .runtime_define_types
+        .entry(name_str.trim_start_matches('\\').to_string())
+        .or_insert_with(|| ty.clone());
+    cx.checker
         .runtime_define_values
         .entry(name_str.trim_start_matches('\\').to_string())
         .or_insert_with(|| args[1].kind.clone());
