@@ -179,6 +179,30 @@ pub(super) fn collect_declared_fqns(program: &Program) -> HashSet<String> {
     out
 }
 
+/// Returns the files `program` already carries as spliced `require_once`/`include_once` bodies.
+///
+/// A file the resolver spliced is part of the program with ALL its statements, the conditional
+/// declarations in it included, which [`collect_declared_fqns`] does not see (it reads file-scope
+/// declarations only). Loading that file again for a class it declares under an `if` spliced a
+/// second copy of the declaration: "Duplicate class declaration".
+pub(super) fn collect_spliced_include_files(program: &Program) -> Vec<std::path::PathBuf> {
+    fn walk(stmts: &[Stmt], out: &mut Vec<std::path::PathBuf>) {
+        for stmt in stmts {
+            match &stmt.kind {
+                StmtKind::IncludeOnceGuard { source_path, body, .. } => {
+                    out.push(std::path::PathBuf::from(source_path));
+                    walk(body, out);
+                }
+                StmtKind::NamespaceBlock { body, .. } | StmtKind::Synthetic(body) => walk(body, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(program, &mut out);
+    out
+}
+
 /// Returns the canonical names of the functions `program` declares, at the top level or inside
 /// namespace blocks, so later-resolved autoloaded files can fall back to them.
 pub(super) fn collect_declared_functions(program: &Program) -> Vec<String> {

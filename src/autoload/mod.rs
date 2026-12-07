@@ -338,6 +338,14 @@ fn run_collecting_included_on_compiler_stack(
         let mut declared = collect_declared_fqns(&program);
         seed_builtin_declared_fqns(&mut declared);
         let known_functions = collect_declared_functions(&program);
+        // A file the program already carries as a spliced `require_once` is not loaded a second
+        // time for a class it declares under an `if` (`declared` holds file-scope names only).
+        // Kept apart from `included`, which is handed on as the files the compiler claims: the
+        // runtime still has to run these includes itself.
+        let spliced: HashSet<PathBuf> = walk::collect_spliced_include_files(&program)
+            .into_iter()
+            .map(|path| crate::source::canonical(&path).unwrap_or(path))
+            .collect();
         let mut reference_points = collect_reference_points(&program);
         reference_points.extend(
             dynamic_contracts::candidates(&program)
@@ -386,7 +394,7 @@ fn run_collecting_included_on_compiler_stack(
             }
             if let Some(path) = resolve_class(&fqn, registry) {
                 let canonical = crate::source::canonical(&path).unwrap_or(path);
-                if included.insert(canonical.clone()) {
+                if !spliced.contains(&canonical) && included.insert(canonical.clone()) {
                     let bundle = load_autoloaded_bundle(
                         &fqn,
                         &canonical,

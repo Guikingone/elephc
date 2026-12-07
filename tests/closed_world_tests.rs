@@ -722,6 +722,36 @@ fn closed_world_conditional_class_of_a_nested_include_names_its_own_file() {
     assert!(!stdout.contains("unreachable"), "{stdout}");
 }
 
+/// A class declared in an `else` branch of a file that a literal `require_once` splices and that
+/// the autoloader also resolves (a `new` of the class) is spliced once, not twice: the second
+/// copy was "Duplicate class declaration: Auth\EL" (Symfony's security-core `ExpressionLanguage`
+/// shares its short name with the aliased class it extends). `php -n` prints `auth+base`.
+#[test]
+fn closed_world_conditional_class_required_and_autoloadable_is_spliced_once() {
+    let dir = make_test_dir("cw_conditional_required_autoloaded");
+    fs::create_dir_all(dir.join("Base")).unwrap();
+    fs::create_dir_all(dir.join("Auth")).unwrap();
+    fs::write(
+        dir.join("Base/EL.php"),
+        "<?php\nnamespace Base;\nclass EL { public function hi() { return \"base\"; } }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("Auth/Prov.php"), "<?php\nnamespace Auth;\nclass Prov {}\n").unwrap();
+    fs::write(
+        dir.join("Auth/EL.php"),
+        "<?php\nnamespace Auth;\nuse Base\\EL as BaseEL;\nif (!class_exists(BaseEL::class)) {\n    throw new \\LogicException(\"no\");\n} else {\n    class_exists(Prov::class);\n    class EL extends BaseEL { public function hi() { return \"auth+\" . parent::hi(); } }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nspl_autoload_register(function ($c) { $f = __DIR__ . '/' . str_replace('\\\\', '/', $c) . '.php'; if (is_file($f)) require_once $f; });\nrequire_once __DIR__ . '/Auth/EL.php';\necho (new Auth\\EL)->hi(), \"\\n\";\n",
+    )
+    .unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    assert_eq!(text(&output.stdout), "auth+base\n");
+}
+
 /// The first-use guard's helper is compiler-internal: the `Class "X" not found` Error's trace
 /// shows the PHP function that used the class and nothing above it, and its line is the
 /// `new`'s. `php -n` prints `o`, then `Error: Class "Missing" not found line 7`, one frame, `f`.
