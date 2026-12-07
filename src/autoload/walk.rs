@@ -179,27 +179,50 @@ pub(super) fn collect_declared_fqns(program: &Program) -> HashSet<String> {
     out
 }
 
-/// Returns the files `program` already carries as spliced `require_once`/`include_once` bodies.
+/// Returns the (symbol key, file) of every class-like `program` declares under a conditional.
 ///
-/// A file the resolver spliced is part of the program with ALL its statements, the conditional
-/// declarations in it included, which [`collect_declared_fqns`] does not see (it reads file-scope
-/// declarations only). Loading that file again for a class it declares under an `if` spliced a
-/// second copy of the declaration: "Duplicate class declaration".
-pub(super) fn collect_spliced_include_files(program: &Program) -> Vec<std::path::PathBuf> {
-    fn walk(stmts: &[Stmt], out: &mut Vec<std::path::PathBuf>) {
+/// [`collect_declared_fqns`] reads file-scope declarations only, so a class a spliced file
+/// declares in an `else` branch (Symfony's security-core `ExpressionLanguage`), or one a preload's
+/// kept guard carries, looked undeclared and its file was loaded again: two copies of the same
+/// declaration, "Duplicate class declaration". The file is the one the declaration's span names,
+/// canonicalized, so only a reference that resolves to exactly that file is answered by it.
+pub(super) fn collect_conditionally_declared_classes(
+    program: &Program,
+) -> HashSet<(String, String)> {
+    fn walk(stmts: &[Stmt], conditional: bool, out: &mut HashSet<(String, String)>) {
         for stmt in stmts {
             match &stmt.kind {
-                StmtKind::IncludeOnceGuard { source_path, body, .. } => {
-                    out.push(std::path::PathBuf::from(source_path));
-                    walk(body, out);
+                StmtKind::ClassDecl { name, .. }
+                | StmtKind::InterfaceDecl { name, .. }
+                | StmtKind::TraitDecl { name, .. }
+                | StmtKind::EnumDecl { name, .. } => {
+                    if let (true, Some(path)) = (conditional, stmt.span.source_path()) {
+                        let path = std::path::PathBuf::from(path);
+                        let path = crate::source::canonical(&path).unwrap_or(path);
+                        out.insert((
+                            crate::names::php_symbol_key(name.trim_start_matches('\\')),
+                            path.display().to_string(),
+                        ));
+                    }
                 }
-                StmtKind::NamespaceBlock { body, .. } | StmtKind::Synthetic(body) => walk(body, out),
+                StmtKind::NamespaceBlock { body, .. }
+                | StmtKind::Synthetic(body)
+                | StmtKind::IncludeOnceGuard { body, .. } => walk(body, conditional, out),
+                StmtKind::If { then_body, elseif_clauses, else_body, .. } => {
+                    walk(then_body, true, out);
+                    for (_, body) in elseif_clauses {
+                        walk(body, true, out);
+                    }
+                    if let Some(body) = else_body {
+                        walk(body, true, out);
+                    }
+                }
                 _ => {}
             }
         }
     }
-    let mut out = Vec::new();
-    walk(program, &mut out);
+    let mut out = HashSet::default();
+    walk(program, false, &mut out);
     out
 }
 

@@ -208,6 +208,24 @@ pub(super) fn lower_static_callable_call(
             // (`compat_preludes::lower_backend_gap_builtin_shape`). No checker entry names this
             // call, so the operands' own types decide: `call_user_func_array('preg_replace',
             // ['/e/', 'E', ['a' => 'hello']])` reached the native runtime with a hash subject.
+            // A builtin whose direct call of this arity is a helper filling by-reference outputs
+            // (`$f = exec(...); $f($c, $out, $code)`) is lowered as that direct call.
+            if !callback_args.iter().any(is_spread_arg)
+                && crate::ir_lower::by_reference_arity_helper(
+                    &php_symbol_key(function_name.trim_start_matches('\\')),
+                    callback_args.len(),
+                )
+                .is_some()
+            {
+                return Some(lower_function_call(
+                    ctx,
+                    &crate::names::Name::unqualified(
+                        php_symbol_key(function_name.trim_start_matches('\\')),
+                    ),
+                    callback_args,
+                    expr,
+                ));
+            }
             if let Some(helper) = preg_array_helper_for_callable(ctx, &function_name, callback_args) {
                 return Some(lower_function_call(
                     ctx,
