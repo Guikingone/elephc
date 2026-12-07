@@ -81,6 +81,17 @@ enum BaseKind<'a> {
     Nested,
 }
 
+/// [`recognize`], restricted to an append through a local `WeakMap` receiver.
+pub(super) fn recognize_weak_map<'a>(
+    ctx: &LoweringContext<'_, '_>,
+    body: &'a [Stmt],
+) -> Option<NestedAppendGroup<'a>> {
+    let group = recognize(ctx, body)?;
+    let BaseKind::Local(name) = group.base else { return None; };
+    matches!(ctx.local_type(name), PhpType::Object(class) if class.eq_ignore_ascii_case("WeakMap"))
+        .then_some(group)
+}
+
 /// Returns the nested-append group a synthetic body encodes, or `None` to fall back to
 /// today's lowering.
 ///

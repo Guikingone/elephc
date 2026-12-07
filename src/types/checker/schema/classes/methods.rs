@@ -167,6 +167,7 @@ fn apply_static_method(
                 .get(&method_key),
             true,
             parent_is_source,
+            parent_is_source,
         )?;
     } else if has_override_attribute(method)
         && !interface_declares_method(checker, state, class, &method_key, true)
@@ -321,6 +322,12 @@ fn apply_instance_method(
             // override may return the concrete class: check it covariantly, not as `static`.
             let tentative_static = !parent_is_source
                 && parent_owner.is_some_and(|owner| is_tentative_late_static_return(owner, &method.name));
+            // Validating a builtin's hard return like source does not make its signature carry
+            // the `func_args` collector: whole-program frame capture widens only the program's
+            // own methods (`DatePoint::setMicrosecond` over the builtin
+            // `DateTimeImmutable::setMicrosecond(): static`).
+            let parent_abi_is_source = parent_owner
+                .is_none_or(|owner| method_contract_is_source(checker, owner, &method_key, false));
             validate_override_signature(
                 checker,
                 class,
@@ -332,6 +339,7 @@ fn apply_instance_method(
                     .filter(|_| !tentative_static),
                 false,
                 parent_is_source,
+                parent_abi_is_source,
             )?;
             if method_parameter_widening(&method_key, false) == ParameterWidening::TrailingOptional {
                 state.retire_narrower_vtable_slot(&method_key, &parent_sig, &sig);

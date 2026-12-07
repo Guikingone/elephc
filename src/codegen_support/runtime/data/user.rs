@@ -3679,6 +3679,25 @@ fn emit_classes_by_name_table(
             written_aliases.push((class_name, class_info, written));
         }
     }
+    // A `class_alias` name is the original class itself: its row carries the original's id and
+    // payload size, so a name only a run-time string spells reaches the same class.
+    let mut class_aliases: Vec<(usize, String, &ClassInfo, &String)> = Vec::new();
+    for (alias, original) in crate::class_alias_table::all() {
+        let taken = sorted_classes.iter().any(|(name, _)| name.eq_ignore_ascii_case(&alias))
+            || written_aliases.iter().any(|(_, _, seen)| seen.eq_ignore_ascii_case(&alias))
+            || class_aliases.iter().any(|(_, seen, _, _)| seen.eq_ignore_ascii_case(&alias));
+        let target = sorted_classes.iter().find(|(name, _)| name.eq_ignore_ascii_case(&original));
+        if let (false, Some((class_name, class_info))) = (taken, target) {
+            class_aliases.push((class_aliases.len(), alias, class_info, class_name));
+        }
+    }
+    for (index, alias, _, _) in &class_aliases {
+        out.push_str(&format!(
+            ".globl _class_by_name_alias_{0}\n_class_by_name_alias_{0}:\n    .ascii \"{1}\"\n",
+            index,
+            escaped_ascii(alias)
+        ));
+    }
     for (class_name, class_info) in sorted_classes {
         out.push_str(&format!(
             ".globl _class_by_name_str_{0}\n_class_by_name_str_{0}:\n    .ascii \"{1}\"\n",
@@ -3695,7 +3714,10 @@ fn emit_classes_by_name_table(
     }
     out.push_str(".p2align 3\n");
     out.push_str(".globl _classes_by_name_count\n_classes_by_name_count:\n");
-    out.push_str(&format!("    .quad {}\n", sorted_classes.len() + written_aliases.len()));
+    out.push_str(&format!(
+        "    .quad {}\n",
+        sorted_classes.len() + written_aliases.len() + class_aliases.len()
+    ));
     out.push_str(".globl _classes_by_name\n_classes_by_name:\n");
     for (class_name, class_info) in sorted_classes {
         let obj_size = class_by_name_allocation_size(class_name, class_info);
@@ -3714,6 +3736,13 @@ fn emit_classes_by_name_table(
             class_info.class_id
         ));
         out.push_str(&format!("    .quad {}\n", written.len()));
+        out.push_str(&format!("    .quad {}\n", class_info.class_id));
+        out.push_str(&format!("    .quad {}\n", obj_size));
+    }
+    for (index, alias, class_info, class_name) in &class_aliases {
+        let obj_size = class_by_name_allocation_size(class_name, class_info);
+        out.push_str(&format!("    .quad _class_by_name_alias_{index}\n"));
+        out.push_str(&format!("    .quad {}\n", alias.len()));
         out.push_str(&format!("    .quad {}\n", class_info.class_id));
         out.push_str(&format!("    .quad {}\n", obj_size));
     }

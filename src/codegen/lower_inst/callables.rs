@@ -1338,7 +1338,12 @@ fn emit_inline_mixed_callable_descriptor_value(
         let undefined_label = ctx.next_label("mixed_callable_value_string_undefined");
         ctx.emitter.label(string_eval_label);
         emit_eval_owned_callable_descriptor(ctx, callable, &undefined_label)?;
-        emit_runtime_descriptor_owned_flag(ctx, true);
+        // A factory wraps the adapter in a Closure of its own, as PHP does for any callable.
+        if fresh_closure {
+            abi::emit_call_label(ctx.emitter, "__rt_callable_closure_from_owned");
+        } else {
+            emit_runtime_descriptor_owned_flag(ctx, true);
+        }
         abi::emit_jump(ctx.emitter, &done_label);
         ctx.emitter.label(&undefined_label);
         match string_type_error {
@@ -1488,7 +1493,12 @@ fn emit_inline_mixed_callable_descriptor_value(
             // An object only a runtime-loaded file declared: the eval bridge owns its class.
             abi::emit_release_temporary_stack(ctx.emitter, MIXED_VALUE_BYTES);
             emit_eval_owned_callable_descriptor(ctx, callable, &fatal_label)?;
-            emit_runtime_descriptor_owned_flag(ctx, true);
+            // A factory wraps the adapter in a Closure of its own, as PHP does for any callable.
+            if fresh_closure {
+                abi::emit_call_label(ctx.emitter, "__rt_callable_closure_from_owned");
+            } else {
+                emit_runtime_descriptor_owned_flag(ctx, true);
+            }
             abi::emit_jump(ctx.emitter, &done_label);
         } else if matches!(eval_fallback_slot, Some(EvalCallbackContext::Slot(_))) {
             abi::emit_release_temporary_stack(ctx.emitter, MIXED_VALUE_BYTES);

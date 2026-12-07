@@ -326,6 +326,10 @@ fn lower_on_compiler_stack(
         &constants,
         &fiber_return_sigs,
     );
+    // The datetime factories (`createFromInterface`, `createFromFormat`, ...) build the CALLED
+    // class with `new static`, and their bodies exist only now: a second sweep pads the
+    // constructor for the sites they added. Thunks already lowered are skipped.
+    lower_dynamic_constructor_thunks(&mut module, check_result, &constants, &fiber_return_sigs);
     include_lowered_runtime_features(&mut module);
     // Applicators are planned from the LOWERED module: their candidate classes and invocation
     // scopes come from the `RuntimeFnId::CloneWith` sites this program actually contains.

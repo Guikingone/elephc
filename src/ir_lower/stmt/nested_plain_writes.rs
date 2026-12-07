@@ -79,6 +79,8 @@ fn lower_captured_store(
 pub(super) fn lower_append(
     ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: &Expr, span: Span,
 ) {
+    if crate::ir_lower::expr::lower_weak_map_append(ctx, target, value, span)
+        || crate::ir_lower::expr::lower_weak_map_nested_append(ctx, target, value, span) { return; }
     if super::native_reference_mutations::lower_target(ctx, target, span,
         |ctx| lower_append_selected(ctx, target, value, span)) { return; }
     lower_append_selected(ctx, target, value, span);

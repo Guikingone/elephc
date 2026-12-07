@@ -13,6 +13,7 @@ pub mod closed_world;
 mod reflection_table;
 mod mapped_file;
 mod compile_thread_context;
+mod class_alias_table;
 mod eager_globals;
 pub mod reflection_parameter_prelude;
 pub mod session_prelude;

@@ -82,6 +82,7 @@ impl Checker {
         // pass runs TWICE, so an inherited or leftover entry would also make the same name markable
         // in one pass and not the other.
         let saved_ref_params = std::mem::take(&mut self.active_ref_params);
+        let saved_element_reference_sources = std::mem::take(&mut self.element_reference_sources);
         let saved_external_ref_bindings =
             std::mem::take(&mut self.active_external_ref_bindings);
         let mut global_env = self.seed_global_env();
@@ -124,6 +125,7 @@ impl Checker {
         self.eval_barrier_active = saved_eval_barrier_active;
         self.null_probe_scope_is_top_level = saved_null_probe_scope;
         self.active_ref_params = saved_ref_params;
+        self.element_reference_sources = saved_element_reference_sources;
         self.active_external_ref_bindings = saved_external_ref_bindings;
         self.exit_local_binding_scope(saved_local_binding_scope);
         self.end_promotable_walk(crate::types::TOP_LEVEL_SCOPE);

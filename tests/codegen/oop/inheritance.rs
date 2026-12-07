@@ -1748,3 +1748,53 @@ foreach ((new CFactory())->make() as $v) { echo $v; }
     );
     assert_eq!(out, "12|3");
 }
+
+/// An override that declares `string` over an untyped ancestor that returns its array argument:
+/// the call typed at the subclass binds a string, the call typed at the ancestor holds the
+/// subclass's string at run time, and an array handed to a `string` parameter under strict types
+/// is php's run-time `TypeError`, not a compile refusal. php -n prints exactly the expected text.
+#[test]
+fn test_declared_string_override_of_untyped_array_ancestor_under_strict_types() {
+    let out = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+class Norm { function format(array $r) { return $r; } }
+class Line extends Norm { function format(array $r): string { return 'x'; } }
+function takes_str(string $s) { echo $s, "\n"; }
+function viaNorm(Norm $n) { $v = $n->format([1]); var_dump(is_string($v), is_array($v)); echo $v, "\n"; }
+$s = (new Line)->format([1]); takes_str($s);
+viaNorm(new Line);
+try { takes_str((new Norm)->format([2])); } catch (TypeError $e) { echo "TypeError\n"; }
+echo "done\n";
+"#,
+    );
+    assert_eq!(out, "x\nbool(true)\nbool(false)\nx\nTypeError\ndone\n");
+}
+
+/// A program that asks for backtrace arguments gives every source method the hidden argument
+/// collector, but never a builtin's. An override of a builtin method whose php-src return type is
+/// hard (`DateTimeImmutable::setMicrosecond(): static`) is validated like source for its return,
+/// and must not be compared against a collector the builtin never carried (Symfony's `DatePoint`).
+/// php -n prints the expected text.
+#[test]
+fn test_override_of_builtin_hard_static_return_under_frame_capture() {
+    let out = compile_and_run(
+        r#"<?php
+final class DP extends \DateTimeImmutable
+{
+    public function setMicrosecond(int $microsecond): static
+    {
+        if ($microsecond < 0 || $microsecond > 999999) {
+            throw new \DateRangeError('range');
+        }
+        return parent::setMicrosecond($microsecond);
+    }
+}
+$bt = debug_backtrace();
+$d = new DP('2020-01-02 03:04:05');
+echo $d->setMicrosecond(123456)->format('u'), "\n";
+try { $d->setMicrosecond(-1); } catch (\DateRangeError $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "123456\nrange\n");
+}

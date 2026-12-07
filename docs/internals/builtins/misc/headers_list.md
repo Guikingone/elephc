@@ -47,7 +47,7 @@ function headers_list(): array
 ## Eval interpreter (magician)
 
 - **Declaration**: [`crates/elephc-magician/src/interpreter/builtins/time/headers_list.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-magician/src/interpreter/builtins/time/headers_list.rs) (`eval_builtin!`)
-- **Execution**: shared generated-runtime ABI (`RuntimeBuiltinId(97)`).
+- **Execution**: shared generated-runtime ABI (`RuntimeBuiltinId(98)`).
 - **Dispatch hooks**: _none_ (shared runtime dispatch)
 
 ## Cross-references

@@ -381,6 +381,7 @@ pub(crate) use weak_map_places::lower_weak_map_incdec_stmt;
 pub(crate) use weak_map_places::lower_weak_map_append;
 pub(crate) use weak_map_places::lower_weak_map_nested_assign;
 pub(crate) use weak_map_places::lower_weak_map_denied_append;
+pub(crate) use weak_map_places::lower_weak_map_nested_append;
 use weak_map_places::lower_weak_map_incdec_expression;
 pub(crate) use closures::expr_contains_eval_call;
 pub(crate) use instanceof_coercions::{

@@ -147,7 +147,7 @@ pub(crate) fn eval_throwable_trace_value(
     // through the interpreter that is running the `new`. With no such interpreter live (a trace
     // read on the shared context) the wrapper cannot be constructed and the frame keeps its value.
     let active = crate::context::native_frame_active_eval_context();
-    let any_sensitive = frames.iter().any(|frame| frame.sensitive.iter().any(|flag| *flag));
+    let any_sensitive = frames.iter().any(|frame| frame.redacted.iter().any(|flag| *flag));
     for (index, frame) in frames.iter().enumerate() {
         // SAFETY: the owning interpreter frame keeps this context alive until its native call
         // returns, which is the call that is creating this Throwable.
@@ -290,7 +290,7 @@ fn eval_debug_print_backtrace_result(
         let mut rendered_args = Vec::new();
         if options & EVAL_BACKTRACE_IGNORE_ARGS == 0 {
             for (position, arg) in frame.args.iter().flatten().enumerate() {
-                if frame.sensitive.get(position).copied().unwrap_or(false) {
+                if frame.redacted.get(position).copied().unwrap_or(false) {
                     rendered_args.push("Object(SensitiveParameterValue)".to_string());
                     continue;
                 }
@@ -321,24 +321,6 @@ fn eval_debug_print_backtrace_result(
     values.null()
 }
 
-/// Wraps one backtrace argument in `SensitiveParameterValue`, consuming the retained cell.
-fn eval_wrap_sensitive_backtrace_argument(
-    value: RuntimeCellHandle,
-    context: &mut ElephcEvalContext,
-    values: &mut impl RuntimeValueOps,
-) -> Result<RuntimeCellHandle, EvalStatus> {
-    let object = values.new_object("SensitiveParameterValue")?;
-    let initialized = eval_native_constructor_with_evaluated_args(
-        "SensitiveParameterValue", object,
-        vec![EvaluatedCallArg { evaluation_owner: None, name: None, value, ref_target: None }], context, values,
-    );
-    let released = values.release(value);
-    match initialized.and(released) {
-        Ok(()) => Ok(object),
-        Err(status) => { let _ = values.release(object); Err(status) }
-    }
-}
-
 /// One frame copied out of the context so the borrow ends before runtime values are built.
 struct EvalBacktraceFrame {
     function: String,
@@ -346,9 +328,10 @@ struct EvalBacktraceFrame {
     kind: EvalCallFrameKind,
     object: Option<RuntimeCellHandle>,
     args: Option<Vec<RuntimeCellHandle>>,
+    /// Per argument: whether php redacts it as a `#[SensitiveParameter]` value.
+    redacted: Vec<bool>,
     file: String,
     line: i64,
-    sensitive: Vec<bool>,
 }
 
 /// Collects the live frames innermost-first, honouring `$limit`.
@@ -369,9 +352,13 @@ fn eval_backtrace_frames(context: &ElephcEvalContext, limit: i64) -> Vec<EvalBac
                 kind: frame.kind,
                 object: frame.object,
                 args: frame.args.clone(),
+                redacted: (0..frame.args.as_ref().map_or(0, Vec::len))
+                    .map(|position| {
+                        frame.is_sensitive(position) || frame.sensitive.get(position).copied().unwrap_or(false)
+                    })
+                    .collect(),
                 file: frame.file.clone(),
                 line: frame.line,
-                sensitive: frame.sensitive.clone(),
             })
             .collect()
     });
@@ -402,6 +389,9 @@ fn eval_backtrace_options(
 }
 
 /// Builds one frame's associative array with PHP's keys, in PHP's order.
+///
+/// `context` is `None` for the trace a compiled Throwable records, which has no interpreter
+/// context to construct a `SensitiveParameterValue` with; its arguments stay unwrapped there.
 fn eval_backtrace_frame_array(
     frame: &EvalBacktraceFrame,
     options: i64,
@@ -433,14 +423,12 @@ fn eval_backtrace_frame_array(
             let mut args = values.array_new(frame_args.len())?;
             for (index, arg) in frame_args.iter().enumerate() {
                 let key = values.int(index as i64)?;
-                let value = values.retain(*arg)?;
-                // A `#[SensitiveParameter]` argument reaches a trace as php's redaction wrapper.
-                let value = match (frame.sensitive.get(index), context.as_deref_mut()) {
-                    (Some(true), Some(context)) => {
-                        eval_wrap_sensitive_backtrace_argument(value, context, values)?
+                let mut value = values.retain(*arg)?;
+                if frame.redacted.get(index).copied().unwrap_or(false) {
+                    if let Some(context) = context.as_deref_mut() {
+                        value = super::backtrace_runtime::wrap_sensitive_parameter_value(value, context, values)?;
                     }
-                    _ => value,
-                };
+                }
                 args = eval_backtrace_store(args, key, value, values)?;
             }
             entry = eval_backtrace_set_handle(entry, "args", args, values)?;

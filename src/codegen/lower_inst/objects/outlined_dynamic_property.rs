@@ -735,7 +735,7 @@ fn emit_get_helper_body(
     let miss_label = ctx.next_label("mixed_dyn_prop_get_miss");
     let not_object_label = ctx.next_label("mixed_dyn_prop_get_not_object");
     let stdclass_label = ctx.next_label("mixed_dyn_prop_get_stdclass");
-    let match_labels = candidates
+    let own_match_labels = candidates
         .iter()
         .map(|candidate| {
             ctx.next_label(&format!(
@@ -745,8 +745,7 @@ fn emit_get_helper_body(
         })
         .collect::<Vec<_>>();
     let class_names = super::dynamic_property_read_entry::class_names_by_id(ctx);
-    let arm_owner = super::dynamic_property_read_entry::shared_read_arm_owners(ctx, &class_names, &candidates);
-    let match_labels = arm_owner.iter().map(|owner| match_labels[*owner].clone()).collect::<Vec<_>>();
+    let mut arm_owner = super::dynamic_property_read_entry::shared_read_arm_owners(ctx, &class_names, &candidates);
     // A class with both a name-addressable hash and a magic accessor answers from the hash first
     // and asks `__get` (or `__isset`) only on a miss, as php does: it gets one combined arm, and
     // is not also a plain hash arm, which would answer null on the miss without asking.
@@ -807,6 +806,14 @@ fn emit_get_helper_body(
     let row_found_label = ctx.next_label("mixed_dyn_prop_get_row_found");
     let row_miss_label = ctx.next_label("mixed_dyn_prop_get_row_miss");
     let is_rowed = |index: usize| row_plan.as_ref().is_some_and(|plan| plan.rowed[index]);
+    // A shared arm is emitted once, under its owner's label; when the row scan took the owner,
+    // the remaining members keep their own arm rather than branch to a label nothing defines.
+    for index in 0..arm_owner.len() {
+        if !is_rowed(index) && is_rowed(arm_owner[index]) {
+            arm_owner[index] = index;
+        }
+    }
+    let match_labels = arm_owner.iter().map(|owner| own_match_labels[*owner].clone()).collect::<Vec<_>>();
     let dispatch_candidates = candidates
         .iter()
         .enumerate()

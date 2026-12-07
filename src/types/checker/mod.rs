@@ -539,6 +539,12 @@ pub(crate) struct Checker {
     pub top_level_env: TypeEnv,
     /// Names that are by-ref parameters in the current function/closure scope.
     pub active_ref_params: HashSet<String>,
+    /// Locals that joined `active_ref_params` only as the source of an element reference
+    /// (`$array[$k] = &$source`), never as a by-ref parameter, capture or `=&` target. Such a
+    /// name keeps its own frame slot, so it may still widen on a later write (the reference
+    /// is typically broken by a conditional `unset($source)`, which the flow-insensitive
+    /// detach rule cannot see). Per body, like `active_ref_params`.
+    pub element_reference_sources: HashSet<String>,
     /// The by-reference PARAMETERS of the current body that carry no type declaration.
     ///
     /// Unlike `active_ref_params`, which `$x = &$y` also joins, this names parameters only. Such a
@@ -1590,7 +1596,7 @@ impl Checker {
     pub(crate) fn local_binding_is_widenable(&self, name: &str) -> bool {
         !self.name_is_seeded_program_storage(name)
             && !self.top_level_binding_is_program_global(name)
-            && !self.active_ref_params.contains(name)
+            && (!self.active_ref_params.contains(name) || self.element_reference_sources.contains(name))
             && (!self.ref_bound_locals.contains(name)
                 || self.by_ref_capture_boxed_locals.contains(name))
             && !self.active_globals.contains(name)

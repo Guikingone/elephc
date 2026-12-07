@@ -296,11 +296,12 @@ fn emit_eval_global_sync_helper(
     abi::emit_store_to_sp(ctx.emitter, scope_arg, EVAL_GLOBAL_SCOPE_HANDLE_OFFSET);
     let globals = eval_sync_globals(ctx);
     if native_to_eval {
-        flush_eval_global_scope(ctx, &globals)?;
         // The flush is a borrowed snapshot, not an interpreted write: a native call made from
         // the fragment can replace and release the native cell, so an untouched entry must not
-        // be replayed at the eval-to-native boundary.
-        emit_clear_eval_global_scope_dirty(ctx);
+        // be replayed at the eval-to-native boundary. Each flushed global is marked clean by
+        // name: a scope-wide clear also erased the dirty flag of a variable the fragment had
+        // written but the program reads through a local slot, so it came back null.
+        flush_eval_global_scope_as_clean_snapshot(ctx, &globals)?;
     } else {
         reload_eval_global_scope(ctx, &globals, None)?;
     }
@@ -991,6 +992,21 @@ pub(super) fn register_eval_declared_symbols(
             "__elephc_eval_register_declared_trait_name",
             &name,
         );
+    }
+    // A constant `class_alias` has no declaration of its own: eval learns each alias here.
+    for (alias, original) in crate::class_alias_table::all() {
+        load_eval_context_source_to_arg(ctx, context_source, 0);
+        for (position, name) in [(1, &alias), (3, &original)] {
+            let (label, len) = ctx.data.add_string(name.as_bytes());
+            abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, position), &label);
+            abi::emit_load_int_immediate(
+                ctx.emitter,
+                abi::int_arg_reg_name(ctx.emitter.target, position + 1),
+                len as i64,
+            );
+        }
+        let symbol = ctx.emitter.target.extern_symbol("__elephc_eval_register_native_class_alias");
+        abi::emit_call_label(ctx.emitter, &symbol);
     }
 }
 

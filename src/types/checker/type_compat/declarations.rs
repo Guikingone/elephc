@@ -1007,6 +1007,7 @@ impl Checker {
         self.definitely_bound_locals.extend(pre_bound_own_storage.keys().cloned());
         if self.current_class.is_some() { self.definitely_bound_locals.insert("this".to_string()); }
         let saved_ref_params = self.active_ref_params.clone();
+        let saved_element_reference_sources = std::mem::take(&mut self.element_reference_sources);
         let saved_external_ref_bindings = self.active_external_ref_bindings.clone();
         let saved_globals = self.active_globals.clone();
         let saved_statics = self.active_statics.clone();
@@ -1072,6 +1073,7 @@ impl Checker {
         self.promotable_array_candidates = saved_promotable_array_candidates;
         self.key_sort_alias_sites = saved_key_sort_alias_sites;
         self.active_ref_params = saved_ref_params;
+        self.element_reference_sources = saved_element_reference_sources;
         self.untyped_ref_params = saved_untyped_ref_params;
         self.active_external_ref_bindings = saved_external_ref_bindings;
         self.active_globals = saved_globals;

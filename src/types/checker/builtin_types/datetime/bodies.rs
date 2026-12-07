@@ -24,6 +24,7 @@ use crate::synthetic_class::{
     e_method_call,
     e_neg,
     e_new,
+    e_new_static,
     e_not,
     e_null,
     e_post_inc,
@@ -1683,7 +1684,7 @@ pub(super) fn format() -> Vec<Stmt> {
 /// stops matching is a compile error rather than a `replace()` that quietly does nothing.
 pub(super) fn create_from_object(target: &str) -> Vec<Stmt> {
     vec![
-        s_assign("d", e_new(target, vec![])),
+        s_assign("d", e_new_static(vec![])),
         s_assign("d", e_method_call(e_var("d"), "setTimestamp", vec![e_method_call(e_var("object"), "getTimestamp", vec![])])),
         s_assign("d", e_method_call(e_var("d"), "setTimezone", vec![e_method_call(e_var("object"), "getTimezone", vec![])])),
         s_return(e_var("d")),
@@ -1693,7 +1694,7 @@ pub(super) fn create_from_object(target: &str) -> Vec<Stmt> {
 /// Reproduces `CREATE_FROM_TIMESTAMP_SRC` with `__CFT_CLASS__` bound to `class_name`.
 pub(super) fn create_from_timestamp(class_name: &str) -> Vec<Stmt> {
     vec![
-        s_assign("d", e_new(class_name, vec![])),
+        s_assign("d", e_new_static(vec![])),
         s_assign("secs", e_call("intval", vec![e_call("floor", vec![e_var("timestamp")])])),
         s_assign("d", e_method_call(e_var("d"), "setTimestamp", vec![e_var("secs")])),
         s_assign("d", e_method_call(e_var("d"), "setMicrosecond", vec![e_call("intval", vec![e_call("round", vec![e_binop(e_binop(e_var("timestamp"), BinOp::Sub, e_var("secs")), BinOp::Mul, e_int(1000000))])])])),
@@ -5366,7 +5367,7 @@ pub(super) fn create_from_format(class_name: &str) -> Vec<Stmt> {
             vec![],
             None,
         ),
-        s_assign("o", e_new(class_name, vec![])),
+        s_assign("o", e_new_static(vec![])),
         s_assign("o", e_method_call(e_var("o"), "setTimestamp", vec![e_var("ts")])),
         s_if(
             e_binop(e_var("timezone"), BinOp::StrictNotEq, e_null()),

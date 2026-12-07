@@ -153,6 +153,7 @@ impl Checker {
             required_libraries: Vec::new(),
             top_level_env: Default::default(),
             active_ref_params: HashSet::default(),
+            element_reference_sources: HashSet::default(),
             untyped_ref_params: HashSet::default(),
             active_external_ref_bindings: HashSet::default(),
             active_globals: HashSet::default(),

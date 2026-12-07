@@ -88,6 +88,9 @@ pub(super) fn check_property_assign(
     }
     if matches!(obj_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
         || untyped_parameter
+        // An interface-typed receiver names no layout either: the write is resolved on the
+        // run-time object, and a name no implementer declares creates a dynamic property.
+        || matches!(&obj_ty, PhpType::Object(name) if receiver_is_interface_only(checker, name))
     {
         scope_dynamic_storage::record_scope_dynamic_mixed_receiver_mutation(checker, property);
     }
@@ -694,26 +697,12 @@ fn check_object_property_write(
     if crate::types::checker::builtin_stdclass::is_stdclass(class_name) {
         return Ok(());
     }
-    // An interface names no physical property layout. Writes through interfaces implemented
-    // by the native XML surface are supported by its runtime selection path; any other
-    // interface keeps the merge-base refusal instead of an internal "unknown class" codegen
-    // error.
+    // An interface names no physical property layout: php resolves the write on the run-time
+    // object, so it is the implementing class's slot (Symfony's `MessageCatalogue` writes
+    // `$catalogue->parent` through a `MessageCatalogueInterface`). The runtime selection path
+    // answers, as for the XML surface and for interface receivers of element writes.
     if checker.interfaces.contains_key(class_name.trim_start_matches('\\')) {
-        let xml_implements_interface = checker
-            .classes
-            .get("SimpleXMLElement")
-            .is_some_and(|info| {
-                info.interfaces
-                    .iter()
-                    .any(|implemented| implemented.eq_ignore_ascii_case(class_name))
-            });
-        if xml_implements_interface {
-            return Ok(());
-        }
-        return Err(CompileError::new(
-            span,
-            &format!("Undefined property: {}::${}", class_name, property),
-        ));
+        return Ok(());
     }
     if crate::types::builtin_classes::native_property_method(class_name, property,
         elephc_builtin_contract::ObjectProperty::Set, &checker.classes).is_some()

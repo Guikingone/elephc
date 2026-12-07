@@ -367,18 +367,36 @@ pub(super) fn resolve_expr(
                 .map(|arg| resolve_expr(arg, current_namespace, imports, symbols))
                 .collect(),
         },
-        ExprKind::NewObject { class_name, args } => ExprKind::NewObject {
-            class_name: resolved_name(resolve_special_or_class_name(
+        ExprKind::NewObject { class_name, args } => {
+            let class_name = resolved_name(resolve_special_or_class_name(
                 class_name,
                 current_namespace,
                 imports,
                 symbols,
-            )),
-            args: args
-                .iter()
-                .map(|arg| resolve_expr(arg, current_namespace, imports, symbols))
-                .collect(),
-        },
+            ));
+            // `new ReflectionClass('Alias')` reflects the one class an alias names.
+            let names_class_argument = matches!(
+                class_name.as_canonical().trim_start_matches('\\').to_ascii_lowercase().as_str(),
+                "reflectionclass" | "reflectionobject" | "reflectionenum" | "reflectionmethod"
+                    | "reflectionproperty" | "reflectionclassconstant"
+            );
+            ExprKind::NewObject {
+                class_name,
+                args: args
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, arg)| {
+                        let arg = resolve_expr(arg, current_namespace, imports, symbols);
+                        if idx == 0 && names_class_argument {
+                            if let Some(rewritten) = super::alias_class_literal(symbols, &arg, false) {
+                                return rewritten;
+                            }
+                        }
+                        arg
+                    })
+                    .collect(),
+            }
+        }
         // `new $class(Foo::class)`: the arguments are ordinary expressions in the enclosing
         // namespace. They were left untouched, so a `::class` argument lost its namespace and
         // Laravel's `new $collection(...)`/`new $cls(PostResource::class)` handed the callee

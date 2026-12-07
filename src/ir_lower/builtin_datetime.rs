@@ -589,6 +589,16 @@ fn referenced_builtin_datetime_methods(module: &Module) -> Vec<(String, String)>
                         push_constructor_and_interface_methods(&mut methods, module, class_name);
                     }
                 }
+                // A static factory of a builtin date/time class builds the CALLED class with
+                // `new static`: the site picks a constructor at run time, so the owner's
+                // constructor body has to exist even when nothing names `new DateTime`.
+                Op::DynamicObjectNew => {
+                    if let Some((owner, _)) = function.name.split_once("::") {
+                        if is_builtin_datetime_class(owner) {
+                            push_constructor_and_interface_methods(&mut methods, module, owner);
+                        }
+                    }
+                }
                 Op::MethodCall | Op::NullsafeMethodCall => {
                     let Some(receiver) = inst.operands.first().copied() else {
                         continue;

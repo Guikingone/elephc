@@ -4169,3 +4169,34 @@ echo "end\\n";
     );
     assert_eq!(out, "first\nConstant DATE_RFC7231\nConstant DATE_RFC7231\nsecond\nConstant SUNFUNCS_RET_STRING\nConstant DATE_RFC7231\nthird\nConstant DATE_RFC7231\nConstant DATE_RFC7231\nfourth\nConstant SUNFUNCS_RET_STRING\nConstant DATE_RFC7231\nConstant SUNFUNCS_RET_STRING\nConstant DATE_RFC7231\nagain\nConstant SUNFUNCS_RET_STRING\nConstant DATE_RFC7231\nConstant DateTimeInterface::RFC7231\n21\nnew NC\nConstant DATE_RFC7231\n21\n21\nConstant DATE_RFC7231\n21\n21\nConstant MT_RAND_PHP\n1\nend\n");
 }
+
+/// Verifies every `static`-returning DateTime factory builds the CALLED class: a subclass gets
+/// itself back with its own property defaults initialised. Expected output is `php -n`'s.
+#[test]
+fn test_datetime_static_factories_build_the_called_class() {
+    let out = compile_and_run(
+        r#"<?php
+class Sub extends DateTimeImmutable {
+    public string $tag = 'sub-default';
+    public int $n = 7;
+}
+class SubM extends DateTime {
+    public string $tag = 'm-default';
+}
+$src = new DateTimeImmutable('2021-02-03 04:05:06', new DateTimeZone('UTC'));
+$s = Sub::createFromInterface($src);
+echo get_class($s), ' ', $s->format('Y-m-d H:i:s'), ' ', $s->tag, ' ', $s->n, "\n";
+$s2 = Sub::createFromFormat('Y-m-d H:i:s', '2022-03-04 05:06:07', new DateTimeZone('UTC'));
+echo get_class($s2), ' ', $s2->format('Y-m-d H:i:s'), ' ', $s2->tag, "\n";
+$m = SubM::createFromImmutable($src);
+echo get_class($m), ' ', $m->format('Y-m-d H:i:s'), ' ', $m->tag, "\n";
+$s3 = Sub::createFromTimestamp(86400);
+echo get_class($s3), ' ', $s3->format('Y-m-d'), ' ', $s3->tag, "\n";
+echo get_class(DateTimeImmutable::createFromMutable($m)), ' ', get_class(DateTime::createFromInterface($src)), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "Sub 2021-02-03 04:05:06 sub-default 7\nSub 2022-03-04 05:06:07 sub-default\nSubM 2021-02-03 04:05:06 m-default\nSub 1970-01-02 sub-default\nDateTimeImmutable DateTime\n"
+    );
+}

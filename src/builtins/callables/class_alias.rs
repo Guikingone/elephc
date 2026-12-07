@@ -35,7 +35,14 @@ builtin! {
 fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     if let Some((_, alias)) = crate::autoload::resolved_class_alias_args(cx.args) {
         // An interface's alias is synthesized as an interface (`autoload::alias`).
-        if cx.checker.classes.contains_key(&alias) || cx.checker.interfaces.contains_key(&alias) {
+        // A class alias is the original class itself (`autoload::alias::settle_class_aliases`
+        // drops its declaration and records the name), so it is recognized by that record.
+        if cx.checker.classes.contains_key(&alias)
+            || cx.checker.interfaces.contains_key(&alias)
+            || crate::class_alias_table::all()
+                .iter()
+                .any(|(known, _)| known.trim_start_matches('\\').eq_ignore_ascii_case(alias.trim_start_matches('\\')))
+        {
             return Ok(PhpType::Bool);
         }
     }

@@ -50,6 +50,9 @@ struct Symbols {
     constants: HashSet<String>,
     extern_functions: HashMap<String, String>,
     extern_classes: HashMap<String, String>,
+    /// `class_alias` names (lowercased key) bound to the class they stand for, set only by
+    /// [`rewrite_class_aliases`]: every class-name reference to an alias resolves to the original.
+    class_aliases: HashMap<String, String>,
 }
 
 /// An impossible PHP namespace used to retain the provenance of symbols seeded only for a
@@ -131,6 +134,21 @@ fn resolve_on_compiler_stack(
     Ok(crate::autoload::collect_resolved_aliases(resolved))
 }
 
+/// Rewrites every class-name reference of an already resolved, whole program from a
+/// `class_alias` name to the class it aliases (`aliases`: lowercased alias name to the original's
+/// canonical name). The names are fully qualified after the first resolution, so the one lookup
+/// every class reference goes through ([`Symbols::canonical_class_like`]) does the rewrite;
+/// `Alias::class` keeps the alias spelling because class-constant names skip that lookup.
+pub(crate) fn rewrite_class_aliases(
+    program: &[crate::parser::ast::Stmt],
+    aliases: HashMap<String, String>,
+) -> Result<Program, CompileError> {
+    crate::compiler_stack::with_compiler_stack(|| {
+        let symbols = Symbols { class_aliases: aliases, ..Symbols::default() };
+        statements::resolve_stmt_list(program, None, &Imports::default(), &symbols)
+    })
+}
+
 /// Returns whether `name` was bound to an additional global fallback named `symbol` by
 /// [`resolve_with_additional_global_symbols`].
 pub(crate) fn is_additional_global_symbol(name: &Name, symbol: &str) -> bool {
@@ -140,6 +158,40 @@ pub(crate) fn is_additional_global_symbol(name: &Name, symbol: &str) -> bool {
             if namespace == PRELUDE_FALLBACK_NAMESPACE
                 && candidate.eq_ignore_ascii_case(symbol)
     )
+}
+
+/// The class-name positions of the functions whose string argument names a class, and of the
+/// callable-string functions whose argument may be `Class::method`.
+fn class_alias_literal_positions(function_name: &str) -> (&'static [usize], &'static [usize]) {
+    match function_name.trim_start_matches('\\').to_ascii_lowercase().as_str() {
+        "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" | "get_parent_class"
+        | "method_exists" | "property_exists" | "class_implements" | "class_parents"
+        | "class_uses" | "get_class_methods" | "get_class_vars" => (&[0], &[]),
+        "is_a" | "is_subclass_of" => (&[0, 1], &[]),
+        "call_user_func" | "call_user_func_array" | "is_callable" => (&[], &[0]),
+        _ => (&[], &[]),
+    }
+}
+
+/// Rewrites a literal naming a `class_alias` name to the original class it stands for. A class
+/// reference spelled as a string is a run-time lookup in php, which sees the one class; the
+/// compiler sees the literal at compile time, so the rewrite the name references get applies.
+/// `callable` also accepts `Alias::method`.
+fn alias_class_literal(symbols: &Symbols, expr: &Expr, callable: bool) -> Option<Expr> {
+    let ExprKind::StringLiteral(raw) = &expr.kind else {
+        return None;
+    };
+    let (class, rest) = match raw.split_once("::") {
+        Some((class, method)) if callable => (class, Some(method)),
+        Some(_) => return None,
+        None => (raw.as_str(), None),
+    };
+    let original = symbols.class_aliases.get(&php_symbol_key(class.trim_start_matches('\\')))?;
+    let rewritten = match rest {
+        Some(method) => format!("{original}::{method}"),
+        None => original.clone(),
+    };
+    Some(Expr::new(ExprKind::StringLiteral(rewritten), expr.span))
 }
 
 /// Rewrites string literal arguments for functions that invoke callable names.
@@ -153,6 +205,25 @@ fn rewrite_callback_literal_args(
     imports: &Imports,
     symbols: &Symbols,
 ) -> Vec<Expr> {
+    if !symbols.class_aliases.is_empty() {
+        let (class_positions, callable_positions) = class_alias_literal_positions(function_name);
+        if !class_positions.is_empty() || !callable_positions.is_empty() {
+            return args
+                .iter()
+                .enumerate()
+                .map(|(idx, arg)| {
+                    if class_positions.contains(&idx) {
+                        alias_class_literal(symbols, arg, false)
+                    } else if callable_positions.contains(&idx) {
+                        alias_class_literal(symbols, arg, true)
+                    } else {
+                        None
+                    }
+                    .unwrap_or_else(|| arg.clone())
+                })
+                .collect();
+        }
+    }
     let callback_positions: &[usize] = match function_name {
         "call_user_func" | "call_user_func_array" => &[0],
         "array_map" | "array_filter" | "array_reduce" | "array_walk" => &[0],

@@ -182,19 +182,28 @@ fn build_backtrace_args(
         result.index(position, |values| {
             let value = eval_current_function_arg(position, frame, scope, values)?;
             if !frame.is_sensitive(position) { return Ok(value); }
-            let object = values.new_object("SensitiveParameterValue")?;
-            let initialized = eval_native_constructor_with_evaluated_args(
-                "SensitiveParameterValue", object,
-                vec![EvaluatedCallArg { evaluation_owner: None, name: None, value, ref_target: None }], context, values,
-            );
-            let released = values.release(value);
-            match initialized.and(released) {
-                Ok(()) => Ok(object),
-                Err(status) => { let _ = values.release(object); Err(status) }
-            }
+            wrap_sensitive_parameter_value(value, context, values)
         })?;
     }
     Ok(result.finish())
+}
+
+/// Wraps an owned argument value in a `SensitiveParameterValue`, releasing the value.
+pub(in crate::interpreter) fn wrap_sensitive_parameter_value(
+    value: RuntimeCellHandle,
+    context: &mut ElephcEvalContext,
+    values: &mut impl RuntimeValueOps,
+) -> Result<RuntimeCellHandle, EvalStatus> {
+    let object = values.new_object("SensitiveParameterValue")?;
+    let initialized = eval_native_constructor_with_evaluated_args(
+        "SensitiveParameterValue", object,
+        vec![EvaluatedCallArg { evaluation_owner: None, name: None, value, ref_target: None }], context, values,
+    );
+    let released = values.release(value);
+    match initialized.and(released) {
+        Ok(()) => Ok(object),
+        Err(status) => { let _ = values.release(object); Err(status) }
+    }
 }
 
 /// Formats one selected frame using the compact form emitted by php-src.

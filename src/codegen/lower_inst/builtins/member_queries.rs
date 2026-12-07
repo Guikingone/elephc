@@ -78,9 +78,11 @@ pub(crate) fn lower_class_like_exists(
         return lower_runtime_interface_exists(ctx, inst, value);
     }
     if let Some(symbol_name) = maybe_const_string_operand(ctx, value)? {
+        // A `class_alias` name is the original class: it has no declaration of its own.
         let exists = class_like_names(ctx, name)
             .folded
-            .contains(&php_symbol_key(symbol_name.trim_start_matches('\\')));
+            .contains(&php_symbol_key(symbol_name.trim_start_matches('\\')))
+            || (name == "class_exists" && crate::class_alias_table::contains(&symbol_name));
         if exists && emit_deferred_class_exists(ctx, inst, &symbol_name)? {
             return store_if_result(ctx, inst);
         }

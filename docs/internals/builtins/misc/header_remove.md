@@ -47,7 +47,7 @@ function header_remove(string $name = null): void
 ## Eval interpreter (magician)
 
 - **Declaration**: [`crates/elephc-magician/src/interpreter/builtins/time/header_remove.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-magician/src/interpreter/builtins/time/header_remove.rs) (`eval_builtin!`)
-- **Execution**: shared generated-runtime ABI (`RuntimeBuiltinId(98)`).
+- **Execution**: shared generated-runtime ABI (`RuntimeBuiltinId(99)`).
 - **Dispatch hooks**: _none_ (shared runtime dispatch)
 
 ## Cross-references

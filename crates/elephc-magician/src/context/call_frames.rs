@@ -55,9 +55,29 @@ pub struct EvalCallFrame {
     pub line: i64,
     /// Which positional arguments `#[SensitiveParameter]` redacts; empty when none is.
     pub sensitive: Vec<bool>,
+    /// Positions of parameters declared `#[SensitiveParameter]`; php redacts their `args` entries.
+    pub sensitive_parameters: Vec<bool>,
+    /// First position of a sensitive variadic parameter, which redacts every surplus argument.
+    pub sensitive_variadic: Option<usize>,
 }
 
 impl EvalCallFrame {
+    /// Records which parameters carry `#[SensitiveParameter]`, so a backtrace redacts their values.
+    pub(crate) fn set_sensitive_parameters(
+        &mut self,
+        attributes: &[Vec<crate::eval_ir::EvalAttribute>],
+        variadic: &[bool],
+    ) {
+        (self.sensitive_parameters, self.sensitive_variadic) =
+            super::reference_metadata::sensitive_parameter_flags(attributes, variadic);
+    }
+
+    /// Reports whether the argument at `position` belongs to a sensitive fixed or variadic parameter.
+    pub(crate) fn is_sensitive(&self, position: usize) -> bool {
+        self.sensitive_parameters.get(position).copied().unwrap_or(false)
+            || self.sensitive_variadic.is_some_and(|start| position >= start)
+    }
+
     /// Builds a plain-function frame positioned at the context's current call site.
     pub fn function(
         name: impl Into<String>,
@@ -74,6 +94,8 @@ impl EvalCallFrame {
             file,
             line,
             sensitive: Vec::new(),
+            sensitive_parameters: Vec::new(),
+            sensitive_variadic: None,
         }
     }
 
@@ -98,6 +120,8 @@ impl EvalCallFrame {
             file,
             line,
             sensitive: Vec::new(),
+            sensitive_parameters: Vec::new(),
+            sensitive_variadic: None,
         }
     }
 }

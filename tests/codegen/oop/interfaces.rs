@@ -1266,3 +1266,65 @@ unset($results);
 fn test_interface_generated_collectors_preserve_arguments_and_owners_no_ir_opt() {
     without_ir_opt(test_interface_generated_collectors_preserve_arguments_and_owners);
 }
+
+/// A write through an interface-typed receiver lands in the implementing object's slot, as in
+/// php (Symfony's `MessageCatalogue::addFallbackCatalogue()` sets `$catalogue->parent`). Expected
+/// output is `php -n`.
+#[test]
+fn test_property_write_through_an_interface_typed_receiver_reaches_the_object() {
+    let out = compile_and_run(r####"<?php
+interface Cat { public function name(): string; }
+class MC implements Cat
+{
+    private ?Cat $parent = null;
+    public function __construct(private string $n) {}
+    public function name(): string { return $this->n; }
+    public function setParent(Cat $other): void
+    {
+        $other->parent = $this;
+        echo $other->name(), ' -> ', $this->name(), "\n";
+    }
+    public function parentName(): string { return $this->parent ? $this->parent->name() : 'none'; }
+    public function readParent(Cat $other): string
+    {
+        return $other->parent ? $other->parent->name() : 'none';
+    }
+}
+$a = new MC('a');
+$b = new MC('b');
+$a->setParent($b);
+echo $b->parentName(), "\n";
+echo $a->readParent($b), "\n";
+"####);
+    assert_eq!(out, "b -> a\na\na\n");
+}
+
+/// The write through an interface-typed receiver keeps the real object's rules: the declared type
+/// (TypeError), `readonly` and private visibility (Error), and a name no class declares creates a
+/// dynamic property with php's deprecation. Expected output is `php -n`.
+#[test]
+fn test_interface_receiver_write_keeps_typed_readonly_private_and_dynamic_rules() {
+    let out = compile_and_run(r####"<?php
+interface Cat { public function name(): string; }
+class MC implements Cat
+{
+    public int $n = 1;
+    public readonly string $ro;
+    private ?Cat $hidden = null;
+    public function __construct() { $this->ro = 'fixed'; }
+    public function name(): string { return 'mc'; }
+}
+function setN(Cat $c, mixed $v): void { $c->n = $v; }
+function setRo(Cat $c): void { $c->ro = 'changed'; }
+function setHidden(Cat $c): void { $c->hidden = $c; }
+function setNew(Cat $c): void { $c->extra = 5; }
+set_error_handler(function ($n, $s) { echo "E: $s\n"; return true; });
+$m = new MC;
+setN($m, 7); echo $m->n, "\n";
+try { setN($m, 'abc'); } catch (\TypeError $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { setRo($m); } catch (\Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { setHidden($m); } catch (\Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+setNew($m); echo $m->extra, "\n";
+"####);
+    assert_eq!(out, "7\nTypeError: Cannot assign string to property MC::$n of type int\nError: Cannot modify readonly property MC::$ro\nError: Cannot access private property MC::$hidden\nE: Creation of dynamic property MC::$extra is deprecated\n5\n");
+}

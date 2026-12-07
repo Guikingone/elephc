@@ -2258,3 +2258,25 @@ foreach ([null, 7] as $v) {
 "#);
     assert_eq!(out, "--- NULL\n[8192] Exception::__construct(): Passing null to parameter #1 ($message) of type string is deprecated @6\nstring(0) \"\"\n[8192] Exception::__construct(): Passing null to parameter #2 ($code) of type int is deprecated @8\nint(0)\n[8192] ArrayObject::__construct(): Passing null to parameter #2 ($flags) of type int is deprecated @10\nint(1)\n[8192] SplFixedArray::__construct(): Passing null to parameter #1 ($size) of type int is deprecated @12\nint(0)\n--- 7\nstring(1) \"7\"\nint(7)\nint(1)\nint(7)\n");
 }
+
+/// A catch variable that no try body can reach stays null, and the `if (null !== $e) { throw $e; }`
+/// that follows is a branch the guard rules out: php runs the program (the dead `throw` is never
+/// reached) and elephc must not refuse it as "throw requires an object value". php -n prints 1.
+#[test]
+fn test_throw_under_a_null_guard_after_an_unreachable_catch_is_not_refused() {
+    let out = compile_and_run(
+        r#"<?php
+function run2(bool $f) {
+    $x = null;
+    try {
+        $f ? 1 : 2;
+    } catch (\Throwable $x) {
+    }
+    if (null !== $x) { throw $x; }
+    return 1;
+}
+echo run2(true), "\n";
+"#,
+    );
+    assert_eq!(out, "1\n");
+}
