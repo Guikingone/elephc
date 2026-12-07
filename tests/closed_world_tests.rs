@@ -599,6 +599,43 @@ try {
     );
 }
 
+/// A dynamic `function_exists($name)` reads the function's activation cell like the literal
+/// call does: false before the loader requires the file that declares it, true after.
+/// `php -n` prints `bool(false) 7 bool(true) bool(true)`.
+#[test]
+fn closed_world_dynamic_function_exists_follows_the_activation_cell() {
+    let dir = make_test_dir("cw_dynamic_function_exists");
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+spl_autoload_register(function (string $class): void {
+    if ($class === 'Thing') {
+        require __DIR__ . '/Thing.php';
+    }
+});
+$n = $argc ? 'late_fn' : 'other';
+var_dump(function_exists($n));
+echo Thing::C, "\n";
+var_dump(function_exists($n));
+var_dump(function_exists(strtoupper($n)));
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Thing.php"),
+        "<?php\nfunction late_fn() { return 'fn'; }\nclass Thing { const C = 7; }\n",
+    )
+    .unwrap();
+    compile_ok(&dir, &[]);
+    let output = run(&dir);
+    assert_eq!(
+        text(&output.stdout),
+        "bool(false)\n7\nbool(true)\nbool(true)\n",
+        "{}",
+        text(&output.stderr)
+    );
+}
+
 /// The first-use guard's helper is compiler-internal: the `Class "X" not found` Error's trace
 /// shows the PHP function that used the class and nothing above it, and its line is the
 /// `new`'s. `php -n` prints `o`, then `Error: Class "Missing" not found line 7`, one frame, `f`.

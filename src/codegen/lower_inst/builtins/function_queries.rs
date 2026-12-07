@@ -301,6 +301,18 @@ fn dynamic_function_exists_candidates(
         if !function.has_source_identity() || function.source_name.is_some() || function.flags.is_main {
             continue;
         }
+        // A function an included file declares exists once that include has run: its activation
+        // cell answers below, the way the literal path reads it.
+        if function_exists_needle(&function.name).is_some_and(|bare| {
+            crate::codegen::classlike_activation::activation_cell(
+                ctx.module,
+                crate::parser::ast::ClassLikeKind::Function,
+                bare,
+            )
+            .is_some()
+        }) {
+            continue;
+        }
         push(&function.name, None);
     }
     for extern_decl in &ctx.module.extern_decls {
@@ -317,6 +329,24 @@ fn dynamic_function_exists_candidates(
     }
     for name in crate::name_resolver::function_alias_names() {
         push(name, None);
+    }
+    for function in ctx.module.functions.iter().chain(ctx.module.closures.iter()) {
+        if !function.has_source_identity() || function.source_name.is_some() || function.flags.is_main {
+            continue;
+        }
+        let Some(bare) = function_exists_needle(&function.name) else {
+            continue;
+        };
+        let Some(cell) = crate::codegen::classlike_activation::activation_cell(
+            ctx.module,
+            crate::parser::ast::ClassLikeKind::Function,
+            bare,
+        ) else {
+            continue;
+        };
+        // A second entry of the same name: the lookup keeps scanning past an inactive one, so a
+        // function that is both a variant group and an included declaration answers from either.
+        candidates.push(FunctionExistsCandidate { name: bare.to_string(), active_symbol: Some(cell) });
     }
     candidates
 }
