@@ -24,6 +24,9 @@ use crate::parser::ast::{
     Program, StaticReceiver, Stmt, StmtKind,
 };
 
+/// Pseudo function name recorded for every unpacked argument (`f(...$args)`).
+pub(crate) const SPREAD_RENUMBER_REFERENCE: &str = "__elephc_spread_renumber";
+
 /// Function-reference summary for one AST subtree.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Usage {
@@ -773,11 +776,17 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         | ExprKind::Clone(inner)
         | ExprKind::ErrorSuppress(inner)
         | ExprKind::Print(inner)
-        | ExprKind::Spread(inner)
         | ExprKind::Reference(inner)
         | ExprKind::Cast { expr: inner, .. }
         | ExprKind::PtrCast { expr: inner, .. }
         | ExprKind::YieldFrom(inner) => scan_expr(inner, usage),
+        // An unpacked call argument can hold hash storage behind a list type, which the call
+        // renumbers through the `array_merge` prelude (`array_merge_prelude`), so a spread
+        // counts as a reference to it. The prelude inventory prunes it again when nothing calls it.
+        ExprKind::Spread(inner) => {
+            usage.functions.insert(php_symbol_key(SPREAD_RENUMBER_REFERENCE));
+            scan_expr(inner, usage);
+        }
         ExprKind::Runtime(runtime) => {
             for value in runtime.exprs() {
                 scan_expr(value, usage);
@@ -960,6 +969,30 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         ExprKind::StringLiteral(value) => {
             if value.eq_ignore_ascii_case("array_merge") {
                 record_name(usage, value);
+            }
+            // A builtin named by a string a `callable` keeps is called through a wrapper that
+            // reaches the prelude helper answering operands known only at run time, as a direct
+            // call does (`crate::ir_lower::lower_checked_builtin_callable`), so the array builtins
+            // such a string can name keep their helpers.
+            let builtin = value.trim_start_matches('\\').to_ascii_lowercase();
+            if expr.span.is_from_source()
+                && elephc_builtin_contract::lookup(&builtin)
+                    .is_some_and(|contract| contract.area == elephc_builtin_contract::Area::Array)
+            {
+                record_name(usage, &builtin);
+                // The wrapper passes every parameter the builtin has, so each arity's call shape
+                // counts.
+                for count in 0..=3 {
+                    let operands = vec![expr.clone(); count];
+                    crate::array_gradual_prelude::record_call_shape(
+                        &mut |helper| record_name(usage, helper),
+                        &builtin,
+                        &operands,
+                    );
+                }
+                if let Some(helper) = crate::array_gradual_prelude::spread_helper(&builtin) {
+                    record_name(usage, helper);
+                }
             }
         }
         ExprKind::IntLiteral(_)

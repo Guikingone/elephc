@@ -53,6 +53,7 @@ pub(super) fn lower_gradual_array_call(
         "array_pad" => (args.len() == 3 && filed_type(ctx, expr).is_some_and(PhpType::is_php_array))
             .then(|| call_helper(ctx, prelude::ARRAY_PAD_NAME, args, expr)),
         "array_reverse" => lower_array_reverse(ctx, args, expr),
+        "range" => lower_gradual_range(ctx, args, expr),
         "iterator_to_array" => lower_scalar_iterator_source(ctx, args, expr),
         "pcntl_sigprocmask" | "pcntl_sigwaitinfo" | "pcntl_sigtimedwait" => {
             lower_gradual_signal_set(ctx, &builtin, name, args, expr)
@@ -202,6 +203,25 @@ fn lower_array_merge_recursive(
         &[packed],
         expr,
     ))
+}
+
+/// `range($start, $end[, $step])` over an operand known only at run time: php settles integers,
+/// floats, numeric strings and one-byte strings when the call runs, which the native walk cannot.
+fn lower_gradual_range(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    let values = positional_values(args, &["start", "end", "step"])?;
+    if !matches!(values.len(), 2 | 3) || !filed_type(ctx, expr).is_some_and(PhpType::is_php_array) {
+        return None;
+    }
+    let step = match values.get(2) {
+        Some(step) => (*step).clone(),
+        None => crate::synthetic_class::e_int(1),
+    };
+    let helper_args = [values[0].clone(), values[1].clone(), step];
+    Some(call_helper(ctx, prelude::RANGE_GRADUAL_NAME, &helper_args, expr))
 }
 
 /// `array_reverse($gradual, $preserve_keys)`.

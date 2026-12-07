@@ -174,6 +174,7 @@ mod packed_builtin_args;
 mod method_metadata;
 mod static_method_calls;
 mod definite_argument_errors;
+mod unknown_named_arguments;
 pub(crate) use definite_argument_errors::BIND_ERROR_THUNK_PREFIX;
 mod private_late_static_calls;
 mod scoped_values;
@@ -550,6 +551,9 @@ fn lower_undefined_variable_read(
 
 /// Dispatches one expression while its reference-call context remains distinct from nested operands.
 fn lower_expr_inner(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> LoweredValue {
+    if let Some(value) = unknown_named_arguments::lower_unknown_named_argument(ctx, expr) {
+        return value;
+    }
     if let Some(value) = definite_argument_errors::lower_definite_argument_mismatch(ctx, expr) {
         return value;
     }

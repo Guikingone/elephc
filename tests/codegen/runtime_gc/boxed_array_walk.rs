@@ -40,7 +40,8 @@ echo "done";
     assert_eq!(compile_and_run_tagged(source), expected);
 }
 
-/// Constructor-promoted reference properties reject an active borrowed walk entry at runtime.
+/// Constructor-promoted reference properties keep a managed reference to the walk entry: php -n
+/// prints `propertymissed|done`, and the heap ends clean.
 #[test]
 fn test_core_boxed_array_walk_rejects_promoted_reference_property_escape() {
     let source = r#"<?php
@@ -64,7 +65,7 @@ try {
 unset($items);
 echo "done";
 "#;
-    let expected = "Escaping a borrowed boxed array_walk() element reference is not supported|property|done";
+    let expected = "propertymissed|done";
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(source);
     assert!(out.success, "stdout={:?}\nstderr={}\n{assembly}", out.stdout, out.stderr);
     assert_eq!(out.stdout, expected, "{}\n{assembly}", out.stderr);

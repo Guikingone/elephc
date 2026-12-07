@@ -70,6 +70,8 @@ pub(super) struct Rewriter {
     capture_opt_outs: HashMap<String, HashSet<(String, bool)>>,
     /// Set by `walk_methods` for the one method scope it is about to enter.
     next_scope_opts_out_of_capture: bool,
+    /// Set for the one scope about to be walked when its ABI may carry the count-only argc.
+    next_scope_count_only: bool,
     /// True for the backtrace detector, which must not walk compiler-injected prelude bodies.
     detect_only: bool,
 }
@@ -85,6 +87,7 @@ impl Rewriter {
             saw_backtrace: false,
             capture_opt_outs: HashMap::default(),
             next_scope_opts_out_of_capture: false,
+            next_scope_count_only: false,
             detect_only: false,
         }
     }
@@ -308,6 +311,9 @@ impl Rewriter {
                 let compiler_helper = crate::throwable_string_prelude::FUNCTIONS
                     .contains(&name.as_str());
                 let saw_before = self.saw_backtrace;
+                // A compiler-internal helper is called by synthesized wrappers with the arguments
+                // they hold, never with a source argument count.
+                self.next_scope_count_only = !self.detect_only && !name.starts_with("__elephc_");
                 self.walk_function_scope(
                     label,
                     params,
@@ -358,6 +364,11 @@ impl Rewriter {
                 && self.capture_opt_outs.get(owner).is_some_and(|set| {
                     set.contains(&(crate::names::php_symbol_key(&method.name), method.is_static))
                 });
+            // A constructor or a private method belongs to no virtual family, so its ABI can
+            // carry the count alone; every other method keeps the family's shared signature.
+            self.next_scope_count_only = !self.detect_only
+                && (method.visibility == crate::parser::ast::Visibility::Private
+                    || crate::names::php_symbol_key(&method.name) == "__construct");
             let ClassMethod {
                 params,
                 param_attributes,
@@ -393,6 +404,7 @@ impl Rewriter {
     ) {
         // Consumed here so closures nested in the method body capture frames as usual.
         let opts_out = std::mem::take(&mut self.next_scope_opts_out_of_capture);
+        let count_only_scope = std::mem::take(&mut self.next_scope_count_only);
         let scope = Scope {
             param_names: params.iter().map(|(name, ..)| name.clone()).collect(),
             optional_param: params
@@ -407,7 +419,13 @@ impl Rewriter {
             // `FileLoader::glob()` generator overflowed them only because a backtrace call
             // elsewhere asked for every frame's arguments. Such a frame keeps its source
             // signature; an explicit `func_get_args()` in it still sets `used` below.
-            used: self.capture_all_frames
+            // A frame with an OPTIONAL BY-REFERENCE parameter always keeps the passed-argument
+            // count: an omitted one holds a default cell the caller created, which an exception
+            // trace must not list (php lists only the arguments passed), or the objects the
+            // callee stored through it outlive the unwind until the exception dies.
+            used: (self.capture_all_frames
+                || (!self.detect_only
+                    && params.iter().any(|(_, _, default, by_ref)| *by_ref && default.is_some())))
                 && !opts_out
                 && !(params.len() + 2
                     > crate::codegen_support::runtime::GENERATOR_START_ARGS_MAX as usize
@@ -418,6 +436,36 @@ impl Rewriter {
         let scope = std::mem::replace(&mut self.scope, outer)
             .expect("function scope was installed before walking the body");
         if !scope.used {
+            // A frame no introspection reads still lists its arguments in an exception trace,
+            // and php lists only the ones passed: a scope with an optional parameter and no
+            // variadic carries the caller's static argument count, nothing else. Generators
+            // keep their fixed start slots, and a frame in a family that opted out keeps its
+            // source ABI.
+            if count_only_scope
+                && !opts_out
+                && variadic.is_none()
+                && scope.optional_param.is_some()
+                && !params.iter().any(|(name, ..)| name == HIDDEN_ARGC_PARAM)
+                && !crate::types::checker::yield_validation::body_contains_yield(body)
+            {
+                let span = body
+                    .first()
+                    .map(|statement| statement.span)
+                    .unwrap_or_else(crate::span::Span::dummy);
+                let attribute_index = params.len();
+                params.push((
+                    HIDDEN_ARGC_PARAM.to_string(),
+                    Some(TypeExpr::Int),
+                    // An entry that does not pass the count (a runtime caller) reads as unknown.
+                    Some(Expr::new(ExprKind::IntLiteral(-1), span)),
+                    false,
+                ));
+                if let Some(param_attributes) = param_attributes {
+                    if param_attributes.len() >= attribute_index {
+                        param_attributes.insert(attribute_index, Vec::new());
+                    }
+                }
+            }
             return;
         }
         if let Some(source_variadic) = scope.source_variadic {
@@ -674,6 +722,7 @@ impl Rewriter {
                 body,
                 ..
             } => {
+                self.next_scope_count_only = !self.detect_only;
                 self.walk_function_scope(
                     "closure".to_string(),
                     params,

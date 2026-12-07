@@ -3159,7 +3159,9 @@ w($n, $f);
 var_dump($n, $f);
 "#,
     );
-    assert_eq!(out, "int(2)\nfloat(3)\nint(2)\nfloat(3)\n");
+    // A by-reference parameter's type constrains only the value at call entry; a plain local
+    // keeps whatever the callee stores (php -n: float(2.5), int(3)).
+    assert_eq!(out, "int(2)\nfloat(3)\nfloat(2.5)\nint(3)\n");
 }
 
 /// Verifies the string, bool, false, and float typed-property reference guards accept PHP's
@@ -3334,4 +3336,79 @@ $b->show();
 "#,
     );
     assert_eq!(out, "int(8)\nstring(3) \"old\"\n");
+}
+
+/// A reference bound to a declared typed property judges every write through it against the
+/// property's type, as php-src does for a reference with typed sources (`ZEND_REF_HAS_TYPE_SOURCES`).
+/// php -n prints, for the rejected write, "Cannot assign string to reference held by property
+/// C::$n of type int", and a numeric string is coerced to the property's `int`.
+#[test]
+fn test_alias_of_a_typed_property_checks_every_write_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $n = 0; }
+$c = new C();
+$x =& $c->n;
+try { $x = "abc"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+$x = "42";
+var_dump($c->n);
+"#,
+    );
+    assert_eq!(
+        out,
+        "Cannot assign string to reference held by property C::$n of type int\nint(42)\n"
+    );
+}
+
+/// A by-reference property argument nested inside another call's arguments binds the property of
+/// the object that was there: php -n prints "after|after", "before", "after|after" for this program.
+#[test]
+fn test_nested_by_reference_property_arguments_do_not_leak_a_discarded_guard() {
+    let out = compile_and_run(
+        r#"<?php
+class P { public mixed $value = 'before'; }
+function w(mixed &$value, P $copy): void {
+    $value = 'after'; echo $copy->value, '|';
+}
+function n(mixed &$value, P $object): P {
+    return clone $object;
+}
+function m(mixed &$value, P $object): P {
+    unset($value); return clone $object;
+}
+$a = new P();
+w($a->value, n($a->value, $a));
+echo $a->value, "\n";
+$b = new P();
+$c = m($b->value, $b);
+echo $b->value, "\n";
+$d = new P();
+w($d->value, m($d->value, $d));
+echo $d->value, "\n";
+"#,
+    );
+    assert_eq!(out, "after|after\nbefore\nafter|after\n");
+}
+
+/// The same rule holds when the reference is a by-reference argument bound to the typed
+/// property: php -n prints "TypeError: Cannot assign string to reference held by property C::$n
+/// of type int", leaves `$c->n` at 0 and lets a numeric string coerce to 42.
+#[test]
+fn test_by_reference_argument_of_a_typed_property_checks_every_write_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $n = 0; }
+function w(int &$x, mixed $v): void { $x = $v; }
+$c = new C();
+try { w($c->n, "abc"); } catch (TypeError $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+var_dump($c->n);
+$d = new C();
+w($d->n, "42");
+var_dump($d->n);
+"#,
+    );
+    assert_eq!(
+        out,
+        "TypeError: Cannot assign string to reference held by property C::$n of type int\nint(0)\nint(42)\n"
+    );
 }

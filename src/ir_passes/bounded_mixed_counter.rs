@@ -144,10 +144,12 @@ impl IrPass for BoundedMixedCounter {
             || super::cfg::has_exception_handlers(function)
             || super::local_scope::has_dynamic_eval(function)
             || function.locals.iter().any(|local| {
+                // A reference-bound local is another variable's storage: it can neither alias the
+                // counter (a candidate is a plain PhpLocal) nor change it behind the proof. The
+                // eligible stores into it are accepted per use in `CounterProof`.
                 matches!(
                     local.kind,
-                    LocalKind::RefCell
-                        | LocalKind::ReturnRefCell
+                    LocalKind::ReturnRefCell
                         | LocalKind::EvalContext
                         | LocalKind::EvalScope
                         | LocalKind::EvalGlobalScope
@@ -365,6 +367,16 @@ impl CounterProof {
                     Op::ArrayGetMixedKey | Op::ArrayGetMixedKeySilent
                         if pass.lowering_trial && inst.operands.get(1) == Some(&value)
                             && inst.operands.first() != Some(&value) => {}
+                    // `$y = $i` copies the counter into another local. Once the range proof holds the
+                    // replay lowers that store of a proven integer into the other local's own
+                    // storage (boxing it for a Mixed slot), so only the trial may accept it: the
+                    // IR rewrite has no such conversion.
+                    // The same holds for a copy into a reference-bound local (`$r = $i` after
+                    // `$r =& $x`): the alias cell's own storage receives the proven integer.
+                    Op::StoreLocal | Op::StoreRefCell
+                        if pass.lowering_trial
+                            && matches!(inst.immediate, Some(Immediate::LocalSlot(_)))
+                            && inst.operands.first() == Some(&value) => {}
                     // Numeric helpers borrow their inputs. The unchanged opcode accepts
                     // a raw integer after the recurrence's complete range proof succeeds.
                     Op::MixedNumericBinop if matches!(inst.immediate,
@@ -376,6 +388,14 @@ impl CounterProof {
                     // the same fast path the explicit-cast form already produces. Keeping the
                     // counter scalar avoids boxing every loop iteration just to unbox it again.
                     Op::RuntimeCall if runtime_call_accepts_integer_counter(inst, value) => {}
+                    // The `%` / shift operand check takes two BOXED operands. A trial re-lowers
+                    // the expression from the AST with the counter integer, where the check is
+                    // not emitted at all (it only exists beside a boxed operand), so the trial
+                    // may accept it; the IR rewrite would hand the call raw bits and must not.
+                    Op::RuntimeCall if pass.lowering_trial
+                        && matches!(&inst.immediate, Some(Immediate::RuntimeCall(
+                            crate::ir::RuntimeCallTarget::Function(
+                                crate::ir::RuntimeFnId::MixedArithOperands)))) => {}
                     _ if readonly_calls.is_some_and(|calls| {
                         calls.get(&id).is_some_and(|positions| {
                             inst.operands.iter().enumerate()

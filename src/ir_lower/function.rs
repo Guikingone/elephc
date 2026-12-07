@@ -36,7 +36,7 @@ mod closure_defaults;
 pub(crate) use crate::types::deferred_defaults::contains_deferred_error;
 mod object_comparisons;
 pub(super) use object_comparisons::{lower_object_comparison_dispatch, lower_order_comparison_dispatch, ORDER_COMPARE_FUNCTION};
-pub(crate) use builtin_wrappers::{lower_array_merge_callable, lower_boxed_usort_callable, lower_prepared_builtin_callable};
+pub(crate) use builtin_wrappers::{lower_array_merge_callable, lower_boxed_usort_callable, lower_prepared_builtin_callable, lower_checked_builtin_callable};
 mod interface_adapters;
 pub(crate) use interface_adapters::lower_optional_interface_adapters;
 mod narrowed_vtable_adapters;
@@ -1118,6 +1118,10 @@ pub(crate) fn lower_dynamic_constructor_thunk(
         if provided_args >= constructor.params.len() {
             return;
         }
+        // The count-only argc is no argument a site can pass.
+        if crate::func_args::sig_carries_count_only_argc(constructor) && provided_args > regular {
+            return;
+        }
         // Every omitted parameter must have a default to splice. One without is a call PHP would
         // reject too, so there is nothing to build.
         if constructor.defaults[provided_args..]
@@ -1225,7 +1229,13 @@ pub(crate) fn lower_dynamic_constructor_thunk(
     // with exactly what the site passed: the method call plans the omitted defaults itself, and
     // splicing them here would raise the argument count the collector reports, so `new $c()`
     // would look like `new $c("", 0, null)` and replace a redeclared `$message` default.
-    if provided_args < pad_upto && !crate::func_args::sig_collects_surplus_args(constructor) {
+    // A constructor carrying only the count-only argc is the same: the call lowering plans the
+    // omitted defaults and passes the number of arguments the thunk forwards, so a trace lists
+    // what the site passed.
+    if provided_args < pad_upto
+        && !crate::func_args::sig_collects_surplus_args(constructor)
+        && !crate::func_args::sig_carries_count_only_argc(constructor)
+    {
         for default in &constructor.defaults[provided_args..pad_upto] {
             args.push(default.clone().expect("padding requires a default"));
         }

@@ -309,6 +309,22 @@ pub(super) fn lower_static_property_array_push(
     }, span);
     if crate::ir_lower::expr::lower_weak_map_denied_append(ctx, &source, value, span) { return; }
     let value = lower_expr(ctx, value);
+    // The append can throw (`Cannot add element to the array as the next element is already
+    // occupied`) and so can publishing the separated array; until the value lands in the array it
+    // is an owning temporary nothing else roots.
+    let pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[value.value], span);
+    lower_static_property_array_push_value(ctx, receiver, property, value, span);
+    crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
+}
+
+/// Appends an already evaluated value, which the caller keeps unwind-visible.
+fn lower_static_property_array_push_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    receiver: &StaticReceiver,
+    property: &str,
+    value: LoweredValue,
+    span: Span,
+) {
     if let Some(array) = separate_php_array_static_property(ctx, receiver, property, span) {
         ctx.emit_void(
             Op::MixedArrayAppend,
@@ -539,6 +555,11 @@ pub(crate) fn lower_static_property_array_assign_with_diagnosed_key(
     let key_marker = key_already_diagnosed.then_some(Immediate::Bool(true));
     let (index, value, mut index_pins) =
         array_write_core::lower_write_key_and_value(ctx, index, value);
+    // The element write releases the element it replaces, and that destructor can throw, as can
+    // the publication of the separated array: the value is an owning temporary nothing else
+    // roots until it lands in the array. It rides in the same record list as the key, so every
+    // branch below retires both together and in unwind order.
+    index_pins.extend(crate::ir_lower::expr::pin_in_flight_owners(ctx, &[value.value], span));
     if let Some(array) = separate_php_array_static_property(ctx, receiver, property, span) {
         ctx.emit_void(
             Op::RuntimeCall,
@@ -607,11 +628,6 @@ pub(crate) fn lower_static_property_array_assign_with_diagnosed_key(
         // rule; sharing the helper is what keeps the two from answering differently for
         // the same source line.
         let property_value = load_static_property_as(ctx, receiver, property, property_ty, span);
-        crate::ir_lower::expr::unpin_in_flight_owners(
-            ctx,
-            std::mem::take(&mut index_pins),
-            span,
-        );
         let index =
             coerce_array_key_to_int_at_span(ctx, index, Some(span), key_already_diagnosed);
         let value = coerce_indexed_array_set_value(ctx, &array_ty, value, Some(span));
@@ -623,6 +639,11 @@ pub(crate) fn lower_static_property_array_assign_with_diagnosed_key(
             Some(span),
         );
         store_static_property(ctx, receiver, property, property_value.value, span);
+        crate::ir_lower::expr::unpin_in_flight_owners(
+            ctx,
+            std::mem::take(&mut index_pins),
+            span,
+        );
         return;
     }
 
@@ -651,6 +672,7 @@ pub(crate) fn lower_static_property_array_assign_with_diagnosed_key(
                 Some(span),
             );
             store_static_property(ctx, receiver, property, converted.value, span);
+            crate::ir_lower::expr::unpin_in_flight_owners(ctx, std::mem::take(&mut index_pins), span);
             release_persisted_string_operand(ctx, index, span);
             release_persisted_string_operand(ctx, value, span);
             return;

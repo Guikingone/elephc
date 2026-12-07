@@ -680,12 +680,42 @@ fn wrapper_needs_full_lowering(name: &str, sig: &FunctionSig, kind: RuntimeCallW
                 == crate::builtins::semantics::BuiltinRuntimeFunctions::One(id)
         })
     };
-    crate::builtins::registry::lookup(name).is_some_and(|def| matches!(
+    wrapper_lowers_as_checked_call(name, sig)
+        || crate::builtins::registry::lookup(name).is_some_and(|def| matches!(
         def.spec.semantics.argument_lowering,
         crate::builtins::semantics::BuiltinArgumentLowering::WeakStringUnion { .. }
     )) || (runtime_function(crate::ir::RuntimeFnId::ArrayMerge) && sig.variadic.is_some())
         || (runtime_function(crate::ir::RuntimeFnId::Usort)
             && sig.params.first().is_some_and(|(_, ty)| ty.codegen_repr() == PhpType::Mixed))
+}
+
+/// Whether a builtin wrapper takes a `mixed` (or union) operand, which only the full lowering of
+/// a direct call can read: the wrapper is then built from that call (`lower_checked_builtin_callable`).
+fn wrapper_lowers_as_checked_call(name: &str, sig: &FunctionSig) -> bool {
+    use crate::builtins::semantics::{BuiltinArgumentLowering, BuiltinRuntimeFunctions};
+    let Some(def) = crate::builtins::registry::lookup(name) else {
+        return false;
+    };
+    if matches!(def.spec.semantics.argument_lowering, BuiltinArgumentLowering::ArrayInternalPointer(_))
+        || def.spec.semantics.runtime_functions
+            == BuiltinRuntimeFunctions::One(crate::ir::RuntimeFnId::CloneWith)
+    {
+        return false;
+    }
+    let variadic = sig.variadic.as_deref();
+    // A `mixed` operand, or a container whose layout the descriptor cannot prove (a declared
+    // `array` may be a packed list or a hash at run time).
+    sig.params.iter().any(|(param, ty)| {
+        (variadic != Some(param.as_str()) || sig.params.len() == 1)
+            && matches!(
+                ty.codegen_repr(),
+                PhpType::Mixed
+                    | PhpType::Union(_)
+                    | PhpType::Array(_)
+                    | PhpType::AssocArray { .. }
+                    | PhpType::Iterable
+            )
+    })
 }
 
 /// Builds the EIR body for a PHP-ABI wrapper around a builtin or extern call.
@@ -750,6 +780,20 @@ fn build_runtime_call_wrapper_function(
                 CodegenIrError::invalid_module(format!("boxed sort callable wrapper: {error:?}"))
             })?;
             return Ok(function);
+        }
+        // Operands known only at run time take the route a direct call with `mixed` operands
+        // takes (the compat preludes, the gradual array helpers); the raw runtime lowering reads
+        // one static layout and either refuses the rest or answers a wrong value. A call that
+        // does not check keeps the raw wrapper below.
+        if wrapper_lowers_as_checked_call(name, sig) {
+            if let Some(function) =
+                crate::ir_lower::lower_checked_builtin_callable(module, label, name, sig, strict_php)
+            {
+                crate::ir::validate_function(&function).map_err(|error| {
+                    CodegenIrError::invalid_module(format!("checked builtin callable wrapper: {error:?}"))
+                })?;
+                return Ok(function);
+            }
         }
     }
     let carries_invocation_scope = matches!(

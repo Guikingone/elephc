@@ -53,6 +53,52 @@ pub fn emit_arith_operand_errors(emitter: &mut Emitter) {
     emit_by_code(emitter);
     emit_str_check(emitter);
     emit_arith_operands(emitter);
+    emit_arith_operands_tp(emitter);
+}
+
+/// `__rt_arith_operands_tp`: the operand check of `%`, `<<` and `>>` taking each operand as a
+/// `(tag, payload)` register pair instead of a heap cell. AArch64 x0/x1 = left tag/payload,
+/// x2/x3 = right tag/payload, x4 = operator code; x86_64 rdi/rsi, rdx/rcx, r8. A boxed operand is
+/// tag 7 with the cell pointer as payload (the unbox peels it); a raw int, float, bool or null is
+/// its own tag and bits. The two cells the shared check reads live on this helper's stack for the
+/// call, so a raw scalar operand costs no allocation; the check only borrows them, and an
+/// unwinding throw frees nothing here.
+fn emit_arith_operands_tp(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: arith_operands_tp ---");
+    emitter.label_global("__rt_arith_operands_tp");
+    if emitter.target.arch == Arch::X86_64 {
+        emitter.instruction("push rbp");                                        // keep the stack 16-byte aligned for the check call
+        emitter.instruction("mov rbp, rsp");                                    // establish a stable helper frame pointer
+        emitter.instruction("sub rsp, 64");                                     // two 24-byte cells, 16-byte aligned
+        emitter.instruction("mov QWORD PTR [rbp - 24], rdi");                   // left cell: tag
+        emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                   // left cell: payload
+        emitter.instruction("mov QWORD PTR [rbp - 8], 0");                      // left cell: second payload word
+        emitter.instruction("mov QWORD PTR [rbp - 48], rdx");                   // right cell: tag
+        emitter.instruction("mov QWORD PTR [rbp - 40], rcx");                   // right cell: payload
+        emitter.instruction("mov QWORD PTR [rbp - 32], 0");                     // right cell: second payload word
+        emitter.instruction("lea rax, [rbp - 24]");                             // the left cell
+        emitter.instruction("lea rdi, [rbp - 48]");                             // the right cell
+        emitter.instruction("mov rsi, r8");                                     // the operator code
+        emitter.instruction("call __rt_mixed_arith_operands");                  // the shared operand check
+        emitter.instruction("leave");                                           // release the helper frame
+        emitter.instruction("ret");                                             // return to the lowering
+        return;
+    }
+    emitter.instruction("sub sp, sp, #80");                                     // two 24-byte cells plus the saved frame
+    emitter.instruction("stp x29, x30, [sp, #64]");                             // save frame pointer and return address
+    emitter.instruction("add x29, sp, #64");                                    // establish a stable helper frame pointer
+    emitter.instruction("stp x0, x1, [sp]");                                    // left cell: tag, payload
+    emitter.instruction("str xzr, [sp, #16]");                                  // left cell: second payload word
+    emitter.instruction("stp x2, x3, [sp, #24]");                               // right cell: tag, payload
+    emitter.instruction("str xzr, [sp, #40]");                                  // right cell: second payload word
+    emitter.instruction("mov x0, sp");                                          // the left cell
+    emitter.instruction("add x1, sp, #24");                                     // the right cell
+    emitter.instruction("mov x2, x4");                                          // the operator code
+    emitter.instruction("bl __rt_mixed_arith_operands");                        // the shared operand check
+    emitter.instruction("ldp x29, x30, [sp, #64]");                             // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #80");                                     // release the helper frame
+    emitter.instruction("ret");                                                 // return to the lowering
 }
 
 /// `__rt_mixed_arith_operands`: AArch64 x0/x1 = left/right boxes, x2 = operator code; x86_64

@@ -204,7 +204,7 @@ struct DynamicNewCandidate {
     property_count: usize,
     allow_dynamic_properties: bool,
     uninitialized_marker_offsets: Vec<usize>,
-    owned_reference_property_offsets: Vec<(usize, PhpType, bool)>,
+    owned_reference_property_offsets: Vec<crate::types::OwnedReferenceSlot>,
     property_initialization: PropertyInitialization,
     constructor_impl: Option<ConstructorCallTarget>,
 }

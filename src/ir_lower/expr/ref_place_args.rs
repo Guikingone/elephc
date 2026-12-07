@@ -186,6 +186,11 @@ fn rewrite_property_ref_args(
         if super::call_arg_coercion::property_cell_serves_param(ctx, place_arg, &expected_ty) {
             continue;
         }
+        // A nullable property receiver raises php's write-context Error before the callee, which
+        // only the declared-property argument path emits.
+        if property_through_nullable_property_receiver(ctx, place_arg) {
+            continue;
+        }
         let Some(place_ty) = static_place_type(ctx, place_arg) else {
             continue;
         };
@@ -203,9 +208,17 @@ fn rewrite_property_ref_args(
             place.kind,
             ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. }
         );
-        let value_type = static_place_type(ctx, &place)
-            .map(normalize_value_php_type)
-            .unwrap_or(PhpType::Mixed);
+        // An UNTYPED property is php's ordinary writable zval: whatever the checker inferred from
+        // its writes, the slot holds any value, and the call boundary must see the CURRENT value to
+        // coerce it to the parameter or raise the call-site TypeError. A snapshot typed by the
+        // inference cast the value (`"abc"` became 0) before any check could look at it.
+        let value_type = if untyped_property_place(ctx, &place) {
+            PhpType::Mixed
+        } else {
+            static_place_type(ctx, &place)
+                .map(normalize_value_php_type)
+                .unwrap_or(PhpType::Mixed)
+        };
         let variadic_tail = variadic_by_ref && index >= regular_count;
         // A typed scalar, nullable-int or object element bound to a wider parameter travels as a
         // boxed cell too, so the write-back can check what the callee stored against the
@@ -1348,6 +1361,26 @@ fn is_rewritable_non_local_ref_place(
     if !builtin_callee && super::call_arg_coercion::property_cell_serves_param(ctx, arg, param_type) {
         return false;
     }
+    // A property the checker recorded a call-boundary type check for is judged by its CURRENT
+    // value there (`call_arg_coercion::lower_signature_argument`). Copying it into a hidden
+    // local typed by the parameter first would cast the value (`"abc"` to `0`) before the
+    // check could see it.
+    if !builtin_callee
+        && matches!(
+            ctx.throw_access_site(arg.span).map(|info| &info.kind),
+            Some(crate::types::ThrowAccessKind::ReferenceArgumentType { .. })
+        )
+    {
+        return false;
+    }
+    // A property reached through a NULLABLE property receiver (`$node->next->value`) binds for
+    // WRITE in php: a null hop raises "Attempt to modify property" before the callee runs. The
+    // declared-property argument path selects the receiver in write context and raises it; a
+    // hidden local read would answer null with a warning and a tagged-scalar temporary the
+    // write-back cannot restore.
+    if !builtin_callee && property_through_nullable_property_receiver(ctx, arg) {
+        return false;
+    }
     // An element of a local hash, boxed array or boxed list binds the element's managed cell
     // (`lower_by_ref_array_element_arg_with_signature`). Copying it into a hidden local and
     // writing it back afterwards loses aliasing: `f($a["k"], $a["k"])` gave each parameter its
@@ -1590,6 +1623,32 @@ pub(super) fn static_place_type(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> O
 ///
 /// Returns `None` for a receiver whose static type is not a single known class — `Mixed`,
 /// a union, or an unresolved local — so the caller leaves the argument on its existing path.
+/// Whether `arg` is `$a->b->c` whose receiver `$a->b` is a nullable property.
+fn property_through_nullable_property_receiver(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
+    let ExprKind::PropertyAccess { object, .. } = &arg.kind else {
+        return false;
+    };
+    matches!(object.kind, ExprKind::PropertyAccess { .. })
+        && static_place_type(ctx, object).is_some_and(
+            |ty| matches!(&ty, PhpType::Union(members) if members.contains(&PhpType::Void)),
+        )
+}
+
+/// Whether `place` is an instance property whose slot carries no declared type.
+fn untyped_property_place(ctx: &LoweringContext<'_, '_>, place: &Expr) -> bool {
+    let ExprKind::PropertyAccess { object, property } = &place.kind else {
+        return false;
+    };
+    let Some(class_name) = place_object_class_name(ctx, object) else {
+        return false;
+    };
+    let Some(info) = ctx.classes.get(class_name.as_str()) else {
+        return false;
+    };
+    info.visible_property_index(property)
+        .is_some_and(|index| !info.property_slot_is_declared(index, property))
+}
+
 fn place_object_class_name(ctx: &LoweringContext<'_, '_>, object: &Expr) -> Option<String> {
     if let Some(PhpType::Object(class_name)) =
         static_place_type(ctx, object).map(|ty| ty.codegen_repr())

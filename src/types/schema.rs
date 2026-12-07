@@ -19,6 +19,12 @@ use crate::span::Span;
 
 use super::{ExternAbiType, FunctionSig, PhpType, ScalarWidth};
 
+/// Diagnostic suffix and runtime acceptance code of a typed property's reference cell.
+pub type PropertyReferenceGuard = (String, u8);
+
+/// `(slot offset, payload type, starts uninitialized, typed-reference guard)` of an owned cell.
+pub type OwnedReferenceSlot = (usize, PhpType, bool, Option<PropertyReferenceGuard>);
+
 mod abstract_setters;
 mod narrowed_slots;
 
@@ -1095,7 +1101,7 @@ impl ClassInfo {
     /// Collects `(slot offset, property type, starts uninitialized)` for the object-owned
     /// reference properties, whose ref-cells the object allocates at construction and releases on
     /// destruction. A declared, default-less slot carries the uninitialized sentinel in its cell.
-    pub fn owned_reference_property_slots(&self) -> Vec<(usize, PhpType, bool)> {
+    pub fn owned_reference_property_slots(&self) -> Vec<OwnedReferenceSlot> {
         self.properties
             .iter()
             .enumerate()
@@ -1108,12 +1114,36 @@ impl ClassInfo {
                             .defaults
                             .get(index)
                             .is_some_and(|default| default.is_none());
-                    Some((8 + index * 16, php_type.clone(), starts_uninitialized))
+                    Some((
+                        8 + index * 16,
+                        php_type.clone(),
+                        starts_uninitialized,
+                        self.property_slot_reference_guard(index),
+                    ))
                 } else {
                     None
                 }
             })
             .collect()
+    }
+
+    /// The typed-reference guard php-src attaches to a reference bound to a declared property
+    /// (`ZEND_REF_HAS_TYPE_SOURCES`): the diagnostic suffix naming the property and its type, and
+    /// the runtime acceptance code. `None` for an untyped slot or a type the guard cannot judge.
+    pub fn property_slot_reference_guard(&self, index: usize) -> Option<PropertyReferenceGuard> {
+        let (property, php_type) = self.properties.get(index)?;
+        if !self.property_slot_is_declared(index, property) {
+            return None;
+        }
+        let code = crate::types::param_binding::property_ref_type_code(php_type)?;
+        let owner = self.property_slot_declaring_classes.get(index)?;
+        let suffix = format!(
+            " to reference held by property {}::${} of type {}",
+            owner.trim_start_matches('\\'),
+            property,
+            crate::types::diagnostic_names::php_type_name(php_type),
+        );
+        Some((suffix, code))
     }
 
     /// Returns whether one physical property slot is a private ancestor slot that

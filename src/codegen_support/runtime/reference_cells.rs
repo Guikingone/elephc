@@ -241,7 +241,37 @@ fn emit_clone(emitter: &mut Emitter) {
         }
     }
     abi::store_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 0), 24);
+    // A separated typed-property cell keeps its typed-reference guard: the clone's alias writes are
+    // judged against the same declared type as the original's.
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            abi::load_at_offset(emitter, "x10", 8);
+            emitter.instruction("ldr x9, [x10, #-8]");                          // read the source cell's header
+            emitter.instruction("ubfx x9, x9, #19, #1");                        // isolate the typed-property marker
+            emitter.instruction("cbz x9, __rt_reference_cell_clone_plain");     // ordinary cells clone as ordinary cells
+            emitter.instruction("ldr x1, [x10, #16]");                          // the source's diagnostic suffix pointer
+            emitter.instruction("ldr x2, [x10, #24]");                          // the source's diagnostic suffix length
+            emitter.instruction("ldr x3, [x10, #32]");                          // the source's acceptance code
+            emitter.instruction("bl __rt_property_reference_cell_new");         // allocate the clone's typed cell
+            emitter.instruction("b __rt_reference_cell_clone_built");           // join the ordinary clone path
+        }
+        Arch::X86_64 => {
+            abi::load_at_offset(emitter, "r10", 8);
+            emitter.instruction("mov r9, QWORD PTR [r10 - 8]");                 // read the source cell's header
+            emitter.instruction("shr r9, 19");                                  // position the typed-property marker
+            emitter.instruction("and r9d, 1");                                  // isolate the typed-property marker
+            emitter.instruction("jz __rt_reference_cell_clone_plain");          // ordinary cells clone as ordinary cells
+            emitter.instruction("mov rsi, QWORD PTR [r10 + 16]");               // the source's diagnostic suffix pointer
+            emitter.instruction("mov rdx, QWORD PTR [r10 + 24]");               // the source's diagnostic suffix length
+            emitter.instruction("mov rcx, QWORD PTR [r10 + 32]");               // the source's acceptance code
+            emitter.instruction("call __rt_property_reference_cell_new");       // allocate the clone's typed cell
+            emitter.instruction("jmp __rt_reference_cell_clone_built");         // join the ordinary clone path
+        }
+    }
+    emitter.label("__rt_reference_cell_clone_plain");
+    abi::load_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 0), 24);
     abi::emit_call_label(emitter, "__rt_reference_cell_new");
+    emitter.label("__rt_reference_cell_clone_built");
     abi::store_at_offset(emitter, result, 16);
     abi::load_at_offset(emitter, scratch, 8);
     let word = abi::tertiary_scratch_reg(emitter);

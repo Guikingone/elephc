@@ -166,6 +166,7 @@ pub(crate) fn record_call_shape(
         "array_diff_assoc" => record(ARRAY_DIFF_ASSOC_NAME),
         "array_intersect_assoc" => record(ARRAY_INTERSECT_ASSOC_NAME),
         "array_pad" => record(ARRAY_PAD_NAME),
+        "range" => record(RANGE_SPREAD_NAME),
         "array_reverse" if positional == 2 => record(ARRAY_REVERSE_PRESERVE_NAME),
         "iterator_to_array" => record(ITERATOR_SOURCE_ERROR_NAME),
         "pcntl_sigprocmask" | "pcntl_sigwaitinfo" | "pcntl_sigtimedwait" => {

@@ -49,7 +49,8 @@ pub(super) fn lower_boxed_spread_args(
     if sig.variadic.is_some() && !hidden || sig.ref_params.iter().any(|by_ref| *by_ref)
         || !hidden && !preserve_values
             && sig.defaults.iter().flatten().any(|default| !is_literal_default(default))
-        || crate::func_args::sig_has_hidden_argc_param(sig)
+        || (crate::func_args::sig_has_hidden_argc_param(sig)
+            && !crate::func_args::sig_carries_count_only_argc(sig))
         || !args.iter().any(|arg| match &arg.kind {
             ExprKind::Spread(source) => {
                 hidden || preserve_values
@@ -269,7 +270,7 @@ pub(super) fn lower_boxed_spread_args(
         };
         retire_slot(ctx, &source, span);
     }
-    Some(if preserve_values { operands } else { {
+    let mut operands = if preserve_values { operands } else { {
         // Parameters checked in order above only keep their ordinary conversion here.
         let sources = (0..operands.len())
             .map(|index| if guarded.get(index).copied().unwrap_or(false) {
@@ -279,7 +280,12 @@ pub(super) fn lower_boxed_spread_args(
             })
             .collect::<Vec<_>>();
         coerce_boxed_operands_to_params(ctx, sig, operands, span, &sources, &object_checked)
-    } })
+    } };
+    // A count-only hidden argc is no unpacked parameter: the dynamic count is its unknown value.
+    if crate::func_args::sig_carries_count_only_argc(sig) {
+        operands.push(emit_i64_at_span(ctx, -1, Span::dummy()).value);
+    }
+    Some(operands)
 }
 
 /// Throws PHP's "not passed" `ArgumentCountError` for a parameter the unpacked arguments

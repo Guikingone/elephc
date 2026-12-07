@@ -29,7 +29,10 @@ pub(super) fn lower_reflection_class_new_instance(
     // passed along as an argument: `newInstance()` of an `Exception` subclass hands it no operand,
     // which php-src reads as "message omitted". Named arguments still need the planned positions.
     let constructor_sig = constructor_sig.and_then(|sig| {
-        if !crate::func_args::sig_collects_surplus_args(&sig) {
+        if crate::func_args::sig_carries_count_only_argc(&sig) {
+            // The run-time construction counts its operands; the count-only argc is no operand.
+            Some(crate::func_args::php_visible_signature(&sig))
+        } else if !crate::func_args::sig_collects_surplus_args(&sig) {
             Some(sig)
         } else if crate::types::call_args::has_named_args(&args) {
             Some(crate::func_args::php_visible_signature(&sig))

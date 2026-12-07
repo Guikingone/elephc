@@ -139,7 +139,7 @@ pub use schema::{
     ExternClassInfo, ExternFieldInfo, ExternFunctionSig, InterfaceInfo, NarrowedVtableSlot,
     PackedClassInfo, PackedFieldInfo, PropertyHookContract,
 };
-pub use schema::{ClassBindingFacts, TraitCollisionDefault};
+pub use schema::{ClassBindingFacts, OwnedReferenceSlot, PropertyReferenceGuard, TraitCollisionDefault};
 pub(crate) use schema::{collect_attribute_args, collect_attribute_names};
 pub(crate) use defined::{
     class_like_constant_is_defined, class_like_constant_scope_error,

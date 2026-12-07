@@ -1003,7 +1003,10 @@ pub(super) fn narrow_gradual_indexed_spread_source(
     );
     // The helper answers an owned cell (a retained input, or the array it built for a callable
     // descriptor); the unbox above took what it needs, so the lease ends here.
-    crate::ir_lower::ownership::release_if_owned(ctx, materialized, Some(span));
+    // A call's spread keeps the cell until the shape check below has chosen its renumbering.
+    if renumber.is_some() {
+        crate::ir_lower::ownership::release_if_owned(ctx, materialized, Some(span));
+    }
     if ctx.value_is_owning_temporary(source) {
         crate::ir_lower::ownership::release_if_owned(ctx, source, Some(span));
     }
@@ -1015,7 +1018,7 @@ pub(super) fn narrow_gradual_indexed_spread_source(
     // renumbers the integer keys and keeps the string keys its named-parameter probes read.
     // The builtin call retires `narrowed`, its owning temporary operand, itself.
     let Some(renumber) = renumber else {
-        return narrowed;
+        return renumber_runtime_hash_spread(ctx, narrowed, materialized, span);
     };
     super::function_calls::emit_builtin_call_value(
         ctx,
@@ -1025,6 +1028,68 @@ pub(super) fn narrow_gradual_indexed_spread_source(
         span,
         None,
     )
+}
+
+/// Makes a call's positional spread bind by iteration order whatever storage the array holds.
+///
+/// A declared or inferred `array` can hold hash storage at run time while its static type stays a
+/// list (`array_filter(['', 'x', 'y'])` keeps keys 1 and 2; an `unset` promotes a list). The
+/// positional reader asks for slot `i`, which such a hash answers by KEY, so `f(...$args)` bound
+/// nothing to `$a`. php renumbers the integer keys of an unpack and keeps the string keys the
+/// named-parameter probes read, which `array_merge` does. A list answers `array_is_list` in one
+/// kind check and keeps its storage untouched; only the other shapes pay the merge.
+fn renumber_runtime_hash_spread(
+    ctx: &mut LoweringContext<'_, '_>,
+    narrowed: LoweredValue,
+    materialized: LoweredValue,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let is_list = ctx.emit_value(
+        Op::RuntimeCall,
+        vec![materialized.value],
+        Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::Function(
+            crate::ir::RuntimeFnId::ArrayIsList,
+        ))),
+        PhpType::Bool,
+        crate::ir::RuntimeFnId::ArrayIsList.effects(),
+        Some(span),
+    );
+    let temp_type = PhpType::Array(Box::new(PhpType::Mixed));
+    let temp = ctx.declare_hidden_temp(temp_type.clone());
+    let keep = ctx.builder.create_named_block("call.spread.list", Vec::new());
+    let merge_hash = ctx.builder.create_named_block("call.spread.renumber", Vec::new());
+    let join = ctx.builder.create_named_block("call.spread.bound", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_list.value,
+        then_target: keep,
+        then_args: Vec::new(),
+        else_target: merge_hash,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(keep);
+    super::merge_temps::store_value_into_temp(ctx, &temp, temp_type.clone(), narrowed, span);
+    crate::ir_lower::ownership::release_if_owned(ctx, materialized, Some(span));
+    ctx.builder.terminate(Terminator::Br { target: join, args: Vec::new() });
+    ctx.builder.position_at_end(merge_hash);
+    // The original cell still carries the storage's own tag, which the Mixed `array_merge`
+    // dispatches on; the narrowed pointer alone cannot tell it a hash sits behind `array<mixed>`.
+    crate::ir_lower::ownership::release_if_owned(ctx, narrowed, Some(span));
+    // The source-level call carries the compat renumbering a bare builtin operand does not.
+    let cell = ctx.declare_hidden_temp(PhpType::Mixed);
+    super::merge_temps::store_value_into_temp(ctx, &cell, PhpType::Mixed, materialized, span);
+    let merge = Expr::new(
+        ExprKind::FunctionCall {
+            name: crate::names::Name::unqualified("array_merge"),
+            args: vec![Expr::new(ExprKind::Variable(cell), span)],
+        },
+        span,
+    );
+    let merged = lower_expr(ctx, &merge);
+    super::merge_temps::store_value_into_temp(ctx, &temp, temp_type.clone(), merged, span);
+    ctx.builder.terminate(Terminator::Br { target: join, args: Vec::new() });
+    ctx.builder.position_at_end(join);
+    let name = Expr::new(ExprKind::Variable(temp), span);
+    lower_expr(ctx, &name)
 }
 
 /// Emits an integer constant at a specific source span.

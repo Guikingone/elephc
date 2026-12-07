@@ -41,7 +41,7 @@ pub(crate) fn set_open_world(open: bool) {
 }
 
 /// Whether the compilation running on this thread can meet classes its table does not hold.
-fn open_world() -> bool {
+pub(crate) fn open_world() -> bool {
     OPEN_WORLD.with(std::cell::Cell::get)
 }
 

@@ -286,7 +286,10 @@ pub(super) fn emit_mixed_arith_operands_check(
     let span = Some(expr.span);
     let mut boxes = Vec::new();
     let mut operand = |ctx: &mut LoweringContext<'_, '_>, value: LoweredValue| {
-        if mixed(value) {
+        // A raw int, float or bool/null travels as a (tag, payload) pair: the runtime builds the
+        // cell it needs on its own stack, so a constant or an unboxed counter is never boxed on
+        // the heap just to be checked. A string is two words and keeps its heap box.
+        if mixed(value) || matches!(value.ir_type, IrType::I64 | IrType::F64) {
             return value;
         }
         // A raw scalar boxes under its own php type, so the message names `bool` as php does.

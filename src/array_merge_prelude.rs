@@ -189,11 +189,19 @@ fn only_spread() -> Stmt {
 /// call here is made from inferred operand types during EIR lowering — long after injection.
 /// `crate::filter_var_prelude` is injected on the same principle.
 pub fn inject_if_used(program: Program, inventory: &mut PreludeInventory) -> Program {
-    if !crate::ast_usage::collect(&program).references("array_merge") {
+    let usage = crate::ast_usage::collect(&program);
+    if !usage.references("array_merge")
+        && !usage.references(crate::ast_usage::SPREAD_RENUMBER_REFERENCE)
+    {
         return program;
     }
     let mut combined = declarations();
     inventory.record_program("array_merge", &combined);
+    // An unpacked call argument reaches the two-operand helper from EIR lowering only, so no AST
+    // node names it; root it for every program that unpacks one.
+    if usage.references(crate::ast_usage::SPREAD_RENUMBER_REFERENCE) {
+        inventory.record_required_function("array_merge", GRADUAL_ARRAY_MERGE_NAME);
+    }
     combined.extend(program);
     combined
 }

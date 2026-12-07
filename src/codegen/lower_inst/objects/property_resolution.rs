@@ -42,7 +42,20 @@ pub(super) fn initialize_owned_property_reference(
         let ready = ctx.next_label("property_reference_initialized");
         abi::emit_load_from_address(ctx.emitter, abi::int_result_reg(ctx.emitter), base_reg, slot.offset);
         abi::emit_branch_if_int_result_nonzero(ctx.emitter, &ready);
-        emit_owned_reference_property_cell(ctx, base_reg, slot.offset, &slot.php_type, starts_uninitialized);
+        let guard = index.and_then(|index| {
+            ctx.module
+                .class_infos
+                .get(&slot.class_name)
+                .and_then(|class| class.property_slot_reference_guard(index))
+        });
+        emit_owned_reference_property_cell(
+            ctx,
+            base_reg,
+            slot.offset,
+            &slot.php_type,
+            starts_uninitialized,
+            guard.as_ref(),
+        );
         ctx.emitter.label(&ready);
     }
     owns_cell

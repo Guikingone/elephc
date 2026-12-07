@@ -58,6 +58,17 @@ fn entry_check_throws(check: Option<EntryCheck>, args: &[Expr]) -> bool {
     }
 }
 
+/// A named argument the callee does not declare raises `Error: Unknown named parameter $x` when
+/// the call runs, so a `catch (Error)` around any call that names an argument must survive.
+fn named_argument_throws(args: &[Expr]) -> ThrownTypes {
+    if args.iter().any(|arg| matches!(arg.kind, ExprKind::NamedArg { .. })) {
+        // `Error`, or `ArgumentCountError` from a variadic internal function.
+        ThrownTypes::unknown()
+    } else {
+        ThrownTypes::default()
+    }
+}
+
 /// Returns whether every argument is a freshly constructed object.
 ///
 /// A call whose object-typed arguments are all `new Class()` values cannot fail the
@@ -1389,7 +1400,7 @@ impl ExceptionFlowAnalysis {
             }
             ExprKind::FunctionCall { name, args } => {
                 let name = self.canonical_exception_function_name(name.as_str());
-                let mut thrown = operands(args);
+                let mut thrown = operands(args).combined(named_argument_throws(args));
                 // `unset` is a PHP language CONSTRUCT the parser models as a call node, not a
                 // callee this analysis dispatches on: it retires the storage it names.
                 if name.eq_ignore_ascii_case("unset") {
@@ -1438,6 +1449,7 @@ impl ExceptionFlowAnalysis {
                 args,
             } => {
                 let mut thrown = operands(args)
+                    .combined(named_argument_throws(args))
                     .combined(self.operand_cleanup_throws(args, class_context));
                 if let Some(class_name) = resolve_exception_receiver(receiver, class_context) {
                     if self.resolve_method_value(&class_name, method, &self.static_method_unresolved_defaults) == Some(true) {
@@ -1479,6 +1491,7 @@ impl ExceptionFlowAnalysis {
             } => {
                 let mut thrown = operand(object)
                     .combined(operands(args))
+                    .combined(named_argument_throws(args))
                     .combined(self.operand_cleanup_throws(args, class_context))
                     // A `(new C())->m()` receiver temporary is retired by this call site.
                     .combined(self.temporary_destruction_throws(object, class_context));
@@ -1520,6 +1533,7 @@ impl ExceptionFlowAnalysis {
             }
             ExprKind::ExprCall { callee, args } => operand(callee)
                 .combined(operands(args))
+                .combined(named_argument_throws(args))
                 .combined(self.operand_cleanup_throws(args, class_context))
                 .combined(self.callable_value_retirement_throws(callee, class_context))
                 .combined(self.callable_expr_throws(callee, bindings, class_context)),

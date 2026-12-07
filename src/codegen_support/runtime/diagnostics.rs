@@ -586,7 +586,7 @@ fn emit_fatal_raw_helpers(emitter: &mut Emitter) {
 
 /// Emits `__rt_fatal_memory_limit(requested)`: php's memory-limit fatal,
 /// `Allowed memory size of N bytes exhausted (tried to allocate M bytes) in FILE on line L`
-/// plus php 8.5's `Stack trace:` block. N is the heap limit baked into `_heap_max`, M the
+/// plus php 8.5's `Stack trace:` block. N is the live `memory_limit` kept in `_heap_limit`, M the
 /// request that failed, FILE and L the call site last published in `php_site`. Drains the output
 /// buffers first (php flushes them before the fatal) and returns to its site, which exits.
 fn emit_fatal_memory_limit(emitter: &mut Emitter) {
@@ -611,7 +611,7 @@ fn emit_fatal_memory_limit(emitter: &mut Emitter) {
         }
     }
     emit_fatal_piece(emitter, "_fatal_memory_head", 1);
-    emit_fatal_uint_of_symbol(emitter, "_heap_max");
+    emit_fatal_uint_of_symbol(emitter, "_heap_limit");
     emit_fatal_piece(emitter, "_fatal_memory_mid", 2);
     match emitter.target.arch {
         Arch::AArch64 => {

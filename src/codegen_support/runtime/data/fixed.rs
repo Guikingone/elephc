@@ -1048,6 +1048,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // starting user resources at 5 reproduces reference numbering end to end.
     out.push_str(".globl _resource_id_next\n_resource_id_next:\n    .quad 5\n");
     out.push_str(&format!(".globl _heap_max\n_heap_max:\n    .quad {}\n", heap_size));
+    // `_heap_limit` directly follows `_gc_live`: the allocator's live-budget check reads both
+    // through one address (`[_gc_live]` and `[_gc_live + 8]`). Keep the two words adjacent.
+    out.push_str(".globl _gc_live\n_gc_live:\n    .quad 0\n");
     out.push_str(&format!(
         ".globl _heap_limit\n_heap_limit:\n    .quad {}\n",
         memory_limit
@@ -1442,7 +1445,6 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&emit_builtin_callable_data(target));
     out.push_str(&comm_directive("_gc_allocs", 8, target));
     out.push_str(&comm_directive("_gc_frees", 8, target));
-    out.push_str(&comm_directive("_gc_live", 8, target));
     out.push_str(&comm_directive("_gc_peak", 8, target));
     out.push_str(&comm_directive("_cstr_buf", 4096, target));
     // C-string bridge buffers use the fixed scratch region for small inputs and retain one

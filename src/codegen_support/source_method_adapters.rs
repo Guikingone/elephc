@@ -49,6 +49,9 @@ pub(crate) enum MethodAbiPlan {
     /// ?int $lockVersion = null)`). The wrapper boxes the shared prefix where the representation
     /// differs, materializes each inserted default, and forwards the caller's own collector.
     BoxPrefixAppendDefaultsForwardCollector,
+    /// The physical method carries only the count-only argc (`func_args`) beyond the source
+    /// signature: the wrapper appends `-1`, an unknown count, so the trace lists every argument.
+    AppendCountOnlyArgc,
 }
 
 impl MethodAbiPlan {
@@ -93,6 +96,17 @@ pub(crate) fn plan_method_abi(
 ) -> Result<MethodAbiPlan, String> {
     if caller.by_ref_return && !physical.by_ref_return {
         return Err("source method ABI adaptation cannot bridge a by-reference return mismatch".to_string());
+    }
+    // A count-only argc is a trailing parameter the caller never names: the wrapper appends the
+    // unknown count (`-1`) after the caller's own arguments.
+    if crate::func_args::sig_carries_count_only_argc(physical)
+        && !crate::func_args::sig_has_hidden_argc_param(caller)
+    {
+        let projected = source_visible_signature(physical)?;
+        return match plan_method_abi(caller, &projected)? {
+            MethodAbiPlan::Direct => Ok(MethodAbiPlan::AppendCountOnlyArgc),
+            _ => Err("source method ABI adaptation cannot combine the count-only argc with another adaptation".to_string()),
+        };
     }
     // An implementation declaring MORE parameters than its interface while carrying the
     // generated argument collector takes the wrapper plans below
@@ -648,21 +662,43 @@ pub(crate) fn source_vtable_entry_symbol(
     {
         return Ok(physical_method_symbol(class_name, method_name, kind));
     }
-    if crate::func_args::sig_has_hidden_argc_param(physical) {
+    if crate::func_args::sig_has_hidden_argc_param(physical)
+        && !crate::func_args::sig_carries_count_only_argc(physical)
+    {
         return Err(
             "source method vtable cannot omit a source variadic hidden actual-count parameter"
                 .to_string(),
         );
     }
+    // A count-only argc is projected away: the entry is an adapter that passes `-1` (unknown).
     source_method_entry_symbol(class_name, method_name, physical, kind)
 }
 
 /// Projects a collector-bearing physical signature back to the declaration visible in PHP.
 pub(crate) fn source_visible_signature(physical: &FunctionSig) -> Result<FunctionSig, String> {
-    if crate::func_args::sig_has_hidden_argc_param(physical) {
+    if crate::func_args::sig_has_hidden_argc_param(physical)
+        && !crate::func_args::sig_carries_count_only_argc(physical)
+    {
         return Err("source method ABI adaptation cannot project a source variadic hidden argc".to_string());
     }
     let mut source = physical.clone();
+    if crate::func_args::sig_carries_count_only_argc(physical) {
+        // The count-only argc is a trailing optional parameter (default `-1`, unknown): dropping
+        // it leaves the declaration PHP sees, and the adapter materializes the default.
+        let Some((name, _)) = source.params.last() else {
+            return Err("count-only argc is missing its physical parameter".to_string());
+        };
+        if name != crate::func_args::HIDDEN_ARGC_PARAM {
+            return Err("count-only argc is not the final physical parameter".to_string());
+        }
+        source.params.pop();
+        source.param_type_exprs.pop();
+        source.param_attributes.pop();
+        source.defaults.pop();
+        source.ref_params.pop();
+        source.declared_params.pop();
+        return Ok(source);
+    }
     if crate::func_args::sig_collects_surplus_args(physical) {
         let Some((name, _)) = source.params.last() else {
             return Err("generated method collector is missing its physical parameter".to_string());
@@ -718,6 +754,7 @@ pub(crate) fn source_method_entry_symbol(
         | MethodAbiPlan::BoxArguments
         | MethodAbiPlan::BoxArgumentsAndAppendEmptyCollector
         | MethodAbiPlan::AppendDefaultsAndEmptyCollector
+        | MethodAbiPlan::AppendCountOnlyArgc
         | MethodAbiPlan::BoxPrefixAppendDefaultsForwardCollector => Ok(source_method_adapter_symbol(
             class_name,
             method_name,
@@ -738,7 +775,8 @@ pub(crate) fn emit_source_method_adapters(
             continue;
         }
         for (method_name, sig) in &class_info.methods {
-            if crate::func_args::sig_collects_surplus_args(sig)
+            if (crate::func_args::sig_collects_surplus_args(sig)
+                || crate::func_args::sig_carries_count_only_argc(sig))
                 && class_info
                     .method_impl_classes
                     .get(method_name)
@@ -748,7 +786,8 @@ pub(crate) fn emit_source_method_adapters(
             }
         }
         for (method_name, sig) in &class_info.static_methods {
-            if crate::func_args::sig_collects_surplus_args(sig)
+            if (crate::func_args::sig_collects_surplus_args(sig)
+                || crate::func_args::sig_carries_count_only_argc(sig))
                 && class_info
                     .static_method_impl_classes
                     .get(method_name)
@@ -837,7 +876,9 @@ pub(crate) fn emit_method_adapter(
     }).collect::<Vec<_>>();
     // `AppendDefaultsAndEmptyCollector`: the physical parameters past the caller's, each with
     // its literal default word.
-    let appended_defaults = if plan == MethodAbiPlan::AppendDefaultsAndEmptyCollector {
+    let appended_defaults = if plan == MethodAbiPlan::AppendCountOnlyArgc {
+        vec![(PhpType::Int, -1)]
+    } else if plan == MethodAbiPlan::AppendDefaultsAndEmptyCollector {
         let projected = source_visible_signature(physical)?;
         (caller.params.len()..projected.params.len())
             .map(|index| {
@@ -1377,12 +1418,28 @@ mod tests {
             static_method_symbol("C", "sort")
         );
 
-        // A fixed signature carrying the injected count has no such caller and must be rejected.
-        let mut fixed = physical.clone();
-        fixed.variadic = None;
-        assert!(source_vtable_entry_symbol("C", "sort", &fixed, MethodKind::Static)
+        // A hidden collector beside the injected count has no such caller and must be rejected.
+        let mut collecting = physical.clone();
+        collecting.variadic = Some(crate::func_args::HIDDEN_ARGS_PARAM.to_string());
+        assert!(source_vtable_entry_symbol("C", "sort", &collecting, MethodKind::Static)
             .unwrap_err()
             .contains("actual-count"));
+
+        // A fixed signature carrying only the count-only argc is published through the adapter
+        // that supplies the unknown count, not rejected.
+        let mut fixed = signature(
+            vec![
+                ("a".to_string(), PhpType::Int),
+                (crate::func_args::HIDDEN_ARGC_PARAM.to_string(), PhpType::Int),
+            ],
+            None,
+        );
+        fixed.defaults[1] = Some(crate::parser::ast::Expr::new(
+            crate::parser::ast::ExprKind::IntLiteral(-1),
+            crate::span::Span::dummy(),
+        ));
+        assert!(crate::func_args::sig_carries_count_only_argc(&fixed));
+        assert!(source_vtable_entry_symbol("C", "sort", &fixed, MethodKind::Static).is_ok());
     }
 
     /// Rejects boxed, pointer, and tagged arguments that merely share register counts.

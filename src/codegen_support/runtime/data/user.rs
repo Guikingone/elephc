@@ -3853,6 +3853,7 @@ fn emit_class_owned_reference_property_tables(
     max_class_id: Option<u64>,
     class_info_by_id: &HashMap<u64, &ClassInfo>,
 ) {
+    let mut guard_rows = String::new();
     if let Some(max_class_id) = max_class_id {
         for class_id in 0..=max_class_id {
             let Some(class_info) = class_info_by_id.get(&class_id) else {
@@ -3866,12 +3867,28 @@ fn emit_class_owned_reference_property_tables(
                 ".globl _class_ref_prop_offsets_{0}\n_class_ref_prop_offsets_{0}:\n",
                 class_id
             ));
-            for (offset, tag, starts_uninitialized) in offsets {
-                out.push_str(&format!("    .quad {}, {}, {}\n", offset, tag, starts_uninitialized as u8));
+            for (row, (offset, tag, starts_uninitialized, guard)) in offsets.into_iter().enumerate() {
+                // The last three words carry a typed property's reference guard: the diagnostic
+                // suffix pointer and length, and the acceptance code (0 = an ordinary cell).
+                let (suffix_symbol, suffix_len, code) = match &guard {
+                    Some((suffix, code)) => {
+                        let symbol = format!("_class_ref_prop_guard_{}_{}", class_id, row);
+                        let escaped = suffix.replace('\\', "\\\\").replace('"', "\\\"");
+                        guard_rows.push_str(&format!("{symbol}:\n    .ascii \"{escaped}\"\n"));
+                        (symbol, suffix.len(), *code)
+                    }
+                    None => ("0".to_string(), 0, 0),
+                };
+                out.push_str(&format!(
+                    "    .quad {}, {}, {}, {}, {}, {}\n",
+                    offset, tag, starts_uninitialized as u8, suffix_symbol, suffix_len, code
+                ));
             }
         }
     }
 
+    out.push_str(&guard_rows);
+    out.push_str("    .balign 8\n"); // the byte strings above must not misalign the quad tables that follow
     out.push_str(".globl _class_ref_prop_counts\n_class_ref_prop_counts:\n");
     if let Some(max_class_id) = max_class_id {
         for class_id in 0..=max_class_id {
@@ -3900,12 +3917,19 @@ fn emit_class_owned_reference_property_tables(
 
 /// Returns `(slot offset, descriptor tag, starts uninitialized)` for the object-owned reference
 /// properties of one class layout, exactly what the direct allocator hands `__rt_reference_cell_new`.
-fn class_owned_reference_property_offsets(class_info: &ClassInfo) -> Vec<(usize, i64, bool)> {
+fn class_owned_reference_property_offsets(
+    class_info: &ClassInfo,
+) -> Vec<(usize, i64, bool, Option<crate::types::PropertyReferenceGuard>)> {
     class_info
         .owned_reference_property_slots()
         .into_iter()
-        .map(|(offset, php_type, starts_uninitialized)| {
-            (offset, crate::codegen_support::runtime::reference_cells::payload_tag(&php_type), starts_uninitialized)
+        .map(|(offset, php_type, starts_uninitialized, guard)| {
+            (
+                offset,
+                crate::codegen_support::runtime::reference_cells::payload_tag(&php_type),
+                starts_uninitialized,
+                guard,
+            )
         })
         .collect()
 }

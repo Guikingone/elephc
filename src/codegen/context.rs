@@ -1333,10 +1333,25 @@ impl<'a> FunctionContext<'a> {
 
     /// Loads a local slot into the target's canonical result register(s).
     pub(super) fn load_local_to_result(&mut self, slot: LocalSlotId) -> Result<PhpType> {
+        self.load_local_to_result_as(slot, false)
+    }
+
+    /// Loads a local slot as a BORROWED value.
+    ///
+    /// A reference-cell read whose coercion to a concrete heap type hands back an owned reference
+    /// (a `mixed` cell read as `Foo`) has that reference released again, because the cell keeps
+    /// the value alive. For readers that box or inspect the value without taking ownership of it:
+    /// the backtrace argument reader boxed the owned object and never dropped the extra
+    /// reference, so every exception built inside a `Foo &$x` frame leaked its argument.
+    pub(super) fn load_local_borrowed_to_result(&mut self, slot: LocalSlotId) -> Result<PhpType> {
+        self.load_local_to_result_as(slot, true)
+    }
+
+    fn load_local_to_result_as(&mut self, slot: LocalSlotId, borrow: bool) -> Result<PhpType> {
         let ty = self.local_php_type(slot)?;
         match self.local_slot_representation(slot) {
             LocalSlotRepresentation::Raw => self.load_raw_local_to_result(slot),
-            LocalSlotRepresentation::RefCell => self.load_ref_cell_local_to_result(slot),
+            LocalSlotRepresentation::RefCell => self.load_ref_cell_local_to_result_as(slot, borrow),
             LocalSlotRepresentation::Dynamic => {
                 let state_offset = self.dynamic_ref_cell_state_offset(slot)?;
                 let ref_cell = self.next_label("dynamic_local_load_ref_cell");
@@ -1360,7 +1375,7 @@ impl<'a> FunctionContext<'a> {
                 self.load_raw_local_to_result(slot)?;
                 self.emit_branch(&done);
                 self.emitter.label(&ref_cell);
-                self.load_ref_cell_local_to_result(slot)?;
+                self.load_ref_cell_local_to_result_as(slot, borrow)?;
                 self.emitter.label(&done);
                 Ok(ty)
             }
@@ -1430,7 +1445,7 @@ impl<'a> FunctionContext<'a> {
     }
 
     /// Loads the value pointed to by a local ref-cell pointer slot.
-    fn load_ref_cell_local_to_result(&mut self, slot: LocalSlotId) -> Result<PhpType> {
+    fn load_ref_cell_local_to_result_as(&mut self, slot: LocalSlotId, borrow: bool) -> Result<PhpType> {
         let storage_ty = self.local_php_type(slot)?;
         let payload_ty = self.ref_cell_payload_type(slot)?;
         self.load_ref_cell_payload_to_result(slot, &payload_ty)?;
@@ -1439,6 +1454,21 @@ impl<'a> FunctionContext<'a> {
             &payload_ty,
             &storage_ty,
         )?;
+        let concrete = storage_ty.codegen_repr();
+        if borrow
+            && payload_ty.codegen_repr() == PhpType::Mixed
+            && matches!(
+                concrete,
+                PhpType::Array(_) | PhpType::AssocArray { .. } | PhpType::Callable
+                    | PhpType::Object(_) | PhpType::Iterable
+            )
+        {
+            // The coercion above unboxed to an owned reference; the cell still holds its own, so
+            // this release can never reach zero.
+            abi::emit_push_reg(self.emitter, abi::int_result_reg(self.emitter));
+            abi::emit_decref_if_refcounted(self.emitter, &concrete);
+            abi::emit_pop_reg(self.emitter, abi::int_result_reg(self.emitter));
+        }
         Ok(storage_ty)
     }
 

@@ -162,6 +162,28 @@ mod tests {
         }
     }
 
+    /// A boxed Mixed IR global is an eight byte `.comm`, so its release must not store at offset
+    /// eight: that word belongs to whichever symbol the linker placed next, independent of order.
+    #[test]
+    fn application_shutdown_global_release_stores_only_its_own_word() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let target = Target::parse(name).unwrap();
+            let mut module = Module::new(target);
+            module.data.global_names.push("probe".into());
+            let mut emitter = Emitter::new(target);
+            emit(&mut emitter, &module, &DataSection::new());
+            let assembly = emitter.output();
+            let entry = assembly.find(&format!("{}:\n", target.extern_symbol("elephc_web_application_shutdown_cleanup"))).unwrap();
+            let shutdown = &assembly[entry..];
+            let start = shutdown.find(&ir_global_symbol("probe")).unwrap();
+            let release = &shutdown[start..];
+            let release = &release[..release.find("__rt_cleanup_call").unwrap()];
+            for second_word in ["#8]", "#0x8]", "+ 8]", "+8]"] {
+                assert!(!release.contains(second_word), "{name}: the global release writes {second_word}\n{release}");
+            }
+        }
+    }
+
     /// Every supported ABI retains the arena and emits protected cleanup before cycle collection.
     #[test]
     fn application_boundaries_preserve_heap_on_every_target() {

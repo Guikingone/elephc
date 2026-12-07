@@ -823,7 +823,12 @@ fn capture_callback_argument_count(ctx: &mut FunctionContext<'_>) -> Result<()> 
 /// `Kernel::handle($request)`, called from the runtime runner -- can still hold a null pointer
 /// when an exception's trace reads it. Pushed as a cell, it left a hole the trace renderer
 /// dereferenced and the 404 page killed the worker.
-fn emit_append_boxed_parameter_or_null(ctx: &mut FunctionContext<'_>) {
+///
+/// A by-reference parameter slot holds the reference wrapper itself. php lists the VALUE the
+/// frame held, so the entry is a detached copy: borrowing the wrapper kept the reference's cell
+/// shared with the trace (an exception alive after the call made `clone` and `$x = $y` keep
+/// treating the property as an aliased reference).
+fn emit_append_boxed_parameter_or_null(ctx: &mut FunctionContext<'_>, by_ref: bool) {
     let null_box = ctx.next_label("debug_backtrace_param_null_box");
     let appended = ctx.next_label("debug_backtrace_param_appended");
     match ctx.emitter.target.arch {
@@ -833,7 +838,12 @@ fn emit_append_boxed_parameter_or_null(ctx: &mut FunctionContext<'_>) {
             ctx.emitter.instruction(&format!("jz {null_box}"));                 // an empty slot has no box to borrow
         }
     }
-    append_box_to_saved_array(ctx, false);
+    if by_ref {
+        abi::emit_call_label(ctx.emitter, "__rt_mixed_clone");                  // detach the referenced value into an owned box
+        append_box_to_saved_array(ctx, true);
+    } else {
+        append_box_to_saved_array(ctx, false);
+    }
     abi::emit_jump(ctx.emitter, &appended);
     ctx.emitter.label(&null_box);
     match ctx.emitter.target.arch {
@@ -993,7 +1003,8 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
         let Some(slot) = ctx.local_slot_by_name(&name) else {
             continue;
         };
-        let ty = ctx.load_local_to_result(slot)?;
+        // Borrowed: the value is boxed into the trace below, which takes its own reference.
+        let ty = ctx.load_local_borrowed_to_result(slot)?;
         let borrowed_box = matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
         // A `?ptr<T>` parameter keeps its union, so address 0 is PHP null.
         let box_ty = ctx.local_mixed_box_type(slot)?;
@@ -1012,7 +1023,8 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
             append_box_to_saved_array(ctx, true);
             continue;
         }
-        emit_append_boxed_parameter_or_null(ctx);
+        let by_ref = ctx.function.params.iter().any(|param| param.name == name && param.by_ref);
+        emit_append_boxed_parameter_or_null(ctx, by_ref);
     }
     // php lists a variadic's surplus arguments as ordinary entries after the fixed ones, so a
     // frame `f($a, ...$tail)` called `f(1, $x, $y)` reports `[1, $x, $y]`. Leaving them out also

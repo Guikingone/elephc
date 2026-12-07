@@ -563,6 +563,12 @@ impl Checker {
             let ty = self.infer_type(arg, caller_env)?;
             if let ExprKind::Spread(_) = &arg.kind {
                 for i in arg_idx..decl.params.len() {
+                    // The hidden count slot is not a php parameter: no unpacked element binds
+                    // to it, so no spread check applies; its storage type is still recorded.
+                    if decl.params[i] == crate::func_args::HIDDEN_ARGC_PARAM {
+                        param_types.push((decl.params[i].clone(), PhpType::Int));
+                        continue;
+                    }
                     if let Some(type_ann) = decl.param_types.get(i).and_then(|t| t.as_ref()) {
                         let declared_ty = self.resolve_declared_param_storage_hint(
                             type_ann,

@@ -78,6 +78,10 @@ pub enum CompileErrorKind {
     ExpectedVariable,
     /// The runtime profile refuses the construct or declaration form.
     UnsupportedRuntimeConstruct,
+    /// A named argument no parameter of the callee declares. php raises
+    /// `Error: Unknown named parameter $x` when the call RUNS, so the checker converts this
+    /// diagnostic into a deferred throw at the call instead of refusing the program.
+    UnknownNamedArgument,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -124,6 +128,11 @@ impl CompileError {
             kind: CompileErrorKind::AotLiteralRequired,
             ..Self::new(span, message)
         }
+    }
+
+    /// Marks a named argument the callee does not declare; see `CompileErrorKind::UnknownNamedArgument`.
+    pub fn unknown_named_argument(span: Span, message: &str) -> Self {
+        Self { kind: CompileErrorKind::UnknownNamedArgument, ..Self::new(span, message) }
     }
 
     /// Reports a missing statement terminator at the current token.

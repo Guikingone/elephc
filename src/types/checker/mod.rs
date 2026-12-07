@@ -904,6 +904,10 @@ pub(crate) struct Checker {
     /// `(scope, local)` bound by `$r = &$o->p` to the reference a declared scalar/array property holds:
     /// a store through it is php's typed-reference store, judged at run time like the property's own.
     pub typed_property_ref_locals: HashSet<(String, String)>,
+    /// The subset of `typed_property_ref_locals` bound to an INSTANCE property: its own cell
+    /// carries the property's type (`ZEND_REF_HAS_TYPE_SOURCES`), so a store of another type is
+    /// judged by that cell at run time instead of being refused or widening the cell.
+    pub typed_instance_property_ref_locals: HashSet<(String, String)>,
     /// `(scope, local)` bound by `$r = &<anything but a plain local>` (a property, a static, an
     /// element, a call result): its cell is NOT a frame slot this body may re-represent, so
     /// `cell_widening` never boxes it.

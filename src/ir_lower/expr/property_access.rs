@@ -232,9 +232,9 @@ fn bind_property_reference_cell(
     // (`$o->{$k} = &$other`) drops: the alias needs its own share, as a php reference has.
     // So is an undeclared name on a declared class with a dynamic-property hash: its cell is
     // that hash's entry (`__rt_object_hash_prop_ref_cell`), not a slot the object owns.
-    let owns_cell = match receiver_repr {
+    let owns_cell = match &receiver_repr {
         PhpType::Object(class) => {
-            crate::types::checker::builtin_stdclass::is_stdclass(&class) || {
+            crate::types::checker::builtin_stdclass::is_stdclass(class) || {
                 let index = match crate::types::resolve_property_name(
                     ctx.classes, &class, property, ctx.current_class.as_deref(),
                 ) {
@@ -251,6 +251,24 @@ fn bind_property_reference_cell(
         }
         _ => false,
     };
+    // An alias of a declared typed property's own cell: later stores of another static type are
+    // judged by the cell's typed-reference guard (php's `ZEND_REF_HAS_TYPE_SOURCES`).
+    let typed_cell = match &receiver_repr {
+        PhpType::Object(class) => ctx
+            .classes
+            .get(class.trim_start_matches('\\'))
+            .and_then(|info| {
+                info.visible_property_index(property)
+                    .and_then(|index| info.property_slot_reference_guard(index))
+            })
+            .is_some(),
+        _ => false,
+    };
+    if typed_cell {
+        ctx.typed_property_cell_aliases.insert(target.to_string());
+    } else {
+        ctx.typed_property_cell_aliases.remove(target);
+    }
     let data = ctx.intern_string(property);
     let cell_ptr = if dynamic_receiver {
         ctx.emit_value(
