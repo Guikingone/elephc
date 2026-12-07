@@ -87,79 +87,137 @@ pub(crate) fn lower_array_merge_callable(
     )
 }
 
-/// How a builtin's callable wrapper reaches the prelude helper that answers it for operands whose
-/// type is only known at run time.
-#[derive(Clone, Copy)]
-pub(crate) enum PreludeCallableShape {
-    /// `helper([$a, $b, ...$rest])`: the helper takes the whole argument pack as one array.
-    Pack,
-    /// `$r = $a; foreach ($rest as $o) { $r = helper($r, $o); } return $r;`: a two-operand helper
-    /// applied across the pack, which is what a set operation over several arrays means.
-    Fold,
-}
+/// Builtins whose variadic tail php applies left to right, one operand at a time.
+const FOLDED_VARIADIC_BUILTINS: [&str; 8] =
+    ["array_diff", "array_diff_assoc", "array_intersect_assoc", "array_diff_key", "array_intersect_key",
+    "array_replace",
+    "array_replace_recursive",
+    "array_merge_recursive",
+];
 
-/// Returns the prelude helper and shape that answer a builtin's callable wrapper over operands
-/// the raw runtime lowering cannot take (a boxed `mixed` array, a promoted list), or `None`.
-pub(crate) fn prelude_callable_helper(name: &str) -> Option<(&'static str, PreludeCallableShape)> {
-    use crate::array_gradual_prelude as gradual;
-    match name {
-        "array_diff_assoc" => Some((gradual::ARRAY_DIFF_ASSOC_NAME, PreludeCallableShape::Fold)),
-        "array_intersect_assoc" => Some((gradual::ARRAY_INTERSECT_ASSOC_NAME, PreludeCallableShape::Fold)),
-        "array_intersect" => Some((gradual::ARRAY_INTERSECT_SPREAD_NAME, PreludeCallableShape::Pack)),
-        "range" => Some((gradual::RANGE_SPREAD_NAME, PreludeCallableShape::Pack)),
-        _ => None,
-    }
-}
-
-/// Builds a builtin callable whose body is a call to its prelude helper, so a `mixed` operand
-/// takes the same path as in a direct call instead of the raw runtime lowering.
-pub(crate) fn lower_prelude_helper_callable(
+/// Builds a builtin callable by lowering a direct call of the builtin whose operands are `mixed`.
+///
+/// A descriptor wrapper receives its operands as run-time values, so the same call written in
+/// PHP with `mixed` operands is the contract it has to honour. Lowering that call, with the
+/// checker's answer for it filed, takes every route a direct call takes (the compat preludes,
+/// the gradual array helpers, the runtime lowering) without a second table that could drift.
+/// Returns `None` when the call does not check, so the caller keeps the raw runtime wrapper.
+pub(crate) fn lower_checked_builtin_callable(
     module: &mut Module,
     label: &str,
+    name: &str,
     signature: &FunctionSig,
     strict_php: bool,
-    helper: &str,
-    shape: PreludeCallableShape,
-) -> Function {
-    use crate::synthetic_class::{e_call, e_var, s_assign, s_foreach, s_return};
+) -> Option<Function> {
+    use crate::parser::ast::BinOp;
+    use crate::synthetic_class::{
+        e_binop, e_call, e_null, e_spread, e_var, function, s_assign, s_foreach, s_if, s_return,
+    };
+    if signature.ref_params.iter().any(|by_ref| *by_ref) {
+        return None;
+    }
     let variadic = signature.variadic.clone();
     let regular: Vec<String> = signature
         .params
         .iter()
-        .map(|(name, _)| name.clone())
-        .filter(|name| variadic.as_deref() != Some(name.as_str()))
+        .map(|(param, _)| param.clone())
+        .filter(|param| variadic.as_deref() != Some(param.as_str()))
         .collect();
-    let body = match shape {
-        PreludeCallableShape::Pack => {
-            let mut entries: Vec<crate::parser::ast::ArrayEntry> = regular
-                .iter()
-                .map(|name| crate::parser::ast::ArrayEntry::Value(e_var(name)))
-                .collect();
-            if let Some(rest) = &variadic {
-                entries.push(crate::parser::ast::ArrayEntry::Spread(e_var(rest)));
-            }
-            let pack = Expr::new(ExprKind::ArrayLiteralMixed(entries), Span::dummy());
-            vec![s_return(e_call(helper, vec![pack]))]
-        }
-        PreludeCallableShape::Fold => {
-            let first = regular.first().cloned().unwrap_or_default();
-            let mut statements = vec![s_assign("__elephc_fold", e_var(&first))];
-            if let Some(rest) = &variadic {
-                statements.push(s_foreach(
+    let (body, probe_params, probe_body) = match &variadic {
+        Some(rest) if FOLDED_VARIADIC_BUILTINS.contains(&name) => {
+            let start = match regular.first() {
+                Some(first) => e_var(first),
+                None => Expr::new(ExprKind::ArrayLiteral(Vec::new()), Span::dummy()),
+            };
+            let step = e_call(name, vec![e_var("__elephc_fold"), e_var("__elephc_operand")]);
+            let body = vec![
+                s_assign("__elephc_fold", start),
+                s_foreach(
                     e_var(rest),
                     None,
                     "__elephc_operand",
-                    vec![s_assign(
-                        "__elephc_fold",
-                        e_call(helper, vec![e_var("__elephc_fold"), e_var("__elephc_operand")]),
-                    )],
-                ));
+                    vec![s_assign("__elephc_fold", step.clone())],
+                ),
+                s_return(e_var("__elephc_fold")),
+            ];
+            let probe = vec![s_return(step)];
+            (
+                body,
+                vec!["__elephc_fold".to_string(), "__elephc_operand".to_string()],
+                probe,
+            )
+        }
+        _ => {
+            let mut arguments: Vec<Expr> = regular.iter().map(|param| e_var(param)).collect();
+            if let Some(rest) = &variadic {
+                arguments.push(e_spread(e_var(rest)));
             }
-            statements.push(s_return(e_var("__elephc_fold")));
-            statements
+            // A trailing optional parameter that defaults to `null` and arrives as `null` was not
+            // passed: php's own callable machinery would not pass it either, and a builtin such
+            // as `strtr()` reads an explicit `null` as a different call shape.
+            let null_default = |index: usize| {
+                signature.defaults.get(index).is_some_and(|default| {
+                    matches!(default, Some(Expr { kind: ExprKind::Null, .. }))
+                })
+            };
+            let mut body = Vec::new();
+            if variadic.is_none() {
+                let first_optional = (0..regular.len())
+                    .rev()
+                    .take_while(|index| null_default(*index))
+                    .last();
+                if let Some(first) = first_optional {
+                    for index in first..regular.len() {
+                        let mut all_null = e_binop(
+                            e_var(&regular[index]),
+                            BinOp::StrictEq,
+                            e_null(),
+                        );
+                        for later in &regular[index + 1..] {
+                            all_null = e_binop(
+                                all_null,
+                                BinOp::And,
+                                e_binop(e_var(later), BinOp::StrictEq, e_null()),
+                            );
+                        }
+                        let prefix: Vec<Expr> =
+                            regular[..index].iter().map(|param| e_var(param)).collect();
+                        body.push(s_if(all_null, vec![s_return(e_call(name, prefix))], vec![], None));
+                    }
+                }
+            }
+            body.push(s_return(e_call(name, arguments)));
+            (body.clone(), regular.clone(), body)
         }
     };
-    lower_builtin_callable_body(module, label, signature, strict_php, body)
+    // The checker answers for the call itself with untyped operands; the probe holds the very
+    // same call expression (same span) so its filed type keys the call lowered below.
+    let mut declaration = function(label);
+    for param in &probe_params {
+        declaration = declaration.param_untyped(param);
+    }
+    if variadic.is_some() && !FOLDED_VARIADIC_BUILTINS.contains(&name) {
+        declaration = declaration.variadic(variadic.as_deref()?, None);
+    }
+    let program = vec![declaration.body(probe_body).build()];
+    // The checker publishes per-compilation facts on this thread; the probe must not replace
+    // the ones the surrounding compilation set.
+    let context = crate::compile_thread_context::CompileThreadContext::capture();
+    let checked = crate::types::check(&program);
+    context.install();
+    let checked = checked.ok()?;
+    let mut statements = body;
+    let source_mode = if strict_php {
+        crate::source::SourceMode::Php
+    } else {
+        crate::source::SourceMode::Lfc
+    };
+    for statement in &mut statements {
+        statement.source_mode = source_mode;
+    }
+    Some(lower_synthetic_body_with_call_types(
+        module, label, signature, None, statements, &checked.builtin_call_types,
+    ))
 }
 
 /// Applies ordinary parameter ownership and exceptional cleanup to a synthetic callable body.
@@ -189,6 +247,21 @@ pub(in crate::ir_lower) fn lower_synthetic_body_in_scope(
     signature: &FunctionSig,
     scope: Option<&str>,
     statements: Vec<Stmt>,
+) -> Function {
+    lower_synthetic_body_with_call_types(
+        module, label, signature, scope, statements, &Default::default(),
+    )
+}
+
+/// Like [`lower_synthetic_body_in_scope`], with the checker's answers for the builtin calls the
+/// body makes (keyed by loop-storage scope, which is `label`, and call span).
+pub(in crate::ir_lower) fn lower_synthetic_body_with_call_types(
+    module: &mut Module,
+    label: &str,
+    signature: &FunctionSig,
+    scope: Option<&str>,
+    statements: Vec<Stmt>,
+    builtin_call_types: &crate::fast_hash::FastMap<(String, Span), PhpType>,
 ) -> Function {
     let return_type = signature.return_type.codegen_repr();
     let mut function = Function::new(
@@ -237,7 +310,7 @@ pub(in crate::ir_lower) fn lower_synthetic_body_in_scope(
         &module.packed_class_infos,
         &module.extern_class_infos,
         &Default::default(), // throw access sites
-        &Default::default(), // builtin call types
+        builtin_call_types,
         &Default::default(), // source generator closure spans
         &Default::default(), // synthesized bodies record no scalar guard argument sites
         &Default::default(), // array_push property plans

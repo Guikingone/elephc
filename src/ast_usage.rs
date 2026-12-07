@@ -972,14 +972,24 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             }
             // A builtin named by a string a `callable` keeps is called through a wrapper that
             // reaches the prelude helper answering operands known only at run time, as a direct
-            // call does (`crate::ir_lower::prelude_callable_helper`).
+            // call does (`crate::ir_lower::lower_checked_builtin_callable`), so the array builtins
+            // such a string can name keep their helpers.
             let builtin = value.trim_start_matches('\\').to_ascii_lowercase();
-            if crate::ir_lower::prelude_callable_helper(&builtin).is_some() {
-                crate::array_gradual_prelude::record_call_shape(
-                    &mut |helper| record_name(usage, helper),
-                    &builtin,
-                    &[],
-                );
+            if expr.span.is_from_source()
+                && elephc_builtin_contract::lookup(&builtin)
+                    .is_some_and(|contract| contract.area == elephc_builtin_contract::Area::Array)
+            {
+                record_name(usage, &builtin);
+                // The wrapper passes every parameter the builtin has, so each arity's call shape
+                // counts.
+                for count in 0..=3 {
+                    let operands = vec![expr.clone(); count];
+                    crate::array_gradual_prelude::record_call_shape(
+                        &mut |helper| record_name(usage, helper),
+                        &builtin,
+                        &operands,
+                    );
+                }
                 if let Some(helper) = crate::array_gradual_prelude::spread_helper(&builtin) {
                     record_name(usage, helper);
                 }

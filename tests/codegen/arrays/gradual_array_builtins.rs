@@ -473,6 +473,121 @@ echo json_encode(call('array_intersect_assoc', pick(['a' => 1, 'b' => 2]), pick(
     );
 }
 
+/// Every array builtin a string can name, called through a `callable` parameter with operands known
+/// only at run time, answers what php answers: the descriptor wrapper is built from the same call a
+/// program writes, so it takes the same route (helpers, normalizations, arity). Expected output is
+/// php -n's.
+#[test]
+fn test_string_named_array_builtins_match_php_over_run_time_operands() {
+    assert_matches_php(
+        r##"<?php
+function call(callable $f, ...$args) { return $f(...$args); }
+function pick(mixed $x) { return $x; }
+echo json_encode(call('array_diff', pick([1,2,3]), pick([2]))), "\n";
+echo json_encode(call('array_combine', pick(["a","b"]), pick([1,2]))), "\n";
+echo json_encode(call('array_chunk', pick([1,2,3]), pick(2))), "\n";
+echo json_encode(call('array_column', pick([["a"=>1],["a"=>2]]), pick("a"))), "\n";
+echo json_encode(call('array_pad', pick([1]), pick(3), pick(0))), "\n";
+echo json_encode(call('array_reverse', pick([1,2,3]))), "\n";
+echo json_encode(call('array_search', pick(2), pick([1,2,3]))), "\n";
+echo json_encode(call('array_unique', pick([1,1,2]))), "\n";
+echo json_encode(call('array_fill_keys', pick(["a","b"]), pick(0))), "\n";
+echo json_encode(call('array_keys', pick(["a"=>1]))), "\n";
+echo json_encode(call('array_values', pick(["a"=>1]))), "\n";
+echo json_encode(call('array_flip', pick(["a"=>1]))), "\n";
+echo json_encode(call('array_sum', pick([1,2]))), "\n";
+echo json_encode(call('array_intersect_key', pick(["a"=>1,"b"=>2]), pick(["a"=>0]))), "\n";
+echo json_encode(call('array_diff_key', pick(["a"=>1,"b"=>2]), pick(["a"=>0]))), "\n";
+echo json_encode(call('array_merge_recursive', pick(["a"=>[1]]), pick(["a"=>[2]]))), "\n";
+echo json_encode(call('array_merge', pick([1]), pick([2]))), "\n";
+echo json_encode(call('array_replace', pick([1,2]), pick([1=>5]))), "\n";
+echo json_encode(call('array_slice', pick([1,2,3]), pick(1))), "\n";
+echo json_encode(call('array_map', null, pick([1,2]))), "\n";
+echo json_encode(call('min', pick([3,1,2]))), "\n";
+echo json_encode(call('max', pick([3,1,2]))), "\n";
+echo json_encode(call('count', pick([3,1,2]))), "\n";
+echo json_encode(call('implode', pick(","), pick([1,2]))), "\n";
+echo json_encode(call('str_replace', pick("a"), pick("b"), pick("aaa"))), "\n";
+echo json_encode(call('strtr', pick("abc"), pick(["a"=>"x"]))), "\n";
+echo json_encode(call('htmlspecialchars', pick("<a>"))), "\n";
+echo json_encode(call('array_rand', pick([5]))), "\n";
+echo json_encode(call('array_key_exists', pick("a"), pick(["a"=>1]))), "\n";
+echo json_encode(call('in_array', pick(1), pick([1,2]))), "\n";
+echo json_encode(call('array_flip', pick([1,2]))), "\n";
+echo json_encode(call('array_product', pick([2,3]))), "\n";
+echo json_encode(call('array_count_values', pick([1,1,2]))), "\n";
+echo json_encode(call('array_is_list', pick([1,2]))), "\n";
+echo json_encode(call('array_key_first', pick(["a"=>1]))), "\n";
+echo json_encode(call('array_fill', pick(0), pick(2), pick(7))), "\n";
+echo json_encode(call('range', pick("a"), pick("e"))), "\n";
+echo json_encode(call('array_diff_assoc', pick([1,2]), pick([1]))), "\n";
+echo json_encode(call('array_intersect_assoc', pick([1,2]), pick([1]))), "\n";
+"##,
+        r##"{"0":1,"2":3}
+{"a":1,"b":2}
+[[1,2],[3]]
+[1,2]
+[1,0,0]
+[3,2,1]
+1
+{"0":1,"2":2}
+{"a":0,"b":0}
+["a"]
+[1]
+{"1":"a"}
+3
+{"a":1}
+{"b":2}
+{"a":[1,2]}
+[1,2]
+[1,5]
+[2,3]
+[1,2]
+1
+3
+3
+"1,2"
+"bbb"
+"xbc"
+"&lt;a&gt;"
+0
+true
+true
+{"1":0,"2":1}
+6
+{"1":2,"2":1}
+true
+"a"
+[7,7]
+["a","b","c","d","e"]
+{"1":2}
+[1]
+"##,
+    );
+}
+
+/// `range()` over operands known only at run time settles the element kind when the call runs
+/// (one-byte strings walk bytes, numeric strings and floats walk numbers). Expected output is php -n's.
+#[test]
+fn test_range_over_operands_known_only_at_run_time() {
+    assert_matches_php(
+        r##"<?php
+function pick(mixed $x) { return $x; }
+echo json_encode(range(pick("a"), pick("e"))), "\n";
+echo json_encode(range(pick("e"), pick("a"), 2)), "\n";
+echo json_encode(range(pick(1), pick(4))), "\n";
+echo json_encode(range(pick("1"), pick("3"))), "\n";
+echo json_encode(range(pick(0), pick(1), pick(0.5))), "\n";
+"##,
+        r##"["a","b","c","d","e"]
+["e","c","a"]
+[1,2,3,4]
+["1","2","3"]
+[0,0.5,1]
+"##,
+    );
+}
+
 /// iterator_to_array() takes an array, an Iterator, an IteratorAggregate or a generator held by an untyped property, a `mixed` or a union parameter, and raises php's TypeError for anything else.
 #[test]
 fn test_iterator_to_array_over_a_value_known_only_at_run_time() {
