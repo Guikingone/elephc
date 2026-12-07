@@ -7203,6 +7203,9 @@ fn emit_owned_descriptor_args_boundary(ctx: &mut FunctionContext<'_>, owns_descr
                 ctx.emitter.instruction(&format!("cmp {kind_reg}, #{CALLBACK_KIND_DIRECT_WRITTEN}")); // is it a plain `$callback(...)`?
                 ctx.emitter.instruction(&format!("b.eq {direct}"));             // a direct call binds by reference: no warning
                 ctx.emitter.instruction(&format!("orr {profile_reg}, {profile_reg}, #{warn}")); // call_user_func*() requests the by-value warning
+                ctx.emitter.instruction(&format!("cmp {kind_reg}, #{CALLBACK_KIND_CALL_USER_FUNC_ARRAY}")); // is it call_user_func_array()?
+                ctx.emitter.instruction(&format!("b.ne {direct}"));             // call_user_func() keeps both bits
+                ctx.emitter.instruction(&format!("bic {profile_reg}, {profile_reg}, #{language}")); // the array kind carries the warning bit alone: its reference elements bind
             }
             Arch::X86_64 => {
                 ctx.emitter.instruction(&format!("test {kind_reg}, {kind_reg}")); // is the callback invoked by a builtin?
@@ -7211,6 +7214,9 @@ fn emit_owned_descriptor_args_boundary(ctx: &mut FunctionContext<'_>, owns_descr
                 ctx.emitter.instruction(&format!("cmp {kind_reg}, {CALLBACK_KIND_DIRECT_WRITTEN}")); // is it a plain `$callback(...)`?
                 ctx.emitter.instruction(&format!("je {direct}"));               // a direct call binds by reference: no warning
                 ctx.emitter.instruction(&format!("or {profile_reg}, {warn}"));  // call_user_func*() requests the by-value warning
+                ctx.emitter.instruction(&format!("cmp {kind_reg}, {CALLBACK_KIND_CALL_USER_FUNC_ARRAY}")); // is it call_user_func_array()?
+                ctx.emitter.instruction(&format!("jne {direct}"));              // call_user_func() keeps both bits
+                ctx.emitter.instruction(&format!("and {profile_reg}, -{}", language + 1)); // the array kind carries the warning bit alone: its reference elements bind
             }
         }
         ctx.emitter.label(&direct);
