@@ -213,6 +213,21 @@ fn rewrite_property_ref_args(
             continue;
         }
         let place = stabilize_place(ctx, place_arg);
+        // PHP binds the property for WRITE: a null receiver raises its modification Error before
+        // the callee runs (`f($node->next->value)` with `$node->next === null`), instead of the
+        // read of the snapshot below degrading into a warning and a failed write-back. The guard
+        // is a no-op for a receiver typed as an object.
+        if let ExprKind::PropertyAccess { object, property } = &place.kind {
+            let receiver =
+                super::property_access::write_select::lower_property_write_receiver(ctx, object);
+            crate::ir_lower::stmt::property_write_receiver::guard_write_receiver_not_null(
+                ctx,
+                receiver,
+                property,
+                place_arg.span,
+            );
+            crate::ir_lower::ownership::release_if_owned(ctx, receiver, Some(place_arg.span));
+        }
         let property_place = matches!(
             place.kind,
             ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. }

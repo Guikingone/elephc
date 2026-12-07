@@ -3338,3 +3338,36 @@ $b->show();
     );
     assert_eq!(out, "int(8)\nstring(3) \"old\"\n");
 }
+
+/// A by-reference constructor parameter that the object keeps stays typed by the property: a
+/// later write through the kept reference is checked against `int`, as php checks every type
+/// source of the reference (php -n: int(7), the TypeError, int(7), the direct-write TypeError, int(7)).
+#[test]
+fn test_a_kept_typed_property_reference_checks_later_writes() {
+    let out = compile_and_run(
+        r#"<?php
+class Cursor {
+    public function __construct(private int &$total) {}
+    public function bad() { $this->total = "abc"; }
+    public function ok() { $this->total = "7"; }
+}
+class Map {
+    public int $total = 1;
+    public function cursor() { return new Cursor($this->total); }
+}
+$m = new Map();
+$c = $m->cursor();
+$c->ok();
+var_dump($m->total);
+try { $c->bad(); } catch (TypeError $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+var_dump($m->total);
+try { $m->total = "zzz"; } catch (TypeError $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+var_dump($m->total);
+"#,
+    );
+    assert_eq!(
+        out,
+        "int(7)\nTypeError: Cannot assign string to property Cursor::$total of type int\nint(7)\n\
+         TypeError: Cannot assign string to property Map::$total of type int\nint(7)\n"
+    );
+}
