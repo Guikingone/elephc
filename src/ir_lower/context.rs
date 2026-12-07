@@ -788,6 +788,14 @@ pub(crate) struct LoweringContext<'m, 'f> {
     pub(crate) reference_property_guards: Vec<ReferencePropertyGuard>,
     /// Nested frames of class-like parameter checks deferred past argument evaluation.
     pub(crate) deferred_object_param_checks: Vec<DeferredObjectParamChecks>,
+    /// Set by a call-argument loop for the next by-value argument: its parameter binding is
+    /// deferred until every argument has been evaluated (php binds inside the callee).
+    pub(crate) defer_arg_binding: bool,
+    /// The evaluated, not yet bound value of the argument that took the deferral.
+    pub(crate) pending_arg_binding: Option<LoweredValue>,
+    /// While a deferred binding is applied: every operand of the call and the index being bound,
+    /// so a binding `TypeError` raised from the callee's frame lists all arguments (php's trace).
+    pub(crate) binding_trace: Option<(Vec<ValueId>, usize)>,
     /// String subjects borrowed through read-only builtin calls whose result must be detached.
     pub(crate) borrowed_string_call_operands: HashSet<ValueId>,
     /// User call results that hand back an argument the caller only lent; see
@@ -1360,6 +1368,9 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             call_argument_evaluation_scopes: Vec::new(),
             reference_property_guards: Vec::new(),
             deferred_object_param_checks: Vec::new(),
+            defer_arg_binding: false,
+            pending_arg_binding: None,
+            binding_trace: None,
             borrowed_string_call_operands: HashSet::default(),
             borrowed_call_results: HashSet::default(),
             live_native_mutation_locals: HashMap::default(),
@@ -2171,7 +2182,6 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 && matches!(
                     php_type.codegen_repr(),
                     PhpType::Int
-                        | PhpType::Bool
                         | PhpType::Void
                         | PhpType::Never
                         | PhpType::TaggedScalar
@@ -2180,6 +2190,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 // A conditional store into one branch of a nullable-scalar CFG must not make
                 // later merged reads forget the tag word. Keep the original semantic union so
                 // skipped branches still decode null rather than reading the payload as a scalar.
+                // Not a `bool`: the tag word has no bool, so `$v = true` into an `int|null` slot
+                // read back as `int(1)`; that store widens the slot to boxed storage instead.
                 return current.clone();
             }
         }

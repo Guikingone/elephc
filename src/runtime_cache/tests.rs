@@ -58,6 +58,29 @@ use super::*;
         assert_ne!(php84, php85, "PHP profiles with distinct runtime state must not share cache entries");
     }
 
+    /// A program that boxes the Throwable message needs `__rt_throwable_message_box`, which the
+    /// runtime emits only for that layout: it cannot share a cache object with one that does not.
+    #[test]
+    fn runtime_cache_key_covers_the_boxed_throwable_message_layout() {
+        let target = Target::detect_host();
+        let key = || {
+            runtime_cache_key_with_build_identity(
+                8 * 1024 * 1024,
+                target,
+                80_500,
+                RuntimeFeatures::none(),
+                false,
+                b"same-emitter",
+            )
+        };
+        crate::codegen_support::set_throwable_message_boxed(false);
+        let raw = key();
+        crate::codegen_support::set_throwable_message_boxed(true);
+        let boxed = key();
+        crate::codegen_support::set_throwable_message_boxed(false);
+        assert_ne!(raw, boxed, "the boxed message layout must name its own runtime object");
+    }
+
     /// Verifies every optional runtime-emission switch has an independent cache identity.
     #[test]
     fn runtime_cache_key_covers_every_runtime_feature_and_pic_mode() {

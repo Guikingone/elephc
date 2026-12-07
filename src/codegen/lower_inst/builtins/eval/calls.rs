@@ -572,6 +572,14 @@ pub(super) fn lower_eval_literal_scope_eir_function(
             eval_literal_static_method_supported_by_codegen(ctx, receiver, method, args)
         },
     );
+    // A buffer/packed/pointer local has no PHP value; only the bridge's scope raises the loud
+    // Error for every kind of use of its name, so a fragment naming one is not compiled.
+    if eval_fragment_names_unrepresentable_local(
+        ctx,
+        plan.reads().iter().chain(plan.quiet_reads()).chain(plan.writes()),
+    ) {
+        return Ok(false);
+    }
     if plan.uses_scope_read_params() {
         return lower_eval_literal_scope_read_param_eir_function(
             ctx,

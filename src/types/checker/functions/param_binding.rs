@@ -517,6 +517,18 @@ impl Checker {
         {
             self.binding_type_error_sites.insert(arg.span);
             self.record_binding_callee_declaration(context, arg);
+        } else if !by_ref
+            && (matches!(expected, PhpType::Object(name) if !name.is_empty())
+                || matches!(expected, PhpType::Union(members)
+                    if members.iter().any(|m| matches!(m, PhpType::Object(n) if !n.is_empty()))
+                    && members.iter().all(|m| matches!(m, PhpType::Void)
+                        || matches!(m, PhpType::Object(n) if !n.is_empty()))))
+            && matches!(actual, PhpType::Object(_) | PhpType::Union(_) | PhpType::Mixed)
+            && !self.type_accepts(expected, actual)
+        {
+            // A class argument that only SOME values satisfy meets a run-time class guard, whose
+            // `TypeError` php raises inside the callee: lowering needs the callee's declaration.
+            self.record_binding_callee_declaration(context, arg);
         }
         // php hands a null to an INTERNAL function's or method's non-nullable scalar parameter as
         // the type's zero, with an 8.1 deprecation (`new Exception(null)`); lowering does both.
@@ -1042,6 +1054,7 @@ impl Checker {
         };
         let actual_is_array =
             actual.is_php_array() || matches!(actual, PhpType::Array(_) | PhpType::AssocArray { .. });
+        let actual_is_object = matches!(actual, PhpType::Object(name) if !name.is_empty());
         if self.strict_types && strict_param_binding_rejection(expected, actual).is_some() {
             // An array handed to a scalar declaration is the same certain run-time `TypeError`
             // under the directive as without it; php reports it when the call runs.
@@ -1109,14 +1122,42 @@ impl Checker {
                 }
             }
             // An array never converts to a scalar, in either binding mode: `fs([1])` for
-            // `string $s` is a certain run-time `TypeError`, not a compile refusal.
+            // `string $s` is a certain run-time `TypeError`, not a compile refusal. Neither does
+            // an object to an `int`, `float` or `bool` (only `string` has `__toString()`).
             PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool
-                if actual_is_array && !literal_null =>
+                if (actual_is_array
+                    || (actual_is_object && !matches!(expected, PhpType::Str)))
+                    && !literal_null =>
+            {
+                Some(given)
+            }
+            // A named class at a union of unrelated plain classes (`A|B` given `C`): a certain
+            // run-time `TypeError`, as at a single class.
+            PhpType::Union(members)
+                if !literal_null
+                    && matches!(actual, PhpType::Object(actual_name)
+                        if self.classes.contains_key(actual_name.as_str())
+                            && !self.interfaces.contains_key(actual_name.as_str())
+                            && !actual_name.contains('<'))
+                    && members.iter().any(|member| matches!(member, PhpType::Object(_)))
+                    && members.iter().all(|member| match member {
+                        PhpType::Void => true,
+                        PhpType::Object(name) => {
+                            let PhpType::Object(actual_name) = actual else { return false };
+                            self.classes.contains_key(name.as_str())
+                                && !self.interfaces.contains_key(name.as_str())
+                                && !name.contains('<')
+                                && !(self.is_subclass_of(name, actual_name)
+                                    || self.is_subclass_of(actual_name, name)
+                                    || name == actual_name)
+                        }
+                        _ => false,
+                    }) =>
             {
                 Some(given)
             }
             PhpType::Union(members)
-                if actual_is_array
+                if (actual_is_array || (actual_is_object && !members.contains(&PhpType::Str)))
                     && !literal_null
                     && members.iter().any(|member| {
                         matches!(member, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)

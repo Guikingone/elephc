@@ -76,6 +76,12 @@ pub(crate) const NULL_SENTINEL: i64 = 0x7fff_ffff_ffff_fffe;
 /// `0x7fff_ffff_ffff_fffd` (= `PHP_INT_MAX - 2`).
 pub(crate) const UNINITIALIZED_TYPED_PROPERTY_SENTINEL: i64 = 0x7fff_ffff_ffff_fffd;
 
+/// The payload word an explicit `unset()` leaves in a typed property slot beside the uninitialized
+/// marker. A never-initialized slot keeps payload zero, so the two states differ in this word
+/// alone: every consumer that reads only the marker is unaffected, and a small non-heap value is
+/// skipped by every release helper.
+pub(crate) const UNSET_TYPED_PROPERTY_PAYLOAD: i64 = 1;
+
 /// Runtime value tag carried by a tagged scalar holding a PHP int (matches
 /// `runtime_value_tag(PhpType::Int)`).
 pub(crate) const TAGGED_SCALAR_TAG_INT: i64 = 0;

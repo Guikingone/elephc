@@ -59,4 +59,5 @@ echo 'done';
         "stdout: {:?}",
         output.stdout
     );
+    assert_eq!(output.stderr, "");
 }

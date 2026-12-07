@@ -610,6 +610,493 @@ echo probe(new ArrayIterator([1])), "\n";
     assert_eq!(out.stdout, "1,3\n2\ntrue\nin_array(): Argument #2 ($haystack) must be of type array, ArrayIterator given\n");
 }
 
+/// One guard serves every array-only builtin that receives an `iterable`: an array runs the
+/// builtin, a Traversable raises php's TypeError naming the parameter and the class.
+#[test]
+fn test_array_builtins_over_iterable_parameters_raise_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function a1(iterable $c) { try { return array_search(1, $c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a2(iterable $c) { try { return array_values($c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a3(iterable $c) { try { return array_flip($c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a4(iterable $c) { try { return array_key_exists(0, $c); } catch (\TypeError $e) { return $e->getMessage(); } }
+function a5(iterable $c) { try { return array_sum($c); } catch (\TypeError $e) { return $e->getMessage(); } }
+foreach ([[1, 2], new ArrayIterator([1, 2])] as $c) {
+    echo json_encode(a1($c)), json_encode(a2($c)), json_encode(a3($c)), json_encode(a4($c)), json_encode(a5($c)), "\n";
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "0[1,2]{\"1\":0,\"2\":1}true3\n\
+         \"array_search(): Argument #2 ($haystack) must be of type array, ArrayIterator given\"\
+         \"array_values(): Argument #1 ($array) must be of type array, ArrayIterator given\"\
+         \"array_flip(): Argument #1 ($array) must be of type array, ArrayIterator given\"\
+         \"array_key_exists(): Argument #2 ($array) must be of type array, ArrayIterator given\"\
+         \"array_sum(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n"
+    );
+}
+
+/// The builtins that lower their operands to boxed cells or redirect to a compatibility prelude
+/// (`array_diff()`, `array_merge()`, `min()`, ...) raise the same `TypeError` for a Traversable
+/// held in an `iterable` local, with php's wording for fixed and variadic positions.
+#[test]
+fn test_prelude_routed_array_builtins_over_iterable_locals_raise_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function g(iterable $c, int $which) {
+    try {
+        switch ($which) {
+            case 0: return array_diff($c, [1]);
+            case 1: return array_diff([1, 3], $c);
+            case 2: return array_reverse($c);
+            case 3: return array_change_key_case($c);
+            case 4: return array_merge($c, [9]);
+            case 5: return array_merge([9], $c);
+            case 6: return array_unique($c);
+            case 7: return array_chunk($c, 1);
+            case 8: return array_combine($c, $c);
+            case 9: return array_fill_keys($c, 0);
+            case 10: return min($c);
+            case 11: return max($c);
+            case 12: return array_column($c, 0);
+        }
+    } catch (\TypeError $e) { return $e->getMessage(); }
+}
+foreach ([[1, 2], new ArrayIterator([1, 2])] as $c) {
+    for ($i = 0; $i <= 12; $i++) { echo json_encode(g($c, $i)), "\n"; }
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "{\"1\":2}\n{\"1\":3}\n[2,1]\n[1,2]\n[1,2,9]\n[9,1,2]\n[1,2]\n[[1],[2]]\n{\"1\":1,\"2\":2}\n{\"1\":0,\"2\":0}\n1\n2\n[]\n\
+         \"array_diff(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_diff(): Argument #2 must be of type array, ArrayIterator given\"\n\
+         \"array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_change_key_case(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_merge(): Argument #1 must be of type array, ArrayIterator given\"\n\
+         \"array_merge(): Argument #2 must be of type array, ArrayIterator given\"\n\
+         \"array_unique(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_chunk(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_combine(): Argument #1 ($keys) must be of type array, ArrayIterator given\"\n\
+         \"array_fill_keys(): Argument #1 ($keys) must be of type array, ArrayIterator given\"\n\
+         \"min(): Argument #1 ($value) must be of type array, ArrayIterator given\"\n\
+         \"max(): Argument #1 ($value) must be of type array, ArrayIterator given\"\n\
+         \"array_column(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n"
+    );
+}
+
+/// `try { array_map($f, $notAnArray) } catch (TypeError)` keeps its handler: the optimizer used to
+/// treat the call as unable to throw, drop the `try`, and the `TypeError` escaped as a fatal.
+#[test]
+fn test_array_map_over_a_non_array_keeps_the_surrounding_catch() {
+    let out = compile_and_run_capture(r#"<?php
+function g(mixed $c) {
+    try { return count(array_map(fn($x) => $x, $c)); } catch (\TypeError $e) { return 'caught'; }
+}
+echo g(new ArrayIterator([1, 2])), g(5), g([1, 2, 3]), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(out.stdout, "caughtcaught3\n");
+}
+
+/// The `try` around `array_map()` survives only when the operand is not a proven array: a typed
+/// array operand cannot raise the argument `TypeError`, so the handler stays elided as before.
+#[test]
+fn test_try_around_array_map_is_elided_only_for_a_proven_array_operand() {
+    let dir = make_cli_test_dir("elephc_array_map_try_elision");
+    let typed = r#"<?php
+function typed() { $c = [1, 2]; try { return array_map(fn($x) => $x + 1, $c); } catch (\TypeError $e) { return []; } }
+echo count(typed()), "\n";
+"#;
+    let loose = r#"<?php
+function loose(mixed $c) { try { return array_map(fn($x) => $x + 1, $c); } catch (\TypeError $e) { return []; } }
+echo count(loose([1])), "\n";
+"#;
+    let (typed_asm, _, _) = compile_source_to_asm_with_options(typed, &dir, 8_388_608, false, false);
+    let (loose_asm, _, _) = compile_source_to_asm_with_options(loose, &dir, 8_388_608, false, false);
+    assert!(!typed_asm.contains("try_catch_dispatch"), "a proven array operand keeps no handler");
+    assert!(loose_asm.contains("try_catch_dispatch"), "a mixed operand keeps its handler");
+}
+
+/// php's `array_intersect*`, `array_diff*`, `array_udiff` and `array_uintersect` take any number
+/// of arrays; the compiled lowering refused every call past two with 'takes exactly 2 arguments'.
+#[test]
+fn test_set_operations_over_three_or_more_arrays_match_php() {
+    let out = compile_and_run_capture(r#"<?php
+$a = [1, 2, 3, 4]; $b = [2, 3, 4, 5]; $c = [3, 4, 9];
+echo json_encode(array_intersect($a, $b, $c)), "\n";
+echo json_encode(array_intersect_key(['x' => 1, 'y' => 2, 'z' => 3], ['x' => 0, 'y' => 0], ['y' => 0, 'z' => 0])), "\n";
+echo json_encode(array_intersect_assoc(['a' => 1, 'b' => 2], ['a' => 1, 'b' => 2], ['a' => 1, 'b' => 3])), "\n";
+echo json_encode(array_diff($a, $b, $c)), "\n";
+echo json_encode(array_diff_key(['x' => 1, 'y' => 2, 'z' => 3], ['x' => 0], ['y' => 0])), "\n";
+echo json_encode(array_diff_assoc(['a' => 1, 'b' => 2, 'c' => 3], ['a' => 1], ['b' => 2])), "\n";
+echo json_encode(array_intersect($a)), "\n";
+echo json_encode(array_intersect($a, $b, $c, [4])), "\n";
+echo json_encode(array_udiff($a, $b, $c, fn($x, $y) => $x <=> $y)), "\n";
+echo json_encode(array_uintersect($a, $b, $c, fn($x, $y) => $x <=> $y)), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "{\"2\":3,\"3\":4}\n{\"y\":2}\n{\"a\":1}\n[1]\n{\"z\":3}\n{\"c\":3}\n[1,2,3,4]\n{\"3\":4}\n[1]\n{\"2\":3,\"3\":4}\n"
+    );
+}
+
+/// implode() over an `iterable`, a Traversable object, the reversed pre-8.0 order and the
+/// separator-only overload raise php's exact `TypeError` texts instead of refusing to compile.
+#[test]
+fn test_implode_over_iterables_and_misused_operands_raises_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function run(string $n, callable $f) { try { $r = json_encode($f()); echo $n, ': ', $r, "\n"; } catch (\TypeError $e) { echo $n, ': ', $e->getMessage(), "\n"; } }
+function a(iterable $c) { return implode(",", $c); }
+function b(iterable $c) { return implode($c, ","); }
+function c(iterable $c) { return implode($c); }
+function d(mixed $c) { return implode(",", $c); }
+function e(mixed $c) { return implode($c, ","); }
+foreach ([[1, 2], new ArrayIterator([1, 2])] as $v) {
+    run('a', fn() => a($v));
+    run('b', fn() => b($v));
+    run('c', fn() => c($v));
+    run('d', fn() => d($v));
+    run('e', fn() => e($v));
+}
+run('int', fn() => implode(",", 5));
+run('null', fn() => implode(",", null));
+run('single', fn() => implode([1, 2]));
+run('str', fn() => implode("x"));
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "a: \"1,2\"\n\
+b: implode(): Argument #1 ($separator) must be of type string, array given\n\
+c: \"12\"\n\
+d: \"1,2\"\n\
+e: implode(): Argument #1 ($separator) must be of type string, array given\n\
+a: implode(): Argument #2 ($array) must be of type ?array, ArrayIterator given\n\
+b: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n\
+c: implode(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given\n\
+d: implode(): Argument #2 ($array) must be of type ?array, ArrayIterator given\n\
+e: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n\
+int: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+null: implode(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given\n\
+single: \"12\"\n\
+str: implode(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given\n"
+    );
+}
+
+/// php's `array_walk()` takes `array|object`: a Traversable or any object is accepted and walked
+/// through its properties (an `ArrayIterator` has none), a by-reference callback writes a public
+/// property back, and a non-walkable value raises php's `TypeError`.
+#[test]
+fn test_array_walk_accepts_objects_and_traversables_like_php() {
+    let out = compile_and_run_capture(r#"<?php
+class P { public $a = 1; public $b = 2; protected $c = 3; }
+function w1(iterable $c) { return array_walk($c, function ($v, $k) { echo "w:$k\n"; }); }
+function w2(mixed $c) { try { return array_walk($c, function ($v, $k) { echo "w:", str_replace("\0", "0", $k), "\n"; }); } catch (\TypeError $e) { return $e->getMessage(); } }
+function w3(object $c) { return array_walk($c, function ($v, $k) { echo "w:", str_replace("\0", "0", $k), "\n"; }); }
+function r1(mixed $c) { return array_walk_recursive($c, function ($v, $k) { echo "r:", str_replace("\0", "0", $k), "\n"; }); }
+echo json_encode(w1(new ArrayIterator([1, 2]))), "\n";
+echo json_encode(w2(new ArrayIterator([1, 2]))), "\n";
+echo json_encode(w2(new P)), "\n";
+echo json_encode(w3(new P)), "\n";
+echo json_encode(w2([5, 6])), "\n";
+echo json_encode(r1(new P)), "\n";
+echo json_encode(w2(5)), "\n";
+$o = new P;
+echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), json_encode($o), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "true\ntrue\nw:a\nw:b\nw:0*0c\ntrue\nw:a\nw:b\nw:0*0c\ntrue\nw:0\nw:1\ntrue\nr:a\nr:b\nr:0*0c\ntrue\n\
+         \"array_walk(): Argument #1 ($array) must be of type array, int given\"\ntrue{\"a\":10,\"b\":20}\n"
+    );
+}
+
+/// The undefined-property Warning names the object's own class, not the class whose method or
+/// function typed the receiver (php -n: `Q::$d` for a `Q` read through `P`).
+#[test]
+fn test_undefined_property_warning_names_the_runtime_class() {
+    let out = compile_and_run_capture(r#"<?php
+class P { public $d = 4; function clr() { unset($this->d); } function show() { return "[" . $this->d . "]"; } }
+class Q extends P { }
+class R extends Q { }
+function look(P $p) { return "<" . $p->d . ">"; }
+$q = new Q; $q->clr(); echo $q->show(), look($q), "\n";
+$r = new R; $r->clr(); echo $r->show(), look($r), "\n";
+$p = new P; $p->clr(); echo $p->show(), look($p), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let all = format!("{}{}", out.stdout, out.stderr);
+    let warnings: Vec<&str> = all.lines().filter(|line| line.starts_with("Warning:"))
+        .map(|line| line.split(" in ").next().unwrap()).collect();
+    assert_eq!(warnings, [
+        "Warning: Undefined property: Q::$d", "Warning: Undefined property: Q::$d",
+        "Warning: Undefined property: R::$d", "Warning: Undefined property: R::$d",
+        "Warning: Undefined property: P::$d", "Warning: Undefined property: P::$d",
+    ]);
+}
+
+/// A null `$separator` joins with "" and raises php's Deprecated, for a literal null, a boxed null
+/// and a `join()` spelling alike (php -n: one line per null call, none for a string separator).
+#[test]
+fn test_implode_null_separator_raises_php_deprecation() {
+    let out = compile_and_run_capture(r#"<?php
+$a = ["a", "b"];
+echo implode(null, $a), "\n";
+function f($s, array $x) { return implode($s, $x); }
+echo f(null, $a), "\n";
+echo f(",", $a), "\n";
+echo implode("", $a), "\n";
+$n = null;
+echo join($n, $a), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let all = format!("{}{}", out.stdout, out.stderr);
+    let deprecations: Vec<&str> = all.lines().filter(|line| line.starts_with("Deprecated:"))
+        .map(|line| line.split(" in ").next().unwrap()).collect();
+    assert_eq!(deprecations, [
+        "Deprecated: implode(): Passing null to parameter #1 ($separator) of type array|string is deprecated",
+        "Deprecated: implode(): Passing null to parameter #1 ($separator) of type array|string is deprecated",
+        "Deprecated: join(): Passing null to parameter #1 ($separator) of type array|string is deprecated",
+    ]);
+    let printed: Vec<&str> = out.stdout.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("Deprecated:")).collect();
+    assert_eq!(printed, ["ab", "ab", "a,b", "ab", "ab"]);
+}
+
+/// A native `buffer<T>` local has no PHP value: eval code that reads, tests or writes its name
+/// gets the loud `Cannot use a value of type buffer as a PHP value` Error, not an undefined
+/// variable (and not a silent shadowing assignment). elephc-only type, so no php reference.
+#[test]
+fn test_eval_over_a_buffer_local_raises_the_unrepresentable_error() {
+    let out = compile_and_run_capture(r#"<?php
+buffer_use($argc);
+function buffer_use(int $argc) {
+    $buf = buffer_new<int>(4);
+    $n = 5;
+    $codes = ['return isset($buf) ? "set" : "unset";', 'return $buf;', '$buf = 3; return "wrote";',
+        'return $buf ?? "dflt";', 'return empty($buf) ? "e" : "ne";', 'return $n + 1;'];
+    foreach ($codes as $code) {
+        try { echo eval($code), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    }
+    // The same fragments spelled literally take the compiled path when they can: same answers.
+    try { echo eval('return isset($buf) ? "set" : "unset";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return $buf;'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('$buf = 3; return "wrote";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return $buf ?? "dflt";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return empty($buf) ? "e" : "ne";'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+    try { echo eval('return $n + 1;'), "\n"; } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let message = "Error: Cannot use a value of type buffer as a PHP value; only its elements can be read and written\n";
+    let round = format!("{message}{message}{message}{message}{message}6\n");
+    assert_eq!(out.stdout, format!("{round}{round}"));
+}
+
+/// A closure bound to an ANCESTOR scope reaches the ancestor's private slot, not the same-named
+/// private its descendant redeclares, for read, write, isset and unset with a literal or a runtime
+/// property name; `unset($this->p)` in a closure written outside a class lowers at all.
+#[test]
+fn test_closure_bound_to_parent_scope_reaches_the_hidden_private_slot() {
+    let out = compile_and_run_capture(r#"<?php
+class P { private $d = 4; private $e = 5; function showP() { return "P.d=$this->d P.e=$this->e"; } }
+class Q extends P { private $d = 7; function showQ() { return "Q.d=$this->d"; } }
+$q = new Q;
+$w = function ($x) { $this->d = $x; };
+$r = function () { return $this->d; };
+$i = function () { return isset($this->d); };
+$u = function () { unset($this->d); };
+Closure::bind($w, $q, P::class)(41);
+echo $q->showP(), " ", $q->showQ(), "\n";
+echo Closure::bind($r, $q, P::class)(), " ", Closure::bind($r, $q, Q::class)(), "\n";
+$wd = function ($n, $x) { $this->$n = $x; };
+$rd = function ($n) { return $this->$n; };
+$id = function ($n) { return isset($this->$n); };
+Closure::bind($wd, $q, P::class)("d", 42);
+echo $q->showP(), " ", $q->showQ(), "\n";
+echo Closure::bind($rd, $q, P::class)("d"), " ", Closure::bind($rd, $q, Q::class)("d"), "\n";
+echo json_encode(Closure::bind($id, $q, P::class)("d")), json_encode(Closure::bind($i, $q, Q::class)()), "\n";
+Closure::bind($u, $q, P::class)();
+echo json_encode(Closure::bind($i, $q, P::class)()), json_encode(Closure::bind($i, $q, Q::class)()), " ", $q->showQ(), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "P.d=41 P.e=5 Q.d=7\n41 7\nP.d=42 P.e=5 Q.d=7\n42 7\ntruetrue\nfalsetrue Q.d=7\n"
+    );
+}
+
+/// A boxed first operand of `implode($c, 5)` names php's `$separator` error only for an array or
+/// an object; a scalar one is the separator and the second operand is the bad `?array`.
+#[test]
+fn test_implode_boxed_first_operand_names_the_right_argument() {
+    let out = compile_and_run_capture(r#"<?php
+function run(string $n, callable $f) { try { $r = json_encode($f()); echo $n, ': ', $r, "\n"; } catch (\TypeError $e) { echo $n, ': ', $e->getMessage(), "\n"; } }
+function e(mixed $c) { return implode($c, ","); }
+function g(mixed $c) { return implode($c, 5); }
+foreach (["x", 3, 1.5, true, [1, 2], new ArrayIterator([1])] as $i => $v) {
+    run("e$i", fn() => e($v));
+    run("g$i", fn() => g($v));
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "e0: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g0: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e1: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g1: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e2: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g2: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e3: implode(): Argument #2 ($array) must be of type ?array, string given\n\
+g3: implode(): Argument #2 ($array) must be of type ?array, int given\n\
+e4: implode(): Argument #1 ($separator) must be of type string, array given\n\
+g4: implode(): Argument #1 ($separator) must be of type string, array given\n\
+e5: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n\
+g5: implode(): Argument #1 ($separator) must be of type string, ArrayIterator given\n"
+    );
+}
+
+/// A by-reference `array_walk()` callback writes protected and private properties back, and a
+/// user Traversable is walked through its non-public properties like any object.
+#[test]
+fn test_array_walk_writes_non_public_properties_back_like_php() {
+    let out = compile_and_run_capture(r#"<?php
+class P { public $a = 1; protected $c = 3; private $d = 4; function show() { return "$this->a $this->c $this->d"; } }
+class S { public $x = 5; private $y = 6; function show() { return "$this->x $this->y"; } }
+$o = new P;
+echo json_encode(array_walk($o, function (&$v, $k) { $v = $v * 10; })), " ", $o->show(), "\n";
+function f(object $o) { array_walk($o, function (&$v) { $v = $v + 1; }); }
+f($o);
+echo $o->show(), "\n";
+function g(mixed $o) { array_walk_recursive($o, function (&$v) { $v = $v . "!"; }); }
+$s = new S; g($s); echo $s->show(), "\n";
+class U implements IteratorAggregate { public $p = 1; protected $q = 2; function getIterator(): Iterator { return new ArrayIterator([]); } }
+function h(iterable $u) { array_walk($u, function ($v, $k) { echo str_replace("\0", "0", $k), "=$v\n"; }); }
+h(new U);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(out.stdout, "true 10 30 40\n11 31 41\n5! 6!\np=1\n0*0q=2\n");
+}
+
+/// An `iterable` that is not a plain variable (a call result, a property, a static property) at an
+/// array-only parameter raises php's `TypeError` whichever lowering the builtin takes: the
+/// prelude-routed builtins used to read the Traversable as an array.
+#[test]
+fn test_prelude_routed_array_builtins_over_iterable_expressions_raise_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function it(): iterable { return new ArrayIterator([1, 2]); }
+class H { public iterable $p; public static iterable $s;
+  function __construct() { $this->p = new ArrayIterator([1, 2]); self::$s = new ArrayIterator([3]); } }
+$h = new H;
+function run(string $n, callable $f) { try { echo json_encode($f()), "\n"; } catch (\TypeError $e) { echo $e->getMessage(), "\n"; } }
+run('u', fn() => array_unique(it()));
+run('r', fn() => array_reverse($h->p));
+run('r', fn() => array_reverse(H::$s));
+run('d', fn() => array_diff(it(), [1]));
+run('d', fn() => array_diff([1], $h->p));
+run('c', fn() => array_chunk($h->p, 1));
+run('k', fn() => array_combine(H::$s, H::$s));
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "array_unique(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_diff(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_diff(): Argument #2 must be of type array, ArrayIterator given\n\
+         array_chunk(): Argument #1 ($array) must be of type array, ArrayIterator given\n\
+         array_combine(): Argument #1 ($keys) must be of type array, ArrayIterator given\n"
+    );
+}
+
+/// `array_reverse()` over a `mixed` operand runs through a reserved helper; its `TypeError` names
+/// the builtin and its parameter, with no userland call site, as php does.
+#[test]
+fn test_array_reverse_over_a_mixed_operand_names_the_builtin_in_its_type_error() {
+    let out = compile_and_run_capture(r#"<?php
+function g(mixed $c) {
+    try { return array_reverse($c); } catch (\TypeError $e) { return $e->getMessage(); }
+}
+foreach ([new ArrayIterator([1]), 5, null, [1, 2]] as $c) { echo json_encode(g($c)), "\n"; }
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "\"array_reverse(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_reverse(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_reverse(): Argument #1 ($array) must be of type array, null given\"\n\
+         [2,1]\n"
+    );
+}
+
+/// A `mixed` operand at an array-only parameter raises php's `TypeError` ("..., X given") that a
+/// surrounding `catch (TypeError)` receives. `array_map()` over a Traversable used to escape the
+/// `try` as an uncaught fatal (the optimizer treated the call as unable to throw and dropped the
+/// handler) and the boxed array lowerings spelled no "given" type.
+#[test]
+fn test_array_builtins_over_mixed_operands_raise_catchable_php_type_errors() {
+    let out = compile_and_run_capture(r#"<?php
+function g(mixed $c, int $which) {
+    try {
+        switch ($which) {
+            case 0: return array_map('strval', $c);
+            case 1: return array_map(fn($x) => $x, $c);
+            case 2: return array_filter($c, fn($x) => true);
+            case 3: return array_sum($c);
+            case 4: return array_values($c);
+            case 5: return array_merge([1], $c);
+            case 6: return array_reduce($c, fn($a, $b) => $a + $b, 0);
+        }
+    } catch (\TypeError $e) { return $e->getMessage(); }
+}
+foreach ([new ArrayIterator([1, 2]), 5, null, [1, 2, 3]] as $c) {
+    for ($i = 0; $i <= 6; $i++) { echo json_encode(g($c, $i)), "\n"; }
+}
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        "\"array_map(): Argument #2 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_filter(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_sum(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_values(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_merge(): Argument #2 must be of type array, ArrayIterator given\"\n\
+         \"array_reduce(): Argument #1 ($array) must be of type array, ArrayIterator given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, int given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, int given\"\n\
+         \"array_filter(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_sum(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_values(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_merge(): Argument #2 must be of type array, int given\"\n\
+         \"array_reduce(): Argument #1 ($array) must be of type array, int given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, null given\"\n\
+         \"array_map(): Argument #2 ($array) must be of type array, null given\"\n\
+         \"array_filter(): Argument #1 ($array) must be of type array, null given\"\n\
+         \"array_sum(): Argument #1 ($array) must be of type array, null given\"\n\
+         \"array_values(): Argument #1 ($array) must be of type array, null given\"\n\
+         \"array_merge(): Argument #2 must be of type array, null given\"\n\
+         \"array_reduce(): Argument #1 ($array) must be of type array, null given\"\n\
+         [\"1\",\"2\",\"3\"]\n[1,2,3]\n[1,2,3]\n6\n[1,2,3]\n[1,1,2,3]\n6\n"
+    );
+}
+
 /// `[&$this->pauseExpiry, ..., &$this->remaining, &$this->info]` (symfony/http-client's
 /// `NativeResponse::open()`) shares a `float`, a `?int` and an `array` property with the literal:
 /// writes through the slots reach the properties, and a by-value destructure copies them. Only

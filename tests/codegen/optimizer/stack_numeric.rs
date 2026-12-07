@@ -72,6 +72,8 @@ fn run_with_oracle(source: &str, php_source: &str, optimized: bool) -> (String, 
     fs::write(&path, source).unwrap();
     let mut command = elephc_cli_command(&dir);
     command.args(["--heap-debug", "--gc-stats"]);
+    // Runtime diagnostics stay on stderr, apart from the program output compared below.
+    command.args(["--ini", "display_errors=stderr"]);
     if !optimized {
         command.arg("--no-ir-opt");
     }

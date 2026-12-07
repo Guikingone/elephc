@@ -68,10 +68,16 @@ pub(super) fn lower_echo(ctx: &mut LoweringContext<'_, '_>, expr: &Expr, span: S
     }
     // An array echoes as "Array" after php's "Array to string conversion" warning, which names
     // the echo's own file and line: the instruction publishes its site like any warning raiser.
+    // A boxed value decides at run time, and may hold that array or a NAN float (php 8.5 warns
+    // "unexpected NAN value was coerced to string"), so it names its own site too.
     let mut effects = Op::EchoValue.default_effects();
     if matches!(
         ctx.builder.value_php_type(value.value).codegen_repr(),
-        PhpType::Array(_) | PhpType::AssocArray { .. } | PhpType::Iterable
+        PhpType::Array(_)
+            | PhpType::AssocArray { .. }
+            | PhpType::Iterable
+            | PhpType::Mixed
+            | PhpType::Union(_)
     ) {
         effects |= crate::ir::Effects::MAY_WARN;
     }

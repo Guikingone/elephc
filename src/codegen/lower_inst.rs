@@ -286,7 +286,49 @@ pub(super) fn lower_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId) 
             | Op::DynamicPropUnset
     ) {
         objects::emit_closure_scope_gate(ctx, &inst)?;
+        let owners = objects::hidden_private_scope_owners(ctx, inst)?;
+        if !owners.is_empty() {
+            return lower_per_runtime_scope(ctx, inst_id, inst, &owners);
+        }
     }
+    lower_instruction_by_op(ctx, inst_id, inst)
+}
+
+/// Lowers a property access of a runtime-scoped closure once per class that owns a HIDDEN private
+/// slot of the accessed name, plus the ordinary lowering.
+///
+/// `class A { private $d; } class B extends A { private $d; }` gives a `B` object two `d` slots,
+/// and a closure bound with scope `A` must reach A's. Which slot is decided by the scope stamped at
+/// run time, so each branch lowers the access as if lexically inside that class
+/// (`FunctionContext::scope_override`) and the unmatched scopes keep the permissive resolution.
+fn lower_per_runtime_scope(
+    ctx: &mut FunctionContext<'_>,
+    inst_id: InstId,
+    inst: &Instruction,
+    owners: &[&str],
+) -> Result<()> {
+    let done = ctx.next_label("scope_split_done");
+    for owner in owners {
+        let next = ctx.next_label("scope_split_next");
+        objects::emit_branch_unless_scope_is(ctx, owner, &next)?;
+        ctx.scope_override = ctx.module.class_infos.get_key_value(*owner).map(|(name, _)| name.as_str());
+        let lowered = lower_instruction_by_op(ctx, inst_id, inst);
+        ctx.scope_override = None;
+        lowered?;
+        abi::emit_jump(ctx.emitter, &done);
+        ctx.emitter.label(&next);
+    }
+    lower_instruction_by_op(ctx, inst_id, inst)?;
+    ctx.emitter.label(&done);
+    Ok(())
+}
+
+/// Lowers one EIR instruction by opcode.
+fn lower_instruction_by_op(
+    ctx: &mut FunctionContext<'_>,
+    inst_id: InstId,
+    inst: &Instruction,
+) -> Result<()> {
     match inst.op {
         Op::ConstI64 => lower_const_i64(ctx, &inst),
         Op::ConstF64 => floats::lower_const_f64(ctx, &inst),

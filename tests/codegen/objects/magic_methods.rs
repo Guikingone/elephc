@@ -1460,3 +1460,150 @@ var_dump($child->{$name});
     );
     assert_eq!(out, "string(4) \"text\"\nint(42)\nstring(8) \"declared\"\n");
 }
+
+/// Verifies the lazy-initialization idiom (a constructor `unset()`s a typed property that `__get`/`__set`
+/// fill) works for a receiver typed as the base class but built as a subclass with more properties, in a
+/// program whose dynamic-name writes make every class hash name-addressable: the guarded `__set` call must
+/// find the instance's own dynamic-property hash from its class, not from the static class's property count.
+/// Expected output is `php -n` 8.5.
+#[test]
+fn test_lazy_unset_typed_property_through_base_class_receiver_with_subclass_layout() {
+    let out = compile_and_run(
+        r#"<?php
+abstract class Base {
+    public mixed $payload;
+    public ?array $groups = null;
+    public function __construct(?array $groups = null, mixed $payload = null) {
+        unset($this->groups);
+        if (null !== $groups) { $this->groups = $groups; }
+        $this->payload = $payload;
+    }
+    public function __set(string $o, mixed $v): void { echo "set($o)\n"; if ('groups' === $o) { $this->groups = (array) $v; } }
+    public function __get(string $o): mixed { echo "get($o)\n"; if ('groups' === $o) { $this->groups = ['Default']; return $this->groups; } return null; }
+    public function __isset(string $o): bool { echo "isset($o)\n"; return 'groups' === $o; }
+    public function add(string $g): void {
+        if (null === $this->groups && \array_key_exists('groups', (array) $this)) { echo "null\n"; }
+        if (\in_array('Default', $this->groups) && !\in_array($g, $this->groups, true)) { $this->groups[] = $g; }
+    }
+}
+class Child extends Base {
+    public int $first = 4660;
+    public string $message = 'm';
+    public bool $flag = false;
+    public $extra;
+    public function __construct(?string $message = null, ?array $groups = null) {
+        parent::__construct($groups);
+        $this->message = $message ?? $this->message;
+    }
+}
+// Dynamic-name accesses make every class's property hash name-addressable, like a hydrator does.
+function hydrate(object $obj, array $props): void { $h = \Closure::bind(static function ($properties, $object) {
+    foreach ($properties as $name => $value) {
+        if (null === $value && 'message' === $name) { unset($object->$name); continue; }
+        $object->$name = $value;
+    }
+}, null, get_class($obj)); $h($props, $obj); }
+$a = new Child();
+$a->add('X');
+echo json_encode($a->groups), "\n";
+$b = new Child('hi', ['G']);
+$b->add('X');
+echo json_encode($b->groups), "\n";
+$c = new Child();
+hydrate($c, ['flag' => true]);
+echo json_encode($c->groups), json_encode($c->flag), "\n";
+$d = clone new Child();
+$d->add('Y');
+echo json_encode($d->groups), "\n";
+function read($o) { return $o->groups; }
+echo json_encode(read(new Child())), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        concat!(
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\",\"X\"]\n",
+            "set(groups)\n",
+            "[\"G\"]\n",
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\"]true\n",
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\",\"Y\"]\n",
+            "get(groups)\n",
+            "set(groups)\n",
+            "[\"Default\"]\n",
+        )
+    );
+}
+
+/// A class whose typed property is reference-promoted (some function binds `&$o->groups`) and then
+/// unset by the constructor, like Symfony's `Constraint::$groups` once a hydrator binds it.
+const LAZY_UNSET_REFERENCE_PROPERTY_CLASS: &str = r#"<?php
+class P {
+    public ?array $groups = null;
+    public function __construct() { unset($this->groups); }
+    public function __get(string $o): mixed { echo "get($o)\n"; $this->groups = ['D']; return $this->groups; }
+    public function __isset(string $o): bool { echo "isset($o)\n"; return false; }
+    public function __set(string $o, mixed $v): void { echo "set($o)\n"; $this->groups = (array) $v; }
+}
+function bindRef(P $o) { $r = &$o->groups; $r[] = 'ref'; return $r; }
+$w = new P(); $w->groups = ['w'];
+echo json_encode(bindRef($w)), "\n";
+"#;
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_read_goes_to_get() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$a = new P();
+echo json_encode($a->groups), "\n";
+echo json_encode($a->groups), "\n";
+"#));
+    assert_eq!(out, "set(groups)\n[\"w\",\"ref\"]\nget(groups)\nset(groups)\n[\"D\"]\n[\"D\"]\n");
+}
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_isset_and_write() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$b = new P();
+var_dump(isset($b->groups));
+$c = new P();
+$c->groups = ['c'];
+echo json_encode($c->groups), "\n";
+"#));
+    assert_eq!(out, "set(groups)\n[\"w\",\"ref\"]\nisset(groups)\nbool(false)\nset(groups)\n[\"c\"]\n");
+}
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_clone_and_absent_views() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$d = new P();
+$e = clone $d;
+echo json_encode($e->groups), "\n";
+$f = new P();
+var_dump((array) $f);
+echo json_encode($f), "\n";
+print_r(get_object_vars($f));
+"#));
+    assert_eq!(
+        out,
+        concat!(
+            "set(groups)\n[\"w\",\"ref\"]\n",
+            "get(groups)\nset(groups)\n[\"D\"]\n",
+            "array(0) {\n}\n{}\nArray\n(\n)\n",
+        )
+    );
+}
+
+#[test]
+fn test_lazy_unset_reference_promoted_typed_property_rebound_after_reassignment() {
+    let out = compile_and_run(&format!("{}{}", LAZY_UNSET_REFERENCE_PROPERTY_CLASS, r#"
+$g = new P();
+$g->groups = ['again'];
+echo json_encode(bindRef($g)), "\n";
+"#));
+    assert_eq!(out, "set(groups)\n[\"w\",\"ref\"]\nset(groups)\n[\"again\",\"ref\"]\n");
+}

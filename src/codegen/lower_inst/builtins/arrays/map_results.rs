@@ -113,9 +113,12 @@ pub(super) fn finish_array_map_result(
         ArrayMapTarget::Boxed => {
             let valid = ctx.next_label("array_map_boxed_valid");
             abi::emit_branch_if_int_result_nonzero(ctx.emitter, &valid);
-            crate::codegen::lower_inst::exceptions::emit_type_error(
-                ctx, "array_map(): Argument #2 ($array) must be of type array",
-            );
+            let source = inst.operands.get(1).copied().ok_or_else(|| {
+                CodegenIrError::invalid_module("array_map expects a callback and an array operand")
+            })?;
+            super::union_type_guard::emit_boxed_array_operand_type_error(
+                ctx, source, "array_map(): Argument #2 ($array)",
+            )?;
             ctx.emitter.label(&valid);
             box_hash_result_for_mixed_builtin(ctx, inst, &PhpType::Mixed);
         }

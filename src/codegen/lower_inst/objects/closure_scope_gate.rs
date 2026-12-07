@@ -209,6 +209,114 @@ pub(in crate::codegen::lower_inst) fn emit_closure_scope_gate(
     Ok(())
 }
 
+/// Returns the classes owning a private slot that a descendant's same-named declaration HIDES,
+/// for the property a runtime-scoped closure body accesses (every such class when the name is a
+/// runtime value). Empty for any other instruction and for a body without a runtime scope.
+pub(in crate::codegen::lower_inst) fn hidden_private_scope_owners<'a>(
+    ctx: &FunctionContext<'a>,
+    inst: &Instruction,
+) -> Result<Vec<&'a str>> {
+    if ctx.local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL).is_none() {
+        return Ok(Vec::new());
+    }
+    let wanted: Option<String> = match inst.op {
+        IrOp::PropGet | IrOp::PropSet | IrOp::PropUnset | IrOp::PropGetForWrite => {
+            if !matches!(inst.immediate, Some(Immediate::Data(_))) {
+                return Ok(Vec::new());
+            }
+            Some(property_name_immediate(ctx, inst)?.to_string())
+        }
+        IrOp::DynamicPropGet | IrOp::DynamicPropSet | IrOp::DynamicPropUnset => {
+            let name = expect_operand(inst, 1)?;
+            if ctx.value_php_type(name)?.codegen_repr() != PhpType::Str {
+                return Ok(Vec::new());
+            }
+            const_string_operand(ctx, name)?.map(|literal| literal.to_string())
+        }
+        _ => return Ok(Vec::new()),
+    };
+    let module: &'a crate::ir::Module = ctx.module;
+    let mut owners: Vec<&'a str> = Vec::new();
+    for (class_name, info) in &module.class_infos {
+        for (index, (slot_name, _)) in info.properties.iter().enumerate() {
+            if wanted.as_deref().is_some_and(|name| name != slot_name) {
+                continue;
+            }
+            if !info.property_slot_is_hidden(index) {
+                continue;
+            }
+            let (_, owner) = info.property_slot_owner(index, class_name);
+            if let Some((owner_name, _)) = module.class_infos.get_key_value(owner) {
+                if !owners.contains(&owner_name.as_str()) {
+                    owners.push(owner_name.as_str());
+                }
+            }
+        }
+    }
+    owners.sort_unstable();
+    Ok(owners)
+}
+
+/// Branches to `next` unless the closure's EFFECTIVE scope is `class_name`: the stamped one, else
+/// the lexical class. Clobbers the first scratch argument register only.
+pub(in crate::codegen::lower_inst) fn emit_branch_unless_scope_is(
+    ctx: &mut FunctionContext<'_>,
+    class_name: &str,
+    next: &str,
+) -> Result<()> {
+    let Some(scope_slot) = ctx.local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL) else {
+        return Ok(());
+    };
+    let owner_id = ctx
+        .module
+        .class_infos
+        .get(class_name)
+        .map_or(-1, |class| class.class_id as i64);
+    let lexical = ctx.lexical_class_id();
+    let scope_reg = match ctx.emitter.target.arch {
+        Arch::AArch64 => "x3",
+        Arch::X86_64 => "rcx",
+    };
+    let have = ctx.next_label("scope_split_have");
+    let fallback = format!("{have}_fallback");
+    let interpreted = format!("{have}_interpreted");
+    let scope_offset = ctx.local_offset(scope_slot)?;
+    abi::load_at_offset(ctx.emitter, scope_reg, scope_offset);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cmp {scope_reg}, #0"));           // 0 = no run-time scope was stamped
+            ctx.emitter.instruction(&format!("b.eq {fallback}"));               // use the lexical scope
+            ctx.emitter.instruction(&format!("b.lt {interpreted}"));            // an interpreted class's name token
+            ctx.emitter.instruction(&format!("sub {scope_reg}, {scope_reg}, #1")); // undo the +1 encoding: the bound class id
+            ctx.emitter.instruction(&format!("b {have}"));                      // scope ready
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {scope_reg}, {scope_reg}")); // 0 = no run-time scope was stamped
+            ctx.emitter.instruction(&format!("je {fallback}"));                 // use the lexical scope
+            ctx.emitter.instruction(&format!("js {interpreted}"));              // an interpreted class's name token
+            ctx.emitter.instruction(&format!("sub {scope_reg}, 1"));            // undo the +1 encoding: the bound class id
+            ctx.emitter.instruction(&format!("jmp {have}"));                    // scope ready
+        }
+    }
+    ctx.emitter.label(&interpreted);
+    abi::emit_load_int_immediate(ctx.emitter, scope_reg, -1);
+    abi::emit_jump(ctx.emitter, &have);
+    ctx.emitter.label(&fallback);
+    abi::emit_load_int_immediate(ctx.emitter, scope_reg, lexical);
+    ctx.emitter.label(&have);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cmp {scope_reg}, #{owner_id}"));  // is the effective scope this class?
+            ctx.emitter.instruction(&format!("b.ne {next}"));                   // no: try the next owner
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("cmp {scope_reg}, {owner_id}"));   // is the effective scope this class?
+            ctx.emitter.instruction(&format!("jne {next}"));                    // no: try the next owner
+        }
+    }
+    Ok(())
+}
+
 /// Throws `Cannot access <visibility> property <RuntimeClass>::$<name>` and never returns.
 ///
 /// Expects the 32-byte staging block `emit_closure_scope_gate` pushed: the name pair on top and

@@ -162,6 +162,13 @@ pub(super) fn lower_lazy_isset_operand(
     ctx: &mut LoweringContext<'_, '_>,
     arg: &Expr,
 ) -> Option<LoweredValue> {
+    // A packed or extern record field is read in place: it is never missing or uninitialized, so
+    // the plain read answers.
+    if let ExprKind::PropertyAccess { object, .. } = &arg.kind {
+        if super::assoc_array_literals::record_class_of_expr(ctx, object).is_some() {
+            return None;
+        }
+    }
     match &arg.kind {
         // No syntactic gate on the receiver. A pre-lowering guess types every user call `int`
         // (`infer_expr_type_syntactic`), so `isset(f()['k'])` used to be refused here and fall
@@ -331,6 +338,11 @@ pub(super) fn lower_lazy_empty(
 pub(super) fn lower_lazy_empty_without_native(
     ctx: &mut LoweringContext<'_, '_>, name: &str, args: &[Expr], expr: &Expr,
 ) -> Option<LoweredValue> {
+    if let ExprKind::PropertyAccess { object, .. } = &args[0].kind {
+        if super::assoc_array_literals::record_class_of_expr(ctx, object).is_some() {
+            return None;
+        }
+    }
     if let ExprKind::ArrayAccess { array, index } = &args[0].kind {
         // The receiver is read ONCE and judged by the type it lowers to. `$this`, a property
         // and a call or `new` result only get that type by being lowered (#1448), and even a

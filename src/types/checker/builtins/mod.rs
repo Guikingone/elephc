@@ -253,6 +253,56 @@ impl Checker {
         Ok(())
     }
 
+    /// The spans of the `iterable` arguments written at array-only parameters of builtin `name`.
+    fn iterable_array_argument_spans(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        env: &TypeEnv,
+    ) -> Vec<crate::span::Span> {
+        let Some(def) = crate::builtins::registry::lookup(name) else { return Vec::new() };
+        let mut spans = Vec::new();
+        for (index, arg) in args.iter().enumerate() {
+            if crate::builtins::registry::is_array_only_arg(def, index, args.len())
+                && matches!(self.infer_type(arg, env), Ok(PhpType::Iterable))
+            {
+                spans.push(arg.span);
+            }
+        }
+        spans
+    }
+
+    /// Records the array-only arguments whose static type is not a proven array.
+    ///
+    /// php raises `TypeError` when such a call runs (`array_map($f, $mixedHoldingAnIterator)`).
+    /// The optimizer's exception flow reads these sites like the scalar binding verdicts, so a
+    /// `catch (TypeError)` survives exactly around the calls that can raise it, and an operand
+    /// already typed as an array keeps the call and its `try` elidable.
+    fn record_array_operand_rejection_sites(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        env: &TypeEnv,
+    ) {
+        let Some(def) = elephc_builtin_contract::lookup(&crate::names::php_symbol_key(
+            name.trim_start_matches('\\'),
+        )) else {
+            return;
+        };
+        for (index, arg) in args.iter().enumerate() {
+            if !crate::builtins::registry::contract_has_array_only_arg(def, index, args.len()) {
+                continue;
+            }
+            let proven_array = matches!(
+                self.infer_type(arg, env).map(|ty| ty.codegen_repr()),
+                Ok(PhpType::Array(_) | PhpType::AssocArray { .. })
+            );
+            if !proven_array {
+                self.binding_type_error_sites.insert(arg.span);
+            }
+        }
+    }
+
     /// Type-checks a PHP builtin function call, returning the inferred return type or `None` if unhandled.
     pub fn check_builtin(
         &mut self,
@@ -557,7 +607,34 @@ impl Checker {
                 span,
                 env,
             };
-            let ret = check(&mut cx)?;
+            let ret = match check(&mut cx) {
+                Ok(ret) => ret,
+                Err(error) => {
+                    // php runs an array builtin on an `iterable` argument: an array works and a
+                    // Traversable raises a `TypeError` when the call runs. A hook that refused
+                    // the `iterable` operand is re-run with those arguments typed `mixed`, the
+                    // gradual operand every array builtin accepts; lowering adds the run-time
+                    // guard (`box_iterable_array_operands`).
+                    let iterable_spans = self.iterable_array_argument_spans(name, args, env);
+                    if iterable_spans.is_empty() {
+                        return Err(error);
+                    }
+                    self.iterable_as_mixed_spans.extend(iterable_spans.iter().copied());
+                    let mut cx = crate::builtins::spec::BuiltinCheckCtx {
+                        checker: self,
+                        name,
+                        args,
+                        argument_plan: builtin_arg_plan.as_ref(),
+                        span,
+                        env,
+                    };
+                    let retried = check(&mut cx);
+                    for span in &iterable_spans {
+                        self.iterable_as_mixed_spans.remove(span);
+                    }
+                    retried.map_err(|_| error)?
+                }
+            };
             {
                 // A callback written as an assignment -- `array_any($tags, $closure = function
                 // (array $tag) { ... })` (Symfony monolog-bundle `AddProcessorsPass`), reusing
@@ -572,6 +649,7 @@ impl Checker {
                     }
                 }
             }
+            self.record_array_operand_rejection_sites(name, args, env);
             return Ok(Some(ret));
         }
 

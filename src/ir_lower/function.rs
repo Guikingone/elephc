@@ -81,7 +81,8 @@ pub(crate) fn lower_main(
         PhpType::Void,
     );
     function.flags.is_main = true;
-    let all_global_var_names = collect_global_var_names(program);
+    let mut all_global_var_names = collect_global_var_names(program);
+    drop_unboxable_widened_global_names(&mut all_global_var_names, program, &check_result.global_env);
     let mut function_global_names =
         crate::ir_lower::program::collect_function_global_names(program);
     crate::ir_lower::program::close_function_global_names_over_calls(
@@ -207,6 +208,30 @@ fn collect_global_var_names(statements: &[Stmt]) -> crate::fast_hash::FastSet<St
     }
     names.extend(usage.globals_keys);
     names
+}
+
+/// Keeps a top-level buffer, pointer or packed value in its frame slot.
+///
+/// A body that runs `eval` widens every top-level name into boxed `Mixed` global storage, but a
+/// buffer, a pointer and a packed record have no boxed form: boxing one and reading it back is a
+/// dead handle (`use of buffer after buffer_free()`). A name the program itself never declares
+/// `global` or reaches through `$GLOBALS` stays in its slot instead; eval still reaches it through
+/// the scope bridge, which refuses a value it cannot represent rather than inventing one.
+fn drop_unboxable_widened_global_names(
+    names: &mut crate::fast_hash::FastSet<String>, statements: &[Stmt], global_env: &TypeEnv,
+) {
+    let mut explicit = crate::global_decls::collect_declared_global_var_names(statements);
+    let mut usage = crate::ast_usage::Usage::default();
+    for stmt in statements {
+        usage.merge(crate::ast_usage::collect_stmt(stmt));
+    }
+    explicit.extend(usage.globals_keys);
+    names.retain(|name| {
+        explicit.contains(name)
+            || !global_env.get(name).is_some_and(|ty| {
+                matches!(ty.codegen_repr(), PhpType::Buffer(_) | PhpType::Packed(_) | PhpType::Pointer(_))
+            })
+    });
 }
 
 /// Lowers one user-defined function declaration into an EIR function.
@@ -2425,6 +2450,10 @@ fn lower_body_into_function(
         || eval_scope_reads.is_some() || property_initializers.is_some();
     ctx.by_ref_return = function_by_ref_return;
     ctx.runtime_global_bindings = crate::global_decls::collect_global_var_names(body);
+    if in_main {
+        let local_types = ctx.local_types.clone();
+        drop_unboxable_widened_global_names(&mut ctx.runtime_global_bindings, body, &local_types);
+    }
     ctx.reference_bound_statics =
         crate::ir_lower::static_refs::reference_bound_statics(body, ctx.functions);
     ctx.reassigned_statics = crate::ir_lower::static_refs::reassigned_statics(body);

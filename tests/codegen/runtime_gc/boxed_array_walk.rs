@@ -65,6 +65,8 @@ try {
 unset($items);
 echo "done";
 "#;
+    // php -n prints `propertymissed|done`: the promoted reference property binds the element and
+    // the walk completes; no Error is raised.
     let expected = "propertymissed|done";
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(source);
     assert!(out.success, "stdout={:?}\nstderr={}\n{assembly}", out.stdout, out.stderr);

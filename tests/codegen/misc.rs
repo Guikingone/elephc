@@ -1535,12 +1535,15 @@ echo '[', $value, ']';
 /// A displayed warning keeps PHP's leading newline and `in FILE on line N` suffix.
 #[test]
 fn warning_display_includes_leading_newline_and_location() {
+    // php CLI's `display_errors=1` shows the diagnostic on stdout, behind the leading newline.
+    elephc::codegen::set_ini_overrides(vec![("display_errors".to_string(), "1".to_string())]);
     let out = compile_and_run_with_heap_debug("<?php\n\necho $missing;\n");
+    elephc::codegen::set_ini_overrides(Vec::new());
     assert!(out.success, "stderr={}", out.stderr);
     let expected = "\nWarning: Undefined variable $missing in ";
-    assert!(out.stderr.starts_with(expected), "{}", out.stderr);
+    assert!(out.stdout.starts_with(expected), "{}", out.stdout);
     let line = out
-        .stderr
+        .stdout
         .lines()
         .find(|line| line.contains("Undefined variable $missing"))
         .expect("warning line");

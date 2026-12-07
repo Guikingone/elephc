@@ -683,6 +683,23 @@ pub(super) fn acquire_borrowed_return_value(
     if ctx.builder.value_defining_op(value.value) == Some(Op::LoadStaticLocal) {
         return crate::ir_lower::ownership::acquire_if_refcounted(ctx, value, Some(span));
     }
+    // A nominal-object return guard over a boxed gradual source hands back that very box, so a
+    // static's box reaches the caller unretained the same way: `static $c; return $c;` under `?C`
+    // freed the cache once the caller released the result.
+    if ctx.builder.value_defining_op(value.value) == Some(Op::RuntimeCall)
+        && ctx
+            .builder
+            .value_defining_instruction(value.value)
+            .is_some_and(|inst| {
+                matches!(inst.immediate, Some(Immediate::NominalObject { .. }))
+                    && inst.operands.first().is_some_and(|source| {
+                        ctx.builder.value_defining_op(*source) == Some(Op::LoadStaticLocal)
+                    })
+            })
+        && ctx.builder.value_type(value.value) == IrType::Heap(crate::ir::IrHeapKind::Mixed)
+    {
+        return crate::ir_lower::ownership::acquire_if_refcounted(ctx, value, Some(span));
+    }
     let temporary = ctx.value_is_owning_temporary(value);
     let php_type = ctx.builder.value_php_type(value.value);
     if !ctx.by_ref_return && matches!(php_type.codegen_repr(), PhpType::Object(_)) {

@@ -756,6 +756,13 @@ impl Checker {
             }
             // An untyped static property list keeps whatever the callee writes into the element.
             ExprKind::StaticPropertyAccess { .. } => self.promote_static_ref_element_root(receiver),
+            // A `static` local the callee may bind an element of is promoted to hash storage by
+            // the by-reference edge; its slot persists across calls, so it must be a boxed cell
+            // whose representation is free to change instead of a typed `array<T>` one.
+            ExprKind::Variable(name) if self.static_local_names.contains(name) => {
+                self.request_cell_widening(name);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

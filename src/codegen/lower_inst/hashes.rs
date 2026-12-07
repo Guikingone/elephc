@@ -1649,6 +1649,13 @@ fn materialize_hash_value_aarch64(
             ctx.load_value_to_reg(value, "x3")?;
             ctx.emitter.instruction("mov x4, xzr");                             // scalar associative-array payloads leave the high value word empty
         }
+        // A nullable inline scalar (`$map['k']++` steps through one) narrows into int storage
+        // as an int operand does: null is zero, the payload word is the integer.
+        PhpType::TaggedScalar if storage_value_ty.codegen_repr() == PhpType::Int => {
+            super::call_operands::resolve_int_operand_to_result(ctx, value, "hash_set value")?;
+            ctx.emitter.instruction("mov x3, x0");                              // pass the narrowed integer payload as the hash value low word
+            ctx.emitter.instruction("mov x4, xzr");                             // scalar associative-array payloads leave the high value word empty
+        }
         PhpType::Callable => {
             ctx.load_value_to_result(value)?;
             retain_hash_refcounted_value_if_borrowed(ctx, value, value_ty)?;
@@ -1702,6 +1709,13 @@ fn materialize_hash_value_x86_64(
         | PhpType::Pointer(_)
         | PhpType::Buffer(_) => {
             ctx.load_value_to_reg(value, "rcx")?;
+            ctx.emitter.instruction("xor r8, r8");                              // scalar associative-array payloads leave the high value word empty
+        }
+        // A nullable inline scalar (`$map['k']++` steps through one) narrows into int storage
+        // as an int operand does: null is zero, the payload word is the integer.
+        PhpType::TaggedScalar if storage_value_ty.codegen_repr() == PhpType::Int => {
+            super::call_operands::resolve_int_operand_to_result(ctx, value, "hash_set value")?;
+            ctx.emitter.instruction("mov rcx, rax");                            // pass the narrowed integer payload as the hash value low word
             ctx.emitter.instruction("xor r8, r8");                              // scalar associative-array payloads leave the high value word empty
         }
         PhpType::Callable => {
@@ -2398,6 +2412,24 @@ fn emit_hash_get_mixed_for_write_aarch64(
     ctx.emitter.instruction(&format!("b {}", done));                            // skip the already-boxed retain path
     ctx.emitter.label(&boxed);
     ctx.emitter.instruction("mov x0, x1");                                      // load the boxed Mixed pointer stored in the hash entry
+    // An element reference marker `{12|13, storage, source_tag}` over a boxed Mixed cell is
+    // followed to the cell's own box: the nested write must land in the variable the element
+    // aliases, and a write fetched through the marker itself was dropped.
+    let plain = ctx.next_label("hash_get_write_plain");
+    let marker = ctx.next_label("hash_get_write_marker");
+    ctx.emitter.instruction(&format!("cbz x0, {}", plain));                     // an empty entry has no marker tag to read
+    ctx.emitter.instruction("ldr x9, [x0]");                                    // inspect the stored box's tag
+    ctx.emitter.instruction(&format!("cmp x9, #{}", ARRAY_GLOBAL_REF_CELL_TAG)); // is it an owning global reference marker?
+    ctx.emitter.instruction(&format!("b.eq {}", marker));                       // follow the marker to the referenced cell
+    ctx.emitter.instruction(&format!("cmp x9, #{}", ARRAY_LOCAL_REF_CELL_TAG)); // is it an owning local reference marker?
+    ctx.emitter.instruction(&format!("b.ne {}", plain));                        // ordinary boxes are retained as they stand
+    ctx.emitter.label(&marker);
+    ctx.emitter.instruction("ldr x9, [x0, #16]");                              // load the runtime tag of the referenced storage
+    ctx.emitter.instruction("cmp x9, #7");                                      // does the referenced storage hold a boxed Mixed?
+    ctx.emitter.instruction(&format!("b.ne {}", plain));                        // typed storage keeps the marker for its own writers
+    ctx.emitter.instruction("ldr x9, [x0, #8]");                                // load the referenced storage address
+    ctx.emitter.instruction("ldr x0, [x9]");                                    // borrow the box every alias of the variable shares
+    ctx.emitter.label(&plain);
     abi::emit_incref_if_refcounted(ctx.emitter, &PhpType::Mixed);
     ctx.emitter.label(&done);
     Ok(())
@@ -2433,6 +2465,23 @@ fn emit_hash_get_mixed_for_write_x86_64(
     ctx.emitter.instruction(&format!("jmp {}", done));                          // skip the already-boxed retain path
     ctx.emitter.label(&boxed);
     ctx.emitter.instruction("mov rax, rdi");                                    // load the boxed Mixed pointer stored in the hash entry
+    // Follow an element reference marker over a boxed Mixed cell to the cell's own box, as the
+    // AArch64 form does: a nested write fetched through the marker itself was dropped.
+    let plain = ctx.next_label("hash_get_write_plain");
+    let marker = ctx.next_label("hash_get_write_marker");
+    ctx.emitter.instruction("test rax, rax");                                   // an empty entry has no marker tag to read
+    ctx.emitter.instruction(&format!("jz {}", plain));                          // skip the marker inspection for it
+    ctx.emitter.instruction("mov r10, QWORD PTR [rax]");                        // inspect the stored box's tag
+    ctx.emitter.instruction(&format!("cmp r10, {}", ARRAY_GLOBAL_REF_CELL_TAG)); // is it an owning global reference marker?
+    ctx.emitter.instruction(&format!("je {}", marker));                         // follow the marker to the referenced cell
+    ctx.emitter.instruction(&format!("cmp r10, {}", ARRAY_LOCAL_REF_CELL_TAG)); // is it an owning local reference marker?
+    ctx.emitter.instruction(&format!("jne {}", plain));                         // ordinary boxes are retained as they stand
+    ctx.emitter.label(&marker);
+    ctx.emitter.instruction("cmp QWORD PTR [rax + 16], 7");                     // does the referenced storage hold a boxed Mixed?
+    ctx.emitter.instruction(&format!("jne {}", plain));                         // typed storage keeps the marker for its own writers
+    ctx.emitter.instruction("mov r10, QWORD PTR [rax + 8]");                    // load the referenced storage address
+    ctx.emitter.instruction("mov rax, QWORD PTR [r10]");                        // borrow the box every alias of the variable shares
+    ctx.emitter.label(&plain);
     abi::emit_incref_if_refcounted(ctx.emitter, &PhpType::Mixed);
     ctx.emitter.label(&done);
     Ok(())
@@ -2701,6 +2750,10 @@ fn require_supported_hash_value(
             PhpType::Int | PhpType::Bool | PhpType::Float | PhpType::Str
         )
     {
+        return Ok(value_ty);
+    }
+    // A nullable inline scalar narrows into an int entry (see `materialize_hash_value_*`).
+    if value_ty == PhpType::TaggedScalar && storage_value_ty.codegen_repr() == PhpType::Int {
         return Ok(value_ty);
     }
     if hash_refcounted_value_matches_storage(&value_ty, storage_value_ty) {

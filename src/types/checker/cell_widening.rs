@@ -116,6 +116,35 @@ impl Checker {
             || self.current_capture_refs.contains(name)
     }
 
+    /// Returns whether `name` is, or is `=&`-aliased to, the by-reference variadic parameter of the
+    /// body. That parameter's slot holds the raw array of the callers' reference markers, which is
+    /// the ABI and cannot become a boxed cell, so a group containing it keeps its typed cells.
+    fn cell_group_has_ref_variadic(&self, name: &str) -> bool {
+        let Some(variadic) = self.current_ref_variadic.as_deref() else {
+            return false;
+        };
+        let scope = &self.current_loop_storage_scope;
+        let mut seen = vec![name.to_string()];
+        let mut index = 0;
+        while index < seen.len() {
+            let current = seen[index].clone();
+            index += 1;
+            if current == variadic {
+                return true;
+            }
+            for (pair_scope, a, b) in &self.ref_alias_pairs {
+                if pair_scope != scope {
+                    continue;
+                }
+                let other = if *a == current { b } else if *b == current { a } else { continue };
+                if !seen.contains(other) {
+                    seen.push(other.clone());
+                }
+            }
+        }
+        false
+    }
+
     /// Returns whether `name`'s cell is already forced boxed `Mixed` in the current scope.
     pub(crate) fn cell_is_forced_mixed(&self, name: &str) -> bool {
         !self.forced_mixed_cells.is_empty()
@@ -128,6 +157,7 @@ impl Checker {
     pub(crate) fn cell_can_widen(&self, name: &str) -> bool {
         self.cell_widen_walkers > 0
             && !self.strict_locals
+            && !self.cell_group_has_ref_variadic(name)
             && self.name_is_fixed_cell(name)
             && !self.cell_is_forced_mixed(name)
             && !self

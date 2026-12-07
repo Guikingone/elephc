@@ -617,6 +617,17 @@ pub(super) fn lower_argument_mixed_to_scalar(
     // declaration line, so that site is published for the arms and the caller's put back after.
     let site_symbol = abi::php_site_symbol(&ctx.emitter.target);
     emit_publish_declaration_site(ctx, &site_symbol, declaration.as_ref());
+    let failure = BindingFailure {
+        input,
+        thunk: argument_message_thunk(ctx, inst),
+        site_symbol: site_symbol.clone(),
+        call_site_record: super::core_builtins::site_record_label(ctx, inst),
+        declaration: declaration.clone(),
+        prefix_label: prefix_label.clone(),
+        prefix_len,
+        trace_operands: inst.operands.iter().skip(1).copied().collect(),
+        failing_index: argument_message_failing_index(ctx, inst),
+    };
     let done = ctx.next_label("arg_mixed_scalar_done");
     let l_int = ctx.next_label("arg_mixed_scalar_int");
     let l_float = ctx.next_label("arg_mixed_scalar_float");
@@ -640,7 +651,7 @@ pub(super) fn lower_argument_mixed_to_scalar(
     emit_mixed_tag_branch(ctx, tag_reg, 10, &l_callable);
     // Any other tag is an object: its class name is the type word php prints.
     emit_move_reg(ctx, tag_reg, lo_reg);
-    emit_throw_param_type_error_object(ctx, &prefix_label, prefix_len, &tail);
+    emit_binding_failure(ctx, &failure, None, &tail);
     // int / bool: the payload is the integer value (widened for a float parameter).
     ctx.emitter.label(&l_int);
     if float_param {
@@ -660,7 +671,7 @@ pub(super) fn lower_argument_mixed_to_scalar(
     }
     abi::emit_jump(ctx.emitter, &done);
     ctx.emitter.label(&l_float_fail);
-    emit_throw_param_type_error(ctx, &prefix_label, prefix_len, "float", &tail);
+    emit_binding_failure(ctx, &failure, Some("float"), &tail);
     // string: a numeric one converts, anything else is refused.
     ctx.emitter.label(&l_string);
     let (string_ptr_reg, string_len_reg) = abi::string_result_regs(ctx.emitter);
@@ -682,15 +693,15 @@ pub(super) fn lower_argument_mixed_to_scalar(
     }
     abi::emit_jump(ctx.emitter, &done);
     ctx.emitter.label(&l_string_fail);
-    emit_throw_param_type_error(ctx, &prefix_label, prefix_len, "string", &tail);
+    emit_binding_failure(ctx, &failure, Some("string"), &tail);
     ctx.emitter.label(&l_null);
-    emit_throw_param_type_error(ctx, &prefix_label, prefix_len, "null", &tail);
+    emit_binding_failure(ctx, &failure, Some("null"), &tail);
     ctx.emitter.label(&l_array);
-    emit_throw_param_type_error(ctx, &prefix_label, prefix_len, "array", &tail);
+    emit_binding_failure(ctx, &failure, Some("array"), &tail);
     ctx.emitter.label(&l_resource);
-    emit_throw_param_type_error(ctx, &prefix_label, prefix_len, "resource", &tail);
+    emit_binding_failure(ctx, &failure, Some("resource"), &tail);
     ctx.emitter.label(&l_callable);
-    emit_throw_param_type_error(ctx, &prefix_label, prefix_len, "Closure", &tail);
+    emit_binding_failure(ctx, &failure, Some("Closure"), &tail);
     ctx.emitter.label(&done);
     emit_restore_declaration_site(ctx, &site_symbol, declaration.as_ref());
     store_if_result(ctx, inst)
@@ -764,6 +775,166 @@ pub(super) fn emit_restore_declaration_site(
     abi::emit_load_temporary_stack_slot(ctx.emitter, scratch, 0);
     abi::emit_store_reg_to_symbol(ctx.emitter, scratch, site_symbol, 0);
     abi::emit_release_temporary_stack(ctx.emitter, 16);
+}
+
+/// Where a failed `ArgumentMixedTo*` binding raises its `TypeError` from.
+struct BindingFailure {
+    input: crate::ir::ValueId,
+    /// The generated function that raises from the callee's frame (named last in the message
+    /// immediate), or `None` for a throw in the caller.
+    thunk: Option<String>,
+    site_symbol: String,
+    /// The `{file, line}` record of the binding call, published before the thunk is entered.
+    call_site_record: Option<String>,
+    declaration: Option<(String, u64)>,
+    prefix_label: String,
+    prefix_len: usize,
+    /// The call's other arguments (boxed) the thunk's frame lists, in parameter order without
+    /// the failing one, and the failing operand's own position among them.
+    trace_operands: Vec<crate::ir::ValueId>,
+    failing_index: usize,
+}
+
+/// The position of the failing operand in a call-wide trace (field 6 of the message immediate).
+fn argument_message_failing_index(ctx: &FunctionContext<'_>, inst: &Instruction) -> usize {
+    let Some(crate::ir::Immediate::Data(data_id)) = inst.immediate.clone() else {
+        return 0;
+    };
+    ctx.module
+        .data
+        .strings
+        .get(data_id.as_raw() as usize)
+        .and_then(|message| message.split('\u{1}').nth(5))
+        .and_then(|index| index.parse().ok())
+        .unwrap_or(0)
+}
+
+/// The binding-error thunk named after the declaration site in an argument message immediate.
+fn argument_message_thunk(ctx: &FunctionContext<'_>, inst: &Instruction) -> Option<String> {
+    let crate::ir::Immediate::Data(data_id) = inst.immediate.clone()? else {
+        return None;
+    };
+    let message = ctx.module.data.strings.get(data_id.as_raw() as usize)?;
+    message
+        .split('\u{1}')
+        .nth(4)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+/// Whether an argument-binding op's message immediate names a callee-framed thunk.
+pub(in crate::codegen) fn argument_binding_has_thunk(
+    ctx: &FunctionContext<'_>,
+    inst: &Instruction,
+) -> bool {
+    argument_message_thunk(ctx, inst).is_some()
+}
+
+/// Raises a refused union-parameter binding from the callee's frame (the shared guard helper only
+/// judged the value: see `lower_argument_mixed_to_union`).
+pub(in crate::codegen) fn emit_union_binding_refusal(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    prefix: &str,
+    tail: &str,
+    declaration: Option<&(String, u64)>,
+    site_symbol: &str,
+) -> Result<()> {
+    let input = *inst.operands.first().ok_or_else(|| {
+        CodegenIrError::unsupported("argument_mixed_to_union without operand".to_string())
+    })?;
+    let (prefix_label, prefix_len) = ctx.data.add_string(prefix.as_bytes());
+    let failure = BindingFailure {
+        input,
+        thunk: argument_message_thunk(ctx, inst),
+        site_symbol: site_symbol.to_string(),
+        call_site_record: super::core_builtins::site_record_label(ctx, inst),
+        declaration: declaration.cloned(),
+        prefix_label,
+        prefix_len,
+        trace_operands: inst.operands.iter().skip(1).copied().collect(),
+        failing_index: argument_message_failing_index(ctx, inst),
+    };
+    emit_binding_failure(ctx, &failure, Some("mixed"), tail);
+    Ok(())
+}
+
+/// Raises the binding `TypeError` of a refused argument. With a thunk the callee's own frame
+/// raises it (php binds inside the callee), over the boxed operand, once the caller's php site is
+/// back; otherwise the caller throws `prefix + word + " given" + tail`, `word` being `None` for an
+/// object (its class name, read from the unboxed payload in the int-result register).
+fn emit_binding_failure(
+    ctx: &mut FunctionContext<'_>,
+    failure: &BindingFailure,
+    word: Option<&str>,
+    tail: &str,
+) {
+    if let Some(thunk) = &failure.thunk {
+        emit_restore_declaration_site(ctx, &failure.site_symbol, failure.declaration.as_ref());
+        // The thunk's frame names the line of the call that bound the argument.
+        if let Some(record) = &failure.call_site_record {
+            let scratch = abi::secondary_scratch_reg(ctx.emitter);
+            abi::emit_symbol_address(ctx.emitter, scratch, record);
+            abi::emit_store_reg_to_symbol(ctx.emitter, scratch, &failure.site_symbol, 0);
+        }
+        // The frame lists every argument: the others (already boxed) sit in their own positions.
+        let total = failure.trace_operands.len() + 1;
+        if total > 1 {
+            // The ordinary direct-call argument staging: registers first, then the stack, so the
+            // number of arguments is not bounded by the register count.
+            let mut others = failure.trace_operands.iter();
+            let ordered = (0..total)
+                .map(|position| {
+                    if position == failure.failing_index.min(total - 1) {
+                        (failure.input, true)
+                    } else {
+                        (*others.next().expect("one trace operand per other position"), false)
+                    }
+                })
+                .collect::<Vec<_>>();
+            // Each argument is staged as a boxed Mixed: the failing operand already is one, the
+            // others are boxed here, on the failure path only, so a call that binds pays nothing
+            // for the trace. The staged words then go out through the ordinary outgoing-argument
+            // assignment (registers, then the stack).
+            let types = vec![PhpType::Mixed; total];
+            let mut staged = true;
+            for (value, is_input) in &ordered {
+                let loaded = if *is_input {
+                    ctx.load_value_to_result(*value).map(|_| ())
+                } else {
+                    super::globals_constants::load_value_boxed_as_mixed(ctx, *value)
+                };
+                if loaded.is_err() {
+                    staged = false;
+                    break;
+                }
+                abi::emit_push_result_value(ctx.emitter, &PhpType::Mixed);
+            }
+            if staged {
+                let assignments = abi::build_outgoing_arg_assignments_for_target(
+                    ctx.emitter.target, &types, 0,
+                );
+                let overflow_bytes = abi::materialize_outgoing_args(ctx.emitter, &assignments);
+                let pad = super::call_operands::direct_call_stack_pad_bytes(ctx, overflow_bytes);
+                abi::emit_reserve_temporary_stack(ctx.emitter, pad);
+                abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(thunk));
+                abi::emit_release_temporary_stack(ctx.emitter, pad + overflow_bytes);
+                return;
+            }
+        } else {
+            let reg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+            if ctx.load_value_to_reg(failure.input, reg).is_ok() {
+                abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(thunk));
+                return;
+            }
+        }
+    }
+    match word {
+        Some(word) => {
+            emit_throw_param_type_error(ctx, &failure.prefix_label, failure.prefix_len, word, tail)
+        }
+        None => emit_throw_param_type_error_object(ctx, &failure.prefix_label, failure.prefix_len, tail),
+    }
 }
 
 /// Throws `prefix + word + " given" + tail` as a catchable `TypeError`.

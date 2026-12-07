@@ -4835,8 +4835,11 @@ fn var_dump_descriptor_rows(
     class_info: &ClassInfo,
     class_name: &str,
 ) -> Vec<VarDumpRow> {
-    let projection = builtin_reflection_dump_projection(class_info, class_name)
-        .or_else(|| var_dump_debug_info_projection(class_info));
+    // The builtin Reflection projection names the private backing slot on purpose (`name` is read
+    // from `__name`); only a USER `__debugInfo()` that reads one is refused below.
+    let builtin_projection = builtin_reflection_dump_projection(class_info, class_name);
+    let from_builtin = builtin_projection.is_some();
+    let projection = builtin_projection.or_else(|| var_dump_debug_info_projection(class_info));
     if let Some(projection) = projection {
         return projection
             .into_iter()
@@ -4848,7 +4851,7 @@ fn var_dump_descriptor_rows(
                 );
                 // Resolve the physical slot before filtering: a user property can shadow an
                 // inherited Reflection backing name without exposing the backing slot itself.
-                if is_reflection_backing_slot(metadata, owner_name, &prop_name) {
+                if !from_builtin && is_reflection_backing_slot(metadata, owner_name, &prop_name) {
                     return None;
                 }
                 Some(VarDumpRow {

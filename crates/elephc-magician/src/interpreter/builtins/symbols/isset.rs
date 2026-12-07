@@ -111,6 +111,7 @@ fn eval_isset_arg_quiet(
     }
     if let EvalExpr::LoadVar(name) = arg {
         let Some(value) = visible_scope_cell(context, scope, name) else {
+            eval_throw_if_unrepresentable(name, context, scope, values)?;
             return Ok(false);
         };
         return Ok(!values.is_null(value)?);

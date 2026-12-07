@@ -1025,6 +1025,7 @@ pub(super) fn emit_main_epilogue(ctx: &mut FunctionContext<'_>) {
     if ctx.uses_pcntl_signal_handlers() {
         abi::emit_call_label(ctx.emitter, "__rt_pcntl_release_handlers");
     }
+    emit_shutdown_destructor_order(ctx);
     emit_main_local_epilogue_cleanup(ctx);
     emit_main_static_local_cleanup(ctx);
     emit_main_global_epilogue_cleanup(ctx);
@@ -1217,6 +1218,87 @@ fn emit_main_static_local_cleanup(ctx: &mut FunctionContext<'_>) {
     }
 }
 
+/// Runs destructors in php's shutdown order, before any variable is released.
+///
+/// php-src `shutdown_destructors` destroys the plain object variables nothing else owns, last
+/// declared first, and then `zend_objects_store_call_destructors` runs every remaining
+/// destructor in creation order while all globals are still intact. Releasing the variables
+/// first order them first-declared first and showed each destructor globals already emptied.
+/// A variable another owner shares (a php reference, an alias, a cycle member) is left to the
+/// second step. A global cell that a `global` statement shares is a php reference and is not
+/// visited by the first step either.
+fn emit_shutdown_destructor_order(ctx: &mut FunctionContext<'_>) {
+    if !ctx.module.class_infos.values().any(|info| info.methods.contains_key("__destruct")) {
+        return;
+    }
+    ctx.emitter.comment("shutdown: destroy sole-owner variables newest first, then every destructor by handle");
+    let mut locals = main_cleanup_locals(ctx)
+        .into_iter()
+        .filter(|(name, slot, ty, _)| {
+            !name.starts_with("slot")
+                && !name.contains('#')
+                && !ctx.unwinding_cleanup
+                && ctx.ref_cell_state_offset(*slot).is_none()
+                && matches!(ty, PhpType::Object(_) | PhpType::Mixed)
+        })
+        .collect::<Vec<_>>();
+    locals.sort_by_key(|(_, slot, _, _)| std::cmp::Reverse(slot.as_raw()));
+    // php repeats the reverse walk while the symbol table keeps changing: a destructor may unset
+    // or add variables, which changes which objects are sole owners. A round that released
+    // nothing ends the loop.
+    let round = ctx.next_label("shutdown_sole_round");
+    ctx.emitter.label(&round);
+    abi::emit_store_zero_to_symbol(ctx.emitter, "_shutdown_released", 0);
+    for (name, _, ty, offset) in locals {
+        ctx.emitter.comment(&format!("shutdown sole owner ${}", name));
+        emit_shutdown_release_sole_object(ctx, ShutdownSlot::Frame(offset), ty == PhpType::Mixed);
+    }
+    let mut globals = ctx.module.data.global_names.clone();
+    globals.reverse();
+    for name in globals {
+        if ctx.module.extern_globals.contains_key(&name)
+            || crate::superglobals::is_superglobal(&name)
+            || matches!(name.as_str(), "argc" | "argv")
+            || ctx.shared.uses_shared_ref_cell(ctx.module, &name)
+        {
+            continue;
+        }
+        let symbol = ir_global_symbol(&name);
+        if !ctx.data.has_comm(&symbol) {
+            continue;
+        }
+        ctx.emitter.comment(&format!("shutdown sole owner global ${}", name));
+        emit_shutdown_release_sole_object(ctx, ShutdownSlot::Symbol(symbol), true);
+    }
+    abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), "_shutdown_released", 0);
+    abi::emit_branch_if_int_result_nonzero(ctx.emitter, &round);
+    abi::emit_call_label(ctx.emitter, "__rt_shutdown_call_destructors");
+    abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), "_exc_value", 0);
+    abi::emit_branch_if_int_result_nonzero(ctx.emitter, "__rt_throw_current");
+}
+
+/// Where a shutdown-visited variable lives.
+enum ShutdownSlot {
+    Frame(usize),
+    Symbol(String),
+}
+
+/// Calls `__rt_shutdown_release_sole_object` on one variable slot, then propagates a throw.
+fn emit_shutdown_release_sole_object(ctx: &mut FunctionContext<'_>, slot: ShutdownSlot, boxed: bool) {
+    let (address, flag) = match ctx.emitter.target.arch {
+        Arch::AArch64 => ("x0", "x1"),
+        Arch::X86_64 => ("rdi", "rsi"),
+    };
+    match slot {
+        ShutdownSlot::Frame(offset) => abi::emit_frame_slot_address(ctx.emitter, address, offset),
+        ShutdownSlot::Symbol(symbol) => abi::emit_symbol_address(ctx.emitter, address, &symbol),
+    }
+    abi::emit_load_int_immediate(ctx.emitter, flag, i64::from(boxed));
+    abi::emit_call_label(ctx.emitter, "__rt_shutdown_release_sole_object");
+    abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), "_exc_value", 0);
+    abi::emit_branch_if_int_result_nonzero(ctx.emitter, "__rt_throw_current");
+}
+
 /// Releases global symbol storage owned by the top-level EIR body before diagnostics.
 fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
     let mut globals = ctx.module.data.global_names.clone();
@@ -1227,7 +1309,10 @@ fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
             globals.push(name.to_string());
         }
     }
-    for name in globals {
+    // Pass 0 empties every shared global cell (payload destroyed, cell and slot kept), pass 1
+    // retires the cells: a destructor the first pass runs can still `global`-bind any later name
+    // and finds its live cell, instead of minting a fresh one over an already released slot.
+    for (pass, name) in (0..2).flat_map(|pass| globals.iter().map(move |name| (pass, name.clone()))) {
         if ctx.module.extern_globals.contains_key(&name) {
             continue;
         }
@@ -1251,13 +1336,28 @@ fn emit_main_global_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
             }
             ctx.data.add_comm(symbol.clone(), ty.codegen_repr().stack_size().max(8));
         }
+        let shared_cell = ctx.shared.uses_shared_ref_cell(ctx.module, &name);
+        if pass == 0 {
+            if shared_cell {
+                ctx.emitter.comment(&format!("epilogue empty global cell ${}", name));
+                abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), &symbol, 0);
+                abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_clear");
+            }
+            continue;
+        }
         ctx.emitter.comment(&format!("epilogue cleanup global ${}", name));
-        if ctx.shared.uses_shared_ref_cell(ctx.module, &name) {
+        if shared_cell {
             // Detach the slot before the release: the last share frees the value, and a
             // destructor it runs can bind `global $name`, which must not find the dying cell. That
             // binding creates a fresh cell, so release until the slot stays empty.
             emit_global_cell_release_loop(ctx, &symbol);
             shared_cells.push(symbol.clone());
+        } else if ty.is_refcounted() && !matches!(ty, PhpType::Str | PhpType::Callable) {
+            // The slot is emptied BEFORE the release: a destructor this release runs may read the
+            // global (`global $x;`), and it must see a null, not the block being freed.
+            abi::emit_load_symbol_to_result(ctx.emitter, &symbol, &ty);
+            abi::emit_store_zero_to_symbol(ctx.emitter, &symbol, 0);
+            abi::emit_decref_if_refcounted(ctx.emitter, &ty);
         } else {
             emit_static_symbol_value_cleanup(ctx, &symbol, &ty);
         }
@@ -1748,6 +1848,11 @@ fn emit_main_local_epilogue_cleanup(ctx: &mut FunctionContext<'_>) {
         ctx.emitter.comment("end the CLI request: release eval statics, finalize request-retained eval contexts");
         let release_statics = ctx.emitter.target.extern_symbol("__elephc_eval_release_request_statics");
         abi::emit_call_label(ctx.emitter, &release_statics);
+        // The global scopes just released held the last roots of eval-declared objects. One in a
+        // cycle is garbage from here, and only while its context still knows its class can its
+        // destructor run: the request reset below forgets every dynamic object. php destructs it at
+        // shutdown even under gc_disable(), which the explicit collection ignores.
+        emit_shutdown_cycle_collection(ctx.emitter);
         let symbol = ctx
             .emitter
             .target

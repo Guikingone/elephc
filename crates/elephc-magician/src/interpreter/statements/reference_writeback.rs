@@ -10,6 +10,21 @@
 
 use super::*;
 
+/// When a by-reference write reaches the caller's storage.
+///
+/// php decides whether a property reference outlived its call when the call returns. A write
+/// made DURING the call (`$v[0] = 5;` on the parameter) reaches the same writeback with the
+/// parameter's cell momentarily held by the write itself, which reads as "shared"; binding an
+/// escape alias then made every later `clone` share the property. The phase is passed down
+/// explicitly, so a destructor or nested call run by a writeback decides for itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::interpreter) enum WritebackPhase {
+    /// A write made while the callee is still running.
+    MidCall,
+    /// The writeback that follows the call's return.
+    Final,
+}
+
 /// Returns the calling-scope class when PHP's private-method shadowing rule
 /// selects it as the dispatch scope: `$obj->m()` from class scope S calls S's
 /// own private instance method `m` — never the receiver's override — when S
@@ -341,7 +356,9 @@ pub(in crate::interpreter) fn write_back_method_ref_args(
             // scope's CURRENT reference target names that storage. Writing it over the original
             // turned `Arr::set($config, 'a.b', 1)` into `$config = ['b' => 1]`.
             let target = method_scope.reference_target(param).unwrap_or(original_target);
-            write_back_method_ref_target(target, entry.cell(), context, values)?;
+            write_back_method_ref_target_in(
+                WritebackPhase::Final, target, entry.cell(), context, values,
+            )?;
         }
         write_back_method_variadic_ref_args(param, bound_arg, method_scope, context, values)?;
     }
@@ -433,6 +450,17 @@ pub(in crate::interpreter) fn write_back_method_ref_target(
     context: &mut ElephcEvalContext,
     values: &mut impl RuntimeValueOps,
 ) -> Result<(), EvalStatus> {
+    write_back_method_ref_target_in(WritebackPhase::MidCall, target, value, context, values)
+}
+
+/// Stores one by-reference result in the original caller-side target during `phase`.
+pub(in crate::interpreter) fn write_back_method_ref_target_in(
+    phase: WritebackPhase,
+    target: &EvalReferenceTarget,
+    value: RuntimeCellHandle,
+    context: &mut ElephcEvalContext,
+    values: &mut impl RuntimeValueOps,
+) -> Result<(), EvalStatus> {
     match target {
         EvalReferenceTarget::Variable { scope, name } => {
             // The defining activation has returned -- a closure's `use (&$x)` outliving the
@@ -458,7 +486,7 @@ pub(in crate::interpreter) fn write_back_method_ref_target(
             // the outer loop variable, and without this the inner write reached only that
             // variable's own local cell, never the array element it aliases.
             if let Some(nested_target) = scope.reference_target(name).cloned() {
-                write_back_method_ref_target(&nested_target, value, context, values)?;
+                write_back_method_ref_target_in(phase, &nested_target, value, context, values)?;
             }
             let stored = values.retain(value)?;
             for replaced in set_scope_cell(
@@ -500,6 +528,7 @@ pub(in crate::interpreter) fn write_back_method_ref_target(
             property,
             access_scope,
         } => write_back_method_object_property_ref_target(
+            phase,
             *object,
             property,
             access_scope.clone(),
@@ -795,6 +824,7 @@ fn write_back_method_nested_array_element_ref_target_value(
 
 /// Stores one by-reference method result in a caller-side object property.
 pub(super) fn write_back_method_object_property_ref_target(
+    phase: WritebackPhase,
     object: RuntimeCellHandle,
     property: &str,
     access_scope: ElephcEvalExecutionScope,
@@ -804,11 +834,22 @@ pub(super) fn write_back_method_object_property_ref_target(
 ) -> Result<(), EvalStatus> {
     let previous_scope = context.replace_execution_scope(access_scope);
     let result = (|| {
-        if values.supports_persistent_references() && values.is_reference(value)?
+        if phase == WritebackPhase::Final
+            && values.supports_persistent_references() && values.is_reference(value)?
             && values.reference_is_shared(value)?
             && super::property_reference_owners::bind_escaped_cell(object, property, value, context, values)?
         {
             return Ok(());
+        }
+        // The by-reference parameter's cell is private to the call (or the write is mid-call):
+        // nothing else shares it, so php stores a plain value in the property. Storing the cell
+        // itself left the property (and its native twin) holding a reference nothing else uses,
+        // and a later `clone` shared that cell, so writing the clone wrote the original.
+        if values.supports_persistent_references() && values.is_reference(value)? {
+            let plain = values.copy_value(value)?;
+            let result = eval_property_set_result(object, property, plain, context, values);
+            let released = eval_release_value(context, values, plain);
+            return result.and(released);
         }
         eval_property_set_result(object, property, value, context, values)
     })();

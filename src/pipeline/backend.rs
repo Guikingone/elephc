@@ -593,6 +593,7 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
         }
     }
 
+    crate::teardown::mark("output written");
     crate::progress::clear();
     timings.report();
     if let Some(warning) = dynamic_eval_capability_warning(

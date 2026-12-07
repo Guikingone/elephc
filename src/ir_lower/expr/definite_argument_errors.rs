@@ -150,16 +150,27 @@ fn lower_through_callee_frame(
         .map(|arg| {
             let value = lower_expr(ctx, arg);
             let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span));
-            if !ctx.value_is_owning_temporary(boxed) {
-                return boxed.value;
-            }
-            let slot = ctx.declare_synthetic_php_local(PhpType::Mixed);
-            store_value_into_temp(ctx, &slot, PhpType::Mixed, boxed, arg.span);
-            register_owned_call_operand(ctx, ctx.local_slots[&slot], arg.span);
-            ctx.load_local(&slot, Some(arg.span)).value
+            root_thunk_operand(ctx, boxed, arg.span)
         })
         .collect();
     Some(call_binding_error_thunk(ctx, expr.span, callee_label, &full_message, decl, &operands))
+}
+
+/// Roots an owned boxed operand of a binding-error thunk in a synthetic local registered as a
+/// call-operand owner, so the unwinder carrying the thrown `TypeError` releases it, and returns
+/// the value the thunk is called with. A borrowed box needs no owner.
+pub(super) fn root_thunk_operand(
+    ctx: &mut LoweringContext<'_, '_>,
+    boxed: LoweredValue,
+    span: Span,
+) -> crate::ir::ValueId {
+    if !ctx.value_is_owning_temporary(boxed) {
+        return boxed.value;
+    }
+    let slot = ctx.declare_synthetic_php_local(PhpType::Mixed);
+    store_value_into_temp(ctx, &slot, PhpType::Mixed, boxed, span);
+    register_owned_call_operand(ctx, ctx.local_slots[&slot], span);
+    ctx.load_local(&slot, Some(span)).value
 }
 
 /// Raises a binding `TypeError` from a generated function named and located like the callee, so
@@ -175,8 +186,42 @@ pub(super) fn call_binding_error_thunk(
     operands: &[crate::ir::ValueId],
 ) -> LoweredValue {
     let site = Span::new_in_source(decl.line, decl.col.max(1), decl.source_id());
+    let message = Expr::new(ExprKind::StringLiteral(full_message.to_string()), site);
+    let name = register_binding_error_thunk(ctx, callee_label, message, decl, operands.len());
+    call_registered_binding_error_thunk(ctx, call_span, &name, operands)
+}
+
+/// Registers a binding-error thunk whose `TypeError` message is `message_expr` (it may read the
+/// thunk's `$arg0..`), named and located like the callee, and returns its function name.
+pub(super) fn register_binding_error_thunk(
+    ctx: &mut LoweringContext<'_, '_>,
+    callee_label: &str,
+    message_expr: Expr,
+    decl: Span,
+    param_count: usize,
+) -> String {
+    // A deferred binding lists every argument of the call in the callee's frame.
+    let param_count = match (&ctx.binding_trace, param_count) {
+        (Some((operands, _)), 1) => operands.len(),
+        _ => param_count,
+    };
+    // The thunk's own body lowering must not see the call's trace.
+    let trace = ctx.binding_trace.take();
+    let name = register_binding_error_thunk_body(ctx, callee_label, message_expr, decl, param_count);
+    ctx.binding_trace = trace;
+    name
+}
+
+fn register_binding_error_thunk_body(
+    ctx: &mut LoweringContext<'_, '_>,
+    callee_label: &str,
+    message_expr: Expr,
+    decl: Span,
+    param_count: usize,
+) -> String {
+    let site = Span::new_in_source(decl.line, decl.col.max(1), decl.source_id());
     let params: Vec<(String, Option<crate::parser::ast::TypeExpr>, Option<Expr>, bool)> =
-        (0..operands.len())
+        (0..param_count)
             .map(|index| {
                 (
                     format!("arg{index}"),
@@ -189,7 +234,7 @@ pub(super) fn call_binding_error_thunk(
     let error = Expr::new(
         ExprKind::NewObject {
             class_name: crate::names::Name::unqualified("TypeError"),
-            args: vec![Expr::new(ExprKind::StringLiteral(full_message.to_string()), site)],
+            args: vec![message_expr],
         },
         site,
     );
@@ -214,10 +259,36 @@ pub(super) fn call_binding_error_thunk(
         loop_storage_scope,
         false,
     );
-    let data = ctx.intern_function_name(&name);
+    name
+}
+
+/// Calls a registered binding-error thunk with its boxed operands and yields the void placeholder.
+pub(super) fn call_registered_binding_error_thunk(
+    ctx: &mut LoweringContext<'_, '_>,
+    call_span: Span,
+    name: &str,
+    operands: &[crate::ir::ValueId],
+) -> LoweredValue {
+    let data = ctx.intern_function_name(name);
+    let operands = match ctx.binding_trace.clone() {
+        Some((all, failing)) if operands.len() == 1 => {
+            // Every other argument, boxed on this failure path only, in parameter order.
+            (0..all.len())
+                .map(|index| {
+                    if index == failing {
+                        return operands[0];
+                    }
+                    let lowered = lowered_value_from_id(ctx, all[index]);
+                    let boxed = ctx.box_value_as_mixed(lowered, PhpType::Mixed, Some(call_span));
+                    root_thunk_operand(ctx, boxed, call_span)
+                })
+                .collect::<Vec<_>>()
+        }
+        _ => operands.to_vec(),
+    };
     ctx.emit_void(
         Op::Call,
-        operands.to_vec(),
+        operands,
         Some(Immediate::Data(data)),
         Op::Call.default_effects(),
         Some(call_span),
@@ -293,4 +364,29 @@ pub(super) fn lower_implementation_mismatch(
         expr.span,
         result_type,
     )
+}
+
+/// Registers the thunk an `Op::ArgumentMixedToInt` / `ArgumentMixedToFloat` failure calls: its
+/// `TypeError` message names the RUN-TIME type of its single operand
+/// (`<prefix><type> given<tail>`), and it carries the callee's frame like the definite case.
+/// `get_debug_type` spells the type as php's argument errors do, except a resource
+/// (`resource (stream)`), which `explode` cuts back to `resource`.
+pub(super) fn register_runtime_type_binding_thunk(
+    ctx: &mut LoweringContext<'_, '_>,
+    callee_label: &str,
+    prefix: &str,
+    tail: &str,
+    decl: Span,
+) -> String {
+    use crate::synthetic_class::{e_call, e_concat_all, e_index, e_int, e_str, e_var};
+    let failing = ctx.binding_trace.as_ref().map_or(0, |(_, failing)| *failing);
+    let given = e_index(
+        e_call(
+            "explode",
+            vec![e_str(" "), e_call("get_debug_type", vec![e_var(&format!("arg{failing}"))])],
+        ),
+        e_int(0),
+    );
+    let message = e_concat_all(vec![e_str(prefix), given, e_str(&format!(" given{tail}"))]);
+    register_binding_error_thunk(ctx, callee_label, message, decl, 1)
 }

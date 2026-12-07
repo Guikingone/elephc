@@ -158,6 +158,9 @@ pub struct ElephcEvalScope {
     local_types: HashMap<String, crate::eval_ir::EvalParameterType>,
     native_storage_types: HashMap<String, crate::eval_ir::EvalParameterType>,
     native_detached_names: HashSet<String>,
+    /// PHP-visible native locals with no PHP value (a buffer, a packed record, a pointer), mapped
+    /// to the Error message any use of the name raises.
+    unrepresentable_names: HashMap<String, String>,
     aot_visible_names: HashSet<String>,
     global_aliases: HashMap<String, String>,
     /// Names bound to a per-function `static` slot, mapped to that slot's function key.
@@ -245,6 +248,7 @@ impl ElephcEvalScope {
             local_types: HashMap::new(),
             native_storage_types: HashMap::new(),
             native_detached_names: HashSet::new(),
+            unrepresentable_names: HashMap::new(),
             aot_visible_names: HashSet::new(),
             global_aliases: HashMap::new(),
             static_aliases: HashMap::new(),
@@ -273,6 +277,16 @@ impl ElephcEvalScope {
     pub(crate) fn set_native_storage_type(&mut self, name: String, ty: Option<crate::eval_ir::EvalParameterType>) {
         self.native_storage_types.remove(&name);
         if let Some(ty) = ty { self.native_storage_types.insert(name, ty); }
+    }
+
+    /// Records that a native local has no PHP value, with the Error message its use raises.
+    pub(crate) fn mark_unrepresentable(&mut self, name: String, message: String) {
+        self.unrepresentable_names.insert(name, message);
+    }
+
+    /// Returns the Error message for a name that is a native buffer/packed/pointer local.
+    pub(crate) fn unrepresentable_message(&self, name: &str) -> Option<&str> {
+        self.unrepresentable_names.get(name).map(String::as_str)
     }
 
     /// Remembers name detachment independently of a later present-value scope entry.
@@ -326,12 +340,17 @@ impl ElephcEvalScope {
         binding: NativeScopeBinding,
     ) -> Option<RuntimeCellHandle> {
         self.bump_generation();
+        let name = name.into();
+        let transferred = self.hand_ownership_to_peer(&name, Some(cell));
         let mut entry = ScopeEntry::present(cell, ownership, self.generation);
         entry.flags.native_binding = binding;
         let previous = self.entries.insert(
-            name.into(),
+            name,
             entry,
         );
+        if transferred {
+            return None;
+        }
         if ownership == ScopeCellOwnership::Borrowed
             && previous.is_some_and(|entry| entry.cell() == cell && entry.flags().ownership == ScopeCellOwnership::Owned)
         {
@@ -366,8 +385,12 @@ impl ElephcEvalScope {
         } else {
             self.aot_visible_names.remove(&name);
         }
+        // An owner another reference still borrows hands the cell to it instead of retiring it.
+        let survives = self.hand_ownership_to_peer(&name, Some(cell));
         let previous = self.entries.get(&name).copied().filter(|entry| {
-            entry.flags().is_visible() && entry.flags().ownership == ScopeCellOwnership::Owned
+            !survives
+                && entry.flags().is_visible()
+                && entry.flags().ownership == ScopeCellOwnership::Owned
         }).map(ScopeEntry::cell);
         self.set_with_native_binding(name, cell, ownership, binding);
         // Native code hands over a fresh lease on every publish, even for an unchanged address
@@ -465,6 +488,12 @@ impl ElephcEvalScope {
             return owned_cell_except(previous, cell).into_iter().collect();
         }
 
+        // Binding a name to another variable ends its `global` / `static` binding: the name now
+        // follows the new reference while the global or static slot keeps its own storage.
+        self.clear_global_alias(&target);
+        self.clear_static_alias(&target);
+        // A target that owned a cell other aliases borrow passes it on before being rebound.
+        let target_transferred = self.hand_ownership_to_peer(&target, Some(cell));
         let previous_source = self.entries.insert(
             source,
             ScopeEntry::reference(cell, source_ownership, self.generation),
@@ -473,7 +502,10 @@ impl ElephcEvalScope {
             target,
             ScopeEntry::reference(cell, ScopeCellOwnership::Borrowed, self.generation),
         );
-        owned_cells_except([previous_source, previous_target], cell)
+        owned_cells_except(
+            [previous_source, if target_transferred { None } else { previous_target }],
+            cell,
+        )
     }
 
     /// Rebinds one reference variable to fresh storage without changing prior aliases.
@@ -483,12 +515,58 @@ impl ElephcEvalScope {
         cell: RuntimeCellHandle,
         ownership: ScopeCellOwnership,
     ) -> Option<RuntimeCellHandle> {
+        let name = name.into();
         self.bump_generation();
+        // Rebinding a name to other storage ends its `global` / `static` binding too.
+        self.clear_global_alias(&name);
+        self.clear_static_alias(&name);
+        let transferred = self.hand_ownership_to_peer(&name, Some(cell));
         let previous = self.entries.insert(
-            name.into(),
+            name,
             ScopeEntry::reference(cell, ownership, self.generation),
         );
-        owned_cell_except(previous, cell)
+        if transferred {
+            None
+        } else {
+            owned_cell_except(previous, cell)
+        }
+    }
+
+    /// When `name` owns a reference cell that other names only borrow, makes the smallest such
+    /// peer the owner (as `unset_respecting_references` does) so replacing `name`'s entry cannot
+    /// release storage a peer still reads. Returns whether ownership moved.
+    fn hand_ownership_to_peer(&mut self, name: &str, new_cell: Option<RuntimeCellHandle>) -> bool {
+        let Some(previous) = self.entries.get(name).copied() else { return false; };
+        let flags = previous.flags();
+        let old_cell = previous.cell();
+        if !flags.is_visible()
+            || !flags.by_ref
+            || flags.ownership != ScopeCellOwnership::Owned
+            || new_cell == Some(old_cell)
+        {
+            return false;
+        }
+        let heir = self
+            .entries
+            .iter()
+            .filter(|(other, entry)| {
+                other.as_str() != name
+                    && entry.flags().is_visible()
+                    && entry.flags().by_ref
+                    && entry.cell() == old_cell
+            })
+            .map(|(other, _)| other.clone())
+            .min();
+        match heir {
+            Some(heir) => {
+                self.entries.insert(
+                    heir,
+                    ScopeEntry::reference(old_cell, ScopeCellOwnership::Owned, self.generation),
+                );
+                true
+            }
+            None => false,
+        }
     }
 
     /// Like `rebind_reference`, for a variable that may OWN a cell other names still reference.
@@ -558,10 +636,15 @@ impl ElephcEvalScope {
         self.native_storage_types.remove(&name);
         if self.aot_visible_names.contains(&name) { self.native_detached_names.insert(name.clone()); }
         self.reference_targets.remove(&name);
+        let transferred = self.hand_ownership_to_peer(&name, None);
         let previous = self
             .entries
             .insert(name, ScopeEntry::unset(self.generation));
-        owned_cell(previous)
+        if transferred {
+            None
+        } else {
+            owned_cell(previous)
+        }
     }
 
     /// Marks a variable as unset while preserving ownership for remaining references.

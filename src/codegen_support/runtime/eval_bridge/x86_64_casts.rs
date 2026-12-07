@@ -91,6 +91,10 @@ pub(super) fn emit_x86_64_casts(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov rsi, {}", EVAL_RUNTIME_TAG_MIXED));       // source tag 7 tells invoker fallback paths the slot stores Mixed
     emitter.instruction("jmp __rt_mixed_from_value");                           // box the marker cell and return it to Rust
 
+    label_c_global(emitter, "__elephc_eval_value_invoker_borrowed_ref_cell");
+    emitter.instruction(&format!("mov rsi, {}", EVAL_RUNTIME_TAG_MIXED));       // source tag 7 tells invoker fallback paths the slot stores Mixed
+    emitter.instruction("jmp __rt_invoker_borrowed_ref_marker");                // box a marker that owns no share of the staged cell
+
     label_c_global(emitter, "__elephc_eval_value_invoker_raw_ref_cell");
     emitter.instruction(&format!("mov rax, {}", INVOKER_ARG_REF_CELL_TAG));     // runtime tag 11 marks descriptor-invoker by-reference args
     emitter.instruction("jmp __rt_mixed_from_value");                           // box the marker cell and return it to Rust

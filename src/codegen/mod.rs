@@ -109,7 +109,7 @@ pub(crate) use crate::codegen_support::collect_constants;
 pub use crate::codegen_support::platform;
 pub use crate::codegen_support::sentinels::{set_null_repr, NullRepr};
 pub(crate) use crate::codegen_support::sentinels::{
-    NULL_SENTINEL, UNINITIALIZED_TYPED_PROPERTY_SENTINEL,
+    NULL_SENTINEL, UNINITIALIZED_TYPED_PROPERTY_SENTINEL, UNSET_TYPED_PROPERTY_PAYLOAD,
 };
 pub(crate) use crate::codegen_support::{
     abi, bcmath, callable_descriptor, callable_dispatch, callable_invoker_args, cdylib,
@@ -934,6 +934,7 @@ fn finalize_user_asm(
     // Rendered while its entries are freed as they are written: the section is not read again.
     let data_output = data.emit_and_release(module.target);
     crate::mem_stats::mark("codegen: data section rendered");
+    crate::teardown::mark("data section released");
     // The emitted text is the whole program (1.5 GB on the Symfony build). Everything below is
     // appended to a separate, small tail: pushing it onto the text reallocated that buffer, and
     // the realloc briefly held two copies of it.
@@ -1015,11 +1016,10 @@ fn finalize_user_asm(
     // The shared state (the wrapper module copy and every per-class cache) is read for one fact,
     // then freed for the same reason.
     let generated_runtime_features = shared.generated_runtime_features();
-    // A CLI build forgets the state: the process exits right after, and tearing it down cost
-    // seconds of the Symfony demo's single-core build (`teardown`).
-    crate::teardown::release(shared);
+    crate::teardown::release_marked("shared state released", shared);
     crate::mem_stats::purge_freed_pages();
     crate::mem_stats::mark("codegen: module released");
+    crate::teardown::mark("late passes");
     // The late passes read the spilled prefix through a clean, file-backed mapping.
     let prefix = user_assembly::PrefixView::open(spilled.as_ref())
         .map_err(|error| CodegenIrError::io("cannot read the spilled user assembly", error))?;

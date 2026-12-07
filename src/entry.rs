@@ -30,6 +30,7 @@ use crate::{
 ///   (`emit_ini_override_warnings`) for compile commands.
 /// - May create temporary files during assembly and linking.
 pub fn run() {
+    crate::teardown::mark("start");
     let args: Vec<String> = std::env::args().collect();
     if cli::wants_mascotte(&args) {
         cli::print_mascotte();
@@ -42,15 +43,14 @@ pub fn run() {
             emit_ini_override_warnings(&config);
             crate::teardown::process_exits_after_compile();
             pipeline::compile(config);
-            if std::env::var_os("ELEPHC_TEARDOWN_TRACE").is_some() {
-                eprintln!("[elephc-teardown] forgotten={}", crate::teardown::forgotten_count());
-            }
+            crate::teardown::mark("compile returned");
         }
         cli::Command::Native(command) => run_native(command),
         cli::Command::PhpExt(command) => run_php_ext(command),
         cli::Command::Monitor(command) => std::process::exit(monitor::run(command)),
         cli::Command::Test(command) => std::process::exit(test_command::run(command)),
     }
+    crate::teardown::mark("compiler thread joined");
 }
 
 /// Puts the project's `elephc.toml` `[ini]` entries AHEAD of the command line's `--ini` ones,

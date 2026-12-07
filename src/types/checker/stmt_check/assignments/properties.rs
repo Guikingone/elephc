@@ -282,6 +282,11 @@ pub(super) fn check_property_array_push(
                 || receiver_is_interface_only(checker, class_name)
                 || property_declared_only_by_descendants(checker, class_name, property)
             {
+                if !class_name.trim_start_matches('\\').is_empty() && !receiver_is_interface_only(checker, class_name) {
+                    scope_dynamic_storage::claim_creation_beside_declaring_descendants(
+                        checker, class_name, property, span,
+                    )?;
+                }
                 check_generic_object_property_array_push(
                     checker, property, &val_ty, span,
                 )?;
@@ -434,6 +439,11 @@ pub(super) fn check_property_array_assign(
                 || receiver_is_interface_only(checker, class_name)
                 || property_declared_only_by_descendants(checker, class_name, property)
             {
+                if !class_name.trim_start_matches('\\').is_empty() && !receiver_is_interface_only(checker, class_name) {
+                    scope_dynamic_storage::claim_creation_beside_declaring_descendants(
+                        checker, class_name, property, span,
+                    )?;
+                }
                 if !is_php_array_key_type(&normalized_idx_ty) {
                     return Err(CompileError::new(span, "Array index must be integer"));
                 }

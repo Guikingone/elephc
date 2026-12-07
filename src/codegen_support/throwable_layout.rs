@@ -44,6 +44,72 @@ pub(crate) fn ordinary_creation_line_offset_by_id(
     ordinary_creation_line_offset(name, classes)
 }
 
+/// Returns true for builtin classes that share PHP's compact Throwable payload.
+pub(crate) fn is_builtin_payload_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "Error"
+            | "ClosedGeneratorException"
+            | "CompileError"
+            | "ParseError"
+            | "RequestParseBodyException"
+            | "TypeError"
+            | "ArgumentCountError"
+            | "ValueError"
+            | "ArithmeticError"
+            | "DivisionByZeroError"
+            | "AssertionError"
+            | "UnhandledMatchError"
+            | "Exception"
+            | "RuntimeException"
+            | "ReflectionException"
+            | "JsonException"
+            | "FiberError"
+            | "LogicException"
+            | "BadFunctionCallException"
+            | "BadMethodCallException"
+            | "DomainException"
+            | "InvalidArgumentException"
+            | "LengthException"
+            | "OutOfRangeException"
+            | "OutOfBoundsException"
+            | "OverflowException"
+            | "RangeException"
+            | "UnderflowException"
+            | "UnexpectedValueException"
+    )
+}
+
+/// Returns true when `new <class>(...)` is built by the compact payload initialization, which
+/// reads only the message, code and previous operands and never runs the constructor body (so the
+/// hidden argument collector the builtin constructor declares is not read).
+pub(crate) fn is_compactly_constructed(
+    class_name: &str,
+    classes: &crate::fast_hash::FastMap<String, ClassInfo>,
+) -> bool {
+    let Some(info) = classes.get(class_name) else {
+        return false;
+    };
+    let Some((owner, owner_info)) = crate::types::constructor_owner(classes, class_name) else {
+        return false;
+    };
+    let implementation = owner_info
+        .method_impl_classes
+        .get("__construct")
+        .map(String::as_str)
+        .unwrap_or(owner);
+    matches!(implementation, "Exception" | "Error")
+        && (is_builtin_payload_class(class_name)
+            || (info
+                .property_declaring_classes
+                .values()
+                .all(|declaring| is_builtin_payload_class(declaring))
+                && info
+                    .method_declaring_classes
+                    .get("__construct")
+                    .is_none_or(|declaring| is_builtin_payload_class(declaring))))
+}
+
 // Keep in step with the inherited fields in builtin_types::declarations. Each
 // declared property occupies sixteen bytes after the eight-byte class id.
 pub(crate) const FILE_OFFSET: usize = 8 + 3 * 16;

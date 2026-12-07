@@ -335,6 +335,7 @@ fn flush_eval_scope_locals_with_mask(
     locals: &[EvalSyncLocal],
     access_mask_offset: Option<usize>,
 ) -> Result<()> {
+    emit_eval_unrepresentable_locals(ctx);
     for local in locals {
         let skip = access_mask_offset.map(|offset| {
             let skip = ctx.next_label("eval_scope_flush_unaccessed");
@@ -415,6 +416,73 @@ pub(super) fn emit_eval_scope_unset_name(ctx: &mut FunctionContext<'_>, name: &s
         .extern_symbol("__elephc_eval_scope_unset");
     abi::emit_call_label(ctx.emitter, &symbol);
     emit_eval_status_check(ctx);
+}
+
+/// The Error text a fragment gets for a local whose type has no PHP value, if its type is one.
+fn eval_unrepresentable_message(php_type: &PhpType) -> Option<String> {
+    use crate::codegen_support::runtime::data::{
+        BUFFER_VALUE_NAME, BUFFER_VALUE_PREFIX, BUFFER_VALUE_SUFFIX, PACKED_VALUE_NAME,
+    };
+    match php_type.codegen_repr() {
+        PhpType::Buffer(_) => Some(format!("{BUFFER_VALUE_PREFIX}{BUFFER_VALUE_NAME}{BUFFER_VALUE_SUFFIX}")),
+        PhpType::Packed(_) => Some(format!("{BUFFER_VALUE_PREFIX}{PACKED_VALUE_NAME}{BUFFER_VALUE_SUFFIX}")),
+        PhpType::Pointer(_) => Some(format!("{BUFFER_VALUE_PREFIX}ptr as a PHP value")),
+        _ => None,
+    }
+}
+
+/// Whether any of `names` is a local of the running function that has no PHP value. A literal
+/// fragment naming one must run through the bridge, whose scope raises the loud Error for every
+/// use of the name; the compiled fragment reads and writes the scope entries directly and would
+/// see an undefined variable instead.
+pub(super) fn eval_fragment_names_unrepresentable_local<'a>(
+    ctx: &FunctionContext<'_>,
+    names: impl IntoIterator<Item = &'a String>,
+) -> bool {
+    let names: Vec<&String> = names.into_iter().collect();
+    ctx.function.locals.iter().any(|local| {
+        local.kind == LocalKind::PhpLocal
+            && local.name.as_deref().is_some_and(|stored| {
+                let name = stored.strip_suffix("#cow").unwrap_or(stored);
+                names.iter().any(|candidate| candidate.as_str() == name)
+            })
+            && eval_unrepresentable_message(&local.php_type).is_some()
+    })
+}
+
+/// Marks the PHP-visible locals that have NO PHP value (a `buffer<T>`, a packed record, a raw
+/// pointer) in the eval scope, so a fragment that reads, tests or writes the name raises the loud
+/// `Cannot use a value of type buffer as a PHP value` Error instead of seeing an undefined
+/// variable (and, for a write, silently creating an unrelated one).
+///
+/// The mark rides the existing native-type entry (`__elephc_eval_scope_native_type_v1`): its type
+/// text starts with `\u{1}` and carries the Error message.
+fn emit_eval_unrepresentable_locals(ctx: &mut FunctionContext<'_>) {
+    if !ctx.module.required_runtime_features.eval_bridge {
+        return;
+    }
+    let function = ctx.function;
+    for local in &function.locals {
+        if local.kind != LocalKind::PhpLocal {
+            continue;
+        }
+        let Some(stored) = local.name.as_deref() else { continue };
+        let name = stored.strip_suffix("#cow").unwrap_or(stored);
+        if crate::names::is_generated_local_name(name) {
+            continue;
+        }
+        let Some(message) = eval_unrepresentable_message(&local.php_type) else { continue };
+        let (name_label, name_len) = ctx.data.add_string(name.as_bytes());
+        let (ty, ty_len) = ctx.data.add_string(format!("\u{1}{message}").as_bytes());
+        load_eval_scope_to_arg(ctx, 0);
+        abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), &name_label);
+        abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 2), name_len as i64);
+        abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 3), &ty);
+        abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 4), ty_len as i64);
+        let symbol = ctx.emitter.target.extern_symbol("__elephc_eval_scope_native_type_v1");
+        abi::emit_call_label(ctx.emitter, &symbol);
+        emit_eval_status_check(ctx);
+    }
 }
 
 /// Rejects invalid object-reference assignments inside eval, before a surrounding catch executes.

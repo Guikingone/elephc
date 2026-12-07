@@ -1479,7 +1479,7 @@ impl Checker {
     /// round; filtering the whole class table each time made it the top cost of the Symfony Demo
     /// check (call sites times methods). The (class, method) pairs are indexed per class table,
     /// and the signatures are read fresh, because the method pass rewrites them.
-    fn named_method_sigs(&self, method: &str) -> Vec<&crate::types::FunctionSig> {
+    pub(crate) fn named_method_sigs(&self, method: &str) -> Vec<&crate::types::FunctionSig> {
         let mut index = self.named_methods.borrow_mut();
         if index.0 != self.classes.len() {
             #[cfg(test)]

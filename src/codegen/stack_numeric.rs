@@ -370,7 +370,9 @@ impl Proof<'_> {
             return false;
         }
         // A box is selected only as a local seed (a guarded counter's exit publication).
-        if boxed && stores.len() != 1 {
+        // A copy of a proven numeric cell may also be only an intermediate: its sole readers
+        // are the next copy (`$starts[$cell]--` clones the local twice) and the release.
+        if boxed && stores.len() != 1 && !(stores.is_empty() && self.clone_box(definition)) {
             return false;
         }
         stores.into_iter().all(|slot| self.slot(slot))
@@ -411,7 +413,9 @@ impl Proof<'_> {
                     Op::EchoValue | Op::PrintValue => output_observation(user),
                     // The assignment copy of a selection (`$m = max($a, $b)`) only reads the
                     // cell's tag and payload into its own cell or box.
-                    Op::MixedClone => self.selection_copy(producer, user),
+                    // A copy of an all-numeric cell (`$starts[$cell]--` clones the local it reads
+                    // twice, the second time from the first clone) copies the same two words.
+                    Op::MixedClone => self.selection_copy(producer, user) || self.clone_box(user),
                     _ if key_observation(user, value) => true,
                     _ if (domain::comparison(user) || domain::identity(user))
                         && self.numeric_inputs(&user.operands) => true,

@@ -531,6 +531,10 @@ unsafe extern "C" {
     pub(super) fn __elephc_eval_value_invoker_ref_cell(
         slot: *mut *mut crate::value::RuntimeCell,
     ) -> *mut RuntimeCell;
+    /// Wraps a pinned managed cell in a marker that owns no share of it.
+    pub(super) fn __elephc_eval_value_invoker_borrowed_ref_cell(
+        slot: *mut *mut crate::value::RuntimeCell,
+    ) -> *mut RuntimeCell;
     /// Allocates a managed native Mixed slot that owns the existing PHP reference.
     pub(super) fn __elephc_eval_value_native_mixed_reference_cell(
         reference: *mut RuntimeCell,

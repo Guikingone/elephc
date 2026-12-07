@@ -322,9 +322,7 @@ fn reload_eval_scope_locals_with_mask(
         ctx.emitter.label(&missing);
         store_missing_scope_entry_to_local(ctx, local, pending_throw)?;
         ctx.emitter.label(&done);
-        if !ctx.is_main {
-            drop_eval_scope_value_snapshot(ctx, local);
-        }
+        drop_eval_scope_value_snapshot(ctx, local);
         if let Some((_, unaccessed)) = unaccessed {
             ctx.emitter.label(&unaccessed);
         }

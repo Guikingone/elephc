@@ -10,6 +10,17 @@
 
 use super::*;
 
+/// The value type a call argument materializes as, for choosing a compatibility prelude.
+///
+/// An `iterable` argument is a gradual operand exactly like `mixed` for this decision: its
+/// run-time value is an array or a Traversable, and the preludes check that when the call runs
+/// (`guard_iterable_variable_builtin_args` raises php's `TypeError` first). Predicting it as its
+/// own type sent the call down the native path, which has no `iterable` operand.
+fn materialized_expr_type_for_merge(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> PhpType {
+    let ty = super::merge_temps::materialized_expr_type_for_merge(ctx, expr);
+    if ty.codegen_repr() == PhpType::Iterable { PhpType::Mixed } else { ty }
+}
+
 /// Routes `assert($assertion)` to the prelude while the richer description form remains native.
 pub(super) fn lower_single_arg_assert(
     ctx: &mut LoweringContext<'_, '_>,
@@ -610,10 +621,24 @@ pub(super) fn lower_backend_gap_builtin_shape(
             Some(arg) => arg.clone(),
             None => Expr::new(ExprKind::Null, expr.span),
         });
-        let helper = if builtin == "array_walk" {
-            crate::array_walk_prelude::ARRAY_WALK_NAME
-        } else {
-            crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_NAME
+        // php takes `array|object`: a statically typed object, and an operand only known as
+        // mixed/iterable (an object at run time), each need their own walker; the typed-array
+        // helper keeps the by-reference widening an array local relies on.
+        #[derive(PartialEq)]
+        enum Operand { Array, Object, Dynamic }
+        let operand = match materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr() {
+            PhpType::Object(_) => Operand::Object,
+            PhpType::Mixed | PhpType::Union(_) | PhpType::Iterable => Operand::Dynamic,
+            _ => Operand::Array,
+        };
+        let recursive = builtin == "array_walk_recursive";
+        let helper = match (recursive, operand) {
+            (false, Operand::Array) => crate::array_walk_prelude::ARRAY_WALK_NAME,
+            (true, Operand::Array) => crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_NAME,
+            (false, Operand::Object) => crate::array_walk_prelude::ARRAY_WALK_OBJECT_NAME,
+            (true, Operand::Object) => crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_OBJECT_NAME,
+            (false, Operand::Dynamic) => crate::array_walk_prelude::ARRAY_WALK_DYNAMIC_NAME,
+            (true, Operand::Dynamic) => crate::array_walk_prelude::ARRAY_WALK_RECURSIVE_DYNAMIC_NAME,
         };
         return Some(lower_function_call(
             ctx,
@@ -1370,13 +1395,48 @@ pub(super) fn lower_variadic_array_replace(
     expr: &Expr,
 ) -> Option<LoweredValue> {
     let key = php_symbol_key(name.trim_start_matches('\\'));
-    if key != "array_replace" && key != "array_replace_recursive" {
+    // `array_intersect*`/`array_diff*` fold the same way: the result against the first array is
+    // the result against each later one in turn (`array_diff($a, $b, $c)` is
+    // `array_diff(array_diff($a, $b), $c)`; an entry survives an intersection only if every
+    // array holds it).
+    if !matches!(
+        key.as_str(),
+        "array_replace"
+            | "array_replace_recursive"
+            | "array_intersect"
+            | "array_intersect_key"
+            | "array_intersect_assoc"
+            | "array_diff"
+            | "array_diff_key"
+            | "array_diff_assoc"
+            | "array_udiff"
+            | "array_uintersect"
+    ) {
         return None;
     }
-    if args.len() == 2 || args.is_empty() || crate::types::call_args::has_named_args(args) {
+    if args.iter().any(is_spread_arg) || crate::types::call_args::has_named_args(args) {
         return None;
     }
-    if args.iter().any(is_spread_arg) {
+    // `array_udiff($a, $b, $c, $cmp)`: the comparator trails the arrays and joins every step.
+    if matches!(key.as_str(), "array_udiff" | "array_uintersect") {
+        if args.len() <= 3 {
+            return None;
+        }
+        let callee = crate::names::Name::unqualified(name.trim_start_matches('\\'));
+        let comparator = &args[args.len() - 1];
+        let mut folded = args[0].clone();
+        for next in &args[1..args.len() - 1] {
+            folded = Expr::new(
+                ExprKind::FunctionCall {
+                    name: callee.clone(),
+                    args: vec![folded, next.clone(), comparator.clone()],
+                },
+                expr.span,
+            );
+        }
+        return Some(lower_expr(ctx, &folded));
+    }
+    if args.len() == 2 || args.is_empty() {
         return None;
     }
     // One array replaces nothing: php returns it as it is. The two-operand backend helpers have

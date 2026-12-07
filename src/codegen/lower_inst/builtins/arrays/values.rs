@@ -139,7 +139,20 @@ pub(in crate::codegen::lower_inst::builtins) fn emit_loaded_boxed_array_values(
         }
     }
     ctx.emitter.label(&invalid);
-    crate::codegen::lower_inst::exceptions::emit_type_error(ctx, invalid_message);
+    // The unboxed tag and payload are still live here, so a "must be of type array" refusal names
+    // the given type as php does (`ArrayIterator given`).
+    match invalid_message.strip_suffix(" must be of type array") {
+        Some(prefix) => {
+            let prefix = prefix.to_string();
+            let entry = ctx.next_label("avals_boxed_type_error");
+            super::union_type_guard::emit_mixed_wrong_tag_type_error_dispatch(
+                ctx, &entry, &|given| format!("{prefix} must be of type array, {given} given"),
+            );
+        }
+        None => {
+            crate::codegen::lower_inst::exceptions::emit_type_error(ctx, invalid_message);
+        }
+    }
     ctx.emitter.label(&done);
     Ok(())
 }

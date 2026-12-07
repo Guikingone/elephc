@@ -133,6 +133,24 @@ pub(in crate::interpreter) fn visible_scope_cell(
         .map(RuntimeCellHandle::borrowed)
 }
 
+/// Raises the loud Error when `name` is a native buffer/packed/pointer local, which has no PHP
+/// value: every reader of an absent variable (plain read, `isset`, `empty`, `??`, the bytecode
+/// path) asks this before treating the name as undefined, so the answer is the same on all of them.
+pub(in crate::interpreter) fn eval_throw_if_unrepresentable(
+    name: &str,
+    context: &mut ElephcEvalContext,
+    scope: &ElephcEvalScope,
+    values: &mut impl RuntimeValueOps,
+) -> Result<(), EvalStatus> {
+    match scope.unrepresentable_message(name) {
+        Some(message) => {
+            let message = message.to_string();
+            super::throwables::eval_throw_error(&message, context, values).map(|_: RuntimeCellHandle| ())
+        }
+        None => Ok(()),
+    }
+}
+
 /// Validates a variable write and consumes owned input on rejection, following global aliases.
 pub(in crate::interpreter) fn set_scope_cell(
     context: &mut ElephcEvalContext,
@@ -143,6 +161,13 @@ pub(in crate::interpreter) fn set_scope_cell(
     values: &mut impl RuntimeValueOps,
 ) -> Result<Vec<RuntimeCellHandle>, EvalStatus> {
     let name = name.into();
+    // Writing a native buffer/packed/pointer local's name would only shadow it with an unrelated
+    // eval variable the compiled code never sees; php-visible storage has no such value.
+    if let Some(message) = scope.unrepresentable_message(&name) {
+        let message = message.to_string();
+        if ownership == ScopeCellOwnership::Owned { let _ = eval_release_value(context, values, cell); }
+        return super::throwables::eval_throw_error(&message, context, values);
+    }
     if let Err(status) = validate_generic_local_contracts(scope, &name, cell, context, values) {
         if ownership == ScopeCellOwnership::Owned { let _ = eval_release_value(context, values, cell); }
         return Err(status);
@@ -203,6 +228,11 @@ pub(in crate::interpreter) fn set_owned_scope_cell(
     cell: RuntimeCellHandle,
     values: &mut impl RuntimeValueOps,
 ) -> Result<Vec<RuntimeCellHandle>, EvalStatus> {
+    if let Some(message) = scope.unrepresentable_message(&name) {
+        let message = message.to_string();
+        let _ = eval_release_value(context, values, cell);
+        return super::throwables::eval_throw_error(&message, context, values);
+    }
     if let Err(status) = validate_generic_local_contracts(scope, &name, cell, context, values) {
         let _ = eval_release_value(context, values, cell);
         return Err(status);

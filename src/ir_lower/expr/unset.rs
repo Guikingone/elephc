@@ -1176,6 +1176,9 @@ pub(super) fn unset_dynamic_property_access_has_direct_lowering(
 /// Predicts unset receiver/member results while preserving narrow builtin name hints.
 fn unset_operand_type(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> PhpType {
     match &expr.kind {
+        // `$this` of a closure written outside any class is bound at run time
+        // (`Closure::bind`), so its class is whatever object that bind names.
+        ExprKind::This if ctx.current_class.is_none() => PhpType::Mixed,
         ExprKind::Variable(name) => ctx.local_types.get(name).cloned()
             .unwrap_or_else(|| infer_expr_type_syntactic(expr)),
         ExprKind::FunctionCall { name, .. }

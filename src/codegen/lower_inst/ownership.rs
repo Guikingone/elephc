@@ -60,6 +60,12 @@ pub(super) fn lower_pop_call_operand_owner(ctx: &mut FunctionContext<'_>, inst: 
     if ctx.local_kind(slot)? == crate::ir::LocalKind::ReturnRefCell {
         let record = ctx.return_owner_guard_offset(slot)?;
         abi::emit_unlink_call_operand_owner_in_frame(ctx.emitter, record);
+    } else if ctx.function.locals.iter().any(|local| local.kind == crate::ir::LocalKind::ReturnRefCell) {
+        // A pending reference-return lease is a fixed frame record that may be linked NEWER than
+        // this temporary (`return h()->node;` publishes the lease before the receiver retires).
+        // The out-of-line pop resets the chain head to the record's saved head and would drop it,
+        // so a same-frame catch would never clear the lease. Splice out this exact record instead.
+        abi::emit_pop_call_operand_owner(ctx.emitter);
     } else {
         abi::emit_pop_call_operand_owner_call(ctx.emitter);
     }

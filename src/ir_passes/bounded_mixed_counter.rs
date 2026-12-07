@@ -377,13 +377,6 @@ impl CounterProof {
                         if pass.lowering_trial
                             && matches!(inst.immediate, Some(Immediate::LocalSlot(_)))
                             && inst.operands.first() == Some(&value) => {}
-                    // The operand check of `%`, `<<` and `>>` beside a boxed operand
-                    // (`$i % 97` while the trial reads `$i` as Mixed) only exists because the
-                    // trial's slot is boxed. Once the range proof holds, the replay lowers `$i` as
-                    // the integer it is and emits no check (the IR rewrite has no such
-                    // conversion, so only the trial accepts it).
-                    Op::RuntimeCall if pass.lowering_trial
-                        && runtime_call_is_mixed_arith_check(inst, value) => {}
                     // Numeric helpers borrow their inputs. The unchanged opcode accepts
                     // a raw integer after the recurrence's complete range proof succeeds.
                     Op::MixedNumericBinop if matches!(inst.immediate,
@@ -395,14 +388,14 @@ impl CounterProof {
                     // the same fast path the explicit-cast form already produces. Keeping the
                     // counter scalar avoids boxing every loop iteration just to unbox it again.
                     Op::RuntimeCall if runtime_call_accepts_integer_counter(inst, value) => {}
-                    // The `%` / shift operand check takes two BOXED operands. A trial re-lowers
-                    // the expression from the AST with the counter integer, where the check is
-                    // not emitted at all (it only exists beside a boxed operand), so the trial
-                    // may accept it; the IR rewrite would hand the call raw bits and must not.
-                    Op::RuntimeCall if pass.lowering_trial
-                        && matches!(&inst.immediate, Some(Immediate::RuntimeCall(
-                            crate::ir::RuntimeCallTarget::Function(
-                                crate::ir::RuntimeFnId::MixedArithOperands)))) => {}
+                    // `$i % 97` over a boxed counter checks both operands first, so the lowering
+                    // trial holds a `mixed_arith_operands` call that only inspects them. The replay
+                    // lowers the proven integer operand without it (no boxed operand is left to
+                    // check); the IR rewrite has no such lowering, so only the trial accepts it.
+                    Op::RuntimeCall
+                        if pass.lowering_trial
+                            && is_mixed_arith_operands_check(inst)
+                            && inst.operands.iter().skip(2).all(|operand| *operand != value) => {}
                     _ if readonly_calls.is_some_and(|calls| {
                         calls.get(&id).is_some_and(|positions| {
                             inst.operands.iter().enumerate()
@@ -935,15 +928,6 @@ fn int_constant(function: &Function, mut value: ValueId) -> Option<i64> {
     None
 }
 
-/// Returns whether `inst` is the `%`/shift operand check reading `value` as one of its operands.
-fn runtime_call_is_mixed_arith_check(inst: &Instruction, value: ValueId) -> bool {
-    use crate::ir::{RuntimeCallTarget, RuntimeFnId};
-    matches!(
-        &inst.immediate,
-        Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(RuntimeFnId::MixedArithOperands)))
-    ) && inst.operands.iter().skip(2).all(|operand| *operand != value)
-}
-
 /// Returns whether a typed runtime call accepts `value` as a concrete integer operand.
 ///
 /// Only arithmetic operations whose integer lowering already exists are listed. Everything else
@@ -972,6 +956,18 @@ fn runtime_call_accepts_integer_counter(inst: &Instruction, value: ValueId) -> b
     inst.operands.iter().enumerate().all(|(index, operand)| {
         *operand != value || (index < allowed_position && (target != crate::ir::RuntimeFnId::Sprintf || index >= 1))
     })
+}
+
+/// Returns whether an instruction is the operand check `%`, `<<` and `>>` run beside a boxed operand.
+fn is_mixed_arith_operands_check(inst: &Instruction) -> bool {
+    use crate::ir::RuntimeCallTarget;
+    matches!(
+        &inst.immediate,
+        Some(Immediate::RuntimeCall(
+            RuntimeCallTarget::Function(crate::ir::RuntimeFnId::MixedArithOperands)
+                | RuntimeCallTarget::ProfiledFunction { target: crate::ir::RuntimeFnId::MixedArithOperands, .. }
+        ))
+    )
 }
 
 /// Maps a counter seed producer to the checked integer opcode its trial must prove unchecked.

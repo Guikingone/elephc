@@ -20,7 +20,11 @@ use crate::support::*;
 /// Compiles and runs `source`, returning stdout and diagnostics merged in write order, with each
 /// diagnostic's ` in FILE` dropped so ` on line N` stays comparable.
 fn normalized(source: &str) -> String {
+    // php CLI's `display_errors=1` writes each diagnostic on stdout behind a blank line, which is
+    // the shape the fixtures below were recorded in (stderr mode has no leading newline).
+    elephc::codegen::set_ini_overrides(vec![("display_errors".to_string(), "1".to_string())]);
     let out = compile_and_run_capture_merged(source);
+    elephc::codegen::set_ini_overrides(Vec::new());
     assert!(out.success, "program failed: {}", out.stdout);
     let lines: Vec<&str> = out.stdout.lines().collect();
     lines

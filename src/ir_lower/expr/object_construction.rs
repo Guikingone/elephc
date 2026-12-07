@@ -228,6 +228,25 @@ fn lower_new_object_resolved(
         return refusal;
     }
     let sig = constructor_signature(ctx, class_name).cloned();
+    // The compact Throwable construction reads only the message, code and previous operands, and a
+    // call with at most three plain positional arguments (more were refused above) has nothing
+    // for the hidden argument collector to carry: building that array for every `new Exception(...)`
+    // costs an allocation, its owner publication and release for an operand nobody reads.
+    let sig = sig.map(|signature| {
+        let plain = args.len() <= 3
+            && args.iter().all(|arg| !is_spread_arg(arg) && !matches!(arg.kind, ExprKind::NamedArg { .. }));
+        if plain
+            && crate::func_args::sig_collects_surplus_args(&signature)
+            && crate::codegen_support::throwable_layout::is_compactly_constructed(
+                class_name.as_str().trim_start_matches('\\'),
+                ctx.classes,
+            )
+        {
+            crate::func_args::php_visible_signature(&signature)
+        } else {
+            signature
+        }
+    });
     // A class the program names but never compiled a constructor for -- one the runtime
     // autoloader supplies -- has no signature to place NAMED arguments with, and lowering them
     // positionally handed `new LogRecord(datetime: ..., channel: ..., message: ..., level: ...)`

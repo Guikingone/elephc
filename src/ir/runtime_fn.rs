@@ -1683,26 +1683,28 @@ impl RuntimeFnId {
                     & !crate::ir::Effects::BLOCKING_IO.bits()
                     & !crate::ir::Effects::NETWORK_IO.bits(),
             ),
+            // An array parameter that receives a `mixed` or `iterable` value raises php's
+            // `TypeError` for a non-array payload, so a catch around the call must see it.
+            RuntimeFnId::ArrayColumn
+            | RuntimeFnId::ArrayDiff
+            | RuntimeFnId::ArrayDiffAssoc
+            | RuntimeFnId::ArrayDiffKey
+            | RuntimeFnId::ArrayFillKeys
+            | RuntimeFnId::ArrayIntersect
+            | RuntimeFnId::ArrayIntersectAssoc
+            | RuntimeFnId::ArrayIntersectKey
+            | RuntimeFnId::ArrayHasRefs
+            | RuntimeFnId::ArrayIsList
+            | RuntimeFnId::ArrayKeyExists
+            | RuntimeFnId::ArrayKeys
+            | RuntimeFnId::ArrayMergeRecursive
+            | RuntimeFnId::ArrayReplace
+            | RuntimeFnId::ArrayReplaceRecursive
+            | RuntimeFnId::ArraySearch
+            | RuntimeFnId::ArraySlice
+            | RuntimeFnId::ArrayUnique => crate::ir::Effects::MAY_THROW,
             RuntimeFnId::Abs |
             RuntimeFnId::Acos |
-            RuntimeFnId::ArrayColumn |
-            RuntimeFnId::ArrayDiff |
-            RuntimeFnId::ArrayDiffAssoc |
-            RuntimeFnId::ArrayDiffKey |
-            RuntimeFnId::ArrayFillKeys |
-            RuntimeFnId::ArrayIntersect |
-            RuntimeFnId::ArrayIntersectAssoc |
-            RuntimeFnId::ArrayIntersectKey |
-            RuntimeFnId::ArrayHasRefs |
-            RuntimeFnId::ArrayIsList |
-            RuntimeFnId::ArrayKeyExists |
-            RuntimeFnId::ArrayKeys |
-            RuntimeFnId::ArrayMergeRecursive |
-            RuntimeFnId::ArrayReplace |
-            RuntimeFnId::ArrayReplaceRecursive |
-            RuntimeFnId::ArraySearch |
-            RuntimeFnId::ArraySlice |
-            RuntimeFnId::ArrayUnique |
             RuntimeFnId::Asin |
             RuntimeFnId::Atan |
             // `base64_decode()` only reads the subject's bytes and writes its answer into a

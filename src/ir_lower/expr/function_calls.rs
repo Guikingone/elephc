@@ -276,6 +276,7 @@ fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, name: &Name, 
             return lower_function_call_unviewed(ctx, name, &plain, expr);
         }
     }
+    super::array_builtin_args::guard_iterable_variable_builtin_args(ctx, name.as_str(), args);
     if let Some(value) = constants::lower_dynamic_constant_call(ctx, name, args, expr) {
         return value;
     }
@@ -652,7 +653,7 @@ fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, name: &Name, 
         ctx.call_argument_evaluation_scopes.last_mut().expect("call argument scope")
             .live_property_reference_arguments = !args.iter().any(is_spread_arg);
     }
-    let mut operands = if is_user_function {
+    let mut operands = if is_user_function && !is_extern {
         // A source-declared `array` has packed-or-hash Mixed storage. Its unpack must walk
         // runtime keys and bind each boxed cell before entering the direct function ABI, just
         // like the same fixed signature reached through a builtin descriptor surface.
@@ -662,7 +663,14 @@ fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, name: &Name, 
             })
             .unwrap_or_else(|| lower_user_args_with_signature(ctx, sig.as_ref(), args))
     } else if is_extern {
-        lower_args_with_signature(ctx, sig.as_ref(), args)
+        // An extern parameter is a C declaration, not a php one: php's binding guards (and their
+        // TypeErrors) do not apply, the extern call's own lowering converts or refuses the
+        // value (`?string` given an array: the extern fatal error).
+        let extern_sig = sig.as_ref().map(|signature| FunctionSig {
+            declared_params: vec![false; signature.params.len()],
+            ..signature.clone()
+        });
+        lower_args_with_signature(ctx, extern_sig.as_ref(), args)
     } else {
         let previous_builtin_sig = ctx.builtin_arg_sig.replace(
             sig.as_ref().map_or(0, |signature| signature as *const FunctionSig as usize),
@@ -1376,6 +1384,7 @@ fn emit_builtin_call_value_with_target(
     if eval_literal.is_none() {
         if let Some(def) = crate::builtins::registry::lookup(name) {
             let mut operands = operands;
+            super::array_builtin_args::box_iterable_array_operands(ctx, def, &mut operands, span);
             super::array_builtin_args::validate_typed_array_push_operands(ctx, def, &operands, span);
             let roots = root_non_aliasing_callback_operands(ctx, def, &mut operands, &php_type, span);
             // A builtin whose effects carry MAY_THROW can reach a codegen guard that jumps

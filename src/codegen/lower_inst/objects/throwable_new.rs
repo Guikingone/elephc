@@ -69,38 +69,7 @@ pub(super) fn emit_throwable_trace_capture(ctx: &mut FunctionContext<'_>, object
 
 /// Returns true for builtin classes that share PHP's compact Throwable payload.
 pub(super) fn is_builtin_throwable_payload_class(class_name: &str) -> bool {
-    matches!(
-        class_name,
-        "Error"
-            | "ClosedGeneratorException"
-            | "CompileError"
-            | "ParseError"
-            | "RequestParseBodyException"
-            | "TypeError"
-            | "ArgumentCountError"
-            | "ValueError"
-            | "ArithmeticError"
-            | "DivisionByZeroError"
-            | "AssertionError"
-            | "UnhandledMatchError"
-            | "Exception"
-            | "RuntimeException"
-            | "ReflectionException"
-            | "JsonException"
-            | "FiberError"
-            | "LogicException"
-            | "BadFunctionCallException"
-            | "BadMethodCallException"
-            | "DomainException"
-            | "InvalidArgumentException"
-            | "LengthException"
-            | "OutOfRangeException"
-            | "OutOfBoundsException"
-            | "OverflowException"
-            | "RangeException"
-            | "UnderflowException"
-            | "UnexpectedValueException"
-    )
+    crate::codegen_support::throwable_layout::is_builtin_payload_class(class_name)
 }
 
 /// Returns a class id for Throwable-compatible classes that can use the compact payload.

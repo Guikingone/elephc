@@ -486,6 +486,10 @@ pub(crate) struct Checker {
     /// The spans of the faults that refused a method body during this check: only an error at
     /// one of them is tolerated, so a fault a probe swallows keeps being refused (and swallowed).
     pub(crate) tolerable_fault_spans: HashSet<Span>,
+    /// Spans of the `iterable` arguments an array-only builtin is being re-checked with: they
+    /// type as `mixed`, the gradual operand every array builtin already accepts, because php runs
+    /// the call and raises its `TypeError` only for a Traversable.
+    pub(crate) iterable_as_mixed_spans: HashSet<Span>,
     pub(crate) body_tolerated_faults: Vec<CompileError>,
     /// The faults the last method pass tolerated, one per construct; see
     /// `CheckResult::tolerated_runtime_faults`.
@@ -919,6 +923,9 @@ pub(crate) struct Checker {
     /// The `use (&$x)` captures of the closure body being checked: names whose cell is the
     /// enclosing body's local, not this frame's.
     pub current_capture_refs: HashSet<String>,
+    /// The by-reference variadic parameter of the body being checked (`&...$items`). Its slot holds the
+    /// raw array of the callers' reference markers, not a cell, so it cannot be boxed `Mixed`.
+    pub current_ref_variadic: Option<String>,
     /// `(closure scope, enclosing scope, name)` for every by-reference capture the walks have met,
     /// the edge along which a cell widening of the captured name reaches the enclosing body.
     pub capture_links: HashSet<(String, String, String)>,

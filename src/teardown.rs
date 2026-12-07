@@ -9,6 +9,8 @@
 //! process and keeps the ordinary drop.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::OnceLock;
+use std::time::Instant;
 
 static EXITS_AFTER_COMPILE: AtomicBool = AtomicBool::new(false);
 static FORGOTTEN: AtomicUsize = AtomicUsize::new(0);
@@ -32,6 +34,31 @@ pub(crate) fn release<T>(value: T) {
 /// How many values [`release`] forgot in this process (the regression tests' counter).
 pub fn forgotten_count() -> usize {
     FORGOTTEN.load(Ordering::Relaxed)
+}
+
+/// Whether `ELEPHC_TEARDOWN_TRACE` asks for the marks.
+fn enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ELEPHC_TEARDOWN_TRACE").is_some())
+}
+
+/// Prints one `[elephc-teardown] <label> at=<microseconds>` line when the trace is on, measured
+/// from the first mark (the CLI entry takes it before the compile). Inert otherwise.
+pub fn mark(label: &str) {
+    if !enabled() {
+        return;
+    }
+    static START: OnceLock<Instant> = OnceLock::new();
+    let start = START.get_or_init(Instant::now);
+    eprintln!("[elephc-teardown] {label} at={}", start.elapsed().as_micros());
+}
+
+/// [`release`], then marks `label`: the mark is emitted by the release site itself, so moving the
+/// release later in the build moves the mark with it (the trace test pins that the shared state
+/// and the data section are released before the late passes).
+pub(crate) fn release_marked<T>(label: &str, value: T) {
+    release(value);
+    mark(label);
 }
 
 #[cfg(test)]

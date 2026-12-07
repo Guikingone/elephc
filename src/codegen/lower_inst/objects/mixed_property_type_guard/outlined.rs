@@ -340,11 +340,17 @@ pub(in crate::codegen) fn lower_argument_mixed_to_union(
     let label = ctx.keyed_global_label(&key, key_prefix);
     ctx.shared.request_property_guard_helper(&key, &label, &declared, false);
 
+    // With the callee's thunk named, the shared helper only judges: a refusal comes back as
+    // verdict 2 (the descriptor's flagged message length asks for it) and the thunk raises the
+    // `TypeError` from the callee's own frame, as php does.
+    let refusal_returns = coerces
+        && super::super::super::enums::argument_binding_has_thunk(ctx, inst)
+        && inst.operands.len() >= 1;
     let (message_label, message_len) = ctx.data.add_string(format!(" given{tail}").as_bytes());
     let (prefix_label, prefix_len) = ctx.data.add_string(prefix.as_bytes());
     let descriptor = ctx.data.add_words(vec![
         DataWord::Symbol(message_label),
-        DataWord::U64(message_len as u64),
+        DataWord::U64(message_len as u64 | if refusal_returns { REFUSAL_RETURNS_FLAG } else { 0 }),
         DataWord::Symbol(prefix_label),
         DataWord::U64(prefix_len as u64),
     ]);
@@ -362,6 +368,24 @@ pub(in crate::codegen) fn lower_argument_mixed_to_union(
     abi::emit_call_label(ctx.emitter, &label);
 
     let done_label = ctx.next_label("arg_union_done");
+    if refusal_returns {
+        let verdict = abi::symbol_scratch_reg(ctx.emitter);
+        let judged = ctx.next_label("arg_union_judged");
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("cmp {}, #{}", verdict, VERDICT_REFUSED)); // was the value refused?
+                ctx.emitter.instruction(&format!("b.ne {}", judged));           // no: accept or coerce below
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("cmp {}, {}", verdict, VERDICT_REFUSED)); // was the value refused?
+                ctx.emitter.instruction(&format!("jne {}", judged));            // no: accept or coerce below
+            }
+        }
+        super::super::super::enums::emit_union_binding_refusal(
+            ctx, inst, &prefix, &tail, declaration.as_ref(), &site_symbol,
+        )?;
+        ctx.emitter.label(&judged);
+    }
     if coerces {
         let accept_label = ctx.next_label("arg_union_accept");
         emit_branch_if_coerce_verdict_is_accept(ctx, &accept_label);
@@ -615,7 +639,7 @@ fn emit_helper_body(
     emit_refuse_source(ctx, &refuse_label, "object");
 
     // Every refusal arrives here with the source's description in the string-result registers.
-    emit_refusal_tail(ctx, &refuse_label);
+    emit_refusal_tail(ctx, &refuse_label, (any_value && merged).then_some(finish_label.as_str()));
 
     ctx.emitter.label(&accept_label);
     let result_reg = abi::int_result_reg(ctx.emitter);
@@ -655,9 +679,26 @@ fn emit_helper_body(
 /// Emits the shared refusal: `refuse_label` receives the source's description in the string-result
 /// registers and throws php's `TypeError`, composed from the descriptor held in the nested-call
 /// register (`[message ptr, len, prefix ptr, len]`).
-fn emit_refusal_tail(ctx: &mut FunctionContext<'_>, refuse_label: &str) {
+fn emit_refusal_tail(ctx: &mut FunctionContext<'_>, refuse_label: &str, returns_to: Option<&str>) {
     let nested = abi::nested_call_reg(ctx.emitter);
     ctx.emitter.label(refuse_label);
+    // A parameter-binding site that raises from the callee's frame sets the flag in the
+    // descriptor's message length: the helper then answers verdict 2 instead of throwing.
+    let flagged_label = returns_to.map(|_| {
+        let flagged = ctx.next_label("typed_prop_refusal_returns");
+        let verdict = abi::symbol_scratch_reg(ctx.emitter);
+        abi::emit_load_from_address(ctx.emitter, verdict, nested, 8);
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("tbnz {}, #62, {}", verdict, flagged)); // the descriptor asks for a verdict, not a throw
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("bt {}, 62", verdict));        // the descriptor asks for a verdict, not a throw
+                ctx.emitter.instruction(&format!("jc {}", flagged));
+            }
+        }
+        flagged
+    });
     let (text_ptr, text_len) = abi::string_result_regs(ctx.emitter);
     let (right_ptr, right_len) = runtime_class_messages::concat_right_operand_regs(ctx.emitter);
     ctx.emitter
@@ -672,7 +713,19 @@ fn emit_refusal_tail(ctx: &mut FunctionContext<'_>, refuse_label: &str) {
     abi::emit_call_label(ctx.emitter, "__rt_concat");
     abi::emit_call_label(ctx.emitter, "__rt_str_persist");
     super::super::super::exceptions::emit_type_error_from_string_result(ctx);
+    if let (Some(flagged), Some(finish)) = (flagged_label, returns_to) {
+        ctx.emitter.label(&flagged);
+        let verdict = abi::symbol_scratch_reg(ctx.emitter);
+        abi::emit_load_int_immediate(ctx.emitter, verdict, VERDICT_REFUSED);
+        abi::emit_jump(ctx.emitter, finish);
+    }
 }
+
+/// The bit of a refusal descriptor's message length that asks the guard helper to answer
+/// [`VERDICT_REFUSED`] instead of throwing.
+const REFUSAL_RETURNS_FLAG: u64 = 1 << 62;
+/// The merged guard helper's verdict for a refused value (0 accept, 1 replacement value).
+const VERDICT_REFUSED: i64 = 2;
 
 /// Emits the coercion helper of a declared type: builds the replacement value for the sources the
 /// guard answered "coerce" for.
@@ -712,7 +765,7 @@ pub(super) fn emit_coerce_body(
         &accept_label,
         &done_label,
     )?;
-    emit_refusal_tail(ctx, &refuse_label);
+    emit_refusal_tail(ctx, &refuse_label, None);
     ctx.emitter.label(&accept_label);
     abi::emit_load_int_immediate(ctx.emitter, verdict, 0);
     abi::emit_jump(ctx.emitter, &finish_label);

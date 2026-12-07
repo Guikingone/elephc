@@ -15,6 +15,105 @@ use packed_layout::*;
 pub(super) use packed_layout::{
     int_keyed_hash_receiver_type, plan_key_sort_args, reindex_lowered_splice_receiver,
 };
+/// Boxes an `iterable` operand that reaches an array-only builtin parameter.
+///
+/// php accepts the call and raises `TypeError: f(): Argument #N ($x) must be of type array,
+/// ArrayIterator given` when the iterable is a Traversable. A boxed value takes the boxed path
+/// every array builtin already has for a `mixed` argument, whose runtime tag guard raises exactly
+/// that error and runs the array code for a real array, so one conversion here serves every
+/// builtin instead of an `Iterable` arm in each lowering. The boxed value is checked and handed
+/// over as the hash storage every array builtin accepts, with the `name(): Argument #N ($param)`
+/// prefix php's message carries. By-reference parameters keep their storage.
+pub(super) fn box_iterable_array_operands(
+    ctx: &mut LoweringContext<'_, '_>,
+    def: &crate::builtins::registry::BuiltinDef,
+    operands: &mut [crate::ir::ValueId],
+    span: Span,
+) -> Vec<usize> {
+    let mut handled = Vec::new();
+    let argc = operands.len();
+    for (index, operand) in operands.iter_mut().enumerate() {
+        if !crate::builtins::registry::is_array_only_arg(def, index, argc) {
+            continue;
+        }
+        if ctx.builder.value_php_type(*operand).codegen_repr() != PhpType::Iterable {
+            continue;
+        }
+        let ir_type = crate::ir_lower::context::value_ir_type(&PhpType::Iterable);
+        let boxed = ctx.box_value_as_mixed(
+            LoweredValue { value: *operand, ir_type },
+            PhpType::Mixed,
+            Some(span),
+        );
+        emit_array_operand_guard(ctx, def.spec, index, boxed.value, span);
+        *operand = boxed.value;
+        handled.push(index);
+    }
+    handled
+}
+
+/// Raises php's `TypeError` for a boxed operand that is not an array.
+///
+/// The checked conversion carries the `name(): Argument #N ($param)` prefix php's message has; its
+/// hash is dropped and the builtin keeps the boxed operand, whose array path every array builtin
+/// has.
+fn emit_array_operand_guard(
+    ctx: &mut LoweringContext<'_, '_>,
+    def: &elephc_builtin_contract::BuiltinContract,
+    index: usize,
+    boxed: crate::ir::ValueId,
+    span: Span,
+) {
+    // php names a fixed parameter (`Argument #2 ($haystack)`) and leaves a variadic position
+    // unnamed (`array_merge(): Argument #2`).
+    let context = match def.params.get(index) {
+        Some(param) => format!("{}(): Argument #{} (${})", def.name, index + 1, param.name),
+        None => format!("{}(): Argument #{}", def.name, index + 1),
+    };
+    let context_data = ctx.intern_string(&context);
+    let checked = ctx.emit_value(
+        Op::MixedToHash,
+        vec![boxed],
+        Some(crate::ir::Immediate::Data(context_data)),
+        PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) },
+        Op::MixedToHash.default_effects(),
+        Some(span),
+    );
+    crate::ir_lower::ownership::release_if_owned(ctx, checked, Some(span));
+}
+
+/// Guards the `iterable` locals written at array-only parameters of a builtin call.
+///
+/// Many builtins never see the `iterable` operand: they lower their arguments to `mixed` cells or
+/// are redirected to a prelude helper (`array_diff()`, `array_reverse()`, `array_merge()`, ...).
+/// The written variable decides, before any of that: a plain positional call whose argument is a
+/// local typed `iterable` at an array-only parameter is checked once, so a Traversable raises
+/// php's `TypeError` whatever path the call takes afterwards. A variable read has no side
+/// effect, so reading it for the check cannot change the call.
+pub(super) fn guard_iterable_variable_builtin_args(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    args: &[Expr],
+) {
+    let canonical = php_symbol_key(name.trim_start_matches('\\'));
+    if crate::types::call_args::has_named_args(args) || args.iter().any(is_spread_arg) {
+        return;
+    }
+    let Some(def) = elephc_builtin_contract::lookup(&canonical) else { return };
+    for (index, arg) in args.iter().enumerate() {
+        let ExprKind::Variable(local) = &arg.kind else { continue };
+        if !crate::builtins::registry::contract_has_array_only_arg(def, index, args.len())
+            || !ctx.has_local_slot(local)
+            || ctx.local_type(local).codegen_repr() != PhpType::Iterable
+        {
+            continue;
+        }
+        let value = super::lower_expr(ctx, arg);
+        let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span));
+        emit_array_operand_guard(ctx, def, index, boxed.value, arg.span);
+        crate::ir_lower::ownership::release_if_owned(ctx, boxed, Some(arg.span));
+    }
+}
 
 /// Reports source-located storage incompatibility when boxed parameters reach a typed hash push.
 pub(super) fn validate_typed_array_push_operands(
@@ -337,8 +436,10 @@ pub(super) fn lower_builtin_call_args(
         replace_int_keyed_hash_operand_with_packed_values(ctx, sig, args, &mut operands);
     }
     if let Some(def) = def {
-        validate_array_chunk_element_layout(ctx, def, &operands,
-            args.first().map_or_else(Span::dummy, |arg| arg.span));
+        let span = args.first().map_or_else(Span::dummy, |arg| arg.span);
+        // An `iterable` operand that reaches an array-only parameter is boxed and checked.
+        box_iterable_array_operands(ctx, def, &mut operands, span);
+        validate_array_chunk_element_layout(ctx, def, &operands, span);
     }
     let span = ctx.call_site_span.unwrap_or_else(|| args.first().map_or_else(Span::dummy, |arg| arg.span));
     super::int_keyed_hash_adapters::adapt_operands(ctx, &canonical, &mut operands, span);
@@ -730,6 +831,13 @@ fn lower_planned_builtin_call_args(
         crate::builtins::semantics::BuiltinArgumentLowering::PreserveUncoerced => {
             let storage = sig.cloned().map(|mut sig| {
                 sig.declared_params.fill(false);
+                // The builtin reads the original value (a dynamic flag must reach its own type
+                // check): a declared scalar parameter type would convert it at the call.
+                for (_, ty) in &mut sig.params {
+                    if *ty == PhpType::Bool {
+                        *ty = PhpType::Mixed;
+                    }
+                }
                 sig
             });
             lower_args_with_signature_options(ctx, storage.as_ref(), args, true, false)
@@ -961,6 +1069,18 @@ fn lower_planned_builtin_call_args(
                     ir_type: ctx.builder.value_type(array),
                 };
                 lowered[0] = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(span)).value;
+            }
+        }
+    }
+    // An `iterable` operand of implode()/join() (a Traversable object is possible) is boxed, so
+    // the backend's run-time guard raises php's TypeError for a non-array, or joins an array.
+    if matches!(canonical.as_str(), "implode" | "join") {
+        for index in 0..lowered.len() {
+            let value = lowered[index];
+            if ctx.builder.value_php_type(value) == PhpType::Iterable {
+                let span = args.get(index).map_or_else(crate::span::Span::dummy, |arg| arg.span);
+                let lowered_value = LoweredValue { value, ir_type: ctx.builder.value_type(value) };
+                lowered[index] = ctx.box_value_as_mixed(lowered_value, PhpType::Mixed, Some(span)).value;
             }
         }
     }

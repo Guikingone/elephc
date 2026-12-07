@@ -180,6 +180,10 @@ pub(crate) struct FunctionContext<'a> {
     /// Typed EIR adopters identify calls whose result remains a transferred reference cell.
     raw_reference_call_results: HashSet<ValueId>,
     current_inst: Option<InstId>,
+    /// A class the current property access is lowered as lexically inside (see
+    /// `lower_per_runtime_scope`): a closure bound to a RUNTIME scope branches on it so a private
+    /// slot an ancestor declares and a descendant hides resolves to the bound scope's own.
+    pub(super) scope_override: Option<&'a str>,
     current_inst_promoted_ref_cells: HashSet<LocalSlotId>,
     try_handler_offsets: HashMap<i64, usize>,
     exception_guard_offsets: HashMap<ValueId, usize>,
@@ -239,6 +243,9 @@ impl<'a> FunctionContext<'a> {
     /// `Function::lexical_class` directly.
     pub(super) fn lexical_class(&self) -> Option<&'a str> {
         let function: &'a Function = self.function;
+        if let Some(scope) = self.scope_override {
+            return Some(scope);
+        }
         match self.current_inst.and_then(|inst| function.inlined_scopes.get(&inst)) {
             Some(scope) => Some(scope.as_str()),
             None => function.lexical_class.as_deref(),
@@ -393,6 +400,7 @@ impl<'a> FunctionContext<'a> {
                 .filter(|inst| inst.op == Op::AdoptRefCellPtr)
                 .filter_map(|inst| inst.operands.first().copied()).collect(),
             current_inst: None,
+            scope_override: None,
             current_inst_promoted_ref_cells: HashSet::default(),
             try_handler_offsets: layout.try_handler_offsets,
             exception_guard_offsets: layout.exception_guard_offsets,
@@ -2051,6 +2059,30 @@ impl<'a> FunctionContext<'a> {
         }
     }
 
+    /// Retires the raw value an eval reload left in a slot that is about to be bound to a cell.
+    ///
+    /// The IR releases a local's previous value before an ordinary store, but a reference bind
+    /// overwrites the slot with the cell address on the assumption that nothing owned sits
+    /// there. In a function that runs `eval()`, the reload after the barrier stores an owned
+    /// value (null for a name the fragment never defined) into every synchronized local, so the
+    /// bind that follows lost it: one boxed null leaked per bound name. The raw cleanup skips a
+    /// slot whose state word already says it holds a cell, so a rebinding never releases the
+    /// cell's payload.
+    pub(super) fn release_raw_local_before_ref_bind(&mut self, slot: LocalSlotId) -> Result<()> {
+        if self.eval_context_local().is_none() || self.ref_cell_state_offset(slot).is_none() {
+            return Ok(());
+        }
+        let ty = self.local_php_type(slot)?.codegen_repr();
+        if !(matches!(ty, PhpType::Str | PhpType::Callable | PhpType::Mixed | PhpType::Union(_))
+            || ty.is_refcounted())
+        {
+            return Ok(());
+        }
+        let offset = self.local_offset(slot)?;
+        super::frame::emit_owned_local_cleanup(self, slot, offset, &ty);
+        Ok(())
+    }
+
     /// Releases a refcounted or boxed local value before a runtime-owned output replaces it.
     pub(super) fn release_local_before_refcounted_writeback(
         &mut self,
@@ -2428,7 +2460,11 @@ impl<'a> FunctionContext<'a> {
             // A string the lowering still releases after this use (a rooted call operand) keeps
             // its owner: absorbing it into the box freed the bytes the box then pointed at --
             // `array_push($this->untyped, $key, $value)` pushed garbage for `$key`.
-            if self.value_uses().is_released(value) {
+            // Only a release AFTER this use matters: the rejected-write branches release the
+            // string earlier in creation order and never reach this box, so counting them made
+            // the accepted write copy the string while lowering assumed it was absorbed
+            // (`$items[] = userCall()` over a widened local leaked the call's string).
+            if self.value_uses().is_released_after(value, self.current_position()) {
                 return Ok(false);
             }
             return self.value_is_heap_owned_string_for_mixed_box(value);

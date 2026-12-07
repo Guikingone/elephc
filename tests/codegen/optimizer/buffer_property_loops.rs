@@ -16,6 +16,8 @@ fn run_property_loop(source: &str, optimized: bool) -> std::process::Output {
     fs::write(&path, source).unwrap();
     let mut command = elephc_cli_command(&dir);
     command.arg("--heap-debug");
+    // The uncaught report is read from stderr, apart from the program's own output.
+    command.args(["--ini", "display_errors=stderr"]);
     if !optimized { command.arg("--no-ir-opt"); }
     let compile = command.arg(&path).output().unwrap();
     assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));

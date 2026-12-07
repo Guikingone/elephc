@@ -65,6 +65,8 @@ fn define_by_ref_bound_variable(ctx: &mut LoweringContext<'_, '_>, arg: &Expr) {
 fn lower_signature_argument(
     ctx: &mut LoweringContext<'_, '_>, sig: &FunctionSig, index: usize, arg: &Expr,
 ) -> crate::ir::ValueId {
+    // Taken first: only this argument's own binding may be deferred, never a nested call's.
+    let defer_binding = std::mem::take(&mut ctx.defer_arg_binding);
     if sig.ref_params.get(index).copied().unwrap_or(false)
         && index < crate::types::call_args::regular_param_count(sig)
         && ctx.call_argument_evaluation_scopes.last().is_some_and(|scope|
@@ -345,7 +347,92 @@ fn lower_signature_argument(
         None => lower_expr(ctx, arg),
     });
     record_pointer_reference_argument(ctx, sig, index, arg);
+    if defer_binding && binding_may_throw(ctx, sig, index, lowered) {
+        // php evaluates every argument first and binds them in the callee: the caller binds this
+        // one after the last argument (see `bind_deferred_arguments`).
+        ctx.pending_arg_binding = Some(lowered);
+        return lowered.value;
+    }
     coerce_scalar_arg_to_param_storage(ctx, sig, index, lowered, arg).value
+}
+
+/// Whether binding `value` to the declared by-value parameter `index` can raise a `TypeError`
+/// at run time: a declared parameter whose type differs from the value's own. A value that
+/// already has the parameter's type (every well-typed call) binds without a check.
+fn binding_may_throw(
+    ctx: &LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    value: LoweredValue,
+) -> bool {
+    let Some((_, param_ty)) = sig.params.get(index) else {
+        return false;
+    };
+    if sig.ref_params.get(index).copied().unwrap_or(false)
+        || !sig.declared_params.get(index).copied().unwrap_or(false)
+        || index >= crate::types::call_args::regular_param_count(sig)
+        || *param_ty == PhpType::Mixed
+    {
+        return false;
+    }
+    ctx.builder.value_php_type(value.value) != *param_ty
+}
+
+/// Lowers one by-value argument of a call whose later arguments run code: when its binding can
+/// throw, the binding is split off and returned with the evaluated (rooted) value, to be applied
+/// by [`bind_deferred_arguments`] once every argument has been evaluated.
+fn lower_arg_deferring_binding(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    arg: &Expr,
+    later_args_run_code: bool,
+) -> (crate::ir::ValueId, bool) {
+    let by_value = !sig.ref_params.get(index).copied().unwrap_or(false);
+    ctx.defer_arg_binding = by_value;
+    ctx.pending_arg_binding = None;
+    let value = lower_arg_with_signature_options(ctx, sig, index, arg, false);
+    ctx.defer_arg_binding = false;
+    match ctx.pending_arg_binding.take() {
+        Some(pending) => {
+            // The unbound value must survive the later arguments' evaluation and the code of
+            // the bindings applied before its own (a string result is not stable across them).
+            let _ = later_args_run_code;
+            let rooted = root_evaluated_call_argument(ctx, pending, arg.span);
+            (rooted.value, true)
+        }
+        None => (value, false),
+    }
+}
+
+/// Binds the arguments whose binding was deferred, in parameter order, once every argument has
+/// been evaluated.
+fn bind_deferred_arguments(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    args: &[Expr],
+    operands: &mut [crate::ir::ValueId],
+    deferred: &[bool],
+) {
+    for (index, is_deferred) in deferred.iter().enumerate() {
+        if !*is_deferred {
+            continue;
+        }
+        let lowered = lowered_value_from_id(ctx, operands[index]);
+        // php prints every argument in the callee's frame. Only the arguments the caller wrote
+        // appear: omitted defaults and the hidden tail do not.
+        let written = deferred.len();
+        ctx.binding_trace = (written > 1).then(|| (operands[..written].to_vec(), index));
+        let bound = coerce_scalar_arg_to_param_storage(ctx, sig, index, lowered, &args[index]);
+        ctx.binding_trace = None;
+        // A later binding's failure lists this bound value in the frame: keep it alive until
+        // the call (a converted string may borrow storage the conversion released).
+        operands[index] = if written > 1 && index + 1 < written {
+            root_evaluated_call_argument(ctx, bound, args[index].span).value
+        } else {
+            bound.value
+        };
+    }
 }
 
 /// Shares the checker's XML selection classification before any argument is evaluated.
@@ -1226,6 +1313,16 @@ fn coerce_scalar_arg_to_param_storage_at_call(
     }
     let source_php_ty = ctx.builder.value_php_type(value.value).clone();
     let source_ty = source_php_ty.codegen_repr();
+    if source_ty == PhpType::Iterable
+        && matches!(
+            sig.param_type_exprs.get(index).and_then(Option::as_ref),
+            Some(TypeExpr::Named(name)) if name.as_str().eq_ignore_ascii_case("array")
+        )
+    {
+        if let Some(checked) = reserved_helper_iterable_guard(ctx, value, index) {
+            return checked;
+        }
+    }
     // The union's boxed storage (`Mixed`) is what the later boxing returns early with, so the
     // class check has to come first.
     let value = if bindable {
@@ -1502,7 +1599,13 @@ fn coerce_scalar_arg_to_param_storage_at_call(
         return value;
     }
     let value = if bindable {
-        guard_nominal_object_param(ctx, value, declared_param_ty, Some(arg.span))
+        guard_nominal_object_param(
+            ctx,
+            value,
+            declared_param_ty,
+            Some(arg.span),
+            Some((sig, index, arg)),
+        )
     } else {
         value
     };
@@ -1589,16 +1692,17 @@ fn guard_object_class_union_param(
     index: usize,
     arg: &Expr,
 ) -> LoweredValue {
-    let PhpType::Object(source_class) = ctx.builder.value_php_type(value.value).codegen_repr()
-    else {
-        return value;
+    // A value of unknown class (`mixed`, plain `object`, a boxed union) is probed too: php decides
+    // when the call runs, and the runtime class names the failure.
+    let (source_class, boxed_source) = match ctx.builder.value_php_type(value.value).codegen_repr() {
+        PhpType::Object(source_class) => (source_class.trim_start_matches('\\').to_string(), false),
+        PhpType::Mixed | PhpType::Union(_) => (String::new(), true),
+        _ => return value,
     };
-    let source_class = source_class.trim_start_matches('\\').to_string();
     let PhpType::Union(members) = expected else {
         return value;
     };
-    if source_class.is_empty()
-        || !members
+    if !members
             .iter()
             .all(|member| matches!(member, PhpType::Object(name) if !name.is_empty()) || *member == PhpType::Void)
     {
@@ -1614,14 +1718,38 @@ fn guard_object_class_union_param(
     // A member the source's own class satisfies needs no probe; a single class is the nominal
     // guard's.
     if classes.len() < 2
-        || classes.iter().any(|class| {
-            class.eq_ignore_ascii_case(&source_class)
-                || nominal_class_implements_or_extends(ctx, &source_class, class)
-        })
+        || (!source_class.is_empty()
+            && classes.iter().any(|class| {
+                class.eq_ignore_ascii_case(&source_class)
+                    || nominal_class_implements_or_extends(ctx, &source_class, class)
+            }))
     {
         return value;
     }
     let span = Some(arg.span);
+    let nullable = members.contains(&PhpType::Void);
+    let initialized = ctx.initialized_slots_snapshot();
+    let accepted = ctx.builder.create_named_block("object.union.accepted", Vec::new());
+    let rejected = ctx.builder.create_named_block("object.union.rejected", Vec::new());
+    if nullable && boxed_source {
+        let is_null = ctx.emit_value(
+            Op::IsNull,
+            vec![value.value],
+            None,
+            PhpType::Bool,
+            Op::IsNull.default_effects(),
+            span,
+        );
+        let probe = ctx.builder.create_named_block("object.union.probe", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: is_null.value,
+            then_target: accepted,
+            then_args: Vec::new(),
+            else_target: probe,
+            else_args: Vec::new(),
+        });
+        ctx.builder.position_at_end(probe);
+    }
     let answers: Vec<LoweredValue> = classes
         .iter()
         .map(|class| {
@@ -1636,9 +1764,6 @@ fn guard_object_class_union_param(
             )
         })
         .collect();
-    let initialized = ctx.initialized_slots_snapshot();
-    let accepted = ctx.builder.create_named_block("object.union.accepted", Vec::new());
-    let rejected = ctx.builder.create_named_block("object.union.rejected", Vec::new());
     for (position, answer) in answers.iter().enumerate() {
         let next = if position + 1 == answers.len() {
             rejected
@@ -1658,6 +1783,14 @@ fn guard_object_class_union_param(
     }
     ctx.builder.position_at_end(rejected);
     ctx.restore_initialized_slots(initialized.clone());
+    if let (Some(decl), Some(callable)) = (argument_declaration_span(ctx, arg), ctx.call_description.clone()) {
+        if !call_description_is_internal_method(ctx) {
+            throw_runtime_class_binding_error(ctx, value, expected, &callable, sig, index, arg, decl);
+            ctx.builder.position_at_end(accepted);
+            ctx.restore_initialized_slots(initialized);
+            return value;
+        }
+    }
     if ctx.value_needs_release_after_use(value) {
         crate::ir_lower::ownership::release_if_owned(ctx, value, span);
     }
@@ -1853,6 +1986,52 @@ fn coerce_nullable_int_to_string_param(
     coerce_to_string_at_span(ctx, value, Some(span))
 }
 
+/// The builtin a reserved `__elephc_<builtin>[_<suffix>]` helper stands in for, with the name php
+/// gives its parameter at `index`: the longest underscore prefix of the helper's name that is a
+/// builtin in the shared contract.
+fn reserved_helper_builtin(callable: &str, index: usize) -> Option<(String, Option<String>)> {
+    let rest = callable.strip_prefix("__elephc_")?;
+    let mut end = rest.len();
+    loop {
+        let candidate = &rest[..end];
+        if let Some(contract) = elephc_builtin_contract::lookup(candidate) {
+            let param = contract.params.get(index).map(|param| param.name.to_string());
+            return Some((contract.name.to_string(), param));
+        }
+        end = rest[..end].rfind('_')?;
+    }
+}
+
+/// Binds an `iterable` value to a reserved helper's `array` parameter the way php binds it to the
+/// builtin the helper stands in for: an array converts, a Traversable raises php's `TypeError`
+/// with the builtin's own message. `None` when the callee is not such a helper.
+fn reserved_helper_iterable_guard(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    index: usize,
+) -> Option<LoweredValue> {
+    let (builtin, param) = ctx
+        .call_description
+        .as_deref()
+        .and_then(|callable| reserved_helper_builtin(callable, index))?;
+    let context = match param {
+        Some(param) => format!("{builtin}(): Argument #{} (${param})", index + 1),
+        None => format!("{builtin}(): Argument #{}", index + 1),
+    };
+    let context_data = ctx.intern_string(&context);
+    let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, None);
+    let checked = ctx.emit_value(
+        Op::MixedToHash,
+        vec![boxed.value],
+        Some(Immediate::Data(context_data)),
+        PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) },
+        Op::MixedToHash.default_effects(),
+        None,
+    );
+    crate::ir_lower::ownership::release_if_owned(ctx, boxed, None);
+    Some(checked)
+}
+
 /// The message immediate of an argument binding op: `<prefix>\u{1}<tail>`, plus the callee's
 /// declaration file and line when the checker recorded one for this argument.
 fn argument_binding_message(
@@ -1862,9 +2041,18 @@ fn argument_binding_message(
     index: usize,
     arg: &Expr,
 ) -> String {
-    let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
-    let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
-    let tail = if call_description_is_internal_method(ctx) {
+    let mut param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
+    let mut callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
+    // A reserved `__elephc_*` helper stands in for a builtin (`__elephc_array_reverse_gradual`
+    // for `array_reverse()`): php's error names the builtin and its parameter, and there is no
+    // userland call site to report.
+    let helper_builtin = reserved_helper_builtin(&callable, index)
+        .and_then(|(builtin, param)| param.map(|param| (builtin, param)));
+    if let Some((builtin, param)) = &helper_builtin {
+        callable = builtin.clone();
+        param_name = param.as_str();
+    }
+    let tail = if helper_builtin.is_some() || call_description_is_internal_method(ctx) {
         String::new()
     } else {
         let file = ctx.source_path().unwrap_or("unknown");
@@ -1881,14 +2069,7 @@ fn argument_binding_message(
     );
     // php binds the argument inside the callee, so a deprecation the binding prints names the
     // callee's declaration line: the op publishes that site around its arms.
-    let declaration = match ctx
-        .throw_access_sites
-        .get(&(ctx.loop_storage_scope.clone(), arg.span))
-        .map(|info| &info.kind)
-    {
-        Some(crate::types::ThrowAccessKind::CallArgumentDeclaration { decl }) => Some(*decl),
-        _ => None,
-    };
+    let declaration = argument_declaration_span(ctx, arg);
     let mut message = message;
     if let Some(decl) = declaration {
         let file = definite_argument_errors::call_site_file(ctx, decl);
@@ -1951,11 +2132,14 @@ fn bind_boxed_value_to_weak_union_param(
     } else {
         value
     };
-    let message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, arg);
     let data = ctx.intern_string(&message);
+    let mut op_operands = vec![boxed.value];
+    op_operands.extend(trace_operands);
     let bound = ctx.emit_owned_value(
         Op::ArgumentMixedToUnion,
-        vec![boxed.value],
+        op_operands,
         Some(Immediate::Data(data)),
         target,
         Op::ArgumentMixedToUnion.default_effects(),
@@ -1981,6 +2165,45 @@ fn bind_boxed_value_to_weak_union_param(
     )
 }
 
+/// php binds the argument inside the callee, so a refusal raises from the callee's frame: names
+/// the callee-framed thunk (and, for a deferred binding, the failing index) at the end of an
+/// argument-binding op's message immediate, and returns the call's other arguments, boxed, for
+/// the op to carry after the failing operand so the frame lists them all.
+fn attach_callee_frame_thunk(
+    ctx: &mut LoweringContext<'_, '_>,
+    message: &mut String,
+    arg: &Expr,
+) -> Vec<crate::ir::ValueId> {
+    let mut trace_operands: Vec<crate::ir::ValueId> = Vec::new();
+    let Some(decl) = argument_declaration_span(ctx, arg) else {
+        return trace_operands;
+    };
+    let mut parts = message.split('\u{1}');
+    let prefix = parts.next().unwrap_or("").to_string();
+    let tail = parts.next().unwrap_or("").to_string();
+    let Some((callee_label, _)) = prefix.split_once("(): ") else {
+        return trace_operands;
+    };
+    let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+        ctx, callee_label, &prefix, &tail, decl,
+    );
+    message.push('\u{1}');
+    message.push_str(&thunk);
+    if let Some((all, failing)) = ctx.binding_trace.clone() {
+        message.push('\u{1}');
+        message.push_str(&failing.to_string());
+        for (position, other) in all.iter().enumerate() {
+            if position == failing {
+                continue;
+            }
+            // Carried as they are: codegen boxes them on the refusal path only, so a call whose
+            // arguments bind pays nothing for the trace (no box, no owner record, no release).
+            trace_operands.push(*other);
+        }
+    }
+    trace_operands
+}
+
 /// Binds a boxed value to a declared `int` or `float` parameter with php's coercive-mode rules
 /// (`Op::ArgumentMixedToInt` / `Op::ArgumentMixedToFloat`), naming the callee, the parameter and
 /// the call site in the `TypeError` the way the null guard does.
@@ -2003,16 +2226,19 @@ fn bind_boxed_value_to_scalar_param(
     } else {
         value
     };
-    let message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
+    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, arg);
     let data = ctx.intern_string(&message);
     let (op, result_type) = if *target == PhpType::Int {
         (Op::ArgumentMixedToInt, PhpType::Int)
     } else {
         (Op::ArgumentMixedToFloat, PhpType::Float)
     };
+    let mut op_operands = vec![boxed.value];
+    op_operands.extend(trace_operands);
     let bound = ctx.emit_value(
         op,
-        vec![boxed.value],
+        op_operands,
         Some(Immediate::Data(data)),
         result_type,
         op.default_effects(),
@@ -2318,6 +2544,19 @@ fn guard_null_for_int_param(
         source,
         arg.span.line
     );
+    // php binds inside the callee: a user function's refusal is raised from its own frame.
+    if let (Some(decl), Some((callee_label, _))) =
+        (argument_declaration_span(ctx, arg), message.split_once("(): "))
+    {
+        let callee_label = callee_label.to_string();
+        let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, span);
+        definite_argument_errors::call_binding_error_thunk(
+            ctx, arg.span, &callee_label, &message, decl, &[boxed.value],
+        );
+        ctx.builder.terminate(Terminator::Unreachable);
+        ctx.builder.position_at_end(accepted);
+        return;
+    }
     let exception = lower_expr(
         ctx,
         &Expr::new(
@@ -2431,6 +2670,128 @@ fn plan_nominal_object_guard(
     Some(NominalGuardPlan { target_name, gradual_source })
 }
 
+/// Probes a user function's class-typed argument and raises php's binding `TypeError` from the
+/// callee's frame when it is refused (`f(): Argument #1 ($x) must be of type B, C given, called
+/// in F on line L`). Does nothing without the callee's declaration, for an internal method, or
+/// for a statically known class (the guard op alone answers those).
+fn precheck_nominal_object_param(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    expected: &PhpType,
+    target_name: &str,
+    sig: &FunctionSig,
+    index: usize,
+    arg: &Expr,
+) {
+    let Some(decl) = argument_declaration_span(ctx, arg) else {
+        return;
+    };
+    // Only a single class (nullable or not): a union of classes answers through its own guard.
+    let single_class = match expected {
+        PhpType::Object(_) => true,
+        PhpType::Union(members) => {
+            members.len() == 2
+                && members.iter().filter(|member| matches!(member, PhpType::Object(_))).count() == 1
+                && members.contains(&PhpType::Void)
+        }
+        _ => false,
+    };
+    if !single_class
+        || call_description_is_internal_method(ctx)
+        || !matches!(
+            ctx.builder.value_type(value.value),
+            IrType::Heap(IrHeapKind::Mixed | IrHeapKind::Union | IrHeapKind::Object)
+        )
+    {
+        return;
+    }
+    let Some(callable) = ctx.call_description.clone() else {
+        return;
+    };
+    let span = Some(arg.span);
+    let nullable = matches!(expected, PhpType::Union(members) if members.contains(&PhpType::Void));
+    let boxed_source = !matches!(ctx.builder.value_type(value.value), IrType::Heap(IrHeapKind::Object));
+    let class_data = ctx.intern_class_name(target_name);
+    let initialized = ctx.initialized_slots_snapshot();
+    let accepted = ctx.builder.create_named_block("object.param.accepted", Vec::new());
+    let rejected = ctx.builder.create_named_block("object.param.rejected", Vec::new());
+    if nullable && boxed_source {
+        let is_null = ctx.emit_value(
+            Op::IsNull,
+            vec![value.value],
+            None,
+            PhpType::Bool,
+            Op::IsNull.default_effects(),
+            span,
+        );
+        let probe = ctx.builder.create_named_block("object.param.probe", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: is_null.value,
+            then_target: accepted,
+            then_args: Vec::new(),
+            else_target: probe,
+            else_args: Vec::new(),
+        });
+        ctx.builder.position_at_end(probe);
+    }
+    let is_instance = ctx.emit_value(
+        Op::InstanceOf,
+        vec![value.value],
+        Some(Immediate::Data(class_data)),
+        PhpType::Bool,
+        Op::InstanceOf.default_effects(),
+        span,
+    );
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_instance.value,
+        then_target: accepted,
+        then_args: Vec::new(),
+        else_target: rejected,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(rejected);
+    ctx.restore_initialized_slots(initialized.clone());
+    throw_runtime_class_binding_error(ctx, value, expected, &callable, sig, index, arg, decl);
+    ctx.builder.position_at_end(accepted);
+    ctx.restore_initialized_slots(initialized);
+}
+
+/// Raises, from the callee's frame, php's binding `TypeError` for a class-typed parameter whose
+/// argument failed its run-time class probe (`f(): Argument #1 ($x) must be of type B, C given,
+/// called in F on line L`); the runtime type word names the value that was refused.
+fn throw_runtime_class_binding_error(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    expected: &PhpType,
+    callable: &str,
+    sig: &FunctionSig,
+    index: usize,
+    arg: &Expr,
+    decl: Span,
+) {
+    let span = Some(arg.span);
+    let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
+    let source = ctx.source_path().unwrap_or("unknown").to_string();
+    let prefix = format!(
+        "{}(): Argument #{} (${}) must be of type {}, ",
+        callable,
+        index + 1,
+        param_name,
+        crate::types::diagnostic_names::php_type_name(expected)
+    );
+    let tail = format!(", called in {} on line {}", source, arg.span.line);
+    let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, span);
+    if boxed.value != value.value && ctx.value_is_owning_temporary(value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
+    }
+    let operand = definite_argument_errors::root_thunk_operand(ctx, boxed, arg.span);
+    let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+        ctx, callable, &prefix, &tail, decl,
+    );
+    definite_argument_errors::call_registered_binding_error_thunk(ctx, arg.span, &thunk, &[operand]);
+    ctx.builder.terminate(Terminator::Unreachable);
+}
+
 /// Inserts the runtime class guard required by a declared object parameter.
 ///
 /// The checker only admits this path for by-value source declarations. Nullable target storage
@@ -2440,11 +2801,17 @@ fn guard_nominal_object_param(
     value: LoweredValue,
     expected: &PhpType,
     span: Option<crate::span::Span>,
+    binding: Option<(&FunctionSig, usize, &Expr)>,
 ) -> LoweredValue {
     let Some(plan) = plan_nominal_object_guard(ctx, value.value, expected) else {
         return value;
     };
     let NominalGuardPlan { target_name, gradual_source } = plan;
+    // php raises the refusal inside the callee, naming the function and the parameter: a user
+    // function's argument is probed first, and a rejected one reaches the callee-framed thunk.
+    if let Some((sig, index, arg)) = binding {
+        precheck_nominal_object_param(ctx, value, expected, &target_name, sig, index, arg);
+    }
     let target_data = ctx.intern_class_name(&target_name);
     let guarded_type = if gradual_source {
         expected.clone()
@@ -3358,11 +3725,42 @@ fn emit_object_param_check(
     );
     // php names no call site for a method it implements internally
     // (`ReflectionClass::isInstance(5)`).
-    let suffix = if call_description_is_internal_method(ctx) {
+    let internal_callee = call_description_is_internal_method(ctx);
+    let suffix = if internal_callee {
         " given".to_string()
     } else {
         format!(" given, called in {} on line {}", source, arg.span.line)
     };
+    // php binds inside the callee: a user function's refusal is raised from its own frame, over
+    // the rejected value (rooted so the unwinder releases it).
+    if let (false, Some(decl), Some((callee_label, _))) = (
+        internal_callee,
+        argument_declaration_span(ctx, arg),
+        prefix.split_once("(): "),
+    ) {
+        let callee_label = callee_label.to_string();
+        let operand = definite_argument_errors::root_thunk_operand(ctx, value, arg.span);
+        match given {
+            Some(word) => {
+                let message = format!("{prefix}{word}{suffix}");
+                definite_argument_errors::call_binding_error_thunk(
+                    ctx, arg.span, &callee_label, &message, decl, &[operand],
+                );
+            }
+            None => {
+                let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+                    ctx, &callee_label, &prefix, suffix.strip_prefix(" given").unwrap_or(&suffix), decl,
+                );
+                definite_argument_errors::call_registered_binding_error_thunk(
+                    ctx, arg.span, &thunk, &[operand],
+                );
+            }
+        }
+        ctx.builder.terminate(Terminator::Unreachable);
+    } else {
+    if ctx.value_needs_release_after_use(value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
+    }
     let given = match given {
         Some(text) => Expr::new(ExprKind::StringLiteral(text.to_string()), arg.span),
         None => super::enum_argument_guards::runtime_debug_type(arg, arg.span),
@@ -3397,6 +3795,7 @@ fn emit_object_param_check(
     ctx.builder.terminate(Terminator::Throw {
         value: exception.value,
     });
+    }
     ctx.builder.position_at_end(accepted);
     value
 }
@@ -4126,7 +4525,7 @@ pub(super) fn coerce_operands_to_params_with_checks(
             guard_nominal_object_param(ctx, LoweredValue {
                 value,
                 ir_type: ctx.builder.value_type(value),
-            }, declared_param_ty, None)
+            }, declared_param_ty, None, None)
         } else {
             LoweredValue {
                 value,
@@ -4195,6 +4594,14 @@ pub(super) fn coerce_operands_to_params_with_checks(
             // something it reads as fixed-size slots, and it segfaults. Keys are preserved, which
             // is both `iterator_to_array()`'s default and what php does when the value is already
             // an array.
+            //
+            // A reserved helper stands in for a builtin, whose array parameter php does NOT
+            // widen: a Traversable raises php's `TypeError`. The checked conversion is the same
+            // boundary a boxed operand takes, with the builtin's own message.
+            let iterable = LoweredValue { value, ir_type: crate::ir_lower::context::value_ir_type(&PhpType::Iterable) };
+            if let Some(checked) = reserved_helper_iterable_guard(ctx, iterable, index) {
+                operands[index] = checked.value;
+            } else {
             operands[index] = ctx
                 .emit_value(
                     Op::RuntimeCall,
@@ -4212,6 +4619,7 @@ pub(super) fn coerce_operands_to_params_with_checks(
                     None,
                 )
                 .value;
+            }
         } else if param_ty == PhpType::Float
             && matches!(operand_ty, PhpType::Int | PhpType::Bool)
         {
@@ -5287,54 +5695,69 @@ fn lower_positional_operands(
     fixed_arg_count: usize,
 ) -> Vec<crate::ir::ValueId> {
     if sig.variadic.is_none() && fixed_arg_count >= regular_param_count {
-        let operands = args
-            .iter()
-            .enumerate()
-            .map(|(index, arg)| {
-                let previous = capture_output_index.as_ref().filter(|(output, _)| *output == index)
-                    .and_then(|(_, ty)| if capture_values {
-                        promote_captured_reference_argument(ctx, arg); None
-                    } else { prepare_captured_output_argument(ctx, arg, ty) });
-                let value = lower_arg_with_signature_options(ctx, sig, index, arg, capture_values);
-                if let Some((name, ty)) = previous { ctx.set_local_logical_type(&name, ty); }
-                if !capture_values && index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..]) {
-                    root_prior_argument_preserving_reference_place(
-                        ctx, sig, index, arg, value,
-                    )
-                } else {
-                    value
-                }
-            })
-            .collect();
-        return operands;
-    }
-    let mut operands: Vec<crate::ir::ValueId> = args[..fixed_arg_count]
-        .iter()
-        .enumerate()
-        .map(|(index, arg)| {
+        let mut deferred = vec![false; args.len()];
+        let mut operands: Vec<crate::ir::ValueId> = Vec::with_capacity(args.len());
+        for (index, arg) in args.iter().enumerate() {
             let previous = capture_output_index.as_ref().filter(|(output, _)| *output == index)
                 .and_then(|(_, ty)| if capture_values {
                     promote_captured_reference_argument(ctx, arg); None
                 } else { prepare_captured_output_argument(ctx, arg, ty) });
-            let value = lower_arg_with_signature_options(ctx, sig, index, arg, capture_values);
+            let later_run_code = !capture_values
+                && index + 1 < args.len()
+                && !arguments_run_no_code(&args[index + 1..]);
+            // Bindings run in parameter order: once one is deferred, every later one follows it.
+            // The frame php raises a binding error from lists every argument: with more than one,
+            // each is bound once all of them are evaluated.
+            let defer_wanted = !capture_values && args.len() > 1;
+            let (value, was_deferred) = if defer_wanted && previous.is_none() {
+                lower_arg_deferring_binding(ctx, sig, index, arg, later_run_code)
+            } else {
+                (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
+            };
+            deferred[index] = was_deferred;
             if let Some((name, ty)) = previous { ctx.set_local_logical_type(&name, ty); }
-            // Omitted defaults execute after every caller expression, including the last one.
-            let deferred_default = !trim_trailing_defaults
-                && omitted_default_can_throw(sig, fixed_arg_count, regular_param_count);
-            if !capture_values
-                && ((index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..])) || deferred_default)
-            {
-                root_prior_argument_preserving_reference_place(
-                    ctx, sig, index, arg, value,
-                )
+            operands.push(if was_deferred {
+                value
+            } else if later_run_code {
+                root_prior_argument_preserving_reference_place(ctx, sig, index, arg, value)
             } else {
                 value
-            }
-        })
-        .collect();
+            });
+        }
+        bind_deferred_arguments(ctx, sig, args, &mut operands, &deferred);
+        return operands;
+    }
+    let mut deferred = vec![false; fixed_arg_count];
+    let mut operands: Vec<crate::ir::ValueId> = Vec::with_capacity(fixed_arg_count);
+    for (index, arg) in args[..fixed_arg_count].iter().enumerate() {
+        let previous = capture_output_index.as_ref().filter(|(output, _)| *output == index)
+            .and_then(|(_, ty)| if capture_values {
+                promote_captured_reference_argument(ctx, arg); None
+            } else { prepare_captured_output_argument(ctx, arg, ty) });
+        // Omitted defaults execute after every caller expression, including the last one.
+        let deferred_default = !trim_trailing_defaults
+            && omitted_default_can_throw(sig, fixed_arg_count, regular_param_count);
+        let later_args_run_code = index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..]);
+        let defer_wanted = !capture_values && args.len() > 1;
+        let (value, was_deferred) = if defer_wanted && previous.is_none() {
+            lower_arg_deferring_binding(ctx, sig, index, arg, later_args_run_code || deferred_default)
+        } else {
+            (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
+        };
+        deferred[index] = was_deferred;
+        if let Some((name, ty)) = previous { ctx.set_local_logical_type(&name, ty); }
+        operands.push(if was_deferred {
+            value
+        } else if !capture_values && (later_args_run_code || deferred_default) {
+            root_prior_argument_preserving_reference_place(ctx, sig, index, arg, value)
+        } else {
+            value
+        });
+    }
     // Omitted defaults (and the then empty variadic tail) are lowered by the caller once the
     // supplied parameters were checked: PHP binds those first.
     if !trim_trailing_defaults && fixed_arg_count < regular_param_count {
+        bind_deferred_arguments(ctx, sig, args, &mut operands, &deferred);
         return operands;
     }
     if sig.variadic.is_some() {
@@ -5348,6 +5771,7 @@ fn lower_positional_operands(
         }
         operands.push(lower_variadic_tail_array(ctx, sig, tail, args.len()).value);
     }
+    bind_deferred_arguments(ctx, sig, args, &mut operands, &deferred);
     operands
 }
 
@@ -5639,4 +6063,16 @@ fn class_descends_from(ctx: &LoweringContext<'_, '_>, class_name: &str, ancestor
             .and_then(|class_info| class_info.parent.clone());
     }
     false
+}
+
+/// The callee's declaration span the checker recorded for this argument's binding, if any.
+fn argument_declaration_span(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> Option<Span> {
+    match ctx
+        .throw_access_sites
+        .get(&(ctx.loop_storage_scope.clone(), arg.span))
+        .map(|info| &info.kind)
+    {
+        Some(crate::types::ThrowAccessKind::CallArgumentDeclaration { decl }) => Some(*decl),
+        _ => None,
+    }
 }

@@ -268,6 +268,8 @@ fn emit_ref_copy_slot_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr w9, [x0, #-12]");                                  // a box mid-release is still visible to a destructor that copies its container
     emitter.instruction("cbz w9, __rt_ref_copy_slot_clone");                    // copy the PHP value without reviving the dying Mixed allocation
     emitter.instruction("ldr x9, [x0]");                                        // inspect the box's tag
+    emitter.instruction("cmp x9, #7");                                          // a nested wrapper may be an eval-created persistent reference
+    emitter.instruction("b.eq __rt_ref_copy_slot_wrapper");                     // detach it when only this array owns it, otherwise retain
     emitter.instruction(&format!("cmp x9, #{}", ARRAY_LOCAL_REF_CELL_TAG));     // is the element a reference?
     emitter.instruction("b.ne __rt_ref_copy_slot_retain");                      // share anything else as it stands
     emitter.instruction("ldr w9, [x0, #-12]");                                  // how many containers hold this marker
@@ -288,6 +290,8 @@ fn emit_ref_copy_slot_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address
     emitter.instruction("add sp, sp, #32");                                     // release the helper frame
     emitter.instruction("ret");                                                 // return it in x0
+    emitter.label("__rt_ref_copy_slot_wrapper");
+    emitter.instruction("b __rt_reference_array_copy");                         // tail-call: the wrapper's copy is already owned by the clone
     emitter.label("__rt_ref_copy_slot_clone");
     emitter.instruction("b __rt_mixed_clone");                                  // tail-call: the clone is already owned by the copy
 }
@@ -300,6 +304,8 @@ fn emit_ref_copy_slot_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_ref_copy_slot_retain");                        // retain nothing for it
     emitter.instruction("cmp DWORD PTR [rax - 12], 0");                         // a box mid-release is still visible to a destructor that copies its container
     emitter.instruction("je __rt_mixed_clone");                                 // copy the PHP value without reviving the dying Mixed allocation
+    emitter.instruction("cmp QWORD PTR [rax], 7");                              // a nested wrapper may be an eval-created persistent reference
+    emitter.instruction("je __rt_reference_array_copy");                        // detach it when only this array owns it, otherwise retain (tail jump)
     emitter.instruction(&format!("cmp QWORD PTR [rax], {}", ARRAY_LOCAL_REF_CELL_TAG)); // is the element a reference?
     emitter.instruction("jne __rt_ref_copy_slot_retain");                       // share anything else as it stands
     emitter.instruction("cmp DWORD PTR [rax - 12], 1");                         // is the source the only container holding this marker?

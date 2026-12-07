@@ -247,6 +247,13 @@ impl Checker {
             // Same placeholder-`int` cause as above: `function_exists($o->getCallable())` on an
             // untyped getter is refused in the first pass only.
             || message == "function_exists() first argument must be a string in AOT mode"
+            // `$n =& $o->getNode(); $n = new Node();` over an untyped `function &getNode()`: the
+            // first pass binds `$n` to the method's placeholder `int`, and a reference-bound local
+            // cannot be re-bound, so the store was refused although the real return type
+            // (`Node|null`) accepts it. Only a placeholder-`int` source is stale; any other
+            // source type is the binding's real type and stays an error.
+            || (message.starts_with("Type error: cannot reassign $")
+                && message.contains(" from int to "))
     }
 
     /// Returns true for a builtin's array-argument refusal, which the first pass raises against an

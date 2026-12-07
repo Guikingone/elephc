@@ -135,7 +135,11 @@ fn emit_unset_slot(emitter: &mut Emitter, slot: &EvalPropertySlot) {
         }
     };
     abi::emit_load_from_address(emitter, payload, receiver, slot.offset);
-    abi::emit_load_int_immediate(emitter, marker, 0);
+    // A typed slot emptied by `unset()` keeps the distinct payload beside the marker, so php's
+    // `__get`/`__set` fallback tells it from a slot nothing initialized yet (compiled `unset()`
+    // stores the same word).
+    let unset_payload = if slot.is_declared { UNSET_TYPED_PROPERTY_PAYLOAD } else { 0 };
+    abi::emit_load_int_immediate(emitter, marker, unset_payload);
     abi::emit_store_to_address(emitter, marker, receiver, slot.offset);
     abi::emit_load_int_immediate(emitter, marker, UNINITIALIZED_TYPED_PROPERTY_SENTINEL);
     abi::emit_store_to_address(emitter, marker, receiver, slot.offset + 8);

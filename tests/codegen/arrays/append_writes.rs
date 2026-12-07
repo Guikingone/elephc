@@ -1121,3 +1121,20 @@ restore_error_handler(); var_dump($items);
         }
     }
 }
+
+/// A by-reference variadic aliased with `=&` keeps its raw marker array: a store of another element
+/// type through the alias must not box the group, or `count($alias)` read a box over an array.
+#[test]
+fn test_append_reference_variadic_alias_keeps_marker_array() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function u1(&...$items) { $alias =& $items; $alias[-1] = [7]; echo count($alias), "|"; }
+$a = 'A'; $b = 'B'; u1($a, $b);
+function u2(&...$items) { $alias =& $items; $alias[1] = 5; echo count($alias), "|"; }
+u2($a, $b);
+function u4(&...$items) { $items[-1] = [7]; echo count($items), "|"; }
+u4($a, $b);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "3|2|3|");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

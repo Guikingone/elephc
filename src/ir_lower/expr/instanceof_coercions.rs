@@ -283,6 +283,16 @@ pub(super) fn emit_mixed_arith_operands_check(
     if !(mixed(lhs) || mixed(rhs)) || !((mixed(lhs) || plain(lhs)) && (mixed(rhs) || plain(rhs))) {
         return false;
     }
+    // A boxed operand that a checked `+`, `-` or `*` produced is an int or a float, and a raw
+    // int or float beside it cannot fail either: nothing to check, and no box to allocate for
+    // the raw side on every iteration of a loop (`($seed * 1103515245 + 12345) % 2147483648`).
+    let numeric = |ctx: &LoweringContext<'_, '_>, value: LoweredValue| {
+        matches!(value.ir_type, IrType::I64 | IrType::F64)
+            || (mixed(value) && crate::ir_lower::numeric_storage::is_checked_int_seed(ctx, value.value))
+    };
+    if numeric(ctx, lhs) && numeric(ctx, rhs) {
+        return false;
+    }
     let span = Some(expr.span);
     let mut boxes = Vec::new();
     let mut operand = |ctx: &mut LoweringContext<'_, '_>, value: LoweredValue| {

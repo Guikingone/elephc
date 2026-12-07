@@ -452,9 +452,20 @@ fn lower_object_cast(
     let local_type = normalize_value_php_type(source_type);
     let temp = ctx.declare_synthetic_php_local(local_type.clone());
     ctx.store_local(&temp, value, local_type, Some(inner.span));
-    let argument = Expr::new(ExprKind::Variable(temp), inner.span);
+    let argument = Expr::new(ExprKind::Variable(temp.clone()), inner.span);
     let name = Name::from(helper.to_string());
-    lower_function_call(ctx, &name, std::slice::from_ref(&argument), expr)
+    let object = lower_function_call(ctx, &name, std::slice::from_ref(&argument), expr);
+    // The staged source belongs to the cast alone. Left in its slot until the frame ends, it kept
+    // every element it held alive: `(object)['a' => new V]` destructed `V` a statement late.
+    let slot = ctx.local_slots[&temp];
+    ctx.emit_void(
+        Op::ReleaseLocalSlot,
+        Vec::new(),
+        Some(Immediate::LocalSlot(slot)),
+        Op::ReleaseLocalSlot.default_effects(),
+        Some(inner.span),
+    );
+    object
 }
 
 /// Releases independent scalar-coercion sources, including boxes materialized by local loads.

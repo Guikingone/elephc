@@ -701,6 +701,8 @@ echo iterator_apply(new Range(), $cb, $args);
         "iterator_apply should route stacked closure captures through the descriptor invoker:\n{}",
         user_asm
     );
+    // The stacked-capture invoker restores handler state, so the runtime must carry the families
+    // the generated code needs: the base object has none.
     let out = assemble_and_run(
         &user_asm,
         &runtime_obj_for_asm(&runtime_asm),

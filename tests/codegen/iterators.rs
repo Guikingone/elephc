@@ -693,6 +693,25 @@ f5:Leaf
     );
 }
 
+/// A local that two NAMED classes reach (one per branch) keeps dispatching its method calls on the
+/// run-time class: only the generic `object` joins into raw object storage, so
+/// `__ElephcReflectionParameter::make` (`ReflectionMethod` or `ReflectionFunction`) never calls
+/// through a null method entry. Expected output is `php -n` 8.5's.
+#[test]
+fn test_local_reached_by_two_named_classes_dispatches_on_the_runtime_class() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public function who($x = 1) { return "A"; } }
+class B { public function who($x = 1) { return "B"; } }
+function pick($f) { if ($f) { $r = new A(); } else { $r = new B(); } return $r->who(); }
+echo pick($argc > 0), pick($argc > 5), "\n";
+$p = new ReflectionParameter(["A", "who"], 0);
+echo $p->getName(), "\n";
+"#,
+    );
+    assert_eq!(out, "AB\nx\n");
+}
+
 /// A by-reference walk of a variable whose static type does not say whether it holds an array or
 /// an object (`mixed`, `iterable`, `array|ArrayObject`, a dynamic `new $class`) dispatches on the
 /// value at run time: arrays and plain objects keep their ordinary by-reference walk, an

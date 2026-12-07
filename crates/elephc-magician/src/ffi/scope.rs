@@ -30,6 +30,13 @@ pub unsafe extern "C" fn __elephc_eval_scope_native_type_v1(
     std::panic::catch_unwind(|| unsafe {
         let Some(scope) = scope.as_mut() else { return EvalStatus::RuntimeFatal.code(); };
         let Ok(name) = abi_name_to_string(name_ptr, name_len) else { return EvalStatus::RuntimeFatal.code(); };
+        // A `\u{1}` prefix marks a native local with no PHP value; the rest is the Error message
+        // any use of the name raises (see `emit_eval_unrepresentable_locals`).
+        if type_len > 0 && *type_ptr == 1 {
+            let message = String::from_utf8_lossy(std::slice::from_raw_parts(type_ptr.add(1), type_len as usize - 1)).into_owned();
+            scope.mark_unrepresentable(name, message);
+            return EvalStatus::Ok.code();
+        }
         let ty = if type_len == 0 { None } else {
             let Some(ty) = super::native_methods::native_callable_type_from_abi(
                 type_ptr, type_len, super::native_methods::NativeCallableTypePosition::Parameter,

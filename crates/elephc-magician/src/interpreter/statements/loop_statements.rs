@@ -10,6 +10,24 @@
 
 use super::*;
 
+/// Combines the loop body's outcome with the release of the loop's subject.
+///
+/// A subject destructor can throw. The loop then fails with that error, and whatever the body
+/// was carrying out (a `return` value, or an exception on its way up) is displaced: nothing else
+/// owns it, so it is released here instead of leaking.
+fn retire_loop_subject(
+    released: Result<(), EvalStatus>,
+    result: Result<EvalControl, EvalStatus>,
+    context: &mut ElephcEvalContext,
+    values: &mut impl RuntimeValueOps,
+) -> Result<EvalControl, EvalStatus> {
+    let Err(status) = released else { return result; };
+    if let Ok(EvalControl::Return(cell) | EvalControl::Throw(cell)) = result {
+        let _ = eval_release_value(context, values, cell);
+    }
+    Err(status)
+}
+
 /// Executes a PHP `static $name = expr;` declaration in the current eval scope.
 pub(in crate::interpreter) fn execute_static_var_stmt(
     name: &str,
@@ -31,9 +49,10 @@ pub(in crate::interpreter) fn execute_static_var_stmt(
     if context.static_local(&function_name, name).is_none() {
         // Only the FIRST activation runs the initializer; every later one -- including a
         // recursive one already on the stack -- finds the slot and leaves it alone.
-        let value = eval_expr(init, context, scope, values)?;
-        // The slot outlives every activation, so it holds a reference of its own.
-        let value = values.retain(value)?;
+        // The slot outlives every activation, so it owns the initializer's value outright: an
+        // independent owned cell, stored once. Retaining the plain result on top of that gave
+        // the slot two references and the request-end release only gave one back.
+        let value = eval_owned_expr(init, context, scope, values)?;
         if let Some(replaced) =
             context.set_static_local(function_name.clone(), name.to_string(), value)
         {
@@ -187,10 +206,22 @@ pub(in crate::interpreter) fn execute_foreach_stmt(
     // or storage-sharing result), so releasing it on every exit edge is always balanced. A
     // by-reference loop iterates the referenced storage itself and releases nothing.
     let subject_owned = !value_by_ref;
+    // A by-reference loop over a TEMPORARY array (`foreach ([10, 20] as &$v)`, a call result)
+    // iterates storage nothing else names, so the loop owns it as well. The last element stays
+    // reachable through `$v`, which is therefore given its own retain before the array goes.
+    let temporary_ref_subject = value_by_ref && eval_foreach_owns_subject(array);
     let (array, array_target) = if value_by_ref {
         eval_direct_ref_arg_value(array, context, scope, values)?
     } else {
         (eval_owned_expr(array, context, scope, values)?, None)
+    };
+    // The temporary is its own reference target, so each element read below is an owned cell
+    // exactly as it is for a named array.
+    let temporary_subject = temporary_ref_subject && array_target.is_none();
+    let array_target = if temporary_subject {
+        Some(EvalReferenceTarget::Cell { cell: array })
+    } else {
+        array_target
     };
     let array_tag = values.type_tag(array)?;
     if crate::eval_trace::enabled() {
@@ -224,15 +255,20 @@ pub(in crate::interpreter) fn execute_foreach_stmt(
                 values,
             );
             values.release(iteration_array)?;
+            if temporary_subject {
+                // The temporary dies here: the loop variable keeps the last element it read
+                // (an owned cell) but no longer names a slot of the released array.
+                scope.remove_reference_target(value_name);
+            }
             // Released on EVERY exit edge, which is why the loop's result is bound rather than
             // propagated with `?`: completion, `break`, `return` and a throw passing through all
             // arrive here.
-            let released = if subject_owned {
+            let released = if subject_owned || temporary_subject {
                 eval_release_value(context, values, array)
             } else {
                 Ok(())
             };
-            released.and(result)
+            retire_loop_subject(released, result, context, values)
         }
         EVAL_TAG_OBJECT => execute_foreach_object_stmt(
             array,
@@ -424,7 +460,7 @@ pub(super) fn execute_foreach_object_stmt(
     } else {
         Ok(())
     };
-    released.and(result)
+    retire_loop_subject(released, result, context, values)
 }
 
 /// Runs the arm that matches the object's iteration protocol.
@@ -537,7 +573,7 @@ fn execute_foreach_object_body(
         // `getIterator()` handed its return value over, so the loop owns it whatever the subject
         // was: the aggregate may be a plain variable and the iterator still a fresh object.
         let released = eval_release_value(context, values, iterator);
-        return released.and(result);
+        return retire_loop_subject(released, result, context, values);
     }
     execute_foreach_plain_object_stmt(
         object,

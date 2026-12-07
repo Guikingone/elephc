@@ -3523,3 +3523,36 @@ var_dump($o->n);
         "int(2)\nTypeError: Cannot assign null to reference held by property Owner::$n of type int\nint(2)\nint(10)\n"
     );
 }
+
+/// A local bound by `=&` to the result of an untyped by-reference method reads the method's
+/// real return type, not the placeholder `int` the first pass sees before the body is walked:
+/// storing an object, a string or an array through it is the ordinary PHP write.
+#[test]
+fn test_reference_bound_to_an_untyped_reference_getter_takes_any_stored_value() {
+    let out = compile_and_run(
+        r#"<?php
+class Node { public $v = 1; }
+class Holder {
+    public ?Node $node = null;
+    public $loose = null;
+    function &getNode() { return $this->node; }
+    function &getLoose() { return $this->loose; }
+}
+function run(): void {
+    $h = new Holder();
+    $n =& $h->getNode();
+    $n = new Node();
+    $n->v = 7;
+    echo $h->node->v, "|";
+    $l =& $h->getLoose();
+    $l = "text";
+    echo $h->loose, "|";
+    $l = [1, 2];
+    echo count($l), "\n";
+}
+run();
+"#,
+    );
+    // php -n prints exactly this.
+    assert_eq!(out, "7|text|2\n");
+}

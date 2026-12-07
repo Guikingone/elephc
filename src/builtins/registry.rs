@@ -200,6 +200,44 @@ pub fn lookup(name: &str) -> Option<&'static BuiltinDef> {
     registry().get(&lower)
 }
 
+/// Whether parameter `index` of `def` is a by-value array operand of an array builtin.
+///
+/// The catalog types some array parameters `mixed` (`array_search()`'s haystack), so a parameter
+/// php names as an array operand of an Array-area builtin counts too. An `iterable` argument
+/// there is accepted and checked when the call runs.
+///
+/// `argc` is the written argument count: `min()` and `max()` take an array only as their single
+/// argument (`min($values)`); with more arguments each operand is an ordinary value.
+pub fn is_array_only_arg(def: &BuiltinDef, index: usize, argc: usize) -> bool {
+    contract_has_array_only_arg(def.spec, index, argc)
+}
+
+/// [`is_array_only_arg`] over the shared contract alone, which also covers the prelude-provided
+/// builtins the registry has no definition for.
+pub fn contract_has_array_only_arg(
+    contract: &elephc_builtin_contract::BuiltinContract,
+    index: usize,
+    argc: usize,
+) -> bool {
+    if matches!(contract.name, "min" | "max") {
+        return index == 0 && argc == 1;
+    }
+    let names_array = |name: &str| {
+        contract.area == elephc_builtin_contract::Area::Array
+            && matches!(name, "array" | "array1" | "array2" | "arrays" | "haystack" | "keys" | "values")
+    };
+    match contract.params.get(index) {
+        Some(param) => {
+            !param.by_ref
+                && (matches!(param.ty, elephc_builtin_contract::TypeSpec::Array) || names_array(param.name))
+        }
+        // A position past the fixed parameters belongs to the variadic one (`array_merge(...$arrays)`).
+        None => contract.variadic.is_some_and(|variadic| {
+            variadic.passing == elephc_builtin_contract::PassingMode::Value && names_array(variadic.name)
+        }),
+    }
+}
+
 /// Looks up the AOT binding for a boxed-runtime builtin without PHP-name dispatch.
 ///
 /// The map is derived from the same shared contract ID used by Magician. Implemented

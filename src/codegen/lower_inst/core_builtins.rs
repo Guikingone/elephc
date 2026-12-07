@@ -36,6 +36,12 @@ pub(super) fn publish_diagnostic_site(ctx: &mut FunctionContext<'_>, inst: &Inst
     backtrace::publish_diagnostic_site(ctx, inst)
 }
 
+/// Publishes the site of the instruction being lowered where its cold path raises a warning its
+/// effects do not declare.
+pub(super) fn publish_current_site(ctx: &mut FunctionContext<'_>) {
+    backtrace::publish_current_site(ctx)
+}
+
 /// Publishes the source site of an instruction whose runtime helper may raise a diagnostic.
 pub(super) fn publish_warning_site(
     ctx: &mut FunctionContext<'_>,

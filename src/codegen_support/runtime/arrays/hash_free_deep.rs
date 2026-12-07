@@ -73,7 +73,7 @@ pub fn emit_hash_free_deep(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [x0, #24]");                                   // start at the head of the insertion-order chain, as foreach does
     emitter.instruction("str x9, [sp, #24]");                                   // loop cursor = head slot (php destroys values in insertion order)
 
-    // -- iterate all slots and free occupied entries --
+    // -- release entries in insertion order, as php destroys an array's elements --
     emitter.label("__rt_hash_free_deep_loop");
     emitter.instruction("ldr x11, [sp, #24]");                                  // reload loop index
     emitter.instruction("cmn x11, #1");                                         // has the insertion-order chain ended (-1)?

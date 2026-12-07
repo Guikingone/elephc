@@ -1181,7 +1181,14 @@ fn widened_local_storage_type(current: &PhpType, incoming: &PhpType) -> PhpType 
         // REPRESENTATIONS: `$t = $wrap; while ($t instanceof Wrap) { $t = $t->inner(); }`
         // stored raw object pointers on both sides of a store that widened the slot to boxed
         // `Mixed` afterwards, and the read after the loop took the pointer for a box.
-        (PhpType::Object(_), PhpType::Object(_)) => PhpType::Object(String::new()),
+        //
+        // Only when one side is already the generic `object`: two NAMED classes (`$r = $f ? new
+        // ReflectionMethod(..) : new ReflectionFunction(..)`, then `$r->getParameters()`) are a
+        // union whose method calls dispatch on the runtime class, and collapsing them to the
+        // generic class left `__ElephcReflectionParameter::make` calling through a null entry.
+        (PhpType::Object(left), PhpType::Object(right)) if left.is_empty() || right.is_empty() => {
+            PhpType::Object(String::new())
+        }
         // Both PHP array layouts share one container word, and a null/void binding stores the
         // zero word. Keeping the incoming container type instead of boxing Mixed lets a loop's
         // next iteration read the container it published as a plain pointer.

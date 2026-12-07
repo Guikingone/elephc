@@ -313,6 +313,9 @@ pub(super) fn lower_alias_local_ref_cell(ctx: &mut FunctionContext<'_>, inst: &I
         abi::store_at_offset(ctx.emitter, result_reg, target_offset);
         return Ok(());
     }
+    if target_slot != source_slot {
+        ctx.release_raw_local_before_ref_bind(target_slot)?;
+    }
     let pointer_reg = abi::symbol_scratch_reg(ctx.emitter);
     abi::load_at_offset(ctx.emitter, pointer_reg, source_offset);
     abi::store_at_offset_scratch(
@@ -366,6 +369,7 @@ pub(super) fn lower_bind_ref_cell_ptr(ctx: &mut FunctionContext<'_>, inst: &Inst
         _ => return Err(CodegenIrError::invalid_module("bind_ref_cell_ptr requires an alias slot")),
     };
     let target_offset = ctx.local_offset(target_slot)?;
+    ctx.release_raw_local_before_ref_bind(target_slot)?;
     let pointer_reg = abi::int_result_reg(ctx.emitter);
     ctx.load_value_to_reg(value, pointer_reg)?;
     if let Some(owner) = owner.filter(|_| inst.op == Op::BindRefCellPtr) {

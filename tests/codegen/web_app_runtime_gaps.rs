@@ -2472,6 +2472,50 @@ PHP);
     assert_eq!(out, "{\"x\":[]}\n{\"x\":{\"y\":1}} {\"y\":1}\n{\"p\":{\"q\":2}}\n");
 }
 
+/// Rebinding the owner of a shared reference cell must not free the cell its peer still reads.
+///
+/// `$c =& $d` leaves `$c` owning the cell; `$c =& $c['x']` released it while `$d` borrowed it,
+/// and the next array allocation reused the address, so `$c['y'] = 1` landed in `$d`'s top level.
+#[test]
+fn test_eval_reference_rebind_keeps_the_peer_cell_alive() {
+    let out = compile_and_run(r###"<?php
+eval(<<<'PHP'
+$d = [];
+$c =& $d;
+$c['x'] = [];
+$c =& $c['x'];
+$c['y'] = 1;
+echo json_encode($d), "\n";
+PHP);
+"###);
+    assert_eq!(out, "{\"x\":{\"y\":1}}\n");
+}
+
+/// Every way of replacing the owner of a shared reference cell leaves its aliases readable.
+///
+/// The owner is rebound to another variable, unset, or assigned through; allocations after each
+/// would reuse a freed cell, so the alias must still print the original array.
+#[test]
+fn test_eval_reference_owner_replacement_keeps_aliases_alive() {
+    let out = compile_and_run(r###"<?php
+eval(<<<'PHP'
+$a = [1, 2]; $b =& $a; $z = [9]; $a =& $z;
+$x = [7, 7, 7]; $y = [5, 5];
+echo json_encode([$b, $a, $z, $x, $y]), "\n";
+$p = [1, 2]; $q =& $p; unset($p);
+$x = [7, 7, 7]; $y = [5, 5];
+echo json_encode([$q, $x, $y]), "\n";
+$m = [1, 2]; $n =& $m; $m = [3, 4, 5];
+$x = [7, 7, 7];
+echo json_encode([$m, $n, $x]), "\n";
+PHP);
+"###);
+    assert_eq!(
+        out,
+        "[[1,2],[9],[9],[7,7,7],[5,5]]\n[[1,2],[7,7,7],[5,5]]\n[[3,4,5],[3,4,5],[7,7,7]]\n"
+    );
+}
+
 /// A bag that keeps `&$session[$key]` in a property writes through to `$_SESSION`.
 ///
 /// Symfony's `NativeSessionStorage::loadSession()` hands each bag a reference into `$_SESSION`;

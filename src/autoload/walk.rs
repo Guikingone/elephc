@@ -1204,14 +1204,45 @@ fn collect_class_const(constant: &ClassConst, out: &mut ReferenceSet) {
 /// optional autoload sources and change the program's observable top-level behavior.
 fn collect_callable_signature(
     params: &[(String, Option<TypeExpr>, Option<Expr>, bool)],
-    _variadic_type: Option<&TypeExpr>,
-    _return_type: Option<&TypeExpr>,
+    variadic_type: Option<&TypeExpr>,
+    return_type: Option<&TypeExpr>,
     out: &mut ReferenceSet,
 ) {
-    for (_, _, default, _) in params {
+    for (_, declared, default, _) in params {
+        if let Some(declared) = declared {
+            collect_pointer_targets(declared, out);
+        }
         if let Some(default) = default {
             collect_refs_expr(default, out);
         }
+    }
+    for declared in variadic_type.into_iter().chain(return_type) {
+        collect_pointer_targets(declared, out);
+    }
+}
+
+/// Collects the classes a signature type names only as a pointer target.
+///
+/// A parameter or return type does not autoload in php, so the class names of a signature are
+/// not references; but `ptr<Node>` / `ptr<ptr<Node>>` is an elephc type whose target has to be a
+/// declared class for the type to mean anything, and a class mentioned only there would never be
+/// loaded (the checker then rejects an unknown pointer target).
+fn collect_pointer_targets(ty: &TypeExpr, out: &mut ReferenceSet) {
+    match ty {
+        TypeExpr::Ptr(Some(_)) => collect_type_expr(ty, out),
+        TypeExpr::Nullable(inner) | TypeExpr::Array(inner) | TypeExpr::Buffer(inner) => {
+            collect_pointer_targets(inner, out)
+        }
+        TypeExpr::AssocArray { key, value } => {
+            collect_pointer_targets(key, out);
+            collect_pointer_targets(value, out);
+        }
+        TypeExpr::Union(parts) | TypeExpr::Intersection(parts) => {
+            for part in parts {
+                collect_pointer_targets(part, out);
+            }
+        }
+        _ => {}
     }
 }
 

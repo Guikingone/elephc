@@ -394,7 +394,9 @@ pub(super) use instanceof_entry::{
 };
 pub(super) use object_class_id::lower_object_class_id;
 pub(super) use class_name_id::lower_class_name_to_id;
-pub(in crate::codegen::lower_inst) use closure_scope_gate::emit_closure_scope_gate;
+pub(in crate::codegen::lower_inst) use closure_scope_gate::{
+    emit_branch_unless_scope_is, emit_closure_scope_gate, hidden_private_scope_owners,
+};
 pub(in crate::codegen::lower_inst) use class_name_id::emit_class_id_of_value;
 pub(in crate::codegen) use reflection::emit_pending_reflection_class_builders;
 pub(in crate::codegen) use reflection::reflection_declared_method_name;

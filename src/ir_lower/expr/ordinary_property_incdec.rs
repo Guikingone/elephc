@@ -101,10 +101,21 @@ pub(super) fn lower_step_call(ctx: &mut LoweringContext<'_, '_>, args: &[Expr], 
     // place; a read of a capture local is still needed by a postfix result, so it steps a copy.
     let keep_old = matches!(args[0].kind, ExprKind::Variable(_));
     let ty = ctx.builder.value_php_type(old.value).codegen_repr();
-    let guard = matches!(ty, PhpType::Int | PhpType::TaggedScalar)
+    let element = matches!(args.get(2).map(|target| &target.kind), Some(ExprKind::ArrayAccess { .. }));
+    let guard = (matches!(ty, PhpType::Int | PhpType::TaggedScalar) || (element && ty == PhpType::Mixed))
         .then(|| integer_overflow_message(ctx, args.get(2).unwrap_or(&args[0]), increment))
         .flatten();
+    // An element of a natively typed integer array holds raw integer words: its read narrows to
+    // an int (a missing entry is 0) and the step stays raw behind the bound test, with no boxed
+    // intermediate to retire.
     match guard {
+        Some(message) if element && matches!(ty, PhpType::TaggedScalar | PhpType::Mixed) => {
+            let narrowed = ctx.emit_value(Op::Cast, vec![old.value], Some(Immediate::CastTarget(IrType::I64)),
+                PhpType::Int, Op::Cast.default_effects(), Some(expr.span));
+            // The read of the capture boxed a tagged scalar: the narrowed word replaces that box.
+            crate::ir_lower::ownership::release_if_owned(ctx, old, Some(expr.span));
+            step_int_within_bound(ctx, narrowed, increment, &message, expr)
+        }
         Some(message) if ty == PhpType::Int => step_int_within_bound(ctx, old, increment, &message, expr),
         Some(message) => {
             let stepped = step_value(ctx, old, increment, keep_old, expr);
@@ -118,6 +129,9 @@ pub(super) fn lower_step_call(ctx: &mut LoweringContext<'_, '_>, args: &[Expr], 
 /// integer range (`Cannot increment property A::$n of type int past its maximal value`), or
 /// `None` when the target is not a declared property whose type cannot take the promoted float.
 fn integer_overflow_message(ctx: &LoweringContext<'_, '_>, target: &Expr, increment: bool) -> Option<String> {
+    if let ExprKind::ArrayAccess { array, .. } = &target.kind {
+        return integer_element_message(ctx, array, Some(increment));
+    }
     let (class, property, declared) = match &target.kind {
         ExprKind::PropertyAccess { object, property } => {
             let class = instance_object_class_for_ir(ctx, object)?;
@@ -147,6 +161,79 @@ fn integer_overflow_message(ctx: &LoweringContext<'_, '_>, target: &Expr, increm
         if increment { "increment" } else { "decrement" }, class.trim_start_matches('\\'), property,
         crate::types::diagnostic_names::php_type_name(&declared),
         if increment { "maximal" } else { "minimal" }))
+}
+
+/// php's `TypeError` text for an element write that would leave a natively typed integer array
+/// (`public array<string,int> $map`): its entries are raw integer words that cannot hold the
+/// float php promotes an overflowing step or sum to. `step` is `Some(increment)` for `++`/`--`
+/// and `None` for a compound assignment. `None` when the container is not such a property.
+pub(crate) fn integer_element_message(
+    ctx: &LoweringContext<'_, '_>, container: &Expr, step: Option<bool>,
+) -> Option<String> {
+    let ExprKind::PropertyAccess { object, property } = &container.kind else { return None; };
+    let class = instance_object_class_for_ir(ctx, object)?;
+    integer_element_message_for(ctx, &class, property, step)
+}
+
+/// `integer_element_message` for a property already resolved to its receiver class.
+pub(crate) fn integer_element_message_for(
+    ctx: &LoweringContext<'_, '_>, class: &str, property: &str, step: Option<bool>,
+) -> Option<String> {
+    let info = ctx.classes.get(class.trim_start_matches('\\'))?;
+    if !info.declared_properties.contains(property) { return None; }
+    let declared = &info.properties.iter().find(|(name, _)| name == property)?.1;
+    let name = |ty: &PhpType| crate::types::diagnostic_names::php_type_name(ty);
+    let spelled = match declared {
+        PhpType::AssocArray { key, value } if **value == PhpType::Int => format!("array<{},int>", name(key)),
+        PhpType::Array(value) if **value == PhpType::Int => "array<int>".to_string(),
+        _ => return None,
+    };
+    let owner = info.property_declaring_classes.get(property).cloned().unwrap_or_else(|| class.to_string());
+    let owner = owner.trim_start_matches('\\');
+    Some(match step {
+        Some(true) => format!("Cannot increment element of property {owner}::${property} of type {spelled} past its maximal value"),
+        Some(false) => format!("Cannot decrement element of property {owner}::${property} of type {spelled} past its minimal value"),
+        None => format!("Cannot assign float to element of property {owner}::${property} of type {spelled}"),
+    })
+}
+
+/// Rewrites the parser's element `++`/`--` capture over a natively typed integer array property
+/// (`new = ++old` with the prelude `old = $o->p[k]`) so its value is the overflow-checked step
+/// call, which throws the `TypeError` instead of storing a wrapped word. `None` for any other
+/// value or container.
+pub(crate) fn element_step_assignment(
+    ctx: &LoweringContext<'_, '_>, value: &Expr, object: &Expr, property: &str, index: &Expr,
+) -> Option<Expr> {
+    let ExprKind::Assignment { target, value: operation, result_target, prelude, conditional_value_temp } = &value.kind
+        else { return None; };
+    let (ExprKind::PreIncrement(old) | ExprKind::PreDecrement(old)) = &operation.kind else { return None; };
+    if !old.contains("__elephc_element_incdec_old_") || !crate::names::is_generated_local_name(old) { return None; }
+    let increment = matches!(operation.kind, ExprKind::PreIncrement(_));
+    let span = value.span;
+    let container = Expr::new(ExprKind::PropertyAccess {
+        object: Box::new(object.clone()), property: property.to_string(),
+    }, span);
+    integer_element_message(ctx, &container, Some(increment))?;
+    let element = Expr::new(ExprKind::ArrayAccess {
+        array: Box::new(container), index: Box::new(index.clone()),
+    }, span);
+    let delta = Expr::new(ExprKind::IntLiteral(if increment { 1 } else { -1 }), span);
+    let step = Expr::new(ExprKind::FunctionCall {
+        name: crate::names::Name::from_parts(crate::names::NameKind::FullyQualified, vec![STEP_CALL.to_string()]),
+        args: vec![Expr::new(ExprKind::Variable(old.clone()), span), delta, element],
+    }, span);
+    Some(Expr::new(ExprKind::Assignment {
+        target: target.clone(), value: Box::new(step), result_target: result_target.clone(),
+        prelude: prelude.clone(), conditional_value_temp: conditional_value_temp.clone(),
+    }, span))
+}
+
+/// Throws the compound-assignment `TypeError` when a boxed result of an element write promoted
+/// to a float, else yields the value unchanged.
+pub(crate) fn reject_float_element_result(
+    ctx: &mut LoweringContext<'_, '_>, stored: LoweredValue, message: &str, span: Span,
+) -> LoweredValue {
+    reject_float_result(ctx, stored, message, span)
 }
 
 /// The capture statement `new = old ± 1` of an integer-typed property update, rewritten to take
