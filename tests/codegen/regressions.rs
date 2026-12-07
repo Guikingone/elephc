@@ -93,6 +93,8 @@ mod dyn_prop_tables;
 mod ref_param_type_change;
 #[path = "regressions/ref_param_step.rs"]
 mod ref_param_step;
+#[path = "regressions/callable_name_hash.rs"]
+mod callable_name_hash;
 #[path = "regressions/unset_hash_or_magic.rs"]
 mod unset_hash_or_magic;
 #[path = "regressions/frame_slot_base.rs"]

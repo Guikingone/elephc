@@ -27,6 +27,8 @@ use crate::codegen::data_section::DataWord;
 
 use super::*;
 
+/// String-name rows above which the lookup probes an open-addressed table instead of scanning.
+const HASHED_NAME_ROWS: usize = 32;
 /// Bytes in one string-name row: name pointer, name length, descriptor pointer.
 const STRING_ROW_BYTES: usize = 24;
 /// Bytes in one receiver row: class id, method name pointer, name length, template pointer.
@@ -53,16 +55,16 @@ pub(super) fn emit_string_case_table_lookup(
     // every site: the first site builds them. A scope's own private list is built per scope.
     let identity = ctx.shared.string_cases_identity(cases);
     let cached = identity.and_then(|identity| {
+        let copy = |ctx: &FunctionContext<'_>| {
+            ctx.shared.case_lookup_table(identity, CaseTableForm::NameScanOriginCopy(origin)).is_some()
+        };
         match ctx.shared.case_lookup_table(identity, CaseTableForm::NameScan(origin)) {
-            Some(StringLookupTable::Linear { label, count }) => Some((
-                label,
-                count,
-                ctx.shared.case_lookup_table(identity, CaseTableForm::NameScanOriginCopy(origin)).is_some(),
-            )),
+            Some(StringLookupTable::Linear { label, count }) => Some((label, count, copy(ctx), false)),
+            Some(StringLookupTable::Hashed { label, mask }) => Some((label, mask, copy(ctx), true)),
             _ => None,
         }
     });
-    let (table, rows, runtime_origin_copy) = match cached {
+    let (table, rows, runtime_origin_copy, hashed) = match cached {
         Some(found) => found,
         None => {
             #[cfg(test)]
@@ -70,6 +72,7 @@ pub(super) fn emit_string_case_table_lookup(
                 STRING_TABLE_BUILDS.with(|count| count.set(count.get() + 1));
             }
             let mut words = Vec::new();
+            let mut named_rows: Vec<(String, String)> = Vec::new();
             let mut rows = 0usize;
             let mut runtime_origin_copy = false;
             for case in cases {
@@ -89,6 +92,7 @@ pub(super) fn emit_string_case_table_lookup(
                 if !php_name.starts_with('\\') {
                     spellings.push(format!("\\{}", php_name));
                 }
+                named_rows.push((php_name.clone(), descriptor.clone()));
                 for spelling in spellings {
                     let (label, len) = ctx.data.add_string(spelling.as_bytes());
                     words.extend([
@@ -99,12 +103,27 @@ pub(super) fn emit_string_case_table_lookup(
                     rows += 1;
                 }
             }
-            let table = if rows == 0 { String::new() } else { ctx.data.add_words(words) };
+            // A large name universe is resolved by the open-addressed table the string-callable
+            // lookup already uses, keeping the first row of each canonical name, so the scan's
+            // first-match answer is unchanged and the cost stops growing with the program.
+            let hashed_table = (rows > HASHED_NAME_ROWS)
+                .then(|| crate::codegen_support::callable_lookup::emit_first_match_hashed_table(
+                    ctx.data, &named_rows,
+                ).ok())
+                .flatten();
+            let (table, rows, hashed) = match hashed_table {
+                Some(StringLookupTable::Hashed { label, mask }) => (label, mask, true),
+                _ => (if rows == 0 { String::new() } else { ctx.data.add_words(words) }, rows, false),
+            };
             if let Some(identity) = identity {
                 ctx.shared.cache_case_lookup_table(
                     identity,
                     CaseTableForm::NameScan(origin),
-                    StringLookupTable::Linear { label: table.clone(), count: rows },
+                    if hashed {
+                        StringLookupTable::Hashed { label: table.clone(), mask: rows }
+                    } else {
+                        StringLookupTable::Linear { label: table.clone(), count: rows }
+                    },
                 );
                 if runtime_origin_copy {
                     ctx.shared.cache_case_lookup_table(
@@ -114,11 +133,36 @@ pub(super) fn emit_string_case_table_lookup(
                     );
                 }
             }
-            (table, rows, runtime_origin_copy)
+            (table, rows, runtime_origin_copy, hashed)
         }
     };
-    if rows == 0 {
+    if !hashed && rows == 0 {
         abi::emit_jump(ctx.emitter, miss_label);
+        return;
+    }
+    if hashed {
+        // -- one probe: the stripped name sits at temporary offsets 0/8 and stays pushed --
+        let ptr_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+        let len_arg = abi::int_arg_reg_name(ctx.emitter.target, 1);
+        let table_arg = abi::int_arg_reg_name(ctx.emitter.target, 2);
+        let mask_arg = abi::int_arg_reg_name(ctx.emitter.target, 3);
+        abi::emit_load_temporary_stack_slot(ctx.emitter, ptr_arg, 0);
+        abi::emit_load_temporary_stack_slot(ctx.emitter, len_arg, 8);
+        abi::emit_symbol_address(ctx.emitter, table_arg, &table);
+        abi::emit_load_int_immediate(ctx.emitter, mask_arg, rows as i64);
+        abi::emit_call_label(ctx.emitter, "__rt_callable_lookup_string_hash");
+        let result = abi::int_result_reg(ctx.emitter);
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => ctx.emitter.instruction(&format!("cbz {result}, {miss_label}")), // no row carries this name
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("test {result}, {result}"));           // did the hashed table find the name?
+                ctx.emitter.instruction(&format!("jz {miss_label}"));                   // no row carries this name
+            }
+        }
+        if let (Some(origin), true) = (origin, runtime_origin_copy) {
+            emit_runtime_origin_copy_unless_marked(ctx, origin, matched_label);
+        }
+        abi::emit_jump(ctx.emitter, matched_label);
         return;
     }
     let scan = ScanLabels::new(ctx, "callable_name_table");
