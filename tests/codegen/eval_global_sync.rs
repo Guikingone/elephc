@@ -74,7 +74,7 @@ eval('$p = new GlobalSyncFlushProbe(); $p->run();');
 echo $_ENV['tag'], "\n";
 "#,
     );
-    let flush = sync_helper_body(&asm, "eval_globals_from_native");
+    let flush = sync_helper_body(&asm, "eval_sync_native_to_eval");
     assert!(
         flush.contains("__elephc_eval_scope_clear_dirty"),
         "the native-to-eval flush must mark its borrowed snapshot clean:\n{flush}"
