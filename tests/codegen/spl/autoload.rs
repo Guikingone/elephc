@@ -3256,6 +3256,35 @@ fn test_dynamic_class_names_run_the_autoloader_at_first_use() {
     assert_eq!(out, "bool(false)\nload Lib\\Dyn\nhi\n7\nm\nhi\n");
 }
 
+/// A dynamic name no compiled class has still goes to every registered loader: one may observe
+/// it (echo), satisfy it with `class_alias()` onto a compiled class, or leave it missing, which
+/// is `Class "X" not found` only after the loaders ran. An existing class never reaches them.
+///
+/// Oracle: `php -n` prints the asserted lines.
+#[test]
+fn test_dynamic_unknown_class_name_runs_the_loaders_before_failing() {
+    let out = compile_and_run(
+        r#"<?php
+class Real { public function hi(): string { return "real"; } }
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    if ($c === "Lib\\Alias") { class_alias("Real", "Lib\\Alias"); }
+});
+$a = "Lib\\Alias";
+$o = new $a();
+echo $o->hi(), "\n";
+$r = "Real";
+echo (new $r())->hi(), "\n";
+$m = "Lib\\Missing";
+try { new $m(); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "load Lib\\Alias\nreal\nreal\nload Lib\\Missing\nError: Class \"Lib\\Missing\" not found\n"
+    );
+}
+
 /// Verifies `spl_autoload_functions()` reports the request's runtime registrations.
 ///
 /// PHP keeps ONE autoload queue per request. A compiled registration goes through the shared

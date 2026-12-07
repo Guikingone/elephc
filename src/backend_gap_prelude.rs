@@ -1414,7 +1414,9 @@ fn class_guard_declarations() -> Program {
         vec![function(CLASS_GUARD_NAME)
             .param("class", crate::parser::ast::TypeExpr::Str)
             .returns(crate::parser::ast::TypeExpr::Void)
-            .body(vec![
+            .body(vec![s_if(
+                e_not(e_call("class_exists", vec![e_var("class"), e_bool(false)])),
+                vec![
                 // The Error is built BEFORE the loaders run: its line is the call site the use
                 // published when it entered this helper, and the loaders' own calls overwrite it.
                 s_assign(
@@ -1440,7 +1442,10 @@ fn class_guard_declarations() -> Program {
                     vec![],
                     None,
                 ),
-            ])
+                ],
+                vec![],
+                None,
+            )])
             .build()]
     })
 }

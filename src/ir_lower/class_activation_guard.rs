@@ -140,8 +140,9 @@ fn dynamic_receiver(expr: &Expr) -> Option<&Expr> {
 /// __elephc_class_guard($c);`. One hashed lookup on the hot path; the guard runs only for a name
 /// whose file php has not included yet.
 fn guard_dynamic_class_use(ctx: &mut LoweringContext<'_, '_>, expr: &Expr, receiver: &Expr) {
-    let tracked = TRACKED.with(|slot| slot.borrow().clone());
-    if tracked.is_none() || !ctx.module_declares_function(GUARD_HELPER_NAME) {
+    // Not only tracked classes: a name no compiled class has is what php hands to every
+    // registered loader, which may echo, throw, or `class_alias()` it onto a compiled class.
+    if !ctx.module_declares_function(GUARD_HELPER_NAME) {
         return;
     }
     if ctx.builder.function().name.to_ascii_lowercase().starts_with("__elephc_") {

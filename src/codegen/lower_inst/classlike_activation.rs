@@ -123,8 +123,8 @@ pub(super) fn lower_classlike_activate(
 ///
 /// The name is lowercased and loses a leading backslash, then one hashed lookup finds the cell
 /// (`bridge::emit_class_pending_lookup`). A name no event raises -- a class declared up front, an
-/// intrinsic, a typo -- has no cell and is not pending: the caller's own `new` or constant read
-/// reports what is wrong with it.
+/// intrinsic -- has a null cell and is not pending. A name with no record at all is true too:
+/// php hands it to every registered loader before it fails.
 pub(super) fn lower_class_pending(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     const BRIDGE_STACK_BYTES: usize = 16;
     let operand = *inst
@@ -133,6 +133,7 @@ pub(super) fn lower_class_pending(ctx: &mut FunctionContext<'_>, inst: &Instruct
         .ok_or_else(|| CodegenIrError::invalid_module("class_pending requires a name operand"))?;
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
     let none = ctx.next_label("class_pending_none");
+    let unknown = ctx.next_label("class_pending_unknown");
     let keep = ctx.next_label("class_pending_keep");
     let done = ctx.next_label("class_pending_done");
     abi::emit_reserve_temporary_stack(ctx.emitter, BRIDGE_STACK_BYTES);
@@ -164,26 +165,38 @@ pub(super) fn lower_class_pending(ctx: &mut FunctionContext<'_>, inst: &Instruct
     }
     abi::emit_call_label(ctx.emitter, crate::codegen::source_units::CLASS_PENDING_LOOKUP);
     let result = abi::int_result_reg(ctx.emitter);
+    // The result is the class's record, or 0 for a name no class has (php hands it to the loaders).
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
-            ctx.emitter.instruction(&format!("cbz {}, {}", result, none));      // no cell: nothing is pending
+            ctx.emitter.instruction(&format!("cbz {}, {}", result, unknown));   // no record: the loaders must see this name
+            ctx.emitter.instruction(&format!("ldr {}, [{}, #16]", result, result)); // the record's activation cell
+            ctx.emitter.instruction(&format!("cbz {}, {}", result, none));      // no cell: declared from the start
             ctx.emitter.instruction(&format!("ldr {}, [{}]", result, result));  // the activation state
             ctx.emitter.instruction(&format!("cmp {}, #0", result));            // still down?
             ctx.emitter.instruction(&format!("cset {}, eq", result));           // pending when the cell is clear
             ctx.emitter.instruction(&format!("b {}", done));                    // answer is in the result register
+            ctx.emitter.label(&unknown);
+            ctx.emitter.instruction(&format!("mov {}, #1", result));            // unknown name: run the guard
+            ctx.emitter.instruction(&format!("b {}", done));                    // answer is in the result register
             ctx.emitter.label(&none);
-            ctx.emitter.instruction(&format!("mov {}, #0", result));            // not pending
+            ctx.emitter.instruction(&format!("mov {}, #0", result));            // declared: not pending
         }
         Arch::X86_64 => {
-            ctx.emitter.instruction(&format!("test {}, {}", result, result));   // did the lookup find a cell?
-            ctx.emitter.instruction(&format!("jz {}", none));                   // no cell: nothing is pending
+            ctx.emitter.instruction(&format!("test {}, {}", result, result));   // did the lookup find a record?
+            ctx.emitter.instruction(&format!("jz {}", unknown));                // no record: the loaders must see this name
+            ctx.emitter.instruction(&format!("mov {}, QWORD PTR [{} + 16]", result, result)); // the record's activation cell
+            ctx.emitter.instruction(&format!("test {}, {}", result, result));   // does the class have a cell?
+            ctx.emitter.instruction(&format!("jz {}", none));                   // no cell: declared from the start
             ctx.emitter.instruction(&format!("mov {}, QWORD PTR [{}]", result, result)); // the activation state
             ctx.emitter.instruction(&format!("test {}, {}", result, result));   // still down?
             ctx.emitter.instruction("sete al");                                 // pending when the cell is clear
             ctx.emitter.instruction("movzx eax, al");                           // widen the boolean byte
             ctx.emitter.instruction(&format!("jmp {}", done));                  // answer is in the result register
+            ctx.emitter.label(&unknown);
+            ctx.emitter.instruction("mov eax, 1");                              // unknown name: run the guard
+            ctx.emitter.instruction(&format!("jmp {}", done));                  // answer is in the result register
             ctx.emitter.label(&none);
-            ctx.emitter.instruction("xor eax, eax");                            // not pending
+            ctx.emitter.instruction("xor eax, eax");                            // declared: not pending
         }
     }
     ctx.emitter.label(&done);
