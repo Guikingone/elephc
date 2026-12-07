@@ -1035,10 +1035,16 @@ impl Checker {
                         if !saved_vars.iter().any(|(v, _)| v == &guard.var) {
                             saved_vars.push((guard.var.clone(), env.get(&guard.var).cloned()));
                         }
+                        // A branch the guard rules out cannot run for this binding
+                        // (`if (null !== $e) { throw $e; }` after a try the exception analysis
+                        // proved cannot throw, leaving `$e` null): it is checked with the
+                        // binding `mixed`, like the dead arm of a ternary, so nothing the dead
+                        // body does with it is refused.
+                        let branch_ty = if guard.then_dead { PhpType::Mixed } else { guard.then_ty.clone() };
                         saved_origins.push(self.enter_flow_narrowing(
-                            &guard.var, env.get(&guard.var), &guard.then_ty,
+                            &guard.var, env.get(&guard.var), &branch_ty,
                         ));
-                        env.insert(guard.var.clone(), guard.then_ty.clone());
+                        env.insert(guard.var.clone(), branch_ty);
                     }
                     // A probe root the condition proved set is a fact of this branch only: bound
                     // `Mixed` for the body, dropped again before the branch exit is joined.
