@@ -24,6 +24,7 @@ pub(crate) fn write_html(outcome: &Outcome, path: &str) -> std::io::Result<()> {
     let data = data.replace('<', "\\u003c");
     let title = outcome.entry.replace('&', "&amp;").replace('<', "&lt;");
     let page = TEMPLATE
+        .replace("__LOGO__", crate::brand::mark_data_uri())
         .replace("__TITLE__", &title)
         .replace("__SCAN_DATA__", &data);
     std::fs::write(path, page)
@@ -242,7 +243,7 @@ tr.open-row .chev { transform: rotate(90deg); }
 </head>
 <body>
 <header>
-  <img class="logo" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='21' viewBox='0 0 20 21'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='%23ff0070'/><stop offset='0.38' stop-color='%23ff5252'/><stop offset='0.68' stop-color='%23ff8f2c'/><stop offset='1' stop-color='%23ffb800'/></linearGradient></defs><rect width='20' height='21' rx='5' fill='url(%23g)'/><text x='10' y='15' text-anchor='middle' font-family='Roboto,system-ui,sans-serif' font-size='11' font-weight='700' fill='white'>e</text></svg>" alt="" width="20" height="21">
+  <img class="logo" src="__LOGO__" alt="" width="20" height="21">
   <h1 id="title"></h1>
   <span class="meta" id="meta"></span>
   <span class="spacer"></span>
