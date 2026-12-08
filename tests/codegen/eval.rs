@@ -34339,8 +34339,14 @@ echo ($root->getPrevious() === null) ? "noprev" : "prev";');
     );
     // php records the `eval()` frame in the trace of an exception created inside it, so the count is
     // 1 (the interpreter now captures frames for classes compiled ahead of time, see
-    // `__rt_throwable_capture_trace`); `getTraceAsString()` stays the synthetic empty string.
-    assert_eq!(out, "AotChainEx|3|1||root|noprev");
+    // `__rt_throwable_capture_trace`); `getTraceAsString()` names that frame as php does:
+    // `#0 <file>(3): eval()` then `#1 {main}` (`php -n` prints exactly that for this program).
+    let (head, tail) = out.split_once("|#0 ").expect("trace string follows the frame count");
+    assert_eq!(head, "AotChainEx|3|1");
+    assert!(
+        tail.ends_with("(3): eval()\n#1 {main}|root|noprev"),
+        "unexpected trace tail: {tail:?}"
+    );
 }
 
 /// Declares an eval class that extends an AOT parent and meets its interface through inheritance.
