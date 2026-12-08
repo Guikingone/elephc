@@ -2076,6 +2076,7 @@ fn lower_closure_function_with_signature(
     });
     let nested_constants = parent.constants.nested();
     let constants = nested_constants.as_ref().unwrap_or(parent.constants.base());
+    let outer_speculation = INHERITED_SPECULATION.with(|flag| flag.replace(parent.is_speculating()));
     let closures = lower_body_into_function(
         parent.source_catalog.clone(),
         parent.runtime_bound_functions.clone(),
@@ -2140,8 +2141,15 @@ fn lower_closure_function_with_signature(
         None,
         parent.web,
     );
+    INHERITED_SPECULATION.with(|flag| flag.set(outer_speculation));
     parent.extend_closures(std::iter::once(function).chain(closures));
     signature
+}
+
+thread_local! {
+    /// Whether the body about to be lowered belongs to a parent that is in a speculative
+    /// discovery pass; read once when its lowering context is created.
+    static INHERITED_SPECULATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Reports functions whose lowering is slow: `ELEPHC_LOWER_TIMES=<ms>` prints every body that takes
@@ -2451,6 +2459,9 @@ fn lower_body_into_function(
         web,
     );
     ctx.source_catalog = source_catalog;
+    // A body lowered while the enclosing region is only DISCOVERING conversions is thrown away
+    // with that pass, so it runs no fixed point of its own (see `lower_region_at_type_fixpoint`).
+    ctx.set_speculating(INHERITED_SPECULATION.with(|flag| flag.get()));
     ctx.runtime_bound_functions = runtime_bound_functions;
     ctx.body_contains_eval = crate::ir_lower::body_contains_eval_call(body);
     if let Some(function_global_names) = function_global_names {
