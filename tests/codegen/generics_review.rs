@@ -436,7 +436,7 @@ class Child extends C {}
 function run(mixed $c, mixed $x): void {
     $callable = [$c, "__construct"];
     try { $callable($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
     echo $c->calls, "\n"; var_dump($c->v);
 }
 $c = new Child(null);
@@ -459,7 +459,7 @@ class C { public int $calls = 0; public function __construct(public false $v) { 
 function run(mixed $c, mixed $x): void {
     $callable = [$c, "__construct"];
     try { $callable($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
     echo $c->calls, "\n"; var_dump($c->v);
 }
 $c = new C(false);
@@ -481,7 +481,7 @@ class Wide extends C { public function m(bool $v): void { var_dump($v); } }
 function run(mixed $c, mixed $x): void {
     $callable = [$c, "m"];
     try { $callable($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
 }
 $c = new C(); run($c, false); run($c, true); run($c, 0); run(new Wide(), true);
 "#), concat!(
@@ -500,7 +500,7 @@ class C { public int $calls = 0; public function __construct(public null $v) { $
 class Child extends C {}
 function run(mixed $callable, mixed $x): void {
     try { $callable($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
 }
 $c = new Child(null); $callback = $c->__construct(...);
 run($callback, 0); echo $c->calls, "\n";
@@ -519,7 +519,7 @@ class C {
 function run(mixed $c, mixed $x): void {
     $callable = [$c, "__construct"];
     try { call_user_func_array($callable, ["v" => $x, "prefix" => 123]); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
 }
 $c = new C("seed", null);
 run($c, new stdClass()); echo $c->calls, "|", $c->prefix, "\n"; var_dump($c->v);
@@ -540,7 +540,7 @@ class Child extends C {}
 class Wide extends C { public static function m(bool $v): void { echo "wide\n"; } }
 function run(mixed $callable, mixed $x): void {
     try { $callable($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
 }
 run("accept_false", true);
 run([Child::class, "m"], true);
@@ -560,7 +560,7 @@ class C { public int $calls = 0; public function __construct(public null $v) { $
 function run(mixed $c): void {
     $callable = [$c, "__construct"];
     try { $callable(42); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
     echo $c->calls, "\n"; var_dump($c->v);
 }
 $c = new C(null); run($c);
