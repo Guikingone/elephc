@@ -528,7 +528,6 @@ fn test_autoload_pack_prelude() {
 /// `session_status()` named only by an autoloaded class gets the CLI session surface. Before the
 /// probe group the call lowered to `Error: Call to undefined function session_status()`.
 #[test]
-#[ignore = "open: the Composer fixture still reaches `Call to undefined function session_status()`; the spl_autoload shape of the same call works"]
 fn test_autoload_session_surface() {
     let out = run_autoloaded_surface(
         "elephc_autoload_session",

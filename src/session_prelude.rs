@@ -146,10 +146,19 @@ fn names_a_declaration(
     declarations: &[crate::parser::ast::Stmt],
 ) -> bool {
     use crate::parser::ast::StmtKind;
+    // A bare `session_status()` written in `namespace App;` reads `App\session_status` once the
+    // closure is name-resolved: the prelude function is not declared yet, so the resolver cannot
+    // apply php's global fallback. The call still reaches the global function at run time, so the
+    // last segment of a namespaced name counts as a use of it.
+    let tails: std::collections::HashSet<&str> = usage
+        .functions
+        .iter()
+        .filter_map(|name| name.rsplit_once('\\').map(|(_, tail)| tail))
+        .collect();
     declarations.iter().any(|stmt| match &stmt.kind {
         StmtKind::FunctionDecl { name, .. } => {
             let key = crate::names::php_symbol_key(name.trim_start_matches('\\'));
-            usage.functions.contains(&key) || usage.literals.contains(&key)
+            usage.functions.contains(&key) || usage.literals.contains(&key) || tails.contains(key.as_str())
         }
         StmtKind::ClassDecl { name, .. } | StmtKind::InterfaceDecl { name, .. } => {
             let key = crate::names::php_symbol_key(name.trim_start_matches('\\'));
