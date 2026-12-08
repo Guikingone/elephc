@@ -1635,6 +1635,36 @@ pub(super) fn lower_direct_magic_set(
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
     ctx.load_string_value_to_regs(property_value, ptr_reg, len_reg)?;
     abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    // A descendant declaring more properties keeps its dynamic-property hash further into the
+    // object than the static class does, so the receiver's real layout picks the offset.
+    let mut other_layouts: Vec<(usize, Vec<u64>)> = Vec::new();
+    if let Some(own) = hash_offset {
+        let mut descendants = module_descendants(ctx, class_name);
+        descendants.sort_by_key(|(_, info)| info.class_id);
+        for (_, info) in descendants {
+            if !info.dynamic_property_hash_is_name_addressable() {
+                continue;
+            }
+            let offset = dynamic_property_hash_offset(info.properties.len());
+            if offset == own {
+                continue;
+            }
+            match other_layouts.iter_mut().find(|(known, _)| *known == offset) {
+                Some((_, ids)) => ids.push(info.class_id),
+                None => other_layouts.push((offset, vec![info.class_id])),
+            }
+        }
+    }
+    let layout_labels = other_layouts
+        .iter()
+        .map(|_| ctx.next_label("magic_set_layout"))
+        .collect::<Vec<_>>();
+    let layouts_done = ctx.next_label("magic_set_layouts_done");
+    for ((_, ids), label) in other_layouts.iter().zip(&layout_labels) {
+        for id in ids {
+            emit_branch_if_stacked_object_class_matches(ctx, *id, 16, label);
+        }
+    }
     lower_runtime_magic_set(
         ctx,
         object,
@@ -1646,7 +1676,25 @@ pub(super) fn lower_direct_magic_set(
         16,
         32,
         line,
-    )
+    )?;
+    for ((offset, _), label) in other_layouts.iter().zip(&layout_labels) {
+        abi::emit_jump(ctx.emitter, &layouts_done);
+        ctx.emitter.label(label);
+        lower_runtime_magic_set(
+            ctx,
+            object,
+            property_value,
+            value,
+            class_name,
+            Some(*offset),
+            recursive_refusal,
+            16,
+            32,
+            line,
+        )?;
+    }
+    ctx.emitter.label(&layouts_done);
+    Ok(())
 }
 
 /// Invokes `__set` unless this receiver/name pair is already active.
