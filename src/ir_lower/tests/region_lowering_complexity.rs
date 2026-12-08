@@ -48,3 +48,34 @@ fn closure_nesting_does_not_multiply_region_lowerings() {
         );
     }
 }
+
+/// Builds a program with `classes` unrelated classes and `calls` guarded calls of one method.
+fn guarded_call_source(classes: usize, calls: usize) -> String {
+    let mut source = String::from("<?php class Base { public function m(int $x): int { return $x; } }\n");
+    for index in 0..classes {
+        source.push_str(&format!("class Other{index} {{ public function n(int $x): int {{ return $x; }} }}\n"));
+    }
+    source.push_str("function run(mixed $v) { $o = new Base; $t = 0;\n");
+    for _ in 0..calls {
+        source.push_str("$t += $o->m($v);\n");
+    }
+    source.push_str("return $t; }\necho run($argc);\n");
+    source
+}
+
+/// The override check behind a guarded scalar parameter scans the class table once per declaring
+/// class, not once per call argument.
+#[test]
+fn guarded_scalar_param_override_scan_is_shared_by_calls() {
+    use crate::ir_lower::expr::RELATED_CLASS_PROBES;
+    let probes_for = |calls: usize| {
+        let before = RELATED_CLASS_PROBES.with(|probes| probes.get());
+        let _ = super::lower_source(&guarded_call_source(40, calls));
+        RELATED_CLASS_PROBES.with(|probes| probes.get()) - before
+    };
+    let few = probes_for(2);
+    let many = probes_for(40);
+    eprintln!("override scan probes: 2 calls {few}, 40 calls {many}");
+    assert!(few > 0, "the guarded call must reach the override check");
+    assert_eq!(few, many, "the class table is rescanned per call instead of per declaring class");
+}

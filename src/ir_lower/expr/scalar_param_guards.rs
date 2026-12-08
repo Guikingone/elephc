@@ -321,6 +321,68 @@ fn is_internal_uri_callee(description: &str) -> bool {
         .is_some_and(|(class, _)| crate::uri_prelude::is_internal_uri_class(class))
 }
 
+/// Per-program memo from a declaring class key to the classes that are it, extend it or list it as
+/// an interface, tagged with the class table it was built from (address and size).
+type RelatedClassMemo = (usize, usize, HashMap<String, std::rc::Rc<Vec<String>>>);
+
+thread_local! {
+    static RELATED_CLASSES: std::cell::RefCell<Option<RelatedClassMemo>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Classes examined while building `related_classes` answers, so a test can pin the cost of
+    /// the override checks to classes times distinct declaring classes instead of times calls.
+    pub(crate) static RELATED_CLASS_PROBES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Forgets the memo; each program lowering starts fresh (a later program's class table could
+/// reuse an address and a size).
+pub(crate) fn reset_related_class_memo() {
+    RELATED_CLASSES.with(|cell| *cell.borrow_mut() = None);
+}
+
+/// The classes `class_extends_class(class, declaring)` accepts or that list `declaring` as an
+/// interface, computed by one scan of the class table per declaring class.
+///
+/// The override checks below run for every argument of every user call; scanning the whole table
+/// each time made lowering quadratic in classes times calls.
+fn related_classes(
+    ctx: &LoweringContext<'_, '_>,
+    declaring: &str,
+) -> std::rc::Rc<Vec<String>> {
+    let identity = (ctx.classes as *const _ as usize, ctx.classes.len());
+    let declaring_key = crate::names::php_symbol_key(declaring);
+    RELATED_CLASSES.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if cell.as_ref().is_none_or(|(table, len, _)| (*table, *len) != identity) {
+            *cell = Some((identity.0, identity.1, HashMap::default()));
+        }
+        let memo = &mut cell.as_mut().expect("memo just installed").2;
+        if let Some(found) = memo.get(&declaring_key) {
+            return found.clone();
+        }
+        let is_declaring = |class: &str| crate::names::php_symbol_key(class) == declaring_key;
+        let mut names: Vec<String> = ctx
+            .classes
+            .iter()
+            .filter(|(class_name, info)| {
+                #[cfg(test)]
+                RELATED_CLASS_PROBES.with(|probes| probes.set(probes.get() + 1));
+                super::property_access::class_extends_class(ctx, class_name, declaring)
+                    || info.interfaces.iter().any(|interface| is_declaring(interface))
+            })
+            .map(|(class_name, _)| class_name.clone())
+            .collect();
+        names.sort();
+        let names = std::rc::Rc::new(names);
+        memo.insert(declaring_key, names.clone());
+        names
+    })
+}
+
 /// Returns whether the method `description` names (`Declaring::method`) is the one PHP binds
 /// at run time for every receiver the call can see, so its parameter check is exact.
 ///
@@ -341,12 +403,10 @@ fn overrides_keep_scalar_param(
     let declaring_key = crate::names::php_symbol_key(declaring);
     let method_key = crate::names::php_symbol_key(method);
     let is_declaring = |class: &str| crate::names::php_symbol_key(class) == declaring_key;
-    ctx.classes.iter().all(|(class_name, info)| {
-        let related = super::property_access::class_extends_class(ctx, class_name, declaring)
-            || info.interfaces.iter().any(|interface| is_declaring(interface));
-        if !related {
+    related_classes(ctx, declaring).iter().all(|class_name| {
+        let Some(info) = ctx.classes.get(class_name.as_str()) else {
             return true;
-        }
+        };
         let selected = [
             (info.methods.get(&method_key), info.method_impl_classes.get(&method_key)),
             (info.static_methods.get(&method_key), info.static_method_impl_classes.get(&method_key)),
@@ -368,12 +428,10 @@ pub(super) fn method_binds_exactly(ctx: &LoweringContext<'_, '_>, description: &
     let declaring_key = crate::names::php_symbol_key(declaring);
     let method_key = crate::names::php_symbol_key(method);
     let is_declaring = |class: &str| crate::names::php_symbol_key(class) == declaring_key;
-    ctx.classes.iter().all(|(class_name, info)| {
-        let related = super::property_access::class_extends_class(ctx, class_name, declaring)
-            || info.interfaces.iter().any(|interface| is_declaring(interface));
-        if !related {
+    related_classes(ctx, declaring).iter().all(|class_name| {
+        let Some(info) = ctx.classes.get(class_name.as_str()) else {
             return true;
-        }
+        };
         [
             (info.methods.get(&method_key), info.method_impl_classes.get(&method_key)),
             (info.static_methods.get(&method_key), info.static_method_impl_classes.get(&method_key)),
