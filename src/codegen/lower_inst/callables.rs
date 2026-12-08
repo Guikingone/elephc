@@ -3057,6 +3057,61 @@ fn runtime_string_descriptor_cases_at_arity(
     Ok(cases)
 }
 
+/// The string-callable cases of one site, split so a class scope does not copy the module table.
+struct StringCaseLayers {
+    /// Cases only the site's lexical scope adds (searched first), when it has any.
+    scope_first: Option<std::sync::Arc<Vec<callable_dispatch::RuntimeCallableCase>>>,
+    /// The module-wide cases, cached and shared by every scope.
+    rest: std::sync::Arc<Vec<callable_dispatch::RuntimeCallableCase>>,
+}
+
+/// Builds the string-callable cases of a site as a scope-first delta over the shared table.
+///
+/// A scoped build used to rebuild the whole table (every function, builtin and public static) for
+/// each class scope. The only scope-dependent part is the static methods the scope can reach, so
+/// the shared table is the cached module-wide one and the scope contributes just the cases it
+/// adds, memoized per scope. A finite candidate set keeps the full per-site build.
+fn runtime_string_descriptor_case_layers(
+    ctx: &mut FunctionContext<'_>,
+    candidate_names: Option<&[String]>,
+    strict_php: bool,
+    arity: Option<usize>,
+    scoped: bool,
+) -> Result<StringCaseLayers> {
+    if !scoped || candidate_names.is_some() {
+        let rest = runtime_string_descriptor_cases_at_arity(ctx, None, candidate_names, strict_php, arity, scoped)?;
+        return Ok(StringCaseLayers { scope_first: None, rest });
+    }
+    let rest = runtime_string_descriptor_cases_at_arity(ctx, None, None, strict_php, arity, false)?;
+    let inventory = ctx.shared.scope_inventory(ctx.lexical_class());
+    let delta = match inventory.string_delta.get() {
+        Some(found) => found.clone(),
+        None => {
+            let scoped_cases = runtime_static_method_descriptor_cases_with_scope(ctx, None, true);
+            let public_cases = runtime_static_method_descriptor_cases_with_scope(ctx, None, false);
+            let public = public_cases
+                .iter()
+                .map(|case| (case.case.php_name.as_deref(), case.case.descriptor_label.as_str()))
+                .collect::<std::collections::HashSet<_>>();
+            let mut delta = scoped_cases
+                .iter()
+                .map(|case| case.case.clone())
+                .filter(|case| !public.contains(&(case.php_name.as_deref(), case.descriptor_label.as_str())))
+                .collect::<Vec<_>>();
+            delta.sort_by(|left, right| {
+                left.php_name.cmp(&right.php_name).then_with(|| left.descriptor_label.cmp(&right.descriptor_label))
+            });
+            delta.dedup_by(|left, right| {
+                left.php_name == right.php_name && left.descriptor_label == right.descriptor_label
+            });
+            let built = std::sync::Arc::new(delta);
+            let _ = inventory.string_delta.set(built.clone());
+            built
+        }
+    };
+    Ok(StringCaseLayers { scope_first: (!delta.is_empty()).then_some(delta), rest })
+}
+
 /// The builtin names an OPEN runtime string callable may still dispatch to natively.
 ///
 /// When provenance cannot bound a `$name(...)` callable, every builtin in the catalog used to get
@@ -3559,16 +3614,10 @@ fn emit_runtime_string_descriptor_value_from_unboxed(
             known_candidates.as_deref()
         }
     };
-    let cases = runtime_string_descriptor_cases_at_arity(
-        ctx,
-        None,
-        candidate_names,
-        strict_php,
-        arity,
-        scoped,
-    )?;
+    let layers = runtime_string_descriptor_case_layers(ctx, candidate_names, strict_php, arity, scoped)?;
+    let cases = layers.rest;
     // A declared `callable` with no candidate still needs its runtime miss (the named Error).
-    if cases.is_empty() && ctx.declared_callable_candidates.is_none() {
+    if cases.is_empty() && layers.scope_first.is_none() && ctx.declared_callable_candidates.is_none() {
         if let Some(fallback) = eval_fallback {
             abi::emit_jump(ctx.emitter, fallback);
             return Ok(());
@@ -3589,6 +3638,13 @@ fn emit_runtime_string_descriptor_value_from_unboxed(
 
     let done_label = ctx.next_label(&format!("{}_mixed_string_descriptor_done", op_name));
     let miss_label = ctx.next_label(&format!("{}_mixed_string_descriptor_missing", op_name));
+    if let Some(scope_first) = &layers.scope_first {
+        // The scope's own cases are searched first; everything else is the module-wide table,
+        // whose rows are shared by every scope instead of being rebuilt for each one.
+        let rest_label = ctx.next_label(&format!("{}_mixed_string_descriptor_rest", op_name));
+        selector_tables::emit_string_case_table_lookup(ctx, scope_first, origin, &done_label, &rest_label);
+        ctx.emitter.label(&rest_label);
+    }
     selector_tables::emit_string_case_table_lookup(ctx, &cases, origin, &done_label, &miss_label);
 
     ctx.emitter.label(&miss_label);
