@@ -676,6 +676,16 @@ pub(in crate::codegen) fn emit_pending_dynamic_property_helpers(
                     module, emitter, data, shared, &pending,
                 )
             }
+            DynamicPropHelperKind::ScopeIsCallableMatch => {
+                crate::codegen::lower_inst::callables::emit_scope_match_helper(
+                    module, emitter, data, shared, &pending.label, pending.scope.as_deref(),
+                )
+            }
+            DynamicPropHelperKind::ScopeIsCallableStamp => {
+                crate::codegen::lower_inst::callables::emit_scope_stamp_helper(
+                    module, emitter, data, shared, &pending.label,
+                )
+            }
             DynamicPropHelperKind::MixedCallableArrayLookup(miss) => {
                 crate::codegen::lower_inst::callables::emit_callable_array_lookup_helper(
                     module,
