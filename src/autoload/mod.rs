@@ -120,7 +120,14 @@ fn run_collecting_included_on_compiler_stack(
             let known = collect_declared_functions(&prefix).into_iter()
                 .chain(collect_declared_functions(&program)).collect::<Vec<_>>();
             let (loaded, loaded_includes) =
-                load_autoloaded_file(&canonical, base_dir, defines, &known)?;
+                match load_autoloaded_file(&canonical, base_dir, defines, &known) {
+                    Ok(loaded) => loaded,
+                    Err(error) if crate::scanner::session_active() => {
+                        crate::scanner::record_broken_file(&canonical, &error, &[]);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
             nested_includes.extend(loaded_includes);
             prefix.extend(loaded);
         }
@@ -144,7 +151,14 @@ fn run_collecting_included_on_compiler_stack(
                 let canonical = path.canonicalize().unwrap_or(path);
                 if included.insert(canonical.clone()) {
                     let (loaded, loaded_includes) =
-                        load_autoloaded_file(&canonical, base_dir, defines, &known_functions)?;
+                        match load_autoloaded_file(&canonical, base_dir, defines, &known_functions) {
+                            Ok(loaded) => loaded,
+                            Err(error) if crate::scanner::session_active() => {
+                                crate::scanner::record_broken_file(&canonical, &error, &[]);
+                                continue;
+                            }
+                            Err(error) => return Err(error),
+                        };
                     nested_includes.extend(loaded_includes);
                     insertions.push((stmt_idx, loaded));
                 }
@@ -237,11 +251,13 @@ fn load_autoloaded_file(
         crate::source::finalize_physical_program(parsed, &content, path, source_mode, defines)?;
     // `continuing`, not the root entry: the root one rewinds the source identities, which handed
     // this file's includes the identities of the entry program's includes.
-    let (resolved, nested_includes) = crate::resolver::resolve_collecting_includes_continuing(
-        parsed,
-        path.parent().unwrap_or(base_dir),
-        defines,
-    )?;
+    let (resolved, nested_includes) =
+        crate::resolver::resolve_collecting_includes_continuing_from(
+            parsed,
+            path.parent().unwrap_or(base_dir),
+            defines,
+            path,
+        )?;
     let resolved = collect_aliases(resolved).map_err(|e| e.with_file(file_label.clone()))?;
     let canonicalized: Vec<Stmt> =
         crate::name_resolver::resolve_with_declared_functions(resolved, known_functions)?;
