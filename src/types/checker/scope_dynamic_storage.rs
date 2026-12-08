@@ -74,6 +74,11 @@ pub struct ScopeDynamicMutationTargets {
 }
 
 impl ScopeDynamicMutationTargets {
+    /// Number of recorded mutation sites, for restart diagnostics.
+    pub(super) fn site_count(&self) -> usize {
+        self.sites.len()
+    }
+
     /// Returns whether this program reaches such a mutation at all.
     fn is_empty(&self) -> bool {
         self.sites.is_empty()

@@ -105,6 +105,8 @@ pub(super) fn check_types_impl(
     generics: &crate::generics::GenericContext,
 ) -> Result<(Checker, TypeEnv), CompileError> {
     let mut seed: HashSet<crate::span::Span> = HashSet::default();
+    // Kept only for the diagnostic that compares a restart's final state with the discarded one.
+    let mut previous: Option<Checker> = None;
     loop {
         // Held across the pass: the summaries are built under it, and the checker also
         // evaluates directly invoked closure bodies through it while it walks a `try`.
@@ -132,7 +134,18 @@ pub(super) fn check_types_impl(
                 eprintln!("[elephc-typecheck] restart: {} guarded arg sites ({} new, {} queried by the checker, {} of {} spans asked, summaries differing: {:?})",
                     seed.len(), added.len(), asked, asked, queried.len(), differing);
             }
+            if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() { previous = Some(checker); }
             continue;
+        }
+        if let Some(old) = previous.take() {
+            // Which facts the discarded pass derived under the smaller seed that the restart
+            // does not: the state a warm restart would have had to retract.
+            eprintln!("[elephc-typecheck] restart state: classes equal={} functions equal={} view_denied old/new={}/{} (old subset of new: {}) scope_dynamic sites old/new={}/{} guard sites old/new={}/{}",
+                old.classes == checker.classes, old.functions == checker.functions,
+                old.promotable_view_denied.len(), checker.promotable_view_denied.len(),
+                old.promotable_view_denied.is_subset(&checker.promotable_view_denied),
+                old.scope_dynamic_site_count(), checker.scope_dynamic_site_count(),
+                old.scalar_guard_arg_sites.len(), checker.scalar_guard_arg_sites.len());
         }
         return result.map(|global_env| (checker, global_env));
     }

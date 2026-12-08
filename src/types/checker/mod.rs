@@ -135,6 +135,13 @@ pub(crate) struct MethodOwnerIndex {
     pub(crate) owners: crate::fast_hash::FastMap<String, std::sync::Arc<[String]>>,
 }
 
+impl Checker {
+    /// Number of recorded scope-dynamic mutation sites, for the restart diagnostic.
+    pub(crate) fn scope_dynamic_site_count(&self) -> usize {
+        self.scope_dynamic_mutation_targets.site_count()
+    }
+}
+
 pub(crate) struct Checker {
     /// Target platform for codegen (affects ABI, sizes, and platform checks).
     /// Full compilation target. `platform` drives OS constants; `apple_variant`
