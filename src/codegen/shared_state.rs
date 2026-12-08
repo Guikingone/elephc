@@ -52,6 +52,22 @@ pub(super) enum CaseTableForm {
     NameScanOriginCopy(Option<u64>),
 }
 
+/// The callable-array inventories of one class scope, each filled on first use; see
+/// `SharedCodegenState::scope_inventory`.
+#[derive(Default)]
+pub(super) struct ScopeInventory {
+    /// The scope's instance candidates, the public ones first.
+    pub(super) sorted_instance: std::cell::OnceCell<std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>>,
+    /// The scope's static candidates, the public ones first.
+    pub(super) sorted_statics: std::cell::OnceCell<std::sync::Arc<Vec<RuntimeStaticMethodCallableCase>>>,
+    /// Every static method the scope can reach, public or not.
+    pub(super) scoped_statics: std::cell::OnceCell<std::sync::Arc<Vec<RuntimeStaticMethodCallableCase>>>,
+    /// The instance candidates only this scope can bind.
+    pub(super) only_instance: std::cell::OnceCell<std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>>,
+    /// The static candidates only this scope can bind (no candidate-name filter).
+    pub(super) only_statics: std::cell::OnceCell<std::sync::Arc<Vec<RuntimeStaticMethodCallableCase>>>,
+}
+
 /// The lookup tables a class scope's callable-array instance candidates resolve through; see
 /// `SharedCodegenState::scope_instance_tables`.
 #[derive(Clone)]
@@ -160,6 +176,15 @@ pub(crate) struct SharedCodegenState {
     instance_method_targets_by_scope: std::cell::RefCell<
         crate::fast_hash::FastMap<Option<String>, std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>>,
     >,
+    /// The callable-array inventories each class scope derives from the module-wide target sets
+    /// (public-first orderings, scope-only subsets, scope-visible statics), built lazily and
+    /// once per scope. Every call site of the scope used to rebuild and re-sort them: a
+    /// quadratic scan per site that ran a Symfony demo build for hours.
+    scope_inventories: std::cell::RefCell<crate::fast_hash::FastMap<Option<String>, std::sync::Arc<ScopeInventory>>>,
+    /// Static-method descriptor cases built for a scope that can reach non-public methods, by
+    /// php name and implementing class: the entry wrapper, invoker and descriptor of one such
+    /// method are one set of text, whichever scope asks first.
+    scoped_static_case_entries: std::cell::RefCell<crate::fast_hash::FastMap<String, RuntimeStaticMethodCallableCase>>,
     /// Whether each class scope has scope-only callable targets for the `is_callable()` probe.
     scope_probe_candidates: std::cell::RefCell<crate::fast_hash::FastMap<Option<String>, bool>>,
     emitted_instance_methods: EmittedMethods,
@@ -800,6 +825,31 @@ impl SharedCodegenState {
         built
     }
 
+    /// The memo cell set of `scope`'s callable-array inventories.
+    ///
+    /// Counts as an unkeyed cache access: the inventories name descriptors and wrappers that
+    /// only the serial pass may mint.
+    pub(super) fn scope_inventory(&self, scope: Option<&str>) -> std::sync::Arc<ScopeInventory> {
+        self.touch_cache();
+        self.scope_inventories
+            .borrow_mut()
+            .entry(scope.map(str::to_string))
+            .or_default()
+            .clone()
+    }
+
+    /// A scoped static-method descriptor case already emitted for `key` (php name and class).
+    pub(super) fn scoped_static_case(&self, key: &str) -> Option<RuntimeStaticMethodCallableCase> {
+        self.touch_cache();
+        self.scoped_static_case_entries.borrow().get(key).cloned()
+    }
+
+    /// Records a scoped static-method descriptor case under `key`; see `scoped_static_case`.
+    pub(super) fn cache_scoped_static_case(&self, key: String, case: &RuntimeStaticMethodCallableCase) {
+        self.touch_cache();
+        self.scoped_static_case_entries.borrow_mut().entry(key).or_insert_with(|| case.clone());
+    }
+
     /// The memoized answer of whether `scope` has scope-only callable targets.
     pub(super) fn scope_probe_candidates_cached(&self, scope: Option<&str>) -> Option<bool> {
         self.scope_probe_candidates.borrow().get(&scope.map(str::to_string)).copied()
@@ -1024,6 +1074,8 @@ impl SharedCodegenState {
             magic_set_tail_worthwhile: std::cell::OnceCell::new(),
             instance_target_split: std::cell::OnceCell::new(),
             instance_method_targets_by_scope: std::cell::RefCell::new(Default::default()),
+            scope_inventories: std::cell::RefCell::new(Default::default()),
+            scoped_static_case_entries: std::cell::RefCell::new(Default::default()),
             scope_probe_candidates: std::cell::RefCell::new(Default::default()),
             mixed_method_candidates: Default::default(),
             instance_lookup_tables: Default::default(),
