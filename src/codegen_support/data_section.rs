@@ -72,11 +72,19 @@ pub enum DataWord {
     Symbol(String),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Linear scans `add_words_with_first_word_flags` fell back to because no index held the label.
+    pub(crate) static WORD_LABEL_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A section's interned contents, shared read-only by the shards of a parallel pass.
 pub struct DataBase {
     strings: FastMap<std::sync::Arc<[u8]>, String>,
     floats: FastMap<u64, String>,
     words: FastMap<std::sync::Arc<[DataWord]>, String>,
+    /// The same word records keyed by label, so a lookup by label is not a scan of every record.
+    words_by_label: FastMap<String, std::sync::Arc<[DataWord]>>,
 }
 
 /// Labels already in a section, by kind, for `DataSection::merge_indexed`.
@@ -324,6 +332,7 @@ impl DataSection {
             strings: self.dedup.clone(),
             floats: self.float_dedup.clone(),
             words: self.word_dedup.clone(),
+            words_by_label: self.word_dedup.iter().map(|(words, label)| (label.clone(), words.clone())).collect(),
         })
     }
 
@@ -661,14 +670,16 @@ impl DataSection {
             .and_then(|position| self.word_entries.get(*position))
             .filter(|(entry, _)| entry == label);
         // A table merged in from another section is not indexed; one a parallel pass inherited
-        // lives in the base.
+        // lives in the base, which keeps its own label index.
         let found = indexed
-            .or_else(|| self.word_entries.iter().find(|(entry, _)| entry == label))
             .map(|(_, words)| words.to_vec())
             .or_else(|| {
-                self.base.as_ref().and_then(|base| {
-                    base.words.iter().find(|(_, entry)| entry.as_str() == label).map(|(words, _)| words.to_vec())
-                })
+                self.base.as_ref().and_then(|base| base.words_by_label.get(label)).map(|words| words.to_vec())
+            })
+            .or_else(|| {
+                #[cfg(test)]
+                WORD_LABEL_SCANS.with(|count| count.set(count.get() + 1));
+                self.word_entries.iter().find(|(entry, _)| entry == label).map(|(_, words)| words.to_vec())
             });
         let mut words = found?;
         match words.first_mut()? {
@@ -778,6 +789,18 @@ mod tests {
     /// An ELF target, whose assembler reads `.comm`'s alignment operand as a byte count.
     fn linux(arch: Arch) -> Target {
         Target::new(Platform::Linux, arch)
+    }
+
+    /// A word record inherited from the base is found by label without scanning any record list.
+    #[test]
+    fn test_flagged_copy_of_an_inherited_record_does_not_scan() {
+        let mut main = DataSection::new();
+        let label = main.add_words(vec![DataWord::U64(1), DataWord::U64(2)]);
+        let mut shard = DataSection::for_shard(0, Some(main.base()));
+        super::WORD_LABEL_SCANS.with(|count| count.set(0));
+        let copy = shard.add_words_with_first_word_flags(&label, 0x100).expect("record found in the base");
+        assert_ne!(copy, label);
+        assert_eq!(super::WORD_LABEL_SCANS.with(|count| count.get()), 0);
     }
 
     /// Verifies that float constants use power of two alignment directive.
