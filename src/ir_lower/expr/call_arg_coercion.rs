@@ -3036,9 +3036,38 @@ fn emit_object_param_guard(
     let param_ty = &sig.params[index].1;
     let (prefix, suffix) = object_param_error_parts(ctx, sig, index, param_ty, span);
     let release = ctx.value_needs_release_after_use(value);
-    let value = crate::ir_lower::object_boundary_checks::guard_runtime_object_value(
-        ctx, value, boundary, prefix, &suffix, release, span,
-    );
+    // php binds the argument inside the callee: a user function's refusal is raised from a
+    // callee-framed thunk (its frame lists the call's arguments), as the other binding
+    // refusals are; an internal callee has no such frame.
+    let callee_decl = (!call_description_is_internal_method(ctx))
+        .then(|| argument_declaration_span_at(ctx, span))
+        .flatten();
+    let value = if let Some(decl) = callee_decl {
+        let (text, text_suffix) = param_error_text(ctx, sig, index, param_ty, span);
+        let callee_label = text.split_once("(): ").map(|(label, _)| label.to_string());
+        match callee_label {
+            Some(callee_label) => crate::ir_lower::object_boundary_checks::guard_runtime_object_value_with(
+                ctx, value, boundary, span, |ctx, rejected| {
+                    let operand = definite_argument_errors::root_thunk_operand(ctx, rejected, span);
+                    let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+                        ctx, &callee_label, &text,
+                        text_suffix.strip_prefix(" given").unwrap_or(&text_suffix), decl,
+                    );
+                    definite_argument_errors::call_registered_binding_error_thunk(
+                        ctx, span, &thunk, &[operand],
+                    );
+                    ctx.builder.terminate(Terminator::Unreachable);
+                },
+            ),
+            None => crate::ir_lower::object_boundary_checks::guard_runtime_object_value(
+                ctx, value, boundary, prefix, &suffix, release, span,
+            ),
+        }
+    } else {
+        crate::ir_lower::object_boundary_checks::guard_runtime_object_value(
+            ctx, value, boundary, prefix, &suffix, release, span,
+        )
+    };
     if !matches!(param_ty, PhpType::Object(_)) || callee_reflects_boxed_object(ctx) {
         return value;
     }
@@ -4560,7 +4589,13 @@ pub(super) fn coerce_operands_to_params_with_checks(
         if let Some(check) = object_checks.iter().find(|check| check.index == index
             && (!check.callable || check_callables))
         {
+            // A refusal raised from the callee's frame lists every argument the call passed.
+            let outer_trace = ctx.binding_trace.take();
+            if limit > 1 && !check.callable {
+                ctx.binding_trace = Some((operands[..limit].to_vec(), index));
+            }
             operands[index] = run_deferred_param_check(ctx, sig, check, value);
+            ctx.binding_trace = outer_trace;
             if !check.callable {
                 continue;
             }
@@ -6146,9 +6181,14 @@ fn class_descends_from(ctx: &LoweringContext<'_, '_>, class_name: &str, ancestor
 
 /// The callee's declaration span the checker recorded for this argument's binding, if any.
 fn argument_declaration_span(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> Option<Span> {
+    argument_declaration_span_at(ctx, arg.span)
+}
+
+/// [`argument_declaration_span`] for a caller that holds the argument's span, not its node.
+fn argument_declaration_span_at(ctx: &LoweringContext<'_, '_>, span: Span) -> Option<Span> {
     match ctx
         .throw_access_sites
-        .get(&(ctx.loop_storage_scope.clone(), arg.span))
+        .get(&(ctx.loop_storage_scope.clone(), span))
         .map(|info| &info.kind)
     {
         Some(crate::types::ThrowAccessKind::CallArgumentDeclaration { decl }) => Some(*decl),
