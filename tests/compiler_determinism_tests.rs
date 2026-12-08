@@ -220,3 +220,31 @@ fn keyed_literal_program_emits_identical_assembly_across_processes() {
     let outputs = emit_asm_repeatedly("keyed_literal", &source, 3);
     assert_all_identical("keyed_literal", &outputs);
 }
+
+/// Scoped mixed-callable helpers (one per class that reaches non-public methods) are built from
+/// cached case tables, hash-indexed lookups and a sorted per-scope static delta; none of them may
+/// let an iteration order or an interning order depend on the process.
+#[test]
+fn scoped_callable_helpers_emit_identical_assembly_across_processes() {
+    let mut source = String::from("<?php\n");
+    for index in 0..10 {
+        source.push_str(&format!(
+            "class Scope{index} {{\n    \
+             private static function hidden{index}(int $x): int {{ return $x + {index}; }}\n    \
+             protected static function guarded{index}(int $x): int {{ return $x * {index}; }}\n    \
+             public static function run(string $a, string $b, int $x): int {{\n        \
+             return call_user_func($a, $x) + call_user_func($b, $x);\n    }}\n}}\n"
+        ));
+    }
+    source.push_str("$names = ['strlen', 'abs'];\n$total = 0;\n");
+    for index in 0..10 {
+        source.push_str(&format!(
+            "$total += Scope{index}::run($argc > 0 ? 'Scope{index}::hidden{index}' : 'abs', \
+             $names[$argc % 2], $argc);\n"
+        ));
+    }
+    source.push_str("echo $total;\n");
+
+    let outputs = emit_asm_repeatedly("scoped_callables", &source, 3);
+    assert_all_identical("scoped_callables", &outputs);
+}
