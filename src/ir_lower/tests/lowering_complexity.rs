@@ -1784,6 +1784,86 @@ fn scoped_static_cases_do_not_walk_the_module_per_scope() {
     assert_eq!(small, large, "static case walks grew with the scopes: {small} vs {large}");
 }
 
+/// Non-public static rows the scopes' reach lookups examined while generating code for `source`.
+fn non_public_static_rows_examined(source: &str) -> u64 {
+    let module = lower_source(source);
+    crate::codegen::NON_PUBLIC_STATIC_ROWS_EXAMINED.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    crate::codegen::NON_PUBLIC_STATIC_ROWS_EXAMINED.with(|count| count.get())
+}
+
+/// A scope examines only the non-public statics it reaches (its own private ones, and the
+/// protected ones of its hierarchy), not every non-public static of the module: the work grows
+/// linearly with the scopes, where a scan of the whole list was quadratic.
+#[test]
+fn scope_static_reach_examines_only_reachable_rows() {
+    let small = non_public_static_rows_examined(&many_scoped_static_callable_scopes(4));
+    let large = non_public_static_rows_examined(&many_scoped_static_callable_scopes(32));
+    assert!(small > 0, "the fixture no longer reaches non-public statics");
+    assert!(large <= 3 * 32, "rows examined grew faster than the scopes: {large} for 32 scopes");
+}
+
+/// Subclass questions the shared ancestor chains answered while generating code for `source`,
+/// with the number of times those chains were built.
+fn shared_ancestor_answers(source: &str) -> (u64, u64) {
+    let module = lower_source(source);
+    crate::codegen::SHARED_ANCESTOR_LOOKUPS.with(|count| count.set(0));
+    crate::codegen::CLASS_ANCESTOR_BUILDS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    (
+        crate::codegen::SHARED_ANCESTOR_LOOKUPS.with(|count| count.get()),
+        crate::codegen::CLASS_ANCESTOR_BUILDS.with(|count| count.get()),
+    )
+}
+
+/// Subclass and lexical-private questions are answered from one shared ancestor table per
+/// module, however many scopes ask: the table is built once, not per question.
+#[test]
+fn subclass_questions_share_one_ancestor_table() {
+    let (lookups, builds) = shared_ancestor_answers(&many_scoped_static_callable_scopes(16));
+    assert!(lookups >= 16, "the shared ancestor table answered only {lookups} questions");
+    assert_eq!(builds, 1, "the ancestor chains were built {builds} times");
+}
+
+/// Declared callable name lookups, invoker default helper lookups and builds of the default
+/// helper span index for `source`.
+fn declared_name_and_default_counts(source: &str) -> (u64, u64, u64) {
+    let module = lower_source(source);
+    crate::codegen::DECLARED_NAME_INDEX_LOOKUPS.with(|count| count.set(0));
+    crate::ir::CALLABLE_DEFAULT_INDEX_BUILDS.with(|count| count.set(0));
+    crate::ir::CALLABLE_DEFAULT_LOOKUPS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    (
+        crate::codegen::DECLARED_NAME_INDEX_LOOKUPS.with(|count| count.get()),
+        crate::ir::CALLABLE_DEFAULT_LOOKUPS.with(|count| count.get()),
+        crate::ir::CALLABLE_DEFAULT_INDEX_BUILDS.with(|count| count.get()),
+    )
+}
+
+/// Declared callable names resolve through the module function index, and the invoker default
+/// helpers through the span index built once per module shape, however many invokers ask.
+#[test]
+fn declared_names_and_invoker_defaults_use_the_module_indexes() {
+    let mut source = String::from("<?php\nfunction take(callable $c) { return $c('ab'); }\n");
+    for index in 0..24 {
+        source.push_str(&format!(
+            "function dflt{index}($o = new stdClass, int $n = {index}) {{ return $n; }}\n"
+        ));
+    }
+    source.push_str("$n = 0;\n");
+    for name in ["strlen", "strtoupper", "strrev", "ucfirst", "trim"] {
+        source.push_str(&format!("$n += strlen((string) take('{name}'));\n"));
+    }
+    for index in 0..24 {
+        source.push_str(&format!("$n += call_user_func($argc > 5 ? 'dflt{index}' : 'strlen', 'x');\n"));
+    }
+    source.push_str("echo $n, \"\\n\";\n");
+    let (names, default_lookups, index_builds) = declared_name_and_default_counts(&source);
+    assert!(names >= 5, "declared callable names did not reach the function index ({names})");
+    assert!(default_lookups >= 1, "no invoker default reached the helper index");
+    assert_eq!(index_builds, 1, "the default-helper index was built {index_builds} times");
+}
+
 /// Builds of the user-function callable table while generating code for `source`.
 fn user_callable_entry_builds(source: &str) -> u64 {
     let module = lower_source(source);

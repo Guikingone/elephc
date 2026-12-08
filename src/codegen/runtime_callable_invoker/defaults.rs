@@ -90,7 +90,9 @@ pub(in crate::codegen) fn resolve_invoker_defaults(
         module,
         current_class,
     };
-    let debug = std::env::var_os("ELEPHC_DEBUG_INVOKER_DEFAULTS").is_some();
+    // Read once per process: this runs for every invoker the program emits.
+    static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let debug = *DEBUG.get_or_init(|| std::env::var_os("ELEPHC_DEBUG_INVOKER_DEFAULTS").is_some());
     sig.defaults
         .iter()
         .enumerate()

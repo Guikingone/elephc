@@ -189,6 +189,9 @@ pub(crate) struct SharedCodegenState {
     non_public_static_base: std::cell::OnceCell<
         std::sync::Arc<Vec<super::lower_inst::callables::NonPublicStaticMethod>>,
     >,
+    /// The non-public static methods grouped for scope lookup (private by declaring class,
+    /// protected by hierarchy root), built from `non_public_static_base` on first request.
+    non_public_static_index: std::cell::OnceCell<std::sync::Arc<super::lower_inst::callables::NonPublicStaticIndex>>,
     instance_method_target_base: std::cell::OnceCell<
         std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>,
     >,
@@ -1004,6 +1007,17 @@ impl SharedCodegenState {
             .clone()
     }
 
+    /// `non_public_static_base` grouped by what decides which scopes reach each method, built once
+    /// by `build`.
+    pub(super) fn non_public_static_index(
+        &self,
+        build: impl FnOnce() -> super::lower_inst::callables::NonPublicStaticIndex,
+    ) -> std::sync::Arc<super::lower_inst::callables::NonPublicStaticIndex> {
+        self.non_public_static_index
+            .get_or_init(|| std::sync::Arc::new(build()))
+            .clone()
+    }
+
     pub(super) fn instance_method_target_base(
         &self,
         build: impl FnOnce() -> Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>,
@@ -1090,6 +1104,7 @@ impl SharedCodegenState {
             pending_wrappers: Vec::new(),
             instance_method_target_base: std::cell::OnceCell::new(),
             non_public_static_base: std::cell::OnceCell::new(),
+            non_public_static_index: std::cell::OnceCell::new(),
             mixed_hash_arm_base: std::cell::OnceCell::new(),
             class_like_names: Default::default(),
             reflection_constant_values: Default::default(),
