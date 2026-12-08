@@ -9,6 +9,9 @@
 //! - Checker state is populated in ordered phases; later passes assume schemas, builtins, and signatures are complete.
 
 mod binding_decision_ambiguity;
+mod identity_gate;
+#[cfg(test)]
+pub(crate) use identity_gate::{force_on_this_thread, GATE_COMPARISONS};
 mod builtin_enums;
 mod builtin_interfaces;
 pub(crate) mod core_attributes;
@@ -2460,7 +2463,27 @@ fn check_types_on_compiler_stack(
     options: CheckOptions,
     generics: &crate::generics::GenericContext,
 ) -> Result<CheckResult, CompileError> {
-    let (mut checker, global_env) = driver::check_types_impl(program, target, options, generics)?;
+    let strategy = driver::RestartStrategy::active();
+    let result = check_types_with_strategy(program, target, options, generics, strategy);
+    // `ELEPHC_CHECK_GATE=1`: every restart strategy must produce exactly what the full restart
+    // produces, so the reference runs on the same program and the two results are compared.
+    if identity_gate::enabled() {
+        let reference = check_types_with_strategy(
+            program, target, options, generics, driver::RestartStrategy::FullRestart);
+        identity_gate::assert_identical(&result, &reference);
+    }
+    result
+}
+
+/// Type checks with one restart strategy and finishes the whole `CheckResult`.
+fn check_types_with_strategy(
+    program: &Program,
+    target: Target,
+    options: CheckOptions,
+    generics: &crate::generics::GenericContext,
+    strategy: driver::RestartStrategy,
+) -> Result<CheckResult, CompileError> {
+    let (mut checker, global_env) = driver::check_types_impl(program, target, options, generics, strategy)?;
     // A refusal below still hands the tolerated faults back, as `check_types_impl` does.
     let tolerated = std::mem::take(&mut checker.tolerated_runtime_faults);
     let refuse = |error: CompileError| {

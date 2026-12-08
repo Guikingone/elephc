@@ -80,6 +80,17 @@ fn exception_analysis_builds_do_not_grow_with_the_program() {
     assert_eq!(small, large, "exception summary builds grew with the program: {small} vs {large}");
 }
 
+/// With the gate requested, the checker runs the reference full restart next to the active
+/// strategy and compares the two complete results; today both are the full restart.
+#[test]
+fn identity_gate_compares_the_active_strategy_with_the_full_restart() {
+    crate::types::checker::force_on_this_thread();
+    crate::types::checker::GATE_COMPARISONS.with(|count| count.set(0));
+    assert!(check(&guarded_calls(3)), "fixture must type-check");
+    let comparisons = crate::types::checker::GATE_COMPARISONS.with(|count| count.get());
+    assert_eq!(comparisons, 1, "the gate must compare once per check");
+}
+
 /// The guard query log records the spans a call-argument probe examines (named-argument values
 /// included) and is empty again once taken, so a restart can tell which answers it consumed.
 #[test]
