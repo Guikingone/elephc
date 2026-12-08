@@ -60,6 +60,15 @@ pub(crate) struct Usage {
     pub(crate) classes: HashSet<String>,
     /// Method names seen on a receiver whose class this walk cannot know.
     pub(crate) methods: HashSet<String>,
+    /// Best-effort `$var = new Class` bindings used to correlate a method call with its
+    /// receiver class instead of pairing two independent name sets.
+    receiver_classes: HashMap<String, String>,
+    /// Namespace active while walking the statements, so receiver classes recorded before
+    /// name resolution still carry their namespace (a namespaced `Imagick` is not the
+    /// builtin one).
+    current_namespace: String,
+    /// Correlated `(class, method)` pairs from instance and static receivers.
+    pub(crate) method_receivers: HashSet<(String, String)>,
     /// Global constant names, case-sensitive, normalized without a leading separator.
     pub(crate) constants: HashSet<String>,
     /// Every string literal in the subtree, normalized. The fallback root set.
@@ -261,9 +270,43 @@ fn record_method(usage: &mut Usage, name: &str) {
     if usage.environment_mode { usage.callable_wildcard_methods.insert(php_symbol_key(name)); }
 }
 
+/// Resolves a class spelling seen before name resolution against the active namespace, so
+/// receiver correlation cannot mistake a namespaced user class for a global builtin.
+fn receiver_class_key(usage: &Usage, class: &str) -> String {
+    let trimmed = class.trim_start_matches('\\');
+    if class.starts_with('\\') || usage.current_namespace.is_empty() {
+        php_symbol_key(trimmed)
+    } else {
+        php_symbol_key(&format!("{}\\{trimmed}", usage.current_namespace))
+    }
+}
+
+/// Records one method call whose receiver class is known (`new C()->m()` or `$x->m()` after
+/// `$x = new C`), so a stub cannot pair a class and a method that occur independently.
+fn record_receiver_method(usage: &mut Usage, object: &crate::parser::ast::Expr, method: &str) {
+    let class = match &object.kind {
+        crate::parser::ast::ExprKind::NewObject { class_name, .. } => {
+            Some(receiver_class_key(usage, &class_name.as_canonical()))
+        }
+        crate::parser::ast::ExprKind::Variable(name) => usage.receiver_classes.get(name).cloned(),
+        _ => None,
+    };
+    if let Some(class) = class {
+        usage
+            .method_receivers
+            .insert((class, php_symbol_key(method)));
+    }
+}
+
 /// Records a named static receiver without rooting unrelated classes' same-named methods.
 fn record_static_method(usage: &mut Usage, receiver: &crate::parser::ast::StaticReceiver, method: &str) {
     usage.methods.insert(php_symbol_key(method));
+    if let crate::parser::ast::StaticReceiver::Named(name) = receiver {
+        let class = receiver_class_key(usage, &name.as_canonical());
+        usage
+            .method_receivers
+            .insert((class, php_symbol_key(method)));
+    }
     if !usage.environment_mode { return; }
     let class = match receiver.written_class_receiver() {
         StaticReceiver::Named(name) => Some(name.as_canonical()),
@@ -664,6 +707,7 @@ fn scan_callable(
         !super::environment_callables::is_referenced(roots, name)
     });
     if exclude { return; }
+    let outer_receivers = enter_receiver_scope(usage);
     let outer = enter_callable_scope(usage, &[]);
     scan_params(params, name, usage);
     if let Some(name) = variadic { usage.callable_names.write(name); }
@@ -677,6 +721,17 @@ fn scan_callable(
     scan_program(body, usage);
     usage.returns_callable = outer_returns_callable;
     leave_callable_scope(usage, outer);
+    leave_receiver_scope(usage, outer_receivers);
+}
+
+/// Starts a callable-local receiver map: PHP variables do not cross function boundaries.
+fn enter_receiver_scope(usage: &mut Usage) -> HashMap<String, String> {
+    std::mem::take(&mut usage.receiver_classes)
+}
+
+/// Restores the enclosing receiver map after a callable.
+fn leave_receiver_scope(usage: &mut Usage, outer: HashMap<String, String>) {
+    usage.receiver_classes = outer;
 }
 
 /// Separates callable-local bindings while preserving only explicitly captured identities.
@@ -715,7 +770,15 @@ fn scan_program(program: &[Stmt], usage: &mut Usage) {
 fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
     match &stmt.kind {
         StmtKind::Assign { name, value } | StmtKind::TypedAssign { name, value, .. }
-        | StmtKind::StaticVar { name, init: value } => usage.callable_names.assignment(name, value),
+        | StmtKind::StaticVar { name, init: value } => {
+            usage.callable_names.assignment(name, value);
+            if let ExprKind::NewObject { class_name, .. } = &value.kind {
+                let key = receiver_class_key(usage, &class_name.as_canonical());
+                usage.receiver_classes.insert(name.clone(), key);
+            } else {
+                usage.receiver_classes.remove(name);
+            }
+        }
         StmtKind::RefAssign { target, source } => {
             usage.callable_names.write(target);
             usage.callable_names.write_target(source);
@@ -881,7 +944,7 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
                 scan_program(body, usage);
             }
         }
-        StmtKind::NamespaceBlock { body, .. } => {
+        StmtKind::NamespaceBlock { name, body } => {
             // Names inside a namespaced fragment resolve through aliases this walk does not
             // perform, so such a fragment is introspection.
             if usage.scanning_eval_fragment {
@@ -889,7 +952,14 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
             }
             // A namespace block starts with no imports.
             let imports = std::mem::take(&mut usage.callable_imports);
+            let outer_namespace = std::mem::replace(
+                &mut usage.current_namespace,
+                name.as_ref()
+                    .map(|name| name.as_canonical())
+                    .unwrap_or_default(),
+            );
             scan_program(body, usage);
+            usage.current_namespace = outer_namespace;
             usage.callable_imports = imports;
         }
         StmtKind::Synthetic(body)
@@ -1098,13 +1168,17 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
                 usage.callable_names.unknown_call();
             }
         }
-        StmtKind::NamespaceDecl { .. } => {
+        StmtKind::NamespaceDecl { name } => {
             // A namespaced fragment resolves its names through aliases this walk does not perform.
             if usage.scanning_eval_fragment {
                 usage.introspects = true;
             }
             // `namespace X;` drops the imports of the namespace before it.
             usage.callable_imports = Default::default();
+            usage.current_namespace = name
+                .as_ref()
+                .map(|name| name.as_canonical())
+                .unwrap_or_default();
         }
         StmtKind::Return(None)
         | StmtKind::Break(_)
@@ -1205,6 +1279,8 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                         ..
                     }) = probe.member.and_then(|index| args.get(index))
                     {
+                        // A probe names a member but does not call it; keeping it out of
+                        // the call-receiver set prevents false runtime-stub findings.
                         record_method(usage, member);
                     }
                 } else {
@@ -1271,6 +1347,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         // class rather than as anything pointing back here.
         ExprKind::FirstClassCallable(CallableTarget::Method { object, method }) => {
             if method.eq_ignore_ascii_case("fromCallable") || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY { usage.callable_names.unknown_call(); }
+            record_receiver_method(usage, object, method);
             record_method(usage, method);
             scan_expr(object, usage);
         }
@@ -1355,6 +1432,12 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         } => {
             if let ExprKind::Variable(name) = &target.kind {
                 usage.callable_names.assignment(name, value);
+                if let ExprKind::NewObject { class_name, .. } = &value.kind {
+                    let key = receiver_class_key(usage, &class_name.as_canonical());
+                    usage.receiver_classes.insert(name.clone(), key);
+                } else {
+                    usage.receiver_classes.remove(name);
+                }
             } else {
                 usage.callable_names.write_target(target);
             }
@@ -1415,6 +1498,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         ExprKind::Closure { params, variadic, body, captures, capture_refs, return_type, .. } => {
             for name in capture_refs { usage.callable_names.write(name); }
             usage.storage_variables.extend(captures.iter().chain(capture_refs).cloned());
+            let outer_receivers = enter_receiver_scope(usage);
             let mut outer = enter_callable_scope(usage, captures);
             scan_params(params, None, usage);
             if let Some(name) = variadic { usage.callable_names.write(name); }
@@ -1428,6 +1512,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                 usage.callable_names.propagate_capture_calls(outer, captures);
             }
             leave_callable_scope(usage, outer);
+            leave_receiver_scope(usage, outer_receivers);
         }
         ExprKind::NamedArg { value, .. } => scan_expr(value, usage),
         ExprKind::StaticMethodCall {
@@ -1526,8 +1611,9 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             args,
         } => {
             if method.eq_ignore_ascii_case("__construct") { usage.callable_names.unknown_call(); }
-            // The receiver's class is unknown before name resolution, so the METHOD NAME is the
-            // only handle. The pruner roots every class that declares it.
+            // The pruner still roots every class that declares the method; the scan also
+            // records the correlated receiver pair for stub attribution.
+            record_receiver_method(usage, object, method);
             record_method(usage, method);
             scan_expr(object, usage);
             for arg in args {
