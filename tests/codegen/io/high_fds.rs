@@ -312,11 +312,14 @@ pclose($p);
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Filters on user-wrapper streams (synthetic descriptors) have no per-fd entry yet. PHP
-/// applies them (`closed:ABC[DEF]` then `onClose`); elephc reports `false` instead of
-/// claiming success while dropping the filter, and never leaks a user filter instance.
+/// Verifies filters attached to a USER-WRAPPER stream apply, close in PHP's order, and do not leak.
+///
+/// Synthetic wrapper descriptors once had no per-fd filter entry, so elephc answered `false`
+/// rather than claim success while dropping the filter. The chain now attaches and runs: the
+/// wrapper's `stream_write()` sees the upper-cased payload, the filter's `onClose()` runs BEFORE
+/// the wrapper's `stream_close()` (php invalidates the chains first), and the heap is clean.
 #[test]
-fn test_filters_on_user_wrapper_streams_are_refused_without_leaking() {
+fn test_filters_on_user_wrapper_streams_apply_without_leaking() {
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 class MemW {
@@ -344,7 +347,15 @@ fclose($h);
 "#,
     );
     assert!(output.success, "{:?}\n{}", output.status, output.stderr);
-    assert_eq!(output.stdout, "bool(false)\nbool(false)\nclosed:abc\n");
+    assert_eq!(
+        output.stdout,
+        concat!(
+            "resource(7) of type (stream filter)\n",
+            "resource(8) of type (stream filter)\n",
+            "onClose\n",
+            "closed:ABC\n",
+        ),
+    );
     assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
 }
 

@@ -475,6 +475,32 @@ fn test_included_line_diagnostic_past_16_bit_columns_reports_the_real_column() {
     );
 }
 
+/// Verifies a top-level string variable folds into an include path, as php-src's tests use it.
+///
+/// `$file_path = __DIR__; include($file_path."/file.inc");` and its interpolated spelling are how
+/// hundreds of php-src PHPTs reach their helpers; `dirname(__FILE__)` and a `%s`-only
+/// `sprintf()` are the other two spellings they use. All of them are constant strings by the
+/// time the include runs.
+#[test]
+fn test_include_with_top_level_string_variables() {
+    let out = compile_and_run_files(
+        &[
+            (
+                "main.php",
+                "<?php\n$file_path = __DIR__ . '/lib';\ninclude($file_path . '/a.inc');\n\
+                 require \"$file_path/b.inc\";\ninclude_once sprintf('%s/lib/c.inc', __DIR__);\n\
+                 include_once dirname(__FILE__) . '/lib/d.inc';\necho a(), b(), c(), d();\n",
+            ),
+            ("lib/a.inc", "<?php\nfunction a() { return 'a'; }\n"),
+            ("lib/b.inc", "<?php\nfunction b() { return 'b'; }\n"),
+            ("lib/c.inc", "<?php\nfunction c() { return 'c'; }\n"),
+            ("lib/d.inc", "<?php\nfunction d() { return 'd'; }\n"),
+        ],
+        "main.php",
+    );
+    assert_eq!(out, "abcd");
+}
+
 /// A checker error inside an included file names that file (issue #1445).
 ///
 /// The checker reports only a span, and `error[3:12]` alone read as a position in the entry

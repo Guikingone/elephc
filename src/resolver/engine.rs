@@ -115,6 +115,7 @@ pub(super) fn resolve_stmts(
             state,
             function_variants,
         )?;
+        track_string_locals(&stmt, state);
         match &stmt.kind {
             StmtKind::Include { path, once, required } => {
                 if let Some(mut resolved) = resolve_include_stmt(
@@ -422,7 +423,7 @@ pub(super) fn resolve_stmts(
                     base_dir,
                     declared_once,
                     include_chain,
-                    state,
+                    &state.for_function_body(),
                     function_variants,
                 )?;
                 result.push(Stmt::with_attributes(
@@ -543,6 +544,41 @@ pub(super) fn resolve_stmts(
     Ok(result)
 }
 
+/// Keeps `state.string_locals` true for the statement about to run.
+///
+/// A top-level `$v = <foldable string>` records the value; any other assignment to `$v` forgets
+/// it. Every other statement that MENTIONS a tracked name forgets it too — a call may take it by
+/// reference, a loop or branch may reassign it inside an isolated scope whose changes never reach
+/// this one, a function may reach it through `global`. That over-approximates on purpose: a name
+/// forgotten too eagerly only refuses an include php would also have run, the refusal elephc gave
+/// before this existed. `echo` and `include` only read, so they keep what they mention.
+pub(super) fn track_string_locals(stmt: &Stmt, state: &mut ResolveState) {
+    if state.string_locals.is_empty() && !matches!(stmt.kind, StmtKind::Assign { .. }) {
+        return;
+    }
+    match &stmt.kind {
+        StmtKind::Assign { name, value } => match fold_include_path(value, state) {
+            Ok(folded) => {
+                state.string_locals.insert(name.clone(), folded);
+            }
+            Err(_) => {
+                state.string_locals.remove(name);
+                forget_mentioned_string_locals(&format!("{value:?}"), state);
+            }
+        },
+        StmtKind::Echo(expr) if fold_include_path(expr, state).is_ok() => {}
+        StmtKind::Include { path, .. } if fold_include_path(path, state).is_ok() => {}
+        other => forget_mentioned_string_locals(&format!("{other:?}"), state),
+    }
+}
+
+/// Forgets every tracked string local whose name appears in `rendered`, an AST's debug form.
+fn forget_mentioned_string_locals(rendered: &str, state: &mut ResolveState) {
+    state
+        .string_locals
+        .retain(|name, _| !rendered.contains(&format!("\"{name}\"")));
+}
+
 /// Resolves statements in an isolated scope by cloning `state` so that include
 /// and constant effects do not leak back to the caller.
 ///
@@ -586,7 +622,7 @@ fn resolve_methods(
                 base_dir,
                 declared_once,
                 include_chain,
-                state,
+                &state.for_function_body(),
                 function_variants,
             )?;
             Ok(ClassMethod {

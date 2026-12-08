@@ -36,7 +36,7 @@
 use crate::ir::{Immediate, Op, PhpTypePredicate, RuntimeCallTarget, RuntimeFnId, Terminator, ValueId};
 use crate::ir_lower::context::{LoweredValue, LoweringContext};
 use crate::names::Name;
-use crate::parser::ast::{Expr, ExprKind};
+use crate::parser::ast::{Expr, ExprKind, TypeExpr};
 use crate::types::{FunctionSig, PhpType};
 
 mod key_sort;
@@ -166,7 +166,7 @@ fn rewrite_property_ref_args(
         let typed_element = typed_property_element_place(ctx, place_arg, &expected_ty);
         if element_needs_write_back_refusal(ctx, place_arg, &expected_ty) {
             // The write-back cannot validate a pointer word or a hash of containers/objects.
-            crate::ir_lower::diagnostics::refuse(
+            crate::ir_lower::diagnostics::refuse_always(
                 place_arg.span,
                 "A typed array element holding pointers, or whose own entries are arrays or \
                  objects, cannot be passed to a wider by-reference parameter; declare the \
@@ -354,7 +354,7 @@ fn shared_element_root(ctx: &LoweringContext<'_, '_>, place: &Expr) -> bool {
 /// held, and binding the entry would box every pointer of the container), or a hash whose
 /// values are themselves containers or objects (a hash's entries are checked against a scalar
 /// value kind only).
-fn element_needs_write_back_refusal(
+pub(super) fn element_needs_write_back_refusal(
     ctx: &LoweringContext<'_, '_>,
     place: &Expr,
     expected: &PhpType,
@@ -371,10 +371,59 @@ fn element_needs_write_back_refusal(
     element_layout_needs_refusal(&element)
 }
 
+/// Resolves a DECLARED type annotation into the layout the refusal check needs.
+///
+/// A by-reference parameter's storage type is deliberately `array<mixed>` (the caller boxes the
+/// array), so the declared element layout survives only in `param_type_exprs`. This resolves the
+/// pointer/container shapes that write-back cannot validate; unknown shapes answer `None` and
+/// leave the ordinary lowering to decide.
+pub(super) fn declared_type_layout(ty: &TypeExpr) -> Option<PhpType> {
+    Some(match ty {
+        TypeExpr::Int => PhpType::Int,
+        TypeExpr::Float => PhpType::Float,
+        TypeExpr::Bool => PhpType::Bool,
+        TypeExpr::False => PhpType::False,
+        TypeExpr::Str => PhpType::Str,
+        TypeExpr::Void => PhpType::Void,
+        TypeExpr::Never => PhpType::Never,
+        TypeExpr::Iterable => PhpType::Iterable,
+        TypeExpr::Array(inner) => PhpType::Array(Box::new(declared_type_layout(inner)?)),
+        TypeExpr::AssocArray { key, value } => PhpType::AssocArray {
+            key: Box::new(declared_type_layout(key)?),
+            value: Box::new(declared_type_layout(value)?),
+        },
+        TypeExpr::Ptr(name) => PhpType::Pointer(name.as_ref().map(|n| n.as_str().to_string())),
+        TypeExpr::Buffer(inner) => PhpType::Buffer(Box::new(declared_type_layout(inner)?)),
+        TypeExpr::Nullable(inner) => {
+            PhpType::Union(vec![declared_type_layout(inner)?, PhpType::Void])
+        }
+        TypeExpr::Union(members) => PhpType::Union(
+            members
+                .iter()
+                .map(declared_type_layout)
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        TypeExpr::Named(name) => match name.as_str().trim_start_matches('\\').to_ascii_lowercase().as_str() {
+            "int" => PhpType::Int,
+            "float" => PhpType::Float,
+            "bool" => PhpType::Bool,
+            "false" => PhpType::False,
+            "string" => PhpType::Str,
+            "mixed" => PhpType::Mixed,
+            "void" => PhpType::Void,
+            "never" => PhpType::Never,
+            "iterable" => PhpType::Iterable,
+            "array" => PhpType::Array(Box::new(PhpType::Mixed)),
+            _ => PhpType::Object(name.as_str().trim_start_matches('\\').to_string()),
+        },
+        _ => return None,
+    })
+}
+
 /// Walks an element layout, through nested indexed arrays, for a pointer word or a hash whose
 /// values are not scalars: the write-back checks indexed arrays recursively and a hash's
 /// entries against a scalar kind, and nothing else.
-fn element_layout_needs_refusal(element: &PhpType) -> bool {
+pub(super) fn element_layout_needs_refusal(element: &PhpType) -> bool {
     match element.codegen_repr() {
         PhpType::Pointer(_) => true,
         PhpType::Array(inner) => element_layout_needs_refusal(&inner),
@@ -803,13 +852,12 @@ pub(super) fn lower_builtin_ref_place_call(
 ) -> Option<LoweredValue> {
     let canonical = name.as_str();
     let prefer_extension = source_prefers_extension_builtin(canonical);
-    if !prefer_extension
-        && (ctx.functions.contains_key(canonical) || ctx.extern_functions.contains_key(canonical))
-    {
-        // User-defined and extern callees own a separate by-reference machine that already
-        // rejects non-local arguments with a named diagnostic.
+    if !prefer_extension && ctx.extern_functions.contains_key(canonical) {
+        // An EXTERN (C ABI) callee takes a raw pointer, not a php reference cell, so the
+        // read/call/write-back rewrite has nothing to write back through.
         return None;
     }
+    let user_callee = !prefer_extension && ctx.functions.contains_key(canonical);
     let sig = call_signature(ctx, canonical, prefer_extension)?;
     let mb_variables = canonical.eq_ignore_ascii_case("mb_convert_variables");
     if !sig.ref_params.iter().any(|is_ref| *is_ref) {
@@ -852,7 +900,21 @@ pub(super) fn lower_builtin_ref_place_call(
                 is_candidate_place_shape(place)
             } else {
                 ref_param_binding(&sig, *index, arg).is_some_and(|(param_index, place)| {
-                    is_array_place(ctx, place, &sig.params[param_index].1)
+                    let expected = &sig.params[param_index].1;
+                    // A user callee routed through this rewrite must keep the typed-element
+                    // refusal the ordinary by-ref machine owns. Record it here, where every
+                    // by-ref place passes, because the rewrite can be attempted speculatively
+                    // and the retained lowering may reuse its call without asking again.
+                    if user_callee && element_needs_write_back_refusal(ctx, place, expected) {
+                        crate::ir_lower::diagnostics::refuse_always(
+                            place.span,
+                            "A typed array element holding pointers, or whose own entries are \
+                             arrays or objects, cannot be passed to a wider by-reference \
+                             parameter; declare the parameter with the element's exact type",
+                        );
+                        return false;
+                    }
+                    is_rewritable_place(ctx, place, expected, user_callee)
                 })
             }
         })
@@ -1077,27 +1139,59 @@ fn ref_param_place<'a>(sig: &FunctionSig, index: usize, arg: &'a Expr) -> Option
     ref_param_binding(sig, index, arg).map(|(_, place)| place)
 }
 
-/// Returns whether a by-reference argument is a non-local place holding array storage.
+/// Returns whether a by-reference argument is a non-local place this rewrite can carry.
 ///
 /// Plain locals are excluded because the existing lowering already writes the separated array
-/// back to their frame slot. Scalar places are excluded so builtins that re-type their
-/// by-reference argument keep their current lowering and diagnostics.
-fn is_array_place(ctx: &LoweringContext<'_, '_>, arg: &Expr, param_type: &PhpType) -> bool {
+/// back to their frame slot.
+///
+/// A SCALAR place is carried only for a USER callee. A builtin may RE-TYPE its by-reference
+/// argument — `settype($obj->prop, "string")` is the whole point of that builtin — and a hidden
+/// temporary declared with the place's current scalar type cannot represent that. A user
+/// function's parameter carries a declared type instead, so the temporary and the write-back
+/// agree by construction: `function bump(int &$n)` writes an int back into an int property.
+fn is_rewritable_place(
+    ctx: &LoweringContext<'_, '_>,
+    arg: &Expr,
+    param_type: &PhpType,
+    user_callee: bool,
+) -> bool {
     if super::call_arg_coercion::is_native_selection_reference_argument(ctx, arg) {
         return false;
     }
     if !is_candidate_place_shape(arg) {
         return false;
     }
+    // A user callee binds an element of a plain local through the element's own slot
+    // (`lower_by_ref_array_element_arg_with_signature`). A hidden copy would split aliases:
+    // `f($x[0], $x[0])` must hand both parameters the SAME storage.
+    if user_callee
+        && matches!(&arg.kind, ExprKind::ArrayAccess { array, .. }
+            if matches!(array.kind, ExprKind::Variable(_)))
+    {
+        return false;
+    }
     if static_place_type(ctx, arg).is_some_and(|php_type| {
         php_type.is_php_array() || matches!(
             php_type.codegen_repr(),
             PhpType::Array(_) | PhpType::AssocArray { .. }
-        )
+        ) || (user_callee
+            && matches!(
+                php_type.codegen_repr(),
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+            ))
     }) {
         return true;
     }
     stable_untyped_receiver_property(ctx, arg, param_type)
+}
+
+/// Returns whether a by-reference argument is a non-local place holding array storage.
+///
+/// Plain locals are excluded because the existing lowering already writes the separated array
+/// back to their frame slot. Scalar places are excluded so builtins that re-type their
+/// by-reference argument keep their current lowering and diagnostics.
+fn is_array_place(ctx: &LoweringContext<'_, '_>, arg: &Expr, param_type: &PhpType) -> bool {
+    is_rewritable_place(ctx, arg, param_type, false)
 }
 
 /// Accepts a direct stable property whose receiver type no longer names a single class.

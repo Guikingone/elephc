@@ -22,7 +22,7 @@ Calculates the similarity between two strings.
 
 | Compiled (AOT) | Magician (eval) |
 |---|---|
-| Available | Available |
+| Available | Not available yet |
 
 _No examples yet. Check `examples/` and `showcases/` for usage patterns._
 

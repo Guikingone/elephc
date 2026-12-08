@@ -18,6 +18,8 @@ mod array_flip_assoc_tests;
 mod array_map_result_heap_tests;
 #[path = "array_result_type_tests.rs"]
 mod array_result_type_tests;
+#[path = "array_set_op_key_preservation_tests.rs"]
+mod array_set_op_key_preservation_tests;
 #[path = "autoload_diagnostics_tests.rs"]
 mod autoload_diagnostics_tests;
 #[path = "builtin_parity_tests.rs"]
@@ -60,14 +62,20 @@ mod function_exists_tests;
 mod hash_extension_tests;
 #[path = "include_scoped_return_tests.rs"]
 mod include_scoped_return_tests;
+#[path = "inlined_callee_local_leak_tests.rs"]
+mod inlined_callee_local_leak_tests;
 #[path = "inlined_concat_reset_tests.rs"]
 mod inlined_concat_reset_tests;
 #[path = "ir_backend_smoke_test.rs"]
 mod ir_backend_smoke_test;
 #[path = "lexer_tests.rs"]
 mod lexer_tests;
+#[path = "loop_edge_store_leak_tests.rs"]
+mod loop_edge_store_leak_tests;
 #[path = "nan_bool_coercion_tests.rs"]
 mod nan_bool_coercion_tests;
+#[path = "nan_string_coercion_tests.rs"]
+mod nan_string_coercion_tests;
 #[path = "native_pcre2_shim_tests.rs"]
 mod native_pcre2_shim_tests;
 #[path = "null_coalesce_merge_tests.rs"]
@@ -98,6 +106,8 @@ mod opcache_strict_invalidate_tests;
 mod parser_tests;
 #[path = "php_ext_tests.rs"]
 mod php_ext_tests;
+#[path = "php_oracle_manifest_tests.rs"]
+mod php_oracle_manifest_tests;
 #[path = "php_profile_floor_tests.rs"]
 mod php_profile_floor_tests;
 #[path = "php_profile_independence_tests.rs"]
@@ -138,6 +148,8 @@ mod verify_release_artifact;
 mod web_session_tests;
 #[path = "web_tests.rs"]
 mod web_tests;
+#[path = "x86_helper_abi_tests.rs"]
+mod x86_helper_abi_tests;
 
 /// Returns the runtime-cache directory every test process on this machine shares.
 ///
