@@ -102,9 +102,9 @@ the menu and remembered per site.
 
 Keyboard shortcuts match the menu: `a` all findings, `b` blockers, `u` unscannable, `s`
 stubs, `p` packages, `/` focuses the search box, `r` starts over, `?` opens the shortcut
-dialog, and `Esc` closes it or clears the active filters. Views, the picked file and the
-search box are also written to the URL hash (`#tier=…&file=…`), so a filtered report can be
-shared as a link.
+dialog, and `Esc` closes it or clears the active filters. The selected view and file are
+also written to the URL hash (`#tier=…&file=…`), so a filtered report can be shared as a
+link; the search box filters the visible rows live.
 
 ## Options
 
