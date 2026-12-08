@@ -387,6 +387,7 @@ fn lower_arg_deferring_binding(
     index: usize,
     arg: &Expr,
     later_args_run_code: bool,
+    later: &[Expr],
 ) -> (crate::ir::ValueId, bool) {
     let by_value = !sig.ref_params.get(index).copied().unwrap_or(false);
     ctx.defer_arg_binding = by_value;
@@ -407,7 +408,16 @@ fn lower_arg_deferring_binding(
             if !later_args_run_code && matches!(place.kind, ExprKind::Variable(_)) {
                 return (pending.value, true);
             }
-            let rooted = root_evaluated_call_argument(ctx, pending, arg.span);
+            // A borrowed local is pinned only when a later argument can store into it: the pin
+            // otherwise outlives the callee's refusal and delays the value's release.
+            let rooted = match &place.kind {
+                ExprKind::Variable(name)
+                    if later.iter().any(|later| super::closures::expr_writes_local(later, name)) =>
+                {
+                    pin_evaluated_call_argument(ctx, pending, arg.span)
+                }
+                _ => root_evaluated_call_argument(ctx, pending, arg.span),
+            };
             (rooted.value, true)
         }
         None => (value, false),
@@ -5824,7 +5834,7 @@ fn lower_positional_operands(
             // each is bound once all of them are evaluated.
             let defer_wanted = !capture_values && args.len() > 1;
             let (value, was_deferred) = if defer_wanted && previous.is_none() {
-                lower_arg_deferring_binding(ctx, sig, index, arg, later_run_code)
+                lower_arg_deferring_binding(ctx, sig, index, arg, later_run_code, &args[index + 1..])
             } else {
                 (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
             };
@@ -5854,7 +5864,7 @@ fn lower_positional_operands(
         let later_args_run_code = index + 1 < args.len() && !arguments_run_no_code(&args[index + 1..]);
         let defer_wanted = !capture_values && args.len() > 1;
         let (value, was_deferred) = if defer_wanted && previous.is_none() {
-            lower_arg_deferring_binding(ctx, sig, index, arg, later_args_run_code || deferred_default)
+            lower_arg_deferring_binding(ctx, sig, index, arg, later_args_run_code || deferred_default, &args[index + 1..])
         } else {
             (lower_arg_with_signature_options(ctx, sig, index, arg, capture_values), false)
         };
