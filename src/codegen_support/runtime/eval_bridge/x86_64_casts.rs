@@ -334,7 +334,9 @@ pub(super) fn emit_x86_64_casts(emitter: &mut Emitter) {
     label_c_global(emitter, "__elephc_eval_value_resource");
     emitter.instruction("test esi, esi");                                       // rsi = 0 for a stream-context, which php numbers before the default one
     emitter.instruction("jz __elephc_eval_value_resource_boxed");               // a user context does not bind the default context
+    emitter.instruction("push rbp");                                            // realign the stack to 16 bytes for the call, as the sibling cast wrappers do
     emitter.instruction("call __rt_default_context_ensure");                    // php binds its default context's id before the first stream resource of a run
+    emitter.instruction("pop rbp");                                             // restore the Rust caller's frame pointer before the tail jump
     emitter.label("__elephc_eval_value_resource_boxed");
     emitter.instruction("mov eax, 9");                                      // runtime tag 9 = resource, with C id already in rdi
     emitter.instruction("xor esi, esi");                                        // resource payloads do not use a high word

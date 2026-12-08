@@ -271,7 +271,6 @@ fn bounded_mixed_counter_rejects_escapes_and_exposed_main_frame() {
     let mut escape = counter(CmpPredicate::Slt, 1, 0, true);
     assert!(!BoundedMixedCounter::default().run(&mut escape, &mut DataPool::default()));
     for kind in [
-        LocalKind::RefCell,
         LocalKind::EvalScope,
         LocalKind::GeneratorState,
     ] {
@@ -279,6 +278,11 @@ fn bounded_mixed_counter_rejects_escapes_and_exposed_main_frame() {
         f.add_local(None, IrType::I64, PhpType::Int, kind);
         assert!(!BoundedMixedCounter::default().run(&mut f, &mut DataPool::default()));
     }
+    // 9df77d43d2: a reference-bound local is another variable's storage, so it neither aliases
+    // the counter nor blocks the proof; the stores into it are judged per use.
+    let mut with_ref = counter(CmpPredicate::Slt, 1, 0, false);
+    with_ref.add_local(None, IrType::I64, PhpType::Int, LocalKind::RefCell);
+    assert!(BoundedMixedCounter::default().run(&mut with_ref, &mut DataPool::default()));
     let mut private_main = counter(CmpPredicate::Slt, 1, 0, false);
     private_main.flags.is_main = true;
     assert!(BoundedMixedCounter::default().run(&mut private_main, &mut DataPool::default()));

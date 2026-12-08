@@ -336,7 +336,12 @@ fn lower_on_compiler_stack(
     // The datetime factories (`createFromInterface`, `createFromFormat`, ...) build the CALLED
     // class with `new static`, and their bodies exist only now: a second sweep pads the
     // constructor for the sites they added. Thunks already lowered are skipped.
-    lower_dynamic_constructor_thunks(&mut module, check_result, &constants, &fiber_return_sigs);
+    // Only a program that declares a builtin date/time class (or a subclass of one) has such
+    // sites or needs those constructors padded, so every other program skips the second walk of
+    // the function table.
+    if builtin_datetime::module_declares_builtin_datetime_class(&module) {
+        lower_dynamic_constructor_thunks(&mut module, check_result, &constants, &fiber_return_sigs);
+    }
     include_lowered_runtime_features(&mut module);
     // Applicators are planned from the LOWERED module: their candidate classes and invocation
     // scopes come from the `RuntimeFnId::CloneWith` sites this program actually contains.

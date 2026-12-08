@@ -53,7 +53,7 @@ pub(super) fn datetime_get_last_errors(class_name: &str) -> ClassMethod {
 /// target class name.
 #[cfg(test)]
 pub(super) const CREATE_FROM_OBJECT_SRC: &str = r#"<?php
-$d = new __TARGET__();
+$d = new static();
 $d = $d->setTimestamp($object->getTimestamp());
 $d = $d->setTimezone($object->getTimezone());
 return $d;
@@ -105,7 +105,7 @@ pub(super) fn datetime_create_from_object(method_name: &str, target_class: &str)
 /// instance set to the given UNIX timestamp. `__CFT_CLASS__` is substituted with the class name.
 #[cfg(test)]
 pub(super) const CREATE_FROM_TIMESTAMP_SRC: &str = r#"<?php
-$d = new __CFT_CLASS__();
+$d = new static();
 $secs = intval(floor($timestamp));
 $d = $d->setTimestamp($secs);
 $d = $d->setMicrosecond(intval(round(($timestamp - $secs) * 1000000)));

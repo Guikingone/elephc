@@ -137,3 +137,104 @@ echo 'done';
     assert_eq!(out.stdout, "ssssssssssss|1|1|3|".repeat(4) + "done", "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// usort over a by-reference array, a typed property and a string list that each share storage
+/// with a copy sorts only its own array (the working copy separates on its first write, which
+/// replaced the old explicit `__rt_array_ensure_unique` call at the call site) and leaves a clean
+/// heap. Expected stdout is `php -n` output for the same program.
+#[test]
+fn test_usort_over_a_shared_array_leaves_the_copy_untouched_and_balances() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function sortIt(array &$items): void { usort($items, fn(int $a, int $b): int => $a <=> $b); }
+$a = [3, 1, 2];
+$copy = $a;
+sortIt($a);
+echo implode(',', $a), '|', implode(',', $copy), "\n";
+class Bag { public array $items = [5, 4, 6]; }
+$bag = new Bag();
+$snap = $bag->items;
+usort($bag->items, fn(int $x, int $y): int => $x <=> $y);
+echo implode(',', $bag->items), '|', implode(',', $snap), "\n";
+$s = ['b', 'c', 'a'];
+$t = $s;
+usort($s, fn(string $x, string $y): int => strcmp($x, $y));
+echo implode(',', $s), '|', implode(',', $t), "\n";
+"#);
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "1,2,3|3,1,2\n4,5,6|5,4,6\na,b,c|b,c,a\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A `string &$text` parameter assigned a mixed value, written by offset and read back through
+/// the caller's reference (including a second reference to the same variable) keeps php's value
+/// and leaves a clean heap. This is the source-level behaviour the hand-built layout probe in
+/// `codegen::lower_inst::reference_payloads` protects, now that the checker widens such a
+/// parameter to a boxed cell. Expected stdout is `php -n` output.
+#[test]
+fn test_widened_by_ref_string_write_reads_back_through_the_reference_and_balances() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function mutate(string &$text, mixed $replacement): void {
+    $text = $replacement; $text[0] = 'Z'; unset($text);
+}
+$s = "hello";
+mutate($s, "world");
+echo $s, "\n";
+$t = "abc";
+$r = &$t;
+mutate($r, "xyz");
+echo $t, '|', $r, "\n";
+function widen(string &$text, mixed $replacement): void {
+    $text = $replacement; $text .= "!"; $text[1] = 'Q';
+}
+$u = "a"; widen($u, "bcd"); echo $u, "\n";
+"#);
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "Zorld\nZyz|Zyz\nbQd!\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A widened `string &$text` parameter written through a `=&`-bound local, a property reference,
+/// an element reference, a static property and a nullable variant reads back as php does, with a
+/// clean heap. Each caller shape reaches the string writeback of `plan_ref_arg_writebacks`
+/// (`emit_string_ref_writeback`) or the direct cell paths. Expected stdout is `php -n` output.
+#[test]
+fn test_string_by_ref_writeback_covers_every_reference_shape_and_balances() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function mutate(string &$text, mixed $replacement): void {
+    $text = $replacement; $text[0] = 'Z';
+}
+class Holder { public string $p = "prop"; public static string $sp = "stat"; }
+$h = new Holder();
+$q = &$h->p;
+mutate($q, "qrs");
+echo $h->p, '|', $q, "\n";
+mutate($h->p, "direct");
+echo $h->p, "\n";
+$arr = ["aa", "bb"];
+$e = &$arr[1];
+mutate($e, "cde");
+echo $arr[1], '|', $e, "\n";
+mutate($arr[0], "fgh");
+echo implode(',', $arr), "\n";
+mutate(Holder::$sp, "sta");
+echo Holder::$sp, "\n";
+$t = "abc";
+$r = &$t;
+mutate($r, "xyz");
+echo $t, '|', $r, "\n";
+function mutateN(?string &$text, mixed $replacement): void { $text = $replacement; }
+$m = "x"; $mr = &$m;
+mutateN($mr, null);
+var_dump($m);
+$k = null; $kr = &$k;
+mutateN($kr, "set");
+var_dump($k);
+"#);
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Zrs|Zrs\nZirect\nZde|Zde\nZgh,Zde\nZta\nZyz|Zyz\nNULL\nstring(3) \"set\"\n",
+        "{}", out.stderr
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

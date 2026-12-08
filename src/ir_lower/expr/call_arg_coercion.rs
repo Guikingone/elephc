@@ -397,7 +397,16 @@ fn lower_arg_deferring_binding(
         Some(pending) => {
             // The unbound value must survive the later arguments' evaluation and the code of
             // the bindings applied before its own (a string result is not stable across them).
-            let _ = later_args_run_code;
+            // A plain variable read stays alive in its own slot, and literal arguments after it
+            // run no code that could reassign it (7f0fa31c8d: such an argument pins nothing), so
+            // only a value another expression produced needs the root.
+            let mut place = arg;
+            while let ExprKind::NamedArg { value, .. } = &place.kind {
+                place = value;
+            }
+            if !later_args_run_code && matches!(place.kind, ExprKind::Variable(_)) {
+                return (pending.value, true);
+            }
             let rooted = root_evaluated_call_argument(ctx, pending, arg.span);
             (rooted.value, true)
         }
@@ -427,7 +436,16 @@ fn bind_deferred_arguments(
         ctx.binding_trace = None;
         // A later binding's failure lists this bound value in the frame: keep it alive until
         // the call (a converted string may borrow storage the conversion released).
-        operands[index] = if written > 1 && index + 1 < written {
+        // A plain variable that binding left as it was stays alive in its slot, and literals
+        // after it run no code that could reassign it (7f0fa31c8d), so it needs no root.
+        let mut place = &args[index];
+        while let ExprKind::NamedArg { value, .. } = &place.kind {
+            place = value;
+        }
+        let unchanged_variable = bound.value == operands[index]
+            && matches!(place.kind, ExprKind::Variable(_))
+            && arguments_run_no_code(&args[index + 1..]);
+        operands[index] = if written > 1 && index + 1 < written && !unchanged_variable {
             root_evaluated_call_argument(ctx, bound, args[index].span).value
         } else {
             bound.value

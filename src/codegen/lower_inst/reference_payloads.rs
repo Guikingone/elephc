@@ -180,6 +180,28 @@ function nativeDetachedMutationLayout(string &$text, mixed $replacement): void {
                     function.name == "nativeDetachedMutationLayout").unwrap().clone();
                 function.locals[0].php_type = storage.clone();
                 function.locals[0].ir_type = if storage == PhpType::Str { IrType::Str } else { IrType::Heap(crate::ir::IrHeapKind::Mixed) };
+                // The source assigns a mixed value to a `string &$text`, which the checker now
+                // widens to a boxed cell (`ref_param_widening`), so lowering no longer asks for
+                // the layout probe here. The backend entry stays reachable for headerless cells,
+                // so the query is added by hand on the entry block, after the function's own
+                // instructions, over the parameter's slot.
+                assert!(function.instructions.iter().all(|inst| inst.immediate !=
+                    Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::ReferenceCellMutationLayout))),
+                    "{name}: lowering emits no probe here, so the hand-built query is the only one");
+                let entry = function.blocks[0].id;
+                let terminator = function.blocks[0].terminator.take().unwrap();
+                {
+                    let mut builder = crate::ir::Builder::new(&mut function);
+                    builder.position_at_end(entry);
+                    let value = builder.emit(crate::ir::Op::LoadLocal, Vec::new(),
+                        Some(Immediate::LocalSlot(crate::ir::LocalSlotId::from_raw(0))),
+                        IrType::Heap(crate::ir::IrHeapKind::Mixed), PhpType::Mixed,
+                        crate::ir::Ownership::Borrowed).unwrap();
+                    builder.emit(crate::ir::Op::RuntimeCall, vec![value],
+                        Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::ReferenceCellMutationLayout)),
+                        IrType::I64, PhpType::Int, crate::ir::Ownership::NonHeap);
+                    builder.terminate(terminator);
+                }
                 let (query_index, query) = function.instructions.iter().enumerate().find(|(_, inst)| inst.immediate ==
                     Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::ReferenceCellMutationLayout)))
                     .unwrap();

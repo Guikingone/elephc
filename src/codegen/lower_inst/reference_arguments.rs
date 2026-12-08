@@ -649,6 +649,7 @@ pub(super) fn reject_unsupported_mixed_ref_writeback_source(source_ty: &PhpType)
         PhpType::Int
             | PhpType::Bool
             | PhpType::Float
+            | PhpType::Str
             | PhpType::Array(_)
             | PhpType::AssocArray { .. }
             | PhpType::Object(_)
@@ -1191,6 +1192,7 @@ pub(super) fn emit_ref_arg_writebacks_guarding_result(
             PhpType::Array(_) | PhpType::AssocArray { .. } | PhpType::Object(_) => {
                 emit_heap_ref_writeback(ctx, writeback)?;
             }
+            PhpType::Str => emit_string_ref_writeback(ctx, writeback)?,
             _ => {
                 move_reg_to_int_result(ctx, mixed_unbox_low_payload_reg(ctx));
                 store_current_scalar_result_to_ref_source(ctx, writeback)?;
@@ -1450,6 +1452,43 @@ fn emit_heap_ref_writeback(ctx: &mut FunctionContext<'_>, writeback: &RefArgWrit
     abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
     abi::emit_decref_if_refcounted(ctx.emitter, &source_ty);
     abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    Ok(())
+}
+
+/// Writes the string a callee left in a boxed writeback cell back into the caller's string local.
+///
+/// The unboxed string still belongs to the cell's box, so it is persisted into an owned copy
+/// first. The cell lease is released before the local is touched (nothing of the old value runs
+/// yet), the copy is published in the local, and only then is the previous string freed through
+/// `__rt_heap_free_safe`, which accepts literals and concat scratch. The local may be a raw slot,
+/// a ref-cell pointer (`$r = &$t`, a property or element reference) or a dynamic slot;
+/// `load_local_to_result` and `store_current_result_to_local` pick the live representation.
+/// On entry the unboxed tag/payload registers are live and the caller's cell slot is the top of
+/// the temporary stack; on exit that slot is zeroed and still the top, as for heap writebacks.
+fn emit_string_ref_writeback(ctx: &mut FunctionContext<'_>, writeback: &RefArgWriteback) -> Result<()> {
+    emit_ref_writeback_tag_guard(ctx, crate::codegen_support::runtime_value_tag(&PhpType::Str));
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    if ctx.emitter.target.arch == Arch::X86_64 {
+        abi::emit_reg_move(ctx.emitter, ptr_reg, mixed_unbox_low_payload_reg(ctx));
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_result_reg(ctx.emitter), 16);
+    abi::emit_call_label(ctx.emitter, "__rt_reference_cell_release");
+    let zero = abi::secondary_scratch_reg(ctx.emitter);
+    abi::emit_load_int_immediate(ctx.emitter, zero, 0);
+    abi::emit_store_to_sp(ctx.emitter, zero, 16);
+    ctx.load_local_to_result(writeback.source_slot)?;
+    abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, ptr_reg, 16);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, len_reg, 24);
+    store_current_scalar_result_to_ref_source(ctx, writeback)?;
+    abi::emit_pop_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    if ptr_reg != abi::int_result_reg(ctx.emitter) {
+        abi::emit_reg_move(ctx.emitter, abi::int_result_reg(ctx.emitter), ptr_reg);
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_heap_free_safe");
+    abi::emit_release_temporary_stack(ctx.emitter, 16);
     Ok(())
 }
 

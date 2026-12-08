@@ -45,6 +45,17 @@ fn is_builtin_datetime_class(name: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(name))
 }
 
+/// Whether the module declares a builtin date/time class or a class descending from one.
+///
+/// The `new static` factories of those classes add constructor sites after the first thunk sweep,
+/// and a subclass's constructor thunk needs the builtin constructor body lowered after it.
+pub(super) fn module_declares_builtin_datetime_class(module: &Module) -> bool {
+    module
+        .class_infos
+        .keys()
+        .any(|name| class_is_or_descends_from_builtin_datetime(module, name))
+}
+
 /// Returns the normalized builtin date/time class or descendant named by `ty`, if any.
 ///
 /// Accepts a concrete `Object(Class)` receiver as well as nullable/union receivers such as
