@@ -209,12 +209,14 @@ fn stack_numeric_rejects_shared_destination() {
     assert!(candidates(&function).is_empty());
 }
 
-/// Unknown consumers, cloning, child-bearing assignments and conditional local identities fail closed.
+/// Unknown consumers, child-bearing assignments and conditional local identities fail closed.
 ///
-/// `echo` is not on this list: it is a reviewed payload observation (`min_max_tests`).
+/// `echo` is not on this list: it is a reviewed payload observation (`min_max_tests`). A
+/// `MixedClone` of an all-numeric cell is not on it either since d448a1efb3: it copies the same
+/// two words, and `stack_numeric_accepts_a_numeric_clone` pins that.
 #[test]
 fn stack_numeric_rejects_unknown_consumers_and_writers() {
-    for op in [Op::MixedClone, Op::MixedBox, Op::VarDump] {
+    for op in [Op::MixedBox, Op::VarDump] {
         let (mut function, result) = fixture(false, false);
         let term = function.blocks[0].terminator.take().unwrap();
         let mut builder = Builder::new(&mut function);
@@ -235,6 +237,25 @@ fn stack_numeric_rejects_unknown_consumers_and_writers() {
     let (mut function, _) = fixture(false, false);
     function.locals[0].kind = LocalKind::GlobalAlias;
     assert!(candidates(&function).is_empty());
+}
+
+/// A clone of an all-numeric cell only copies its tag and payload words, so the proof admits it.
+#[test]
+fn stack_numeric_accepts_a_numeric_clone() {
+    let (mut function, result) = fixture(false, false);
+    let term = function.blocks[0].terminator.take().unwrap();
+    let mut builder = Builder::new(&mut function);
+    builder.position_at_end(crate::ir::BlockId::from_raw(0));
+    builder.emit(
+        Op::MixedClone,
+        vec![result],
+        None,
+        IrType::Heap(IrHeapKind::Mixed),
+        PhpType::Mixed,
+        Ownership::Owned,
+    );
+    builder.terminate(term);
+    assert!(!candidates(&function).is_empty());
 }
 
 /// Block parameters can carry a previous iteration's pointer, so they keep real heap cells.
