@@ -1864,6 +1864,57 @@ fn declared_names_and_invoker_defaults_use_the_module_indexes() {
     assert_eq!(index_builds, 1, "the default-helper index was built {index_builds} times");
 }
 
+/// A program whose function bodies each ask the pure module facts (ancestors, instance and
+/// static callable targets, the `instanceof` index, the callable index): `functions` bodies, hence
+/// roughly `functions / 5` parallel chunks, up to the 256 the pass caps at.
+fn chunked_module_fact_program(functions: usize) -> String {
+    let mut source = String::from("<?php\nclass Base { public function m($x) { return $x; } protected static function ps($x) { return $x + 1; } public static function pub($x) { return $x; } }\n");
+    for index in 0..5 {
+        source.push_str(
+            &"class CN extends Base { public $p = N; public function m($x) { return $x + N; } protected static function prot($x) { return $x; } }\n"
+                .replace("CN", &format!("C{index}"))
+                .replace("N;", &format!("{index};"))
+                .replace("+ N", &format!("+ {index}")),
+        );
+    }
+    for index in 0..functions {
+        source.push_str(&format!(
+            "function f{index}($o, $k) {{ if ($o instanceof Base) {{ $r = $o->m($k); }} else {{ $r = 0; }} $cb = $k > 5 ? [$o, 'm'] : 'Base::pub'; $r += $cb({index}); $n = $o->p; $c = 'C' . ($k % 5); $q = new $c(); return $r + $n + $q->m(1) + strlen(call_user_func('strlen', 'abc')); }}\n"
+        ));
+    }
+    source.push_str("$t = 0; $o = new C1();\n");
+    for index in 0..functions {
+        source.push_str(&format!("$t += f{index}($argc > 0 ? $o : null, $argc);\n"));
+    }
+    source.push_str("echo $t;\n");
+    source
+}
+
+/// Module-fact constructions and parallel chunks merged while generating code for `source`.
+fn module_fact_builds_and_chunks(source: &str) -> (usize, usize) {
+    let module = lower_source(source);
+    crate::codegen::LAST_FACT_BUILDS.with(|last| last.set(0));
+    crate::codegen::CHUNKS_MERGED.with(|chunks| chunks.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    (
+        crate::codegen::LAST_FACT_BUILDS.with(|last| last.get()),
+        crate::codegen::CHUNKS_MERGED.with(|chunks| chunks.get()),
+    )
+}
+
+/// The pure module facts (ancestors, callable targets, static and `is_a` indexes, the callable
+/// index) are built once per module however many parallel chunks ask for them: a program with
+/// four times the chunks constructs exactly as many facts, where each chunk used to build its own.
+#[test]
+fn chunks_share_the_pure_module_facts() {
+    let (small_builds, small_chunks) = module_fact_builds_and_chunks(&chunked_module_fact_program(260));
+    let (large_builds, large_chunks) = module_fact_builds_and_chunks(&chunked_module_fact_program(1200));
+    assert!(small_chunks >= 8 && large_chunks > small_chunks, "the parallel pass did not run: {small_chunks} / {large_chunks} chunks");
+    assert!(small_builds >= 3, "the fixture asked for no shared fact ({small_builds})");
+    assert_eq!(small_builds, large_builds, "fact constructions grew with the chunk count ({small_chunks} -> {large_chunks} chunks)");
+    assert!(large_builds <= 24, "more than one construction per fact: {large_builds}");
+}
+
 /// Builds of the user-function callable table while generating code for `source`.
 fn user_callable_entry_builds(source: &str) -> u64 {
     let module = lower_source(source);
