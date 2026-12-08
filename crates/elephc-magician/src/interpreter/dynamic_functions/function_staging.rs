@@ -89,11 +89,6 @@ pub(in crate::interpreter) fn stage_native_function_shared_ref_arg(
     context: &ElephcEvalContext,
     values: &mut impl RuntimeValueOps,
 ) -> Result<(RuntimeCellHandle, Option<BoundNativeFunctionRefSlot>), EvalStatus> {
-    // A parameter the compiler stores as a boxed Mixed cell takes a boxed marker whatever its
-    // declared type says: a by-reference `int &$x` the program reaches by name or widens is
-    // physically Mixed, and the callee's own entry guard checks and converts the value. A raw
-    // scalar slot would reach that callee as storage its layout check refuses.
-    let param_type = if boxed_storage && !tagged_scalar { None } else { param_type };
     let guarded_writeback = target.as_ref()
         .is_none_or(|target| !generic_reference_contracts(target, context).is_empty());
     // The registered boxed flag describes the callee's PHYSICAL parameter. A declared `int &$c`
