@@ -1112,7 +1112,9 @@ pub(super) fn lower_backend_gap_builtin_shape(
                 ctx.declare_local(&list, layout.clone());
                 ctx.declare_local(&sorted, layout);
                 let stmts = vec![
-                    s_assign(&list, e_var(tmp)),
+                    // `array_values` renumbers the list: a list promoted to a hash at run time
+                    // (`$a[7] = 3`) keeps its keys, and the order indexes positions 0..n.
+                    s_assign(&list, e_call("array_values", vec![e_var(tmp)])),
                     s_assign(
                         &order,
                         e_call(
