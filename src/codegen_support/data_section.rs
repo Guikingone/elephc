@@ -74,8 +74,8 @@ pub enum DataWord {
 
 #[cfg(test)]
 thread_local! {
-    /// Linear scans `add_words_with_first_word_flags` fell back to because no index held the label.
-    pub(crate) static WORD_LABEL_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Labels `add_words_with_first_word_flags` compared or probed while resolving a record by label.
+    pub(crate) static WORD_LABELS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A section's interned contents, shared read-only by the shards of a parallel pass.
@@ -664,6 +664,10 @@ impl DataSection {
     /// and returns the copy's label. `None` when `label` is no word record or its first word is a
     /// symbol.
     pub fn add_words_with_first_word_flags(&mut self, label: &str, flags: u64) -> Option<String> {
+        #[cfg(test)]
+        let examined = |count: usize| WORD_LABELS_EXAMINED.with(|total| total.set(total.get() + count));
+        #[cfg(test)]
+        examined(1);
         let indexed = self
             .word_index
             .get(label)
@@ -674,12 +678,19 @@ impl DataSection {
         let found = indexed
             .map(|(_, words)| words.to_vec())
             .or_else(|| {
+                #[cfg(test)]
+                examined(1);
                 self.base.as_ref().and_then(|base| base.words_by_label.get(label)).map(|words| words.to_vec())
             })
             .or_else(|| {
-                #[cfg(test)]
-                WORD_LABEL_SCANS.with(|count| count.set(count.get() + 1));
-                self.word_entries.iter().find(|(entry, _)| entry == label).map(|(_, words)| words.to_vec())
+                self.word_entries
+                    .iter()
+                    .find(|(entry, _)| {
+                        #[cfg(test)]
+                        examined(1);
+                        entry == label
+                    })
+                    .map(|(_, words)| words.to_vec())
             });
         let mut words = found?;
         match words.first_mut()? {
@@ -791,16 +802,28 @@ mod tests {
         Target::new(Platform::Linux, arch)
     }
 
-    /// A word record inherited from the base is found by label without scanning any record list.
+    /// Resolving an inherited word record by label examines a constant number of labels however
+    /// large the module's word table is.
     #[test]
-    fn test_flagged_copy_of_an_inherited_record_does_not_scan() {
-        let mut main = DataSection::new();
-        let label = main.add_words(vec![DataWord::U64(1), DataWord::U64(2)]);
-        let mut shard = DataSection::for_shard(0, Some(main.base()));
-        super::WORD_LABEL_SCANS.with(|count| count.set(0));
-        let copy = shard.add_words_with_first_word_flags(&label, 0x100).expect("record found in the base");
-        assert_ne!(copy, label);
-        assert_eq!(super::WORD_LABEL_SCANS.with(|count| count.get()), 0);
+    fn test_flagged_copy_of_an_inherited_record_examines_a_flat_number_of_labels() {
+        let examined_with = |records: u64| {
+            let mut main = DataSection::new();
+            let mut label = String::new();
+            for i in 0..records {
+                label = main.add_words(vec![DataWord::U64(i << 12), DataWord::U64(2)]);
+            }
+            let mut shard = DataSection::for_shard(0, Some(main.base()));
+            for i in 0..5u64 {
+                shard.add_words(vec![DataWord::U64(1_000_000 + i)]);
+            }
+            super::WORD_LABELS_EXAMINED.with(|count| count.set(0));
+            let copy = shard.add_words_with_first_word_flags(&label, 0x100).expect("record found in the base");
+            assert_ne!(copy, label);
+            super::WORD_LABELS_EXAMINED.with(|count| count.get())
+        };
+        let small = examined_with(100);
+        let large = examined_with(1000);
+        assert_eq!(small, large, "lookup cost grew with the word table: {small} vs {large}");
     }
 
     /// Verifies that float constants use power of two alignment directive.
