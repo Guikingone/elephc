@@ -45,14 +45,15 @@ fn is_builtin_datetime_class(name: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(name))
 }
 
-/// Whether lowering emitted a method body owned by a builtin date/time class.
+/// Whether the module declares a builtin date/time class or a class descending from one.
 ///
-/// Only those bodies (the `new static` factories) add constructor sites after the first thunk
-/// sweep, so a program without one skips the second sweep and its walk of the function table.
-pub(super) fn module_lowered_builtin_datetime_methods(module: &Module) -> bool {
-    module.functions.iter().any(|function| {
-        function.name.split_once("::").is_some_and(|(owner, _)| is_builtin_datetime_class(owner))
-    })
+/// The `new static` factories of those classes add constructor sites after the first thunk sweep,
+/// and a subclass's constructor thunk needs the builtin constructor body lowered after it.
+pub(super) fn module_declares_builtin_datetime_class(module: &Module) -> bool {
+    module
+        .class_infos
+        .keys()
+        .any(|name| class_is_or_descends_from_builtin_datetime(module, name))
 }
 
 /// Returns the normalized builtin date/time class or descendant named by `ty`, if any.
