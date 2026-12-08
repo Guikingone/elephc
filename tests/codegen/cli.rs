@@ -691,8 +691,10 @@ fn test_cli_output_override_places_the_executable() {
 
 /// `check` analyzes without codegen, legacy option-first invocations get the rewritten
 /// command, and `--help` still wins in any position.
+/// The folded `check` token gets a migration hint; `build --check` stays legacy-active,
+/// and `--help` still wins in any position.
 #[test]
-fn test_cli_check_command_legacy_hint_and_help_anywhere() {
+fn test_cli_check_command_migration_hint_and_help_anywhere() {
     let dir = make_cli_test_dir("elephc_cli_check");
     fs::write(dir.join("app.php"), "<?php echo 'checked';\n").unwrap();
 
@@ -700,8 +702,10 @@ fn test_cli_check_command_legacy_hint_and_help_anywhere() {
         .args(["check", "app.php"])
         .output()
         .expect("failed to run elephc check");
-    assert!(checked.status.success(), "elephc check failed: {}", String::from_utf8_lossy(&checked.stderr));
-    assert!(!dir.join("app").exists(), "check must not produce an executable");
+    assert!(!checked.status.success(), "the folded check token is refused");
+    let checked_stderr = String::from_utf8_lossy(&checked.stderr);
+    assert!(checked_stderr.contains("folded into elephc scan"), "{checked_stderr}");
+    assert!(!dir.join("app").exists(), "a refused invocation must not produce an executable");
 
     let build_check = elephc_root_command(&dir)
         .args(["build", "--check", "app.php"])
@@ -724,7 +728,338 @@ fn test_cli_check_command_legacy_hint_and_help_anywhere() {
         .expect("failed to run elephc --check --help");
     assert!(help.status.success(), "help must win in any position");
     let stdout = String::from_utf8_lossy(&help.stdout);
-    assert!(stdout.contains("check <source-file>"), "{stdout}");
+    assert!(stdout.contains("scan <source-file>"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Files behind a broken include are reported as unscannable while the healthy
+/// files of the closure still get their full analysis.
+#[test]
+fn test_cli_scan_reports_unscannable_files_behind_a_broken_include() {
+    let dir = make_cli_test_dir("elephc_cli_scan_unscannable");
+    fs::write(
+        dir.join("main.php"),
+        "<?php\ndefine('DIR', __DIR__);\nrequire DIR . '/good.php';\nrequire DIR . '/bad.php';\nrequire DIR . '/loader.php';\necho helper();\n",
+    )
+    .unwrap();
+    fs::write(dir.join("good.php"), "<?php function helper(): int { return 1; }\n").unwrap();
+    fs::write(dir.join("bad.php"), "<?php function broken() {\n").unwrap();
+    fs::write(dir.join("loader.php"), "<?php require __DIR__ . '/bad.php';\n").unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "main.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert!(!scanned.status.success(), "an unscannable closure fails the scan");
+    assert_eq!(scanned.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(
+        stdout.contains("4 files in the file closure \u{00b7} 2 scanned \u{00b7} 2 withheld"),
+        "the closure is counted once, and the two withheld files are not scanned: {stdout}"
+    );
+    assert!(stdout.contains("unscannable \u{00b7} 2"), "{stdout}");
+    assert!(
+        stdout.contains("failed to parse: Expected '}'"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("analysis withheld, because"), "{stdout}");
+    assert!(stdout.contains("loader.php"), "{stdout}");
+    assert!(stdout.contains("bad.php"), "{stdout}");
+    // The healthy files still checked: no undefined helper noise.
+    assert!(!stdout.contains("Undefined function"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A withheld include keeps its parsed declarations (a healthy caller must resolve them)
+/// and drops its executable statements; blockers whose span is withheld are filtered.
+#[test]
+fn test_cli_scan_keeps_withheld_declarations_and_drops_withheld_code() {
+    let dir = make_cli_test_dir("elephc_cli_scan_withheld_code");
+    fs::create_dir_all(dir.join("lib")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire 'lib/a.php';\necho a_fn();\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib/a.php"),
+        "<?php\nrequire __DIR__ . '/bad.php';\nfunction a_fn(): string { return 'a'; }\nmissing_function();\n",
+    )
+    .unwrap();
+    fs::write(dir.join("lib/bad.php"), "<?php function broken() {\n").unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "main.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert_eq!(scanned.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(
+        stdout.contains("3 files in the file closure \u{00b7} 1 scanned \u{00b7} 2 withheld"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("unscannable \u{00b7} 2"), "{stdout}");
+    assert!(stdout.contains("Build after fixes:"), "{stdout}");
+    assert!(
+        !stdout.contains("missing_function"),
+        "withheld executable code must not become a blocker: {stdout}"
+    );
+    assert!(
+        !stdout.contains("Undefined function"),
+        "a healthy call to a withheld declaration must resolve: {stdout}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The synthetic prelude wrapper uses a neutral span. A withheld file's declaration can
+/// sort first, but the healthy sibling declarations must survive the filter.
+#[test]
+fn test_cli_scan_neutral_prelude_span_keeps_healthy_declarations() {
+    let dir = make_cli_test_dir("elephc_cli_scan_prelude_span");
+    fs::create_dir_all(dir.join("lib")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire 'lib/a.php';\nrequire 'lib/z.php';\necho z_fn();\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib/a.php"),
+        "<?php\nrequire __DIR__ . '/bad.php';\nfunction a_fn(): string { return 'a'; }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib/z.php"),
+        "<?php\nfunction z_fn(): string { return 'z'; }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("lib/bad.php"), "<?php function broken() {\n").unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "main.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert_eq!(scanned.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(
+        stdout.contains("4 files in the file closure \u{00b7} 2 scanned \u{00b7} 2 withheld"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("Undefined function") && !stdout.contains("z_fn"),
+        "the healthy declaration must survive the withheld prelude: {stdout}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A profile-floor blocker names the concrete required profile in the build command,
+/// not the old `<PROFILE>` shell placeholder.
+#[test]
+fn test_cli_scan_profile_floor_names_the_required_version() {
+    let dir = make_cli_test_dir("elephc_cli_scan_profile_floor");
+    fs::write(
+        dir.join("app.php"),
+        "<?php\nclass C { public string $name { get => 'x'; } }\n",
+    )
+    .unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "--php-version", "8.2", "app.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert_eq!(scanned.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(stdout.contains("Build after fixes:"), "{stdout}");
+    assert!(stdout.contains("--php-version 8.4"), "{stdout}");
+    assert!(!stdout.contains("<PROFILE>"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The suggested build repeats result-affecting scan options and quotes a source path
+/// with spaces; the clean label does not claim code generation ran.
+#[test]
+fn test_cli_scan_build_command_repeats_options() {
+    let dir = make_cli_test_dir("elephc_cli_scan_build_options");
+    let source = dir.join("main app.php");
+    fs::write(&source, "<?php echo 1;\n").unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args([
+            "scan",
+            "--strict-php",
+            "--define",
+            "FOO",
+            "--php-version",
+            "8.4",
+            "main app.php",
+        ])
+        .output()
+        .expect("failed to run elephc scan");
+    assert!(scanned.status.success(), "{}", String::from_utf8_lossy(&scanned.stderr));
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(
+        stdout.contains(
+            "Build with: elephc build 'main app.php' --php-version 8.4 --strict-php --define FOO"
+        ),
+        "{stdout}"
+    );
+    assert!(stdout.contains("code generation was not checked"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A clean scan must not claim code generation succeeded. This is the exact fixture
+/// phcorp used: it scans clean, then the EIR backend rejects `str_repeat` with an Int
+/// argument, so the report says `Build with:` and warns that codegen was not checked.
+#[test]
+fn test_cli_scan_clean_report_does_not_claim_codegen() {
+    let dir = make_cli_test_dir("elephc_cli_scan_codegen_claim");
+    fs::write(
+        dir.join("main.php"),
+        "<?php\necho implode(\",\", array_map(function ($x) { return str_repeat($x, 2); }, [5]));\n",
+    )
+    .unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "main.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert!(scanned.status.success(), "{}", String::from_utf8_lossy(&scanned.stderr));
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(stdout.contains("Build with: elephc build main.php"), "{stdout}");
+    assert!(stdout.contains("code generation was not checked"), "{stdout}");
+    assert!(!stdout.contains("Compiles as:"), "{stdout}");
+
+    let built = elephc_root_command(&dir)
+        .args(["build", "main.php"])
+        .output()
+        .expect("failed to run elephc build");
+    assert!(!built.status.success(), "the EIR backend still rejects this fixture");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("EIR backend error"), "{stderr}");
+    assert!(stderr.contains("str_repeat"), "{stderr}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A broken include has no declaration list, so a name the checker cannot resolve is not
+/// proof that the healthy caller fails to build. It is reported as unscannable instead.
+#[test]
+fn test_cli_scan_downgrades_names_a_broken_include_may_declare() {
+    let dir = make_cli_test_dir("elephc_cli_scan_broken_names");
+    fs::write(
+        dir.join("broken.php"),
+        "<?php\nclass Base { public function v(): int { return 1; } }\nfunction bad( {\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("a.php"),
+        "<?php\nclass A extends Base {}\nfunction a(): int { return (new A)->v(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/broken.php';\nrequire __DIR__ . '/a.php';\necho a();\n",
+    )
+    .unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "main.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert_eq!(scanned.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(
+        stdout.contains("possibly caused by the broken include"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("unscannable"), "{stdout}");
+    assert!(stdout.contains("0 blockers"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Per-function EIR lowering refusals become findings instead of aborting the scan:
+/// two functions each carrying an unsupported reference binding report both sites.
+#[test]
+fn test_cli_scan_isolates_per_function_lowering_refusals() {
+    let dir = make_cli_test_dir("elephc_cli_scan_lowering");
+    fs::write(
+        dir.join("app.php"),
+        "<?php\nclass Holder { public array $items = [1]; }\nfunction source(Holder $h): array { return $h->items; }\nfunction a(): void { $h = new Holder(); $x = &source($h); echo count($x); }\nfunction b(): void { $h = new Holder(); $y = &source($h); echo count($y); }\na();\nb();\n",
+    )
+    .unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "app.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert_eq!(scanned.status.code(), Some(2), "lowering refusals fail the scan");
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(stdout.contains("blockers \u{00b7} 2"), "{stdout}");
+    assert!(stdout.contains(":4:41]: Unsupported reference assignment"), "{stdout}");
+    assert!(stdout.contains(":5:41]: Unsupported reference assignment"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A scan writes the self-contained HTML page on request: the same payload, inline,
+/// with no external asset and no placeholder left behind.
+#[test]
+fn test_cli_scan_writes_the_self_contained_html_page() {
+    let dir = make_cli_test_dir("elephc_cli_scan_html");
+    fs::write(
+        dir.join("app.php"),
+        "<?php\nfunction fetch_page(string $url) { $h = curl_init($url); return curl_exec($h); }\necho fetch_page('https://elephc.dev/');\n",
+    )
+    .unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "app.php", "--html", "report.html"])
+        .output()
+        .expect("failed to run elephc scan --html");
+    assert!(scanned.status.success(), "{}", String::from_utf8_lossy(&scanned.stderr));
+    let page = fs::read_to_string(dir.join("report.html")).expect("the page must exist");
+    assert!(page.starts_with("<!doctype html>"), "{page:.200}");
+    assert!(page.contains("\"schema_version\":1"), "the payload is embedded");
+    assert!(page.contains("curl_* requires the managed package(s): curl"));
+    assert!(!page.contains("__SCAN_DATA__"), "the placeholder must be replaced");
+    // Source lines in the embedded payload may legitimately contain URLs; what the
+    // page must never do is FETCH anything.
+    assert!(!page.contains("src=\"http"), "the page must load no external script/image");
+    assert!(!page.contains("href=\"http"), "the page must load no external stylesheet");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A scan turns the checker's bundled refusals into blocker findings and exits with the
+/// `--fail-on` code instead of the compiler's fail-fast exit 1.
+#[test]
+fn test_cli_scan_reports_the_checker_bundle_and_exits_by_threshold() {
+    let dir = make_cli_test_dir("elephc_cli_scan_bundle");
+    fs::write(
+        dir.join("app.php"),
+        "<?php function a(): int { return \"x\"; }\nfunction b(): string { return 1; }\necho a();\n",
+    )
+    .unwrap();
+
+    let scanned = elephc_root_command(&dir)
+        .args(["scan", "app.php"])
+        .output()
+        .expect("failed to run elephc scan");
+    assert!(!scanned.status.success(), "blockers must fail the scan");
+    assert_eq!(scanned.status.code(), Some(2), "exit 2 under --fail-on=blocking");
+    let stdout = String::from_utf8_lossy(&scanned.stdout);
+    assert!(stdout.contains("blockers \u{00b7}"), "{stdout}");
+    assert!(stdout.contains("Function 'a' return type expects int, got string"), "{stdout}");
+    assert!(stdout.contains("Function 'b' return type expects string, got int"), "{stdout}");
+    assert!(stdout.contains("exit 2 (--fail-on=blocking)"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&scanned.stderr);
+    assert!(!stderr.contains("error["), "findings replace the stderr dump: {stderr}");
 
     let _ = fs::remove_dir_all(&dir);
 }
