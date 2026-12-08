@@ -227,3 +227,44 @@ echo call_user_func(strlen(...), "hello");
     );
     assert_eq!(out, "5");
 }
+
+/// The by-reference builtin `parse_str` reached through a runtime string name, a
+/// first-class callable and `call_user_func_array` write back to the caller's variable, at top
+/// level and inside a class scope that owns private methods (the scoped callable helper).
+/// Expected output is `php -n`'s.
+#[test]
+fn test_by_ref_builtins_through_string_and_array_callables_in_class_scope() {
+    let out = compile_and_run(
+        r#"<?php
+class ByRefHost {
+    private function hidden(): int { return 1; }
+    private static function shout(string $s): string { return strtoupper($s); }
+    public function run(string $q, array $list): string {
+        $out = [];
+        $name = strlen($q) > 100 ? 'x' : 'parse_str';
+        $name($q, $out);
+        $viaArray = [];
+        call_user_func_array('parse_str', ['z=9', &$viaArray]);
+        $first = parse_str(...);
+        $third = [];
+        $first('t=3', $third);
+        return json_encode($out) . json_encode($viaArray) . json_encode($third)
+            . $this->hidden() . self::shout('k');
+    }
+}
+$top = [];
+$f = $argc > 5 ? 'x' : 'parse_str';
+$f('top=1&u[]=2', $top);
+echo json_encode($top), "\n";
+echo (new ByRefHost())->run('a=1&b[]=2', [9, 7, 8]), "\n";
+$cuf = [];
+call_user_func_array('parse_str', ['m=n', &$cuf]);
+echo json_encode($cuf), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "{\"top\":\"1\",\"u\":[\"2\"]}\n{\"a\":\"1\",\"b\":[\"2\"]}{\"z\":\"9\"}{\"t\":\"3\"}1K\n\
+         {\"m\":\"n\"}\n"
+    );
+}
