@@ -66,6 +66,9 @@ pub(super) struct ScopeInventory {
     pub(super) only_instance: std::cell::OnceCell<std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>>,
     /// The static candidates only this scope can bind (no candidate-name filter).
     pub(super) only_statics: std::cell::OnceCell<std::sync::Arc<Vec<RuntimeStaticMethodCallableCase>>>,
+    /// The string-callable cases only this scope adds to the module-wide table: its reachable
+    /// static methods that the public static cases do not already name (no candidate-name filter).
+    pub(super) string_delta: std::cell::OnceCell<std::sync::Arc<Vec<RuntimeCallableCase>>>,
 }
 
 /// The lookup tables a class scope's callable-array instance candidates resolve through; see
@@ -209,6 +212,10 @@ pub(crate) struct SharedCodegenState {
     /// signature addresses (23 000 on the Symfony demo) before finding the table it built the first
     /// time: about 2 400 samples of a sampled one-core demo console build.
     scope_instance_tables: std::cell::RefCell<crate::fast_hash::FastMap<usize, ScopeInstanceTables>>,
+    /// The receiver-row tables of public instance targets scanned by the Mixed callable value
+    /// selector, keyed by the addresses of the targets they hold. Every scope's selector scans
+    /// the same public universe, so one table serves them all instead of one per scope.
+    instance_scan_tables: std::cell::RefCell<Vec<(Vec<usize>, String)>>,
     /// Keys of the keyed helpers this state already emitted. Two cache entries can need one
     /// helper (an instance-method entry wrapper serves every receiver class of its implementing
     /// class), and a second copy in the same text is a duplicate definition: only the parallel
@@ -1081,6 +1088,7 @@ impl SharedCodegenState {
             instance_lookup_tables: Default::default(),
             case_lookup_tables: Default::default(),
             scope_instance_tables: Default::default(),
+            instance_scan_tables: Default::default(),
             emitted_instance_methods: EmittedMethods::default(),
             emitted_static_methods: EmittedMethods::default(),
             emitted_keyed_helpers: HashSet::default(),
@@ -1732,6 +1740,7 @@ impl SharedCodegenState {
         self.instance_lookup_tables.borrow_mut().clear();
         self.case_lookup_tables.borrow_mut().clear();
         self.scope_instance_tables.borrow_mut().clear();
+        self.instance_scan_tables.borrow_mut().clear();
         self.inaccessible_method_table = None;
     }
 
@@ -1956,6 +1965,22 @@ impl SharedCodegenState {
             .values()
             .any(|list| list.as_ptr() == targets.as_ptr() && list.len() == targets.len())
             .then_some(targets.as_ptr() as usize)
+    }
+
+    /// The receiver-row table already built for exactly these public targets (by address).
+    pub(super) fn instance_scan_table(&self, key: &[usize]) -> Option<String> {
+        self.touch_cache_keyed();
+        self.instance_scan_tables
+            .borrow()
+            .iter()
+            .find(|(cached, _)| cached.as_slice() == key)
+            .map(|(_, table)| table.clone())
+    }
+
+    /// Records the receiver-row table built for `key`; see `instance_scan_table`.
+    pub(super) fn cache_instance_scan_table(&self, key: Vec<usize>, table: String) {
+        self.touch_cache_keyed();
+        self.instance_scan_tables.borrow_mut().push((key, table));
     }
 
     /// The finished tables of the scope candidate list `identity` names.

@@ -292,6 +292,67 @@ fn emit_instance_target_table_scan(
         abi::emit_jump(ctx.emitter, miss_label);
         return Ok(());
     }
+    // A scope's list is the module's public targets plus the few non-public ones the scope
+    // reaches. The public rows are one table shared by every scope (built once); the scope's own
+    // rows are a small table searched first. The two key sets never overlap, so the order is
+    // unobservable, and no scope rebuilds the public universe row by row.
+    let (public, scoped): (Vec<&RuntimeArrayInstanceMethodTarget>, Vec<&RuntimeArrayInstanceMethodTarget>) =
+        targets.iter().partition(|target| target.public);
+    let mut parts: Vec<(String, usize)> = Vec::new();
+    if !scoped.is_empty() {
+        parts.push((instance_scan_rows(ctx, &scoped)?, scoped.len()));
+    }
+    if !public.is_empty() {
+        // Only targets the codegen state keeps alive have an address that names them for good.
+        let table = if public.iter().all(|target| target.in_base) {
+            let key = public.iter().map(|target| std::sync::Arc::as_ptr(&target.0) as usize).collect::<Vec<_>>();
+            match ctx.shared.instance_scan_table(&key) {
+                Some(table) => table,
+                None => {
+                    let table = instance_scan_rows(ctx, &public)?;
+                    ctx.shared.cache_instance_scan_table(key, table.clone());
+                    table
+                }
+            }
+        } else {
+            instance_scan_rows(ctx, &public)?
+        };
+        parts.push((table, public.len()));
+    }
+    let receiver_offset = selector.receiver_offset();
+    if matches!(selector, ReceiverSelector::CallableArray) {
+        emit_branch_if_stack_tag_mismatch(ctx, MIXED_RECEIVER_TAG_OFFSET, MIXED_TAG_OBJECT, miss_label);
+        emit_branch_if_stack_tag_mismatch(ctx, MIXED_METHOD_TAG_OFFSET, MIXED_TAG_STRING, miss_label);
+    }
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            abi::emit_load_temporary_stack_slot(ctx.emitter, "x9", receiver_offset);
+            ctx.emitter.instruction(&format!("cbz x9, {}", miss_label));        // a null receiver matches no class row
+        }
+        Arch::X86_64 => {
+            abi::emit_load_temporary_stack_slot(ctx.emitter, "r10", receiver_offset);
+            ctx.emitter.instruction("test r10, r10");                           // a null receiver matches no class row
+            ctx.emitter.instruction(&format!("je {}", miss_label));             // leave the scan before reading a class id
+        }
+    }
+    for (index, (table, rows)) in parts.iter().enumerate() {
+        let last = index + 1 == parts.len();
+        let next_part = if last { miss_label.to_string() } else { ctx.next_label("callable_receiver_table_next_part") };
+        emit_instance_scan_part(
+            ctx, table, *rows, &targets[0].class_name, selector, selected_label, &next_part, bind, closure,
+        );
+        if !last {
+            ctx.emitter.label(&next_part);
+        }
+    }
+    Ok(())
+}
+
+/// Builds the `(class id, method name, length, template)` rows of `targets` into one table.
+fn instance_scan_rows(
+    ctx: &mut FunctionContext<'_>,
+    targets: &[&RuntimeArrayInstanceMethodTarget],
+) -> Result<String> {
     let mut words = Vec::new();
     for target in targets {
         // Templates (and their entry thunks) are module-wide and emitted on first request.
@@ -311,26 +372,28 @@ fn emit_instance_target_table_scan(
             DataWord::Symbol(template.descriptor_label),
         ]);
     }
-    let table = ctx.data.add_words(words);
+    Ok(ctx.data.add_words(words))
+}
+
+/// Emits the scan of one receiver-row table; exhausting it continues at `part_miss_label`, and a
+/// match binds (or reports) the row and jumps to `selected_label`. Expects the tag and null
+/// receiver checks to have run.
+#[allow(clippy::too_many_arguments)]
+fn emit_instance_scan_part(
+    ctx: &mut FunctionContext<'_>,
+    table: &str,
+    rows: usize,
+    receiver_class: &str,
+    selector: ReceiverSelector,
+    selected_label: &str,
+    part_miss_label: &str,
+    bind: bool,
+    closure: bool,
+) {
     let receiver_offset = selector.receiver_offset();
-    if matches!(selector, ReceiverSelector::CallableArray) {
-        emit_branch_if_stack_tag_mismatch(ctx, MIXED_RECEIVER_TAG_OFFSET, MIXED_TAG_OBJECT, miss_label);
-        emit_branch_if_stack_tag_mismatch(ctx, MIXED_METHOD_TAG_OFFSET, MIXED_TAG_STRING, miss_label);
-    }
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            abi::emit_load_temporary_stack_slot(ctx.emitter, "x9", receiver_offset);
-            ctx.emitter.instruction(&format!("cbz x9, {}", miss_label));        // a null receiver matches no class row
-        }
-        Arch::X86_64 => {
-            abi::emit_load_temporary_stack_slot(ctx.emitter, "r10", receiver_offset);
-            ctx.emitter.instruction("test r10, r10");                           // a null receiver matches no class row
-            ctx.emitter.instruction(&format!("je {}", miss_label));             // leave the scan before reading a class id
-        }
-    }
     let scan = ScanLabels::new(ctx, "callable_receiver_table");
     let matched = ctx.next_label("callable_receiver_table_matched");
-    emit_scan_start(ctx, &table, targets.len());
+    emit_scan_start(ctx, table, rows);
     ctx.emitter.label(&scan.top);
     emit_scan_exhausted_branch(ctx, &scan.exhausted);
     let state = SCAN_STATE_BYTES;
@@ -379,13 +442,13 @@ fn emit_instance_target_table_scan(
         }
     }
     abi::emit_jump(ctx.emitter, &matched);
-    emit_scan_advance(ctx, &scan, INSTANCE_ROW_BYTES, miss_label);
+    emit_scan_advance(ctx, &scan, INSTANCE_ROW_BYTES, part_miss_label);
 
     ctx.emitter.label(&matched);
     if !bind {
         abi::emit_release_temporary_stack(ctx.emitter, SCAN_STATE_BYTES);
         abi::emit_jump(ctx.emitter, selected_label);
-        return Ok(());
+        return;
     }
     // -- bind the matched row's template to a retained receiver --
     let result_reg = abi::int_result_reg(ctx.emitter);
@@ -403,7 +466,7 @@ fn emit_instance_target_table_scan(
             ctx.emitter.instruction("mov QWORD PTR [rsp], r10");                // keep the template in the retired scan slot across allocation
         }
     }
-    let receiver_ty = PhpType::Object(targets[0].class_name.to_string());
+    let receiver_ty = PhpType::Object(receiver_class.to_string());
     abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, state + receiver_offset);
     abi::emit_incref_if_refcounted(ctx.emitter, &receiver_ty);
     abi::emit_push_reg(ctx.emitter, result_reg);
@@ -429,7 +492,6 @@ fn emit_instance_target_table_scan(
     );
     abi::emit_reg_move(ctx.emitter, result_reg, descriptor_reg);
     abi::emit_jump(ctx.emitter, selected_label);
-    Ok(())
 }
 
 /// Labels of one table scan.

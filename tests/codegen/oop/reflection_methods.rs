@@ -1155,3 +1155,111 @@ fn test_mixed_callable_array_calls_share_the_scope_dispatch() {
         assert!(per_site < 25_000, "{target}: {per_site} assembly bytes per callable-array call");
     }
 }
+
+/// Source of `classes` classes, each with a private method and two runtime string-or-array
+/// callable calls (so every class scope owns a scoped shared helper), next to `funcs` functions
+/// and one class of `public_methods` public methods that every scope can see.
+fn many_scoped_string_callable_scopes(classes: usize, funcs: usize, public_methods: usize) -> String {
+    let mut source = String::from("<?php\nclass Universe {\n");
+    for i in 1..=public_methods {
+        source.push_str(&format!("  public function u{i}($x) {{ return $x + {i}; }}\n"));
+    }
+    source.push_str("}\n");
+    for i in 1..=funcs {
+        source.push_str(&format!("function fn_{i}($x) {{ return $x + {i}; }}\n"));
+    }
+    for c in 1..=classes {
+        source.push_str(&format!(
+            "class K{c} {{\n  private function p($x) {{ return $x + {c}; }}\n  public function run($k) {{ $t = 0; $cb = $k > 100 ? [$this, 'p'] : 'fn_' . $k;\n    $t += $cb($t + 1);\n    $t += $cb($t + 2);\n    return $t; }}\n}}\n"
+        ));
+    }
+    source.push_str("$t = 0;\n");
+    for c in 1..=classes {
+        source.push_str(&format!("$t += (new K{c})->run(3);\n"));
+    }
+    source.push_str("echo $t, \"\\n\";\n");
+    source
+}
+
+/// The string-name table of the open Mixed callable helpers is built and emitted once, not once
+/// per class scope: each extra scope with its own shared helper adds only the rows for the static
+/// methods that scope alone reaches, so the assembly grows by a small constant per class and
+/// does not depend on the number of declared functions (before, every scoped helper re-emitted
+/// one row per function and builtin).
+#[test]
+fn test_scoped_mixed_callable_helpers_share_the_string_name_table() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let per_class = |funcs: usize, public_methods: usize| {
+            let small = scope_probe_assembly(&many_scoped_string_callable_scopes(4, funcs, public_methods), target);
+            let large = scope_probe_assembly(&many_scoped_string_callable_scopes(24, funcs, public_methods), target);
+            let bodies = |assembly: &str| {
+                assembly
+                    .lines()
+                    .filter(|line| line.starts_with("_eir_shared_mixed_callable_invoke") && line.ends_with(':'))
+                    .count()
+            };
+            assert!(bodies(&large) > bodies(&small), "{target}: each scope gets a helper");
+            (large.len() - small.len()) / 20
+        };
+        let few = per_class(20, 10);
+        let many = per_class(220, 200);
+        assert!(
+            many < few + 2_000,
+            "{target}: per-class assembly grew with the function and public method count ({few} -> {many} bytes)"
+        );
+    }
+}
+
+/// String callables resolve by name through scoped helpers exactly as php does: namespaced and
+/// case-insensitive names, `\`-qualified names, public static `Class::method` strings, builtins,
+/// private methods reached through a callable array, and ArgumentCountError on a wrong arity.
+/// The expected output is php -n's.
+#[test]
+fn test_scoped_string_callables_dispatch_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+namespace App;
+
+function add($a, $b) { return $a + $b; }
+function Twice($a) { return $a * 2; }
+
+class A {
+    private function priv($x) { return "priv$x"; }
+    public static function pub($x) { return "pub$x"; }
+    public function one($k) {
+        $names = ['App\\add', 'APP\\TWICE', '\\app\\twice', 'App\\A::pub', 'abs'];
+        $cb = $k > 100 ? [$this, 'priv'] : $names[$k];
+        try { return $cb(5, 2); } catch (\Throwable $e) { return get_class($e); }
+    }
+    public function two($k) {
+        $names = ['App\\add', 'APP\\TWICE', '\\app\\twice', 'App\\A::pub', 'abs'];
+        $cb = $k > 100 ? [$this, 'priv'] : $names[$k];
+        try { return $cb(7); } catch (\Throwable $e) { return get_class($e); }
+    }
+}
+class B {
+    private function priv($x) { return "B$x"; }
+    public function one($k) {
+        $names = ['App\\add', 'app\\TWICE', 'abs'];
+        $cb = $k > 100 ? [$this, 'priv'] : $names[$k];
+        try { return $cb(1, 2); } catch (\Throwable $e) { return get_class($e); }
+    }
+    public function two($k) {
+        $names = ['App\\add', 'app\\TWICE', 'abs'];
+        $cb = $k > 100 ? [$this, 'priv'] : $names[$k];
+        try { return $cb(4); } catch (\Throwable $e) { return get_class($e); }
+    }
+}
+$a = new A; $b = new B;
+foreach ([0, 1, 2, 3, 4] as $k) { echo 'a1:', $k, '=', $a->one($k), "\n"; echo 'a2:', $k, '=', $a->two($k), "\n"; }
+foreach ([0, 1, 2] as $k) { echo 'b1:', $k, '=', $b->one($k), "\n"; echo 'b2:', $k, '=', $b->two($k), "\n"; }
+echo $a->one(101), $b->two(101), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "a1:0=7\na2:0=ArgumentCountError\na1:1=10\na2:1=14\na1:2=10\na2:2=14\na1:3=pub5\na2:3=pub7\n\
+a1:4=ArgumentCountError\na2:4=7\nb1:0=3\nb2:0=ArgumentCountError\nb1:1=2\nb2:1=8\nb1:2=ArgumentCountError\n\
+b2:2=4\npriv5B4\n"
+    );
+}
