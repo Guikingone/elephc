@@ -60,6 +60,15 @@ pub(crate) struct Usage {
     pub(crate) classes: HashSet<String>,
     /// Method names seen on a receiver whose class this walk cannot know.
     pub(crate) methods: HashSet<String>,
+    /// Best-effort `$var = new Class` bindings used to correlate a method call with its
+    /// receiver class instead of pairing two independent name sets.
+    receiver_classes: HashMap<String, String>,
+    /// Namespace active while walking the statements, so receiver classes recorded before
+    /// name resolution still carry their namespace (a namespaced `Imagick` is not the
+    /// builtin one).
+    current_namespace: String,
+    /// Correlated `(class, method)` pairs from instance and static receivers.
+    pub(crate) method_receivers: HashSet<(String, String)>,
     /// Global constant names, case-sensitive, normalized without a leading separator.
     pub(crate) constants: HashSet<String>,
     /// Every string literal in the subtree, normalized. The fallback root set.
@@ -261,9 +270,43 @@ fn record_method(usage: &mut Usage, name: &str) {
     if usage.environment_mode { usage.callable_wildcard_methods.insert(php_symbol_key(name)); }
 }
 
+/// Resolves a class spelling seen before name resolution against the active namespace, so
+/// receiver correlation cannot mistake a namespaced user class for a global builtin.
+fn receiver_class_key(usage: &Usage, class: &str) -> String {
+    let trimmed = class.trim_start_matches('\\');
+    if class.starts_with('\\') || usage.current_namespace.is_empty() {
+        php_symbol_key(trimmed)
+    } else {
+        php_symbol_key(&format!("{}\\{trimmed}", usage.current_namespace))
+    }
+}
+
+/// Records one method call whose receiver class is known (`new C()->m()` or `$x->m()` after
+/// `$x = new C`), so a stub cannot pair a class and a method that occur independently.
+fn record_receiver_method(usage: &mut Usage, object: &crate::parser::ast::Expr, method: &str) {
+    let class = match &object.kind {
+        crate::parser::ast::ExprKind::NewObject { class_name, .. } => {
+            Some(receiver_class_key(usage, &class_name.as_canonical()))
+        }
+        crate::parser::ast::ExprKind::Variable(name) => usage.receiver_classes.get(name).cloned(),
+        _ => None,
+    };
+    if let Some(class) = class {
+        usage
+            .method_receivers
+            .insert((class, php_symbol_key(method)));
+    }
+}
+
 /// Records a named static receiver without rooting unrelated classes' same-named methods.
 fn record_static_method(usage: &mut Usage, receiver: &crate::parser::ast::StaticReceiver, method: &str) {
     usage.methods.insert(php_symbol_key(method));
+    if let crate::parser::ast::StaticReceiver::Named(name) = receiver {
+        let class = receiver_class_key(usage, &name.as_canonical());
+        usage
+            .method_receivers
+            .insert((class, php_symbol_key(method)));
+    }
     if !usage.environment_mode { return; }
     let class = match receiver.written_class_receiver() {
         StaticReceiver::Named(name) => Some(name.as_canonical()),
@@ -664,6 +707,7 @@ fn scan_callable(
         !super::environment_callables::is_referenced(roots, name)
     });
     if exclude { return; }
+    let outer_receivers = enter_receiver_scope(usage);
     let outer = enter_callable_scope(usage, &[]);
     scan_params(params, name, usage);
     if let Some(name) = variadic { usage.callable_names.write(name); }
@@ -677,6 +721,17 @@ fn scan_callable(
     scan_program(body, usage);
     usage.returns_callable = outer_returns_callable;
     leave_callable_scope(usage, outer);
+    leave_receiver_scope(usage, outer_receivers);
+}
+
+/// Starts a callable-local receiver map: PHP variables do not cross function boundaries.
+fn enter_receiver_scope(usage: &mut Usage) -> HashMap<String, String> {
+    std::mem::take(&mut usage.receiver_classes)
+}
+
+/// Restores the enclosing receiver map after a callable.
+fn leave_receiver_scope(usage: &mut Usage, outer: HashMap<String, String>) {
+    usage.receiver_classes = outer;
 }
 
 /// Separates callable-local bindings while preserving only explicitly captured identities.
@@ -699,6 +754,53 @@ fn scan_class_const(constant: &ClassConst, usage: &mut Usage) {
     scan_expr(&constant.value, usage);
 }
 
+/// Scans one conditional branch from the incoming receiver bindings and returns the
+/// bindings that branch ends with, without letting them leak into sibling branches.
+fn scan_receiver_branch(
+    body: &[Stmt],
+    usage: &mut Usage,
+    incoming: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    usage.receiver_classes = incoming.clone();
+    scan_program(body, usage);
+    std::mem::take(&mut usage.receiver_classes)
+}
+
+/// Scans one expression branch from the incoming receiver bindings and returns the
+/// bindings that branch ends with, without letting them leak into sibling branches.
+fn scan_expr_receiver_branch(
+    expr: &Expr,
+    usage: &mut Usage,
+    incoming: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    usage.receiver_classes = incoming.clone();
+    scan_expr(expr, usage);
+    std::mem::take(&mut usage.receiver_classes)
+}
+
+/// Keeps only the receiver bindings every possible branch agrees on; an assignment in one
+/// branch must not attribute a method call in another branch that kept the old class.
+fn merge_receiver_branches(
+    usage: &mut Usage,
+    incoming: HashMap<String, String>,
+    branches: Vec<HashMap<String, String>>,
+) {
+    let Some(first) = branches.first() else {
+        usage.receiver_classes = incoming;
+        return;
+    };
+    let mut merged = HashMap::new();
+    for (name, class) in first {
+        if branches
+            .iter()
+            .all(|branch| branch.get(name) == Some(class))
+        {
+            merged.insert(name.clone(), class.clone());
+        }
+    }
+    usage.receiver_classes = merged;
+}
+
 /// Scans a statement list into an existing summary.
 ///
 /// A `use` inside the list applies to the statements after it and ends with the list, as in the
@@ -715,28 +817,48 @@ fn scan_program(program: &[Stmt], usage: &mut Usage) {
 fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
     match &stmt.kind {
         StmtKind::Assign { name, value } | StmtKind::TypedAssign { name, value, .. }
-        | StmtKind::StaticVar { name, init: value } => usage.callable_names.assignment(name, value),
+        | StmtKind::StaticVar { name, init: value } => {
+            usage.callable_names.assignment(name, value);
+            if let ExprKind::NewObject { class_name, .. } = &value.kind {
+                let key = receiver_class_key(usage, &class_name.as_canonical());
+                usage.receiver_classes.insert(name.clone(), key);
+            } else {
+                usage.receiver_classes.remove(name);
+            }
+        }
         StmtKind::RefAssign { target, source } => {
             usage.callable_names.write(target);
             usage.callable_names.write_target(source);
+            usage.receiver_classes.remove(target);
         }
         StmtKind::ArrayAssign { array, .. } | StmtKind::ArrayPush { array, .. } => usage.callable_names.write(array),
         StmtKind::NestedArrayAssign { target, .. } => usage.callable_names.write_target(target),
         StmtKind::Global { vars } => {
-            for name in vars { usage.callable_names.write(name); }
+            for name in vars {
+                usage.callable_names.write(name);
+                usage.receiver_classes.remove(name);
+            }
             if usage.environment_mode { usage.callable_global_writes.extend(vars.iter().cloned()); }
         }
         StmtKind::ListUnpack { vars, .. } => {
-            for name in vars { usage.callable_names.write(name); }
+            for name in vars {
+                usage.callable_names.write(name);
+                usage.receiver_classes.remove(name);
+            }
         }
         StmtKind::Foreach { array, key_var, value_var, value_by_ref, .. } => {
-            if let Some(name) = key_var { usage.callable_names.write(name); }
+            if let Some(name) = key_var {
+                usage.callable_names.write(name);
+                usage.receiver_classes.remove(name);
+            }
             usage.callable_names.write(value_var);
+            usage.receiver_classes.remove(value_var);
             if *value_by_ref { usage.callable_names.write_target(array); }
         }
         StmtKind::Try { catches, .. } => {
             for name in catches.iter().filter_map(|catch| catch.variable.as_ref()) {
                 usage.callable_names.write(name);
+                usage.receiver_classes.remove(name);
             }
         }
         _ => {}
@@ -821,28 +943,48 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
             else_body,
         } => {
             scan_expr(condition, usage);
-            scan_program(then_body, usage);
+            let incoming = usage.receiver_classes.clone();
+            let mut branches = vec![scan_receiver_branch(then_body, usage, &incoming)];
             for (condition, body) in elseif_clauses {
+                usage.receiver_classes = incoming.clone();
                 scan_expr(condition, usage);
-                scan_program(body, usage);
+                let branch_incoming = usage.receiver_classes.clone();
+                branches.push(scan_receiver_branch(body, usage, &branch_incoming));
             }
             if let Some(body) = else_body {
-                scan_program(body, usage);
+                branches.push(scan_receiver_branch(body, usage, &incoming));
+            } else {
+                branches.push(incoming.clone());
             }
+            merge_receiver_branches(usage, incoming, branches);
         }
         StmtKind::IfDef {
             then_body,
             else_body,
             ..
         } => {
-            scan_program(then_body, usage);
+            let incoming = usage.receiver_classes.clone();
+            let mut branches = vec![scan_receiver_branch(then_body, usage, &incoming)];
             if let Some(body) = else_body {
-                scan_program(body, usage);
+                branches.push(scan_receiver_branch(body, usage, &incoming));
+            } else {
+                branches.push(incoming.clone());
             }
+            merge_receiver_branches(usage, incoming, branches);
         }
-        StmtKind::While { condition, body } | StmtKind::DoWhile { condition, body } => {
+        StmtKind::While { condition, body } => {
             scan_expr(condition, usage);
-            scan_program(body, usage);
+            let incoming = usage.receiver_classes.clone();
+            let branch = scan_receiver_branch(body, usage, &incoming);
+            merge_receiver_branches(usage, incoming.clone(), vec![incoming, branch]);
+        }
+        StmtKind::DoWhile { condition, body } => {
+            let incoming = usage.receiver_classes.clone();
+            let mut branch = scan_receiver_branch(body, usage, &incoming);
+            usage.receiver_classes = branch;
+            scan_expr(condition, usage);
+            branch = std::mem::take(&mut usage.receiver_classes);
+            merge_receiver_branches(usage, incoming.clone(), vec![incoming, branch]);
         }
         StmtKind::For {
             init,
@@ -856,14 +998,20 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
             if let Some(condition) = condition {
                 scan_expr(condition, usage);
             }
+            let incoming = usage.receiver_classes.clone();
+            usage.receiver_classes = incoming.clone();
+            scan_program(body, usage);
             if let Some(update) = update {
                 scan_stmt(update, usage);
             }
-            scan_program(body, usage);
+            let branch = std::mem::take(&mut usage.receiver_classes);
+            merge_receiver_branches(usage, incoming.clone(), vec![incoming, branch]);
         }
         StmtKind::Foreach { array, body, .. } => {
             scan_expr(array, usage);
-            scan_program(body, usage);
+            let incoming = usage.receiver_classes.clone();
+            let branch = scan_receiver_branch(body, usage, &incoming);
+            merge_receiver_branches(usage, incoming.clone(), vec![incoming, branch]);
         }
         StmtKind::Switch {
             subject,
@@ -871,17 +1019,24 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
             default,
         } => {
             scan_expr(subject, usage);
+            let incoming = usage.receiver_classes.clone();
+            let mut branches = Vec::new();
             for (patterns, body) in cases {
+                usage.receiver_classes = incoming.clone();
                 for pattern in patterns {
                     scan_expr(pattern, usage);
                 }
-                scan_program(body, usage);
+                let branch_incoming = usage.receiver_classes.clone();
+                branches.push(scan_receiver_branch(body, usage, &branch_incoming));
             }
             if let Some(body) = default {
-                scan_program(body, usage);
+                branches.push(scan_receiver_branch(body, usage, &incoming));
+            } else {
+                branches.push(incoming.clone());
             }
+            merge_receiver_branches(usage, incoming, branches);
         }
-        StmtKind::NamespaceBlock { body, .. } => {
+        StmtKind::NamespaceBlock { name, body } => {
             // Names inside a namespaced fragment resolve through aliases this walk does not
             // perform, so such a fragment is introspection.
             if usage.scanning_eval_fragment {
@@ -889,7 +1044,14 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
             }
             // A namespace block starts with no imports.
             let imports = std::mem::take(&mut usage.callable_imports);
+            let outer_namespace = std::mem::replace(
+                &mut usage.current_namespace,
+                name.as_ref()
+                    .map(|name| name.as_canonical())
+                    .unwrap_or_default(),
+            );
             scan_program(body, usage);
+            usage.current_namespace = outer_namespace;
             usage.callable_imports = imports;
         }
         StmtKind::Synthetic(body)
@@ -920,14 +1082,16 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
             catches,
             finally_body,
         } => {
-            scan_program(try_body, usage);
+            let incoming = usage.receiver_classes.clone();
+            let mut branches = vec![scan_receiver_branch(try_body, usage, &incoming)];
             for catch in catches {
                 // `catch (ImagickException $e)` names the class as surely as `new` does.
                 for exception in &catch.exception_types {
                     record_class(usage, &exception.as_canonical());
                 }
-                scan_program(&catch.body, usage);
+                branches.push(scan_receiver_branch(&catch.body, usage, &incoming));
             }
+            merge_receiver_branches(usage, incoming, branches);
             if let Some(body) = finally_body {
                 scan_program(body, usage);
             }
@@ -1098,13 +1262,17 @@ fn scan_stmt(stmt: &Stmt, usage: &mut Usage) {
                 usage.callable_names.unknown_call();
             }
         }
-        StmtKind::NamespaceDecl { .. } => {
+        StmtKind::NamespaceDecl { name } => {
             // A namespaced fragment resolves its names through aliases this walk does not perform.
             if usage.scanning_eval_fragment {
                 usage.introspects = true;
             }
             // `namespace X;` drops the imports of the namespace before it.
             usage.callable_imports = Default::default();
+            usage.current_namespace = name
+                .as_ref()
+                .map(|name| name.as_canonical())
+                .unwrap_or_default();
         }
         StmtKind::Return(None)
         | StmtKind::Break(_)
@@ -1205,6 +1373,8 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                         ..
                     }) = probe.member.and_then(|index| args.get(index))
                     {
+                        // A probe names a member but does not call it; keeping it out of
+                        // the call-receiver set prevents false runtime-stub findings.
                         record_method(usage, member);
                     }
                 } else {
@@ -1271,6 +1441,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         // class rather than as anything pointing back here.
         ExprKind::FirstClassCallable(CallableTarget::Method { object, method }) => {
             if method.eq_ignore_ascii_case("fromCallable") || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY { usage.callable_names.unknown_call(); }
+            record_receiver_method(usage, object, method);
             record_method(usage, method);
             scan_expr(object, usage);
         }
@@ -1298,7 +1469,15 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         }
         ExprKind::BinaryOp { left, right, op } => {
             scan_expr(left, usage);
-            scan_expr(right, usage);
+            if matches!(op, BinOp::And | BinOp::Or | BinOp::NullCoalesce) {
+                // Short-circuit operators evaluate the right operand conditionally, so a
+                // receiver assignment there must not leak into the continuation.
+                let after_left = usage.receiver_classes.clone();
+                let branch = scan_expr_receiver_branch(right, usage, &after_left);
+                merge_receiver_branches(usage, after_left.clone(), vec![after_left, branch]);
+            } else {
+                scan_expr(right, usage);
+            }
             // A callable or prelude-visible name assembled from string literals is a constant
             // expression: the optimizer folds it before lowering, so detection has to see the
             // folded spelling too (`call_user_func("array" . "_rand", ...)`).
@@ -1337,7 +1516,9 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         ExprKind::NullCoalesce { value, default }
         | ExprKind::ShortTernary { value, default } => {
             scan_expr(value, usage);
-            scan_expr(default, usage);
+            let after_value = usage.receiver_classes.clone();
+            let branch = scan_expr_receiver_branch(default, usage, &after_value);
+            merge_receiver_branches(usage, after_value.clone(), vec![after_value, branch]);
         }
         ExprKind::Pipe { value, callable } => {
             record_user_callable_slots(expr, usage);
@@ -1355,6 +1536,12 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         } => {
             if let ExprKind::Variable(name) = &target.kind {
                 usage.callable_names.assignment(name, value);
+                if let ExprKind::NewObject { class_name, .. } = &value.kind {
+                    let key = receiver_class_key(usage, &class_name.as_canonical());
+                    usage.receiver_classes.insert(name.clone(), key);
+                } else {
+                    usage.receiver_classes.remove(name);
+                }
             } else {
                 usage.callable_names.write_target(target);
             }
@@ -1389,15 +1576,22 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             default,
         } => {
             scan_expr(subject, usage);
+            let after_subject = usage.receiver_classes.clone();
+            let mut branches = Vec::new();
             for (patterns, value) in arms {
+                usage.receiver_classes = after_subject.clone();
                 for pattern in patterns {
                     scan_expr(pattern, usage);
                 }
                 scan_expr(value, usage);
+                branches.push(std::mem::take(&mut usage.receiver_classes));
             }
             if let Some(default) = default {
-                scan_expr(default, usage);
+                branches.push(scan_expr_receiver_branch(default, usage, &after_subject));
+            } else {
+                branches.push(after_subject.clone());
             }
+            merge_receiver_branches(usage, after_subject, branches);
         }
         ExprKind::ArrayAccess { array, index } => {
             scan_expr(array, usage);
@@ -1409,12 +1603,15 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             else_expr,
         } => {
             scan_expr(condition, usage);
-            scan_expr(then_expr, usage);
-            scan_expr(else_expr, usage);
+            let after_condition = usage.receiver_classes.clone();
+            let then_branch = scan_expr_receiver_branch(then_expr, usage, &after_condition);
+            let else_branch = scan_expr_receiver_branch(else_expr, usage, &after_condition);
+            merge_receiver_branches(usage, after_condition, vec![then_branch, else_branch]);
         }
         ExprKind::Closure { params, variadic, body, captures, capture_refs, return_type, .. } => {
             for name in capture_refs { usage.callable_names.write(name); }
             usage.storage_variables.extend(captures.iter().chain(capture_refs).cloned());
+            let outer_receivers = enter_receiver_scope(usage);
             let mut outer = enter_callable_scope(usage, captures);
             scan_params(params, None, usage);
             if let Some(name) = variadic { usage.callable_names.write(name); }
@@ -1428,6 +1625,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                 usage.callable_names.propagate_capture_calls(outer, captures);
             }
             leave_callable_scope(usage, outer);
+            leave_receiver_scope(usage, outer_receivers);
         }
         ExprKind::NamedArg { value, .. } => scan_expr(value, usage),
         ExprKind::StaticMethodCall {
@@ -1526,8 +1724,9 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             args,
         } => {
             if method.eq_ignore_ascii_case("__construct") { usage.callable_names.unknown_call(); }
-            // The receiver's class is unknown before name resolution, so the METHOD NAME is the
-            // only handle. The pruner roots every class that declares it.
+            // The pruner still roots every class that declares the method; the scan also
+            // records the correlated receiver pair for stub attribution.
+            record_receiver_method(usage, object, method);
             record_method(usage, method);
             scan_expr(object, usage);
             for arg in args {
