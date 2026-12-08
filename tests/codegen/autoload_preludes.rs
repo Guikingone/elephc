@@ -414,3 +414,60 @@ final class Settings {
          bool(true)\nbool(false)\nbool(true)\nstring(3) \"cli\"\nstring(4) \"stub\"\n",
     );
 }
+
+/// `parse_str()` named only by a Composer-autoloaded class, bare in a namespace and rooted, in a
+/// class that also owns a private method, gets its prelude. Before the late gate the call lowered
+/// to `Error: Call to undefined function parse_str()` (Symfony's `EnvVarProcessor`). Expected
+/// output is `php -n`'s for the same classes.
+#[test]
+fn test_autoload_parse_str_prelude() {
+    let project = AutoloadPreludeProject(make_cli_test_dir("elephc_autoload_parse_str"));
+    let dir = &project.0;
+    write_composer_class(
+        dir,
+        "Env.php",
+        r#"<?php
+namespace App;
+class Env {
+    private function hidden(): string { return 'h'; }
+    public function query(string $query): array {
+        parse_str($query, $result);
+        return $result;
+    }
+    public static function rooted(string $query): array {
+        \parse_str($query, $result);
+        return $result;
+    }
+    public function both(string $query): string {
+        return $this->hidden() . json_encode($this->query($query)) . json_encode(self::rooted($query));
+    }
+}
+"#,
+    );
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+$env = new App\Env();
+echo json_encode($env->query('a=1&b[]=2&b[]=3')), "\n";
+echo json_encode(App\Env::rooted('x[y]=z')), "\n";
+echo $env->both('k=v'), "\n";
+"#,
+    )
+    .unwrap();
+    let compiled = compile_autoload_project(dir, &[]);
+    assert!(
+        compiled.status.success(),
+        "autoloaded parse_str compilation failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let output = run_binary_with_args(&dir.join("main"), dir, &[]);
+    assert!(
+        output.status.success(),
+        "autoloaded parse_str execution failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "{\"a\":\"1\",\"b\":[\"2\",\"3\"]}\n{\"x\":{\"y\":\"z\"}}\nh{\"k\":\"v\"}{\"k\":\"v\"}\n",
+    );
+}

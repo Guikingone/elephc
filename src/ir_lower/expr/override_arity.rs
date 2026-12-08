@@ -644,6 +644,7 @@ pub(crate) fn reset_method_declarer_index() {
     METHOD_DECLARERS.with(|cell| *cell.borrow_mut() = None);
     DESCENDANTS.with(|cell| *cell.borrow_mut() = None);
     WIDER_OVERRIDE_MEMO.with(|cell| *cell.borrow_mut() = None);
+    super::scalar_param_guards::reset_related_class_memo();
     super::method_metadata::reset_method_signature_memos();
 }
 
