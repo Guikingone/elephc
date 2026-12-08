@@ -77,6 +77,11 @@ same terminal policy as help and diagnostics: an interactive terminal gets the c
 glyphs, section rules and `help:` lines, while a piped or `--color=never` report is
 byte-stable and decoration-free.
 
+In a terminal, the metadata is muted, the tier marker is the Ember orange, the finding and
+its `help:` line are blue and grey, and the exit badge is green or red by result:
+
+![The scan report in an interactive terminal: orange tier marker, blue finding and help, muted context, green exit](../images/scan/report-cli.png)
+
 ## Report page
 
 `--html PATH` projects the same payload into one self-contained page: styles and script
