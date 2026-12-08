@@ -206,6 +206,7 @@ impl Checker {
             exception_registered_parents: Vec::new(),
             function_probes: Default::default(),
             top_level_probes: Default::default(),
+            warm_seed: None,
             pending_class_parents: HashMap::default(),
             declared_class_ancestry: HashMap::default(),
             method_property_refinements: None,

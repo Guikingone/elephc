@@ -76,12 +76,19 @@ use declaration_metadata::{
 pub(super) enum RestartStrategy {
     /// Discards the pass and checks the whole program again under the new seed.
     FullRestart,
+    /// Keeps the pass, installs the larger seed and walks again only the bodies that consulted
+    /// something the seed changes (`ELEPHC_CHECK_RESTART=full` selects the full restart).
+    WarmRestart,
 }
 
 impl RestartStrategy {
     /// The strategy a normal compile uses.
     pub(super) fn active() -> Self {
-        Self::FullRestart
+        if std::env::var("ELEPHC_CHECK_RESTART").as_deref() == Ok("full") {
+            Self::FullRestart
+        } else {
+            Self::WarmRestart
+        }
     }
 }
 
@@ -132,7 +139,11 @@ pub(super) fn check_types_impl(
         if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
             crate::optimize::start_guard_query_log();
         }
-        let result = check_types_pass(&mut checker, program, options, generics);
+        let result = check_types_pass(&mut checker, program, options, generics, strategy, &seed);
+        // A warm round inside the pass installed a larger seed and walked the dependents again.
+        if let Some(warm_seed) = checker.warm_seed.take() {
+            seed = warm_seed;
+        }
         let queried = crate::optimize::take_guard_query_log();
         if checker.entered_exception_region
             && !checker.summary_scalar_guard_arg_sites.is_subset(&seed)
@@ -158,9 +169,7 @@ pub(super) fn check_types_impl(
                     checker.top_level_probes.depends_on(&added, moved));
             }
             if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() { previous = Some(checker); }
-            match strategy {
-                RestartStrategy::FullRestart => continue,
-            }
+            continue;
         }
         if let Some(old) = previous.take() {
             // Which facts the discarded pass derived under the smaller seed that the restart
@@ -182,6 +191,8 @@ fn check_types_pass(
     program: &Program,
     options: CheckOptions,
     generics: &crate::generics::GenericContext,
+    strategy: RestartStrategy,
+    seed: &HashSet<crate::span::Span>,
 ) -> Result<TypeEnv, CompileError> {
     let mut checker = checker;
     // The 19 s of "Checking types" has never been split, and it is ten documented phases with a
@@ -777,7 +788,7 @@ fn check_types_pass(
     // `resolve_unchecked_functions` ever touches a free function's body. See
     // `Checker::scan_widened_ref_params`.
     lap("declarations", &mut mark);
-    check_bodies(checker, program, errors, &flattened_classes, &flattened_enums, &class_map, trace, start, mark)
+    check_bodies(checker, program, errors, &flattened_classes, &flattened_enums, &class_map, trace, start, mark, strategy, seed)
 }
 
 /// The body phase of one checker pass: everything after the declarations are registered.
@@ -796,6 +807,8 @@ fn check_bodies(
     trace: bool,
     start: std::time::Instant,
     mut mark: std::time::Instant,
+    strategy: RestartStrategy,
+    seed: &HashSet<crate::span::Span>,
 ) -> Result<TypeEnv, CompileError> {
     let mut checker = checker;
     let lap = |label: &str, mark: &mut std::time::Instant| {
@@ -845,41 +858,24 @@ fn check_bodies(
     let mut methods_to_check = flattened_classes.to_vec();
     methods_to_check.extend(flatten_enum_methods(program, flattened_enums));
     lap("collect_method_units", &mut mark);
-    checker.type_check_methods_until_stable(&methods_to_check, &mut errors)?;
-    // A free function is resolved at its first call, BEFORE any method body is checked, so a
-    // function returning a method's result (`function f(Fluent $f) { return $f->name; }` over
-    // `__get`) kept the method's placeholder `int` as its own return type and handed its caller
-    // a boxed pointer as an integer. Re-resolve those returns now that method types are settled,
-    // and recheck the methods when one moved.
-    // A map walk may visit every caller before its callee, so each round advances only one
-    // forwarding edge. Allow the full declaration chain instead of leaving longer chains on
-    // their scalar seeds after three rounds. Stable programs still exit as soon as nothing moves.
-    let return_round_limit = checker.fn_decls.len().saturating_add(1).max(3);
-    for _ in 0..return_round_limit {
-        let returns_before: HashMap<String, crate::types::PhpType> = checker
-            .functions
-            .iter()
-            .map(|(name, sig)| (name.clone(), sig.return_type.clone()))
-            .collect();
-        if !checker.reinfer_undeclared_function_returns() {
-            break;
-        }
-        // Re-resolving narrows a return back to what its call-site parameter types imply, which
-        // undid the dynamic-only widening above: `function opt($b = null) { return $b; }` called
-        // as `opt()` and through `call_user_func('opt', "probe")` returned `Str`, and `opt()`
-        // printed `""` instead of `NULL`. Re-apply it before the methods see the new returns.
-        checker.widen_dynamic_only_passthrough_returns();
-        let moved: Vec<String> = checker
-            .functions
-            .iter()
-            .filter(|(name, sig)| returns_before.get(*name) != Some(&sig.return_type))
-            .map(|(name, _)| name.clone())
-            .collect();
-        checker.method_worklist.functions_moved(moved.iter().map(String::as_str));
-        checker.type_check_methods_until_stable(&methods_to_check, &mut errors)?;
-    }
-    checker.recheck_foreach_warning_functions(&mut errors);
+    let methods_start = errors.len();
+    run_method_phase(checker, &methods_to_check, &mut errors)?;
     lap("methods_until_stable", &mut mark);
+    // Held to the end of the pass: the larger seed stays installed for the rest of it.
+    let mut _warm_seed_scope = None;
+    let mut initial_top_level_errors = initial_top_level_errors;
+    if strategy == RestartStrategy::WarmRestart
+        && checker.entered_exception_region
+        && !checker.summary_scalar_guard_arg_sites.is_subset(seed)
+    {
+        let new_seed: HashSet<crate::span::Span> =
+            seed.union(&checker.summary_scalar_guard_arg_sites).copied().collect();
+        let added: HashSet<crate::span::Span> = new_seed.difference(seed).copied().collect();
+        _warm_seed_scope = Some(crate::optimize::install_scalar_guard_arg_sites(new_seed.clone()));
+        warm_round(checker, program, &methods_to_check, &mut errors, methods_start, &mut initial_top_level_errors, &added);
+        checker.warm_seed = Some(new_seed);
+        lap("warm_round", &mut mark);
+    }
     checker.publish_unspecialized_method_param_seeds();
     patch_builtin_spl_storage_signatures(&mut checker);
     apply_implicit_stringable_interfaces(&mut checker.classes);
@@ -935,6 +931,123 @@ fn check_bodies(
     }
 
     Ok(final_global_env)
+}
+
+/// Checks the method bodies to stability, then re-infers free-function returns the methods settled.
+///
+/// A free function is resolved at its first call, BEFORE any method body is checked, so a
+/// function returning a method's result (`function f(Fluent $f) { return $f->name; }` over
+/// `__get`) kept the method's placeholder `int` as its own return type and handed its caller
+/// a boxed pointer as an integer. Re-resolve those returns now that method types are settled,
+/// and recheck the methods when one moved.
+/// A map walk may visit every caller before its callee, so each round advances only one
+/// forwarding edge. Allow the full declaration chain instead of leaving longer chains on
+/// their scalar seeds after three rounds. Stable programs still exit as soon as nothing moves.
+fn run_method_phase(
+    checker: &mut Checker,
+    methods_to_check: &[FlattenedClass],
+    errors: &mut Vec<CompileError>,
+) -> Result<(), CompileError> {
+    checker.type_check_methods_until_stable(methods_to_check, errors)?;
+    let return_round_limit = checker.fn_decls.len().saturating_add(1).max(3);
+    for _ in 0..return_round_limit {
+        let returns_before: HashMap<String, crate::types::PhpType> = checker
+            .functions
+            .iter()
+            .map(|(name, sig)| (name.clone(), sig.return_type.clone()))
+            .collect();
+        if !checker.reinfer_undeclared_function_returns() {
+            break;
+        }
+        // Re-resolving narrows a return back to what its call-site parameter types imply, which
+        // undid the dynamic-only widening above: `function opt($b = null) { return $b; }` called
+        // as `opt()` and through `call_user_func('opt', "probe")` returned `Str`, and `opt()`
+        // printed `""` instead of `NULL`. Re-apply it before the methods see the new returns.
+        checker.widen_dynamic_only_passthrough_returns();
+        let moved: Vec<String> = checker
+            .functions
+            .iter()
+            .filter(|(name, sig)| returns_before.get(*name) != Some(&sig.return_type))
+            .map(|(name, _)| name.clone())
+            .collect();
+        checker.method_worklist.functions_moved(moved.iter().map(String::as_str));
+        checker.type_check_methods_until_stable(methods_to_check, errors)?;
+    }
+    checker.recheck_foreach_warning_functions(errors);
+    Ok(())
+}
+
+/// Walks again the bodies that consulted what a larger guard seed changes, on the finished pass.
+///
+/// The exception summaries are rebuilt under the new seed. A body is dependent when its walk
+/// probed an added span or queried the summaries while any of them moved; those bodies (methods,
+/// free functions, the top level) are walked again, and the method fixpoint then settles whatever
+/// their new results move. Every other body keeps what its walk produced.
+fn warm_round(
+    checker: &mut Checker,
+    program: &Program,
+    methods_to_check: &[FlattenedClass],
+    errors: &mut Vec<CompileError>,
+    methods_start: usize,
+    initial_top_level_errors: &mut Vec<Vec<CompileError>>,
+    added: &HashSet<crate::span::Span>,
+) {
+    let mut summaries_moved = true;
+    if let Some(old) = checker.exception_analysis.take() {
+        let fresh = crate::optimize::CheckerExceptionAnalysis::new(program, &checker.exception_registered_parents);
+        summaries_moved = old.differing_summaries(&fresh) > 0;
+        checker.exception_analysis = Some(fresh);
+    }
+    let dirty_units = checker.method_worklist.units_depending_on(added, summaries_moved);
+    let mut dirty_functions: Vec<String> = checker
+        .function_probes
+        .iter()
+        .filter(|(_, probes)| probes.depends_on(added, summaries_moved))
+        .map(|(name, _)| name.clone())
+        .collect();
+    dirty_functions.sort();
+    let top_level_dirty = checker.top_level_probes.depends_on(added, summaries_moved);
+    WARM_ROUNDS.with(|rounds| rounds.set(rounds.get() + 1));
+    WARM_BODIES_REWALKED.with(|count| count.set(count.get() + dirty_units.len() as u64 + dirty_functions.len() as u64));
+    WARM_BODIES_TOTAL.with(|count| count.set(count.get() + checker.method_worklist.len() as u64 + checker.function_probes.len() as u64));
+    if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
+        eprintln!("[elephc-typecheck] warm round: methods {}/{}, functions {}/{}, top level {}, summaries moved {}",
+            dirty_units.len(), checker.method_worklist.len(), dirty_functions.len(),
+            checker.function_probes.len(), top_level_dirty, summaries_moved);
+    }
+    let functions_before = checker.functions.clone();
+    for name in &dirty_functions {
+        let (Some(decl), Some(sig)) = (checker.fn_decls.get(name).cloned(), checker.functions.get(name).cloned()) else {
+            continue;
+        };
+        // A failed re-walk keeps the signature the first walk settled; the final top-level pass
+        // reports the call-site errors, as it does for every other function.
+        let _ = checker.resolve_function_signature(name, &decl, sig.params);
+    }
+    if top_level_dirty {
+        let (_, errors_now) = checker.check_top_level_program(program);
+        *initial_top_level_errors = errors_now;
+    }
+    let moved: Vec<String> = checker
+        .functions
+        .iter()
+        .filter(|(name, sig)| functions_before.get(*name).map(|before| &before.return_type) != Some(&sig.return_type))
+        .map(|(name, _)| name.clone())
+        .collect();
+    checker.method_worklist.functions_moved(moved.iter().map(String::as_str));
+    checker.method_worklist.force_walk(dirty_units);
+    errors.truncate(methods_start);
+    // The fixpoint reports its own failure through the final diagnostics, as in the first run.
+    let _ = run_method_phase(checker, methods_to_check, errors);
+}
+
+thread_local! {
+    /// Warm rounds run on this thread, so a test can tell the strategy ran instead of falling back.
+    pub(crate) static WARM_ROUNDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Bodies (methods and free functions) the warm rounds on this thread walked again.
+    pub(crate) static WARM_BODIES_REWALKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Bodies the same rounds could have walked again: every method and free function known.
+    pub(crate) static WARM_BODIES_TOTAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Prints every class the checker registered, with its id, when `ELEPHC_CLASS_INVENTORY=1`.

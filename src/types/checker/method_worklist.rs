@@ -97,6 +97,8 @@ pub(super) struct MethodWorklist {
     results: HashMap<Unit, MethodResult>,
     /// Hashes of the names the last pass moved, or `None` to walk everything.
     moved: Option<HashSet<u64>>,
+    /// Bodies the next pass walks whatever moved: those a larger guard seed can change.
+    forced: HashSet<Unit>,
     kept_any: bool,
 }
 
@@ -104,6 +106,9 @@ impl MethodWorklist {
     /// The result to replay for a body nothing can have changed, if there is one.
     pub(super) fn kept_result(&mut self, unit: Unit, method_key: &str) -> Option<&MethodResult> {
         let moved = self.moved.as_ref()?;
+        if self.forced.contains(&unit) {
+            return None;
+        }
         let result = self.results.get(&unit)?;
         if moved.contains(&token_hash(method_key)) || !moved.is_disjoint(&result.tokens) {
             return None;
@@ -141,6 +146,7 @@ impl MethodWorklist {
         after: &ClassTable,
     ) {
         self.kept_any = false;
+        self.forced.clear();
         if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
             trace_full_walk_reason(before, after);
         }
@@ -194,6 +200,17 @@ impl MethodWorklist {
             .filter(|(_, result)| result.probes.depends_on(added, summaries_moved))
             .map(|(unit, _)| *unit)
             .collect()
+    }
+
+    /// Makes the next pass walk these bodies even when nothing they name moved.
+    ///
+    /// Nothing else is walked unless `functions_moved` or the class table says so, so the next
+    /// pass is limited to these bodies and their dependents. Only the next pass is forced.
+    pub(super) fn force_walk(&mut self, units: HashSet<Unit>) {
+        if self.moved.is_none() {
+            self.moved = Some(HashSet::default());
+        }
+        self.forced = units;
     }
 
     /// How many bodies the worklist holds a result for.

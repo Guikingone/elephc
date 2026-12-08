@@ -12,6 +12,8 @@ mod binding_decision_ambiguity;
 mod identity_gate;
 #[cfg(test)]
 pub(crate) use identity_gate::{force_on_this_thread, GATE_COMPARISONS};
+#[cfg(test)]
+pub(crate) use driver::{WARM_BODIES_REWALKED, WARM_BODIES_TOTAL, WARM_ROUNDS};
 mod builtin_enums;
 mod builtin_interfaces;
 pub(crate) mod core_attributes;
@@ -750,6 +752,8 @@ pub(crate) struct Checker {
     function_probes: crate::fast_hash::FastMap<String, crate::optimize::BodyProbes>,
     /// What the top-level walks consulted, merged over every walk.
     top_level_probes: crate::optimize::BodyProbes,
+    /// The guard seed a warm round installed, for the driver to carry into its restart test.
+    warm_seed: Option<crate::fast_hash::FastSet<crate::span::Span>>,
     /// Function exits waiting for the active try statements' finally blocks.
     finally_flow_frames: Vec<finally_flow::FinallyFlowFrame>,
     /// Actual RHS types observed while validating finally, keyed by body scope and source node.
