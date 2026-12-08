@@ -778,21 +778,21 @@ pub(super) fn emit_restore_declaration_site(
 }
 
 /// Where a failed `ArgumentMixedTo*` binding raises its `TypeError` from.
-struct BindingFailure {
-    input: crate::ir::ValueId,
+pub(super) struct BindingFailure {
+    pub(super) input: crate::ir::ValueId,
     /// The generated function that raises from the callee's frame (named last in the message
     /// immediate), or `None` for a throw in the caller.
-    thunk: Option<String>,
-    site_symbol: String,
+    pub(super) thunk: Option<String>,
+    pub(super) site_symbol: String,
     /// The `{file, line}` record of the binding call, published before the thunk is entered.
-    call_site_record: Option<String>,
-    declaration: Option<(String, u64)>,
-    prefix_label: String,
-    prefix_len: usize,
+    pub(super) call_site_record: Option<String>,
+    pub(super) declaration: Option<(String, u64)>,
+    pub(super) prefix_label: String,
+    pub(super) prefix_len: usize,
     /// The call's other arguments (boxed) the thunk's frame lists, in parameter order without
     /// the failing one, and the failing operand's own position among them.
-    trace_operands: Vec<crate::ir::ValueId>,
-    failing_index: usize,
+    pub(super) trace_operands: Vec<crate::ir::ValueId>,
+    pub(super) failing_index: usize,
 }
 
 /// The position of the failing operand in a call-wide trace (field 6 of the message immediate).
@@ -863,7 +863,7 @@ pub(in crate::codegen) fn emit_union_binding_refusal(
 /// raises it (php binds inside the callee), over the boxed operand, once the caller's php site is
 /// back; otherwise the caller throws `prefix + word + " given" + tail`, `word` being `None` for an
 /// object (its class name, read from the unboxed payload in the int-result register).
-fn emit_binding_failure(
+pub(super) fn emit_binding_failure(
     ctx: &mut FunctionContext<'_>,
     failure: &BindingFailure,
     word: Option<&str>,
@@ -898,17 +898,59 @@ fn emit_binding_failure(
             // assignment (registers, then the stack).
             let types = vec![PhpType::Mixed; total];
             let mut staged = true;
+            // The boxes made here are owned by nobody: the thunk throws and never returns, so
+            // each is linked into the exception cleanup chain (a slot plus an owner record that
+            // stay on the stack below the staged arguments) and the unwinder that carries the
+            // TypeError releases it.
+            let owned_count = ordered.iter().filter(|(_, is_input)| !*is_input).count();
+            let record = abi::CALL_OPERAND_OWNER_RECORD_BYTES;
             for (value, is_input) in &ordered {
-                let loaded = if *is_input {
-                    ctx.load_value_to_result(*value).map(|_| ())
-                } else {
-                    super::globals_constants::load_value_boxed_as_mixed(ctx, *value)
-                };
-                if loaded.is_err() {
+                if *is_input {
+                    continue;
+                }
+                if super::globals_constants::load_value_boxed_as_mixed(ctx, *value).is_err() {
                     staged = false;
                     break;
                 }
+                // Boxing leaves an already-boxed operand as it is (a borrowed cell), and the
+                // owner record below releases the cell: take an owned copy of it.
+                let already_boxed = matches!(
+                    ctx.raw_value_php_type(*value).map(|ty| ty.codegen_repr()),
+                    Ok(PhpType::Mixed | PhpType::Union(_))
+                );
+                if already_boxed {
+                    abi::emit_call_label(ctx.emitter, "__rt_mixed_clone");
+                }
                 abi::emit_push_result_value(ctx.emitter, &PhpType::Mixed);
+                let owner_address = abi::tertiary_scratch_reg(ctx.emitter);
+                abi::emit_temporary_stack_address(ctx.emitter, owner_address, 0);
+                abi::emit_push_call_operand_owner(ctx.emitter, owner_address, false);
+            }
+            let mut staged_args = 0usize;
+            let mut owned_index = 0usize;
+            for (value, is_input) in &ordered {
+                if !staged {
+                    break;
+                }
+                if *is_input {
+                    if ctx.load_value_to_result(*value).is_err() {
+                        staged = false;
+                        break;
+                    }
+                } else {
+                    // The owner slots are stacked in order, each under its record; the staged
+                    // arguments sit above them.
+                    let newer = owned_count - 1 - owned_index;
+                    let offset = 16 * staged_args + newer * (16 + record) + record;
+                    abi::emit_load_temporary_stack_slot(
+                        ctx.emitter,
+                        abi::int_result_reg(ctx.emitter),
+                        offset,
+                    );
+                    owned_index += 1;
+                }
+                abi::emit_push_result_value(ctx.emitter, &PhpType::Mixed);
+                staged_args += 1;
             }
             if staged {
                 let assignments = abi::build_outgoing_arg_assignments_for_target(

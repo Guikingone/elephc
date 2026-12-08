@@ -4083,15 +4083,26 @@ fn guard_union_argument(
         ctx.source_path().unwrap_or("unknown"),
         arg.span.line
     );
-    // The message names the value's runtime type, not a statically guessed union member.
-    crate::ir_lower::object_boundary_checks::throw_object_boundary_error(
-        ctx,
-        value,
-        prefix,
-        &suffix,
-        true,
-        arg.span,
-    );
+    // php binds the argument inside the callee: a user function's refusal is raised from a
+    // callee-framed thunk whose frame lists the call's arguments; an internal callee has no
+    // such frame, so the caller throws.
+    let callee_decl = (!call_description_is_internal_method(ctx))
+        .then(|| argument_declaration_span_at(ctx, arg.span))
+        .flatten();
+    if let Some(decl) = callee_decl {
+        let callable = callable.to_string();
+        throw_runtime_class_binding_error(ctx, value, &declared, &callable, sig, index, arg, decl);
+    } else {
+        // The message names the value's runtime type, not a statically guessed union member.
+        crate::ir_lower::object_boundary_checks::throw_object_boundary_error(
+            ctx,
+            value,
+            prefix,
+            &suffix,
+            true,
+            arg.span,
+        );
+    }
     // The boundary helper emits the catchable `ThrowException` op; the rejected path still
     // needs a block terminator after it so the EIR verifier accepts the unreachable tail.
     if !ctx.builder.insertion_block_is_terminated() {
@@ -4579,6 +4590,11 @@ pub(super) fn coerce_operands_to_params_with_checks(
             continue;
         };
         let value = operands[index];
+        // A refusal raised from the callee's frame lists every argument the call passed.
+        let outer_trace = ctx.binding_trace.take();
+        if limit >= 1 {
+            ctx.binding_trace = Some((operands[..limit].to_vec(), index));
+        }
         let guarded = guard_union_argument(
             ctx,
             sig,
@@ -4589,6 +4605,7 @@ pub(super) fn coerce_operands_to_params_with_checks(
             },
             &Expr::new(ExprKind::Null, guard_span),
         );
+        ctx.binding_trace = outer_trace;
         operands[index] = guarded.value;
         let value = guarded.value;
         if let Some(check) = object_checks.iter().find(|check| check.index == index
@@ -4608,9 +4625,16 @@ pub(super) fn coerce_operands_to_params_with_checks(
         if let Some(source) = needs_guard[index] {
             emit_property_type_guards_before(ctx, index);
             let lowered = lowered_value_from_id(ctx, value);
-            if let Some(converted) = super::scalar_param_guards::guard_scalar_param(
+            // A refusal raised from the callee's frame lists every argument the call passed.
+            let outer_trace = ctx.binding_trace.take();
+            if limit >= 1 {
+                ctx.binding_trace = Some((operands[..limit].to_vec(), index));
+            }
+            let guarded_scalar = super::scalar_param_guards::guard_scalar_param(
                 ctx, sig, index, lowered, source, guard_span, false, &[],
-            ) {
+            );
+            ctx.binding_trace = outer_trace;
+            if let Some(converted) = guarded_scalar {
                 // The guard already produced the `int`/`float` PHP binds; the published box
                 // retires with the call's operands.
                 operands[index] = converted.value;
@@ -6190,7 +6214,7 @@ fn argument_declaration_span(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> Optio
 }
 
 /// [`argument_declaration_span`] for a caller that holds the argument's span, not its node.
-fn argument_declaration_span_at(ctx: &LoweringContext<'_, '_>, span: Span) -> Option<Span> {
+pub(super) fn argument_declaration_span_at(ctx: &LoweringContext<'_, '_>, span: Span) -> Option<Span> {
     match ctx
         .throw_access_sites
         .get(&(ctx.loop_storage_scope.clone(), span))
