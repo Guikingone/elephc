@@ -82,7 +82,7 @@ mod nested_plain_writes;
 mod nested_spl_writes;
 mod nested_false_errors;
 mod return_coercions;
-mod repr_fixpoint;
+pub(in crate::ir_lower) mod repr_fixpoint;
 mod static_property_helpers;
 mod string_offset_writes;
 

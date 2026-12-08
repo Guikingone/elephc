@@ -250,14 +250,36 @@ pub(super) fn clone_classes_without_method_bodies(
         for method in &mut info.method_decls {
             if !method.name.eq_ignore_ascii_case("__debugInfo") && direct_property_getter(method).is_none() {
                 // A new body-less declaration, not `make_mut`: the original stays shared with the checker.
-                let mut trimmed = (**method).clone();
-                trimmed.body = Vec::new();
-                *method = std::sync::Arc::new(trimmed);
+                *method = std::sync::Arc::new(bodyless_copy(method));
             }
         }
         cloned.insert(name.clone(), info);
     }
     cloned
+}
+
+/// Copies a method declaration field by field with an empty body, so the body is never deep-cloned
+/// just to be discarded. Listing every field keeps a newly added one from being dropped silently.
+fn bodyless_copy(method: &ClassMethod) -> ClassMethod {
+    ClassMethod {
+        name: method.name.clone(),
+        type_params: method.type_params.clone(),
+        visibility: method.visibility.clone(),
+        is_static: method.is_static,
+        is_abstract: method.is_abstract,
+        is_final: method.is_final,
+        has_body: method.has_body,
+        params: method.params.clone(),
+        param_attributes: method.param_attributes.clone(),
+        variadic: method.variadic.clone(),
+        variadic_by_ref: method.variadic_by_ref,
+        variadic_type: method.variadic_type.clone(),
+        return_type: method.return_type.clone(),
+        by_ref_return: method.by_ref_return,
+        body: Vec::new(),
+        span: method.span,
+        attributes: method.attributes.clone(),
+    }
 }
 
 /// Returns the property a method reads when its whole body is `return $this->property;`.
