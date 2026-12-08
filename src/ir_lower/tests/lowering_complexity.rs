@@ -1745,3 +1745,60 @@ fn reference_return_entries_do_not_scan_every_class() {
     );
     assert!(large_candidates <= 20 * 8, "{large_candidates} candidates for 20 sites");
 }
+
+/// `count` classes, each with a protected and a private static method and two runtime string or
+/// array callable calls (so each class scope owns a scoped mixed-callable helper), next to public
+/// static methods the scopes do not own.
+fn many_scoped_static_callable_scopes(count: usize) -> String {
+    let mut source = String::from("<?php\nclass P {\n");
+    for index in 0..8 {
+        source.push_str(&format!("    public static function p{index}(int $x): int {{ return $x + {index}; }}\n"));
+    }
+    source.push_str("}\n");
+    let mut calls = String::new();
+    for index in 0..count {
+        source.push_str(&format!(
+            "class K{index} {{\n  protected static function prot(int $x): int {{ return $x + {index}; }}\n  private static function priv(int $x): int {{ return $x * 2; }}\n  public function run($k) {{ $cb = $k > 100 ? [$this, 'prot'] : 'P::p' . ($k % 8); $t = $cb(1); $t += $cb(2); return $t; }}\n}}\n"
+        ));
+        calls.push_str(&format!("$n += (new K{index}())->run($argc);\n"));
+    }
+    format!("{source}$n = 0;\n{calls}echo $n, \"\\n\";\n")
+}
+
+/// Full walks over every class's static methods while generating code for `source`.
+fn static_case_walks(source: &str) -> u64 {
+    let module = lower_source(source);
+    crate::codegen::STATIC_CASE_WALKS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    crate::codegen::STATIC_CASE_WALKS.with(|count| count.get())
+}
+
+/// A class scope's string-callable and callable-array static cases come from the module's shared
+/// public list and the shared non-public list, not from a walk of every class and method per
+/// scope: the scoped build used to repeat that walk once per scope.
+#[test]
+fn scoped_static_cases_do_not_walk_the_module_per_scope() {
+    let small = static_case_walks(&many_scoped_static_callable_scopes(4));
+    let large = static_case_walks(&many_scoped_static_callable_scopes(32));
+    assert!(small > 0, "the fixture no longer builds static descriptor cases");
+    assert_eq!(small, large, "static case walks grew with the scopes: {small} vs {large}");
+}
+
+/// Builds of the user-function callable table while generating code for `source`.
+fn user_callable_entry_builds(source: &str) -> u64 {
+    let module = lower_source(source);
+    crate::codegen::USER_CALLABLE_ENTRY_BUILDS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    crate::codegen::USER_CALLABLE_ENTRY_BUILDS.with(|count| count.get())
+}
+
+/// The table of user functions a runtime string callable can name is the module's, built once per
+/// module shape and read by every callable table: each table used to re-sort every function and
+/// re-collect the include-variant groups.
+#[test]
+fn user_callable_table_is_built_once_per_module_shape() {
+    let small = user_callable_entry_builds(&many_scoped_static_callable_scopes(4));
+    let large = user_callable_entry_builds(&many_scoped_static_callable_scopes(32));
+    assert!(small > 0, "the fixture no longer builds the user function callable table");
+    assert_eq!(small, large, "user callable table builds grew with the scopes: {small} vs {large}");
+}

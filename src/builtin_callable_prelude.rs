@@ -55,6 +55,11 @@ pub fn builtin_name_of_wrapper(function: &str) -> Option<&str> {
     function.strip_prefix(WRAPPER_PREFIX)
 }
 
+/// The name of the prelude function that wraps builtin `key` (a lower-cased builtin name).
+pub fn prelude_callable_wrapper_name(key: &str) -> String {
+    format!("{WRAPPER_PREFIX}{key}")
+}
+
 /// Whether the program carries a prelude callable wrapper for builtin `key`, which is then the one
 /// callable a runtime-selected name answers with.
 ///

@@ -873,23 +873,16 @@ pub(super) fn class_is_same_or_subclass(
     ancestor: &str,
 ) -> bool {
     let ancestor = ancestor.trim_start_matches('\\');
-    let mut current = class_name.trim_start_matches('\\');
-    let mut visited = crate::fast_hash::FastSet::default();
-    while visited.insert(current) {
-        if current == ancestor {
-            return true;
-        }
-        match ctx
-            .module
-            .class_infos
-            .get(current)
-            .and_then(|info| info.parent.as_deref())
-        {
-            Some(parent) => current = parent.trim_start_matches('\\'),
-            None => return false,
-        }
+    let class_name = class_name.trim_start_matches('\\');
+    if class_name == ancestor {
+        return true;
     }
-    false
+    // One lookup of the class's precomputed parent chain (shared by the whole module) instead of
+    // a set and a class-table lookup per hop at every ask.
+    ctx.shared
+        .class_ancestors(|| super::callables::module_class_ancestors(ctx.module))
+        .get(class_name)
+        .is_some_and(|chain| chain.iter().any(|parent| parent == ancestor))
 }
 
 /// Validates boxed arguments against the concrete candidate's nominal object parameters.
