@@ -862,7 +862,7 @@ pub(crate) fn parse_compile_args_with_mode(args: &[String], scan: bool) -> CliCo
     let mut output: Option<String> = None;
     let mut export_constants = Vec::new();
     let mut check_only = false;
-    let mut scan = scan;
+    let scan = scan;
     let mut emit_seen = false;
     let mut fail_on_seen = false;
     let mut scan_json: Option<String> = None;
