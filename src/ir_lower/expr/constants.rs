@@ -207,6 +207,13 @@ pub(super) fn register_static_define_call(
     let ExprKind::StringLiteral(constant_name) = &args[0].kind else {
         return;
     };
+    // Defines of one name that disagree leave the value to the run-time slot (a boxed Mixed): a
+    // read must not fold to whichever define was lowered first.
+    if crate::ir_lower::context::runtime_define_type(constant_name.trim_start_matches('\\'))
+        .is_some_and(|ty| ty == PhpType::Mixed)
+    {
+        return;
+    }
     ctx.register_constant(
         constant_name.clone(),
         args[1].kind.clone(),

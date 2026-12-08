@@ -312,9 +312,16 @@ fn lower_unserialize_date_methods_if_needed(
     }
 }
 
-/// Returns whether any lowered function calls the runtime unserializer.
+/// Returns whether a lowered function can hydrate a date/time object through the unserializer.
+///
+/// The session library's own decoder unserializes too, but only a program that already names a
+/// date/time method can hold such an object in `$_SESSION`: forcing the session group (a
+/// callable the compiler cannot see) must not pull the whole DateTime surface into a program
+/// that never mentions a date.
 fn module_uses_unserialize(module: &Module) -> bool {
-    module
+    let mut compiler_owned_only = false;
+    let mut user_visible = false;
+    for function in module
         .functions
         .iter()
         .chain(module.class_methods.iter())
@@ -323,16 +330,36 @@ fn module_uses_unserialize(module: &Module) -> bool {
         .chain(module.callback_wrappers.iter())
         .chain(module.extern_callback_trampolines.iter())
         .chain(module.runtime_callable_invokers.iter())
-        .any(|function| {
-            function.instructions.iter().any(|inst| {
-                matches!(
-                    inst.immediate,
-                    Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(
-                        RuntimeFnId::Unserialize
-                    )))
-                )
-            })
-        })
+    {
+        for inst in function.instructions.iter() {
+            if matches!(
+                inst.immediate,
+                Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(RuntimeFnId::Unserialize)))
+            ) {
+                if is_compiler_owned_session_call(function, inst) {
+                    compiler_owned_only = true;
+                } else {
+                    user_visible = true;
+                }
+            }
+        }
+    }
+    user_visible || (compiler_owned_only && !referenced_builtin_datetime_methods(module).is_empty())
+}
+
+/// Whether `inst` is a call the compiler-owned session library makes: written by the prelude, not
+/// by the program (its span is synthetic).
+pub(crate) fn is_compiler_owned_session_call(function: &Function, inst: &crate::ir::Instruction) -> bool {
+    is_session_library_function(&function.name)
+        && !inst.span.is_some_and(|span| span.is_from_source())
+}
+
+/// Whether `name` is a function or method of the compiler-owned session library.
+fn is_session_library_function(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("__elephc_session_")
+        || lower.starts_with("session_")
+        || lower.starts_with("__elephccallablesessionhandler::")
 }
 
 /// Returns the builtin DateTime-family methods reachable from eval alias dispatch.

@@ -3789,7 +3789,7 @@ echo json_encode(Describer::staticClosure()()), "\n";
     assert_eq!(
         out,
         concat!(
-            "[\"Describer\",\"Describer\",\"\"]\n",
+            "[\"Describer\",\"Describer\",false]\n",
             "[\"C\",\"D\",\"P\"]\n",
             "[\"D\",\"D\",\"C\"]\n",
             "\"P\"\n",

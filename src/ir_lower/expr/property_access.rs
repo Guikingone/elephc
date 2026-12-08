@@ -616,7 +616,23 @@ pub(crate) fn lower_ref_assign_array_elem(
     let prepared_array = prepare_addressable_ref_array_receiver(ctx, array);
     let array = prepared_array.as_ref().unwrap_or(array);
     crate::ir_lower::stmt::promote_by_ref_foreach_source(ctx, array, true);
-    let array_value = lower_expr(ctx, array);
+    // Marking the element as a reference mutates the container in place, so a container shared
+    // with a copy (a cloned WeakMap's entries, `$copy = $array`) is separated first. A boxed
+    // local is detached by its one load: a read taken before the detach would hold a reference
+    // of its own to the container, force the next write to copy it, and leak both.
+    let detached_receiver = match &array.kind {
+        ExprKind::Variable(name)
+            if !crate::superglobals::is_superglobal(name)
+                && matches!(ctx.local_type(name).codegen_repr(), PhpType::Mixed | PhpType::Union(_)) =>
+        {
+            Some(crate::ir_lower::stmt::load_array_local_for_write(ctx, name, span))
+        }
+        _ => None,
+    };
+    let array_value = match detached_receiver {
+        Some(value) => value,
+        None => lower_expr(ctx, array),
+    };
     let array_value = prepare_local_array_element_reference_container(
         ctx,
         array,
@@ -624,14 +640,6 @@ pub(crate) fn lower_ref_assign_array_elem(
         span,
     );
     if binds_element_as_shared_reference(ctx, array, array_value) {
-        // Marking the element as a reference mutates the container in place, so a container
-        // shared with a copy (a cloned WeakMap's entries, `$copy = $array`) is separated first.
-        let array_value = match &array.kind {
-            ExprKind::Variable(name) => {
-                crate::ir_lower::stmt::load_array_local_for_write(ctx, name, span)
-            }
-            _ => array_value,
-        };
         let key = lower_expr(ctx, index);
         let cell = ctx.emit_value(
             Op::ElemRefCell,

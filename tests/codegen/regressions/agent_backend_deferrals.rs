@@ -1303,6 +1303,52 @@ for ($i = 0; $i < 3; $i++) {
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
+/// Binding a nested element as a by-reference argument separates the container from a copy first (copy-on-write), through a plain local, a global, a by-reference parameter and a `global` import, and releases the container it replaced: the copy keeps the old value, the original sees the callee's write and the later write, and the heap ends clean. Expected output from php -n.
+#[test]
+fn test_nested_element_by_reference_argument_separates_a_shared_copy_and_leaks_nothing() {
+    let out = compile_and_run_with_heap_debug(
+        r####"<?php
+function inc(&$v) { $v++; }
+function show($a, $b) { echo json_encode($a), "|", json_encode($b), "\n"; }
+function plain() {
+    $o = [["k" => 1], ["k" => 2]];
+    $copy = $o;
+    inc($o[0]["k"]);
+    $o[1]["k"] = 10;
+    show($o, $copy);
+}
+plain();
+$top = [["k" => 1], ["k" => 2]];
+$topCopy = $top;
+inc($top[0]["k"]);
+$top[1]["k"] = 10;
+show($top, $topCopy);
+function viaParam(array &$p) {
+    $c = $p;
+    inc($p[0]["k"]);
+    $p[1]["k"] = 10;
+    show($p, $c);
+}
+$q = [["k" => 1], ["k" => 2]];
+viaParam($q);
+show($q, []);
+$g = [["k" => 1], ["k" => 2]];
+function viaGlobal() {
+    global $g;
+    $c = $g;
+    inc($g[0]["k"]);
+    $g[1]["k"] = 10;
+    show($g, $c);
+}
+viaGlobal();
+show($g, []);
+"####,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "[{\"k\":2},{\"k\":10}]|[{\"k\":1},{\"k\":2}]\n[{\"k\":2},{\"k\":10}]|[{\"k\":1},{\"k\":2}]\n[{\"k\":2},{\"k\":10}]|[{\"k\":1},{\"k\":2}]\n[{\"k\":2},{\"k\":10}]|[]\n[{\"k\":2},{\"k\":10}]|[{\"k\":1},{\"k\":2}]\n[{\"k\":2},{\"k\":10}]|[]\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
 /// A by-reference argument that is a NESTED array element (`keep($outer[0]["k"])`, `inc($m[1][0])`, a three-level chain, two nested places in one call) binds the element's own reference cell instead of a copy written back after the call: a callee that keeps the reference (`$this->r = &$x`) sees later writes to the element and writes back into it, as php does. The flat form already worked; the nested form used a hidden copy so the alias was lost. Output matches php and the heap ends clean.
 #[test]
 fn test_nested_array_element_by_reference_argument_aliases_what_the_callee_keeps() {

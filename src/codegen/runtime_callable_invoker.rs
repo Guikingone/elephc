@@ -1135,14 +1135,18 @@ fn emit_loaded_indexed_array_callback_call(
                 // `warn_indexed_nonreference_roots` already reported every mbstring variable
                 // root, including this named one; a second generic warning would duplicate it.
                 if !ctx.mbstring_variable_ref_warnings {
-                    by_reference::warn_indexed_ref_temporary(emitter, ctx, data, sig, index);
+                    warn_indexed_ref_temporary_unless_array_reference(
+                        emitter, ctx, data, sig, index, &elem_ty, array_reg, 24 + index * elem_size,
+                    );
                 }
                 load_array_element_to_result(emitter, &elem_ty, array_reg, 24 + index * elem_size);
                 push_loaded_indexed_array_ref_arg(&elem_ty, target_ty, index, emitter, ctx, data);
                 emitter.label(&done_label);
             } else {
                 if !ctx.mbstring_variable_ref_warnings {
-                    by_reference::warn_indexed_ref_temporary(emitter, ctx, data, sig, index);
+                    warn_indexed_ref_temporary_unless_array_reference(
+                        emitter, ctx, data, sig, index, &elem_ty, array_reg, 24 + index * elem_size,
+                    );
                 }
                 load_array_element_to_result(emitter, &elem_ty, array_reg, 24 + index * elem_size);
                 push_loaded_indexed_array_ref_arg(&elem_ty, target_ty, index, emitter, ctx, data);
@@ -1854,6 +1858,74 @@ fn load_array_element_to_result(
     }
 }
 
+/// Branches to `label` when this invocation is `call_user_func_array()` (the warning bit alone,
+/// without the language-call bit) and the element in `tag_reg` is a reference.
+///
+/// `call_user_func_array()` binds an array element that is a reference (`$a[0] =& $v`) to a
+/// by-reference parameter without a warning; `call_user_func()` marks its own variable
+/// arguments with the same tag and passes them by value, so only the array kind may take it.
+fn emit_branch_if_array_args_reference(tag_reg: &str, label: &str, emitter: &mut Emitter) {
+    let profile = abi::symbol_scratch_reg(emitter);
+    let skip = format!("{label}_not_array_kind");
+    abi::load_at_offset(emitter, profile, INVOKER_SCOPE_OFFSET);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("and {profile}, {profile}, #3"));      // the invocation-kind bits of the profile
+            emitter.instruction(&format!("cmp {profile}, #{CALLABLE_PROFILE_WARN_BY_REF}")); // the warning bit alone names call_user_func_array()
+            emitter.instruction(&format!("b.ne {skip}"));                       // other invocations keep their own rules
+            for tag in [INVOKER_ARG_REF_CELL_TAG, ARRAY_GLOBAL_REF_CELL_TAG, ARRAY_LOCAL_REF_CELL_TAG] {
+                emitter.instruction(&format!("cmp {tag_reg}, #{tag}"));         // is the element a reference?
+                emitter.instruction(&format!("b.eq {label}"));                  // it binds by reference
+            }
+            emitter.instruction(&format!("cmp {tag_reg}, #7"));                 // a persistent reference wrapper is a boxed cell with a flag
+            emitter.instruction(&format!("b.ne {skip}"));                       // ordinary values pass by value
+            abi::emit_load_from_address(emitter, profile, abi::int_result_reg(emitter), 16);
+            emitter.instruction(&format!("cmp {profile}, #1"));                 // flag one identifies the persistent reference
+            emitter.instruction(&format!("b.eq {label}"));                      // it binds by reference
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("and {profile}, 3"));                  // the invocation-kind bits of the profile
+            emitter.instruction(&format!("cmp {profile}, {CALLABLE_PROFILE_WARN_BY_REF}")); // the warning bit alone names call_user_func_array()
+            emitter.instruction(&format!("jne {skip}"));                        // other invocations keep their own rules
+            for tag in [INVOKER_ARG_REF_CELL_TAG, ARRAY_GLOBAL_REF_CELL_TAG, ARRAY_LOCAL_REF_CELL_TAG] {
+                emitter.instruction(&format!("cmp {tag_reg}, {tag}"));          // is the element a reference?
+                emitter.instruction(&format!("je {label}"));                    // it binds by reference
+            }
+            emitter.instruction(&format!("cmp {tag_reg}, 7"));                  // a persistent reference wrapper is a boxed cell with a flag
+            emitter.instruction(&format!("jne {skip}"));                        // ordinary values pass by value
+            abi::emit_load_from_address(emitter, profile, abi::int_result_reg(emitter), 16);
+            emitter.instruction(&format!("cmp {profile}, 1"));                  // flag one identifies the persistent reference
+            emitter.instruction(&format!("je {label}"));                        // it binds by reference
+        }
+    }
+    emitter.label(&skip);
+}
+
+/// Warns for a by-value indexed element, except a reference element of `call_user_func_array()`.
+#[allow(clippy::too_many_arguments)]
+fn warn_indexed_ref_temporary_unless_array_reference(
+    emitter: &mut Emitter,
+    ctx: &mut InvokerEmitContext,
+    data: &mut DataSection,
+    sig: &FunctionSig,
+    index: usize,
+    elem_ty: &PhpType,
+    array_reg: &str,
+    byte_offset: usize,
+) {
+    if !matches!(elem_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
+        by_reference::warn_indexed_ref_temporary(emitter, ctx, data, sig, index);
+        return;
+    }
+    let skip_label = ctx.next_label("invoker_ref_element_is_reference");
+    let tag_reg = abi::secondary_scratch_reg(emitter);
+    load_array_element_to_result(emitter, elem_ty, array_reg, byte_offset);
+    abi::emit_load_from_address(emitter, tag_reg, abi::int_result_reg(emitter), 0);
+    emit_branch_if_array_args_reference(tag_reg, &skip_label, emitter);
+    by_reference::warn_indexed_ref_temporary(emitter, ctx, data, sig, index);
+    emitter.label(&skip_label);
+}
+
 /// Pushes a loaded indexed-array element as a by-reference callback argument.
 fn push_loaded_indexed_array_ref_arg(
     source_elem_ty: &PhpType,
@@ -1880,6 +1952,8 @@ fn push_loaded_indexed_array_ref_arg(
     let tag_reg = abi::secondary_scratch_reg(emitter);
 
     abi::emit_load_from_address(emitter, tag_reg, result_reg, 0);
+    // -- a call_user_func_array() reference element binds by reference --
+    emit_branch_if_array_args_reference(tag_reg, &reference_path_label, emitter);
     // -- call_user_func-family invocations pass every argument by value --
     let profile = abi::symbol_scratch_reg(emitter);
     let profile_mask = abi::tertiary_scratch_reg(emitter);
@@ -3063,6 +3137,19 @@ fn emit_branch_unless_warn_by_ref(skip_label: &str, emitter: &mut Emitter) {
         Arch::X86_64 => {
             emitter.instruction(&format!("test {profile}, {profile_mask}"));    // is this a call_user_func-family invocation?
             emitter.instruction(&format!("jz {skip_label}"));                   // ordinary dynamic calls keep writable storage
+        }
+    }
+    // -- call_user_func_array() (the warning bit alone) binds its reference entries --
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("and {profile}, {profile}, #3"));      // the invocation-kind bits of the profile
+            emitter.instruction(&format!("cmp {profile}, #{CALLABLE_PROFILE_WARN_BY_REF}")); // the warning bit alone names call_user_func_array()
+            emitter.instruction(&format!("b.eq {skip_label}"));                 // its reference entries keep writable storage
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("and {profile}, 3"));                  // the invocation-kind bits of the profile
+            emitter.instruction(&format!("cmp {profile}, {CALLABLE_PROFILE_WARN_BY_REF}")); // the warning bit alone names call_user_func_array()
+            emitter.instruction(&format!("je {skip_label}"));                   // its reference entries keep writable storage
         }
     }
 }

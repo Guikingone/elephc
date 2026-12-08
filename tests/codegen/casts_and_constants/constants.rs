@@ -186,3 +186,38 @@ echo gettype(D_STR), ' ', gettype(D_FLOAT), ' ', gettype(D_BOOL), ' ', gettype(D
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// `define()`s of one name that disagree on the value's type or value share a boxed Mixed slot, and
+/// a read is not folded to the first define: which one ran is a runtime fact.
+#[test]
+fn test_defines_of_one_name_that_disagree_read_the_one_that_ran() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function show_disagreeing(): void
+{
+    echo A_U, '|', B_U, '|', C_U, '|', gettype(A_U), '|', gettype(B_U), "\n";
+}
+
+if ($argc > 0) {
+    define('A_U', 1);
+} else {
+    define('A_U', 'str');
+}
+if ($argc > 5) {
+    define('B_U', 1.5);
+} else {
+    define('B_U', 'text-' . str_repeat('y', 2));
+}
+if ($argc > 5) {
+    define('C_U', 10);
+} else {
+    define('C_U', 20);
+}
+show_disagreeing();
+echo A_U + 1, '|', strlen(B_U), '|', C_U + 1, "\n";
+"#,
+    );
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "1|text-yy|20|integer|string\n2|7|21\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
