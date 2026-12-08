@@ -1380,28 +1380,26 @@ unset($cells[0]->value);
     );
 }
 
-/// Verifies `unset()` of a dynamic name on a class that declares `__unset()` is refused.
+/// Verifies `unset()` of a dynamic name on a class that declares `__unset()` follows php.
 ///
 /// PHP consults `__unset()` only when the dynamic property is ABSENT at the unset site and
-/// removes the entry silently when it is present — a choice that depends on runtime state.
-/// elephc picks the lowering statically, so it declines rather than guessing one of the two
-/// behaviors.
+/// removes the entry silently when it is present. `php -n` prints `magic:a`, `bool(false)`
+/// and `done` for this program (the first unset is silent, the second reaches `__unset`).
 #[test]
-fn test_unset_dynamic_property_with_magic_unset_is_rejected() {
-    let error = compile_source_expect_backend_error(
+fn test_unset_dynamic_property_with_magic_unset_follows_php() {
+    let out = compile_and_run(
         r#"<?php
 #[AllowDynamicProperties]
 class Hooked { public function __unset($n) { echo "magic:$n\n"; } }
 $h = new Hooked();
 $h->a = 1;
 unset($h->a);
+unset($h->a);
+var_dump(isset($h->a));
+echo "done\n";
 "#,
     );
-    assert!(
-        error.contains("unset target shape"),
-        "the runtime-dependent __unset shape must be refused, got: {}",
-        error
-    );
+    assert_eq!(out, "magic:a\nbool(false)\ndone\n");
 }
 
 /// Verifies `isset()` on a never-initialized typed property answers false instead of

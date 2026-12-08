@@ -159,6 +159,7 @@ pub(super) fn lower_dynamic_call_user_func(
         &args[1..],
         signature.as_ref(),
         expr,
+        true,
     ))
 }
 
@@ -176,17 +177,18 @@ pub(super) fn lower_call_user_func_from_lowered_callback(
     args: &[Expr],
     sig: Option<&FunctionSig>,
     expr: &Expr,
+    warn_by_ref: bool,
 ) -> LoweredValue {
     if descriptor_callback_php_type_supported(
         &ctx.builder.value_php_type(callback.value).codegen_repr(),
     ) {
-        return lower_call_user_func_descriptor_invoke_from_value(ctx, callback, args, sig, expr, true);
+        return lower_call_user_func_descriptor_invoke_from_value(ctx, callback, args, sig, expr, warn_by_ref);
     }
     if !crate::types::call_args::has_named_args(args) && !args.iter().any(is_spread_arg) {
         return emit_rooted_expr_call(ctx, callback, None, args, PhpType::Mixed, expr.span, None);
     }
     let callback = coerce_descriptor_invoker_mixed_value(ctx, callback, expr.span);
-    lower_call_user_func_descriptor_invoke_from_value(ctx, callback, args, sig, expr, true)
+    lower_call_user_func_descriptor_invoke_from_value(ctx, callback, args, sig, expr, warn_by_ref)
 }
 
 /// Lowers dynamic `call_user_func_array()` through the descriptor-invoker EIR path.
@@ -551,7 +553,10 @@ pub(super) fn lower_call_user_func_descriptor_invoke(
     expr: &Expr,
 ) -> Option<LoweredValue> {
     let callback = lower_expr(ctx, callback_expr);
-    Some(lower_call_user_func_from_lowered_callback(ctx, callback, args, sig, expr))
+    // A direct by-reference spread call (`f(...$refs)`) is a language call: its reference markers
+    // bind, where `call_user_func*()` passes every argument by value and warns.
+    let warn_by_ref = !ctx.direct_by_ref_unpack;
+    Some(lower_call_user_func_from_lowered_callback(ctx, callback, args, sig, expr, warn_by_ref))
 }
 
 /// Emits `CallableDescriptorInvoke` for an already evaluated descriptor callback.
