@@ -121,11 +121,6 @@ fn canonical_class() -> Vec<Stmt> {
     ]
 }
 
-/// `$this-><type slot> = $this->__type_from(<type node>)`
-fn type_from(node: Expr) -> Expr {
-    e_method_call(e_this(), "__type_from", vec![node])
-}
-
 fn constant_constructor(kind: ConstantKind) -> ClassMethod {
     let key_kind = if kind == ConstantKind::Constant {
         member_kind::CONSTANT
