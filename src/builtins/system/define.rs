@@ -61,10 +61,27 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     cx.checker
         .runtime_define_names
         .insert(name_str.trim_start_matches('\\').to_string());
-    cx.checker
-        .runtime_define_types
-        .entry(name_str.trim_start_matches('\\').to_string())
-        .or_insert_with(|| ty.clone());
+    // Defines of one name that disagree on the value's type share a boxed Mixed slot. So do
+    // defines that disagree on the value: which one ran is a runtime fact, and a read must not be
+    // folded to the first one.
+    let key = name_str.trim_start_matches('\\');
+    let disagrees = cx.checker.runtime_define_types.get(key).is_some_and(|recorded| *recorded != ty)
+        || cx
+            .checker
+            .runtime_define_values
+            .get(key)
+            .is_some_and(|recorded| *recorded != args[1].kind);
+    if disagrees {
+        cx.checker
+            .runtime_define_types
+            .insert(name_str.trim_start_matches('\\').to_string(), PhpType::Mixed);
+        cx.checker.constants.insert(name_str.clone(), PhpType::Mixed);
+    } else {
+        cx.checker
+            .runtime_define_types
+            .entry(name_str.trim_start_matches('\\').to_string())
+            .or_insert_with(|| ty.clone());
+    }
     cx.checker
         .runtime_define_values
         .entry(name_str.trim_start_matches('\\').to_string())

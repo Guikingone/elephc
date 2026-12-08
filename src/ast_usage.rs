@@ -187,6 +187,30 @@ fn record_callable_builtin_helpers(usage: &mut Usage, name: &str) {
     }
 }
 
+/// Records the prelude helpers the descriptor wrapper of one array builtin reaches.
+///
+/// The wrapper passes every parameter the builtin has, so each arity's call shape counts. A
+/// string naming the builtin and a first-class callable (`array_reverse(...)`) take the same wrapper.
+fn record_array_builtin_wrapper_helpers(usage: &mut Usage, builtin: &str, expr: &Expr) {
+    if !elephc_builtin_contract::lookup(builtin)
+        .is_some_and(|contract| contract.area == elephc_builtin_contract::Area::Array)
+    {
+        return;
+    }
+    record_name(usage, builtin);
+    for count in 0..=3 {
+        let operands = vec![expr.clone(); count];
+        crate::array_gradual_prelude::record_call_shape(
+            &mut |helper| record_name(usage, helper),
+            builtin,
+            &operands,
+        );
+    }
+    if let Some(helper) = crate::array_gradual_prelude::spread_helper(builtin) {
+        record_name(usage, helper);
+    }
+}
+
 /// Records one normalized PHP class name used by `new ClassName(...)`.
 fn record_class_name(usage: &mut Usage, name: &str) {
     usage
@@ -744,6 +768,13 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         ExprKind::FirstClassCallable(CallableTarget::Function(name)) => {
             record_name(usage, name.as_str());
             record_callable_builtin_helpers(usage, name.as_str());
+            if expr.span.is_from_source() {
+                record_array_builtin_wrapper_helpers(
+                    usage,
+                    &php_symbol_key(name.as_str().trim_start_matches('\\')),
+                    expr,
+                );
+            }
             // `usort(...)` reaches the boxed sort at run time, which publishes through the
             // zend_sort prelude without any call shape naming it.
             if matches!(
@@ -1006,24 +1037,8 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             if expr.span.is_from_source() {
                 record_callable_builtin_helpers(usage, &builtin);
             }
-            if expr.span.is_from_source()
-                && elephc_builtin_contract::lookup(&builtin)
-                    .is_some_and(|contract| contract.area == elephc_builtin_contract::Area::Array)
-            {
-                record_name(usage, &builtin);
-                // The wrapper passes every parameter the builtin has, so each arity's call shape
-                // counts.
-                for count in 0..=3 {
-                    let operands = vec![expr.clone(); count];
-                    crate::array_gradual_prelude::record_call_shape(
-                        &mut |helper| record_name(usage, helper),
-                        &builtin,
-                        &operands,
-                    );
-                }
-                if let Some(helper) = crate::array_gradual_prelude::spread_helper(&builtin) {
-                    record_name(usage, helper);
-                }
+            if expr.span.is_from_source() {
+                record_array_builtin_wrapper_helpers(usage, &builtin, expr);
             }
         }
         ExprKind::IntLiteral(_)

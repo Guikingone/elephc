@@ -20,8 +20,17 @@ pub(crate) fn lower_define(ctx: &mut FunctionContext<'_>, inst: &Instruction) ->
         .add_comm(define_seen_symbol(constant_name.trim_start_matches('\\')), 8);
     let global_symbol = ir_global_symbol(&constant_name);
     let value_ty = ctx.value_php_type(value)?;
+    // Defines of one name that disagree on the value's type (`if (...) define('X', 1); else
+    // define('X', 'str');`) share one slot, which is then a boxed Mixed like a variable global:
+    // the reads and the exit release see the same layout whichever define ran.
+    let slot_is_mixed = ctx
+        .module
+        .runtime_define_types
+        .get(constant_name.trim_start_matches('\\'))
+        .is_some_and(|slot| slot.codegen_repr() == PhpType::Mixed);
+    let slot_ty = if slot_is_mixed { PhpType::Mixed } else { value_ty.clone() };
     ctx.data
-        .add_comm(global_symbol.clone(), value_ty.codegen_repr().stack_size().max(8));
+        .add_comm(global_symbol.clone(), slot_ty.codegen_repr().stack_size().max(8));
 
     let first_label = ctx.next_label("define_first");
     let done_label = ctx.next_label("define_done");
@@ -57,12 +66,16 @@ pub(crate) fn lower_define(ctx: &mut FunctionContext<'_>, inst: &Instruction) ->
     // The constant outlives the function that defines it, and the value's own owner (a local
     // slot, a concat buffer) releases it when that function returns: the slot takes a reference
     // of its own, a persistent copy of a string and a retain of a heap value.
-    if value_ty.codegen_repr() == PhpType::Str {
+    if slot_is_mixed && value_ty.codegen_repr() != PhpType::Mixed {
+        // Boxing a borrowed value gives the box its own reference to it.
+        let box_ty = ctx.mixed_box_type(value)?;
+        crate::codegen::emit_box_current_value_as_mixed(ctx.emitter, &box_ty);
+    } else if value_ty.codegen_repr() == PhpType::Str {
         abi::emit_call_label(ctx.emitter, "__rt_str_persist");
     } else {
         abi::emit_incref_if_refcounted(ctx.emitter, &value_ty.codegen_repr());
     }
-    abi::emit_store_result_to_symbol(ctx.emitter, &global_symbol, &value_ty, false);
+    abi::emit_store_result_to_symbol(ctx.emitter, &global_symbol, &slot_ty, false);
     if ctx.module.required_runtime_features.eval_bridge {
         publish_define_to_eval(ctx, &constant_name, value)?;
     }

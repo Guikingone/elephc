@@ -377,6 +377,14 @@ impl CounterProof {
                         if pass.lowering_trial
                             && matches!(inst.immediate, Some(Immediate::LocalSlot(_)))
                             && inst.operands.first() == Some(&value) => {}
+                    // A boxed counter passed to a declared `int` parameter in weak mode is guarded
+                    // before the call: a null test, the conversion, and (on the refusal path) a
+                    // binding-error thunk that receives a copy. All three only inspect the box. Once
+                    // the range proof holds the replay lowers the proven integer straight into the
+                    // call, without a guard, so only the trial accepts them.
+                    Op::IsNull | Op::ArgumentMixedToInt
+                        if pass.lowering_trial && inst.operands.first() == Some(&value) => {}
+                    Op::Call if pass.lowering_trial && is_binding_error_thunk_call(inst, data) => {}
                     // Numeric helpers borrow their inputs. The unchanged opcode accepts
                     // a raw integer after the recurrence's complete range proof succeeds.
                     Op::MixedNumericBinop if matches!(inst.immediate,
@@ -956,6 +964,16 @@ fn runtime_call_accepts_integer_counter(inst: &Instruction, value: ValueId) -> b
     inst.operands.iter().enumerate().all(|(index, operand)| {
         *operand != value || (index < allowed_position && (target != crate::ir::RuntimeFnId::Sprintf || index >= 1))
     })
+}
+
+/// Returns whether a call is the binding-error thunk a refused argument binding runs.
+fn is_binding_error_thunk_call(inst: &Instruction, data: &DataPool) -> bool {
+    let Some(Immediate::Data(name)) = inst.immediate else {
+        return false;
+    };
+    data.function_names
+        .get(name.as_raw() as usize)
+        .is_some_and(|name| name.starts_with(crate::ir_lower::BIND_ERROR_THUNK_PREFIX))
 }
 
 /// Returns whether an instruction is the operand check `%`, `<<` and `>>` run beside a boxed operand.

@@ -314,7 +314,21 @@ impl<'a> FunctionContext<'a> {
         // the low two bits and the scope is shifted above them. A plain bit OR would collide with
         // the negative weak/strict scope ids, whose sign extension sets every high bit.
         let encoded = profile << 2;
-        if warn_by_ref {
+        let array_args = warn_by_ref
+            && self.current_inst
+                .and_then(|id| self.function.instruction(id))
+                .and_then(|inst| match inst.immediate {
+                    Some(Immediate::ProfiledData { data, .. }) => self.module.data.strings
+                        .get(data.as_raw() as usize),
+                    _ => None,
+                })
+                .is_some_and(|name| name == "call_user_func_array");
+        if array_args {
+            // `call_user_func_array()` is a call written in the program too, but an element
+            // that is a reference binds by reference with no warning: that kind carries the
+            // warning bit alone, and the language-call bit is read as `bit 0 | bit 1`.
+            encoded | super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF
+        } else if warn_by_ref {
             // `call_user_func*()` is a call written in the program as well: php names its line.
             encoded
                 | super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF

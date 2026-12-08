@@ -1038,6 +1038,18 @@ fn prepare_ref_place_args_for(
                 );
             }
         }
+        // A variable another reference alias can reach (a closure's `use (&$v)`, a handler the
+        // callee triggers) may change while the adapted copy is live; php's single reference
+        // keeps that write, so the copy is written back only while the variable still holds
+        // what the call started with. The snapshot keeps the variable's own value, taken before
+        // the adapter converts it: the write-back compares it with the variable, not the copy.
+        let snapshot = (needs_adapter && matches!(place.kind, ExprKind::Variable(_))).then(|| {
+            let original_type = normalize_value_php_type(ctx.builder.value_php_type(read.value));
+            let snapshot = ctx.declare_synthetic_php_local(original_type.clone());
+            let copy = crate::ir_lower::ownership::acquire_if_refcounted(ctx, read, Some(place_arg.span));
+            ctx.store_local(&snapshot, copy, original_type, Some(place_arg.span));
+            snapshot
+        });
         let read = if needs_adapter {
             crate::ir_lower::gradual_coercions::coerce_gradual_value_to_boundary(
                 ctx,
@@ -1048,16 +1060,6 @@ fn prepare_ref_place_args_for(
         } else {
             read
         };
-        // A variable another reference alias can reach (a closure's `use (&$v)`, a handler the
-        // callee triggers) may change while the adapted copy is live; php's single reference
-        // keeps that write, so the copy is written back only while the variable still holds
-        // what the call started with.
-        let snapshot = (needs_adapter && matches!(place.kind, ExprKind::Variable(_))).then(|| {
-            let snapshot = ctx.declare_synthetic_php_local(value_type.clone());
-            let copy = crate::ir_lower::ownership::acquire_if_refcounted(ctx, read, Some(place_arg.span));
-            ctx.store_local(&snapshot, copy, value_type.clone(), Some(place_arg.span));
-            snapshot
-        });
         let temp = ctx.declare_synthetic_php_local(value_type.clone());
         ctx.store_local(&temp, read, value_type.clone(), Some(place_arg.span));
         let variable = Expr::new(ExprKind::Variable(temp.clone()), place_arg.span);

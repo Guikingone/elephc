@@ -1369,7 +1369,7 @@ fn parse_autoloaded_file(
     // name_resolver has already flattened namespace nodes and canonicalized
     // declarations, so we splice the statements directly into the top-level
     // program.
-    let canonicalized = activate_interface_declarations(canonicalized, path, &|_| true);
+    let canonicalized = activate_interface_declarations(canonicalized, path, true, &|_| true);
     Ok((canonicalized, nested_includes, declaration_sources))
 }
 
@@ -2623,7 +2623,9 @@ pub fn activate_entry_interface_declarations(program: Program, entry_path: &Path
     // true for an interface PHP never declared.
     let mut activated: HashSet<String> = HashSet::default();
     collect_activated_class_like_names(&program, &mut activated);
-    activate_interface_declarations(program, entry_path, &|name| {
+    // Only interfaces: the entry's own classes run where php declares them, and an event there
+    // would root every one of them against declaration pruning.
+    activate_interface_declarations(program, entry_path, false, &|name| {
         !activated.contains(&crate::names::php_symbol_key(name))
     })
 }
@@ -2662,6 +2664,7 @@ fn collect_activated_class_like_names(program: &[Stmt], out: &mut HashSet<String
 fn activate_interface_declarations(
     program: Program,
     path: &Path,
+    classes_too: bool,
     accept: &dyn Fn(&str) -> bool,
 ) -> Program {
     use crate::parser::ast::ClassLikeKind;
@@ -2672,7 +2675,7 @@ fn activate_interface_declarations(
         // A class, trait or enum of an autoloaded file is declared when the autoloader includes
         // the file; its event follows the declaration. (An interface is bound where it is
         // written, or ahead of the file for one that extends nothing, as below.)
-        let other_kind = match &stmt.kind {
+        let other_kind = if !classes_too { None } else { match &stmt.kind {
             // An alias a retained `class_alias()` call declares rises where the call runs
             // (`ir_lower::expr::lower_expr`), not after the synthesized declaration.
             StmtKind::ClassDecl { name, doc_comment, .. }
@@ -2684,7 +2687,7 @@ fn activate_interface_declarations(
             StmtKind::TraitDecl { name, .. } => Some((name.clone(), ClassLikeKind::Trait)),
             StmtKind::EnumDecl { name, .. } => Some((name.clone(), ClassLikeKind::Enum)),
             _ => None,
-        };
+        } };
         if let Some((name, kind)) = other_kind {
             let declared_at = stmt.span;
             let eligible = accept(name.trim_start_matches('\\')) && declared_at != crate::span::Span::dummy();

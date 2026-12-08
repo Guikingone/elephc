@@ -219,10 +219,11 @@ pub(in crate::codegen) fn emit_invoker_called_in_routine(emitter: &mut Emitter, 
     emitter.label_global(INVOKER_CALLED_IN);
     match emitter.target.arch {
         Arch::AArch64 => {
-            emitter.instruction(&format!("tbz {flag}, #0, {done}"));            // a builtin-invoked callback names no call site
+            emitter.instruction(&format!("tst {flag}, #3"));                       // the language-call bit, or the array kind that carries the warning bit alone
+            emitter.instruction(&format!("b.eq {done}"));                      // a builtin-invoked callback names no call site
         }
         Arch::X86_64 => {
-            emitter.instruction(&format!("test {flag}, 1"));                    // a builtin-invoked callback names no call site
+            emitter.instruction(&format!("test {flag}, 3"));                    // the language-call bit, or the array kind that carries the warning bit alone
             emitter.instruction(&format!("jz {done}"));                         // leave the message as it is
         }
     }
@@ -290,7 +291,7 @@ fn emit_called_in_clause(emitter: &mut Emitter, descriptor_offset: Option<usize>
         match emitter.target.arch {
             Arch::AArch64 => {
                 emitter.instruction(&format!("and {kind}, {kind}, #{CALLABLE_DESC_KIND_MASK}")); // the descriptor kind
-                emitter.instruction(&format!("bic {scratch}, {flag}, #1"));     // the flag without the language-call bit
+                emitter.instruction(&format!("bic {scratch}, {flag}, #3"));     // the flag without the call-site bits
                 emitter.instruction(&format!("cmp {kind}, #{CALLABLE_DESC_KIND_BUILTIN}")); // an internal function?
                 emitter.instruction(&format!("csel {flag}, {scratch}, {flag}, eq")); // internal: no call site
                 emitter.instruction(&format!("cmp {kind}, #{CALLABLE_DESC_KIND_EXTERN}")); // an extern function?
@@ -299,7 +300,7 @@ fn emit_called_in_clause(emitter: &mut Emitter, descriptor_offset: Option<usize>
             Arch::X86_64 => {
                 emitter.instruction(&format!("and {kind}, {CALLABLE_DESC_KIND_MASK}")); // the descriptor kind
                 emitter.instruction(&format!("mov {scratch}, {flag}"));         // copy the flag
-                emitter.instruction(&format!("and {scratch}, -2"));             // without the language-call bit
+                emitter.instruction(&format!("and {scratch}, -4"));             // without the call-site bits
                 emitter.instruction(&format!("cmp {kind}, {CALLABLE_DESC_KIND_BUILTIN}")); // an internal function?
                 emitter.instruction(&format!("cmove {flag}, {scratch}"));       // internal: no call site
                 emitter.instruction(&format!("cmp {kind}, {CALLABLE_DESC_KIND_EXTERN}")); // an extern function?
