@@ -1097,9 +1097,11 @@ fn subtree_declares_magic_method(
 /// is only an upper bound, so the access is decided per runtime class, by the same plan the
 /// hash-storage case uses (a declared slot there, a miss everywhere else).
 fn subtree_declares_the_slot(ctx: &FunctionContext<'_>, class_name: &str, property: &str) -> bool {
-    if matches!(
+    // Only a name the static class does not carry at all: a slot it declares but this scope may not
+    // touch (`DateTime::$timestamp` read by the comparison lowering) stays on the declared path.
+    if !matches!(
         resolve_property_name_in_current_scope(ctx, class_name, property),
-        PropertyNameResolution::Visible | PropertyNameResolution::ScopePrivate { .. }
+        PropertyNameResolution::Dynamic
     ) {
         return false;
     }
