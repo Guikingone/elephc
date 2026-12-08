@@ -120,12 +120,12 @@ managed native packages to declare. It produces no artifact, so it refuses the a
 flags (`--web`, `--emit*`, `-o/--output`, `--check`, `--source-map`, `--debug-info`,
 `--keep-symbols`, `--counters`, `--gc-stats`, the monitoring and APM flags) and shares
 every other compile flag with `build`. See [the scanner page](scanner.md) for the report
-shape and the honesty contract.
+shape, the report page screenshots and the honesty contract.
 
 | Flag | Values | Default | Description |
 |---|---|---|---|
 | `--json PATH` / `--json=PATH` | path | none | Write the machine-readable report (stable `schema_version 1`). |
-| `--html PATH` / `--html=PATH` | path | none | Write the self-contained report page (same payload, no external asset; chips/sidebar/hash filters, light and dark themes). |
+| `--html PATH` / `--html=PATH` | path | none | Write the self-contained report page (same payload, no external asset; brand header, tier view switcher, overflow menu with theme and shortcuts, per-file sidebar, expandable rows, hash filters, light and dark themes). |
 | `--fail-on KIND` / `--fail-on=KIND` | `blocking`, `stub`, `advisory` | `blocking` | Exit `2` when findings reach this severity. |
 
 ## Run command

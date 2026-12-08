@@ -77,6 +77,35 @@ same terminal policy as help and diagnostics: an interactive terminal gets the c
 glyphs, section rules and `help:` lines, while a piped or `--color=never` report is
 byte-stable and decoration-free.
 
+## Report page
+
+`--html PATH` projects the same payload into one self-contained page: styles and script
+are inline, the only image is the brand mark embedded as a data URI, and the page makes no
+network request. The header carries the entry file, the PHP profile and the scan progress,
+followed by the tier view switcher and the overflow menu.
+
+![The scan report page: brand header, tier view switcher, file sidebar and the four finding tables](../images/scan/report-page.png)
+
+The sidebar lists the include closure by file, sorted by the worst finding each file
+carries, and selects one as a filter. A finding row expands to the site's source line and
+the same `help:` hint the terminal prints; clicking the bold file name opens the full path
+in a band under it, so long paths never crowd the finding table. The bottom bar carries
+the compile command, the required `elephc native add`, the per-tier counts and the exit
+badge.
+
+![The scan report overflow menu: start over, the five views, the Auto/Light/Dark theme and the keyboard shortcuts entry](../images/scan/report-menu.png)
+
+The page follows the system theme by default; Auto, Light and Dark are also selectable from
+the menu and remembered per site.
+
+![The scan report page in the Dark theme](../images/scan/report-page-dark.png)
+
+Keyboard shortcuts match the menu: `a` all findings, `b` blockers, `u` unscannable, `s`
+stubs, `p` packages, `/` focuses the search box, `r` starts over, `?` opens the shortcut
+dialog, and `Esc` closes it or clears the active filters. Views, the picked file and the
+search box are also written to the URL hash (`#tier=…&file=…`), so a filtered report can be
+shared as a link.
+
 ## Options
 
 | Option | Description |
