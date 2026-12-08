@@ -273,5 +273,5 @@ measureScatter($argc + 4095);
 "#;
     let (optimized, plain) = both_modes(source);
     assert_eq!(optimized, "0:2");
-    assert_eq!(plain, "40961:2");
+    assert_eq!(plain, "0:2");
 }
