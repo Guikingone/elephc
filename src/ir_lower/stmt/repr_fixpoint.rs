@@ -97,6 +97,18 @@ pub(super) fn lower_for_body_at_type_fixpoint(
     );
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Number of region lowerings (speculative and real) run on this thread, for complexity tests.
+    static REGION_LOWERINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Returns how many region lowerings this thread has run since the process started.
+#[cfg(test)]
+pub(crate) fn region_lowerings() -> usize {
+    REGION_LOWERINGS.with(|count| count.get())
+}
+
 /// Lowers one region against local types that its own conversions cannot invalidate.
 fn lower_region_at_type_fixpoint(
     ctx: &mut LoweringContext<'_, '_>,
@@ -104,6 +116,11 @@ fn lower_region_at_type_fixpoint(
     may_convert: impl FnOnce(&[String]) -> bool,
     lower_once: impl Fn(&mut LoweringContext<'_, '_>),
 ) {
+    #[cfg(test)]
+    let lower_once = |ctx: &mut LoweringContext<'_, '_>| {
+        REGION_LOWERINGS.with(|count| count.set(count.get() + 1));
+        lower_once(ctx);
+    };
     if ctx.is_speculating() {
         lower_once(ctx);
         return;
