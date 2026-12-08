@@ -55,6 +55,10 @@ fn compile(dir: &Path, flags: &[&str]) -> Output {
     }
     cmd.args(flags.iter().filter(|flag| **flag != "--closed-world"));
     cmd.arg("--php-version").arg("8.5");
+    // php displays diagnostics on stdout by default and so does the compiled program; the php
+    // reference run routes them to stderr (`php_stdout`), so the program does too and stdout
+    // stays comparable byte for byte.
+    cmd.args(["--ini", "display_errors=stderr"]);
     cmd.arg(dir.join("main.php"));
     cmd.output().expect("failed to spawn elephc")
 }
