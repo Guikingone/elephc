@@ -186,3 +186,18 @@ a,b,
 "####;
     assert_eq!(out, expected.strip_prefix('\n').unwrap());
 }
+
+/// A by-reference function reached through `call_user_func_array('f', [&$x, 1])` gets an
+/// `iterable` hidden argument collector; `debug_backtrace()` inside it must still compile and
+/// list the frame (`php -n` prints `1:1`).
+#[test]
+fn test_backtrace_in_a_by_ref_function_called_by_name_with_a_keyed_tail() {
+    let out = compile_and_run(
+        r#"<?php
+function bt_inner(int &$d, int $x) { return count(debug_backtrace()); }
+$q = 1;
+echo call_user_func_array('bt_inner', [&$q, 1]), ":", bt_inner($q, 1);
+"#,
+    );
+    assert_eq!(out, "1:1");
+}

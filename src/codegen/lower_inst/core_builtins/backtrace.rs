@@ -1097,6 +1097,10 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
         let hidden_ty = ctx.local_php_type(hidden_args)?;
         let element_ty = match hidden_ty {
             PhpType::Array(element_ty) => *element_ty,
+            // A by-name call that spreads a keyed tail (`call_user_func_array('f', [&$x, 1])`)
+            // widens the collector to `iterable`: it is a list or a hash at run time, and the
+            // shared tail appender walks both as boxed Mixed entries.
+            PhpType::Iterable => PhpType::Mixed,
             other => {
                 return Err(crate::codegen::CodegenIrError::unsupported(format!(
                     "backtrace hidden argument collector PHP type {other:?}"
