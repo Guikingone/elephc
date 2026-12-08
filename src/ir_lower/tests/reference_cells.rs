@@ -288,7 +288,10 @@ unset($callback);
         let defaults = pushes.iter().copied()
             .filter(|(_, slot)| local(*slot).kind == LocalKind::HiddenTemp)
             .collect::<Vec<_>>();
-        assert_eq!(defaults.len(), 2, "{name}: both original default arrays need unwind owners");
+        // 02487b103b: a frame with an optional by-reference parameter always carries the
+        // caller's passed-argument record, a third fresh array the call owns until it returns.
+        assert_eq!(defaults.len(), 3,
+            "{name}: both original default arrays and the passed-argument record need unwind owners");
         let results = pushes.iter().copied()
             .filter(|(_, slot)| local(*slot).kind == LocalKind::OwnedTemp
                 && local(*slot).php_type.codegen_repr() == crate::types::PhpType::Callable)

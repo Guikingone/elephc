@@ -219,7 +219,9 @@ walkDeclared(["outer" => ["leaf" => 1], 2]);
         // `array_walk()` / `array_walk_recursive()` are AST preludes (`array_walk_prelude`): each
         // call site is a direct call of the helper, which takes the receiver by reference and
         // separates it itself, so the old `__rt_array_cell_ensure_unique` + `__rt_array_walk_boxed`
-        // pair is gone from the caller. Two plain walks and one recursive walk remain.
+        // pair is gone from the caller. Two plain walks and one recursive walk remain. Since
+        // eee6f63087 an operand held in boxed storage (a local walked by reference) takes the
+        // `_dynamic` walker, which dispatches array/object/Traversable at run time.
         let call = if target == "linux-x86_64" { "call" } else { "bl" };
         let label = "_fn_walkDeclared:";
         let start = asm.find(label).unwrap_or_else(|| panic!("{target}: {asm}"));
@@ -229,8 +231,8 @@ walkDeclared(["outer" => ["leaf" => 1], 2]);
             let wanted = format!("{call} {symbol}");
             body.lines().filter(|line| line.trim() == wanted).count()
         };
-        assert_eq!(count("_fn__u__u_elephc_u_array_u_walk"), 2, "{target}: {body}");
-        assert_eq!(count("_fn__u__u_elephc_u_array_u_walk_u_recursive"), 1, "{target}: {body}");
+        assert_eq!(count("_fn__u__u_elephc_u_array_u_walk_u_dynamic"), 2, "{target}: {body}");
+        assert_eq!(count("_fn__u__u_elephc_u_array_u_walk_u_recursive_u_dynamic"), 1, "{target}: {body}");
     }
 }
 
@@ -1150,6 +1152,15 @@ echo implode(',', $bag->items);
                         }
                     }
                 }
+                // A boxed sort goes through the `__elephc_zs_sorted` helper (php's own zend_sort
+                // order) rather than the native `Usort` runtime call; both end in a private working
+                // array that the call publishes back.
+                if inst.op == Op::Call && matches!(inst.immediate, Some(Immediate::Data(data))
+                    if module.data.function_names.get(data.as_raw() as usize)
+                        .is_some_and(|name| name == "__elephc_zs_sorted"))
+                {
+                    sorts += 1;
+                }
                 if matches!(inst.immediate,
                     Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(RuntimeFnId::Usort)
                         | RuntimeCallTarget::ProfiledFunction { target: RuntimeFnId::Usort, .. })))
@@ -1170,17 +1181,18 @@ echo implode(',', $bag->items);
         crate::ir::validate_function(&wrapper).unwrap();
         assert!(wrapper.instructions.iter().any(|inst| inst.op == Op::TryPushHandler), "{name}");
         assert!(wrapper.instructions.iter().any(|inst| inst.op == Op::CatchBind), "{name}");
-        let wrapper_sorts = wrapper.instructions.iter().filter(|inst| matches!(inst.immediate,
-            Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(RuntimeFnId::Usort)
-                | RuntimeCallTarget::ProfiledFunction { target: RuntimeFnId::Usort, .. }))
-        )).collect::<Vec<_>>();
-        assert_eq!(wrapper_sorts.len(), 1, "{name}");
-        assert_eq!(wrapper.value(wrapper_sorts[0].operands[0]).unwrap().php_type,
-            PhpType::Array(Box::new(PhpType::Mixed)), "{name}");
+        // The boxed wrapper sorts through the zend_sort order helper, like the call sites above.
+        let wrapper_sorts = wrapper.instructions.iter().filter(|inst| inst.op == Op::Call
+            && matches!(inst.immediate, Some(Immediate::Data(data))
+                if module.data.function_names.get(data.as_raw() as usize)
+                    .is_some_and(|name| name == "__elephc_zs_sorted"))
+        ).count();
+        assert_eq!(wrapper_sorts, 1, "{name}");
         let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
-        assert!(assembly.contains("__rt_usort"), "{name}");
-        assert!(assembly.contains("__rt_array_ensure_unique"), "{name}");
+        assert!(assembly.contains("__elephc_zs_sorted"), "{name}: the sort goes through the zend_sort helper");
+        // Separation of the private working array now lives inside the zend_sort helper, so the
+        // call sites no longer reference `__rt_array_ensure_unique` themselves.
         assert!(assembly.contains("usort(): Argument #1 ($array) must be of type array"), "{name}");
     }
 }
@@ -1282,9 +1294,12 @@ echo count(projectPhpArray([$argc])), count(projectPhpArray(["key" => $argc]));
         assert!(assembly.contains("__rt_mixed_unbox"), "{name}");
         // A boxed array (packed or hash) is first detached into an owned hash by
         // `__rt_mixed_to_owned_hash` (lowering of `array_values` in `codegen/lower_inst/arrays.rs`),
-        // and the values are then walked with `__rt_hash_iter_next_value`.
+        // and the entries are then walked with `__rt_hash_iter_next`; since 10159dd6d6 each one
+        // reaches the list through `__rt_ref_marker_from_hash_cell`, so a reference entry keeps
+        // its shared cell as php's array_values does.
         assert!(assembly.contains("__rt_mixed_to_owned_hash"), "{name}");
-        assert!(assembly.contains("__rt_hash_iter_next_value"), "{name}");
+        assert!(assembly.contains("__rt_hash_iter_next"), "{name}");
+        assert!(assembly.contains("__rt_ref_marker_from_hash_cell"), "{name}");
     }
 }
 

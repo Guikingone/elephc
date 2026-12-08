@@ -305,13 +305,23 @@ echo get_class($object), ":", get_parent_class($object);
         })
         .collect();
     assert_eq!(calls.len(), 2, "{target}: both Mixed operands must use the eval bridge");
+    // get_class() is a plain string: the bridge string is detached, then its cell released.
+    // get_parent_class() is `string|false` (f747fc2b69): its boxed bridge result is handed to the
+    // result as is, and the `Op::Release` asserted above retires it.
+    let (mut detached, mut transferred) = (0, 0);
     for (offset, _) in calls {
         let path = asm[offset..].split("eval_object_class_non_object").next().unwrap();
-        let persist = path.find("__rt_str_persist").expect("detach bridge string");
-        let release = path.find("__rt_decref_mixed").expect("release bridge result cell");
-        assert!(persist < release, "{target}: keep the copied bytes before releasing the cell");
         assert!(!path.contains("__rt_mixed_box_bool"), "{target}: class names are not booleans");
+        if let Some(persist) = path.find("__rt_str_persist") {
+            let release = path.find("__rt_decref_mixed").expect("release bridge result cell");
+            assert!(persist < release, "{target}: keep the copied bytes before releasing the cell");
+            detached += 1;
+        } else {
+            assert!(!path.contains("__rt_decref_mixed"), "{target}: a transferred cell is not released here");
+            transferred += 1;
+        }
     }
+    assert_eq!((detached, transferred), (1, 1), "{target}: one detached string, one boxed transfer");
 }
 
 /// Gives each supported target its own unchanged nextest timeout budget.

@@ -34,7 +34,8 @@ echo count(mergeOperandDescriptor($callback, [$argc], ["key" => $argc]));
         // extracted operand (the pack) instead of two merge inputs; it keeps the same discipline:
         // its own owner slot, registered before the call and detached then retired once after.
         let helper = module.data.function_names.iter()
-            .position(|name| name.contains("__elephc_array_merge_gradual_only_spread"))
+            // The by-reference twin `..._only_spread_refs` (d96949befd) shares the prefix.
+            .position(|name| name == "__elephc_array_merge_gradual_only_spread")
             .expect("the gradual merge helper must be declared");
         let (call_index, call) = wrapper.instructions.iter().enumerate().find(|(_, inst)| {
             inst.op == Op::Call

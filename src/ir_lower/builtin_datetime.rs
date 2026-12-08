@@ -45,6 +45,16 @@ fn is_builtin_datetime_class(name: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(name))
 }
 
+/// Whether lowering emitted a method body owned by a builtin date/time class.
+///
+/// Only those bodies (the `new static` factories) add constructor sites after the first thunk
+/// sweep, so a program without one skips the second sweep and its walk of the function table.
+pub(super) fn module_lowered_builtin_datetime_methods(module: &Module) -> bool {
+    module.functions.iter().any(|function| {
+        function.name.split_once("::").is_some_and(|(owner, _)| is_builtin_datetime_class(owner))
+    })
+}
+
 /// Returns the normalized builtin date/time class or descendant named by `ty`, if any.
 ///
 /// Accepts a concrete `Object(Class)` receiver as well as nullable/union receivers such as
