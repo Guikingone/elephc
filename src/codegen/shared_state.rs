@@ -111,6 +111,9 @@ type InstanceDescriptorMap =
     crate::fast_hash::FastMap<u64, Vec<RuntimeInstanceMethodDescriptorCacheEntry>>;
 mod module_runtime;
 mod module_callables;
+mod module_facts;
+#[cfg(test)]
+pub(crate) use module_facts::{CHUNKS_MERGED, LAST_FACT_BUILDS};
 
 /// Optional runtime families discovered while codegen lowers synthetic EIR functions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,32 +133,6 @@ pub(crate) struct SharedCodegenState {
     wrapper_module_held: bool,
     /// Wrappers that reached for the copy while it was held, in the order they did.
     pending_wrappers: Vec<super::lower_inst::runtime_wrappers::PendingWrapper>,
-    /// The scope-independent callable-array instance candidates; see
-    /// `instance_method_target_base`.
-    /// Every non-public static method of the module, sorted by class then method: the part of a
-    /// scope's visible static cases that does not depend on the scope. Each class scope re-sorted
-    /// every class and static method to find them.
-    /// `(class id, class name, default hash offset)` of every name-addressable class but
-    /// `stdClass`, sorted by class id: the arms a `$mixed->name` read takes for every class that
-    /// does not declare the name. Each site rebuilt them, looking every class up again.
-    /// Which instance-method targets of the base are public, and the public ones alone: a public
-    /// method is a candidate in every scope, so only the others are checked per scope.
-    instance_target_split: std::cell::OnceCell<std::sync::Arc<super::lower_inst::callables::InstanceTargetSplit>>,
-    /// Every module class's ancestors, nearest first: asked by the callable-array scope checks,
-    /// which walked the parent chain with one class-table lookup per hop at every question.
-    class_ancestors: std::cell::OnceCell<std::sync::Arc<crate::fast_hash::FastMap<String, Vec<String>>>>,
-    /// Every by-reference physical method implementation, by method key: `entries` asked it of
-    /// every class of the module at every resolved method call.
-    reference_return_index: std::cell::OnceCell<super::lower_inst::reference_return_dispatch::ReferenceReturnIndex>,
-    /// The abstract classes of the module by the method key they leave abstract: a method call site
-    /// asked every class of the module whether it was abstract and lacked the method.
-    abstract_classes_by_method: std::cell::OnceCell<crate::fast_hash::FastMap<String, Vec<String>>>,
-    /// Whether the module has enough classes with a `__set` method or a per-instance hash for a
-    /// write site to call the shared tail instead of carrying the arms itself.
-    magic_set_tail_worthwhile: std::cell::OnceCell<bool>,
-    /// `types::class_inherits_from` inverted over the module: each class name -> the classes that
-    /// inherit from it. Property plans asked it of every class of the module per question.
-    class_descendants: std::cell::OnceCell<std::sync::Arc<crate::fast_hash::FastMap<String, Vec<String>>>>,
     /// The names a `class_exists()`-family builtin can find, per builtin name: every site built
     /// and sorted the whole class table (and a constant name folded every class) again.
     class_like_names: std::cell::RefCell<
@@ -167,9 +144,6 @@ pub(crate) struct SharedCodegenState {
     pub(super) reflection_constant_values: std::cell::RefCell<
         crate::fast_hash::FastMap<(String, String, bool), Option<Box<dyn std::any::Any + Send>>>,
     >,
-    /// The classes a `new $c(…)` can name, in class-id order: every site's ladder and refusals
-    /// walk them, and sorting the class table per site was most of a site's cost.
-    pub(super) dynamic_new_aot_classes: std::cell::OnceCell<std::sync::Arc<Vec<String>>>,
     /// The dynamic-new class candidates of each `new $c(…)` arity, in class-id order: all but the
     /// site's argument types, so the sites of one arity share them
     /// (`dynamic_mixed_candidates::dynamic_new_mixed_candidates`). Type-erased: the candidate type
@@ -181,19 +155,6 @@ pub(crate) struct SharedCodegenState {
     /// a whole-program fact each site of a name asked again (`named_helper_scope`).
     named_helper_scopes: std::cell::RefCell<
         crate::fast_hash::FastMap<(bool, String), std::sync::Arc<super::lower_inst::NamedHelperScopes>>,
-    >,
-    /// How the class scopes group by their family relations for the runtime-name property helpers
-    /// (`outlined_dynamic_property::dyn_scope_groups_in`), built on first request.
-    dyn_scope_groups: std::cell::OnceCell<std::sync::Arc<super::lower_inst::DynScopeGroups>>,
-    mixed_hash_arm_base: std::cell::OnceCell<std::sync::Arc<Vec<(u64, std::sync::Arc<str>, usize)>>>,
-    non_public_static_base: std::cell::OnceCell<
-        std::sync::Arc<Vec<super::lower_inst::callables::NonPublicStaticMethod>>,
-    >,
-    /// The non-public static methods grouped for scope lookup (private by declaring class,
-    /// protected by hierarchy root), built from `non_public_static_base` on first request.
-    non_public_static_index: std::cell::OnceCell<std::sync::Arc<super::lower_inst::callables::NonPublicStaticIndex>>,
-    instance_method_target_base: std::cell::OnceCell<
-        std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>,
     >,
     /// The callable-array instance candidates of each class scope (`None` outside a class):
     /// the base filtered by the scope's visibility and private shadowing. A pure function of the
@@ -250,8 +211,6 @@ pub(crate) struct SharedCodegenState {
     merged_helper_scopes: HashSet<String>,
     /// Immutable source-body facts shared with literal-only wrapper snapshots.
     module_runtime_facts: std::cell::OnceCell<module_runtime::ModuleRuntimeFacts>,
-    /// Immutable function, extern and public include-group names shared by all contexts.
-    module_callable_index: std::cell::OnceCell<module_callables::ModuleCallableIndex>,
     /// Global symbols whose local aliases can expose a persistent boxed reference wrapper.
     global_reference_names: std::cell::OnceCell<std::collections::HashSet<String>>,
     /// Descriptor argument adapters need the shared boxed-callable normalizer.
@@ -292,6 +251,9 @@ pub(crate) struct SharedCodegenState {
     /// text, so it is not a shared access; only a miss (which emits) can defer a body. Shared by
     /// reference, not copied, because every chunk of the parallel pass starts from it.
     preset: Option<std::sync::Arc<ModulePreset>>,
+    /// The pure whole-module facts, shared with every parallel chunk through the module preset so
+    /// each is built once per module (`module_facts::ModuleFacts`).
+    facts: std::sync::Arc<module_facts::ModuleFacts>,
     runtime_builtin_wrappers: Vec<RuntimeCallWrapperCacheEntry>,
     runtime_extern_wrappers: Vec<RuntimeCallWrapperCacheEntry>,
     /// Memoized sharing decision for open Mixed callable dispatch by strictness profile.
@@ -323,31 +285,6 @@ pub(crate) struct SharedCodegenState {
     count_guard_sharing: Option<bool>,
     /// Memoized "does this module share the codegen-raised throwable", for the same reason.
     static_throw_sharing: Option<bool>,
-    /// Class and interface names by their PHP case-insensitive key, built on first use.
-    ///
-    /// `class_info_by_name` scanned every class in the module and called `php_symbol_key` — which
-    /// allocates a lowercased `String` — on EVERY entry, so one lookup cost thousands of
-    /// allocations, and property lowering calls it per access and again for each parent hop. A
-    /// sample of the codegen phase put the lookup at 11% and the allocator it feeds at 57%.
-    ///
-    /// `RefCell` because the lookup is reached through a shared `&FunctionContext`; the index is
-    /// a pure function of the module, so filling it through a shared reference changes nothing an
-    /// observer could see.
-    class_key_index: std::cell::RefCell<Option<crate::fast_hash::FastMap<String, String>>>,
-    /// Interface names by the same key, for the same reason.
-    interface_key_index: std::cell::RefCell<Option<crate::fast_hash::FastMap<String, String>>>,
-    /// The identifier-shaped literals of the module's string pool, keyed like PHP symbols: the
-    /// builtin names an open runtime string callable may still dispatch natively. A pure function
-    /// of the module, filled once per compilation (it used to live in a process-global static
-    /// keyed by the pool's address and length, which a later module could alias). Keyed by the
-    /// pool length: a wrapper's module copy only appends to the pool, so within one compilation
-    /// an equal length is an equal pool.
-    literal_builtin_gate: std::cell::RefCell<Option<(usize, std::sync::Arc<crate::fast_hash::FastSet<String>>)>>,
-    /// Trait POSITIONS in `trait_table.names` by the same key; the table is a `Vec`, so the index
-    /// stores where the name lives rather than a second copy of it.
-    trait_key_index: std::cell::RefCell<Option<crate::fast_hash::FastMap<String, usize>>>,
-    /// Enum names by the same key, for the same reason.
-    enum_key_index: std::cell::RefCell<Option<crate::fast_hash::FastMap<String, String>>>,
     /// `object_type_is_a(source, target)` answers, keyed by `source \0 target` as spelled.
     ///
     /// A typed-property guard asks it for EVERY class of the program against each declared class,
@@ -363,10 +300,6 @@ pub(crate) struct SharedCodegenState {
     /// Runtime class ids satisfying a declared class list, keyed by the list as spelled.
     compatible_class_ids_memo:
         std::cell::RefCell<crate::fast_hash::FastMap<Vec<String>, std::rc::Rc<[u64]>>>,
-    /// For every class or interface name (trimmed, ASCII-lowercased) the ids of the module's
-    /// classes that are one (`object_type_is_a`), built once. Each declared class list used to
-    /// ask that question of every class of the program.
-    is_a_index: std::cell::OnceCell<crate::fast_hash::FastMap<String, Vec<u64>>>,
     /// Every global needing shared reference-cell storage, collected in one walk of the module.
     ///
     /// `superglobals::uses_shared_ref_cell` answers for ONE name by walking every instruction of
@@ -624,6 +557,8 @@ pub(crate) struct ModulePreset {
     /// first chunk that asks computes and every other one reads.
     compatible_class_ids:
         std::sync::RwLock<crate::fast_hash::FastMap<Vec<String>, std::sync::Arc<[u64]>>>,
+    /// The pure whole-module facts of the state that built the preset, shared by every chunk.
+    facts: Option<std::sync::Arc<module_facts::ModuleFacts>>,
 }
 
 /// Reusable static descriptor template for one public instance method.
@@ -898,8 +833,8 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> super::lower_inst::callables::InstanceTargetSplit,
     ) -> std::sync::Arc<super::lower_inst::callables::InstanceTargetSplit> {
-        self.instance_target_split
-            .get_or_init(|| std::sync::Arc::new(build()))
+        self.facts
+            .get(&self.facts.instance_target_split, || std::sync::Arc::new(build()))
             .clone()
     }
 
@@ -908,12 +843,12 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> crate::fast_hash::FastMap<String, Vec<String>>,
     ) -> &crate::fast_hash::FastMap<String, Vec<String>> {
-        self.class_ancestors.get_or_init(|| std::sync::Arc::new(build()))
+        &**self.facts.get(&self.facts.class_ancestors, || std::sync::Arc::new(build()))
     }
 
     /// Whether the shared magic-set tail pays off, decided once by `build`; see the field.
     pub(super) fn magic_set_tail_worthwhile(&self, build: impl FnOnce() -> bool) -> bool {
-        *self.magic_set_tail_worthwhile.get_or_init(build)
+        *self.facts.get(&self.facts.magic_set_tail_worthwhile, build)
     }
 
     /// The abstract-class index, built once by `build`; see the field.
@@ -921,7 +856,7 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> crate::fast_hash::FastMap<String, Vec<String>>,
     ) -> &crate::fast_hash::FastMap<String, Vec<String>> {
-        self.abstract_classes_by_method.get_or_init(build)
+        self.facts.get(&self.facts.abstract_classes_by_method, build)
     }
 
     /// The by-reference implementation index, built once by `build`; see the field.
@@ -929,7 +864,7 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> super::lower_inst::reference_return_dispatch::ReferenceReturnIndex,
     ) -> &super::lower_inst::reference_return_dispatch::ReferenceReturnIndex {
-        self.reference_return_index.get_or_init(build)
+        self.facts.get(&self.facts.reference_return_index, build)
     }
 
     /// The class ids satisfying each class or interface name, built once by `build`; see the
@@ -938,7 +873,7 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> crate::fast_hash::FastMap<String, Vec<u64>>,
     ) -> &crate::fast_hash::FastMap<String, Vec<u64>> {
-        self.is_a_index.get_or_init(build)
+        self.facts.get(&self.facts.is_a_index, build)
     }
 
     /// Every module class's descendants, built once by `build`; see the field.
@@ -946,7 +881,7 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> crate::fast_hash::FastMap<String, Vec<String>>,
     ) -> &crate::fast_hash::FastMap<String, Vec<String>> {
-        self.class_descendants.get_or_init(|| std::sync::Arc::new(build()))
+        &**self.facts.get(&self.facts.class_descendants, || std::sync::Arc::new(build()))
     }
 
     /// The class-like names builtin `name` can find, built by `build` on first request.
@@ -968,7 +903,7 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> super::lower_inst::DynScopeGroups,
     ) -> std::sync::Arc<super::lower_inst::DynScopeGroups> {
-        self.dyn_scope_groups.get_or_init(|| std::sync::Arc::new(build())).clone()
+        self.facts.get(&self.facts.dyn_scope_groups, || std::sync::Arc::new(build())).clone()
     }
 
     /// How the scopes share the named helpers of `property`, built by `build` on first request.
@@ -992,8 +927,8 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> Vec<(u64, std::sync::Arc<str>, usize)>,
     ) -> std::sync::Arc<Vec<(u64, std::sync::Arc<str>, usize)>> {
-        self.mixed_hash_arm_base
-            .get_or_init(|| std::sync::Arc::new(build()))
+        self.facts
+            .get(&self.facts.mixed_hash_arm_base, || std::sync::Arc::new(build()))
             .clone()
     }
 
@@ -1002,8 +937,8 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> Vec<super::lower_inst::callables::NonPublicStaticMethod>,
     ) -> std::sync::Arc<Vec<super::lower_inst::callables::NonPublicStaticMethod>> {
-        self.non_public_static_base
-            .get_or_init(|| std::sync::Arc::new(build()))
+        self.facts
+            .get(&self.facts.non_public_static_base, || std::sync::Arc::new(build()))
             .clone()
     }
 
@@ -1013,8 +948,8 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> super::lower_inst::callables::NonPublicStaticIndex,
     ) -> std::sync::Arc<super::lower_inst::callables::NonPublicStaticIndex> {
-        self.non_public_static_index
-            .get_or_init(|| std::sync::Arc::new(build()))
+        self.facts
+            .get(&self.facts.non_public_static_index, || std::sync::Arc::new(build()))
             .clone()
     }
 
@@ -1022,8 +957,8 @@ impl SharedCodegenState {
         &self,
         build: impl FnOnce() -> Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>,
     ) -> std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>> {
-        self.instance_method_target_base
-            .get_or_init(|| std::sync::Arc::new(build()))
+        self.facts
+            .get(&self.facts.instance_method_target_base, || std::sync::Arc::new(build()))
             .clone()
     }
 
@@ -1102,22 +1037,10 @@ impl SharedCodegenState {
             wrapper_module: None,
             wrapper_module_held: false,
             pending_wrappers: Vec::new(),
-            instance_method_target_base: std::cell::OnceCell::new(),
-            non_public_static_base: std::cell::OnceCell::new(),
-            non_public_static_index: std::cell::OnceCell::new(),
-            mixed_hash_arm_base: std::cell::OnceCell::new(),
             class_like_names: Default::default(),
             reflection_constant_values: Default::default(),
             named_helper_scopes: Default::default(),
-            dyn_scope_groups: std::cell::OnceCell::new(),
-            dynamic_new_aot_classes: std::cell::OnceCell::new(),
             dynamic_new_class_candidates: Default::default(),
-            class_descendants: std::cell::OnceCell::new(),
-            class_ancestors: std::cell::OnceCell::new(),
-            reference_return_index: std::cell::OnceCell::new(),
-            abstract_classes_by_method: std::cell::OnceCell::new(),
-            magic_set_tail_worthwhile: std::cell::OnceCell::new(),
-            instance_target_split: std::cell::OnceCell::new(),
             instance_method_targets_by_scope: std::cell::RefCell::new(Default::default()),
             scope_inventories: std::cell::RefCell::new(Default::default()),
             scoped_static_case_entries: std::cell::RefCell::new(Default::default()),
@@ -1143,6 +1066,7 @@ impl SharedCodegenState {
             eval_registration_helper: None,
             eval_registration_preset: false,
             preset: None,
+            facts: std::sync::Arc::new(module_facts::ModuleFacts::default()),
             runtime_builtin_wrappers: Vec::new(),
             runtime_extern_wrappers: Vec::new(),
             mixed_string_sharing: [None; 2],
@@ -1154,15 +1078,9 @@ impl SharedCodegenState {
             static_throw_sharing: None,
             reflection_class_builders: Vec::new(),
             reflection_class_builders_emitted: 0,
-            class_key_index: std::cell::RefCell::new(None),
-            interface_key_index: std::cell::RefCell::new(None),
-            literal_builtin_gate: std::cell::RefCell::new(None),
-            trait_key_index: std::cell::RefCell::new(None),
-            enum_key_index: std::cell::RefCell::new(None),
             type_is_a_memo: std::cell::RefCell::new(Default::default()),
             eval_sync_global_type_memo: std::cell::RefCell::new(Default::default()),
             compatible_class_ids_memo: std::cell::RefCell::new(Default::default()),
-            is_a_index: std::cell::OnceCell::new(),
             shared_ref_cell_globals: None,
             pcntl_async_signals: None,
             pcntl_signal_handlers: None,
@@ -1184,7 +1102,6 @@ impl SharedCodegenState {
             method_call_templates: Default::default(),
             owner_call_site_facts: Default::default(),
             module_runtime_facts: std::cell::OnceCell::new(),
-            module_callable_index: std::cell::OnceCell::new(),
             global_reference_names: std::cell::OnceCell::new(),
             invoker_numeric_param_helpers: false,
             literal_property_read_helpers: None,
@@ -1648,22 +1565,13 @@ impl SharedCodegenState {
         pool_len: usize,
         build: impl FnOnce() -> crate::fast_hash::FastSet<String>,
     ) -> std::sync::Arc<crate::fast_hash::FastSet<String>> {
-        let mut cached = self.literal_builtin_gate.borrow_mut();
-        if let Some((len, set)) = cached.as_ref() {
-            if *len == pool_len {
-                return set.clone();
-            }
-        }
-        let set = std::sync::Arc::new(build());
-        *cached = Some((pool_len, set.clone()));
-        set
+        self.facts.literal_builtin_gate(pool_len, build)
     }
 
     /// Returns the module's spelling of the class whose PHP key is `key`, indexing once.
     pub(crate) fn class_name_for_key(&self, module: &Module, key: &str) -> Option<String> {
-        let mut index = self.class_key_index.borrow_mut();
-        index
-            .get_or_insert_with(|| {
+        self.facts
+            .get(&self.facts.class_key_index, || {
                 module
                     .class_infos
                     .keys()
@@ -1681,9 +1589,8 @@ impl SharedCodegenState {
 
     /// Returns the module's spelling of the interface whose PHP key is `key`, indexing once.
     pub(crate) fn interface_name_for_key(&self, module: &Module, key: &str) -> Option<String> {
-        let mut index = self.interface_key_index.borrow_mut();
-        index
-            .get_or_insert_with(|| {
+        self.facts
+            .get(&self.facts.interface_key_index, || {
                 module
                     .interface_infos
                     .keys()
@@ -1701,9 +1608,8 @@ impl SharedCodegenState {
 
     /// Returns where in `trait_table.names` the trait whose PHP key is `key` lives, indexing once.
     pub(crate) fn trait_position_for_key(&self, module: &Module, key: &str) -> Option<usize> {
-        let mut index = self.trait_key_index.borrow_mut();
-        index
-            .get_or_insert_with(|| {
+        self.facts
+            .get(&self.facts.trait_key_index, || {
                 module
                     .trait_table
                     .names
@@ -1718,9 +1624,8 @@ impl SharedCodegenState {
 
     /// Returns the module's spelling of the enum whose PHP key is `key`, indexing once.
     pub(crate) fn enum_name_for_key(&self, module: &Module, key: &str) -> Option<String> {
-        let mut index = self.enum_key_index.borrow_mut();
-        index
-            .get_or_insert_with(|| {
+        self.facts
+            .get(&self.facts.enum_key_index, || {
                 module
                     .enum_infos
                     .keys()
@@ -2279,6 +2184,7 @@ impl SharedCodegenState {
                 .get()
                 .map(|names| std::sync::Arc::new(names.clone())),
             compatible_class_ids: Default::default(),
+            facts: Some(std::sync::Arc::clone(&self.facts)),
         })
     }
 
@@ -2303,7 +2209,15 @@ impl SharedCodegenState {
         if let Some(names) = &preset.global_reference_names {
             let _ = self.global_reference_names.set((**names).clone());
         }
+        if let Some(facts) = &preset.facts {
+            self.facts = std::sync::Arc::clone(facts);
+        }
         self.preset = Some(std::sync::Arc::clone(preset));
+    }
+
+    /// The pure whole-module facts, shared with every parallel chunk.
+    pub(in crate::codegen) fn facts(&self) -> &module_facts::ModuleFacts {
+        &self.facts
     }
 
     /// Returns a previously emitted synthetic builtin wrapper for the same signature.

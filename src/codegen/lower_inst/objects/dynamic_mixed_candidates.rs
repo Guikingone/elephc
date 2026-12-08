@@ -126,9 +126,9 @@ fn dynamic_new_mixed_class_candidates(
 
 /// The classes a `new $c(…)` can name, in class-id order, sorted once per module.
 fn dynamic_new_aot_classes(ctx: &FunctionContext<'_>) -> std::sync::Arc<Vec<String>> {
-    ctx.shared
-        .dynamic_new_aot_classes
-        .get_or_init(|| {
+    let facts = ctx.shared.facts();
+    facts
+        .get(&facts.dynamic_new_aot_classes, || {
             let mut sorted = ctx
                 .module
                 .class_infos

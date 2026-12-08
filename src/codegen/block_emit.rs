@@ -1030,7 +1030,11 @@ fn emit_bodies_in_parallel<'a>(
             while let Some(output) = pending.remove(&next_merge) {
                 next_merge += 1;
                 match output {
-                    Ok(output) if failure.is_none() => merge(output),
+                    Ok(output) if failure.is_none() => {
+                        #[cfg(test)]
+                        super::shared_state::CHUNKS_MERGED.with(|chunks| chunks.set(chunks.get() + 1));
+                        merge(output)
+                    }
                     Ok(_) => {}
                     Err(error) => {
                         failure.get_or_insert(error);
