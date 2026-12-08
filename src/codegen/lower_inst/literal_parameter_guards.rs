@@ -142,6 +142,7 @@ pub(in crate::codegen) fn refuse_invoker_argument_static(
     emitter: &mut Emitter,
     data: &mut DataSection,
     descriptor_offset: Option<usize>,
+    names_call_site: bool,
     prefix: &str,
     type_name: &str,
 ) {
@@ -149,21 +150,25 @@ pub(in crate::codegen) fn refuse_invoker_argument_static(
     let (ptr_reg, len_reg) = abi::string_result_regs(emitter);
     abi::emit_symbol_address(emitter, ptr_reg, &label);
     abi::emit_load_int_immediate(emitter, len_reg, len as i64);
-    refuse_invoker_argument_loaded(emitter, data, descriptor_offset, prefix);
+    refuse_invoker_argument_loaded(emitter, data, descriptor_offset, names_call_site, prefix);
 }
 
 /// Throws a descriptor-named argument `TypeError` for the type name in the string result
 /// registers (see [`refuse_invoker_argument_static`]).
 ///
-/// Without a descriptor offset, `prefix` already starts with the callee name.
+/// Without a descriptor offset, `prefix` already starts with the callee name, and
+/// `names_call_site` selects whether the `called in` clause may follow it.
 pub(in crate::codegen) fn refuse_invoker_argument_loaded(
     emitter: &mut Emitter,
     data: &mut DataSection,
     descriptor_offset: Option<usize>,
+    names_call_site: bool,
     prefix: &str,
 ) {
     match descriptor_offset {
-        Some(offset) => refuse_loaded_type(emitter, data, offset, ArgumentPrefix::Static(prefix)),
+        Some(offset) => refuse_loaded_type_with_site(
+            emitter, data, offset, ArgumentPrefix::Static(prefix), names_call_site,
+        ),
         None => {
             let (ptr, len) = abi::string_result_regs(emitter);
             let (right_ptr, right_len) = super::runtime_class_messages::concat_right_operand_regs(emitter);
@@ -172,7 +177,10 @@ pub(in crate::codegen) fn refuse_invoker_argument_loaded(
             abi::emit_symbol_address(emitter, right_ptr, &given);
             abi::emit_load_int_immediate(emitter, right_len, given_len as i64);
             abi::emit_call_label(emitter, "__rt_concat");
-            emit_called_in_clause(emitter, None);
+            // An internal method's TypeError ends at `given`: php names a call site for user code only.
+            if names_call_site {
+                emit_called_in_clause(emitter, None);
+            }
             let (prefix_label, prefix_len) = data.add_string(prefix.as_bytes());
             abi::emit_reg_move(emitter, right_ptr, ptr);
             abi::emit_reg_move(emitter, right_len, len);
@@ -333,13 +341,27 @@ fn refuse_loaded_type(
     descriptor_offset: usize,
     prefix: ArgumentPrefix<'_>,
 ) {
+    refuse_loaded_type_with_site(emitter, data, descriptor_offset, prefix, true);
+}
+
+/// [`refuse_loaded_type`] with the call-site clause optional: an internal method's `TypeError`
+/// ends at `given` whatever its descriptor kind, so its invoker passes `names_call_site` false.
+fn refuse_loaded_type_with_site(
+    emitter: &mut Emitter,
+    data: &mut DataSection,
+    descriptor_offset: usize,
+    prefix: ArgumentPrefix<'_>,
+    names_call_site: bool,
+) {
     let (ptr, len) = abi::string_result_regs(emitter);
     let (right_ptr, right_len) = super::runtime_class_messages::concat_right_operand_regs(emitter);
     let (given, given_len) = data.add_string(b" given");
     abi::emit_symbol_address(emitter, right_ptr, &given);
     abi::emit_load_int_immediate(emitter, right_len, given_len as i64);
     abi::emit_call_label(emitter, "__rt_concat");
-    emit_called_in_clause(emitter, Some(descriptor_offset));
+    if names_call_site {
+        emit_called_in_clause(emitter, Some(descriptor_offset));
+    }
 
     abi::emit_reg_move(emitter, right_ptr, ptr);
     abi::emit_reg_move(emitter, right_len, len);
