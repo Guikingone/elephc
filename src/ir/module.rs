@@ -408,6 +408,7 @@ struct FactCache {
     dispatch_groups:
         FactCell<Vec<crate::ir::function_variants::FunctionVariantLabel>>,
     function_indexes_by_key: FactCell<crate::fast_hash::FastMap<String, usize>>,
+    user_callable_entries: FactCell<UserCallableEntries>,
     #[cfg(test)]
     functions_or_closures_by_key:
         FactCell<crate::fast_hash::FastMap<String, usize>>,
@@ -428,6 +429,19 @@ struct FactCache {
     gc_timing: FactCell<bool>,
     pcntl_async_signals: FactCell<bool>,
     pcntl_signal: FactCell<bool>,
+}
+
+/// The user functions a runtime string callable can name, in dispatch-table order, with a key
+/// index so a narrowed candidate set reads only its own entries.
+#[derive(Debug, Default)]
+pub(crate) struct UserCallableEntries {
+    /// `(name the function is offered under, index into functions, builtin the function wraps)`
+    /// sorted by the offered name; a wrapper of a builtin a compiled function already carries is
+    /// left out.
+    pub(crate) entries: Vec<(String, usize, Option<String>)>,
+    /// Folded name each entry answers to (the wrapped builtin's, else its own) -> positions in
+    /// `entries`.
+    pub(crate) by_key: crate::fast_hash::FastMap<String, Vec<usize>>,
 }
 
 /// Folded name -> the first name, in iteration order, that folds to it.
@@ -836,6 +850,14 @@ impl Module {
         build: impl Fn() -> crate::fast_hash::FastMap<String, usize>,
     ) -> std::sync::Arc<crate::fast_hash::FastMap<String, usize>> {
         self.cached_fact(&self.fact_cache.function_indexes_by_key, build)
+    }
+
+    /// The functions a runtime string callable can name, built once per module shape.
+    pub(crate) fn user_callable_entries(
+        &self,
+        build: impl Fn() -> UserCallableEntries,
+    ) -> std::sync::Arc<UserCallableEntries> {
+        self.cached_fact(&self.fact_cache.user_callable_entries, build)
     }
 
     /// The first function, then closure, whose PHP name folds to `key` (`php_symbol_key` of the

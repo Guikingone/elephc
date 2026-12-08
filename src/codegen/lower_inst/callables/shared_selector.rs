@@ -184,18 +184,22 @@ pub(super) fn scope_only_static_cases(
     if let Some(found) = inventory.as_ref().and_then(|inventory| inventory.only_statics.get()) {
         return found.clone();
     }
-    let public = runtime_static_method_descriptor_cases_with_scope(ctx, candidate_names, false);
-    let public_names = public
-        .iter()
-        .map(|existing| &existing.case.php_name)
-        .collect::<crate::fast_hash::FastSet<_>>();
-    let only = std::sync::Arc::new(
-        runtime_static_method_descriptor_cases_with_scope(ctx, candidate_names, true)
+    let only = if candidate_names.is_none() {
+        std::sync::Arc::new(build_scope_only_static_cases(ctx))
+    } else {
+        let public = runtime_static_method_descriptor_cases_with_scope(ctx, candidate_names, false);
+        let public_names = public
             .iter()
-            .filter(|case| !public_names.contains(&case.case.php_name))
-            .cloned()
-            .collect::<Vec<_>>(),
-    );
+            .map(|existing| &existing.case.php_name)
+            .collect::<crate::fast_hash::FastSet<_>>();
+        std::sync::Arc::new(
+            runtime_static_method_descriptor_cases_with_scope(ctx, candidate_names, true)
+                .iter()
+                .filter(|case| !public_names.contains(&case.case.php_name))
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+    };
     if let Some(inventory) = inventory {
         let _ = inventory.only_statics.set(only.clone());
     }
