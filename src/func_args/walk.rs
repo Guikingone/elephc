@@ -72,6 +72,9 @@ pub(super) struct Rewriter {
     next_scope_opts_out_of_capture: bool,
     /// Set for the one scope about to be walked when its ABI may carry the count-only argc.
     next_scope_count_only: bool,
+    /// Local names of functions that belong to a conditional variant group: one call convention
+    /// serves every variant, so none of them may take the count-only argc.
+    variant_function_names: HashSet<String>,
     /// True for the backtrace detector, which must not walk compiler-injected prelude bodies.
     detect_only: bool,
 }
@@ -88,6 +91,7 @@ impl Rewriter {
             capture_opt_outs: HashMap::default(),
             next_scope_opts_out_of_capture: false,
             next_scope_count_only: false,
+            variant_function_names: HashSet::default(),
             detect_only: false,
         }
     }
@@ -103,6 +107,46 @@ impl Rewriter {
     /// Installs the method families that frame capture must skip (see `method_families`).
     pub(super) fn set_capture_opt_outs(&mut self, opt_outs: HashMap<String, HashSet<(String, bool)>>) {
         self.capture_opt_outs = opt_outs;
+    }
+
+    /// Records the local names of every function that belongs to a variant group, so the walk
+    /// leaves their shared call convention without the count-only argc (a narrower variant
+    /// called through the widest variant's convention would read a surplus argument as its count).
+    ///
+    /// Two sources: the include-loaded groups the resolver already built, and a name declared
+    /// more than once in the program (each conditional declaration is a variant the later
+    /// conditional-binding pass groups).
+    pub(super) fn set_variant_function_names(&mut self, program: &[Stmt]) {
+        fn collect(
+            stmts: &[Stmt],
+            seen: &mut HashSet<String>,
+            variants: &mut HashSet<String>,
+        ) {
+            for stmt in stmts {
+                match &stmt.kind {
+                    StmtKind::FunctionVariantGroup { variants: names, .. } => {
+                        for variant in names {
+                            let local = variant.rsplit('\\').next().unwrap_or(variant);
+                            variants.insert(local.to_string());
+                        }
+                    }
+                    StmtKind::FunctionDecl { name, .. } => {
+                        if !seen.insert(name.clone()) {
+                            variants.insert(name.clone());
+                        }
+                    }
+                    kind => {
+                        for (body, _) in crate::conditional_functions::child_bodies(kind, false) {
+                            collect(body, seen, variants);
+                        }
+                    }
+                }
+            }
+        }
+        let mut seen = HashSet::default();
+        let mut variants = HashSet::default();
+        collect(program, &mut seen, &mut variants);
+        self.variant_function_names = variants;
     }
 
     /// Consumes the rewriter and returns every diagnostic collected during the walk.
@@ -313,7 +357,9 @@ impl Rewriter {
                 let saw_before = self.saw_backtrace;
                 // A compiler-internal helper is called by synthesized wrappers with the arguments
                 // they hold, never with a source argument count.
-                self.next_scope_count_only = !self.detect_only && !name.starts_with("__elephc_");
+                self.next_scope_count_only = !self.detect_only
+                    && !name.starts_with("__elephc_")
+                    && !self.variant_function_names.contains(name.as_str());
                 self.walk_function_scope(
                     label,
                     params,

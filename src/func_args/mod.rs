@@ -141,6 +141,7 @@ fn desugar_on_compiler_stack(program: Program) -> Result<Program, CompileError> 
         return Ok(program);
     }
     let mut rewriter = walk::Rewriter::new(capture_all_frames, rewrite_introspection);
+    rewriter.set_variant_function_names(&program);
     if capture_all_frames {
         rewriter.set_capture_opt_outs(method_families::capture_all_opt_outs(&program));
     }
