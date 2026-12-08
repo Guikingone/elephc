@@ -57,7 +57,9 @@ mod scope_probe;
 mod selector_tables;
 mod shared_selector;
 use scope::{factory_method_visible, inherits_lexical_private_static};
-pub(in crate::codegen) use scope_probe::emit_scope_is_callable_probe;
+pub(in crate::codegen) use scope_probe::{
+    emit_scope_is_callable_probe, emit_scope_match_helper, emit_scope_stamp_helper,
+};
 pub(in crate::codegen) use shared_selector::{emit_pending_callable_selectors, SharedCallableSelectorKey};
 use shared_selector::SelectorPolicy;
 
