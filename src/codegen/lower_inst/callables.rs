@@ -4625,36 +4625,70 @@ fn scope_private_method_overrides(
 /// same receiver class and method, so the order between distinct rows does not change a match.
 /// The instance candidates of [`scoped_array_descriptor_inventory`] alone: the calling scope decides which
 /// methods an instance callable array may name, public ones first.
+///
+/// Built once per scope (the order is a stable partition, linear in the list) and shared by every
+/// site of it.
 fn scoped_array_instance_targets(
     ctx: &FunctionContext<'_>,
-) -> Vec<RuntimeArrayInstanceMethodTarget> {
+) -> std::sync::Arc<Vec<RuntimeArrayInstanceMethodTarget>> {
     let public_instance = runtime_array_instance_method_targets_with_scope(ctx, false);
     if ctx.lexical_class().is_none() {
-        return public_instance.to_vec();
+        return public_instance;
     }
-    let mut instance = runtime_array_instance_method_targets_with_scope(ctx, true).to_vec();
-    instance.sort_by_key(|target| {
-        !public_instance.iter().any(|public| shared_selector::same_instance_target(public, target))
-    });
-    instance
+    let inventory = ctx.shared.scope_inventory(ctx.lexical_class());
+    inventory
+        .sorted_instance
+        .get_or_init(|| {
+            let scoped = runtime_array_instance_method_targets_with_scope(ctx, true);
+            std::sync::Arc::new(public_first_instance(&public_instance, &scoped))
+        })
+        .clone()
 }
 
+/// `scoped` reordered so the targets `public` also holds come first, each half in its own order.
+fn public_first_instance(
+    public: &[RuntimeArrayInstanceMethodTarget],
+    scoped: &[RuntimeArrayInstanceMethodTarget],
+) -> Vec<RuntimeArrayInstanceMethodTarget> {
+    let public_keys = public
+        .iter()
+        .map(|target| (target.class_id, &*target.method_key, &*target.impl_class))
+        .collect::<crate::fast_hash::FastSet<_>>();
+    let (mut ordered, rest): (Vec<_>, Vec<_>) = scoped.iter().cloned().partition(|target| {
+        public_keys.contains(&(target.class_id, &*target.method_key, &*target.impl_class))
+    });
+    ordered.extend(rest);
+    ordered
+}
+
+/// The scope's instance and static candidates, each list built once per scope.
 fn scoped_array_descriptor_inventory(
     ctx: &mut FunctionContext<'_>,
-) -> (Vec<RuntimeArrayInstanceMethodTarget>, Vec<callable_dispatch::RuntimeStaticMethodCallableCase>) {
-    let public_instance = runtime_array_instance_method_targets_with_scope(ctx, false);
+) -> (
+    std::sync::Arc<Vec<RuntimeArrayInstanceMethodTarget>>,
+    std::sync::Arc<Vec<callable_dispatch::RuntimeStaticMethodCallableCase>>,
+) {
     let public_static = runtime_static_method_descriptor_cases(ctx, None);
     if ctx.lexical_class().is_none() {
-        return (public_instance.to_vec(), public_static.to_vec());
+        return (runtime_array_instance_method_targets_with_scope(ctx, false), public_static);
     }
-    let mut instance = runtime_array_instance_method_targets_with_scope(ctx, true).to_vec();
-    instance.sort_by_key(|target| {
-        !public_instance.iter().any(|public| shared_selector::same_instance_target(public, target))
-    });
-    let mut statics = runtime_static_method_descriptor_cases_with_scope(ctx, None, true).to_vec();
-    statics.sort_by_key(|case| {
-        !public_static.iter().any(|public| public.case.php_name == case.case.php_name)
-    });
+    let instance = scoped_array_instance_targets(ctx);
+    let inventory = ctx.shared.scope_inventory(ctx.lexical_class());
+    if let Some(statics) = inventory.sorted_statics.get() {
+        return (instance, statics.clone());
+    }
+    let scoped = runtime_static_method_descriptor_cases_with_scope(ctx, None, true);
+    let public_names = public_static
+        .iter()
+        .map(|case| &case.case.php_name)
+        .collect::<crate::fast_hash::FastSet<_>>();
+    let (mut ordered, rest): (Vec<_>, Vec<_>) = scoped
+        .iter()
+        .cloned()
+        .partition(|case| public_names.contains(&case.case.php_name));
+    ordered.extend(rest);
+    let statics = std::sync::Arc::new(ordered);
+    let _ = inventory.sorted_statics.set(statics.clone());
     (instance, statics)
 }
 
@@ -4914,6 +4948,24 @@ fn runtime_static_method_descriptor_cases(
 
 /// Builds static cases without sharing scope-specific candidate inventories.
 fn runtime_static_method_descriptor_cases_with_scope(
+    ctx: &mut FunctionContext<'_>, candidate_names: Option<&[String]>, scoped: bool,
+) -> std::sync::Arc<Vec<callable_dispatch::RuntimeStaticMethodCallableCase>> {
+    // The scoped inventory is a function of the calling scope: built once per scope, not at every
+    // callable-array site of it.
+    if scoped && candidate_names.is_none() {
+        let inventory = ctx.shared.scope_inventory(ctx.lexical_class());
+        if let Some(found) = inventory.scoped_statics.get() {
+            return found.clone();
+        }
+        let built = build_runtime_static_method_descriptor_cases(ctx, None, true);
+        let _ = inventory.scoped_statics.set(built.clone());
+        return built;
+    }
+    build_runtime_static_method_descriptor_cases(ctx, candidate_names, scoped)
+}
+
+/// Builds the static cases of `runtime_static_method_descriptor_cases_with_scope` for one asker.
+fn build_runtime_static_method_descriptor_cases(
     ctx: &mut FunctionContext<'_>, candidate_names: Option<&[String]>, scoped: bool,
 ) -> std::sync::Arc<Vec<callable_dispatch::RuntimeStaticMethodCallableCase>> {
     if let Some(cases) = (!scoped).then(|| ctx
@@ -5285,6 +5337,14 @@ fn build_static_method_descriptor_case(
         {
             return Some(case);
         }
+        // A scope-reachable (non-public) method has one wrapper, invoker and descriptor for the
+        // whole program, not one per asking scope and site.
+        let scoped_key = format!("{}|{}", php_name, impl_class);
+        if scoped {
+            if let Some(case) = ctx.shared.scoped_static_case(&scoped_key) {
+                return Some(case);
+            }
+        }
         let Ok(entry_label) = emit_static_method_descriptor_entry_wrapper(
             ctx,
             impl_class,
@@ -5329,7 +5389,11 @@ fn build_static_method_descriptor_case(
             method_name,
             case,
         };
-        if !scoped { ctx.shared.cache_runtime_static_method_descriptor_case(&static_case); }
+        if !scoped {
+            ctx.shared.cache_runtime_static_method_descriptor_case(&static_case);
+        } else {
+            ctx.shared.cache_scoped_static_case(scoped_key, &static_case);
+        }
         Some(static_case)
     }
 }

@@ -1106,3 +1106,52 @@ fn test_scope_is_callable_probe_is_shared_per_scope() {
         assert!(per_site < 40_000, "{target}: {per_site} assembly bytes per probing closure");
     }
 }
+
+/// Source of a class with `methods` private, public and protected-static methods whose `run()`
+/// calls a runtime `[$this, 'qN']` callable array (an `array<mixed>`) at `sites` call sites.
+fn many_mixed_callable_array_sites(sites: usize, methods: usize) -> String {
+    let mut source = String::from("<?php\nclass Many {\n");
+    for i in 1..=methods {
+        source.push_str(&format!(
+            "  private function p{i}($x) {{ return $x + {i}; }}\n  public function q{i}($x) {{ return $x + {i}; }}\n  protected static function s{i}($x) {{ return $x + {i}; }}\n"
+        ));
+    }
+    source.push_str("  public function run($k) { $t = 0; $cb = [$this, 'q' . $k];\n");
+    for i in 1..=sites {
+        source.push_str(&format!("    $t += $cb($t + {i});\n"));
+    }
+    source.push_str("    return $t; }\n}\necho (new Many)->run(3), \"\\n\";\n");
+    source
+}
+
+/// A call of a runtime mixed callable array searches the scope's descriptor targets in one shared
+/// body per scope, and neither the per-scope target lists nor the descriptor wrappers of the
+/// scope's non-public static methods are rebuilt or re-emitted at each site: every extra site adds
+/// a call and the argument container, not an inventory (before, ~39 KB of assembly per site and a
+/// build time that grew with the square of the site count).
+#[test]
+fn test_mixed_callable_array_calls_share_the_scope_dispatch() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = scope_probe_assembly(&many_mixed_callable_array_sites(10, 30), target);
+        let large = scope_probe_assembly(&many_mixed_callable_array_sites(110, 30), target);
+        let count = |assembly: &str, needle: &str| assembly.matches(needle).count();
+        let bodies = |assembly: &str| {
+            assembly
+                .lines()
+                .filter(|line| line.starts_with("_eir_shared_callable_array_lookup") && line.ends_with(':'))
+                .count()
+        };
+        assert!(bodies(&small) >= 1, "{target}: the shared search body exists");
+        assert_eq!(bodies(&small), bodies(&large), "{target}: search bodies grew with the site count");
+        let wrappers = |assembly: &str| count(assembly, "static_method_descriptor_entry_done");
+        assert_eq!(
+            wrappers(&small),
+            wrappers(&large),
+            "{target}: static descriptor wrappers were emitted per site"
+        );
+        let per_site = (large.len() - small.len()) / 100;
+        // Measured 17 KB on macos-aarch64: the Mixed `+=` and argument container each site needs
+        // anyway. Before: 39 KB, of which the static wrappers of the scope were re-emitted.
+        assert!(per_site < 25_000, "{target}: {per_site} assembly bytes per callable-array call");
+    }
+}

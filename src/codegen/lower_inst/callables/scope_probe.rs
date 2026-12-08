@@ -256,7 +256,7 @@ pub(in crate::codegen) fn emit_scope_match_helper(
         &static_label,
     )?;
     ctx.emitter.label(&static_label);
-    for case in &static_cases {
+    for case in static_cases.iter() {
         let next = ctx.next_label("scope_is_callable_static_next");
         emit_branch_if_mixed_static_case_mismatch(&mut ctx, case, &next);
         abi::emit_jump(ctx.emitter, &matched);
