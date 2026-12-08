@@ -32,11 +32,11 @@ pub(crate) fn lower_local_value(
         (local.ir_type == IrType::TaggedScalar).then(|| local.php_type.clone())
     }));
     let previous = physical.as_ref().and_then(|physical|
-        ctx.local_types.insert(name.to_string(), physical.clone()));
+        ctx.local_types_mut().insert(name.to_string(), physical.clone()));
     let value = ctx.load_local(name, Some(span));
     if physical.is_some() {
-        if let Some(previous) = previous { ctx.local_types.insert(name.to_string(), previous); }
-        else { ctx.local_types.remove(name); }
+        if let Some(previous) = previous { ctx.local_types_mut().insert(name.to_string(), previous); }
+        else { ctx.local_types_mut().remove(name); }
     }
     if ctx.is_promotable_array_value_read(name, span)
         && matches!(ctx.builder.value_php_type(value.value).codegen_repr(),

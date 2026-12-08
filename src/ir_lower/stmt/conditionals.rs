@@ -15,6 +15,7 @@ use crate::fast_hash::FastMap as HashMap;
 
 use crate::ir_lower::context::{IfArmExit, ReflectionBindings, StaticCallableBinding};
 use crate::types::TypeEnv;
+type TypeSnapshot = std::rc::Rc<TypeEnv>;
 
 #[cfg(test)]
 thread_local! {
@@ -340,7 +341,7 @@ pub(super) struct LoopJumpJoins {
     /// Where the latch continues, or `None` when the latch is itself the next lowered block.
     after_latch: Option<BlockId>,
     /// Local facts on entry to the loop, which its own exit edge can still carry.
-    entry_types: TypeEnv,
+    entry_types: TypeSnapshot,
     /// Slots initialized on entry to the loop.
     entry_initialized: HashSet<LocalSlotId>,
 }
@@ -580,7 +581,7 @@ fn finish_type_join(
 /// an `if` merge does, boxing a local whose arms disagree.
 pub(crate) struct ExprBranchJoin {
     /// Flow-sensitive local types at the split point, where every arm starts.
-    split_types: TypeEnv,
+    split_types: TypeSnapshot,
     /// Compile-time callable targets valid at the split point.
     split_static_callables: HashMap<String, StaticCallableBinding>,
     /// Reflection targets valid before either expression arm runs.

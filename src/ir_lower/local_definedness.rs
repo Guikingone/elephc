@@ -598,7 +598,7 @@ fn lower_guarded_read(
     let reserved = !ctx.has_local_slot(name);
     if reserved {
         ctx.declare_local(name, PhpType::Mixed);
-        ctx.local_types.insert(name.to_string(), PhpType::Mixed);
+        ctx.local_types_mut().insert(name.to_string(), PhpType::Mixed);
     }
     // An `unset()` on one branch leaves the flow type `null` while the frame slot keeps the
     // representation the other branch stored: the defined path reads the slot as it is.
@@ -608,13 +608,13 @@ fn lower_guarded_read(
         && matches!(flow_type, Some(PhpType::Void))
         && slot_type.is_plain_binding_storage();
     if reads_slot_representation {
-        ctx.local_types.insert(name.to_string(), slot_type);
+        ctx.local_types_mut().insert(name.to_string(), slot_type);
     }
     let value = crate::ir_lower::expr::lower_local_value(ctx, name, span);
     if reserved {
-        ctx.local_types.remove(name);
+        ctx.local_types_mut().remove(name);
     } else if reads_slot_representation {
-        ctx.local_types.insert(name.to_string(), PhpType::Void);
+        ctx.local_types_mut().insert(name.to_string(), PhpType::Void);
     }
     crate::ir_lower::expr::store_value_into_temp(ctx, &temp, PhpType::Mixed, value, span);
     branch_to(ctx, merge);

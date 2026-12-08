@@ -286,7 +286,7 @@ pub(super) fn lower_logical_binary(
 /// widened the slot, the restore put the LOOP's element type back as the logical fact, and the
 /// `foreach ($v as …)` that follows was lowered as an iteration of that class
 /// (`Symfony\Component\VarDumper\Caster\ReflectionCaster::castFunctionAbstract`).
-pub(super) fn join_short_circuit_operand_types(ctx: &mut LoweringContext<'_, '_>, saved_types: TypeEnv) {
+pub(super) fn join_short_circuit_operand_types(ctx: &mut LoweringContext<'_, '_>, saved_types: std::rc::Rc<TypeEnv>) {
     // Only the names the operand changed are collected: cloning the whole environment of a body
     // with thousands of locals for every `&&` / `||` made a long container factory quadratic.
     let mut changed: Vec<String> = ctx

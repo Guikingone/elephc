@@ -80,6 +80,41 @@ fn guarded_scalar_param_override_scan_is_shared_by_calls() {
     assert_eq!(few, many, "the class table is rescanned per call instead of per declaring class");
 }
 
+/// Builds a function with `locals` live locals and `ternaries` ternary expressions.
+fn ternary_source(locals: usize, ternaries: usize) -> String {
+    let mut source = String::from("<?php function run(int $v) {\n");
+    for index in 0..locals {
+        source.push_str(&format!("$v{index} = $v + {index};\n"));
+    }
+    for index in 0..ternaries {
+        source.push_str(&format!("$t{index} = $v > {index} ? $v1 : $v2;\n"));
+    }
+    source.push_str("return $v0; }\necho run($argc);\n");
+    source
+}
+
+/// A branch snapshot of the local types is a counted reference: a ternary copies the table at
+/// most for its own arm writes, not once per snapshot it takes (split, arm entry, arm exit).
+#[test]
+fn ternary_branch_snapshots_do_not_copy_the_local_type_table_each() {
+    use crate::ir_lower::context::LOCAL_TYPE_ENTRIES_COPIED;
+    let copied_for = |ternaries: usize| {
+        let before = LOCAL_TYPE_ENTRIES_COPIED.with(|copied| copied.get());
+        let _ = super::lower_source(&ternary_source(60, ternaries));
+        LOCAL_TYPE_ENTRIES_COPIED.with(|copied| copied.get()) - before
+    };
+    let none = copied_for(0);
+    let many = copied_for(40);
+    eprintln!("local type entries copied: 0 ternaries {none}, 40 ternaries {many}");
+    // Measured: 87 entries with no ternary and 8167 with 40 when each arm rewrote the hidden
+    // temporary's unchanged type (two copies of a ~100 entry table per ternary); an unchanged
+    // type is no longer rewritten, so the ternaries add no copy at all. The slack allows a few.
+    assert!(
+        many - none <= 2 * 100,
+        "branch snapshots deep-copy the type table: {none} vs {many}"
+    );
+}
+
 /// Builds a program with `classes` unrelated classes and `writes` property assignments.
 fn property_write_source(classes: usize, writes: usize) -> String {
     let mut source = String::from("<?php class Base { }\n");
