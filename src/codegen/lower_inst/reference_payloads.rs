@@ -185,6 +185,9 @@ function nativeDetachedMutationLayout(string &$text, mixed $replacement): void {
                 // the layout probe here. The backend entry stays reachable for headerless cells,
                 // so the query is added by hand on the entry block, after the function's own
                 // instructions, over the parameter's slot.
+                assert!(function.instructions.iter().all(|inst| inst.immediate !=
+                    Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::ReferenceCellMutationLayout))),
+                    "{name}: lowering emits no probe here, so the hand-built query is the only one");
                 let entry = function.blocks[0].id;
                 let terminator = function.blocks[0].terminator.take().unwrap();
                 {

@@ -69,9 +69,12 @@ function nativeMutationNullableForeach(?int &$items, mixed $replacement): void {
         // the local is a known boxed cell, so no layout probe is emitted and the append below
         // reads the live canonical child directly (php -n output unchanged: [9,2], hXYlo, ...).
         assert!(function.instructions.iter().all(|inst| inst.immediate !=
-            Some(Immediate::RuntimeCall(RuntimeCallTarget::ReferenceCellMutationLayout)))
-            || function.instructions.iter().any(|inst| inst.op == Op::MixedArrayAppend),
-            "{target}: raw cells need their concrete writer and writeback");
+            Some(Immediate::RuntimeCall(RuntimeCallTarget::ReferenceCellMutationLayout))),
+            "{target}: a widened by-reference parameter is a known boxed cell, so no layout probe");
+        assert!(function.instructions.iter().any(|inst| inst.op == Op::MixedArrayAppend),
+            "{target}: the append must reach the boxed cell through the live boxed writer");
+        assert!(function.instructions.iter().all(|inst| inst.op != Op::ArrayPush),
+            "{target}: no concrete raw-array append may remain once the cell is boxed");
         let append = function.instructions.iter().find(|inst| inst.op == Op::MixedArrayAppend).unwrap();
         let receiver = function.value(append.operands[0]).unwrap();
         let ValueDef::Instruction { inst, .. } = receiver.def else { panic!("{target}: append receiver"); };
