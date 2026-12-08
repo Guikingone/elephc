@@ -115,6 +115,9 @@ pub(super) fn check_types_impl(
             && !checker.summary_scalar_guard_arg_sites.is_subset(&seed)
         {
             seed.extend(checker.summary_scalar_guard_arg_sites.iter().copied());
+            if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
+                eprintln!("[elephc-typecheck] restart: {} guarded arg sites", seed.len());
+            }
             continue;
         }
         return result.map(|global_env| (checker, global_env));
@@ -871,6 +874,9 @@ fn report_class_id_inventory(checker: &Checker) {
         eprintln!("  {class_id:>3}  {name}");
     }
 }
+
+#[cfg(test)]
+mod complexity_tests;
 
 #[cfg(test)]
 mod tests {

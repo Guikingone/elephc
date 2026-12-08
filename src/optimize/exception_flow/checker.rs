@@ -12,6 +12,12 @@
 
 use super::*;
 
+thread_local! {
+    /// [`CheckerExceptionAnalysis`] builds on this thread, so the complexity gates can pin them to
+    /// the number of checker passes instead of the program size.
+    pub(crate) static BUILD_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Immutable callable summaries reused throughout a checker run.
 pub(crate) struct CheckerExceptionAnalysis {
     effects: CallableEffectAnalysis,
@@ -33,6 +39,7 @@ impl CheckerExceptionAnalysis {
 
     /// Computes AST summaries with registered nominal parents before body checking.
     pub(crate) fn new(program: &Program, registered_parents: &[(String, String)]) -> Self {
+        BUILD_COUNT.with(|count| count.set(count.get() + 1));
         let effects = CallableEffectAnalysis::from_program(program);
         let analysis = with_callable_effect_analysis(&effects, ||
             ExceptionFlowAnalysis::from_program_with_registered_parents(program, None, registered_parents));

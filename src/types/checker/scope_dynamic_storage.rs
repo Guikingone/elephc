@@ -318,11 +318,28 @@ pub(in crate::types::checker) fn record_scope_dynamic_runtime_name_receiver_muta
 /// so every runtime class is a possible dynamic-property destination. An accessor does not remove
 /// that need because its active receiver/name pair can reenter and create the property.
 fn record_scope_dynamic_runtime_name_mixed_receiver_mutation(checker: &mut Checker) {
-    let targets = checker
-        .classes
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
+    record_every_class_runtime_name_mutation(checker);
+}
+
+/// Records the runtime-name `__set` site of every registered class under the current scope, once
+/// per `(scope, class table size)`.
+///
+/// The recorded sites depend on nothing but the scope and the class table, so every later write
+/// in the same scope would insert the same set again: a body with many `$o->{$k} = v` writes
+/// through a boxed receiver paid one table-wide scan and 1000+ ordered-set insertions per write.
+fn record_every_class_runtime_name_mutation(checker: &mut Checker) {
+    let scope = checker.current_class.clone();
+    let table_size = checker.classes.len();
+    let pairs = &mut checker.scope_dynamic_mutation_targets.mixed_receiver_pairs;
+    if pairs.0 != table_size {
+        *pairs = (table_size, Default::default());
+    }
+    if !pairs.1.insert((scope, String::new())) {
+        return;
+    }
+    #[cfg(test)]
+    crate::types::checker::MIXED_RECEIVER_MUTATION_SCANS.with(|count| count.set(count.get() + 1));
+    let targets = checker.classes.keys().cloned().collect::<Vec<_>>();
     for class_name in targets {
         record_scope_dynamic_runtime_name_mutation(checker, &class_name);
     }
@@ -348,21 +365,7 @@ pub(in crate::types::checker) fn record_scope_dynamic_mixed_receiver_mutation(
     // The reserved classes no longer depend on the property name, only on the current scope
     // and the class table, so one scan per (scope, table size) records every such write.
     let _ = property;
-    let scope = checker.current_class.clone();
-    let table_size = checker.classes.len();
-    let pairs = &mut checker.scope_dynamic_mutation_targets.mixed_receiver_pairs;
-    if pairs.0 != table_size {
-        *pairs = (table_size, Default::default());
-    }
-    if !pairs.1.insert((scope, String::new())) {
-        return;
-    }
-    #[cfg(test)]
-    crate::types::checker::MIXED_RECEIVER_MUTATION_SCANS.with(|count| count.set(count.get() + 1));
-    let targets = checker.classes.keys().cloned().collect::<Vec<_>>();
-    for class_name in targets {
-        record_scope_dynamic_runtime_name_mutation(checker, &class_name);
-    }
+    record_every_class_runtime_name_mutation(checker);
 }
 
 /// Records a literal `$this->name = value` in `__set` as a possible same-pair reentry store.

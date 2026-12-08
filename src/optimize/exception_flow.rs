@@ -37,6 +37,8 @@ use types::{
 };
 pub(super) use types::{CatchReachability, ThrownTypes};
 pub(crate) use checker::{CheckerExceptionAnalysis, CheckerThrownTypes};
+#[cfg(test)]
+pub(crate) use checker::BUILD_COUNT as CHECKER_EXCEPTION_ANALYSIS_BUILDS;
 
 /// Which calls can fail a callee's entry binding check with a `TypeError`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
