@@ -85,7 +85,10 @@ impl Provenance {
 /// Runs under `crate::compiler_stack::with_compiler_stack` (issue #1149): the construct scan walks
 /// the whole program, so an embedder calling it without the CLI driver's wrapper gets the same
 /// stack budget.
-pub fn floor_violation(program: &[Stmt], profile: PhpVersion) -> Option<crate::errors::CompileError> {
+pub fn floor_violation(
+    program: &[Stmt],
+    profile: PhpVersion,
+) -> Option<(crate::errors::CompileError, PhpVersion)> {
     crate::compiler_stack::with_compiler_stack(|| {
         floor_violation_on_compiler_stack(program, profile)
     })
@@ -95,7 +98,7 @@ pub fn floor_violation(program: &[Stmt], profile: PhpVersion) -> Option<crate::e
 fn floor_violation_on_compiler_stack(
     program: &[Stmt],
     profile: PhpVersion,
-) -> Option<crate::errors::CompileError> {
+) -> Option<(crate::errors::CompileError, PhpVersion)> {
     let required = floor::floor(program)?;
     if required.profile.version_id() <= profile.version_id() {
         return None;
@@ -103,7 +106,7 @@ fn floor_violation_on_compiler_stack(
     // Phrased so the construct name sits in a noun slot: entries are a mix of plurals
     // ("property hooks"), singulars ("typed class constant") and bare function names
     // ("json_validate"), and no single verb agrees with all three.
-    Some(crate::errors::CompileError::new(
+    let error = crate::errors::CompileError::new(
         required.span,
         &format!(
             "this program needs PHP {} ({}), but --php-version selected {}; \
@@ -113,7 +116,8 @@ fn floor_violation_on_compiler_stack(
             profile.spelling(),
             profile.spelling(),
         ),
-    ))
+    );
+    Some((error, required.profile))
 }
 
 /// Reports how the profile choice is observable in this program, if it is at all.
