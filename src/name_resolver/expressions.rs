@@ -196,7 +196,7 @@ pub(super) fn resolve_expr(
             } else if let Some(rewritten) = rewrite_function_alias(name, &resolved_args, symbols) {
                 rewritten
             } else if let Some(rewritten) =
-                unwrap_call_user_func_array_references(&function_name, &resolved_args)
+                unwrap_call_user_func_array_references(&function_name, &resolved_args, symbols)
             {
                 rewritten
             } else {
@@ -1298,6 +1298,7 @@ pub(crate) fn canonical_function_alias(name: &str) -> Option<&'static str> {
 fn unwrap_call_user_func_array_references(
     function_name: &crate::names::Name,
     args: &[Expr],
+    symbols: &Symbols,
 ) -> Option<ExprKind> {
     if !function_name
         .as_canonical()
@@ -1310,14 +1311,31 @@ fn unwrap_call_user_func_array_references(
         return None;
     };
     let unwrap = |expr: &Expr| match &expr.kind {
-        ExprKind::ArrayReference(inner) => (**inner).clone(),
+        ExprKind::ArrayReference(inner) | ExprKind::Reference(inner) => (**inner).clone(),
         _ => expr.clone(),
     };
-    let has_reference = |expr: &Expr| matches!(expr.kind, ExprKind::ArrayReference(_));
+    let has_reference =
+        |expr: &Expr| matches!(expr.kind, ExprKind::ArrayReference(_) | ExprKind::Reference(_));
     // A callback held in a variable becomes the direct call `$cb(...)`, the path that writes a
     // by-reference parameter back to its variable; the static `call_user_func_array` desugaring
     // could not write a by-reference `mixed` parameter back into a typed local at all.
-    if let ExprKind::Variable(callback_var) = &callback.kind {
+    // A callback named by a string literal that is a declared function or a builtin with a
+    // by-reference parameter (`'sort'`, `'parse_str'`, `'preg_match'`) is the direct call too:
+    // the static desugaring refused `call_user_func_array('sort', [&$a])` with "could not be
+    // passed by reference" where php sorts `$a`.
+    let named_callee = match &callback.kind {
+        ExprKind::StringLiteral(raw) => {
+            let name = raw.trim_start_matches('\\');
+            let by_ref_builtin = crate::builtins::registry::function_sig(name)
+                .is_some_and(|sig| sig.ref_params.iter().any(|by_ref| *by_ref));
+            (!name.is_empty()
+                && !name.contains("::")
+                && (symbols.declares_function(name) || by_ref_builtin))
+                .then(|| name.to_string())
+        }
+        _ => None,
+    };
+    if matches!(callback.kind, ExprKind::Variable(_)) || named_callee.is_some() {
         let call_args = match &array.kind {
             ExprKind::ArrayLiteral(items) if items.iter().any(has_reference) => {
                 Some(items.iter().map(unwrap).collect::<Vec<_>>())
@@ -1343,10 +1361,18 @@ fn unwrap_call_user_func_array_references(
             _ => None,
         };
         if let Some(args) = call_args {
-            return Some(ExprKind::ClosureCall {
-                var: callback_var.clone(),
-                args,
-            });
+            if let ExprKind::Variable(callback_var) = &callback.kind {
+                return Some(ExprKind::ClosureCall {
+                    var: callback_var.clone(),
+                    args,
+                });
+            }
+            if let Some(name) = named_callee {
+                return Some(ExprKind::FunctionCall {
+                    name: crate::names::Name::unqualified(&name),
+                    args,
+                });
+            }
         }
     }
     let array_kind = match &array.kind {
