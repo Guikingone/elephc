@@ -79,7 +79,11 @@ pub(super) fn lower_interface_adapter(
         let ExprKind::MethodCall { args, .. } = &call.kind else { unreachable!() };
         let regular = crate::types::call_args::regular_param_count(caller);
         let mut branches = Vec::new();
-        for supplied in 0..=regular {
+        // A count below the required parameters cannot reach the adapter: php refuses such a
+        // call at the caller. Lowering `m()` against a required parameter would hand the backend
+        // a call with fewer operands than the callee's ABI, so those counts take the full-forward
+        // `else` arm like any other unreachable count.
+        for supplied in crate::types::call_args::required_param_count(caller)..=regular {
             let condition = Expr::new(ExprKind::BinaryOp {
                 left: Box::new(count.clone()), op: crate::parser::ast::BinOp::Eq,
                 right: Box::new(Expr::new(ExprKind::IntLiteral(supplied as i64), span)),
