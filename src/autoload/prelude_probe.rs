@@ -68,6 +68,13 @@ const PROBED_GROUPS: &[(&str, fn(&[Stmt]) -> bool)] = &[
     ("weak_reference", crate::core_prelude::program_uses_weak_reference),
     ("pcre", crate::pcre_prelude::program_uses_surface),
     ("uri", crate::uri_prelude::program_uses_uri),
+    // Surfaces whose only early gate read the entry program: an autoloaded class that calls
+    // `parse_str()`, `filter_var()`, `pack()` or `session_status()` (Symfony's EnvVarProcessor,
+    // Request, HeaderUtils...) lowered the call to `Error: Call to undefined function`.
+    ("parse_str", crate::parse_str_prelude::program_uses_surface),
+    ("filter", crate::filter_prelude::program_uses_surface),
+    ("pack", crate::pack_prelude::program_uses_pack),
+    ("session", crate::session_prelude::program_uses_session_surface),
 ];
 
 /// Every prelude function decided per name (the OPcache/INI and version preludes' own lists).

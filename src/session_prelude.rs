@@ -29,6 +29,25 @@ pub fn inject_cli_session_surface(
     inventory: &mut PreludeInventory,
     autoloaded_save_handler: bool,
 ) -> Program {
+    inject_cli_session_surface_with_autoload(
+        program, web, php_version, ini_overrides, entry_path, inventory,
+        autoloaded_save_handler, false,
+    )
+}
+
+/// Like [`inject_cli_session_surface`], also taking whether the autoload closure names the
+/// session surface (`session_status()` called only by a Composer-autoloaded class), which the
+/// entry program's own usage cannot show.
+pub fn inject_cli_session_surface_with_autoload(
+    program: Program,
+    web: bool,
+    php_version: PhpVersion,
+    ini_overrides: &[(String, String)],
+    entry_path: &Path,
+    inventory: &mut PreludeInventory,
+    autoloaded_save_handler: bool,
+    autoloaded_surface: bool,
+) -> Program {
     if web {
         return program;
     }
@@ -53,6 +72,7 @@ pub fn inject_cli_session_surface(
     // date/time builtin classes (some ninety class thunks) in `<?php echo 1;`, and `max()` in the
     // cookie code declared a forced backend helper and the throwable machinery behind it.
     if !autoloaded_save_handler
+        && !autoloaded_surface
         && !unseen_source_may_call(&user_usage)
         && !names_a_declaration(&user_usage, &declarations) {
         return program;
@@ -100,6 +120,14 @@ pub(crate) fn user_source_usage(
 /// callable save-handler adapter must survive even though the entry file never references it.
 pub(crate) fn program_registers_save_handler(program: &[crate::parser::ast::Stmt]) -> bool {
     crate::prelude_prune::usage::collect(program).references("session_set_save_handler")
+}
+
+/// Returns whether `program` (the autoload closure) names a function, class or interface the
+/// session prelude declares, so the surface is injected for a class file the entry never names.
+pub(crate) fn program_uses_session_surface(program: &[crate::parser::ast::Stmt]) -> bool {
+    let declarations =
+        crate::web_prelude::build::session_declarations(PhpVersion::default(), &[]);
+    names_a_declaration(&crate::prelude_prune::usage::collect(program), &declarations)
 }
 
 /// The shared test behind [`unseen_source_may_call_sessions`].

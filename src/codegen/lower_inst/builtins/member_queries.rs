@@ -55,7 +55,15 @@ pub(crate) fn lower_class_like_exists(
                 None => true,
                 Some(operand) => const_bool_operand(ctx, *operand)?.unwrap_or(true),
             };
-            if !autoloads || crate::closed_world::is_enabled() {
+            // A class the program names only through existence probes was spliced in so a probe
+            // could answer, and its activation event may already have run where the splice
+            // landed; its own load flag (`emit_deferred_class_exists`) is what says whether php
+            // would have loaded it yet, so the cell must not answer for it.
+            let probe_only = ctx
+                .module
+                .deferred_class_loads
+                .contains(&symbol_name.trim_start_matches('\\').to_ascii_lowercase());
+            if !probe_only && (!autoloads || crate::closed_world::is_enabled()) {
                 let cell = kinds.iter().find_map(|kind| {
                     crate::codegen::classlike_activation::activation_cell(ctx.module, *kind, &symbol_name)
                 });
