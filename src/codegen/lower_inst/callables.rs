@@ -3087,16 +3087,9 @@ fn runtime_string_descriptor_case_layers(
     let delta = match inventory.string_delta.get() {
         Some(found) => found.clone(),
         None => {
-            let scoped_cases = runtime_static_method_descriptor_cases_with_scope(ctx, None, true);
-            let public_cases = runtime_static_method_descriptor_cases_with_scope(ctx, None, false);
-            let public = public_cases
-                .iter()
-                .map(|case| (case.case.php_name.as_deref(), case.case.descriptor_label.as_str()))
-                .collect::<std::collections::HashSet<_>>();
-            let mut delta = scoped_cases
+            let mut delta = shared_selector::scope_only_static_cases(ctx, None)
                 .iter()
                 .map(|case| case.case.clone())
-                .filter(|case| !public.contains(&(case.php_name.as_deref(), case.descriptor_label.as_str())))
                 .collect::<Vec<_>>();
             delta.sort_by(|left, right| {
                 left.php_name.cmp(&right.php_name).then_with(|| left.descriptor_label.cmp(&right.descriptor_label))
@@ -3393,6 +3386,56 @@ fn runtime_builtin_needs_unlinked_bridge(ctx: &FunctionContext<'_>, name: &str) 
     })
 }
 
+/// Collects the user functions a runtime string callable can name: every concrete function under
+/// its own name, plus each include-variant group's public name through its active variant, sorted
+/// by the offered name. A prelude wrapper answers for the builtin it calls
+/// (`builtin_callable_prelude`), unless a compiled function already goes by that builtin's name
+/// (a prelude implements `error_log` itself); such a wrapper is left out.
+fn build_user_callable_entries(module: &crate::ir::Module) -> crate::ir::UserCallableEntries {
+    #[cfg(test)]
+    USER_CALLABLE_ENTRY_BUILDS.with(|count| count.set(count.get() + 1));
+    let concrete_functions = module.functions.iter().enumerate()
+        .filter(|(_, function)| {
+            function.has_source_identity()
+                && !function.flags.is_main && !function.name.starts_with("_class_propinit_")
+        })
+        .collect::<Vec<_>>();
+    let by_name = concrete_functions.iter()
+        .map(|(index, function)| (php_symbol_key(function.name.trim_start_matches('\\')), *index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut functions = concrete_functions.into_iter()
+        .map(|(index, function)| (function.name.clone(), index))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    // The public include name dispatches through its active variant, just like a direct call.
+    for group in crate::ir::function_variants::collect_dispatch_groups(module) {
+        if let Some(index) = group.variants.iter().find_map(|variant| {
+            by_name.get(&php_symbol_key(variant.trim_start_matches('\\')))
+        }) {
+            functions.entry(group.name).or_insert(*index);
+        }
+    }
+    let declared: crate::fast_hash::FastSet<String> =
+        functions.values().map(|index| php_symbol_key(&module.functions[*index].name)).collect();
+    let mut table = crate::ir::UserCallableEntries::default();
+    for (entry_name, index) in functions {
+        let function = &module.functions[index];
+        // Only a function offered under its own name can be a builtin's wrapper; a dispatch
+        // group's public name stays the name PHP code writes.
+        let wrapper_of = (entry_name == function.name)
+            .then(|| crate::builtin_callable_prelude::builtin_name_of_wrapper(&function.name))
+            .flatten();
+        if wrapper_of.is_some_and(|builtin| declared.contains(&php_symbol_key(builtin))) {
+            continue;
+        }
+        let answers_to = wrapper_of.unwrap_or(entry_name.as_str());
+        let key = php_symbol_key(answers_to.trim_start_matches('\\'));
+        let wrapper_of = wrapper_of.map(str::to_string);
+        table.by_key.entry(key).or_default().push(table.entries.len());
+        table.entries.push((entry_name, index, wrapper_of));
+    }
+    table
+}
+
 /// Builds runtime descriptor cases for user functions emitted in the EIR module.
 fn runtime_user_function_descriptor_cases(
     ctx: &mut FunctionContext<'_>,
@@ -3400,41 +3443,31 @@ fn runtime_user_function_descriptor_cases(
     candidate_names: Option<&[String]>,
     strict_php: bool,
 ) -> Vec<callable_dispatch::RuntimeCallableCase> {
-    let concrete_functions = ctx.module.functions.iter()
-        .filter(|function| {
-            function.has_source_identity()
-                && !function.flags.is_main && !function.name.starts_with("_class_propinit_")
-        })
-        .collect::<Vec<_>>();
-    let by_name = concrete_functions.iter()
-        .map(|function| (php_symbol_key(function.name.trim_start_matches('\\')), *function))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut functions = concrete_functions.into_iter()
-        .map(|function| (function.name.clone(), function))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    // The public include name dispatches through its active variant, just like a direct call.
-    for group in crate::ir::function_variants::collect_dispatch_groups(ctx.module) {
-        if let Some(function) = group.variants.iter().find_map(|variant| {
-            by_name.get(&php_symbol_key(variant.trim_start_matches('\\')))
-        }) {
-            functions.entry(group.name).or_insert(*function);
+    // The table of nameable functions is the module's, built once per module shape; a narrowed
+    // candidate set reads only the entries it names, in the same (offered-name) order.
+    let module = ctx.module;
+    let table = module.user_callable_entries(|| build_user_callable_entries(module));
+    let positions: Vec<usize> = match candidate_names {
+        None => (0..table.entries.len()).collect(),
+        Some(candidates) => {
+            let mut positions = candidates
+                .iter()
+                .filter_map(|candidate| table.by_key.get(candidate))
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>();
+            positions.sort_unstable();
+            positions.dedup();
+            positions
         }
-    }
-
-    // A wrapper answers for the builtin it calls (`builtin_callable_prelude`), unless a compiled
-    // function already goes by that name: a prelude implements `error_log` itself.
-    let declared: crate::fast_hash::FastSet<String> =
-        functions.values().map(|function| php_symbol_key(&function.name)).collect();
+    };
 
     let mut cases = Vec::new();
-    for (entry_name, function) in functions {
-        // Only a function offered under its own name can be a builtin's wrapper; a dispatch
-        // group's public name stays the name PHP code writes.
-        let wrapper_of = (entry_name == function.name)
-            .then(|| crate::builtin_callable_prelude::builtin_name_of_wrapper(&function.name))
-            .flatten();
+    for position in positions {
+        let (entry_name, function_index, wrapper_of) = &table.entries[position];
+        let function = &module.functions[*function_index];
+        let wrapper_of = wrapper_of.as_deref();
         let name = match wrapper_of {
-            Some(builtin) if declared.contains(&php_symbol_key(builtin)) => continue,
             Some(builtin) => builtin.to_string(),
             None => entry_name.clone(),
         };
@@ -3444,9 +3477,6 @@ fn runtime_user_function_descriptor_cases(
                 true,
             )
         {
-            continue;
-        }
-        if !runtime_callable_name_is_reachable(&name, candidate_names) {
             continue;
         }
         let wrapper_sig =
@@ -5013,7 +5043,11 @@ fn runtime_static_method_descriptor_cases_with_scope(
         if let Some(found) = inventory.scoped_statics.get() {
             return found.clone();
         }
-        let built = build_runtime_static_method_descriptor_cases(ctx, None, true);
+        // The module's public cases (built once, shared) followed by the few this scope alone
+        // reaches: the scope never re-walks every class and method.
+        let public = build_runtime_static_method_descriptor_cases(ctx, None, false);
+        let only = shared_selector::scope_only_static_cases(ctx, None);
+        let built = std::sync::Arc::new(public.iter().chain(only.iter()).cloned().collect::<Vec<_>>());
         let _ = inventory.scoped_statics.set(built.clone());
         return built;
     }
@@ -5030,6 +5064,8 @@ fn build_runtime_static_method_descriptor_cases(
     {
         return cases;
     }
+    #[cfg(test)]
+    STATIC_CASE_WALKS.with(|count| count.set(count.get() + 1));
     let mut methods = Vec::new();
     let mut classes = ctx.module.class_infos.iter().collect::<Vec<_>>();
     classes.sort_by(|left, right| left.0.cmp(right.0));
@@ -5100,6 +5136,95 @@ fn build_runtime_static_method_descriptor_cases(
     if !scoped {
         ctx.shared
             .cache_runtime_static_method_descriptor_cases(candidate_names, cases.clone());
+    }
+    cases
+}
+
+/// The static cases only the lexical scope of `ctx` reaches: the non-public methods it may call
+/// and its private statics seen through a subclass name, sorted by class then method name.
+///
+/// Built from the module's non-public static list (shared by every scope) instead of walking every
+/// class and method of the module, so a scope costs its own reachable rows and not the program's
+/// size. The public cases are never in it: a method has one visibility, so a name is public or
+/// not-public, never both.
+pub(super) fn build_scope_only_static_cases(
+    ctx: &mut FunctionContext<'_>,
+) -> Vec<callable_dispatch::RuntimeStaticMethodCallableCase> {
+    let Some(scope) = ctx.lexical_class().map(str::to_string) else {
+        return Vec::new();
+    };
+    // (class name, method name, impl class, class id, signature) rows to build, in emit order.
+    let mut rows: Vec<(String, String, String, u64, crate::types::FunctionSig)> = Vec::new();
+    let base = ctx.shared.non_public_static_base(|| non_public_static_base(ctx.module));
+    // Which scopes reach a method is decided by its declaring class (private) or by the root of
+    // its hierarchy (protected), so the scope tests each group once instead of every method.
+    let index = ctx.shared.non_public_static_index(|| non_public_static_index(ctx.module, &base));
+    let mut reachable: Vec<usize> = index
+        .private_by_declaring
+        .get(scope.as_str())
+        .cloned()
+        .unwrap_or_default();
+    for (root, members) in &index.protected_by_root {
+        if super::method_dispatch::class_is_same_or_subclass(ctx, &scope, root)
+            || super::method_dispatch::class_is_same_or_subclass(ctx, root, &scope)
+        {
+            reachable.extend(members.iter().copied());
+        }
+    }
+    #[cfg(test)]
+    NON_PUBLIC_STATIC_ROWS_EXAMINED.with(|count| count.set(count.get() + reachable.len() as u64));
+    for method in reachable.into_iter().map(|position| &base[position]) {
+        rows.push((
+            method.class_name.clone(),
+            method.method_name.clone(),
+            method.impl_class.clone(),
+            method.class_id,
+            method.sig.clone(),
+        ));
+    }
+    // The scope's own private statics are also reachable under the name of a subclass that does
+    // not shadow them (`Sub::method()` from inside the declaring class).
+    if let Some(scope_info) = ctx.module.class_infos.get(scope.as_str()) {
+        let privates = scope_info
+            .static_methods
+            .iter()
+            .filter(|(method, _)| {
+                scope_info.static_method_visibilities.get(*method) == Some(&Visibility::Private)
+                    && scope_info.static_method_declaring_classes.get(*method).map(String::as_str)
+                        == Some(scope.as_str())
+            })
+            .collect::<Vec<_>>();
+        if !privates.is_empty() {
+            for (class_name, class_info) in ctx.module.class_infos.iter() {
+                for (method, sig) in &privates {
+                    if !inherits_lexical_private_static(ctx, class_name, method) {
+                        continue;
+                    }
+                    let impl_class = scope_info
+                        .static_method_impl_classes
+                        .get(&php_symbol_key(method))
+                        .cloned()
+                        .unwrap_or_else(|| class_name.clone());
+                    rows.push(((*class_name).clone(), (*method).clone(), impl_class, class_info.class_id, (*sig).clone()));
+                }
+            }
+        }
+    }
+    rows.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    rows.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
+    let mut cases = Vec::new();
+    for (class_name, method_name, impl_class, class_id, sig) in rows {
+        let method_key = php_symbol_key(&method_name);
+        if !class_method_already_emitted(ctx, &impl_class, &method_key, true)
+            && !super::super::intrinsic_static_descriptor_entry_supported(&impl_class, &method_key)
+        {
+            continue;
+        }
+        if let Some(case) = build_static_method_descriptor_case(
+            ctx, &class_name, &method_name, &method_key, &impl_class, class_id, &sig, true,
+        ) {
+            cases.push(case);
+        }
     }
     cases
 }
@@ -5201,7 +5326,53 @@ pub(in crate::codegen) struct NonPublicStaticMethod {
     impl_class: String,
     class_id: u64,
     visibility: Visibility,
+    /// The class that declares the method (`static_method_declaring_classes`, else its owner).
+    declaring: String,
     sig: crate::types::FunctionSig,
+}
+
+/// The non-public static methods grouped by what decides which scopes reach them.
+#[derive(Default)]
+pub(in crate::codegen) struct NonPublicStaticIndex {
+    /// Positions in the base list of the private methods each declaring class owns.
+    private_by_declaring: crate::fast_hash::FastMap<String, Vec<usize>>,
+    /// Positions of the protected methods sharing a hierarchy root (the top-most ancestor that
+    /// still declares the method public or protected), in first-seen root order.
+    protected_by_root: Vec<(String, Vec<usize>)>,
+}
+
+/// Groups the base list for scope lookup; the root of a protected method is the one
+/// `factory_method_visible` walks to.
+fn non_public_static_index(module: &crate::ir::Module, base: &[NonPublicStaticMethod]) -> NonPublicStaticIndex {
+    let mut index = NonPublicStaticIndex::default();
+    let mut root_slots: crate::fast_hash::FastMap<String, usize> = Default::default();
+    for (position, method) in base.iter().enumerate() {
+        match method.visibility {
+            Visibility::Private => {
+                index.private_by_declaring.entry(method.declaring.clone()).or_default().push(position);
+            }
+            Visibility::Protected => {
+                let mut root = method.declaring.as_str();
+                while let Some(parent) = module.class_infos.get(root).and_then(|info| info.parent.as_deref()) {
+                    let Some(info) = module.class_infos.get(parent) else { break; };
+                    if !matches!(
+                        info.static_method_visibilities.get(&method.method_name),
+                        Some(Visibility::Public | Visibility::Protected)
+                    ) {
+                        break;
+                    }
+                    root = parent;
+                }
+                let slot = *root_slots.entry(root.to_string()).or_insert_with(|| {
+                    index.protected_by_root.push((root.to_string(), Vec::new()));
+                    index.protected_by_root.len() - 1
+                });
+                index.protected_by_root[slot].1.push(position);
+            }
+            Visibility::Public => {}
+        }
+    }
+    index
 }
 
 /// Every protected or private static method of `module`, sorted by class then method name: the
@@ -5235,6 +5406,11 @@ fn non_public_static_base(module: &crate::ir::Module) -> Vec<NonPublicStaticMeth
                 impl_class,
                 class_id: class_info.class_id,
                 visibility: visibility.clone(),
+                declaring: class_info
+                    .static_method_declaring_classes
+                    .get(method_name)
+                    .cloned()
+                    .unwrap_or_else(|| class_name.clone()),
                 sig: sig.clone(),
             });
         }
@@ -8150,6 +8326,16 @@ std::thread_local! {
     pub(crate) static INSTANCE_REACH_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Runtime string-callable lookup tables built on this thread.
     pub(crate) static STRING_TABLE_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Builds of the module's table of user functions a runtime string callable can name.
+    pub(crate) static USER_CALLABLE_ENTRY_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Non-public static rows a scope's reach lookup examined, summed over scopes, on this thread.
+    pub(crate) static NON_PUBLIC_STATIC_ROWS_EXAMINED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Subclass questions answered from the shared ancestor chains on this thread.
+    pub(crate) static SHARED_ANCESTOR_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Declared callable names resolved through the module function index on this thread.
+    pub(crate) static DECLARED_NAME_INDEX_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Full walks of every class's static methods that build descriptor cases on this thread.
+    pub(crate) static STATIC_CASE_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Scans of the module for its non-public static methods on this thread.
     pub(crate) static NON_PUBLIC_STATIC_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Class-scope instance lookup tables split and built (not reused) on this thread.

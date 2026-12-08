@@ -36,6 +36,25 @@ use super::shared_reflection::SharedReflectionState;
 /// runtime-name ladder at every arity-specific site (a quarter of a Symfony build's codegen).
 type StringCasesEntry = (Option<PhpType>, Option<Vec<String>>, bool, Option<usize>, std::sync::Arc<Vec<RuntimeCallableCase>>);
 
+/// The hash a string-callable case specialization is indexed under.
+fn string_cases_key_hash(
+    source_arg_ty: Option<&PhpType>,
+    candidate_names: Option<&[String]>,
+    strict_php: bool,
+    arity: Option<usize>,
+) -> u64 {
+    use std::hash::BuildHasher;
+    crate::fast_hash::FastMap::<(), ()>::default()
+        .hasher()
+        .hash_one((source_arg_ty, candidate_names, strict_php, arity))
+}
+
+/// The hash a list of target addresses is indexed under.
+fn pointer_key_hash(key: &[usize]) -> u64 {
+    use std::hash::BuildHasher;
+    crate::fast_hash::FastMap::<(), ()>::default().hasher().hash_one(key)
+}
+
 /// The form of a lookup table built from a cached case list; see
 /// `SharedCodegenState::case_lookup_table`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -170,6 +189,9 @@ pub(crate) struct SharedCodegenState {
     non_public_static_base: std::cell::OnceCell<
         std::sync::Arc<Vec<super::lower_inst::callables::NonPublicStaticMethod>>,
     >,
+    /// The non-public static methods grouped for scope lookup (private by declaring class,
+    /// protected by hierarchy root), built from `non_public_static_base` on first request.
+    non_public_static_index: std::cell::OnceCell<std::sync::Arc<super::lower_inst::callables::NonPublicStaticIndex>>,
     instance_method_target_base: std::cell::OnceCell<
         std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>,
     >,
@@ -215,7 +237,7 @@ pub(crate) struct SharedCodegenState {
     /// The receiver-row tables of public instance targets scanned by the Mixed callable value
     /// selector, keyed by the addresses of the targets they hold. Every scope's selector scans
     /// the same public universe, so one table serves them all instead of one per scope.
-    instance_scan_tables: std::cell::RefCell<Vec<(Vec<usize>, String)>>,
+    instance_scan_tables: std::cell::RefCell<crate::fast_hash::FastMap<u64, Vec<(Vec<usize>, String)>>>,
     /// Keys of the keyed helpers this state already emitted. Two cache entries can need one
     /// helper (an instance-method entry wrapper serves every receiver class of its implementing
     /// class), and a second copy in the same text is a duplicate definition: only the parallel
@@ -240,6 +262,9 @@ pub(crate) struct SharedCodegenState {
     /// Declared parameter contracts cached independently of emitted method bodies.
     pub(super) literal_methods: super::literal_method_index::LiteralMethodIndex,
     runtime_string_descriptor_cases: Vec<StringCasesEntry>,
+    /// Positions in `runtime_string_descriptor_cases` by the hash of their key, so a lookup does
+    /// not compare every cached specialization (one per arity, type and candidate set).
+    runtime_string_descriptor_case_index: crate::fast_hash::FastMap<u64, Vec<usize>>,
     runtime_static_method_descriptor_cases: Vec<StaticCasesEntry>,
     /// Static-method descriptor cases by php name: a `Vec` scanned per lookup was the top of
     /// stack of the Symfony demo's parallel codegen (thousands of cases, asked per target).
@@ -569,6 +594,7 @@ pub(crate) struct PendingPropertyGuard {
 pub(crate) struct ModulePreset {
     eval_registration_helper: Option<String>,
     string_cases: Vec<StringCasesEntry>,
+    string_case_index: crate::fast_hash::FastMap<u64, Vec<usize>>,
     static_cases: Vec<StaticCasesEntry>,
     static_case_entries: crate::fast_hash::FastMap<String, RuntimeStaticMethodCallableCase>,
     instance_descriptors:
@@ -981,6 +1007,17 @@ impl SharedCodegenState {
             .clone()
     }
 
+    /// `non_public_static_base` grouped by what decides which scopes reach each method, built once
+    /// by `build`.
+    pub(super) fn non_public_static_index(
+        &self,
+        build: impl FnOnce() -> super::lower_inst::callables::NonPublicStaticIndex,
+    ) -> std::sync::Arc<super::lower_inst::callables::NonPublicStaticIndex> {
+        self.non_public_static_index
+            .get_or_init(|| std::sync::Arc::new(build()))
+            .clone()
+    }
+
     pub(super) fn instance_method_target_base(
         &self,
         build: impl FnOnce() -> Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>,
@@ -1067,6 +1104,7 @@ impl SharedCodegenState {
             pending_wrappers: Vec::new(),
             instance_method_target_base: std::cell::OnceCell::new(),
             non_public_static_base: std::cell::OnceCell::new(),
+            non_public_static_index: std::cell::OnceCell::new(),
             mixed_hash_arm_base: std::cell::OnceCell::new(),
             class_like_names: Default::default(),
             reflection_constant_values: Default::default(),
@@ -1096,6 +1134,7 @@ impl SharedCodegenState {
             callable_argument_normalizer: false,
             generated_runtime_features: GeneratedRuntimeFeatures::default(),
             runtime_string_descriptor_cases: Vec::new(),
+            runtime_string_descriptor_case_index: Default::default(),
             runtime_static_method_descriptor_cases: Vec::new(),
             runtime_static_method_descriptor_case_entries: Default::default(),
             runtime_instance_method_descriptors: crate::fast_hash::FastMap::default(),
@@ -1862,15 +1901,22 @@ impl SharedCodegenState {
                 && *cached_strict_php == strict_php
                 && *cached_arity == arity
         };
-        let preset = self.preset.as_ref();
-        if let Some(entry) = preset.and_then(|preset| preset.string_cases.iter().find(matches)) {
-            return Some(entry.4.clone());
+        let hash = string_cases_key_hash(source_arg_ty, candidate_names, strict_php, arity);
+        let find = |entries: &[StringCasesEntry], index: &crate::fast_hash::FastMap<u64, Vec<usize>>| {
+            index
+                .get(&hash)?
+                .iter()
+                .map(|position| &entries[*position])
+                .find(|entry| matches(entry))
+                .map(|entry| entry.4.clone())
+        };
+        if let Some(preset) = self.preset.as_ref() {
+            if let Some(found) = find(&preset.string_cases, &preset.string_case_index) {
+                return Some(found);
+            }
         }
         self.touch_cache();
-        self.runtime_string_descriptor_cases
-            .iter()
-            .find(matches)
-            .map(|entry| entry.4.clone())
+        find(&self.runtime_string_descriptor_cases, &self.runtime_string_descriptor_case_index)
     }
 
     /// Stores runtime string-callable cases after their global wrappers are emitted.
@@ -1883,6 +1929,10 @@ impl SharedCodegenState {
         cases: std::sync::Arc<Vec<RuntimeCallableCase>>,
     ) {
         self.touch_cache();
+        self.runtime_string_descriptor_case_index
+            .entry(string_cases_key_hash(source_arg_ty, candidate_names, strict_php, arity))
+            .or_default()
+            .push(self.runtime_string_descriptor_cases.len());
         self.runtime_string_descriptor_cases.push((
             source_arg_ty.cloned(),
             candidate_names.map(|names| names.to_vec()),
@@ -1972,6 +2022,7 @@ impl SharedCodegenState {
         self.touch_cache_keyed();
         self.instance_scan_tables
             .borrow()
+            .get(&pointer_key_hash(key))?
             .iter()
             .find(|(cached, _)| cached.as_slice() == key)
             .map(|(_, table)| table.clone())
@@ -1980,7 +2031,11 @@ impl SharedCodegenState {
     /// Records the receiver-row table built for `key`; see `instance_scan_table`.
     pub(super) fn cache_instance_scan_table(&self, key: Vec<usize>, table: String) {
         self.touch_cache_keyed();
-        self.instance_scan_tables.borrow_mut().push((key, table));
+        self.instance_scan_tables
+            .borrow_mut()
+            .entry(pointer_key_hash(&key))
+            .or_default()
+            .push((key, table));
     }
 
     /// The finished tables of the scope candidate list `identity` names.
@@ -2197,6 +2252,7 @@ impl SharedCodegenState {
                 .then(|| self.eval_registration_helper.clone())
                 .flatten(),
             string_cases: self.runtime_string_descriptor_cases.clone(),
+            string_case_index: self.runtime_string_descriptor_case_index.clone(),
             static_cases: self.runtime_static_method_descriptor_cases.clone(),
             static_case_entries: self.runtime_static_method_descriptor_case_entries.clone(),
             instance_descriptors: self.runtime_instance_method_descriptors.clone(),

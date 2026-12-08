@@ -1290,7 +1290,8 @@ fn test_reflection_parameter_constructor_accepts_dynamic_function_name() {
 /// because runtime reflection lookup metadata is not available.
 #[test]
 fn test_error_reflection_parameter_constructor_dynamic_method_name() {
-    expect_error(
+    // php -n resolves the dynamic method name when the constructor runs (`getName()` answers "a").
+    expect_php_accepts(
         "<?php class C { public function f($a) {} } $m = 'f'; $r = new ReflectionParameter([C::class, $m], 'a');",
         "requires a string literal method name",
     );
@@ -1338,7 +1339,8 @@ fn test_error_reflection_class_redeclaration() {
 /// Verifies that `new ReflectionClass('Missing')` reports "undefined class 'Missing'".
 #[test]
 fn test_error_reflection_class_undefined_class() {
-    expect_error(
+    // php -n: ReflectionException 'Class "Missing" does not exist', thrown when the constructor runs.
+    expect_php_accepts(
         "<?php $r = new ReflectionClass('Missing');",
         "ReflectionClass::__construct(): undefined class 'Missing'",
     );
@@ -1348,7 +1350,8 @@ fn test_error_reflection_class_undefined_class() {
 /// "undefined method 'C::missing'".
 #[test]
 fn test_error_reflection_method_undefined_method() {
-    expect_error(
+    // php -n: ReflectionException 'Method C::missing() does not exist', thrown when the constructor runs.
+    expect_php_accepts(
         "<?php class C {} $r = new ReflectionMethod('C', 'missing');",
         "undefined method 'C::missing'",
     );

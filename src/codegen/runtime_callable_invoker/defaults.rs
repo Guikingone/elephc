@@ -90,7 +90,9 @@ pub(in crate::codegen) fn resolve_invoker_defaults(
         module,
         current_class,
     };
-    let debug = std::env::var_os("ELEPHC_DEBUG_INVOKER_DEFAULTS").is_some();
+    // Read once per process: this runs for every invoker the program emits.
+    static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let debug = *DEBUG.get_or_init(|| std::env::var_os("ELEPHC_DEBUG_INVOKER_DEFAULTS").is_some());
     sig.defaults
         .iter()
         .enumerate()
@@ -100,10 +102,23 @@ pub(in crate::codegen) fn resolve_invoker_defaults(
                 if let Some(message) = deferred_error_message(default) {
                     return Some(InvokerDefaultValue::DeferredError(message.to_string()));
                 }
-                if let Some(helper) = module.closures.iter().chain(module.functions.iter()).find(|function|
+                // The module indexes the helpers by the default's span, so only those few are
+                // examined; closures win over functions, as the scan this replaces visited them.
+                let matching = module.callable_default_helpers_at(default.span).filter(|function|
                     function.callable_default.as_ref().is_some_and(|value|
                         value == default && value.span == default.span)
-                        && function.lexical_class.as_deref() == current_class) {
+                        && function.lexical_class.as_deref() == current_class);
+                let closures = module.closures.as_ptr_range();
+                let mut first = None;
+                let mut chosen = None;
+                for function in matching {
+                    if closures.contains(&(function as *const _)) {
+                        chosen = Some(function);
+                        break;
+                    }
+                    first.get_or_insert(function);
+                }
+                if let Some(helper) = chosen.or(first) {
                     return Some(InvokerDefaultValue::EirHelper(helper.name.clone()));
                 }
                 if let Some(case) = enum_case_default(module, default) {

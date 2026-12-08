@@ -96,6 +96,10 @@ pub(in crate::interpreter) fn stage_native_function_shared_ref_arg(
     let param_type = if boxed_storage && !tagged_scalar { None } else { param_type };
     let guarded_writeback = target.as_ref()
         .is_none_or(|target| !generic_reference_contracts(target, context).is_empty());
+    // The registered boxed flag describes the callee's PHYSICAL parameter. A declared `int &$c`
+    // whose body can store a float (`$c += 1` overflowing) is compiled as a boxed Mixed reference,
+    // and a raw word staged for the declared type would fail the invoker's layout guard.
+    let param_type = if boxed_storage && !tagged_scalar { None } else { param_type };
     if boxed_storage && target.is_some() && native_reference_uses_boxed_staging(param_type, tagged_scalar)
         && values.is_reference(original)?
     {

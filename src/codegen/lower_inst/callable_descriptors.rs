@@ -94,9 +94,9 @@ pub(super) fn lower_first_class_callable_new(ctx: &mut FunctionContext<'_>, inst
 /// are still absent is skipped instead of failing codegen, and invoking it then reports the
 /// runtime-only builtin error.
 fn declared_callable_wrapper_helpers_present(ctx: &FunctionContext<'_>, key: &str) -> bool {
-    crate::builtins::registry::callable_wrapper_prelude_helpers(key).iter().all(|helper| {
-        ctx.module.functions.iter().any(|function| php_symbol_key(&function.name) == php_symbol_key(helper))
-    })
+    crate::builtins::registry::callable_wrapper_prelude_helpers(key)
+        .iter()
+        .all(|helper| crate::ir::function_variants::function_by_php_name(ctx.module, helper).is_some())
 }
 
 /// Builds runtime string dispatch cases for the function names a declared `callable` kept as
@@ -116,16 +116,19 @@ pub(super) fn declared_callable_name_cases(
     let mut cases = Vec::new();
     for name in names {
         let key = php_symbol_key(name.trim_start_matches('\\'));
+        #[cfg(test)]
+        super::callables::DECLARED_NAME_INDEX_LOOKUPS.with(|count| count.set(count.get() + 1));
         if candidate_names.is_some_and(|candidates| !candidates.iter().any(|candidate| *candidate == key))
-            || ctx.module.functions.iter().any(|function| php_symbol_key(&function.name) == key)
+            || crate::ir::function_variants::function_by_php_name(ctx.module, &key).is_some()
             || crate::builtins::registry::lookup(&key).is_none()
             // The prelude's callable wrapper answers this name (`runtime_string_descriptor_cases`
             // offers it under the builtin's own name): a builtin descriptor would lower the
             // builtin over the wrapper's untyped operands.
-            || crate::builtin_callable_prelude::has_prelude_callable_wrapper(
-                ctx.module.functions.iter().map(|function| function.name.as_str()),
-                &key,
+            || crate::ir::function_variants::function_by_php_name(
+                ctx.module,
+                &crate::builtin_callable_prelude::prelude_callable_wrapper_name(&key),
             )
+            .is_some()
             || !declared_callable_wrapper_helpers_present(ctx, &key)
         {
             continue;

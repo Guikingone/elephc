@@ -852,7 +852,8 @@ echo pickSecond(["first" => "foo", 1 => "bar"]);
 /// Input: `function f($a, $b = 1) { return $a + $b; } f(1, 2, 3);`
 #[test]
 fn test_error_too_many_args_with_defaults() {
-    expect_error(
+    // php -n: a user function takes surplus arguments (`f(1, 2, 3)` returns 3, func_num_args() is 3).
+    expect_php_accepts(
         "<?php function f($a, $b = 1) { return $a + $b; } f(1, 2, 3);",
         "expects 1 to 2 arguments, got 3",
     );
@@ -2027,7 +2028,9 @@ fn test_error_strict_types_rejects_variadic_element() {
 /// the bad call so the promotion has already happened when it is checked.
 #[test]
 fn test_error_strict_types_rejects_variadic_element_after_callable_promotion() {
-    expect_error(
+    // php -n: `TypeError: f(): Argument #1 must be of type int, true given` when the call runs
+    // (commit 4a1d2f538a defers a strict scalar mismatch at a call to run time).
+    expect_php_accepts(
         "<?php declare(strict_types=1); function f(int ...$xs) { return count($xs); } $g = f(...); echo f(true);",
         "variadic parameter $xs expects int, got bool",
     );

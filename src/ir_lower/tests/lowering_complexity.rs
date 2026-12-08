@@ -1745,3 +1745,140 @@ fn reference_return_entries_do_not_scan_every_class() {
     );
     assert!(large_candidates <= 20 * 8, "{large_candidates} candidates for 20 sites");
 }
+
+/// `count` classes, each with a protected and a private static method and two runtime string or
+/// array callable calls (so each class scope owns a scoped mixed-callable helper), next to public
+/// static methods the scopes do not own.
+fn many_scoped_static_callable_scopes(count: usize) -> String {
+    let mut source = String::from("<?php\nclass P {\n");
+    for index in 0..8 {
+        source.push_str(&format!("    public static function p{index}(int $x): int {{ return $x + {index}; }}\n"));
+    }
+    source.push_str("}\n");
+    let mut calls = String::new();
+    for index in 0..count {
+        source.push_str(&format!(
+            "class K{index} {{\n  protected static function prot(int $x): int {{ return $x + {index}; }}\n  private static function priv(int $x): int {{ return $x * 2; }}\n  public function run($k) {{ $cb = $k > 100 ? [$this, 'prot'] : 'P::p' . ($k % 8); $t = $cb(1); $t += $cb(2); return $t; }}\n}}\n"
+        ));
+        calls.push_str(&format!("$n += (new K{index}())->run($argc);\n"));
+    }
+    format!("{source}$n = 0;\n{calls}echo $n, \"\\n\";\n")
+}
+
+/// Full walks over every class's static methods while generating code for `source`.
+fn static_case_walks(source: &str) -> u64 {
+    let module = lower_source(source);
+    crate::codegen::STATIC_CASE_WALKS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    crate::codegen::STATIC_CASE_WALKS.with(|count| count.get())
+}
+
+/// A class scope's string-callable and callable-array static cases come from the module's shared
+/// public list and the shared non-public list, not from a walk of every class and method per
+/// scope: the scoped build used to repeat that walk once per scope.
+#[test]
+fn scoped_static_cases_do_not_walk_the_module_per_scope() {
+    let small = static_case_walks(&many_scoped_static_callable_scopes(4));
+    let large = static_case_walks(&many_scoped_static_callable_scopes(32));
+    assert!(small > 0, "the fixture no longer builds static descriptor cases");
+    assert_eq!(small, large, "static case walks grew with the scopes: {small} vs {large}");
+}
+
+/// Non-public static rows the scopes' reach lookups examined while generating code for `source`.
+fn non_public_static_rows_examined(source: &str) -> u64 {
+    let module = lower_source(source);
+    crate::codegen::NON_PUBLIC_STATIC_ROWS_EXAMINED.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    crate::codegen::NON_PUBLIC_STATIC_ROWS_EXAMINED.with(|count| count.get())
+}
+
+/// A scope examines only the non-public statics it reaches (its own private ones, and the
+/// protected ones of its hierarchy), not every non-public static of the module: the work grows
+/// linearly with the scopes, where a scan of the whole list was quadratic.
+#[test]
+fn scope_static_reach_examines_only_reachable_rows() {
+    let small = non_public_static_rows_examined(&many_scoped_static_callable_scopes(4));
+    let large = non_public_static_rows_examined(&many_scoped_static_callable_scopes(32));
+    assert!(small > 0, "the fixture no longer reaches non-public statics");
+    assert!(large <= 3 * 32, "rows examined grew faster than the scopes: {large} for 32 scopes");
+}
+
+/// Subclass questions the shared ancestor chains answered while generating code for `source`,
+/// with the number of times those chains were built.
+fn shared_ancestor_answers(source: &str) -> (u64, u64) {
+    let module = lower_source(source);
+    crate::codegen::SHARED_ANCESTOR_LOOKUPS.with(|count| count.set(0));
+    crate::codegen::CLASS_ANCESTOR_BUILDS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    (
+        crate::codegen::SHARED_ANCESTOR_LOOKUPS.with(|count| count.get()),
+        crate::codegen::CLASS_ANCESTOR_BUILDS.with(|count| count.get()),
+    )
+}
+
+/// Subclass and lexical-private questions are answered from one shared ancestor table per
+/// module, however many scopes ask: the table is built once, not per question.
+#[test]
+fn subclass_questions_share_one_ancestor_table() {
+    let (lookups, builds) = shared_ancestor_answers(&many_scoped_static_callable_scopes(16));
+    assert!(lookups >= 16, "the shared ancestor table answered only {lookups} questions");
+    assert_eq!(builds, 1, "the ancestor chains were built {builds} times");
+}
+
+/// Declared callable name lookups, invoker default helper lookups and builds of the default
+/// helper span index for `source`.
+fn declared_name_and_default_counts(source: &str) -> (u64, u64, u64) {
+    let module = lower_source(source);
+    crate::codegen::DECLARED_NAME_INDEX_LOOKUPS.with(|count| count.set(0));
+    crate::ir::CALLABLE_DEFAULT_INDEX_BUILDS.with(|count| count.set(0));
+    crate::ir::CALLABLE_DEFAULT_LOOKUPS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    (
+        crate::codegen::DECLARED_NAME_INDEX_LOOKUPS.with(|count| count.get()),
+        crate::ir::CALLABLE_DEFAULT_LOOKUPS.with(|count| count.get()),
+        crate::ir::CALLABLE_DEFAULT_INDEX_BUILDS.with(|count| count.get()),
+    )
+}
+
+/// Declared callable names resolve through the module function index, and the invoker default
+/// helpers through the span index built once per module shape, however many invokers ask.
+#[test]
+fn declared_names_and_invoker_defaults_use_the_module_indexes() {
+    let mut source = String::from("<?php\nfunction take(callable $c) { return $c('ab'); }\n");
+    for index in 0..24 {
+        source.push_str(&format!(
+            "function dflt{index}($o = new stdClass, int $n = {index}) {{ return $n; }}\n"
+        ));
+    }
+    source.push_str("$n = 0;\n");
+    for name in ["strlen", "strtoupper", "strrev", "ucfirst", "trim"] {
+        source.push_str(&format!("$n += strlen((string) take('{name}'));\n"));
+    }
+    for index in 0..24 {
+        source.push_str(&format!("$n += call_user_func($argc > 5 ? 'dflt{index}' : 'strlen', 'x');\n"));
+    }
+    source.push_str("echo $n, \"\\n\";\n");
+    let (names, default_lookups, index_builds) = declared_name_and_default_counts(&source);
+    assert!(names >= 5, "declared callable names did not reach the function index ({names})");
+    assert!(default_lookups >= 1, "no invoker default reached the helper index");
+    assert_eq!(index_builds, 1, "the default-helper index was built {index_builds} times");
+}
+
+/// Builds of the user-function callable table while generating code for `source`.
+fn user_callable_entry_builds(source: &str) -> u64 {
+    let module = lower_source(source);
+    crate::codegen::USER_CALLABLE_ENTRY_BUILDS.with(|count| count.set(0));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    crate::codegen::USER_CALLABLE_ENTRY_BUILDS.with(|count| count.get())
+}
+
+/// The table of user functions a runtime string callable can name is the module's, built once per
+/// module shape and read by every callable table: each table used to re-sort every function and
+/// re-collect the include-variant groups.
+#[test]
+fn user_callable_table_is_built_once_per_module_shape() {
+    let small = user_callable_entry_builds(&many_scoped_static_callable_scopes(4));
+    let large = user_callable_entry_builds(&many_scoped_static_callable_scopes(32));
+    assert!(small > 0, "the fixture no longer builds the user function callable table");
+    assert_eq!(small, large, "user callable table builds grew with the scopes: {small} vs {large}");
+}

@@ -34,6 +34,9 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use module::{CALLABLE_DEFAULT_INDEX_BUILDS, CALLABLE_DEFAULT_LOOKUPS};
+
 pub use block::{BasicBlock, BlockId, SwitchCase, Terminator};
 pub use operands::Operands;
 pub use type_ref::TypeRef;
@@ -62,7 +65,7 @@ pub use module::{
     ConstScalar, DataId, DataPool, EnumTable, ExternDecl, ExternParamDecl, IncludeUnit,
     InterfaceTable, Module, PackedLayoutTable, SharedBodies, TraitMethodInfo,
 };
-pub(crate) use module::EmissionBodies;
+pub(crate) use module::{EmissionBodies, UserCallableEntries};
 pub use pcntl_runtime::{PcntlRuntime, PcntlTargetSupport};
 pub use print::{print_function, print_module, write_module};
 pub use source_units::{SourceCatalog, SourceId};
