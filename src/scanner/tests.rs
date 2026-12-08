@@ -265,6 +265,24 @@ fn renderer_prints_sections_and_verdict() {
     assert!(!text.contains("\nblockers \u{00b7}"), "an empty tier must not render a section: {text:?}");
 }
 
+/// A one-file closure prints `1 file`, not `1 files`, in the report header.
+#[test]
+fn renderer_uses_the_singular_for_one_file() {
+    let outcome = Outcome {
+        entry: "app.php".to_string(),
+        files_scanned: 1,
+        files_withheld: 0,
+        php: "8.5".to_string(),
+        target: "macos-aarch64".to_string(),
+        strict_php: false,
+        fail_on: FailOn::Blocking,
+        findings: vec![],
+    };
+    let text = report::render_text(&outcome, false, FailOn::Blocking);
+    assert!(text.contains("1 file in the include closure"), "{text:?}");
+    assert!(!text.contains("1 files"), "{text:?}");
+}
+
 /// A failed `--fail-on=blocking` scan leaves advisory findings at exit 0, and one proven
 /// blocker flips the exit to 2.
 #[test]

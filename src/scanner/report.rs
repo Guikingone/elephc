@@ -110,14 +110,14 @@ pub(super) fn render_text(outcome: &Outcome, interactive: bool, fail_on: FailOn)
     let paint = terminal_style::paint;
     let mut text = String::new();
     let _ = writeln!(text, "{}", paint(Role::Heading, &format!("Scan {}", outcome.entry)));
+    let total_files = outcome.files_scanned + outcome.files_withheld;
+    let files_label = if total_files == 1 { "file" } else { "files" };
     let _ = writeln!(
         text,
         "  {}",
         paint(Role::Muted, &format!(
-            "{} files in the include closure {mid} {} scanned {mid} {} withheld",
-            outcome.files_scanned + outcome.files_withheld,
-            outcome.files_scanned,
-            outcome.files_withheld
+            "{} {} in the include closure {mid} {} scanned {mid} {} withheld",
+            total_files, files_label, outcome.files_scanned, outcome.files_withheld
         ))
     );
     let _ = writeln!(
