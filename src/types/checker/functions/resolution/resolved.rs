@@ -89,8 +89,11 @@ impl Checker {
         // gave its declaration the hidden surplus collector: that collector is an ABI detail of
         // frame capture, not a variadic php declares, so the call is counted against the
         // PHP-visible signature.
-        let internal_surplus_refused =
-            crate::func_args::sig_collects_surplus_args(effective_sig) && self.callee_is_php_internal(name);
+        // The count-only hidden argc (a signature with optional parameters and no variadic) is the
+        // same kind of ABI detail: it must neither widen the accepted range nor show in the message.
+        let internal_surplus_refused = (crate::func_args::sig_collects_surplus_args(effective_sig)
+            || crate::func_args::sig_carries_count_only_argc(effective_sig))
+            && self.callee_is_php_internal(name);
         let visible_sig;
         let (required, effective_sig_params_len) = if internal_surplus_refused {
             visible_sig = crate::func_args::php_visible_signature(effective_sig);
@@ -120,7 +123,15 @@ impl Checker {
                     &format!(
                         "Function '{}' expects {} arguments, got {}",
                         name,
-                        Self::format_fixed_or_range_arity(required, effective_sig_params_len),
+                        Self::format_fixed_or_range_arity(
+                            required,
+                            // The count-only hidden argc is an ABI detail, not a php parameter.
+                            effective_sig_params_len
+                                - usize::from(
+                                    !internal_surplus_refused
+                                        && crate::func_args::sig_carries_count_only_argc(effective_sig),
+                                ),
+                        ),
                         effective_arg_count
                     ),
                 ));
