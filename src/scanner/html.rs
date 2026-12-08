@@ -355,9 +355,10 @@ function siteCell(path, line, title) {
     <div class="pathband" hidden>${esc(path)}</div>`;
 }
 function siteLabelCell(label) {
-  // A label that is itself a path (the entry program, a withheld file) follows the
-  // same basename-first rule; a short tag like `autoload` stays plain text.
-  return label.includes('/') ? siteCell(label, '', label) : esc(label);
+  // A source-file label (the entry program, a withheld file) follows the same
+  // basename-first rule, whether the scan ran with an absolute or a relative
+  // path; a short tag like `autoload` stays plain text.
+  return label === 'autoload' ? esc(label) : siteCell(label, '', label);
 }
 // The help line names a command in one of three fixed templates: a quoted
 // `elephc native add …` with an optional parenthesised flag note, a bare
@@ -375,6 +376,18 @@ function highlightHelp(text) {
   return html.replace(/(\b--(?:with|php-version)[^\s<]*)/g, '<code class="cmd">$1</code>');
 }
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
+// The withheld diagnostic names the failing include by absolute path; the Site
+// cell already names that file, so print its basename and keep the full
+// message on the cell tooltip.
+function messageHtml(f) {
+  if (f.tier !== 'unscannable') return esc(f.message);
+  const short = f.message.replace(
+    /(analysis withheld, because )(\S+)( failed to parse)/,
+    (m, pre, path, post) => pre + pathParts(path)[1] + post
+  );
+  return short === f.message ? esc(f.message)
+    : `<span title="${esc(f.message)}">${esc(short)}</span>`;
+}
 function fileOf(f) {
   if (f.site && f.site.file) return f.site.file;
   return f.tier === 'unscannable' ? f.symbol : (f.label || null);
@@ -445,7 +458,7 @@ function renderSections(filter) {
           <td class="sym">${f.tier === 'unscannable'
             ? `<span class="tagchip" title="${esc(f.symbol)}">blocked</span>`
             : `<code title="${esc(f.symbol)}">${esc(f.symbol)}</code>`}</td>
-          <td class="msg">${esc(f.message)}</td>
+          <td class="msg">${messageHtml(f)}</td>
           <td>${chips}</td></tr>` +
           (hasDetail ? `<tr class="detail"><td colspan="5">${detail.join('')}</td></tr>` : '');
       }).join('') + '</tbody></table>'
