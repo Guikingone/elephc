@@ -341,6 +341,34 @@ unsafe fn decode_parameter_defaults(
     Some(())
 }
 
+/// Records the physical storage of one by-reference parameter from the descriptor's type table.
+///
+/// The declared type spec wins for PHP-visible checks, so `int &$x` keeps `int` even when the
+/// compiler stored it as a boxed Mixed cell (a widened reference parameter, tag 7 with an
+/// 8-byte stack size) or as inline nullable-integer storage (tag 7, 16 bytes). The invoker
+/// takes the matching marker only when these flags say which layout it expects, exactly like
+/// the flags a by-name registration carries.
+unsafe fn decode_reference_storage(
+    signature: *const u64,
+    index: usize,
+    function: &mut NativeFunction,
+) -> Option<()> {
+    let types = read_word(signature, SIGNATURE_PARAM_TYPES_WORD)? as *const u64;
+    if types.is_null() {
+        return Some(());
+    }
+    let base = index.checked_mul(3)?;
+    if read_word(types, base)? != 7 {
+        return Some(());
+    }
+    let tagged = read_word(types, base.checked_add(1)?)? > 8;
+    if tagged {
+        function.set_param_tagged_scalar_ref(index, true).then_some(())
+    } else {
+        function.set_param_boxed_ref(index, true).then_some(())
+    }
+}
+
 /// Copies by-reference and variadic flags from the descriptor signature.
 unsafe fn decode_parameter_flags(
     signature: *const u64,
@@ -349,8 +377,12 @@ unsafe fn decode_parameter_flags(
     let ref_flags = read_word(signature, SIGNATURE_REF_FLAGS_WORD)? as *const u64;
     if !ref_flags.is_null() {
         for index in 0..function.param_count() {
-            if !function.set_param_by_ref(index, read_word(ref_flags, index)? != 0) {
+            let by_ref = read_word(ref_flags, index)? != 0;
+            if !function.set_param_by_ref(index, by_ref) {
                 return None;
+            }
+            if by_ref {
+                decode_reference_storage(signature, index, function)?;
             }
         }
     }

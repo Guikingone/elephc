@@ -256,6 +256,11 @@ impl Checker {
                 let mut key_ty: Option<PhpType> = None;
                 let mut val_ty: Option<PhpType> = None;
                 for (k, v) in pairs {
+                    // A keyed table of callables (`['len' => 'strlen']`) hands its builtin names to
+                    // a declared `callable` through a `mixed` read exactly as a list does.
+                    if matches!(v.kind, ExprKind::StringLiteral(_)) {
+                        self.note_list_builtin_name(v);
+                    }
                     let kt = normalized_array_key_type(k, self.infer_type(k, env)?);
                     let vt = self.infer_type(v, env)?;
                     self.record_element_value_view(v, &vt, env);
@@ -303,9 +308,17 @@ impl Checker {
                         }
                         ArrayEntry::Keyed(key, value) => {
                             self.infer_type(key, env)?;
+                            if matches!(value.kind, ExprKind::StringLiteral(_)) {
+                                self.note_list_builtin_name(value);
+                            }
                             self.infer_type(value, env)?
                         }
-                        ArrayEntry::Value(value) => self.infer_type(value, env)?,
+                        ArrayEntry::Value(value) => {
+                            if matches!(value.kind, ExprKind::StringLiteral(_)) {
+                                self.note_list_builtin_name(value);
+                            }
+                            self.infer_type(value, env)?
+                        }
                         ArrayEntry::Reference(value) | ArrayEntry::KeyReference(_, value) => {
                             self.infer_type(value, env)?
                         }

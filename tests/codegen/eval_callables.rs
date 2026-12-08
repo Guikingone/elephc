@@ -3307,3 +3307,20 @@ eval($s);
     );
     assert_eq!(out, "a|TE");
 }
+
+/// A first-class callable of a function whose `int &$value` is stored as a boxed cell takes the
+/// eval caller's reference through a boxed marker: a string argument is converted by the callee
+/// and the converted value is published back, positionally and by name (`php -n` prints
+/// `5:integer:5` for both).
+#[test]
+fn test_eval_first_class_callable_boxed_by_ref_param_publishes_back() {
+    let out = compile_and_run(
+        r#"<?php
+function eval_fcc_boxed_ref(int &$value, int $delta = 2): int { $value += $delta; return $value; }
+$callback = eval_fcc_boxed_ref(...);
+echo eval('$f = "3"; $a = call_user_func_array($callback, [&$f]); echo $a . ":" . gettype($f) . ":" . $f . "|";
+$g = 3; $b = call_user_func_array($callback, ["value" => &$g]); return $b . ":" . gettype($g) . ":" . $g;');
+"#,
+    );
+    assert_eq!(out, "5:integer:5|5:integer:5");
+}
