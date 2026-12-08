@@ -426,8 +426,13 @@ fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, name: &Name, 
     {
         let callback = Expr::new(ExprKind::StringLiteral("mb_convert_variables".to_string()), expr.span);
         let sig = crate::types::first_class_callable_builtin_sig("mb_convert_variables");
-        return lower_call_user_func_descriptor_invoke(ctx, &callback, args, sig.as_ref(), expr)
+        // A direct call, not call_user_func(): the unpacked entries bind by reference and must
+        // not take the by-value warning profile.
+        let outer = std::mem::replace(&mut ctx.direct_by_ref_unpack, true);
+        let result = lower_call_user_func_descriptor_invoke(ctx, &callback, args, sig.as_ref(), expr)
             .expect("mb_convert_variables descriptor invocation");
+        ctx.direct_by_ref_unpack = outer;
+        return result;
     }
     // `f(...$refs)` into by-reference parameters goes through the descriptor invoker, which
     // binds each by-reference parameter to the reference marker the unpack keeps. The checker
