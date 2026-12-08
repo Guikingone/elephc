@@ -5156,12 +5156,24 @@ pub(super) fn build_scope_only_static_cases(
     // (class name, method name, impl class, class id, signature) rows to build, in emit order.
     let mut rows: Vec<(String, String, String, u64, crate::types::FunctionSig)> = Vec::new();
     let base = ctx.shared.non_public_static_base(|| non_public_static_base(ctx.module));
-    for method in base.iter() {
-        if !factory_method_visible(
-            ctx, Some(&method.visibility), &method.declaring, &method.method_name, true, true,
-        ) {
-            continue;
+    // Which scopes reach a method is decided by its declaring class (private) or by the root of
+    // its hierarchy (protected), so the scope tests each group once instead of every method.
+    let index = ctx.shared.non_public_static_index(|| non_public_static_index(ctx.module, &base));
+    let mut reachable: Vec<usize> = index
+        .private_by_declaring
+        .get(scope.as_str())
+        .cloned()
+        .unwrap_or_default();
+    for (root, members) in &index.protected_by_root {
+        if super::method_dispatch::class_is_same_or_subclass(ctx, &scope, root)
+            || super::method_dispatch::class_is_same_or_subclass(ctx, root, &scope)
+        {
+            reachable.extend(members.iter().copied());
         }
+    }
+    #[cfg(test)]
+    NON_PUBLIC_STATIC_ROWS_EXAMINED.with(|count| count.set(count.get() + reachable.len() as u64));
+    for method in reachable.into_iter().map(|position| &base[position]) {
         rows.push((
             method.class_name.clone(),
             method.method_name.clone(),
@@ -5317,6 +5329,50 @@ pub(in crate::codegen) struct NonPublicStaticMethod {
     /// The class that declares the method (`static_method_declaring_classes`, else its owner).
     declaring: String,
     sig: crate::types::FunctionSig,
+}
+
+/// The non-public static methods grouped by what decides which scopes reach them.
+#[derive(Default)]
+pub(in crate::codegen) struct NonPublicStaticIndex {
+    /// Positions in the base list of the private methods each declaring class owns.
+    private_by_declaring: crate::fast_hash::FastMap<String, Vec<usize>>,
+    /// Positions of the protected methods sharing a hierarchy root (the top-most ancestor that
+    /// still declares the method public or protected), in first-seen root order.
+    protected_by_root: Vec<(String, Vec<usize>)>,
+}
+
+/// Groups the base list for scope lookup; the root of a protected method is the one
+/// `factory_method_visible` walks to.
+fn non_public_static_index(module: &crate::ir::Module, base: &[NonPublicStaticMethod]) -> NonPublicStaticIndex {
+    let mut index = NonPublicStaticIndex::default();
+    let mut root_slots: crate::fast_hash::FastMap<String, usize> = Default::default();
+    for (position, method) in base.iter().enumerate() {
+        match method.visibility {
+            Visibility::Private => {
+                index.private_by_declaring.entry(method.declaring.clone()).or_default().push(position);
+            }
+            Visibility::Protected => {
+                let mut root = method.declaring.as_str();
+                while let Some(parent) = module.class_infos.get(root).and_then(|info| info.parent.as_deref()) {
+                    let Some(info) = module.class_infos.get(parent) else { break; };
+                    if !matches!(
+                        info.static_method_visibilities.get(&method.method_name),
+                        Some(Visibility::Public | Visibility::Protected)
+                    ) {
+                        break;
+                    }
+                    root = parent;
+                }
+                let slot = *root_slots.entry(root.to_string()).or_insert_with(|| {
+                    index.protected_by_root.push((root.to_string(), Vec::new()));
+                    index.protected_by_root.len() - 1
+                });
+                index.protected_by_root[slot].1.push(position);
+            }
+            Visibility::Public => {}
+        }
+    }
+    index
 }
 
 /// Every protected or private static method of `module`, sorted by class then method name: the
@@ -8272,6 +8328,12 @@ std::thread_local! {
     pub(crate) static STRING_TABLE_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Builds of the module's table of user functions a runtime string callable can name.
     pub(crate) static USER_CALLABLE_ENTRY_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Non-public static rows a scope's reach lookup examined, summed over scopes, on this thread.
+    pub(crate) static NON_PUBLIC_STATIC_ROWS_EXAMINED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Subclass questions answered from the shared ancestor chains on this thread.
+    pub(crate) static SHARED_ANCESTOR_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Declared callable names resolved through the module function index on this thread.
+    pub(crate) static DECLARED_NAME_INDEX_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Full walks of every class's static methods that build descriptor cases on this thread.
     pub(crate) static STATIC_CASE_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Scans of the module for its non-public static methods on this thread.

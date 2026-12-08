@@ -116,6 +116,8 @@ pub(super) fn declared_callable_name_cases(
     let mut cases = Vec::new();
     for name in names {
         let key = php_symbol_key(name.trim_start_matches('\\'));
+        #[cfg(test)]
+        super::callables::DECLARED_NAME_INDEX_LOOKUPS.with(|count| count.set(count.get() + 1));
         if candidate_names.is_some_and(|candidates| !candidates.iter().any(|candidate| *candidate == key))
             || crate::ir::function_variants::function_by_php_name(ctx.module, &key).is_some()
             || crate::builtins::registry::lookup(&key).is_none()
