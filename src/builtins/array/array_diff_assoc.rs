@@ -44,15 +44,24 @@ pub(super) fn native_assoc_set_operand(ty: &PhpType) -> bool {
 /// `crate::array_gradual_prelude`, whose helper raises php's `TypeError` for a non-array. A
 /// statically non-array operand is rejected.
 pub(super) fn check_set_operands(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
-    let ty1 = cx.checker.infer_type(&cx.args[0], cx.env)?;
-    let ty2 = cx.checker.infer_type(&cx.args[1], cx.env)?;
-    if native_assoc_set_operand(&ty1) && native_assoc_set_operand(&ty2) {
-        return Ok(PhpType::two_input_hash_result(&ty1, &ty2));
+    // php takes one or more arrays; the lowering folds a call over n arrays into nested
+    // two-array calls and returns a single array as it is, so every operand is validated here
+    // and the result type is folded the same way.
+    let mut types = Vec::with_capacity(cx.args.len());
+    for argument in cx.args.iter() {
+        types.push(cx.checker.infer_type(argument, cx.env)?);
+    }
+    if types.iter().all(native_assoc_set_operand) {
+        let mut folded = types[0].clone();
+        for next in &types[1..] {
+            folded = PhpType::two_input_hash_result(&folded, next);
+        }
+        return Ok(folded);
     }
     let array_like = |ty: &PhpType| {
         crate::types::checker::builtins::array_arg_is_gradually_acceptable(ty) || ty.is_php_array()
     };
-    if array_like(&ty1) && array_like(&ty2) {
+    if types.iter().all(array_like) {
         return Ok(PhpType::php_array());
     }
     Err(CompileError::new(

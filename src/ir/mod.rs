@@ -34,6 +34,9 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use module::{CALLABLE_DEFAULT_INDEX_BUILDS, CALLABLE_DEFAULT_LOOKUPS};
+
 pub use block::{BasicBlock, BlockId, SwitchCase, Terminator};
 pub use operands::Operands;
 pub use type_ref::TypeRef;

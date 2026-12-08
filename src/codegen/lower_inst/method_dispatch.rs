@@ -877,6 +877,8 @@ pub(super) fn class_is_same_or_subclass(
     if class_name == ancestor {
         return true;
     }
+    #[cfg(test)]
+    super::callables::SHARED_ANCESTOR_LOOKUPS.with(|count| count.set(count.get() + 1));
     // One lookup of the class's precomputed parent chain (shared by the whole module) instead of
     // a set and a class-table lookup per hop at every ask.
     ctx.shared

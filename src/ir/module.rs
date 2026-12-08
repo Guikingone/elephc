@@ -459,6 +459,10 @@ fn folded_name_index<'a>(names: impl Iterator<Item = &'a String>) -> crate::fast
 thread_local! {
     /// How many whole-module facts this thread computed: the cost a test can hold still.
     pub(crate) static FACT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Builds of the callable-default span index on this thread.
+    pub(crate) static CALLABLE_DEFAULT_INDEX_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Callable-default helper questions answered from that index on this thread.
+    pub(crate) static CALLABLE_DEFAULT_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// One cached whole-module fact and the module shape it was computed for.
@@ -885,7 +889,11 @@ impl Module {
         &self,
         span: crate::span::Span,
     ) -> impl Iterator<Item = &crate::ir::Function> {
+        #[cfg(test)]
+        CALLABLE_DEFAULT_LOOKUPS.with(|count| count.set(count.get() + 1));
         let index = self.cached_fact(&self.fact_cache.callable_defaults_by_span, || {
+            #[cfg(test)]
+            CALLABLE_DEFAULT_INDEX_BUILDS.with(|count| count.set(count.get() + 1));
             let mut index: crate::fast_hash::FastMap<crate::span::Span, Vec<usize>> =
                 crate::fast_hash::FastMap::default();
             for (position, function) in self.functions.iter().chain(self.closures.iter()).enumerate() {

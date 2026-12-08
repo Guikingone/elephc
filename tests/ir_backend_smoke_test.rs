@@ -5915,9 +5915,13 @@ echo "after";
         String::from_utf8(missing.stdout).expect("stdout should be utf8"),
         "after"
     );
+    // php -n words it "Warning: file_get_contents(missing.txt): Failed to open stream: No such
+    // file or directory in %s on line 1" (the harness routes diagnostics to stderr).
     let stderr = String::from_utf8(missing.stderr).expect("stderr should be utf8");
     assert!(
-        stderr.contains("Warning: file_get_contents()"),
+        stderr.contains(
+            "Warning: file_get_contents(missing.txt): Failed to open stream: No such file or directory in "
+        ),
         "expected file_get_contents warning, got stderr={stderr}"
     );
 }

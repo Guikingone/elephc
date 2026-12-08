@@ -576,10 +576,12 @@ fn runtime_call_is_proven_safe(
             .first()
             .and_then(|value| const_str(module, function, *value))
             .is_some_and(|mode| matches!(mode, "a" | "s" | "n" | "r" | "v" | "m")),
-        RuntimeFnId::Printf
-        | RuntimeFnId::Sprintf
-        | RuntimeFnId::Vprintf
-        | RuntimeFnId::Vsprintf => instruction
+        RuntimeFnId::Sprintf | RuntimeFnId::Printf => instruction
+            .operands
+            .first()
+            .and_then(|value| const_str(module, function, *value))
+            .is_some_and(|format| format_conversions_are_typed_safe(function, format, &instruction.operands[1..])),
+        RuntimeFnId::Vprintf | RuntimeFnId::Vsprintf => instruction
             .operands
             .first()
             .and_then(|value| const_str(module, function, *value))
@@ -633,6 +635,37 @@ fn defining_instruction(
         return None;
     };
     function.instruction(inst)
+}
+
+/// Returns true when every conversion of a constant printf-style format is a plain `%d` fed by a
+/// statically `int` operand or a plain `%s` fed by a statically `string` operand, and the operand
+/// count matches the conversion count exactly, so no argument-count or type error can be raised.
+/// This is the shape the builtin Throwable constructor and `__clone` bodies build their messages with.
+fn format_conversions_are_typed_safe(function: &Function, format: &str, operands: &[ValueId]) -> bool {
+    let mut bytes = format.bytes();
+    let mut next = 0usize;
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            continue;
+        }
+        let expected = match bytes.next() {
+            Some(b'%') => continue,
+            Some(b'd') => PhpType::Int,
+            Some(b's') => PhpType::Str,
+            _ => return false,
+        };
+        let Some(operand) = operands.get(next) else {
+            return false;
+        };
+        if !function
+            .value(*operand)
+            .is_some_and(|value| value.php_type.codegen_repr() == expected)
+        {
+            return false;
+        }
+        next += 1;
+    }
+    next == operands.len()
 }
 
 /// Returns true only when a printf-style format contains literals or escaped percent signs.
