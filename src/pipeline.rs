@@ -1228,6 +1228,11 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     let ast = crate::assert_prelude::inject_if_used(ast, &mut prelude_inventory);
+    // `parse_str()` named only by an autoloaded class (Symfony's `EnvVarProcessor`, `Request`,
+    // `HeaderUtils`): the two early gates read the entry program alone, so without this one the
+    // call lowered to `Error: Call to undefined function parse_str()`. Idempotent: a program
+    // that already declares the function keeps it.
+    let ast = crate::parse_str_prelude::inject_if_used(ast, &ini_overrides, &mut prelude_inventory);
     // PDO and mysqli, which php loads as extensions: Doctrine DBAL is autoloaded, so the early
     // gates saw only the entry program, and symfony/demo's `PDO::connect()` became a static call
     // to a class the closed world does not define. Both preludes carry `namespace`/`use`
