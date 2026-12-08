@@ -745,6 +745,11 @@ pub(crate) struct Checker {
     /// The registered `(class, parent)` pairs the exception summaries were built with, so a
     /// restart can rebuild them under a larger guard set and compare.
     exception_registered_parents: Vec<(String, String)>,
+    /// What each free function's walks consulted from the guard seed and the exception summaries,
+    /// merged over every walk of the body, keyed by function name.
+    function_probes: crate::fast_hash::FastMap<String, crate::optimize::BodyProbes>,
+    /// What the top-level walks consulted, merged over every walk.
+    top_level_probes: crate::optimize::BodyProbes,
     /// Function exits waiting for the active try statements' finally blocks.
     finally_flow_frames: Vec<finally_flow::FinallyFlowFrame>,
     /// Actual RHS types observed while validating finally, keyed by body scope and source node.

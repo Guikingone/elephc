@@ -58,6 +58,7 @@ impl CheckerExceptionAnalysis {
 
     /// Reports throws from this operation after its operands have already been evaluated.
     pub(crate) fn operation_throws(&self, expr: &Expr, class: Option<&str>) -> CheckerThrownTypes {
+        crate::optimize::note_analysis_query();
         // Process termination skips finally. Exceptions from an exit argument are recorded
         // separately when that argument is evaluated.
         if Self::is_process_exit(expr) {
@@ -82,6 +83,7 @@ impl CheckerExceptionAnalysis {
 
     /// Reports callbacks and cleanup owned by a statement, excluding evaluated operands.
     pub(crate) fn statement_throws(&self, stmt: &Stmt, class: Option<&str>, retired_type: Option<&PhpType>, reference_write: Option<bool>) -> CheckerThrownTypes {
+        crate::optimize::note_analysis_query();
         if matches!(&stmt.kind, StmtKind::ExprStmt(expr) if Self::is_process_exit(expr)) {
             return CheckerThrownTypes(ThrownTypes::default());
         }
@@ -95,11 +97,13 @@ impl CheckerExceptionAnalysis {
 
     /// Reports destruction of a binding's old value before an implicit replacement.
     pub(crate) fn retirement_throws(&self, retired_type: &PhpType) -> CheckerThrownTypes {
+        crate::optimize::note_analysis_query();
         CheckerThrownTypes(self.analysis.type_destruction_throws(retired_type))
     }
 
     /// Creates an isolated query with loop-wide upper bounds for local retirement.
     pub(crate) fn catch_query(&self, types: crate::types::TypeEnv) -> CheckerCatchAnalysis<'_> {
+        crate::optimize::note_analysis_query();
         CheckerCatchAnalysis {
             effects: &self.effects,
             analysis: &self.analysis,
@@ -109,6 +113,7 @@ impl CheckerExceptionAnalysis {
 
     /// Batches caller writes under shared signatures, including named and spread references.
     pub(crate) fn caller_writes(&self, expressions: &[&Expr], function_scope: bool) -> Option<HashSet<String>> {
+        crate::optimize::note_analysis_query();
         let collect = || with_callable_effect_analysis(&self.effects, ||
             with_by_ref_signatures(Rc::clone(&self.signatures), || {
                 let mut written = HashSet::default();

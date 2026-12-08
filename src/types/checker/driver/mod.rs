@@ -127,6 +127,7 @@ pub(super) fn check_types_impl(
         // evaluates directly invoked closure bodies through it while it walks a `try`.
         let _installed = crate::optimize::install_scalar_guard_arg_sites(seed.clone());
         let mut checker = Checker::new(target);
+        crate::optimize::reset_body_probes();
         // The query log only feeds the restart diagnostic, so it costs nothing unless asked for.
         if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
             crate::optimize::start_guard_query_log();
@@ -148,6 +149,13 @@ pub(super) fn check_types_impl(
                 });
                 eprintln!("[elephc-typecheck] restart: {} guarded arg sites ({} new, {} queried by the checker, {} of {} spans asked, summaries differing: {:?})",
                     seed.len(), added.len(), asked, asked, queried.len(), differing);
+                let moved = differing.is_none_or(|count| count > 0);
+                eprintln!("[elephc-typecheck] restart dependents: methods {}/{}, functions {}/{}, top level {}",
+                    checker.method_worklist.units_depending_on(&added, moved).len(),
+                    checker.method_worklist.len(),
+                    checker.function_probes.values().filter(|probes| probes.depends_on(&added, moved)).count(),
+                    checker.function_probes.len(),
+                    checker.top_level_probes.depends_on(&added, moved));
             }
             if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() { previous = Some(checker); }
             match strategy {

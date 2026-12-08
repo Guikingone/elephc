@@ -51,7 +51,10 @@ pub(crate) use exception_flow::{CheckerExceptionAnalysis, CheckerThrownTypes};
 #[cfg(test)]
 pub(crate) use exception_flow::CHECKER_EXCEPTION_ANALYSIS_BUILDS;
 pub use binding_decisions::install_scalar_guard_arg_sites;
-pub(crate) use binding_decisions::{start_guard_query_log, take_guard_query_log, without_guard_query_log};
+pub(crate) use binding_decisions::{
+    begin_body_probes, end_body_probes, note_analysis_query, reset_body_probes, start_guard_query_log,
+    take_guard_query_log, without_guard_query_log, BodyProbes,
+};
 #[cfg(test)]
 pub(crate) use binding_decisions::call_has_scalar_guard_arg;
 pub(crate) use return_boundaries::{ReturnBoundaryFacts, with_return_boundary_facts, active_return_boundary_checks_source, active_scalar_return_needs_guard, active_return_boundary_releases_refused_value};

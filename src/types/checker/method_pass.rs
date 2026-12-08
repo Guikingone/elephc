@@ -253,6 +253,7 @@ impl Checker {
                         continue;
                     }
                     let first_method_error = pass_errors.len();
+                    crate::optimize::begin_body_probes();
                     let method_started = trace.then(std::time::Instant::now);
                     let mut method_seed_params = Vec::new();
                     let mut method_env = Self::seed_method_env();
@@ -658,6 +659,7 @@ impl Checker {
                         pass_errors[first_method_error..].to_vec(),
                         method_seed_params,
                         tolerated,
+                        crate::optimize::end_body_probes(),
                     );
                     if let Some(started) = method_started {
                         slow_methods.push((started.elapsed().as_secs_f64(), format!("{}::{}", class.name, method.name)));

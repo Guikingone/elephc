@@ -36,6 +36,7 @@ impl Checker {
         let mut cell_walk = self.begin_cell_walk(
             super::super::cell_widening::body_has_cell_shapes(program),
         );
+        crate::optimize::begin_body_probes();
         let result = loop {
             let denials = self.promotable_view_denials_within(crate::types::TOP_LEVEL_SCOPE);
             let result = self.check_top_level_program_walk(program);
@@ -47,6 +48,8 @@ impl Checker {
             }
         };
         self.end_cell_walk(cell_walk);
+        let probes = crate::optimize::end_body_probes();
+        self.top_level_probes.merge(probes);
         result
     }
 

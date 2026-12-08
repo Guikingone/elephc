@@ -53,6 +53,65 @@ thread_local! {
     static GUARD_QUERY_LOG: RefCell<Option<HashSet<Span>>> = const { RefCell::new(None) };
 }
 
+/// What one body's walk consulted that a larger guard seed or other callee summaries could change.
+///
+/// The checker's answers about exceptions are functions of the installed guard spans and of the
+/// callee summaries; a walk that asked neither is unaffected by either changing.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BodyProbes {
+    /// Every span the installed guard set was asked about.
+    pub(crate) spans: HashSet<Span>,
+    /// How many times the exception analysis (callee summaries) was queried.
+    pub(crate) analysis_queries: u32,
+}
+
+impl BodyProbes {
+    /// Whether the walk's answers can differ once `added` joins the guard seed or any summary moves.
+    pub(crate) fn depends_on(&self, added: &HashSet<Span>, summaries_moved: bool) -> bool {
+        (summaries_moved && self.analysis_queries > 0) || self.spans.iter().any(|span| added.contains(span))
+    }
+
+    /// Folds another walk of the same body into this one.
+    pub(crate) fn merge(&mut self, other: BodyProbes) {
+        self.spans.extend(other.spans);
+        self.analysis_queries += other.analysis_queries;
+    }
+}
+
+thread_local! {
+    /// The bodies being walked, innermost last; a body resolved from inside another logs its own.
+    static BODY_PROBES: RefCell<Vec<BodyProbes>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Starts logging the probes of one body walk.
+pub(crate) fn begin_body_probes() {
+    BODY_PROBES.with(|stack| stack.borrow_mut().push(BodyProbes::default()));
+}
+
+/// Ends the innermost body walk and returns what it consulted.
+pub(crate) fn end_body_probes() -> BodyProbes {
+    BODY_PROBES.with(|stack| stack.borrow_mut().pop()).unwrap_or_default()
+}
+
+/// Forgets every open body walk, for a pass that stopped on an error before closing its bodies.
+pub(crate) fn reset_body_probes() {
+    BODY_PROBES.with(|stack| stack.borrow_mut().clear());
+}
+
+/// Records that the running body queried the exception analysis.
+pub(crate) fn note_analysis_query() {
+    BODY_PROBES.with(|stack| {
+        if let Some(top) = stack.borrow_mut().last_mut() { top.analysis_queries += 1; }
+    });
+}
+
+/// Records the spans the running body asked the guard set about.
+fn note_body_probes(spans: impl IntoIterator<Item = Span>) {
+    BODY_PROBES.with(|stack| {
+        if let Some(top) = stack.borrow_mut().last_mut() { top.spans.extend(spans); }
+    });
+}
+
 /// Starts recording every span the installed guard set is asked about, discarding an older log.
 pub(crate) fn start_guard_query_log() {
     GUARD_QUERY_LOG.with(|log| *log.borrow_mut() = Some(HashSet::default()));
@@ -73,6 +132,7 @@ pub(crate) fn without_guard_query_log<R>(f: impl FnOnce() -> R) -> R {
 
 /// Records one probed span when a query log is active.
 fn log_guard_probe(span: Span) {
+    note_body_probes([span]);
     GUARD_QUERY_LOG.with(|log| {
         if let Some(log) = log.borrow_mut().as_mut() { log.insert(span); }
     });
@@ -122,6 +182,11 @@ pub(crate) fn is_scalar_guard_site(span: Span) -> bool {
 /// its value, and a spread through the unpacked expression and, for a static array literal,
 /// through each element it expands to (`f(...['s' => $v])` binds `$v` itself).
 pub(crate) fn call_has_scalar_guard_arg(args: &[crate::parser::ast::Expr]) -> bool {
+    if BODY_PROBES.with(|stack| !stack.borrow().is_empty()) {
+        let mut spans = HashSet::default();
+        probe_spans(args, &mut spans);
+        note_body_probes(spans);
+    }
     GUARD_QUERY_LOG.with(|log| {
         if let Some(log) = log.borrow_mut().as_mut() { probe_spans(args, log); }
     });
