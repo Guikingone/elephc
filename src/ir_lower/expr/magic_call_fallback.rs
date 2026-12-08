@@ -57,6 +57,12 @@ pub(super) fn lower_magic_call_fallback(
     ) {
         return None;
     }
+    // An `__elephc_*` method is compiler plumbing the prelude classes call on each other
+    // (`WeakMap::__elephc_retire` -> `__elephc_forget`); `method_exists()` hides it by design, so
+    // the guard would send the call to a user `__call()` that php never sees.
+    if key.starts_with("__elephc_") {
+        return None;
+    }
     let helper = crate::magic_call_prelude::MAGIC_CALL_HELPER_NAME;
     if !ctx.functions.contains_key(helper) || ctx.builder.function().name == helper {
         return None;
