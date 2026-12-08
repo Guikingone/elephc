@@ -5912,7 +5912,15 @@ fn lower_positional_operands(
         if crate::func_args::sig_has_hidden_argc_param(sig) {
             operands.push(emit_i64_at_span(ctx, args.len() as i64, crate::span::Span::dummy()).value);
         }
-        operands.push(lower_variadic_tail_array(ctx, sig, tail, args.len()).value);
+        let tail_array = lower_variadic_tail_array(ctx, sig, tail, args.len());
+        // A deferred binding refusal throws between this array's creation and the call that
+        // would take it: root the fresh array first so the unwinder releases it.
+        let tail_array = if !capture_values && deferred.iter().any(|was_deferred| *was_deferred) {
+            root_evaluated_call_argument(ctx, tail_array, Span::dummy())
+        } else {
+            tail_array
+        };
+        operands.push(tail_array.value);
     }
     bind_deferred_arguments(ctx, sig, args, &mut operands, &deferred);
     operands

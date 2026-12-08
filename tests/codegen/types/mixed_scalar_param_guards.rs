@@ -2147,3 +2147,25 @@ run(null, 42);
     );
     assert!(output.stderr.contains("leak summary: clean"), "{}", output.stderr);
 }
+
+/// A deferred binding refusal throws between the creation of the call's hidden argument-tail
+/// array and the call that would take it. The array was not rooted yet, so the unwinder never
+/// released it and every such refusal leaked one 72-byte block while `getTrace()` was read.
+/// php -n prints the trace length twice.
+#[test]
+fn test_deferred_binding_refusal_releases_the_unrooted_argument_tail() {
+    let output = compile_and_run_with_heap_debug(
+        r#"<?php
+function g($x) { return $x; }
+function f4(int $a, int $b) { return 1; }
+function t() {
+    try { f4(g("12"), g("7x")); }
+    catch (TypeError $e) { echo count($e->getTrace()), "\n"; $t = $e->getTrace(); echo count($t), "\n"; }
+}
+t();
+"#,
+    );
+    assert!(output.success, "{}", output.stderr);
+    assert_eq!(output.stdout, "2\n2\n");
+    assert!(output.stderr.contains("leak summary: clean"), "{}", output.stderr);
+}
