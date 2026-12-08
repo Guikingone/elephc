@@ -1005,7 +1005,10 @@ fn test_nullable_fallback_flow_ci_boolean_option_union() {
         let source = format!("<?php function options(array<string,string|int|bool> $options): void {{ $flag = {initial}; foreach ($options as $key => $value) {{ if ($key === 'read_and_close') {{ $flag = $value; }} }} echo (int)$flag; }}");
         check_source(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
     }
-    expect_error("<?php function fixedOption(bool &$flag, string|int|bool $value): void { $flag = $value; }", "cannot reassign");
+    // php -n: a plain by-reference parameter keeps whatever is stored (the strict-types program
+    // `fixedOption($b, "abc")` leaves `$b` as string "abc"); only a property's typed reference
+    // judges the store, at run time (commit b929d3c5d4).
+    expect_php_accepts("<?php function fixedOption(bool &$flag, string|int|bool $value): void { $flag = $value; }", "cannot reassign");
     // php binds this call when it runs and throws the TypeError (tests/codegen/runtime_checked_refusals.rs); --strict-locals keeps the compile-time refusal.
     expect_error_strict("<?php function declaredOption(bool $flag, string|int|bool $value): void { if ($flag) { $flag = $value; } }", "cannot reassign");
 }

@@ -60,19 +60,25 @@ echo ga(), gb(), gc(), count(gd());
     assert!(cells.is_empty(), "{cells:?}");
 }
 
-/// A store through a reference a declared scalar property holds that does not fit the property's
-/// representation is refused at compile time, never boxed into the property's raw cell or stored
-/// as garbage. php raises its typed-reference TypeError for these (`php -n`: "Cannot assign null to
-/// reference held by property P::$p of type int"); elephc cannot express that without keeping the
-/// object alive, and a loud refusal is the rule until the class-keyed redesign (elephc-mgtc).
+/// A store through a reference a declared STATIC scalar property holds that does not fit the
+/// property's representation is refused at compile time, never boxed into the property's raw cell
+/// or stored as garbage. php raises its typed-reference TypeError for these (`php -n`: "Cannot
+/// assign null to reference held by property P::$st of type int"); elephc cannot express that
+/// without keeping the class alive, and a loud refusal is the rule until the class-keyed redesign
+/// (elephc-mgtc). An INSTANCE property's own cell is typed (commit b929d3c5d4), so the same store
+/// through it compiles and php's TypeError is raised when it runs.
 #[test]
 fn a_store_through_a_typed_property_reference_that_does_not_fit_is_refused() {
-    for store in ["$r = null;", "$r = \"abc\";", "$r = 2.5;"] {
+    for store in ["null", "\"abc\"", "2.5"] {
         let source = format!(
-            "<?php class P {{ public int $p = 1; public static int $st = 2; }} $o = new P; $r = &$o->p; {store} $s = &P::$st; {store}"
+            "<?php class P {{ public int $p = 1; public static int $st = 2; }} $o = new P; $r = &$o->p; $r = {store}; $s = &P::$st; $s = {store};"
         );
-        let error = check_source_full(&source).err().expect("the store is refused");
+        let error = check_source_full(&source).err().expect("the static store is refused");
         assert!(error.message.contains("cannot reassign"), "{}", error.message);
+        let instance = format!(
+            "<?php class P {{ public int $p = 1; }} $o = new P; $r = &$o->p; $r = {store};"
+        );
+        check_source_full(&instance).unwrap_or_else(|error| panic!("{instance}: {}", error.message));
     }
 }
 

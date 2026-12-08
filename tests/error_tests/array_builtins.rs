@@ -494,7 +494,7 @@ fn test_error_sizeof_wrong_args() {
 fn test_error_array_diff_wrong_args() {
     expect_error(
         "<?php array_diff();",
-        "array_diff() takes exactly 2 arguments",
+        "array_diff() takes at least 1 argument",
     );
 }
 
@@ -503,7 +503,7 @@ fn test_error_array_diff_wrong_args() {
 fn test_error_array_intersect_wrong_args() {
     expect_error(
         "<?php array_intersect();",
-        "array_intersect() takes exactly 2 arguments",
+        "array_intersect() takes at least 1 argument",
     );
 }
 
@@ -512,7 +512,7 @@ fn test_error_array_intersect_wrong_args() {
 fn test_error_array_diff_key_wrong_args() {
     expect_error(
         "<?php array_diff_key();",
-        "array_diff_key() takes exactly 2 arguments",
+        "array_diff_key() takes at least 1 argument",
     );
 }
 
@@ -521,7 +521,7 @@ fn test_error_array_diff_key_wrong_args() {
 fn test_error_array_intersect_key_wrong_args() {
     expect_error(
         "<?php array_intersect_key();",
-        "array_intersect_key() takes exactly 2 arguments",
+        "array_intersect_key() takes at least 1 argument",
     );
 }
 
@@ -890,10 +890,15 @@ fn test_array_replace_recursive_accepts_single_argument() {
     expect_no_error("<?php $a = [\"k\" => 1]; array_replace_recursive($a);");
 }
 
-/// Verifies that array_diff_assoc() with a single argument reports an arity error.
+/// Verifies that array_diff_assoc() with no argument reports an arity error, and that a single
+/// array is accepted: php -n takes one or more arrays and returns the first as it is.
 #[test]
 fn test_error_array_diff_assoc_wrong_args() {
     expect_error(
+        "<?php array_diff_assoc();",
+        "array_diff_assoc() takes at least 1 argument",
+    );
+    expect_php_accepts(
         "<?php $a = [\"k\" => 1]; array_diff_assoc($a);",
         "array_diff_assoc() takes exactly 2 arguments",
     );
