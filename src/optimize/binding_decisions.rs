@@ -48,6 +48,34 @@ thread_local! {
     /// Arguments whose parameter binding runs a runtime scalar-parameter `TypeError` check, and
     /// returned expressions a declared `string`/`float`/`bool` return checks the same way.
     static ACTIVE_SCALAR_GUARD_ARG_SITES: RefCell<HashSet<Span>> = RefCell::new(HashSet::default());
+    /// Spans the installed guard set was asked about while a query log is active, so a caller
+    /// can tell whether growing the set could change any answer it has already consumed.
+    static GUARD_QUERY_LOG: RefCell<Option<HashSet<Span>>> = const { RefCell::new(None) };
+}
+
+/// Starts recording every span the installed guard set is asked about, discarding an older log.
+pub(crate) fn start_guard_query_log() {
+    GUARD_QUERY_LOG.with(|log| *log.borrow_mut() = Some(HashSet::default()));
+}
+
+/// Stops recording and returns the spans asked about since [`start_guard_query_log`].
+pub(crate) fn take_guard_query_log() -> HashSet<Span> {
+    GUARD_QUERY_LOG.with(|log| log.borrow_mut().take()).unwrap_or_default()
+}
+
+/// Suspends the query log around `f`, for work whose answers are compared explicitly instead.
+pub(crate) fn without_guard_query_log<R>(f: impl FnOnce() -> R) -> R {
+    let saved = GUARD_QUERY_LOG.with(|log| log.borrow_mut().take());
+    let result = f();
+    GUARD_QUERY_LOG.with(|log| *log.borrow_mut() = saved);
+    result
+}
+
+/// Records one probed span when a query log is active.
+fn log_guard_probe(span: Span) {
+    GUARD_QUERY_LOG.with(|log| {
+        if let Some(log) = log.borrow_mut().as_mut() { log.insert(span); }
+    });
 }
 
 /// Restores the previously installed scalar-guard argument spans when dropped.
@@ -83,6 +111,7 @@ pub(crate) fn with_scalar_guard_arg_sites<R>(sites: Option<&HashSet<Span>>, f: i
 /// a declared scalar parameter, or a returned expression a declared `string`/`float`/`bool`
 /// return checks.
 pub(crate) fn is_scalar_guard_site(span: Span) -> bool {
+    log_guard_probe(span);
     ACTIVE_SCALAR_GUARD_ARG_SITES.with(|slot| slot.borrow().contains(&span))
 }
 
@@ -93,7 +122,30 @@ pub(crate) fn is_scalar_guard_site(span: Span) -> bool {
 /// its value, and a spread through the unpacked expression and, for a static array literal,
 /// through each element it expands to (`f(...['s' => $v])` binds `$v` itself).
 pub(crate) fn call_has_scalar_guard_arg(args: &[crate::parser::ast::Expr]) -> bool {
+    GUARD_QUERY_LOG.with(|log| {
+        if let Some(log) = log.borrow_mut().as_mut() { probe_spans(args, log); }
+    });
     ACTIVE_SCALAR_GUARD_ARG_SITES.with(|slot| call_args_hit_scalar_guard_sites(args, &slot.borrow()))
+}
+
+/// Collects every span `call_args_hit_scalar_guard_sites` could match for these arguments.
+fn probe_spans(args: &[crate::parser::ast::Expr], out: &mut HashSet<Span>) {
+    use crate::parser::ast::ExprKind;
+    for arg in args {
+        out.insert(arg.span);
+        match &arg.kind {
+            ExprKind::NamedArg { value, .. } => { out.insert(value.span); }
+            ExprKind::Spread(value) => {
+                out.insert(value.span);
+                match &value.kind {
+                    ExprKind::ArrayLiteral(items) => out.extend(items.iter().map(|item| item.span)),
+                    ExprKind::ArrayLiteralAssoc(pairs) => out.extend(pairs.iter().map(|(_, item)| item.span)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Matches call arguments against an explicit set of runtime-guarded argument spans, as

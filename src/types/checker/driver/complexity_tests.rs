@@ -79,3 +79,18 @@ fn exception_analysis_builds_do_not_grow_with_the_program() {
     assert!(small <= 3, "restart rounds are bounded by the guarded-site fixed point: {small}");
     assert_eq!(small, large, "exception summary builds grew with the program: {small} vs {large}");
 }
+
+/// The guard query log records the spans a call-argument probe examines (named-argument values
+/// included) and is empty again once taken, so a restart can tell which answers it consumed.
+#[test]
+fn guard_query_log_records_the_probed_argument_spans() {
+    let tokens = crate::lexer::tokenize("<?php f($a, name: $b);").expect("tokenize fixture");
+    let program = crate::parser::parse(&tokens).expect("parse fixture");
+    let crate::parser::ast::StmtKind::ExprStmt(call) = &program[0].kind else { panic!("expected a call statement") };
+    let crate::parser::ast::ExprKind::FunctionCall { args, .. } = &call.kind else { panic!("expected a call") };
+    crate::optimize::start_guard_query_log();
+    assert!(!crate::optimize::call_has_scalar_guard_arg(args), "nothing is installed");
+    let log = crate::optimize::take_guard_query_log();
+    assert!(args.iter().all(|arg| log.contains(&arg.span)), "every argument span is probed");
+    assert!(crate::optimize::take_guard_query_log().is_empty(), "taking the log empties it");
+}

@@ -51,6 +51,9 @@ pub(crate) use exception_flow::{CheckerExceptionAnalysis, CheckerThrownTypes};
 #[cfg(test)]
 pub(crate) use exception_flow::CHECKER_EXCEPTION_ANALYSIS_BUILDS;
 pub use binding_decisions::install_scalar_guard_arg_sites;
+pub(crate) use binding_decisions::{start_guard_query_log, take_guard_query_log, without_guard_query_log};
+#[cfg(test)]
+pub(crate) use binding_decisions::call_has_scalar_guard_arg;
 pub(crate) use return_boundaries::{ReturnBoundaryFacts, with_return_boundary_facts, active_return_boundary_checks_source, active_scalar_return_needs_guard, active_return_boundary_releases_refused_value};
 pub use output::with_hosted_output;
 pub(crate) use control::expr_has_side_effects;
@@ -817,7 +820,20 @@ struct CallableEffectAnalysis {
     instance_dispatch_metadata: Rc<InstanceDispatchMetadata>,
 }
 
+/// Counts the keys whose value differs between two summary maps, including keys present in one.
+fn differing_entries<V: PartialEq>(left: &HashMap<String, V>, right: &HashMap<String, V>) -> usize {
+    let changed = left.iter().filter(|(key, value)| right.get(*key) != Some(*value)).count();
+    changed + right.keys().filter(|key| !left.contains_key(*key)).count()
+}
+
 impl CallableEffectAnalysis {
+    /// Counts the function, static-method and instance-method summaries that differ from `other`.
+    fn differing_summaries(&self, other: &Self) -> usize {
+        self.function_effects.differing_entries(&other.function_effects)
+            + differing_entries(&self.static_method_effects, &other.static_method_effects)
+            + differing_entries(&self.instance_method_effects, &other.instance_method_effects)
+    }
+
     /// Computes the conservative callable summaries once for a post-typecheck program.
     fn from_program(program: &[Stmt]) -> Self {
         let (function_effects, static_method_effects, instance_method_effects) =

@@ -110,13 +110,27 @@ pub(super) fn check_types_impl(
         // evaluates directly invoked closure bodies through it while it walks a `try`.
         let _installed = crate::optimize::install_scalar_guard_arg_sites(seed.clone());
         let mut checker = Checker::new(target);
+        // The query log only feeds the restart diagnostic, so it costs nothing unless asked for.
+        if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
+            crate::optimize::start_guard_query_log();
+        }
         let result = check_types_pass(&mut checker, program, options, generics);
+        let queried = crate::optimize::take_guard_query_log();
         if checker.entered_exception_region
             && !checker.summary_scalar_guard_arg_sites.is_subset(&seed)
         {
+            let added: HashSet<crate::span::Span> =
+                checker.summary_scalar_guard_arg_sites.difference(&seed).copied().collect();
             seed.extend(checker.summary_scalar_guard_arg_sites.iter().copied());
             if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
-                eprintln!("[elephc-typecheck] restart: {} guarded arg sites", seed.len());
+                let asked = added.iter().filter(|span| queried.contains(span)).count();
+                let differing = checker.exception_analysis.as_ref().map(|old| {
+                    let _under_new_seed = crate::optimize::install_scalar_guard_arg_sites(seed.clone());
+                    let fresh = crate::optimize::CheckerExceptionAnalysis::new(program, &checker.exception_registered_parents);
+                    old.differing_summaries(&fresh)
+                });
+                eprintln!("[elephc-typecheck] restart: {} guarded arg sites ({} new, {} queried by the checker, {} of {} spans asked, summaries differing: {:?})",
+                    seed.len(), added.len(), asked, asked, queried.len(), differing);
             }
             continue;
         }
@@ -740,6 +754,7 @@ fn check_types_pass(
         let registered_parents: Vec<_> = class_map.iter().filter_map(|(name, class)|
             class.extends.as_ref().map(|parent| (name.clone(), parent.clone()))).collect();
         checker.exception_analysis = Some(crate::optimize::CheckerExceptionAnalysis::new(program, &registered_parents));
+        checker.exception_registered_parents = registered_parents;
     }
     let (_, initial_top_level_errors) = checker.check_top_level_program(program);
     lap("top_level_first", &mut mark);

@@ -203,6 +203,7 @@ impl Checker {
             finally_flow_frames: Vec::new(),
             finally_assigned_value_types: HashMap::default(),
             exception_analysis: None,
+            exception_registered_parents: Vec::new(),
             pending_class_parents: HashMap::default(),
             declared_class_ancestry: HashMap::default(),
             method_property_refinements: None,

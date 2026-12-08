@@ -30,6 +30,11 @@ pub(crate) struct CheckerExceptionAnalysis {
 pub(crate) struct CheckerThrownTypes(ThrownTypes);
 
 impl CheckerExceptionAnalysis {
+    /// Counts the callable summaries (effects and thrown types) that differ from `other`.
+    pub(crate) fn differing_summaries(&self, other: &Self) -> usize {
+        self.effects.differing_summaries(&other.effects) + self.analysis.differing_summaries(&other.analysis)
+    }
+
     /// Reports the comparison's own throws after a switch label has been evaluated.
     pub(crate) fn switch_comparison_throws(&self, subject: &Expr, pattern: &Expr) -> CheckerThrownTypes {
         CheckerThrownTypes(if binary_op_has_dynamic_throw(subject, &BinOp::Eq, pattern) {
@@ -40,6 +45,11 @@ impl CheckerExceptionAnalysis {
     /// Computes AST summaries with registered nominal parents before body checking.
     pub(crate) fn new(program: &Program, registered_parents: &[(String, String)]) -> Self {
         BUILD_COUNT.with(|count| count.set(count.get() + 1));
+        crate::optimize::without_guard_query_log(|| Self::build(program, registered_parents))
+    }
+
+    /// Builds the summaries; the guard query log is suspended by the caller.
+    fn build(program: &Program, registered_parents: &[(String, String)]) -> Self {
         let effects = CallableEffectAnalysis::from_program(program);
         let analysis = with_callable_effect_analysis(&effects, ||
             ExceptionFlowAnalysis::from_program_with_registered_parents(program, None, registered_parents));

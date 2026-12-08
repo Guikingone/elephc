@@ -732,6 +732,9 @@ pub(crate) struct Checker {
     loop_flow_frames: Vec<loop_flow::LoopFlowFrame>,
     /// Shared callable exception summaries for source-order try/catch flow.
     exception_analysis: Option<crate::optimize::CheckerExceptionAnalysis>,
+    /// The registered `(class, parent)` pairs the exception summaries were built with, so a
+    /// restart can rebuild them under a larger guard set and compare.
+    exception_registered_parents: Vec<(String, String)>,
     /// Function exits waiting for the active try statements' finally blocks.
     finally_flow_frames: Vec<finally_flow::FinallyFlowFrame>,
     /// Actual RHS types observed while validating finally, keyed by body scope and source node.
