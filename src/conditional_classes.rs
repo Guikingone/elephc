@@ -185,6 +185,9 @@ impl Hoister {
                     .span
                     .source_path()
                     .map(std::path::PathBuf::from)
+                    // The source catalog is keyed by canonical paths; a span can carry the spelling
+                    // the file was opened under (a symlinked temp dir).
+                    .map(|path| path.canonicalize().unwrap_or(path))
                     .or_else(|| self.sources.last().cloned())
                     .unwrap_or_default();
                 let first_copy = !stmt.span.is_from_source()
