@@ -192,6 +192,10 @@ tr.open-row .chev { transform: rotate(90deg); }
   font-size: .72rem; font-weight: 600; margin-right: .3rem; }
 .flagchip { background: var(--accent-container); color: var(--on-accent-container); }
 .pkgchip { border: 1px dashed var(--edge); color: var(--muted); }
+.tagchip { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 .55rem;
+  border-radius: 999px; background: var(--bg); border: 1px solid var(--border);
+  color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .72rem; font-weight: 600; }
 /* -- Overflow menu (views, theme, help). -- */
 #menu { position: fixed; z-index: 25; background: var(--panel); border: 1px solid var(--border);
   border-radius: 11px; padding: .4rem; min-width: 19rem; max-width: min(23rem, 94vw);
@@ -370,6 +374,7 @@ function highlightHelp(text) {
   if (build) return html.replace(build[1], '<code class="cmd">' + build[1] + '</code>');
   return html.replace(/(\b--(?:with|php-version)[^\s<]*)/g, '<code class="cmd">$1</code>');
 }
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 function fileOf(f) {
   if (f.site && f.site.file) return f.site.file;
   return f.tier === 'unscannable' ? f.symbol : (f.label || null);
@@ -401,7 +406,7 @@ function renderFiles(filter) {
   if (!byFile[DATA.entry]) byFile[DATA.entry] = { n: 0, status: 'clean' };
   const files = Object.keys(byFile).sort((a, b) =>
     worstOrder.indexOf(byFile[b].status) - worstOrder.indexOf(byFile[a].status) || a.localeCompare(b));
-  $('#sortlabel').textContent = `${files.length} files · by severity`;
+  $('#sortlabel').textContent = `${plural(files.length, 'file', 'files')} · by severity`;
   $('#fnlist').innerHTML = files.map(file => {
     const info = byFile[file];
     const [_, base] = pathParts(file);
@@ -423,8 +428,8 @@ function renderSections(filter) {
       .filter(f => !filter.file || fileOf(f) === filter.file)
       .filter(f => !q || (f.symbol + ' ' + f.message).toLowerCase().includes(q));
     if (filtered && !rows.length) continue;
-    const headChip = tier.head
-      ? `<span class="pchip ${tier.head}"><b>${rows.length}</b> ${tier.kind}</span>` : '';
+    const unit = tier.kind === 'files' ? ['file', 'files'] : ['site', 'sites'];
+    const headChip = `<span class="pchip ${tier.head}"><b>${rows.length}</b> ${rows.length === 1 ? unit[0] : unit[1]}</span>`;
     const body = rows.length ? `<table><thead><tr><th></th><th>Site</th><th>Symbol</th><th>Message</th><th>Remediation</th></tr></thead><tbody>` +
       rows.map(f => {
         const site = f.site ? siteCell(f.site.file, `:${f.site.line}:${f.site.col}`, `${f.site.file}:${f.site.line}:${f.site.col}`)
@@ -437,7 +442,9 @@ function renderSections(filter) {
         const hasDetail = detail.length > 0;
         return `<tr class="${hasDetail ? 'row' : ''}"><td style="width:2.4rem">${hasDetail ? '<span class="chev">▸</span>' : ''}</td>
           <td class="site">${site}</td>
-          <td class="sym"><code title="${esc(f.symbol)}">${esc(f.symbol)}</code></td>
+          <td class="sym">${f.tier === 'unscannable'
+            ? `<span class="tagchip" title="${esc(f.symbol)}">blocked</span>`
+            : `<code title="${esc(f.symbol)}">${esc(f.symbol)}</code>`}</td>
           <td class="msg">${esc(f.message)}</td>
           <td>${chips}</td></tr>` +
           (hasDetail ? `<tr class="detail"><td colspan="5">${detail.join('')}</td></tr>` : '');
@@ -585,9 +592,10 @@ if (packages.length) {
   $('#declare').hidden = false;
   $('#declare').textContent = 'elephc native add ' + packages.join(' ');
 }
-$('#c-blockers').innerHTML = `<b>${DATA.summary.blockers}</b> blockers`;
-$('#c-stubs').innerHTML = `<b>${DATA.summary.stubs}</b> stubs`;
-$('#c-packages').innerHTML = `<b>${DATA.summary.packages}</b> packages`;
+const count = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many}`;
+$('#c-blockers').innerHTML = count(DATA.summary.blockers, 'blocker', 'blockers');
+$('#c-stubs').innerHTML = count(DATA.summary.stubs, 'stub', 'stubs');
+$('#c-packages').innerHTML = count(DATA.summary.packages, 'package', 'packages');
 const exit = $('#exit');
 exit.textContent = `exit ${DATA.exit} (--fail-on=${DATA.fail_on})`;
 exit.classList.add(DATA.exit === 2 ? 'fail' : 'pass');
