@@ -1045,3 +1045,64 @@ try { new ReflectionParameter('f', -1); } catch (ValueError $e) { echo get_class
         "1 2 y 3 1 4 0\nThe parameter specified by its offset could not be found\nThe parameter specified by its name could not be found\nFunction nope() does not exist\nValueError: ReflectionParameter::__construct(): Argument #2 ($param) must be greater than or equal to 0\n"
     );
 }
+
+/// Source of a class with `methods` scope-only methods whose method owns `sites` closures that
+/// each probe three of them with `is_callable()`.
+fn many_scope_probe_sites(sites: usize, methods: usize) -> String {
+    let mut source = String::from("<?php\nclass Many {\n");
+    for i in 1..=methods {
+        source.push_str(&format!(
+            "  private function p{i}() {{ return {i}; }}\n  protected function q{i}() {{ return {i}; }}\n  public static function s{i}() {{ return {i}; }}\n"
+        ));
+    }
+    source.push_str("  public function run() { $t = 0;\n");
+    for i in 1..=sites {
+        let k = i % methods + 1;
+        source.push_str(&format!(
+            "    $f{i} = function () {{ return is_callable([$this, 'p{k}']) && is_callable([$this, 'q{k}']) && is_callable([self::class, 's{k}']); }}; if ($f{i}()) {{ $t++; }}\n"
+        ));
+    }
+    source.push_str("    return $t; }\n}\necho (new Many)->run(), \"\\n\";\n");
+    source
+}
+
+/// Assembly of `source` for `target`, written into a throwaway directory.
+fn scope_probe_assembly(source: &str, target: &str) -> String {
+    let dir = make_cli_test_dir("elephc_scope_probe_sites");
+    let path = dir.join("main.php");
+    fs::write(&path, source).unwrap();
+    let output = elephc_cli_command(&dir)
+        .args(["--emit-asm", "--emit", "staticlib", "--target", target])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{target}: {}", String::from_utf8_lossy(&output.stderr));
+    let assembly = fs::read_to_string(dir.join("main.s")).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assembly
+}
+
+/// The scope-only `is_callable()` probe is one shared body per class scope: every extra site adds
+/// a call and a shape check, not a copy of the method table scan, so the bodies stay one per scope
+/// and the assembly grows by a few hundred bytes per probing closure, not by tens of kilobytes.
+#[test]
+fn test_scope_is_callable_probe_is_shared_per_scope() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = scope_probe_assembly(&many_scope_probe_sites(10, 30), target);
+        let large = scope_probe_assembly(&many_scope_probe_sites(110, 30), target);
+        let bodies = |assembly: &str, kind: &str| {
+            let label = format!("_eir_shared_scope_is_callable_{kind}_");
+            assembly.lines().filter(|line| line.starts_with(&label) && line.ends_with(':')).count()
+        };
+        let calls = |assembly: &str| assembly.matches("_eir_shared_scope_is_callable_match_").count();
+        for kind in ["match", "stamp"] {
+            assert_eq!(bodies(&small, kind), 1, "{target}: one {kind} body per scope");
+            assert_eq!(bodies(&large, kind), 1, "{target}: {kind} bodies grew with the site count");
+        }
+        // Two probes per closure reach the scope probe (measured: the third needs no scope-only lookup).
+        assert_eq!(calls(&large) - calls(&small), 200, "{target}: every site calls the shared body");
+        // Before sharing, every probe expanded the method table scan inline: ~90 KB per closure.
+        let per_site = (large.len() - small.len()) / 100;
+        assert!(per_site < 40_000, "{target}: {per_site} assembly bytes per probing closure");
+    }
+}

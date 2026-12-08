@@ -160,6 +160,8 @@ pub(crate) struct SharedCodegenState {
     instance_method_targets_by_scope: std::cell::RefCell<
         crate::fast_hash::FastMap<Option<String>, std::sync::Arc<Vec<super::lower_inst::callables::RuntimeArrayInstanceMethodTarget>>>,
     >,
+    /// Whether each class scope has scope-only callable targets for the `is_callable()` probe.
+    scope_probe_candidates: std::cell::RefCell<crate::fast_hash::FastMap<Option<String>, bool>>,
     emitted_instance_methods: EmittedMethods,
     emitted_static_methods: EmittedMethods,
     /// Memoized `method_dispatch::mixed_method_candidates` answers, keyed by the caller's class
@@ -474,6 +476,10 @@ pub(crate) enum DynamicPropHelperKind {
     MixedMethodCall,
     /// The search of one scope's callable-array targets over a selector on the caller's stack.
     MixedCallableArrayLookup(CallableResolverMiss),
+    /// The scope-only method table scan of one class scope's `is_callable()` probe.
+    ScopeIsCallableMatch,
+    /// The module-wide stamp dispatch of a runtime-rebound closure's `is_callable()` probe.
+    ScopeIsCallableStamp,
 }
 
 /// The frame-independent ways to report a callable method the scope cannot reach.
@@ -794,6 +800,16 @@ impl SharedCodegenState {
         built
     }
 
+    /// The memoized answer of whether `scope` has scope-only callable targets.
+    pub(super) fn scope_probe_candidates_cached(&self, scope: Option<&str>) -> Option<bool> {
+        self.scope_probe_candidates.borrow().get(&scope.map(str::to_string)).copied()
+    }
+
+    /// Memoizes whether `scope` has scope-only callable targets.
+    pub(super) fn remember_scope_probe_candidates(&self, scope: Option<&str>, found: bool) {
+        self.scope_probe_candidates.borrow_mut().insert(scope.map(str::to_string), found);
+    }
+
     /// The public split of the instance-method target base, built once by `build`.
     pub(super) fn instance_target_split(
         &self,
@@ -1008,6 +1024,7 @@ impl SharedCodegenState {
             magic_set_tail_worthwhile: std::cell::OnceCell::new(),
             instance_target_split: std::cell::OnceCell::new(),
             instance_method_targets_by_scope: std::cell::RefCell::new(Default::default()),
+            scope_probe_candidates: std::cell::RefCell::new(Default::default()),
             mixed_method_candidates: Default::default(),
             instance_lookup_tables: Default::default(),
             case_lookup_tables: Default::default(),
@@ -1367,6 +1384,8 @@ impl SharedCodegenState {
             && matches!(
                 pending.kind,
                 DynamicPropHelperKind::MixedCallableArrayLookup(_)
+                    | DynamicPropHelperKind::ScopeIsCallableMatch
+                    | DynamicPropHelperKind::ScopeIsCallableStamp
             )
     }
 
