@@ -41,13 +41,17 @@ impl Checker {
         decl: &FnDecl,
         param_types: Vec<(String, PhpType)>,
     ) -> Result<PhpType, CompileError> {
-        loop {
+        crate::optimize::begin_body_probes();
+        let result = loop {
             let denials = self.promotable_view_denials_within(name);
             let result = self.resolve_function_signature_walk(name, decl, param_types.clone());
             if self.promotable_view_denials_within(name) == denials {
-                return result;
+                break result;
             }
-        }
+        };
+        let probes = crate::optimize::end_body_probes();
+        self.function_probes.entry(name.to_string()).or_default().merge(probes);
+        result
     }
 
     /// Walks a function body once for `resolve_function_signature`.

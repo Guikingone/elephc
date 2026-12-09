@@ -18,6 +18,11 @@ pub(super) struct FunctionEffectLookup {
 }
 
 impl FunctionEffectLookup {
+    /// Counts the function effects and declared results that differ from `other`.
+    pub(super) fn differing_entries(&self, other: &Self) -> usize {
+        differing_entries(&self.effects, &other.effects) + differing_entries(&self.results, &other.results)
+    }
+
     /// Builds one name index for an immutable callable-summary map.
     pub(super) fn new(effects: Rc<HashMap<String, Effect>>, results: Rc<HashMap<String, crate::types::PhpType>>) -> Self {
         let names = Rc::new(effects.keys().map(|name|

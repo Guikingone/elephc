@@ -81,6 +81,8 @@ pub(super) struct MethodResult {
     /// The run-time faults the walk tolerated (`CheckOptions::tolerate_runtime_faults`).
     pub(super) tolerated: Vec<CompileError>,
     tokens: HashSet<u64>,
+    /// What the last walk of the body consulted from the guard seed and the exception summaries.
+    pub(super) probes: crate::optimize::BodyProbes,
 }
 
 /// The checker's class table.
@@ -118,6 +120,7 @@ impl MethodWorklist {
         errors: Vec<CompileError>,
         seed_params: Vec<usize>,
         tolerated: Vec<CompileError>,
+        probes: crate::optimize::BodyProbes,
     ) {
         let tokens = match self.results.remove(&unit) {
             Some(previous) => previous.tokens,
@@ -128,7 +131,7 @@ impl MethodWorklist {
                 scan.tokens
             }
         };
-        self.results.insert(unit, MethodResult { errors, seed_params, tolerated, tokens });
+        self.results.insert(unit, MethodResult { errors, seed_params, tolerated, tokens, probes });
     }
 
     /// Works out what the next pass must walk from what this one moved.
@@ -182,6 +185,20 @@ impl MethodWorklist {
         }
         self.moved = Some(hashes);
         self.kept_any = false;
+    }
+
+    /// The units whose last walk consulted something a larger guard seed or moved summaries change.
+    pub(super) fn units_depending_on(&self, added: &HashSet<crate::span::Span>, summaries_moved: bool) -> HashSet<Unit> {
+        self.results
+            .iter()
+            .filter(|(_, result)| result.probes.depends_on(added, summaries_moved))
+            .map(|(unit, _)| *unit)
+            .collect()
+    }
+
+    /// How many bodies the worklist holds a result for.
+    pub(super) fn len(&self) -> usize {
+        self.results.len()
     }
 
     /// Whether the pass that just ended replayed at least one body.
@@ -399,6 +416,7 @@ mod tests {
             seed_params: Vec::new(),
             tolerated: Vec::new(),
             tokens: tokens("FunctionCall Name pick"),
+            probes: Default::default(),
         });
         worklist.moved = Some(HashSet::from_iter([token_hash("unrelated")]));
         assert!(worklist.kept_result(unit, "m").is_some(), "nothing the body names moved yet");
@@ -432,6 +450,7 @@ mod tests {
             seed_params: Vec::new(),
             tolerated: Vec::new(),
             tokens: tokens("uses getname"),
+            probes: Default::default(),
         });
         assert!(worklist.kept_result(unit, "own").is_none(), "a first pass walks everything");
         worklist.moved = Some(HashSet::from_iter([token_hash("other")]));
@@ -455,6 +474,7 @@ mod tests {
             seed_params: Vec::new(),
             tolerated: Vec::new(),
             tokens: tokens("FunctionCall helper"),
+            probes: Default::default(),
         });
         worklist.functions_moved(std::iter::empty());
         assert!(worklist.kept_result(unit, "own").is_some());
@@ -482,6 +502,7 @@ mod tests {
             seed_params: Vec::new(),
             tolerated: Vec::new(),
             tokens: tokens("ExprCall"),
+            probes: Default::default(),
         });
         let mut moved = HashSet::from_iter([token_hash("other")]);
         moved.extend(DYNAMIC_NODES.iter().map(|node| token_hash(node)));

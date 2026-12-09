@@ -71,6 +71,20 @@ use declaration_metadata::{
     substitute_relative_class_types_in_methods,
 };
 
+/// How a check that must run again with a larger guard-site seed does so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RestartStrategy {
+    /// Discards the pass and checks the whole program again under the new seed.
+    FullRestart,
+}
+
+impl RestartStrategy {
+    /// The strategy a normal compile uses.
+    pub(super) fn active() -> Self {
+        Self::FullRestart
+    }
+}
+
 /// Orchestrates the full type-checker pipeline after parsing and name resolution.
 ///
 /// Initializes the `Checker` and `TypeEnv`, then runs in order:
@@ -103,19 +117,60 @@ pub(super) fn check_types_impl(
     target: Target,
     options: CheckOptions,
     generics: &crate::generics::GenericContext,
+    strategy: RestartStrategy,
 ) -> Result<(Checker, TypeEnv), CompileError> {
     let mut seed: HashSet<crate::span::Span> = HashSet::default();
+    // Kept only for the diagnostic that compares a restart's final state with the discarded one.
+    let mut previous: Option<Checker> = None;
     loop {
         // Held across the pass: the summaries are built under it, and the checker also
         // evaluates directly invoked closure bodies through it while it walks a `try`.
         let _installed = crate::optimize::install_scalar_guard_arg_sites(seed.clone());
         let mut checker = Checker::new(target);
+        crate::optimize::reset_body_probes();
+        // The query log only feeds the restart diagnostic, so it costs nothing unless asked for.
+        if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
+            crate::optimize::start_guard_query_log();
+        }
         let result = check_types_pass(&mut checker, program, options, generics);
+        let queried = crate::optimize::take_guard_query_log();
         if checker.entered_exception_region
             && !checker.summary_scalar_guard_arg_sites.is_subset(&seed)
         {
+            let added: HashSet<crate::span::Span> =
+                checker.summary_scalar_guard_arg_sites.difference(&seed).copied().collect();
             seed.extend(checker.summary_scalar_guard_arg_sites.iter().copied());
-            continue;
+            if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
+                let asked = added.iter().filter(|span| queried.contains(span)).count();
+                let differing = checker.exception_analysis.as_ref().map(|old| {
+                    let _under_new_seed = crate::optimize::install_scalar_guard_arg_sites(seed.clone());
+                    let fresh = crate::optimize::CheckerExceptionAnalysis::new(program, &checker.exception_registered_parents);
+                    old.differing_summaries(&fresh)
+                });
+                eprintln!("[elephc-typecheck] restart: {} guarded arg sites ({} new, {} queried by the checker, {} of {} spans asked, summaries differing: {:?})",
+                    seed.len(), added.len(), asked, asked, queried.len(), differing);
+                let moved = differing.is_none_or(|count| count > 0);
+                eprintln!("[elephc-typecheck] restart dependents: methods {}/{}, functions {}/{}, top level {}",
+                    checker.method_worklist.units_depending_on(&added, moved).len(),
+                    checker.method_worklist.len(),
+                    checker.function_probes.values().filter(|probes| probes.depends_on(&added, moved)).count(),
+                    checker.function_probes.len(),
+                    checker.top_level_probes.depends_on(&added, moved));
+            }
+            if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() { previous = Some(checker); }
+            match strategy {
+                RestartStrategy::FullRestart => continue,
+            }
+        }
+        if let Some(old) = previous.take() {
+            // Which facts the discarded pass derived under the smaller seed that the restart
+            // does not: the state a warm restart would have had to retract.
+            eprintln!("[elephc-typecheck] restart state: classes equal={} functions equal={} view_denied old/new={}/{} (old subset of new: {}) scope_dynamic sites old/new={}/{} guard sites old/new={}/{}",
+                old.classes == checker.classes, old.functions == checker.functions,
+                old.promotable_view_denied.len(), checker.promotable_view_denied.len(),
+                old.promotable_view_denied.is_subset(&checker.promotable_view_denied),
+                old.scope_dynamic_site_count(), checker.scope_dynamic_site_count(),
+                old.scalar_guard_arg_sites.len(), checker.scalar_guard_arg_sites.len());
         }
         return result.map(|global_env| (checker, global_env));
     }
@@ -722,7 +777,38 @@ fn check_types_pass(
     // `resolve_unchecked_functions` ever touches a free function's body. See
     // `Checker::scan_widened_ref_params`.
     lap("declarations", &mut mark);
-    checker.scan_widened_ref_params(program, &flattened_classes);
+    check_bodies(checker, program, errors, &flattened_classes, &flattened_enums, &class_map, trace, start, mark)
+}
+
+/// The body phase of one checker pass: everything after the declarations are registered.
+///
+/// Widened by-reference parameters, the exception summaries, the first top-level walk, free
+/// function bodies, the method fixpoint to stability, and the final top-level walk, ending in
+/// the diagnostics. `errors` carries what the setup phase collected so far.
+#[allow(clippy::too_many_arguments)]
+fn check_bodies(
+    checker: &mut Checker,
+    program: &Program,
+    mut errors: Vec<CompileError>,
+    flattened_classes: &[FlattenedClass],
+    flattened_enums: &HashMap<String, FlattenedClass>,
+    class_map: &HashMap<String, FlattenedClass>,
+    trace: bool,
+    start: std::time::Instant,
+    mut mark: std::time::Instant,
+) -> Result<TypeEnv, CompileError> {
+    let mut checker = checker;
+    let lap = |label: &str, mark: &mut std::time::Instant| {
+        if trace {
+            eprintln!(
+                "[elephc-typecheck] {label}={:.2}s",
+                mark.elapsed().as_secs_f64()
+            );
+        }
+        crate::mem_stats::mark(&format!("check: {label}"));
+        *mark = std::time::Instant::now();
+    };
+    checker.scan_widened_ref_params(program, flattened_classes);
     lap("widened_ref_scan", &mut mark);
     {
         let usage = crate::prelude_prune::usage::collect_shared(program);
@@ -737,6 +823,7 @@ fn check_types_pass(
         let registered_parents: Vec<_> = class_map.iter().filter_map(|(name, class)|
             class.extends.as_ref().map(|parent| (name.clone(), parent.clone()))).collect();
         checker.exception_analysis = Some(crate::optimize::CheckerExceptionAnalysis::new(program, &registered_parents));
+        checker.exception_registered_parents = registered_parents;
     }
     let (_, initial_top_level_errors) = checker.check_top_level_program(program);
     lap("top_level_first", &mut mark);
@@ -755,8 +842,8 @@ fn check_types_pass(
     // Enum method bodies are not part of `flattened_classes` (enums are registered separately via
     // the enum schema pass), so they would otherwise skip body checking entirely. Flatten them
     // into method-checkable units here — their signatures already live in `checker.classes`.
-    let mut methods_to_check = flattened_classes.clone();
-    methods_to_check.extend(flatten_enum_methods(program, &flattened_enums));
+    let mut methods_to_check = flattened_classes.to_vec();
+    methods_to_check.extend(flatten_enum_methods(program, flattened_enums));
     lap("collect_method_units", &mut mark);
     checker.type_check_methods_until_stable(&methods_to_check, &mut errors)?;
     // A free function is resolved at its first call, BEFORE any method body is checked, so a
@@ -871,6 +958,9 @@ fn report_class_id_inventory(checker: &Checker) {
         eprintln!("  {class_id:>3}  {name}");
     }
 }
+
+#[cfg(test)]
+mod complexity_tests;
 
 #[cfg(test)]
 mod tests {

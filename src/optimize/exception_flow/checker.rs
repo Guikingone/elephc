@@ -12,6 +12,12 @@
 
 use super::*;
 
+thread_local! {
+    /// [`CheckerExceptionAnalysis`] builds on this thread, so the complexity gates can pin them to
+    /// the number of checker passes instead of the program size.
+    pub(crate) static BUILD_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Immutable callable summaries reused throughout a checker run.
 pub(crate) struct CheckerExceptionAnalysis {
     effects: CallableEffectAnalysis,
@@ -24,6 +30,11 @@ pub(crate) struct CheckerExceptionAnalysis {
 pub(crate) struct CheckerThrownTypes(ThrownTypes);
 
 impl CheckerExceptionAnalysis {
+    /// Counts the callable summaries (effects and thrown types) that differ from `other`.
+    pub(crate) fn differing_summaries(&self, other: &Self) -> usize {
+        self.effects.differing_summaries(&other.effects) + self.analysis.differing_summaries(&other.analysis)
+    }
+
     /// Reports the comparison's own throws after a switch label has been evaluated.
     pub(crate) fn switch_comparison_throws(&self, subject: &Expr, pattern: &Expr) -> CheckerThrownTypes {
         CheckerThrownTypes(if binary_op_has_dynamic_throw(subject, &BinOp::Eq, pattern) {
@@ -33,6 +44,12 @@ impl CheckerExceptionAnalysis {
 
     /// Computes AST summaries with registered nominal parents before body checking.
     pub(crate) fn new(program: &Program, registered_parents: &[(String, String)]) -> Self {
+        BUILD_COUNT.with(|count| count.set(count.get() + 1));
+        crate::optimize::without_guard_query_log(|| Self::build(program, registered_parents))
+    }
+
+    /// Builds the summaries; the guard query log is suspended by the caller.
+    fn build(program: &Program, registered_parents: &[(String, String)]) -> Self {
         let effects = CallableEffectAnalysis::from_program(program);
         let analysis = with_callable_effect_analysis(&effects, ||
             ExceptionFlowAnalysis::from_program_with_registered_parents(program, None, registered_parents));
@@ -41,6 +58,7 @@ impl CheckerExceptionAnalysis {
 
     /// Reports throws from this operation after its operands have already been evaluated.
     pub(crate) fn operation_throws(&self, expr: &Expr, class: Option<&str>) -> CheckerThrownTypes {
+        crate::optimize::note_analysis_query();
         // Process termination skips finally. Exceptions from an exit argument are recorded
         // separately when that argument is evaluated.
         if Self::is_process_exit(expr) {
@@ -65,6 +83,7 @@ impl CheckerExceptionAnalysis {
 
     /// Reports callbacks and cleanup owned by a statement, excluding evaluated operands.
     pub(crate) fn statement_throws(&self, stmt: &Stmt, class: Option<&str>, retired_type: Option<&PhpType>, reference_write: Option<bool>) -> CheckerThrownTypes {
+        crate::optimize::note_analysis_query();
         if matches!(&stmt.kind, StmtKind::ExprStmt(expr) if Self::is_process_exit(expr)) {
             return CheckerThrownTypes(ThrownTypes::default());
         }
@@ -78,11 +97,13 @@ impl CheckerExceptionAnalysis {
 
     /// Reports destruction of a binding's old value before an implicit replacement.
     pub(crate) fn retirement_throws(&self, retired_type: &PhpType) -> CheckerThrownTypes {
+        crate::optimize::note_analysis_query();
         CheckerThrownTypes(self.analysis.type_destruction_throws(retired_type))
     }
 
     /// Creates an isolated query with loop-wide upper bounds for local retirement.
     pub(crate) fn catch_query(&self, types: crate::types::TypeEnv) -> CheckerCatchAnalysis<'_> {
+        crate::optimize::note_analysis_query();
         CheckerCatchAnalysis {
             effects: &self.effects,
             analysis: &self.analysis,
@@ -92,6 +113,7 @@ impl CheckerExceptionAnalysis {
 
     /// Batches caller writes under shared signatures, including named and spread references.
     pub(crate) fn caller_writes(&self, expressions: &[&Expr], function_scope: bool) -> Option<HashSet<String>> {
+        crate::optimize::note_analysis_query();
         let collect = || with_callable_effect_analysis(&self.effects, ||
             with_by_ref_signatures(Rc::clone(&self.signatures), || {
                 let mut written = HashSet::default();

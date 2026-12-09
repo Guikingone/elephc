@@ -181,6 +181,7 @@ impl Checker {
         // `ELEPHC_TYPECHECK_TIMES=1` says which, and how many passes it takes to get there.
         let trace = std::env::var("ELEPHC_TYPECHECK_TIMES").is_ok();
         let mut passes = 0usize;
+        let mut slow_methods: Vec<(f64, String)> = Vec::new();
         let (mut clone_secs, mut bodies_secs, mut compare_secs) = (0f64, 0f64, 0f64);
         let mut method_passes_remaining = (flattened_classes.len().max(1) * 2) + 1;
         // Tables this loop has already produced, newest last. A pass that repeats one has added
@@ -252,6 +253,8 @@ impl Checker {
                         continue;
                     }
                     let first_method_error = pass_errors.len();
+                    crate::optimize::begin_body_probes();
+                    let method_started = trace.then(std::time::Instant::now);
                     let mut method_seed_params = Vec::new();
                     let mut method_env = Self::seed_method_env();
                     if !method.is_static {
@@ -656,8 +659,18 @@ impl Checker {
                         pass_errors[first_method_error..].to_vec(),
                         method_seed_params,
                         tolerated,
+                        crate::optimize::end_body_probes(),
                     );
+                    if let Some(started) = method_started {
+                        slow_methods.push((started.elapsed().as_secs_f64(), format!("{}::{}", class.name, method.name)));
+                    }
                 }
+            }
+            if trace {
+                slow_methods.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let top: Vec<String> = slow_methods.iter().take(8).map(|(t, n)| format!("{n}={t:.2}s")).collect();
+                eprintln!("[elephc-methodpass] pass={passes} slowest bodies: {}", top.join(", "));
+                slow_methods.clear();
             }
 
             if trace {

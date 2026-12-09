@@ -37,6 +37,8 @@ use types::{
 };
 pub(super) use types::{CatchReachability, ThrownTypes};
 pub(crate) use checker::{CheckerExceptionAnalysis, CheckerThrownTypes};
+#[cfg(test)]
+pub(crate) use checker::BUILD_COUNT as CHECKER_EXCEPTION_ANALYSIS_BUILDS;
 
 /// Which calls can fail a callee's entry binding check with a `TypeError`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -541,6 +543,13 @@ pub(super) fn invalidate_active_caught_throw_bindings_for_stmt(stmt: &Stmt) {
 }
 
 impl ExceptionFlowAnalysis {
+    /// Counts the thrown-type summaries that differ from `other`.
+    pub(super) fn differing_summaries(&self, other: &Self) -> usize {
+        differing_entries(&self.function_throws, &other.function_throws)
+            + differing_entries(&self.static_method_throws, &other.static_method_throws)
+            + differing_entries(&self.instance_method_throws, &other.instance_method_throws)
+    }
+
     /// [`Self::from_program`] with the checker's per-call-site scalar binding verdicts.
     pub(super) fn from_program_with_binding_sites(
         program: &[Stmt],

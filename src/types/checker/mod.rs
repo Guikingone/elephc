@@ -9,6 +9,9 @@
 //! - Checker state is populated in ordered phases; later passes assume schemas, builtins, and signatures are complete.
 
 mod binding_decision_ambiguity;
+mod identity_gate;
+#[cfg(test)]
+pub(crate) use identity_gate::{force_on_this_thread, GATE_COMPARISONS};
 mod builtin_enums;
 mod builtin_interfaces;
 pub(crate) mod core_attributes;
@@ -133,6 +136,13 @@ pub(crate) struct MethodOwnerIndex {
     /// `classes.len()` when the index was built; a different length means classes were added.
     pub(crate) class_count: usize,
     pub(crate) owners: crate::fast_hash::FastMap<String, std::sync::Arc<[String]>>,
+}
+
+impl Checker {
+    /// Number of recorded scope-dynamic mutation sites, for the restart diagnostic.
+    pub(crate) fn scope_dynamic_site_count(&self) -> usize {
+        self.scope_dynamic_mutation_targets.site_count()
+    }
 }
 
 pub(crate) struct Checker {
@@ -732,6 +742,14 @@ pub(crate) struct Checker {
     loop_flow_frames: Vec<loop_flow::LoopFlowFrame>,
     /// Shared callable exception summaries for source-order try/catch flow.
     exception_analysis: Option<crate::optimize::CheckerExceptionAnalysis>,
+    /// The registered `(class, parent)` pairs the exception summaries were built with, so a
+    /// restart can rebuild them under a larger guard set and compare.
+    exception_registered_parents: Vec<(String, String)>,
+    /// What each free function's walks consulted from the guard seed and the exception summaries,
+    /// merged over every walk of the body, keyed by function name.
+    function_probes: crate::fast_hash::FastMap<String, crate::optimize::BodyProbes>,
+    /// What the top-level walks consulted, merged over every walk.
+    top_level_probes: crate::optimize::BodyProbes,
     /// Function exits waiting for the active try statements' finally blocks.
     finally_flow_frames: Vec<finally_flow::FinallyFlowFrame>,
     /// Actual RHS types observed while validating finally, keyed by body scope and source node.
@@ -2450,7 +2468,27 @@ fn check_types_on_compiler_stack(
     options: CheckOptions,
     generics: &crate::generics::GenericContext,
 ) -> Result<CheckResult, CompileError> {
-    let (mut checker, global_env) = driver::check_types_impl(program, target, options, generics)?;
+    let strategy = driver::RestartStrategy::active();
+    let result = check_types_with_strategy(program, target, options, generics, strategy);
+    // `ELEPHC_CHECK_GATE=1`: every restart strategy must produce exactly what the full restart
+    // produces, so the reference runs on the same program and the two results are compared.
+    if identity_gate::enabled() {
+        let reference = check_types_with_strategy(
+            program, target, options, generics, driver::RestartStrategy::FullRestart);
+        identity_gate::assert_identical(&result, &reference);
+    }
+    result
+}
+
+/// Type checks with one restart strategy and finishes the whole `CheckResult`.
+fn check_types_with_strategy(
+    program: &Program,
+    target: Target,
+    options: CheckOptions,
+    generics: &crate::generics::GenericContext,
+    strategy: driver::RestartStrategy,
+) -> Result<CheckResult, CompileError> {
+    let (mut checker, global_env) = driver::check_types_impl(program, target, options, generics, strategy)?;
     // A refusal below still hands the tolerated faults back, as `check_types_impl` does.
     let tolerated = std::mem::take(&mut checker.tolerated_runtime_faults);
     let refuse = |error: CompileError| {
