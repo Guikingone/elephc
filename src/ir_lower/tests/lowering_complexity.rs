@@ -1915,6 +1915,23 @@ fn chunks_share_the_pure_module_facts() {
     assert!(large_builds <= 24, "more than one construction per fact: {large_builds}");
 }
 
+/// Every label of a body spells the body's readable name fragment, which is computed once per
+/// body context instead of once per label: the labels minted while generating code for a program
+/// outnumber the fragment computations many times over (they were equal when each label rebuilt
+/// the fragment).
+#[test]
+fn labels_reuse_their_bodys_name_fragment() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let module = lower_source(&chunked_module_fact_program(260));
+    let calls_before = crate::codegen::NEXT_LABEL_CALLS.load(Relaxed);
+    let builds_before = crate::codegen::LABEL_OWNER_FRAGMENT_BUILDS.load(Relaxed);
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    let calls = crate::codegen::NEXT_LABEL_CALLS.load(Relaxed) - calls_before;
+    let builds = crate::codegen::LABEL_OWNER_FRAGMENT_BUILDS.load(Relaxed) - builds_before;
+    assert!(calls >= 1000, "the fixture minted only {calls} labels");
+    assert!(builds * 4 <= calls, "{builds} fragment computations for {calls} labels");
+}
+
 /// Builds of the user-function callable table while generating code for `source`.
 fn user_callable_entry_builds(source: &str) -> u64 {
     let module = lower_source(source);

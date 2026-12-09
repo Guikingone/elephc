@@ -81,6 +81,19 @@ pub(crate) fn helper_marker_scope(key: &str) -> u64 {
     body_label_scope(key)
 }
 
+/// Appends the label spelling of `name` (every non-alphanumeric byte as `_`) without building an
+/// intermediate string; the same text `label_fragment` returns.
+fn push_label_fragment(out: &mut String, name: &str) {
+    out.extend(name.chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }));
+}
+
+#[cfg(test)]
+/// Labels minted by `next_label`, across every codegen thread of the test process.
+pub(crate) static NEXT_LABEL_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+/// Times a body's readable label fragment was computed, across every codegen thread.
+pub(crate) static LABEL_OWNER_FRAGMENT_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Returns the 48-bit label scope for one body name.
 ///
 /// FNV-1a rather than a standard-library hasher: the value ends up in the emitted assembly, so
@@ -136,6 +149,10 @@ pub(crate) struct FunctionContext<'a> {
     /// Labels emitted by THIS body so far. Private to the context so a body's labels do not
     /// shift when another body is emitted before it.
     label_counter: usize,
+    /// The body name's readable label fragment, computed on the first label: every label of a
+    /// body spells it, and recomputing it (a collapse and a cap of the name) per label was a
+    /// measurable share of codegen.
+    label_owner_cache: std::cell::OnceCell<String>,
     /// The key scope of the shared helper currently being emitted, if any. While it is set,
     /// labels spell `shared` rather than the host body's name, so every worker that emits this
     /// helper spells it identically.
@@ -424,6 +441,7 @@ impl<'a> FunctionContext<'a> {
             label_scope,
             adopt_mixed_box_source: false,
             label_counter,
+            label_owner_cache: std::cell::OnceCell::new(),
             helper_scope: None,
             declared_callable_candidates: None,
             shared_selector_candidates: None,
@@ -507,13 +525,21 @@ impl<'a> FunctionContext<'a> {
                 }
             );
         }
-        format!(
-            "{}_eir_{}_{}_{}",
-            self.emitter.target.platform.local_label_prefix(),
-            self.label_owner_fragment(),
-            label_fragment(prefix),
-            self.next_body_label_id()
-        )
+        use std::fmt::Write as _;
+        #[cfg(test)]
+        NEXT_LABEL_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = self.label_counter;
+        self.label_counter += 1;
+        let local_prefix = self.emitter.target.platform.local_label_prefix();
+        let owner = self.label_owner_fragment();
+        let mut label = String::with_capacity(local_prefix.len() + owner.len() + prefix.len() + 32);
+        label.push_str(local_prefix);
+        label.push_str("_eir_");
+        label.push_str(owner);
+        label.push('_');
+        push_label_fragment(&mut label, prefix);
+        let _ = write!(label, "_{:012x}_{}", self.label_scope, id);
+        label
     }
 
     /// Returns this body's next label id: its name hash and a counter private to the context.
@@ -524,10 +550,14 @@ impl<'a> FunctionContext<'a> {
     }
 
     /// Returns the readable part of a label: the helper's key when one is open, else the body.
-    fn label_owner_fragment(&self) -> String {
+    fn label_owner_fragment(&self) -> &str {
         match self.helper_scope {
-            Some(_) => SHARED_HELPER_FRAGMENT.to_string(),
-            None => capped_label_fragment(&self.function.name),
+            Some(_) => SHARED_HELPER_FRAGMENT,
+            None => self.label_owner_cache.get_or_init(|| {
+                #[cfg(test)]
+                LABEL_OWNER_FRAGMENT_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                capped_label_fragment(&self.function.name)
+            }),
         }
     }
 
@@ -605,12 +635,8 @@ impl<'a> FunctionContext<'a> {
     /// would make `.globl` invalid ("non-local symbol required") and the cross-function
     /// reference dangling.
     pub(super) fn next_global_label(&mut self, prefix: &str) -> String {
-        format!(
-            "_eir_{}_{}_{}",
-            self.label_owner_fragment(),
-            label_fragment(prefix),
-            self.next_body_label_id()
-        )
+        let id = self.next_body_label_id();
+        format!("_eir_{}_{}_{}", self.label_owner_fragment(), label_fragment(prefix), id)
     }
 
     /// Returns whether this module needs automatic PCNTL dispatch safe points.
