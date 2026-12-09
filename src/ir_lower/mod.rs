@@ -18,6 +18,7 @@ mod class_scans;
 mod clone_overrides;
 mod closure_param_hints;
 mod closure_scopes;
+pub(crate) mod module_index;
 mod context;
 mod diagnostics;
 mod effect_refinement;

@@ -67,7 +67,7 @@ fn guarded_call_source(classes: usize, calls: usize) -> String {
 /// class, not once per call argument.
 #[test]
 fn guarded_scalar_param_override_scan_is_shared_by_calls() {
-    use crate::ir_lower::expr::RELATED_CLASS_PROBES;
+    use crate::ir_lower::module_index::CLASS_SCAN_PROBES as RELATED_CLASS_PROBES;
     let probes_for = |calls: usize| {
         let before = RELATED_CLASS_PROBES.with(|probes| probes.get());
         let _ = super::lower_source(&guarded_call_source(40, calls));
@@ -78,4 +78,78 @@ fn guarded_scalar_param_override_scan_is_shared_by_calls() {
     eprintln!("override scan probes: 2 calls {few}, 40 calls {many}");
     assert!(few > 0, "the guarded call must reach the override check");
     assert_eq!(few, many, "the class table is rescanned per call instead of per declaring class");
+}
+
+/// Builds a function with `locals` live locals and `ternaries` ternary expressions.
+fn ternary_source(locals: usize, ternaries: usize) -> String {
+    let mut source = String::from("<?php function run(int $v) {\n");
+    for index in 0..locals {
+        source.push_str(&format!("$v{index} = $v + {index};\n"));
+    }
+    for index in 0..ternaries {
+        source.push_str(&format!("$t{index} = $v > {index} ? $v1 : $v2;\n"));
+    }
+    source.push_str("return $v0; }\necho run($argc);\n");
+    source
+}
+
+/// A branch snapshot of the local types is a counted reference: a ternary copies the table at
+/// most for its own arm writes, not once per snapshot it takes (split, arm entry, arm exit).
+#[test]
+fn ternary_branch_snapshots_do_not_copy_the_local_type_table_each() {
+    use crate::ir_lower::context::LOCAL_TYPE_ENTRIES_COPIED;
+    let copied_for = |ternaries: usize| {
+        let before = LOCAL_TYPE_ENTRIES_COPIED.with(|copied| copied.get());
+        let _ = super::lower_source(&ternary_source(60, ternaries));
+        LOCAL_TYPE_ENTRIES_COPIED.with(|copied| copied.get()) - before
+    };
+    let none = copied_for(0);
+    let many = copied_for(40);
+    eprintln!("local type entries copied: 0 ternaries {none}, 40 ternaries {many}");
+    // Measured: 87 entries with no ternary and 8167 with 40 when each arm rewrote the hidden
+    // temporary's unchanged type (two copies of a ~100 entry table per ternary); an unchanged
+    // type is no longer rewritten, so the ternaries add no copy at all. The slack allows a few.
+    assert!(
+        many - none <= 2 * 100,
+        "branch snapshots deep-copy the type table: {none} vs {many}"
+    );
+}
+
+/// Builds a program with `classes` unrelated classes and `writes` property assignments.
+fn property_write_source(classes: usize, writes: usize) -> String {
+    let mut source = String::from("<?php class Base { }\n");
+    for index in 0..classes {
+        source.push_str(&format!("class Other{index} {{ public int $n = 0; }}\n"));
+    }
+    source.push_str("function run(int $v) { $o = new Base; for ($i = 0; $i < $v; $i++) {\n");
+    for index in 0..writes {
+        source.push_str(&format!("$o->p{index} = $i; $k{index} = $i;\n"));
+    }
+    source.push_str("} return 1; }\necho run($argc);\n");
+    source
+}
+
+/// Magic accessor lookups and loop-storage contract lookups read their module tables once, not
+/// once per property write or assignment.
+#[test]
+fn accessor_and_loop_contract_lookups_share_one_module_index() {
+    use crate::ir_lower::module_index::{CLASS_SCAN_PROBES, TABLE_ENTRIES_SCANNED};
+    let measure = |writes: usize| {
+        let classes = CLASS_SCAN_PROBES.with(|probes| probes.get());
+        let tables = TABLE_ENTRIES_SCANNED.with(|count| count.get());
+        let _ = super::lower_source(&property_write_source(40, writes));
+        (
+            CLASS_SCAN_PROBES.with(|probes| probes.get()) - classes,
+            TABLE_ENTRIES_SCANNED.with(|count| count.get()) - tables,
+        )
+    };
+    let (few_classes, few_tables) = measure(2);
+    let (many_classes, many_tables) = measure(40);
+    eprintln!("module index: 2 writes {few_classes}/{few_tables}, 40 writes {many_classes}/{many_tables}");
+    assert!(few_classes > 0, "the property write must reach the accessor lookup");
+    assert_eq!(few_classes, many_classes, "the class table is rescanned per property write");
+    assert!(
+        many_tables <= few_tables + 2 * 40 * 8,
+        "loop-contract entries are read per assignment instead of once: {few_tables} vs {many_tables}"
+    );
 }

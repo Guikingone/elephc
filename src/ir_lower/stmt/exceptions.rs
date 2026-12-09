@@ -115,12 +115,12 @@ pub(super) fn lower_try_catch(
 /// Same rule as the `if` join: a name the edges disagree on reads as `mixed` when any edge
 /// left it boxed, and otherwise at its frame slot's storage type, which every store on every
 /// edge already widened to hold what it wrote.
-fn join_try_exit_types(ctx: &mut LoweringContext<'_, '_>, exits: Vec<crate::types::TypeEnv>) {
+fn join_try_exit_types(ctx: &mut LoweringContext<'_, '_>, exits: Vec<std::rc::Rc<crate::types::TypeEnv>>) {
     let Some(last) = exits.last().cloned() else {
         return;
     };
     let mut joined = Vec::new();
-    for (name, last_ty) in &last {
+    for (name, last_ty) in last.iter() {
         let reprs = exits
             .iter()
             .map(|exit| exit.get(name).map(PhpType::codegen_repr))
@@ -235,7 +235,7 @@ pub(crate) struct UnwindCleanup {
     handler_block: BlockId,
     after_block: BlockId,
     token: i64,
-    types: crate::types::TypeEnv,
+    types: std::rc::Rc<crate::types::TypeEnv>,
     initialized: crate::fast_hash::FastSet<LocalSlotId>,
 }
 
@@ -335,7 +335,7 @@ pub(super) fn lower_catch_dispatch(
     ctx: &mut LoweringContext<'_, '_>,
     catches: &[CatchClause],
     after_block: BlockId,
-    exit_types: &mut Vec<crate::types::TypeEnv>,
+    exit_types: &mut Vec<std::rc::Rc<crate::types::TypeEnv>>,
     span: Span,
 ) -> bool {
     let mut after_reachable = false;

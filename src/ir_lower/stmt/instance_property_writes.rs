@@ -1242,18 +1242,15 @@ pub(crate) fn magic_accessor_subclasses(
     if static_declares {
         return Vec::new();
     }
-    let mut classes = ctx
-        .classes
+    // Only the classes that declare the accessor can qualify, and there are few of them.
+    crate::ir_lower::module_index::classes_declaring_method(ctx, &method_key)
         .iter()
-        .filter(|(candidate, candidate_info)| {
-            candidate_info.methods.contains_key(&method_key)
-                && crate::types::class_inherits_from(ctx.classes, candidate, normalized)
+        .filter(|candidate| {
+            crate::types::class_inherits_from(ctx.classes, candidate, normalized)
                 && !property_resolves_to_visible_slot(ctx, candidate, property)
         })
-        .map(|(candidate, _)| candidate.clone())
-        .collect::<Vec<_>>();
-    classes.sort();
-    classes
+        .cloned()
+        .collect()
 }
 
 /// Returns whether php resolves the name to a slot this scope can see on that class.

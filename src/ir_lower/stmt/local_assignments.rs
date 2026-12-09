@@ -537,12 +537,7 @@ pub(super) fn local_has_loop_storage_contract(
     name: &str,
     target: &PhpType,
 ) -> bool {
-    ctx.loop_storage_types.iter().any(|((scope, _), contracts)| {
-        scope == &ctx.loop_storage_scope
-            && contracts
-                .get(name)
-                .is_some_and(|contract| contract.codegen_repr() == target.codegen_repr())
-    })
+    crate::ir_lower::module_index::has_loop_storage_contract(ctx, name, target)
 }
 
 /// Lowers a by-reference assignment, dispatching on the kind of reference source.

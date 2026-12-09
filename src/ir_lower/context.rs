@@ -69,7 +69,7 @@ pub(crate) struct IfArmExit {
     /// Empty block filled after every sibling edge has been lowered.
     pub tail: BlockId,
     /// Flow-sensitive local types at the end of this edge.
-    pub types: TypeEnv,
+    pub types: std::rc::Rc<TypeEnv>,
     /// Definitely-initialized slots at the end of this edge.
     pub initialized: HashSet<LocalSlotId>,
     /// Compile-time callable targets that remain valid at the end of this edge.
@@ -375,7 +375,7 @@ pub(crate) struct LoweringSnapshot {
     local_slots: HashMap<String, LocalSlotId>,
     place_array_pointer_cursors: Vec<(String, LocalSlotId)>,
     local_kinds: HashMap<String, LocalKind>,
-    local_types: TypeEnv,
+    local_types: std::rc::Rc<TypeEnv>,
     initialized_slots: HashSet<LocalSlotId>,
     /// PHP slots assigned by an already lowered store, including conditional stores.
     assigned_php_local_slots: HashSet<LocalSlotId>,
@@ -631,6 +631,14 @@ pub(crate) fn set_property_bound_promotion_sites(
 
 #[cfg(test)]
 thread_local! {
+    /// Entries deep-copied because a write found the local-type table shared with a branch
+    /// snapshot; read by `ir_lower::tests::region_lowering_complexity`.
+    pub(crate) static LOCAL_TYPE_ENTRIES_COPIED: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// `(names walked, names a full scan of the epoch map would have walked)` by
     /// `invalidate_escaped_callable_locals`; read by `ir_lower::tests::escaped_callable_locals`.
     pub(crate) static ESCAPED_LOCAL_PROBES: std::cell::Cell<(usize, usize)> =
@@ -759,7 +767,7 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// (`LoweringContext::place_array_pointer_cursor_slot`), rewound when the place is rebound.
     pub place_array_pointer_cursors: Vec<(String, LocalSlotId)>,
     pub local_kinds: HashMap<String, LocalKind>,
-    pub local_types: TypeEnv,
+    pub local_types: std::rc::Rc<TypeEnv>,
     /// Number of synthetic include frames this function body has emitted so far; each
     /// `IncludeOnceGuard` body gets its own 48-byte activation slot.
     pub include_frame_slots: u32,
@@ -1288,7 +1296,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             local_slots: HashMap::default(),
             place_array_pointer_cursors: Vec::new(),
             local_kinds: HashMap::default(),
-            local_types: env,
+            local_types: std::rc::Rc::new(env),
             include_frame_slots: 0,
             initialized_slots: HashSet::default(),
             assigned_php_local_slots: HashSet::default(),
@@ -1990,7 +1998,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         if track_array_conversion {
             self.record_array_storage_conversion(name, &ty);
         }
-        self.local_types.insert(name.to_string(), ty);
+        self.put_local_type(name, ty);
     }
 
     /// Records a runtime layout change independently of the frame slot's storage metadata.
@@ -2053,7 +2061,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
 
     /// Updates only the flow-sensitive PHP type fact for a local.
     pub(crate) fn set_local_logical_type(&mut self, name: &str, ty: PhpType) {
-        self.local_types.insert(name.to_string(), ty);
+        self.put_local_type(name, ty);
     }
 
     /// Records a local bound to a pointer by-reference parameter, for the final storage check.
@@ -2332,7 +2340,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             self.builder.set_local_ref_cell_owner(slot, owner);
         }
         if overrides_seeded_type {
-            self.local_types.insert(name.to_string(), php_type);
+            self.put_local_type(name, php_type);
         } else {
             // `or_insert`, so an ABANDONED name keeps the `Void` fact `abandon_local_binding`
             // deliberately left behind (that fact is what makes `isset`/`empty`/`??` on the
@@ -2342,7 +2350,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             // `declare_local` with a `store_local`, which ends by setting the name's type to the
             // stored one. A future caller that declares an abandoned name WITHOUT storing to it
             // would keep reading it as `Void`.
-            self.local_types.entry(name.to_string()).or_insert(php_type);
+            self.local_types_mut().entry(name.to_string()).or_insert(php_type);
         }
         slot
     }
@@ -2560,8 +2568,26 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.initialized_slots = initialized_slots;
     }
 
+    /// Mutable access to the flow-sensitive local types, copying them first when a snapshot
+    /// still shares the table (a branch snapshot is a counted reference, not a deep copy).
+    pub(crate) fn local_types_mut(&mut self) -> &mut TypeEnv {
+        #[cfg(test)]
+        if std::rc::Rc::strong_count(&self.local_types) > 1 {
+            LOCAL_TYPE_ENTRIES_COPIED.with(|copied| copied.set(copied.get() + self.local_types.len() as u64));
+        }
+        std::rc::Rc::make_mut(&mut self.local_types)
+    }
+
+    /// Records the flow type of a local, leaving the table untouched (and so still shared with
+    /// any branch snapshot) when it already holds exactly that type.
+    fn put_local_type(&mut self, name: &str, ty: PhpType) {
+        if self.local_types.get(name) != Some(&ty) {
+            self.local_types_mut().insert(name.to_string(), ty);
+        }
+    }
+
     /// Captures the flow-sensitive local-type facts at a control-flow split.
-    pub(crate) fn local_types_snapshot(&self) -> TypeEnv {
+    pub(crate) fn local_types_snapshot(&self) -> std::rc::Rc<TypeEnv> {
         self.local_types.clone()
     }
 
@@ -2569,8 +2595,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     ///
     /// This deliberately avoids `set_local_type`, which would also widen the shared frame slot;
     /// storage widening must survive while each branch gets its own logical type environment.
-    pub(crate) fn restore_local_types(&mut self, types: TypeEnv) {
-        self.local_types = types;
+    pub(crate) fn restore_local_types(&mut self, types: impl Into<std::rc::Rc<TypeEnv>>) {
+        self.local_types = types.into();
     }
 
     /// Returns whether a local is backed by program-global storage.
@@ -3219,7 +3245,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 self.set_local_type(&name, PhpType::Mixed);
             }
         }
-        for (name, ty) in self.local_types.clone() {
+        for (name, ty) in (*self.local_types).clone() {
             let kind = self
                 .local_kinds
                 .get(&name)
@@ -3231,7 +3257,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 && self.eval_can_widen_binding(&name)
                 && eval_barrier_can_widen(&ty)
             {
-                self.local_types.insert(name, PhpType::Mixed);
+                self.local_types_mut().insert(name, PhpType::Mixed);
             }
         }
     }
@@ -3716,10 +3742,10 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 view = current;
             }
         }
-        let previous = self.local_types.insert(name.to_string(), view);
+        let previous = self.local_types_mut().insert(name.to_string(), view);
         let value = self.load_local_view(name, span, true);
-        if let Some(previous) = previous { self.local_types.insert(name.to_string(), previous); }
-        else { self.local_types.remove(name); }
+        if let Some(previous) = previous { self.local_types_mut().insert(name.to_string(), previous); }
+        else { self.local_types_mut().remove(name); }
         value
     }
 
@@ -3847,14 +3873,14 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         ty: PhpType,
         span: Option<Span>,
     ) -> LoweredValue {
-        let previous = self.local_types.insert(name.to_string(), ty);
+        let previous = self.local_types_mut().insert(name.to_string(), ty);
         let value = self.load_local_for_mutation(name, span);
         match previous {
             Some(previous) => {
-                self.local_types.insert(name.to_string(), previous);
+                self.local_types_mut().insert(name.to_string(), previous);
             }
             None => {
-                self.local_types.remove(name);
+                self.local_types_mut().remove(name);
             }
         }
         value
@@ -3875,7 +3901,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 || (physical.codegen_repr() == PhpType::TaggedScalar
                     && logical_type.as_ref().is_some_and(|logical| logical.codegen_repr() != PhpType::TaggedScalar))
             {
-                self.local_types.insert(name.to_string(), physical);
+                self.local_types_mut().insert(name.to_string(), physical);
             }
         }
         // A body that runs `eval` widens its locals to boxed `Mixed` at finalization, so a
@@ -3886,11 +3912,11 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         if self.body_contains_eval
             && logical_type.as_ref().is_some_and(|logical| matches!(logical, PhpType::Callable))
         {
-            self.local_types.insert(name.to_string(), PhpType::Mixed);
+            self.local_types_mut().insert(name.to_string(), PhpType::Mixed);
         }
         let value = self.load_local(name, span);
         if let Some(logical_type) = logical_type {
-            self.local_types.insert(name.to_string(), logical_type);
+            self.local_types_mut().insert(name.to_string(), logical_type);
         }
         value
     }
@@ -5106,7 +5132,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
 
     /// Changes only the flow-sensitive view of a raw one-word container slot.
     pub(crate) fn set_retyped_container_local_type(&mut self, name: &str, php_type: PhpType) {
-        self.local_types.insert(name.to_string(), php_type);
+        self.put_local_type(name, php_type);
     }
 
     /// Stores a by-reference call's internal array normalization without hoisting it.
@@ -5164,7 +5190,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         if uses_global {
             self.store_global_name(name, slot, value, span);
             if preserve_frame_storage {
-                self.local_types.insert(name.to_string(), php_type);
+                self.put_local_type(name, php_type);
             } else {
                 self.set_local_type_impl(name, php_type, track_array_conversion);
             }
@@ -5173,7 +5199,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         let is_ref_bound = self.is_ref_bound_local(name) && previous_kind == LocalKind::PhpLocal;
         let value_type = self.builder.value_php_type(value.value).codegen_repr();
         if preserve_frame_storage {
-            self.local_types.insert(name.to_string(), php_type.clone());
+            self.put_local_type(name, php_type.clone());
         } else {
             self.set_local_type_impl(name, php_type.clone(), track_array_conversion);
         }
@@ -5341,7 +5367,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             // zero left after detachment. Preserve the established frame layout so earlier eval
             // synchronization keeps using the cell's physical ABI; only the flow type becomes
             // null after this unset.
-            self.local_types.insert(name.to_string(), PhpType::Void);
+            self.put_local_type(name, PhpType::Void);
         } else {
             self.set_local_type(name, PhpType::Void);
         }
@@ -5403,7 +5429,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     fn abandon_local_binding(&mut self, name: &str) {
         self.local_slots.remove(name);
         self.local_kinds.remove(name);
-        self.local_types.insert(name.to_string(), PhpType::Void);
+        self.put_local_type(name, PhpType::Void);
         self.array_conversions.remove(name);
         self.foreach_int_key_locals.remove(name);
     }

@@ -3883,11 +3883,7 @@ fn internal_callee_handles_coercion(ctx: &LoweringContext<'_, '_>) -> bool {
     let Some(description) = ctx.call_description.as_deref() else {
         return false;
     };
-    if ctx
-        .extern_functions
-        .keys()
-        .any(|name| name.eq_ignore_ascii_case(description.trim_start_matches('\\')))
-    {
+    if crate::ir_lower::module_index::is_extern_function(ctx, description.trim_start_matches('\\')) {
         return true;
     }
     description
