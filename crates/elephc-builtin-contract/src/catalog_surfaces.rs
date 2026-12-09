@@ -706,29 +706,6 @@ pub(crate) static SURFACE_CONTRACTS: &[BuiltinContract] = &[
         Mixed,
         "Tokenizes a string by a set of delimiter bytes."
     ),
-    // `PreludeProvided` for the same asymmetry again: the AOT side declares it as an AST prelude
-    // over the backend's raw `hash_hmac()` (`src/hash_pbkdf2_prelude.rs`) and the INTERPRETER
-    // derives the key through `elephc_crypto::pbkdf2`
-    // (`interpreter::builtins::string::hash_pbkdf2`), because Symfony's `Pbkdf2PasswordHasher`
-    // is interpreted and derives a key in its constructor on every login.
-    surface!(
-        "hash_pbkdf2",
-        String,
-        Hash,
-        PreludeProvided,
-        [
-            param!("algo", Str),
-            param!("password", Str),
-            param!("salt", Str),
-            param!("iterations", Int),
-            param!("length", Int = DefaultSpec::Int(0)),
-            param!("binary", Bool = DefaultSpec::Bool(false)),
-            param!("options", Array = DefaultSpec::EmptyArray),
-        ],
-        None,
-        Str,
-        "Generates a PBKDF2 key derivation of a supplied password."
-    ),
     // `PreludeProvided` for the same asymmetry as `levenshtein` above: the AOT side BUILDS both as
     // prelude declarations over the native one-pattern calls (`src/preg_array_prelude.rs`), and
     // the INTERPRETER has its own implementations (`interpreter::builtins::regex::preg_filter`,
@@ -765,89 +742,6 @@ pub(crate) static SURFACE_CONTRACTS: &[BuiltinContract] = &[
         None,
         Mixed,
         "Performs a regular expression search and replace using one callback per pattern."
-    ),
-    // The `proc_*` family is `PreludeProvided` like `levenshtein` above: the AOT side declares it as
-    // one conditionally injected AST prelude (`src/proc_prelude.rs`) over the `elephc_proc`
-    // bridge, because the by-reference `$pipes` array and the stream resources it holds are
-    // ordinary PHP values there and need no runtime symbol of their own. The INTERPRETER has its
-    // own homes (`interpreter::builtins::filesystem::proc_open`, ...) over the same bridge crate,
-    // since interpreted code never runs through a compiler prelude.
-    surface!(
-        "proc_open",
-        System,
-        Standard,
-        PreludeProvided,
-        [
-            ParamSpec {
-                name: "command",
-                ty: TypeSpec::Union(&[TypeSpec::Array, TypeSpec::Str]),
-                default: None,
-                by_ref: false,
-            },
-            param!("descriptor_spec", Array),
-            param!(ref "pipes", Mixed),
-            ParamSpec {
-                name: "cwd",
-                ty: TypeSpec::Nullable(&TypeSpec::Str),
-                default: Some(DefaultSpec::Null),
-                by_ref: false,
-            },
-            ParamSpec {
-                name: "env_vars",
-                ty: TypeSpec::Nullable(&TypeSpec::Array),
-                default: Some(DefaultSpec::Null),
-                by_ref: false,
-            },
-            ParamSpec {
-                name: "options",
-                ty: TypeSpec::Nullable(&TypeSpec::Array),
-                default: Some(DefaultSpec::Null),
-                by_ref: false,
-            },
-        ],
-        None,
-        Mixed,
-        "Executes a command and opens file pointers for input/output."
-    ),
-    surface!(
-        "proc_close",
-        System,
-        Standard,
-        PreludeProvided,
-        [param!("process", Mixed)],
-        None,
-        Int,
-        "Closes a process opened by proc_open() and returns its exit code."
-    ),
-    surface!(
-        "proc_get_status",
-        System,
-        Standard,
-        PreludeProvided,
-        [param!("process", Mixed)],
-        None,
-        Array,
-        "Returns information about a process opened by proc_open()."
-    ),
-    surface!(
-        "proc_terminate",
-        System,
-        Standard,
-        PreludeProvided,
-        [param!("process", Mixed), param!("signal", Int = DefaultSpec::Int(15))],
-        None,
-        Bool,
-        "Kills a process opened by proc_open()."
-    ),
-    surface!(
-        "proc_nice",
-        System,
-        Standard,
-        PreludeProvided,
-        [param!("priority", Int)],
-        None,
-        Bool,
-        "Changes the priority of the current process."
     ),
     // `PreludeProvided` for the same asymmetry as `levenshtein` above: the AOT side serves
     // `var_export` as a conditionally injected PHP-source prelude (`src/var_export_prelude.rs`),

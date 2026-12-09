@@ -236,8 +236,8 @@ mod tests {
         // +13: the rest of ext/hash (key derivation, file and stream digests,
         // `hash_hmac_algos`, `md5_file`, `sha1_file`, the deprecated `mhash*` family).
         // The closed-world branch adds `catalog_data_additional` and the `register_shutdown_function`
-        // surface on top. ESTIMATED (1865 + 70): re-measure when the tree compiles.
-        assert_eq!(contracts().len(), 1935 + crate::catalog_sysv::CONTRACTS.len() + curl_surface);
+        // surface on top (measured after the rebase onto main 55586e41cc).
+        assert_eq!(contracts().len(), 1930 + crate::catalog_sysv::CONTRACTS.len() + curl_surface);
         assert_eq!(lookup("STRLEN").map(|contract| contract.name), Some("strlen"));
         assert_eq!(lookup("\\parse_url").map(|contract| contract.name), Some("parse_url"));
     }

@@ -534,8 +534,8 @@ mod tests {
         // Five native heap metric bindings share the boxed runtime dispatcher.
         // The branch's Symfony surfaces (the three response-header runtime builtins, the
         // sodium/password/array/preg prelude surfaces, the eleven array names no longer
-        // eval-pending) add +86 over the merge base on top of main's own growth. ESTIMATED at the
-        // merge (main 811 + branch +86); re-measure when the merged catalogs compile.
+        // eval-pending) add +86 over the merge base on top of main's own growth.
+        // The totals below are measured after the rebase onto main 55586e41cc.
         // The seven additional ctype contracts join the eval registry, the locale
         // prelude exposes setlocale/nl_langinfo through forwarding eval homes,
         // `preg_grep`, `preg_last_error`, and `preg_last_error_msg` have eval homes,
@@ -546,7 +546,7 @@ mod tests {
         // `str_getcsv()` adds its own eval home. The thirteen ext/hash functions beyond
         // the incremental four (key derivation, file and stream digests, `mhash*`) have
         // native eval homes.
-        assert_eq!(eval_registry, 1050 + crate::catalog_pgsql::CONTRACTS.len() + curl_surface);
+        assert_eq!(eval_registry, 1047 + crate::catalog_pgsql::CONTRACTS.len() + curl_surface);
         // Both the sodium mutators and System V IPC resolve through native prelude declarations.
         assert_eq!(eval_native_prelude, 8 + crate::catalog_sysv::CONTRACTS.len());
         // 83 compiler-internal registry helpers plus the 17 `_`-prefixed helper functions the
@@ -578,13 +578,13 @@ mod tests {
         // validity probe, the internal `__elephc_str_zero` payload-wipe helper, and the
         // curl prelude's two handle helpers plus `__elephc_set_display_errors`. The proc
         // prelude's five resource helpers too.
-        assert_eq!(eval_internal, 187);
+        assert_eq!(eval_internal, 190);
         // 35 registry builtins awaiting eval homes (the five `proc_*` functions among them),
         // plus the PHP-visible prelude-provided and name-resolver-rewritten functions eval
         // does not reach (see `eval_support`); the ten deprecated `zip_*` procedures, `pack`,
         // the sodium procedures outside the eight by-reference mutators, and the five password
         // provider functions are part of that latter group.
-        assert_eq!(eval_pending, 567);
+        assert_eq!(eval_pending, 562);
         // The shared mbstring catalog adds sixty-four registry contracts, including
         // its internal INI helper, to the prior compiler registry surface; the eleven
         // `__elephc_opcache_rt_*` runtime script-cache helpers rolled through above add the rest.
@@ -604,7 +604,7 @@ mod tests {
         // builtins as ordinary PCNTL registry operations, `__elephc_str_zero`, the
         // curl prelude's two handle helpers plus `__elephc_set_display_errors`,
         // `str_getcsv()`, the 13 readline* functions and the Intl catalog.
-        assert_eq!(aot_registry, 1070);
+        assert_eq!(aot_registry, 1073);
         // Compiler transforms, constructs, dedicated syntax, preludes (now including
         // `preg_grep`, the filter surface, `pack`, the sodium and password surfaces,
         // the ten deprecated `zip_*` procedures, the 36 `ftp_*` functions, the 13
@@ -612,12 +612,9 @@ mod tests {
         // name-resolver rewrites remain outside the ordinary AOT registry. The two
         // PHP-visible locale functions are also prelude-provided.
         // +13: the ext/hash functions the hash prelude provides beyond the incremental four.
-        assert_eq!(aot_external, 868 + crate::catalog_sysv::CONTRACTS.len() + curl_surface);
+        assert_eq!(aot_external, 855 + crate::catalog_sysv::CONTRACTS.len() + curl_surface);
         // The two tick registrars (`AOT_IMPLEMENTATION_PENDING`).
         assert_eq!(aot_unsupported, 2);
-        // ESTIMATED at the rebase: main's counts plus the closed-world branch's deltas over the
-        // old merge base (eval registry +75, eval internal +18, eval pending -23, aot registry
-        // +36, aot external +37, interpreter adapter +77, unsupported -5); re-measure when it compiles.
     }
 
     /// Verifies representative exceptional routes are attached to their contracts.
@@ -676,7 +673,7 @@ mod tests {
         // PCNTL adapter. `str_getcsv()` runs through its interpreter adapter home.
         // The thirteen ext/hash functions added with key derivation, file digests and
         // `mhash*` run through interpreter adapters on the crypto bridge.
-        assert_eq!(interpreter_adapter, 965 + crate::catalog_pgsql::CONTRACTS.len() + crate::catalog_sysv::CONTRACTS.len() + curl_surface);
+        assert_eq!(interpreter_adapter, 957 + crate::catalog_pgsql::CONTRACTS.len() + crate::catalog_sysv::CONTRACTS.len() + curl_surface);
         // Includes the eleven `__elephc_opcache_rt_*` helpers: they lower to an eval-bridge
         // call from AOT code and have no eval execution route of their own. So do the four
         // internal aliases the extension-hosting prelude calls, the two setlocale helpers,
@@ -690,7 +687,7 @@ mod tests {
         // the five `proc_*` functions with their five internal resource helpers.
         // The curl prelude's two internal handle helpers and `__elephc_set_display_errors`
         // have no eval execution route either.
-        assert_eq!(unsupported, 754);
+        assert_eq!(unsupported, 752);
         assert_eq!(
             eval_execution(lookup("strval").expect("strval contract")),
             Some(EvalExecution::Adapter {
