@@ -19,15 +19,27 @@ pub(super) fn lower_dynamic(
     ctx: &mut LoweringContext<'_, '_>, object: LoweredValue, name: LoweredValue,
     value: LoweredValue, span: Span,
 ) {
-    let mut properties = std::collections::BTreeSet::new();
-    for info in ctx.classes.values() {
-        for property in info.property_hooks.keys() {
-            if !ctx.in_own_property_accessor(property)
-                && info.methods.contains_key(&php_symbol_key(&property_hook_set_method(property))) {
-                properties.insert(property.clone());
-            }
-        }
-    }
+    // `ReflectionProperty::setRawValue()` stores into the backing slot: php runs no set hook.
+    let raw_store = ctx.owner_name().eq_ignore_ascii_case("ReflectionProperty::setRawValue");
+    let object_type = ctx.builder.value_php_type(object.value);
+    let base = crate::ir_lower::expr::singular_object_class(&object_type)
+        .map(|(class, _)| class.to_string())
+        .filter(|class| !class.is_empty() && !ctx.interfaces.contains_key(class.as_str()));
+    let properties: Vec<String> = if raw_store {
+        Vec::new()
+    } else {
+        crate::ir_lower::class_scans::property_hook_setter_properties(ctx)
+            .into_iter()
+            .filter(|property| !ctx.in_own_property_accessor(property))
+            .filter(|property| {
+                let Some(base) = base.as_deref() else { return true; };
+                let method = php_symbol_key(&property_hook_set_method(property));
+                crate::ir_lower::class_scans::classes_with_method(ctx, &method)
+                    .iter()
+                    .any(|name| crate::ir_lower::expr::class_extends_class(ctx, name, base))
+            })
+            .collect()
+    };
     if properties.is_empty() {
         ctx.emit_void(Op::DynamicPropSet, vec![object.value, name.value, value.value], None,
             Op::DynamicPropSet.default_effects(), Some(span));
@@ -91,10 +103,12 @@ pub(super) fn lower(
     let key = php_symbol_key(&method);
     let base = crate::ir_lower::expr::singular_object_class(&ty).map(|(class, _)| class)
         .filter(|class| !class.is_empty() && !ctx.interfaces.contains_key(*class));
-    let mut classes = ctx.classes.iter().filter_map(|(name, info)|
-        (info.methods.contains_key(&key) && base.is_none_or(|base|
+    let mut classes = crate::ir_lower::class_scans::classes_with_method(ctx, &key)
+        .into_iter()
+        .filter(|name| ctx.classes.get(name).is_some_and(|info| info.methods.contains_key(&key)))
+        .filter(|name| base.is_none_or(|base|
             crate::ir_lower::expr::class_extends_class(ctx, name, base)))
-            .then(|| name.clone())).collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     classes.sort_by_key(|name| std::cmp::Reverse(ctx.classes[name].class_id));
     if classes.is_empty() { return false; }
     let select = ctx.builder.create_named_block("property.setter.select", vec![]);

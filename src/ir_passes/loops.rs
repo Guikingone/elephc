@@ -30,7 +30,7 @@
 //!   smallest such `B`. Reducible CFGs (what the lowerer emits) yield properly
 //!   nested or disjoint loops.
 
-use std::collections::HashSet;
+use crate::fast_hash::FastSet as HashSet;
 
 use crate::ir::{BlockId, Function};
 
@@ -126,7 +126,38 @@ impl LoopInfo {
 ///
 /// Back edges are CFG edges whose target dominates their source; loops sharing a
 /// header are merged. Returns an empty [`LoopInfo`] for loop-free functions.
-pub fn compute_loops(func: &Function, dominance: &DominanceInfo) -> LoopInfo {
+/// Reused while the function's CFG fingerprint and address are unchanged: every
+/// loop pass asks for the same forest in turn, and rebuilding it each time
+/// dominated the EIR optimization phase on large bodies.
+pub fn compute_loops(func: &Function, dominance: &DominanceInfo) -> std::rc::Rc<LoopInfo> {
+    let key = (
+        func as *const Function as usize,
+        super::dominance::cfg_fingerprint(func),
+    );
+    if let Some(shared) = LOOP_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(cached, _)| *cached == key)
+            .map(|(_, info)| std::rc::Rc::clone(info))
+    }) {
+        return shared;
+    }
+    let info = std::rc::Rc::new(build_loops(func, dominance));
+    LOOP_CACHE.with(|cache| *cache.borrow_mut() = Some((key, std::rc::Rc::clone(&info))));
+    info
+}
+
+thread_local! {
+    /// Last natural-loop forest, keyed by the function address and its exact CFG fingerprint.
+    static LOOP_CACHE: std::cell::RefCell<Option<((usize, Vec<u32>), std::rc::Rc<LoopInfo>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Builds the natural-loop forest from scratch (see [`compute_loops`]).
+fn build_loops(func: &Function, dominance: &DominanceInfo) -> LoopInfo {
+    #[cfg(test)]
+    LOOP_ANALYSES.with(|count| count.set(count.get() + 1));
     let preds = predecessors(func);
 
     // Group back-edge sources by the header they target. A back edge is an edge
@@ -183,7 +214,7 @@ fn natural_loop_body(
     preds: &[Vec<BlockId>],
     dominance: &DominanceInfo,
 ) -> Vec<BlockId> {
-    let mut body: HashSet<BlockId> = HashSet::new();
+    let mut body: HashSet<BlockId> = HashSet::default();
     body.insert(header);
     let mut stack: Vec<BlockId> = Vec::new();
     for &latch in latches {
@@ -287,4 +318,10 @@ fn innermost_map(func: &Function, loops: &[NaturalLoop]) -> Vec<Option<usize>> {
         }
     }
     innermost
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Natural-loop analyses computed on this test thread.
+    pub(crate) static LOOP_ANALYSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }

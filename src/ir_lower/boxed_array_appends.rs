@@ -22,8 +22,31 @@ pub(super) fn normalize_module(module: &mut Module) {
         .chain(module.class_methods.iter_mut())
         .chain(module.closures.iter_mut())
     {
-        normalize_function(function);
-        release_boxed_conversion_sources(function);
+        // Both repairs need a Mixed/Union local on the final slot contract. Most bodies have
+        // none: skip their instruction walk instead of asking each repair to scan and decline.
+        if !function.locals.iter().any(|local| local.kind == LocalKind::PhpLocal
+            && matches!(local.php_type.codegen_repr(), PhpType::Mixed | PhpType::Union(_)))
+        {
+            continue;
+        }
+        let mut has_append = false;
+        let mut has_array_to_mixed = false;
+        for inst in &function.instructions {
+            match inst.op {
+                Op::ArrayPush | Op::HashAppend => has_append = true,
+                Op::ArrayToMixed => has_array_to_mixed = true,
+                _ => {}
+            }
+            if has_append && has_array_to_mixed {
+                break;
+            }
+        }
+        if has_append {
+            normalize_function(function);
+        }
+        if has_array_to_mixed {
+            release_boxed_conversion_sources(function);
+        }
     }
 }
 
@@ -67,7 +90,7 @@ fn normalize_function(function: &mut Function) {
 
             let load = &mut function.instructions[load_id.as_raw() as usize];
             load.result_type = IrType::Heap(IrHeapKind::Mixed);
-            load.result_php_type = PhpType::Mixed;
+            load.result_php_type = (PhpType::Mixed).into();
             load.result_ownership = Ownership::Borrowed;
             let value = &mut function.values[receiver.as_raw() as usize];
             value.ir_type = IrType::Heap(IrHeapKind::Mixed);
@@ -96,8 +119,8 @@ fn normalize_function(function: &mut Function) {
 
 /// Keeps native element layouts when another consumer observes a concrete array view.
 /// Boxed append converts every element to Mixed, which cannot feed a typed sort or builtin.
-fn observed_native_array_layouts(function: &Function) -> std::collections::HashSet<LocalSlotId> {
-    let observed: std::collections::HashSet<_> = function.instructions.iter()
+fn observed_native_array_layouts(function: &Function) -> crate::fast_hash::FastSet<LocalSlotId> {
+    let observed: crate::fast_hash::FastSet<_> = function.instructions.iter()
         .filter(|inst| !matches!(inst.op, Op::ArrayPush | Op::Release))
         .flat_map(|inst| inst.operands.iter().copied()).collect();
     function.instructions.iter().filter_map(|load| {

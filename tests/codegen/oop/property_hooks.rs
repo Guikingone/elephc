@@ -12,9 +12,49 @@
 
 use super::*;
 
+/// Verifies a get-only hook whose body NAMES the property keeps its backing slot, so the declaring
+/// class may still write it. PHP calls such a property BACKED and refuses a write only to a
+/// VIRTUAL one, whose hooks never touch the store — the compiler applied the virtual rule to both
+/// and refused the write outright. Symfony's `ViewEvent` declares
+/// `public private(set) ?ControllerArgumentsEvent $controllerArgumentsEvent { get { … } }` whose
+/// getter does `$this->controllerArgumentsEvent ??= …`, and assigns it from the constructor.
+/// PHP outputs "seeded|computed|lazy".
+#[test]
+fn test_backed_get_only_hook_is_writable_by_its_class() {
+    let out = compile_and_run(
+        r#"<?php
+class Box {
+    public private(set) ?string $cached {
+        get {
+            return $this->cached ??= 'computed';
+        }
+    }
+
+    public function __construct(?string $seed = null) {
+        if (null !== $seed) {
+            $this->cached = $seed;
+        }
+    }
+
+    public function warm(): string {
+        $this->cached = 'lazy';
+
+        return $this->cached;
+    }
+}
+
+echo (new Box('seeded'))->cached, '|';
+echo (new Box())->cached, '|';
+echo (new Box())->warm();
+"#,
+    );
+    assert_eq!(out, "seeded|computed|lazy");
+}
+
 /// An eval-only subclass retains its widened setter visibility and its own accessor body.
 #[test]
 fn test_mixed_property_setters_preserve_eval_subclass_overrides_bundle() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class RuntimeEvalSetterBase {
     public protected(set) string $word {
@@ -450,6 +490,39 @@ fn test_nullsafe_read_routes_to_get_hook() {
 fn test_example_property_hooks_compiles_and_runs() {
     let out = compile_and_run(include_str!("../../../examples/property-hooks/main.php"));
     assert_eq!(out, "Jane Doe\nJANE DOE\ncelsius=100, fahrenheit=212\n");
+}
+
+/// Verifies a runtime property-name write through a mixed receiver and a rebindable closure keeps
+/// routing to the set hook after the write is shared through an outlined helper.
+#[test]
+fn test_dynamic_property_write_in_function_and_closure_runs_set_hook() {
+    let out = compile_and_run(
+        r#"<?php
+class Box {
+    private string $stored = '';
+    public string $name {
+        get => $this->stored;
+        set { $this->stored = strtoupper($value); }
+    }
+}
+function hydrate(mixed $object, array $values): void {
+    foreach ($values as $name => $value) {
+        $object->$name = $value;
+    }
+}
+$box = new Box;
+hydrate($box, ['name' => 'ada']);
+echo $box->name, '|';
+$bound = Closure::bind(static function (mixed $object, array $values): void {
+    foreach ($values as $name => $value) {
+        $object->$name = $value;
+    }
+}, null, null);
+$bound($box, ['name' => 'grace']);
+echo $box->name;
+"#,
+    );
+    assert_eq!(out, "ADA|GRACE");
 }
 
 /// Verifies a get-only hooked property whose name has uppercase letters: reading it works without
