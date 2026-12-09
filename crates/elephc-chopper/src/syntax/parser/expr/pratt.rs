@@ -531,20 +531,35 @@ fn parse_expr_bp_inner(
                         span,
                     );
                 } else {
-                    // `$class::$property` is a dynamic static-property read; `$class::CONST` is
-                    // a dynamic class-constant read. They are distinct PHP syntaxes even though
-                    // both members arrive here through the postfix loop.
+                    // `$class::$property` (Laravel's `$this->resource::$forceWrapping`): the class is
+                    // the run-time object's, so a subclass's redeclared static answers. Read it by
+                    // name through reflection, which resolves that class when the line runs.
+                    // `$class::CONST` is a dynamic class-constant read.
+                    let member_span = member.span;
                     lhs = match member.kind {
                         ExprKind::Variable(property) => Expr::new(
-                            ExprKind::StaticPropertyAccess {
-                                receiver: crate::syntax::parser::ast::StaticReceiver::Dynamic(Box::new(lhs)),
-                                property,
+                            ExprKind::MethodCall {
+                                object: Box::new(Expr::new(
+                                    ExprKind::NewObject {
+                                        class_name: crate::syntax::names::Name::from_parts(
+                                            crate::syntax::names::NameKind::FullyQualified,
+                                            vec!["ReflectionClass".to_string()],
+                                        ),
+                                        args: vec![lhs],
+                                    },
+                                    span,
+                                )),
+                                method: "getStaticPropertyValue".to_string(),
+                                args: vec![Expr::new(ExprKind::StringLiteral(property), member_span)],
                             },
                             span,
                         ),
+                        // The class is a run-time value (a class-string or an object), which
+                        // `DynamicScopedConstantAccess` resolves; `ScopedConstantAccess` names a
+                        // compile-time receiver and the checker refuses a dynamic one.
                         ExprKind::StringLiteral(name) => Expr::new(
-                            ExprKind::ScopedConstantAccess {
-                                receiver: crate::syntax::parser::ast::StaticReceiver::Dynamic(Box::new(lhs)),
+                            ExprKind::DynamicScopedConstantAccess {
+                                receiver: Box::new(lhs),
                                 name,
                             },
                             span,

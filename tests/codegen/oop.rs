@@ -45,6 +45,8 @@ mod constructor_owner;
 mod anonymous_classes;
 #[path = "oop/intersection_types.rs"]
 mod intersection_types;
+#[path = "oop/dynamic_class_receivers.rs"]
+mod dynamic_class_receivers;
 #[path = "oop/dynamic_dispatch.rs"]
 mod dynamic_dispatch;
 #[path = "oop/optional_parameter_widening.rs"]
