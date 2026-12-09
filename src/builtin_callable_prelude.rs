@@ -15,7 +15,9 @@
 //!   so a closure over it reflects the same names, count and defaults, and its body is a direct
 //!   call. Only the wrappers of names a string literal spells are declared.
 //! - Parameters stay untyped: the direct call inside applies the builtin's own coercions.
-//! - A builtin taking anything by reference or with a default no literal can spell keeps no
+//! - A by-reference parameter stays by reference in the wrapper (`sort(&$array)`), so a name held
+//!   in a string writes through the caller's variable like the direct call does.
+//! - A builtin with a default no literal can spell, or a by-reference variadic, keeps no
 //!   wrapper: the call by name stays the fatal it was.
 //! - The helpers are BUILT, never parsed: elephc does not parse PHP source outside tests.
 
@@ -191,7 +193,6 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
         // status array's `'buffer_free'` key does.
         || matches!(contract.area, elephc_builtin_contract::Area::Pointers)
         || contract.internal
-        || contract.params.iter().any(|param| param.by_ref)
         || contract.variadic.is_some_and(|variadic| {
             !matches!(variadic.passing, elephc_builtin_contract::PassingMode::Value)
         })
@@ -207,7 +208,7 @@ fn wrapper_of(name: &str) -> Option<Stmt> {
             Some(default) => Some(default_expr(default)?),
             None => None,
         };
-        params.push((param.name.to_string(), None, default, false));
+        params.push((param.name.to_string(), None, default, param.by_ref));
         args.push(variable(param.name));
     }
     let variadic = contract.variadic.map(|variadic| variadic.name.to_string());

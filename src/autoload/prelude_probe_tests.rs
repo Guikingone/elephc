@@ -298,6 +298,28 @@ fn probe_detects_random_bcmath_gmp_and_list_identifiers() {
     }
 }
 
+/// `parse_str()`, `filter_var()`, `pack()` and `session_status()` written BARE inside a namespaced
+/// autoloaded method (the shape vendor code uses) turn their preludes on: the name-resolved closure
+/// reads them as `App\...` until the prelude declares the global function.
+#[test]
+fn probe_detects_bare_parse_str_filter_pack_and_session_calls() {
+    let project = ProbeProject::new();
+    let cases = [
+        ("parse_str", r"parse_str('a=1', $out); return $out;"),
+        ("filter", r"return filter_var('12', FILTER_VALIDATE_INT);"),
+        ("pack", r"return pack('N', 1);"),
+        ("session", r"return session_status();"),
+    ];
+    for (group, body) in cases {
+        let groups = groups_for_method_body(&project, body);
+        assert!(groups.contains(group), "autoloaded body was missed for {group}: {body}");
+    }
+    let untouched = groups_for_method_body(&project, "return 1;");
+    for group in ["parse_str", "filter", "pack", "session"] {
+        assert!(!untouched.contains(group), "{group} reported for an unrelated method");
+    }
+}
+
 /// Writes one autoloaded method and returns the groups the probe reports for it.
 fn groups_for_method_body(project: &ProbeProject, body: &str) -> crate::fast_hash::FastSet<&'static str> {
     fs::write(

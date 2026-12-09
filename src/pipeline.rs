@@ -468,7 +468,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // declaration-only preludes does not change startup order for the user program.
     crate::progress::phase("filter-prelude");
     let phase_started = Instant::now();
-    let filter_force = with_crates.contains("filter");
+    let filter_force = with_crates.contains("filter") || autoloaded("filter");
     let ast = crate::filter_prelude::inject_if_used_with_ini_for_sapi_forced(
         ast,
         &ini_overrides,
@@ -741,7 +741,12 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         autoloaded("weak_reference"),
         &mut prelude_inventory,
     );
-    let ast = crate::parse_str_prelude::inject_if_used(ast, &ini_overrides, &mut prelude_inventory);
+    let ast = crate::parse_str_prelude::inject_if_used_forced(
+        ast,
+        autoloaded("parse_str"),
+        &ini_overrides,
+        &mut prelude_inventory,
+    );
     let ast = crate::bcmath_prelude::inject_if_used(
         ast,
         with_crates.contains("bcmath") || autoloaded("bcmath"),
@@ -872,7 +877,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     timings.record_since("fileinfo-prelude", phase_started);
     crate::progress::phase("pack-prelude");
     let phase_started = Instant::now();
-    let pack_used = crate::pack_prelude::program_uses_pack(&ast);
+    let pack_used = autoloaded("pack") || crate::pack_prelude::program_uses_pack(&ast);
     let ast = crate::pack_prelude::inject_if_used(ast, pack_used);
     timings.record_since("pack-prelude", phase_started);
     crate::progress::phase("locale-prelude");
@@ -938,7 +943,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     crate::progress::phase("session-prelude");
     let phase_started = Instant::now();
     let session_reached_unseen = !web && crate::session_prelude::unseen_source_may_call_sessions(&ast, &prelude_inventory);
-    let ast = crate::session_prelude::inject_cli_session_surface(
+    let ast = crate::session_prelude::inject_cli_session_surface_with_autoload(
         ast,
         web,
         php_version,
@@ -946,6 +951,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         Path::new(filename),
         &mut prelude_inventory,
         autoloaded("session_handler"),
+        autoloaded("session"),
     );
     if !web {
         // Session APIs are callable from source loaded dynamically as well as statically visible
@@ -1228,11 +1234,6 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     let ast = crate::assert_prelude::inject_if_used(ast, &mut prelude_inventory);
-    // `parse_str()` named only by an autoloaded class (Symfony's `EnvVarProcessor`, `Request`,
-    // `HeaderUtils`): the two early gates read the entry program alone, so without this one the
-    // call lowered to `Error: Call to undefined function parse_str()`. Idempotent: a program
-    // that already declares the function keeps it.
-    let ast = crate::parse_str_prelude::inject_if_used(ast, &ini_overrides, &mut prelude_inventory);
     // PDO and mysqli, which php loads as extensions: Doctrine DBAL is autoloaded, so the early
     // gates saw only the entry program, and symfony/demo's `PDO::connect()` became a static call
     // to a class the closed world does not define. Both preludes carry `namespace`/`use`

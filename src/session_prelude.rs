@@ -29,6 +29,25 @@ pub fn inject_cli_session_surface(
     inventory: &mut PreludeInventory,
     autoloaded_save_handler: bool,
 ) -> Program {
+    inject_cli_session_surface_with_autoload(
+        program, web, php_version, ini_overrides, entry_path, inventory,
+        autoloaded_save_handler, false,
+    )
+}
+
+/// Like [`inject_cli_session_surface`], also taking whether the autoload closure names the
+/// session surface (`session_status()` called only by a Composer-autoloaded class), which the
+/// entry program's own usage cannot show.
+pub fn inject_cli_session_surface_with_autoload(
+    program: Program,
+    web: bool,
+    php_version: PhpVersion,
+    ini_overrides: &[(String, String)],
+    entry_path: &Path,
+    inventory: &mut PreludeInventory,
+    autoloaded_save_handler: bool,
+    autoloaded_surface: bool,
+) -> Program {
     if web {
         return program;
     }
@@ -53,6 +72,7 @@ pub fn inject_cli_session_surface(
     // date/time builtin classes (some ninety class thunks) in `<?php echo 1;`, and `max()` in the
     // cookie code declared a forced backend helper and the throwable machinery behind it.
     if !autoloaded_save_handler
+        && !autoloaded_surface
         && !unseen_source_may_call(&user_usage)
         && !names_a_declaration(&user_usage, &declarations) {
         return program;
@@ -102,6 +122,14 @@ pub(crate) fn program_registers_save_handler(program: &[crate::parser::ast::Stmt
     crate::prelude_prune::usage::collect(program).references("session_set_save_handler")
 }
 
+/// Returns whether `program` (the autoload closure) names a function, class or interface the
+/// session prelude declares, so the surface is injected for a class file the entry never names.
+pub(crate) fn program_uses_session_surface(program: &[crate::parser::ast::Stmt]) -> bool {
+    let declarations =
+        crate::web_prelude::build::session_declarations(PhpVersion::default(), &[]);
+    names_a_declaration(&crate::prelude_prune::usage::collect(program), &declarations)
+}
+
 /// The shared test behind [`unseen_source_may_call_sessions`].
 ///
 /// An `eval('…')` of a string literal is not unseen: the usage walk reads its fragment like any
@@ -118,10 +146,19 @@ fn names_a_declaration(
     declarations: &[crate::parser::ast::Stmt],
 ) -> bool {
     use crate::parser::ast::StmtKind;
+    // A bare `session_status()` written in `namespace App;` reads `App\session_status` once the
+    // closure is name-resolved: the prelude function is not declared yet, so the resolver cannot
+    // apply php's global fallback. The call still reaches the global function at run time, so the
+    // last segment of a namespaced name counts as a use of it.
+    let tails: std::collections::HashSet<&str> = usage
+        .functions
+        .iter()
+        .filter_map(|name| name.rsplit_once('\\').map(|(_, tail)| tail))
+        .collect();
     declarations.iter().any(|stmt| match &stmt.kind {
         StmtKind::FunctionDecl { name, .. } => {
             let key = crate::names::php_symbol_key(name.trim_start_matches('\\'));
-            usage.functions.contains(&key) || usage.literals.contains(&key)
+            usage.functions.contains(&key) || usage.literals.contains(&key) || tails.contains(key.as_str())
         }
         StmtKind::ClassDecl { name, .. } | StmtKind::InterfaceDecl { name, .. } => {
             let key = crate::names::php_symbol_key(name.trim_start_matches('\\'));

@@ -471,3 +471,93 @@ echo $env->both('k=v'), "\n";
         "{\"a\":\"1\",\"b\":[\"2\",\"3\"]}\n{\"x\":{\"y\":\"z\"}}\nh{\"k\":\"v\"}{\"k\":\"v\"}\n",
     );
 }
+
+/// Compiles and runs a one-class Composer project whose entry file names none of the surface the
+/// class uses, and returns its stdout. Each caller pins `php -n`'s output for the same classes.
+fn run_autoloaded_surface(tag: &str, class_body: &str, main_body: &str) -> String {
+    let project = AutoloadPreludeProject(make_cli_test_dir(tag));
+    let dir = &project.0;
+    write_composer_class(
+        dir,
+        "Surface.php",
+        &format!("<?php\nnamespace App;\nclass Surface {{\n{class_body}\n}}\n"),
+    );
+    fs::write(dir.join("main.php"), format!("<?php\n{main_body}\n")).unwrap();
+    let compiled = compile_autoload_project(dir, &[]);
+    assert!(
+        compiled.status.success(),
+        "autoloaded {tag} compilation failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let output = run_binary_with_args(&dir.join("main"), dir, &[]);
+    assert!(
+        output.status.success(),
+        "autoloaded {tag} execution failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// `filter_var()` named only by an autoloaded class gets the filter prelude. Before the probe
+/// group the call lowered to `Error: Call to undefined function filter_var()`.
+#[test]
+fn test_autoload_filter_prelude() {
+    let out = run_autoloaded_surface(
+        "elephc_autoload_filter",
+        "public static function check(string $v): string {\n\
+         return var_export(filter_var($v, FILTER_VALIDATE_INT), true) . '|' . \
+         var_export(\\filter_var('x', FILTER_VALIDATE_INT), true);\n}",
+        "echo App\\Surface::check('12'), \"\\n\";",
+    );
+    assert_eq!(out, "12|false\n");
+}
+
+/// `pack()` named only by an autoloaded class gets the pack prelude. Before the probe group the
+/// call lowered to `Error: Call to undefined function pack()`.
+#[test]
+fn test_autoload_pack_prelude() {
+    let out = run_autoloaded_surface(
+        "elephc_autoload_pack",
+        "public static function hex(): string {\n\
+         return bin2hex(pack('nvc', 1, 2, 3)) . '|' . bin2hex(\\pack('N', 258));\n}",
+        "echo App\\Surface::hex(), \"\\n\";",
+    );
+    assert_eq!(out, "0001020003|00000102\n");
+}
+
+/// `session_status()` named only by an autoloaded class gets the CLI session surface. Before the
+/// probe group the call lowered to `Error: Call to undefined function session_status()`.
+#[test]
+fn test_autoload_session_surface() {
+    let out = run_autoloaded_surface(
+        "elephc_autoload_session",
+        "public static function status(): int {\nreturn session_status();\n}",
+        "echo App\\Surface::status(), \"\\n\";",
+    );
+    assert_eq!(out, "1\n");
+}
+
+/// A class the entry names only through `class_exists()` probes is compiled so a probe can answer,
+/// but `class_exists($n, false)` must still report it NOT loaded until a loading probe runs.
+/// `symfony/runtime` reads exactly that for `MissingDotenv`: answering true skipped
+/// `Dotenv::bootEnv()`, so no `.env` was loaded. Compiled through the production CLI (the
+/// in-process harness never reached the activation-cell path that answered `true`); php -n
+/// prints `ftt`.
+#[test]
+fn test_probe_only_class_is_unloaded_until_a_loading_probe_through_the_cli() {
+    let project = AutoloadPreludeProject(make_cli_test_dir("elephc_autoload_probe_only"));
+    let dir = &project.0;
+    write_composer_class(dir, "Fallback.php", "<?php\nnamespace App;\nclass Fallback {}\n");
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n\
+         echo class_exists(\\App\\Fallback::class, false) ? 't' : 'f';\n\
+         echo class_exists(\\App\\Fallback::class) ? 't' : 'f';\n\
+         echo class_exists(\\App\\Fallback::class, false) ? 't' : 'f', \"\\n\";\n",
+    )
+    .unwrap();
+    let compiled = compile_autoload_project(dir, &[]);
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let output = run_binary_with_args(&dir.join("main"), dir, &[]);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "ftt\n");
+}
