@@ -1335,13 +1335,11 @@ pub(crate) fn emit_runtime_data_user(
     for _ in 0..USER_WRAPPER_VTABLE_SLOTS + 2 {
         out.push_str("    .quad 0\n");
     }
-    emit_ffi_dump_name_data(&mut out, classes);
     out.push_str("    .p2align 3\n");
     out.push_str(".globl _user_filter_vtable_missing\n_user_filter_vtable_missing:\n");
     for _ in 0..USER_FILTER_VTABLE_SLOTS {
         out.push_str("    .quad 0\n");
     }
-    emit_ffi_dump_name_data(&mut out, classes);
     out.push_str(".p2align 3\n");
     emit_static_callable_method_data(&mut out, &sorted_classes);
     out.push_str(".p2align 3\n");
