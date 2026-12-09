@@ -508,22 +508,7 @@ fn with_exact_type_fast_path(
     ctx.builder.position_at_end(done);
 }
 
-/// The acceptance check of `guard_reference_argument_value` alone: a caller that converts the
-/// value itself, through a typed temporary it writes back, must not convert the local twice.
-pub(crate) fn check_reference_argument_value(
-    ctx: &mut LoweringContext<'_, '_>,
-    function: &str,
-    position: usize,
-    name: &str,
-    local: &str,
-    ty: &PhpType,
-    suffix: &str,
-) {
-    with_exact_type_fast_path(ctx, ty, local, |ctx| {
-        check_reference_argument_value_slow(ctx, function, position, name, local, ty, suffix);
-    });
-}
-
+/// The acceptance check of `guard_reference_argument_value`, without the in-place conversion.
 fn check_reference_argument_value_slow(
     ctx: &mut LoweringContext<'_, '_>,
     function: &str,

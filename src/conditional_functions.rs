@@ -94,7 +94,7 @@ fn collect_unconditional_bindings(stmts: &[Stmt], conditional: bool, bound: &mut
 /// directly inside one still binds when its file is compiled. Every other body listed here is
 /// entered only when control reaches it. Function and class bodies are deliberately absent — a
 /// `function` nested in another function body is a separate PHP feature with its own handling.
-fn child_bodies<'a>(kind: &'a StmtKind, conditional: bool) -> Vec<(&'a Vec<Stmt>, bool)> {
+pub(crate) fn child_bodies<'a>(kind: &'a StmtKind, conditional: bool) -> Vec<(&'a Vec<Stmt>, bool)> {
     match kind {
         StmtKind::Synthetic(body)
         | StmtKind::NamespaceBlock { body, .. }

@@ -789,7 +789,13 @@ fn widest_compatible_variant(
             .all(|((_, left), (_, right))| same_storage(left, right))
         && narrow.defaults[..] == wide.defaults[..n]
         && narrow.ref_params[..] == wide.ref_params[..n];
-    let surplus_optional = wide.defaults[n..].iter().all(Option::is_some)
-        && !wide.ref_params[n..].iter().any(|by_ref| *by_ref);
+    // A hidden variadic parameter makes the lengths of these vectors differ from `params`: such
+    // a pair has no common convention, and the shape check above has already refused it.
+    let surplus_optional = match (wide.defaults.get(n..), wide.ref_params.get(n..)) {
+        (Some(defaults), Some(ref_params)) => {
+            defaults.iter().all(Option::is_some) && !ref_params.iter().any(|by_ref| *by_ref)
+        }
+        _ => false,
+    };
     (same_shape && surplus_optional).then(|| wide.clone())
 }

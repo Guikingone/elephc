@@ -349,10 +349,21 @@ pub(super) fn lower_catch_dispatch(
         lower_catch_match(ctx, catch, catch_body, next_catch, span);
         ctx.builder.position_at_end(catch_body);
         crate::ir_lower::local_definedness::enter_try_handler(ctx);
-        lower_catch_bind(ctx, catch, span);
+        let anonymous = lower_catch_bind(ctx, catch, span);
         lower_block(ctx, &catch.body);
         crate::ir_lower::local_definedness::note_try_exit(ctx);
         if !ctx.builder.insertion_block_is_terminated() {
+            // A variable-less catch drops the exception at the end of its body, as php does:
+            // the trace arguments it holds die then, not at the end of the function.
+            if let Some(slot) = anonymous.as_ref().and_then(|temp| ctx.local_slots.get(temp).copied()) {
+                ctx.emit_void(
+                    Op::ReleaseLocalSlot,
+                    Vec::new(),
+                    Some(Immediate::LocalSlot(slot)),
+                    Op::ReleaseLocalSlot.default_effects(),
+                    Some(span),
+                );
+            }
             branch_to(ctx, after_block);
             after_reachable = true;
             exit_types.push(ctx.local_types_snapshot());
@@ -614,12 +625,17 @@ pub(super) fn lower_current_exception(ctx: &mut LoweringContext<'_, '_>, span: S
 /// single in-flight reference transferred by the runtime (issue #448). A variable-less
 /// catch consumes the reference through a hidden owned temporary so it follows the
 /// same lifecycle instead of leaking.
-pub(super) fn lower_catch_bind(ctx: &mut LoweringContext<'_, '_>, catch: &CatchClause, span: Span) {
+pub(super) fn lower_catch_bind(
+    ctx: &mut LoweringContext<'_, '_>,
+    catch: &CatchClause,
+    span: Span,
+) -> Option<String> {
     let php_type = catch_variable_type(catch);
     let variable = match catch.variable.as_ref() {
         Some(variable) => variable.clone(),
         None => ctx.declare_owned_hidden_temp(php_type.clone()),
     };
+    let anonymous = catch.variable.is_none().then(|| variable.clone());
     let caught = ctx.emit_owned_value(
         Op::CatchBind,
         Vec::new(),
@@ -675,6 +691,7 @@ pub(super) fn lower_catch_bind(ctx: &mut LoweringContext<'_, '_>, catch: &CatchC
     if let Some(owner) = previous_owner {
         crate::ir_lower::expr::retire_owned_call_operand(ctx, owner, span);
     }
+    anonymous
 }
 
 /// Returns the local type to use for a catch variable.

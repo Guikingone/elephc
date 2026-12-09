@@ -394,14 +394,20 @@ pub(super) fn register_runtime_type_binding_thunk(
     tail: &str,
     decl: Span,
 ) -> String {
-    use crate::synthetic_class::{e_call, e_concat_all, e_index, e_int, e_str, e_var};
+    use crate::synthetic_class::{e_bool, e_call, e_concat_all, e_index, e_int, e_match, e_str, e_var};
     let failing = ctx.binding_trace.as_ref().map_or(0, |(_, failing)| *failing);
-    let given = e_index(
-        e_call(
-            "explode",
-            vec![e_str(" "), e_call("get_debug_type", vec![e_var(&format!("arg{failing}"))])],
-        ),
-        e_int(0),
+    let argument = format!("arg{failing}");
+    // php names a refused boolean by its value (`true given`), every other type by its debug name.
+    let given = e_match(
+        e_var(&argument),
+        vec![
+            (vec![e_bool(true)], e_str("true")),
+            (vec![e_bool(false)], e_str("false")),
+        ],
+        Some(e_index(
+            e_call("explode", vec![e_str(" "), e_call("get_debug_type", vec![e_var(&argument)])]),
+            e_int(0),
+        )),
     );
     let message = e_concat_all(vec![e_str(prefix), given, e_str(&format!(" given{tail}"))]);
     register_binding_error_thunk(ctx, callee_label, message, decl, 1)

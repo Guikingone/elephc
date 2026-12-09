@@ -83,6 +83,10 @@ pub enum PassOrigin {
     /// The property read a compound assignment makes of its own target: php throws for a
     /// non-object receiver before reading, so this read must not warn about the receiver.
     CompoundSelfRead,
+    /// A `release_local_slot` that a consuming local store emits for a slot whose final frame
+    /// storage may turn out boxed: kept only when the slot ends up `Mixed` or a union, erased
+    /// otherwise because a raw slot's owner moved into the consuming operation.
+    MixedStorageRelease,
 }
 
 /// One statically inlined include's synthetic PHP frame.
@@ -167,6 +171,7 @@ impl PassOrigin {
             PassOrigin::LoopOptimize => "loop_optimize",
             PassOrigin::UnsetStore => "unset_store",
             PassOrigin::CompoundSelfRead => "compound_self_read",
+            PassOrigin::MixedStorageRelease => "mixed_storage_release",
         }
     }
 }

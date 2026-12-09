@@ -108,7 +108,7 @@ pub(in crate::codegen::lower_inst) fn lower_scalar_param_guard(
         .get(data_id.as_raw() as usize)
         .cloned()
         .ok_or_else(|| CodegenIrError::missing_entry("data string", data_id.as_raw()))?;
-    let mut parts = encoded.splitn(3, '\u{1f}');
+    let mut parts = encoded.split('\u{1f}');
     let (Some(mode), Some(prefix), Some(suffix)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(CodegenIrError::unsupported("malformed scalar_param_guard message".to_string()));
     };
@@ -455,7 +455,7 @@ fn emit_numeric_cold_check(
     ctx.emitter.label(&refuse);
     emit_unlink_operand_owners(ctx, protected.len());
     emit_rejected_type_name(ctx, value, &null_label)?;
-    emit_throw_with_name(ctx, prefix, suffix, if release { &inst.operands[1..] } else { &[] })?;
+    emit_throw_with_name(ctx, inst, prefix, suffix, if release { &inst.operands[1..] } else { &[] })?;
     Ok(())
 }
 
@@ -618,7 +618,7 @@ fn emit_cold_check(
     }
     ctx.emitter.label(&name_label);
     emit_rejected_type_name(ctx, value, &null_label)?;
-    emit_throw_with_name(ctx, prefix, suffix, if release { &inst.operands[1..] } else { &[] })?;
+    emit_throw_with_name(ctx, inst, prefix, suffix, if release { &inst.operands[1..] } else { &[] })?;
     Ok(())
 }
 
@@ -750,10 +750,17 @@ fn emit_word(ctx: &mut FunctionContext<'_>, word: &[u8]) {
 /// release.
 fn emit_throw_with_name(
     ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
     prefix: &str,
     suffix: &str,
     releases: &[crate::ir::ValueId],
 ) -> Result<()> {
+    // A refusal whose operands are all rooted by the call is raised from the callee's frame.
+    if releases.is_empty() {
+        if let Some(framed) = framed_refusal(ctx, inst) {
+            return emit_framed_refusal(ctx, inst, &framed, prefix);
+        }
+    }
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
     let (second_ptr, second_len) = match ctx.emitter.target.arch {
         Arch::AArch64 => ("x3", "x4"),
@@ -780,6 +787,70 @@ fn emit_throw_with_name(
     super::enums::emit_concat_current_string_with_static_suffix(ctx, suffix);
     abi::emit_call_label(ctx.emitter, "__rt_str_persist");
     super::enums::emit_throw_type_error_from_string_result(ctx);
+    Ok(())
+}
+
+/// The callee-framed raise of a guard refusal: the thunk named by the message immediate, the
+/// position of the refused argument in the call, and the call site its frame reports.
+struct FramedRefusal {
+    thunk: String,
+    failing: usize,
+    file: String,
+    line: u64,
+}
+
+/// Reads the optional callee-frame fields (`thunk`, failing index, call file, call line) after
+/// the `mode`, `prefix` and `suffix` fields of a guard's message immediate.
+fn framed_refusal(ctx: &FunctionContext<'_>, inst: &Instruction) -> Option<FramedRefusal> {
+    let Some(Immediate::Data(data_id)) = inst.immediate else {
+        return None;
+    };
+    let encoded = ctx.module.data.strings.get(data_id.as_raw() as usize)?;
+    let parts: Vec<&str> = encoded.split('\u{1f}').collect();
+    if parts.len() != 7 || parts[3].is_empty() {
+        return None;
+    }
+    Some(FramedRefusal {
+        thunk: parts[3].to_string(),
+        failing: parts[4].parse().ok()?,
+        file: parts[5].to_string(),
+        line: parts[6].parse().ok()?,
+    })
+}
+
+/// Raises a refused argument from the callee's frame: the other arguments of the call (the
+/// guard's extra operands, already rooted by the call) ride along with the refused one, so the
+/// frame lists every argument as php does.
+fn emit_framed_refusal(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    framed: &FramedRefusal,
+    prefix: &str,
+) -> Result<()> {
+    use crate::codegen_support::data_section::DataWord;
+    let input = *inst.operands.first().ok_or_else(|| {
+        CodegenIrError::unsupported("scalar_param_guard without operand".to_string())
+    })?;
+    let (file_label, file_len) = ctx.data.add_string(framed.file.as_bytes());
+    let descriptor = ctx
+        .data
+        .add_words(vec![DataWord::Symbol(file_label), DataWord::U64(file_len as u64)]);
+    let record = ctx
+        .data
+        .add_words(vec![DataWord::Symbol(descriptor), DataWord::U64(framed.line)]);
+    let (prefix_label, prefix_len) = ctx.data.add_string(prefix.as_bytes());
+    let failure = super::enums::BindingFailure {
+        input,
+        thunk: Some(framed.thunk.clone()),
+        site_symbol: abi::php_site_symbol(&ctx.emitter.target),
+        call_site_record: Some(record),
+        declaration: None,
+        prefix_label,
+        prefix_len,
+        trace_operands: inst.operands.iter().skip(1).copied().collect(),
+        failing_index: framed.failing,
+    };
+    super::enums::emit_binding_failure(ctx, &failure, Some("mixed"), "");
     Ok(())
 }
 

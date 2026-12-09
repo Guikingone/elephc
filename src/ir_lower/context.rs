@@ -5221,6 +5221,21 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             && !matches!(value_type, PhpType::Mixed | PhpType::Union(_))
         {
             self.release_stored_local_value_before_overwrite(name, slot, &storage_type, span);
+        } else if release_previous
+            && !is_ref_bound
+            && previous_kind == LocalKind::PhpLocal
+            && storage_type.is_refcounted()
+            && !matches!(value_type, PhpType::Mixed | PhpType::Union(_))
+        {
+            // The slot looks like raw container storage here, so the container's owner moved
+            // into the consuming operation. A later by-reference capture that writes the name
+            // widens the whole frame slot to a boxed `Mixed`, and then the load above only
+            // lent an owned view while the old box still holds its own reference: retire that
+            // box before the store overwrites it. The release is erased at finalization when
+            // the slot stays raw.
+            if self.release_stored_local_value_before_overwrite(name, slot, &storage_type, span) {
+                self.builder.tag_last_instruction(crate::ir::PassOrigin::MixedStorageRelease);
+            }
         }
         match (is_ref_bound, previous_kind) {
             (true, _) => {

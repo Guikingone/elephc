@@ -407,7 +407,12 @@ fn lower_arg_deferring_binding(
             if !later_args_run_code && matches!(place.kind, ExprKind::Variable(_)) {
                 return (pending.value, true);
             }
-            let rooted = root_evaluated_call_argument(ctx, pending, arg.span);
+            // A later argument can overwrite a borrowed local without naming it (a reference
+            // or global alias, `use (&$x)`, `$$n`, `extract()`, an include), so every borrowed
+            // load is pinned whenever a later argument runs code. The pin retires with the
+            // call's owners, and a variable-less catch releases its exception at the end of
+            // its body, so a refusal does not delay the value's release.
+            let rooted = pin_evaluated_call_argument(ctx, pending, arg.span);
             (rooted.value, true)
         }
         None => (value, false),
@@ -3036,9 +3041,38 @@ fn emit_object_param_guard(
     let param_ty = &sig.params[index].1;
     let (prefix, suffix) = object_param_error_parts(ctx, sig, index, param_ty, span);
     let release = ctx.value_needs_release_after_use(value);
-    let value = crate::ir_lower::object_boundary_checks::guard_runtime_object_value(
-        ctx, value, boundary, prefix, &suffix, release, span,
-    );
+    // php binds the argument inside the callee: a user function's refusal is raised from a
+    // callee-framed thunk (its frame lists the call's arguments), as the other binding
+    // refusals are; an internal callee has no such frame.
+    let callee_decl = (!call_description_is_internal_method(ctx))
+        .then(|| argument_declaration_span_at(ctx, span))
+        .flatten();
+    let value = if let Some(decl) = callee_decl {
+        let (text, text_suffix) = param_error_text(ctx, sig, index, param_ty, span);
+        let callee_label = text.split_once("(): ").map(|(label, _)| label.to_string());
+        match callee_label {
+            Some(callee_label) => crate::ir_lower::object_boundary_checks::guard_runtime_object_value_with(
+                ctx, value, boundary, span, |ctx, rejected| {
+                    let operand = definite_argument_errors::root_thunk_operand(ctx, rejected, span);
+                    let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
+                        ctx, &callee_label, &text,
+                        text_suffix.strip_prefix(" given").unwrap_or(&text_suffix), decl,
+                    );
+                    definite_argument_errors::call_registered_binding_error_thunk(
+                        ctx, span, &thunk, &[operand],
+                    );
+                    ctx.builder.terminate(Terminator::Unreachable);
+                },
+            ),
+            None => crate::ir_lower::object_boundary_checks::guard_runtime_object_value(
+                ctx, value, boundary, prefix, &suffix, release, span,
+            ),
+        }
+    } else {
+        crate::ir_lower::object_boundary_checks::guard_runtime_object_value(
+            ctx, value, boundary, prefix, &suffix, release, span,
+        )
+    };
     if !matches!(param_ty, PhpType::Object(_)) || callee_reflects_boxed_object(ctx) {
         return value;
     }
@@ -4045,15 +4079,26 @@ fn guard_union_argument(
         ctx.source_path().unwrap_or("unknown"),
         arg.span.line
     );
-    // The message names the value's runtime type, not a statically guessed union member.
-    crate::ir_lower::object_boundary_checks::throw_object_boundary_error(
-        ctx,
-        value,
-        prefix,
-        &suffix,
-        true,
-        arg.span,
-    );
+    // php binds the argument inside the callee: a user function's refusal is raised from a
+    // callee-framed thunk whose frame lists the call's arguments; an internal callee has no
+    // such frame, so the caller throws.
+    let callee_decl = (!call_description_is_internal_method(ctx))
+        .then(|| argument_declaration_span_at(ctx, arg.span))
+        .flatten();
+    if let Some(decl) = callee_decl {
+        let callable = callable.to_string();
+        throw_runtime_class_binding_error(ctx, value, &declared, &callable, sig, index, arg, decl);
+    } else {
+        // The message names the value's runtime type, not a statically guessed union member.
+        crate::ir_lower::object_boundary_checks::throw_object_boundary_error(
+            ctx,
+            value,
+            prefix,
+            &suffix,
+            true,
+            arg.span,
+        );
+    }
     // The boundary helper emits the catchable `ThrowException` op; the rejected path still
     // needs a block terminator after it so the EIR verifier accepts the unreachable tail.
     if !ctx.builder.insertion_block_is_terminated() {
@@ -4541,6 +4586,11 @@ pub(super) fn coerce_operands_to_params_with_checks(
             continue;
         };
         let value = operands[index];
+        // A refusal raised from the callee's frame lists every argument the call passed.
+        let outer_trace = ctx.binding_trace.take();
+        if limit >= 1 {
+            ctx.binding_trace = Some((operands[..limit].to_vec(), index));
+        }
         let guarded = guard_union_argument(
             ctx,
             sig,
@@ -4551,12 +4601,19 @@ pub(super) fn coerce_operands_to_params_with_checks(
             },
             &Expr::new(ExprKind::Null, guard_span),
         );
+        ctx.binding_trace = outer_trace;
         operands[index] = guarded.value;
         let value = guarded.value;
         if let Some(check) = object_checks.iter().find(|check| check.index == index
             && (!check.callable || check_callables))
         {
+            // A refusal raised from the callee's frame lists every argument the call passed.
+            let outer_trace = ctx.binding_trace.take();
+            if limit > 1 && !check.callable {
+                ctx.binding_trace = Some((operands[..limit].to_vec(), index));
+            }
             operands[index] = run_deferred_param_check(ctx, sig, check, value);
+            ctx.binding_trace = outer_trace;
             if !check.callable {
                 continue;
             }
@@ -4564,9 +4621,16 @@ pub(super) fn coerce_operands_to_params_with_checks(
         if let Some(source) = needs_guard[index] {
             emit_property_type_guards_before(ctx, index);
             let lowered = lowered_value_from_id(ctx, value);
-            if let Some(converted) = super::scalar_param_guards::guard_scalar_param(
+            // A refusal raised from the callee's frame lists every argument the call passed.
+            let outer_trace = ctx.binding_trace.take();
+            if limit >= 1 {
+                ctx.binding_trace = Some((operands[..limit].to_vec(), index));
+            }
+            let guarded_scalar = super::scalar_param_guards::guard_scalar_param(
                 ctx, sig, index, lowered, source, guard_span, false, &[],
-            ) {
+            );
+            ctx.binding_trace = outer_trace;
+            if let Some(converted) = guarded_scalar {
                 // The guard already produced the `int`/`float` PHP binds; the published box
                 // retires with the call's operands.
                 operands[index] = converted.value;
@@ -5844,7 +5908,15 @@ fn lower_positional_operands(
         if crate::func_args::sig_has_hidden_argc_param(sig) {
             operands.push(emit_i64_at_span(ctx, args.len() as i64, crate::span::Span::dummy()).value);
         }
-        operands.push(lower_variadic_tail_array(ctx, sig, tail, args.len()).value);
+        let tail_array = lower_variadic_tail_array(ctx, sig, tail, args.len());
+        // A deferred binding refusal throws between this array's creation and the call that
+        // would take it: root the fresh array first so the unwinder releases it.
+        let tail_array = if !capture_values && deferred.iter().any(|was_deferred| *was_deferred) {
+            root_evaluated_call_argument(ctx, tail_array, Span::dummy())
+        } else {
+            tail_array
+        };
+        operands.push(tail_array.value);
     }
     bind_deferred_arguments(ctx, sig, args, &mut operands, &deferred);
     operands
@@ -6142,9 +6214,14 @@ fn class_descends_from(ctx: &LoweringContext<'_, '_>, class_name: &str, ancestor
 
 /// The callee's declaration span the checker recorded for this argument's binding, if any.
 fn argument_declaration_span(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> Option<Span> {
+    argument_declaration_span_at(ctx, arg.span)
+}
+
+/// [`argument_declaration_span`] for a caller that holds the argument's span, not its node.
+pub(super) fn argument_declaration_span_at(ctx: &LoweringContext<'_, '_>, span: Span) -> Option<Span> {
     match ctx
         .throw_access_sites
-        .get(&(ctx.loop_storage_scope.clone(), arg.span))
+        .get(&(ctx.loop_storage_scope.clone(), span))
         .map(|info| &info.kind)
     {
         Some(crate::types::ThrowAccessKind::CallArgumentDeclaration { decl }) => Some(*decl),

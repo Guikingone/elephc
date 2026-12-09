@@ -447,9 +447,39 @@ pub(super) fn guard_scalar_param(
         PhpType::Int => param_decl_site(&callable, index).unwrap_or(span),
         _ => span,
     };
+    // php binds a user callee's parameter inside the callee, so with a recorded call-wide trace
+    // the refusal is raised from its frame, which lists every argument of the call. Only a
+    // guard whose operands the call already roots can raise from the thunk: the release-on-
+    // refusal form keeps its inline throw, which frees the operands it owns first.
+    let framed = match (source, ctx.binding_trace.clone()) {
+        (GuardSource::Recorded(arg_span), Some((all, failing)))
+            if !release_on_refusal && also_release.is_empty() && !is_internal_uri_callee(&callable) =>
+        {
+            super::call_arg_coercion::argument_declaration_span_at(ctx, arg_span).and_then(|decl| {
+                let (callee_label, _) = prefix.split_once("(): ")?;
+                let tail = suffix.strip_prefix(" given")?.to_string();
+                let thunk = super::definite_argument_errors::register_runtime_type_binding_thunk(
+                    ctx, callee_label, &prefix, &tail, decl,
+                );
+                Some(FramedGuard {
+                    thunk,
+                    failing,
+                    others: all
+                        .iter()
+                        .enumerate()
+                        .filter(|(position, _)| *position != failing)
+                        .map(|(_, other)| *other)
+                        .collect(),
+                    file: source_path.clone(),
+                    line,
+                })
+            })
+        }
+        _ => None,
+    };
     emit_scalar_guard(
         ctx, value, &declared, &prefix, &suffix, span,
-        ScalarGuardEmit { release_on_refusal, also_release: also_release.to_vec(), diagnostic_span },
+        ScalarGuardEmit { release_on_refusal, also_release: also_release.to_vec(), diagnostic_span, framed },
     )
 }
 
@@ -486,7 +516,7 @@ pub(crate) fn guard_reference_scalar_local(
     let value = ctx.load_local(local, Some(span));
     emit_scalar_guard(
         ctx, value, declared, &prefix, &suffix, span,
-        ScalarGuardEmit { release_on_refusal: false, also_release: Vec::new(), diagnostic_span },
+        ScalarGuardEmit { release_on_refusal: false, also_release: Vec::new(), diagnostic_span, framed: None },
     );
 }
 
@@ -499,6 +529,20 @@ pub(crate) struct ScalarGuardEmit {
     pub(crate) also_release: Vec<crate::ir::ValueId>,
     /// The span the instruction's diagnostics (the int precision deprecation) report.
     pub(crate) diagnostic_span: Span,
+    /// Raise a refusal from the callee's frame instead of the caller's.
+    pub(crate) framed: Option<FramedGuard>,
+}
+
+/// The callee-framed refusal of a guard: the thunk that throws from the callee's frame, the
+/// refused argument's position, the call's other (already rooted) operands, and the call site
+/// the frame reports.
+#[derive(Clone)]
+pub(crate) struct FramedGuard {
+    pub(crate) thunk: String,
+    pub(crate) failing: usize,
+    pub(crate) others: Vec<crate::ir::ValueId>,
+    pub(crate) file: String,
+    pub(crate) line: u32,
 }
 
 /// Emits one `Op::ScalarParamGuard` checking `value` against the declared scalar `declared`
@@ -535,7 +579,16 @@ pub(crate) fn emit_scalar_guard(
     // Operand 0 is the checked value; with the `r` flag the rest are released on refusal.
     let mut guard_operands = vec![value.value];
     guard_operands.extend(releases);
-    let encoded = format!("{mode}{release}\u{1f}{prefix}\u{1f}{suffix}");
+    let mut encoded = format!("{mode}{release}\u{1f}{prefix}\u{1f}{suffix}");
+    // A callee-framed refusal appends its thunk, the failing position and the call site, and
+    // carries the call's other operands after the checked value (no release operands then).
+    if let (Some(framed), true) = (&options.framed, release.is_empty()) {
+        encoded.push_str(&format!(
+            "\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+            framed.thunk, framed.failing, framed.file, framed.line
+        ));
+        guard_operands.extend(framed.others.iter().copied());
+    }
     let data = ctx.intern_string(&encoded);
     if matches!(declared, PhpType::Int | PhpType::Float) {
         let converted = ctx.emit_value(

@@ -11,7 +11,7 @@
 use crate::ir::block::{BasicBlock, BlockId, Terminator};
 use crate::ir::effects::Effects;
 use crate::ir::function::{Function, LocalKind, LocalSlotId};
-use crate::ir::instr::{Immediate, InstId, Instruction, Op};
+use crate::ir::instr::{Immediate, InstId, Instruction, Op, PassOrigin};
 use crate::ir::types::IrType;
 use crate::ir::value::{Ownership, Value, ValueDef, ValueId};
 use crate::span::Span;
@@ -378,7 +378,12 @@ impl<'f> Builder<'f> {
                 continue;
             };
             let storage_type = &self.func.locals[slot.as_raw() as usize].php_type;
-            if Ownership::php_type_needs_lifetime_tracking(storage_type) {
+            // A consuming store over a slot that looked raw when it was lowered releases the
+            // previous occupant only if the slot's final storage is a boxed cell: a raw slot's
+            // owner already moved into the consuming operation.
+            let boxed_only = inst.origin == Some(PassOrigin::MixedStorageRelease)
+                && !matches!(storage_type.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
+            if !boxed_only && Ownership::php_type_needs_lifetime_tracking(storage_type) {
                 continue;
             }
             // The slot's final storage is a plain scalar: the deferred release
