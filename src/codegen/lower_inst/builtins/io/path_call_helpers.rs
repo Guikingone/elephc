@@ -75,7 +75,10 @@ pub(super) fn store_flock_would_block(ctx: &mut FunctionContext<'_>, slot: Local
     Ok(())
 }
 
-/// Returns the local slot loaded by a stream builtin operand when it came from `load_local`.
+/// Returns the local slot loaded by a stream builtin operand.
+///
+/// A widened local is promoted to a ref cell, so its operand is `LoadRefCell` rather than
+/// `LoadLocal`; both describe the same caller storage and therefore answer with the same slot.
 pub(in crate::codegen::lower_inst::builtins) fn source_load_local_slot(
     ctx: &FunctionContext<'_>,
     value: ValueId,
@@ -89,7 +92,7 @@ pub(in crate::codegen::lower_inst::builtins) fn source_load_local_slot(
     let Some(inst_ref) = ctx.function.instruction(inst) else {
         return Err(CodegenIrError::missing_entry("instruction", inst.as_raw()));
     };
-    if inst_ref.op == Op::LoadLocal {
+    if matches!(inst_ref.op, Op::LoadLocal | Op::LoadRefCell | Op::LoadRefCellValue) {
         if let Some(Immediate::LocalSlot(slot)) = inst_ref.immediate {
             return Ok(Some(slot));
         }

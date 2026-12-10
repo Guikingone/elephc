@@ -141,7 +141,6 @@ pub(super) fn store_accept_peer_name(ctx: &mut FunctionContext<'_>, value: Value
             "stream_socket_accept peer_name output for non-local arguments",
         ));
     };
-    let offset = ctx.local_offset(slot)?;
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_push_reg(ctx.emitter, "x0");
@@ -149,8 +148,7 @@ pub(super) fn store_accept_peer_name(ctx: &mut FunctionContext<'_>, value: Value
             ctx.emitter.instruction("ldr x10, [x9]");                           // load the accepted peer address pointer
             abi::emit_symbol_address(ctx.emitter, "x9", "_accept_peer_len");
             ctx.emitter.instruction("ldr x11, [x9]");                           // load the accepted peer address byte length
-            abi::store_at_offset(ctx.emitter, "x10", offset);
-            abi::store_at_offset(ctx.emitter, "x11", offset - 8);
+            store_string_output_to_local(ctx, slot, "x10", "x11")?;
             abi::emit_pop_reg(ctx.emitter, "x0");
         }
         Arch::X86_64 => {
@@ -159,8 +157,7 @@ pub(super) fn store_accept_peer_name(ctx: &mut FunctionContext<'_>, value: Value
             ctx.emitter.instruction("mov r10, QWORD PTR [r9]");                 // load the accepted peer address pointer
             abi::emit_symbol_address(ctx.emitter, "r9", "_accept_peer_len");
             ctx.emitter.instruction("mov r11, QWORD PTR [r9]");                 // load the accepted peer address byte length
-            abi::store_at_offset(ctx.emitter, "r10", offset);
-            abi::store_at_offset(ctx.emitter, "r11", offset - 8);
+            store_string_output_to_local(ctx, slot, "r10", "r11")?;
             abi::emit_pop_reg(ctx.emitter, "rax");
         }
     }
@@ -384,14 +381,83 @@ pub(super) fn emit_socket_open_failure_warning(
     Ok(())
 }
 
-/// Stores an integer output into a local slot, boxing it when the slot is `Mixed`.
+/// Stores an integer output into a local slot or through its reference cell.
 ///
-/// Refuses a slot that holds neither an integer nor a boxed value. The raw store below writes a
-/// single machine word, so a `string` slot would keep its length half while its pointer half
-/// became a small integer — a NULL dereference on the next read, with no diagnostic anywhere.
-/// The checker binds each out-parameter to its declared written type, which is what normally
-/// makes the slot an integer; this guard is what stops a future divergence from being silent.
+/// A widened out-parameter is promoted to a ref cell, so the slot holds a cell pointer rather
+/// than the integer word. The cell's payload decides whether the value is boxed (`Mixed`) or
+/// stored raw; a dynamic representation keeps the raw path for a slot that was not promoted on
+/// this control-flow path.
 pub(in crate::codegen::lower_inst::builtins) fn store_int_output_to_local(
+    ctx: &mut FunctionContext<'_>,
+    slot: LocalSlotId,
+    value_reg: &str,
+) -> Result<()> {
+    if ctx.local_stores_ref_cell_pointer(slot) {
+        return store_int_output_through_ref_cell(ctx, slot, value_reg);
+    }
+    store_int_output_to_raw_local(ctx, slot, value_reg)
+}
+
+/// Publishes an integer output through a definite or dynamically selected reference cell.
+fn store_int_output_through_ref_cell(
+    ctx: &mut FunctionContext<'_>,
+    slot: LocalSlotId,
+    value_reg: &str,
+) -> Result<()> {
+    let dynamic = ctx.local_ref_cell_representation_is_dynamic(slot);
+    let raw = dynamic.then(|| ctx.next_label("int_output_raw_slot"));
+    let done = dynamic.then(|| ctx.next_label("int_output_done"));
+    if let Some(raw) = &raw {
+        let state = ctx.ref_cell_state_offset(slot).ok_or_else(|| {
+            CodegenIrError::invalid_module("dynamic integer output slot has no representation flag")
+        })?;
+        let scratch = abi::secondary_scratch_reg(ctx.emitter);
+        abi::load_at_offset(ctx.emitter, scratch, state);
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("cbz {scratch}, {raw}"));      // only the promoted representation owns a cell
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("test {scratch}, {scratch}")); // inspect the slot's current representation
+                ctx.emitter.instruction(&format!("jz {raw}"));                  // only the promoted representation owns a cell
+            }
+        }
+    }
+    let payload = ctx.ref_cell_payload_type(slot)?.codegen_repr();
+    abi::emit_reg_move(ctx.emitter, abi::int_result_reg(ctx.emitter), value_reg);
+    match payload {
+        PhpType::Mixed => crate::codegen::emit_box_current_owned_value_as_mixed(
+            ctx.emitter,
+            &PhpType::Int,
+        ),
+        PhpType::Int | PhpType::Bool => {}
+        other => {
+            return Err(CodegenIrError::unsupported(&format!(
+                "by-ref integer output written through a {other} reference",
+            )));
+        }
+    }
+    crate::codegen::lower_inst::local_stores::publish_current_ref_cell_value(
+        ctx,
+        slot,
+        &payload,
+        crate::codegen::lower_inst::local_stores::RefCellStorePrevious::Retire,
+    )?;
+    if let Some(done) = &done {
+        abi::emit_jump(ctx.emitter, done);
+    }
+    if let Some(raw) = &raw {
+        ctx.emitter.label(raw);
+        store_int_output_to_raw_local(ctx, slot, value_reg)?;
+    }
+    if let Some(done) = &done {
+        ctx.emitter.label(done);
+    }
+    Ok(())
+}
+
+/// Stores an integer output into a raw frame slot, boxing it when the slot is `Mixed`.
+fn store_int_output_to_raw_local(
     ctx: &mut FunctionContext<'_>,
     slot: LocalSlotId,
     value_reg: &str,
@@ -405,14 +471,7 @@ pub(in crate::codegen::lower_inst::builtins) fn store_int_output_to_local(
         )));
     }
     if slot_repr == PhpType::Mixed {
-        match ctx.emitter.target.arch {
-            Arch::AArch64 => {
-                ctx.emitter.instruction(&format!("mov x0, {}", value_reg));     // move the error code into the canonical integer result register
-            }
-            Arch::X86_64 => {
-                ctx.emitter.instruction(&format!("mov rax, {}", value_reg));    // move the error code into the canonical integer result register
-            }
-        }
+        abi::emit_reg_move(ctx.emitter, abi::int_result_reg(ctx.emitter), value_reg);
         emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Int);
         abi::store_at_offset(ctx.emitter, abi::int_result_reg(ctx.emitter), offset);
         return Ok(());
@@ -421,12 +480,87 @@ pub(in crate::codegen::lower_inst::builtins) fn store_int_output_to_local(
     Ok(())
 }
 
-/// Stores a string output into a local slot, boxing it when the slot is `Mixed`.
+/// Stores a string output into a local slot or through its reference cell.
 ///
-/// Refuses a slot that holds neither a string nor a boxed value, for the reason spelled out on
-/// [`store_int_output_to_local`]: the raw store writes a pointer and a length into two adjacent
-/// words, which in a scalar slot would overwrite the neighbouring local.
+/// A widened out-parameter is promoted to a ref cell, so the slot holds a cell pointer rather
+/// than the string pair. The cell's payload decides whether the value is boxed (`Mixed`) or
+/// stored raw; a dynamic representation keeps the raw path for a slot that was not promoted on
+/// this control-flow path.
 pub(super) fn store_string_output_to_local(
+    ctx: &mut FunctionContext<'_>,
+    slot: LocalSlotId,
+    ptr_reg: &str,
+    len_reg: &str,
+) -> Result<()> {
+    if ctx.local_stores_ref_cell_pointer(slot) {
+        return store_string_output_through_ref_cell(ctx, slot, ptr_reg, len_reg);
+    }
+    store_string_output_to_raw_local(ctx, slot, ptr_reg, len_reg)
+}
+
+/// Publishes a string output through a definite or dynamically selected reference cell.
+fn store_string_output_through_ref_cell(
+    ctx: &mut FunctionContext<'_>,
+    slot: LocalSlotId,
+    ptr_reg: &str,
+    len_reg: &str,
+) -> Result<()> {
+    let dynamic = ctx.local_ref_cell_representation_is_dynamic(slot);
+    let raw = dynamic.then(|| ctx.next_label("str_output_raw_slot"));
+    let done = dynamic.then(|| ctx.next_label("str_output_done"));
+    if let Some(raw) = &raw {
+        let state = ctx.ref_cell_state_offset(slot).ok_or_else(|| {
+            CodegenIrError::invalid_module("dynamic string output slot has no representation flag")
+        })?;
+        let scratch = abi::secondary_scratch_reg(ctx.emitter);
+        abi::load_at_offset(ctx.emitter, scratch, state);
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("cbz {scratch}, {raw}"));      // only the promoted representation owns a cell
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("test {scratch}, {scratch}")); // inspect the slot's current representation
+                ctx.emitter.instruction(&format!("jz {raw}"));                  // only the promoted representation owns a cell
+            }
+        }
+    }
+    let payload = ctx.ref_cell_payload_type(slot)?.codegen_repr();
+    let (result_ptr, result_len) = abi::string_result_regs(ctx.emitter);
+    abi::emit_reg_move(ctx.emitter, result_ptr, ptr_reg);
+    abi::emit_reg_move(ctx.emitter, result_len, len_reg);
+    match payload {
+        PhpType::Mixed => crate::codegen::emit_box_current_owned_value_as_mixed(
+            ctx.emitter,
+            &PhpType::Str,
+        ),
+        PhpType::Str => {}
+        other => {
+            return Err(CodegenIrError::unsupported(&format!(
+                "by-ref string output written through a {other} reference",
+            )));
+        }
+    }
+    crate::codegen::lower_inst::local_stores::publish_current_ref_cell_value(
+        ctx,
+        slot,
+        &payload,
+        crate::codegen::lower_inst::local_stores::RefCellStorePrevious::Retire,
+    )?;
+    if let Some(done) = &done {
+        abi::emit_jump(ctx.emitter, done);
+    }
+    if let Some(raw) = &raw {
+        ctx.emitter.label(raw);
+        store_string_output_to_raw_local(ctx, slot, ptr_reg, len_reg)?;
+    }
+    if let Some(done) = &done {
+        ctx.emitter.label(done);
+    }
+    Ok(())
+}
+
+/// Stores a string output into a raw frame slot, boxing it when the slot is `Mixed`.
+fn store_string_output_to_raw_local(
     ctx: &mut FunctionContext<'_>,
     slot: LocalSlotId,
     ptr_reg: &str,
@@ -441,16 +575,9 @@ pub(super) fn store_string_output_to_local(
         )));
     }
     if slot_repr == PhpType::Mixed {
-        match ctx.emitter.target.arch {
-            Arch::AArch64 => {
-                ctx.emitter.instruction(&format!("mov x1, {}", ptr_reg));       // move the error-message pointer into the canonical string result register
-                ctx.emitter.instruction(&format!("mov x2, {}", len_reg));       // move the error-message length into the canonical string result register
-            }
-            Arch::X86_64 => {
-                ctx.emitter.instruction(&format!("mov rax, {}", ptr_reg));      // move the error-message pointer into the canonical string result register
-                ctx.emitter.instruction(&format!("mov rdx, {}", len_reg));      // move the error-message length into the canonical string result register
-            }
-        }
+        let (result_ptr, result_len) = abi::string_result_regs(ctx.emitter);
+        abi::emit_reg_move(ctx.emitter, result_ptr, ptr_reg);
+        abi::emit_reg_move(ctx.emitter, result_len, len_reg);
         emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Str);
         abi::store_at_offset(ctx.emitter, abi::int_result_reg(ctx.emitter), offset);
         return Ok(());
@@ -459,4 +586,3 @@ pub(super) fn store_string_output_to_local(
     abi::store_at_offset_scratch(ctx.emitter, len_reg, offset - 8, "x13");
     Ok(())
 }
-

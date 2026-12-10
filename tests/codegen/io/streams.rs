@@ -11744,7 +11744,6 @@ fclose($m);
 /// example writes the call this way and never declares the two error variables. The parameters
 /// are declared `ref(Int)` / `ref(Str)` in the registry, so the checker treats those argument
 /// positions as definition sites and gives each variable the type the builtin writes.
-#[ignore = "by-ref out-parameters through widened locals are not lowered yet: EIR rejects them (issue #2729)"]
 #[test]
 fn test_socket_out_parameters_may_be_undeclared() {
     let out = compile_and_run(
@@ -11762,7 +11761,7 @@ echo var_export($s === false, true), "|", gettype($errno), "|", gettype($errstr)
 /// would type `$why` as `int` and the runtime would then write a string pointer into an integer
 /// slot. It also pins that omitting `$error_code` is allowed: normalization materialises the
 /// parameter's `null` default at that position, which a by-reference argument check must accept.
-#[ignore = "by-ref out-parameters through widened locals are not lowered yet: EIR rejects them (issue #2729)"]
+#[ignore = "undeclared write-only string output is still recorded as a Mixed cell by the generic by-ref path; it needs the writes:Str type to drive the EIR slot (issue #2729)"]
 #[test]
 fn test_named_out_parameter_binds_the_parameter_it_names() {
     let out = compile_and_run(
@@ -11799,7 +11798,6 @@ $c = @stream_socket_client("tcp://127.0.0.1:1", 0, $errstr, 1);
 
 /// Pins that the undeclared out-parameter also works in statement position, where the call's
 /// result is discarded — `flock()` is the non-socket member of the same family.
-#[ignore = "by-ref out-parameters through widened locals are not lowered yet: EIR rejects them (issue #2729)"]
 #[test]
 fn test_flock_would_block_out_parameter_may_be_undeclared() {
     let out = compile_and_run(
@@ -11824,7 +11822,6 @@ fclose($h);
 /// lowering gives it that storage from its FIRST store (`widened_scalar_locals`) rather than at
 /// the write, which a by-reference write could not do: it emits no store for a lazy widening to
 /// hook onto. MEASURED: `php -n` 8.5.6 prints `int(0)`.
-#[ignore = "by-ref out-parameters through widened locals are not lowered yet: EIR rejects them (issue #2729)"]
 #[test]
 fn test_by_ref_out_parameter_writes_into_a_widened_variable() {
     let out = compile_and_run(
