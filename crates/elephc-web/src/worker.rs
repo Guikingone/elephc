@@ -589,10 +589,10 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     };
                     let do_gzip = gzipped.is_some();
                     let resp_body = gzipped.unwrap_or(resp_body);
-                    let mut builder = Response::builder().status(status);
-                    for (name, value) in resp_headers {
-                        builder = builder.header(name, value);
-                    }
+                    let mut builder = request_state::apply_response_headers(
+                        Response::builder().status(status),
+                        resp_headers,
+                    );
                     if do_gzip {
                         builder = builder.header("content-encoding", "gzip");
                     }

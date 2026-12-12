@@ -1855,6 +1855,38 @@ fn web_header_sets_response_header() {
     assert!(resp.ends_with("ok"), "body: {:?}", resp);
 }
 
+/// Verifies a header the HTTP layer cannot carry (control byte in the value, space in the name)
+/// is dropped on its own: the status, the other headers and the body survive, instead of the
+/// whole response collapsing into an empty 200. A CR/LF header is refused by php itself
+/// (warning, header not sent), and the rest of the response is still delivered.
+#[test]
+fn web_unsendable_header_does_not_replace_the_response() {
+    let dir = make_test_dir("web_header_unsendable");
+    let bin = compile_web(
+        &dir,
+        "<?php header(\"X-A: 1\"); header(\"X-Ctl: a\\x01b\"); header(\"bad name: v\"); \
+         header(\"X-Inj: ok\\r\\nSet-Cookie: x\"); http_response_code(202); echo \"body\";",
+        "app",
+    );
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let mut child = spawn_server(&bin, &addr, "1");
+    let resp = http_request(&addr, "GET", "/", &[], "");
+    let _ = child.kill();
+    let _ = child.wait();
+    let lower = resp.to_lowercase();
+    assert!(resp.starts_with("HTTP/1.1 202"), "status line: {:?}", resp);
+    assert!(lower.contains("x-a: 1"), "valid header lost: {:?}", resp);
+    assert!(!lower.contains("set-cookie"), "CR/LF header must not be sent: {:?}", resp);
+    assert!(!lower.contains("x-ctl"), "unsendable header must be dropped: {:?}", resp);
+    assert!(resp.contains("body"), "body lost: {:?}", resp);
+    assert!(
+        resp.contains("Header may not contain more than a single header, new line detected"),
+        "missing php's CR/LF warning: {:?}",
+        resp
+    );
+}
+
 /// Verifies header/status mutations after the first streamed byte are ignored
 /// with PHP's "headers already sent" diagnostics instead of failing silently.
 #[test]

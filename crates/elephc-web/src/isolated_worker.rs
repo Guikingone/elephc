@@ -420,10 +420,10 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                         .await;
                     let status = handler_result.status;
                     record(status);
-                    let mut builder = Response::builder().status(status);
-                    for (name, value) in handler_result.headers {
-                        builder = builder.header(name, value);
-                    }
+                    let builder = crate::request_state::apply_response_headers(
+                        Response::builder().status(status),
+                        handler_result.headers,
+                    );
                     let mut response = builder
                         .body(handler_result.body)
                         .unwrap_or_else(|_| fixed_response(500, b"Internal Server Error"));
