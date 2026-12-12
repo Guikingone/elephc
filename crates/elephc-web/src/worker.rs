@@ -470,6 +470,9 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     // body future and its read deadline: this is every GET and
                     // HEAD served by a healthy keep-alive client.
                     let request_has_body = request_declares_body(req.headers());
+                    // The `Set-Cookie` announcing a session id minted by the upload-progress
+                    // tracker under `session.use_strict_mode`, sent with the response.
+                    let mut upload_cookie: Option<String> = None;
                     let body = if request_has_body {
                         let collect_body = async {
                             if let Some(mut tracker) = upload_progress::begin(
@@ -483,13 +486,13 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                                 req.into_body()
                                     .collect()
                                     .await
-                                    .map(|c| c.to_bytes().to_vec())
+                                    .map(|c| (c.to_bytes().to_vec(), None))
                                     .map_err(|_| ())
                             } else {
                                 Limited::new(req.into_body(), max_body)
                                     .collect()
                                     .await
-                                    .map(|c| c.to_bytes().to_vec())
+                                    .map(|c| (c.to_bytes().to_vec(), None))
                                     .map_err(|_| ())
                             }
                         };
@@ -501,7 +504,10 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                                 .map_err(|_| ())
                         };
                         match collected {
-                            Ok(Ok(b)) => b,
+                            Ok(Ok((b, cookie))) => {
+                                upload_cookie = cookie;
+                                b
+                            }
                             Err(()) => {
                                 // Answered before PHP ran, so no route was
                                 // stamped: name it here or the request is lost
@@ -594,6 +600,9 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     probe_route::clear();
                     let mut resp_headers = request_state::take_headers();
+                    if let Some(cookie) = upload_cookie {
+                        resp_headers.insert(0, ("Set-Cookie".to_string(), cookie));
+                    }
                     // Propagate the session id through same-origin URLs / forms when
                     // `session.use_trans_sid` is active (no-op otherwise). Runs on the
                     // plaintext body, before the gzip decision below.
@@ -737,7 +746,7 @@ async fn drain_with_progress(
     mut body: hyper::body::Incoming,
     max_body: usize,
     tracker: &mut upload_progress::Tracker,
-) -> Result<Vec<u8>, ()> {
+) -> Result<(Vec<u8>, Option<String>), ()> {
     let mut buf: Vec<u8> = Vec::new();
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| ())?;
@@ -750,7 +759,7 @@ async fn drain_with_progress(
         }
     }
     tracker.complete(&buf);
-    Ok(buf)
+    Ok((buf, tracker.minted_cookie()))
 }
 
 /// Runs one request's PHP handler and returns the response bytes it produced.

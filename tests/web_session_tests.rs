@@ -1981,14 +1981,18 @@ fn upload_progress_end_state_persists_with_cleanup_off() {
     );
 }
 
-/// `session.use_strict_mode` (`ELEPHC_SESSION_USE_STRICT_MODE`) keeps the upload-progress
-/// tracker from creating `sess_<client-chosen id>`: php mints a fresh id for an unknown
-/// client id (probed with `php -S -d session.use_strict_mode=1`, which wrote a random
-/// `sess_` file and none for the client id). Without strict mode php does create it, so the
-/// control server must still write the file.
+/// `session.use_strict_mode` (the ini, seeded here through its `ELEPHC_INI_session__*`
+/// runtime override) governs the upload-progress tracker, `ini_get()` and `session_start()`
+/// alike. With it on, php mints a fresh id for an unknown client id: probed with
+/// `php -S -d session.use_strict_mode=1 -d session.upload_progress.enabled=1`, which wrote
+/// `sess_<random 32 hex>` (none for the client id) and answered
+/// `Set-Cookie: PHPSESSID=<that id>; path=/`. With it off php adopts the client's id, so the
+/// control server must still write that file and send no cookie.
 #[test]
 fn upload_progress_honours_strict_mode_for_client_chosen_ids() {
-    let src = "<?php echo 'received';";
+    // `(int)`: elephc reports an off boolean session ini as "" where php says "0".
+    let src = "<?php echo 'received:', (int) ini_get('session.use_strict_mode'); \
+               if (isset($_GET['s'])) { session_start(); echo ':', session_id(); }";
     for (strict, expect_file) in [("1", false), ("0", true)] {
         let dir = make_test_dir(&format!("sess_upload_strict_{strict}"));
         let session_store = dir.join("sessions");
@@ -2004,7 +2008,7 @@ fn upload_progress_honours_strict_mode_for_client_chosen_ids() {
                 ("ELEPHC_SESSION_UPLOAD_PROGRESS_ENABLED", "1"),
                 ("ELEPHC_SESSION_UPLOAD_PROGRESS_CLEANUP", "0"),
                 ("ELEPHC_SESSION_SAVE_PATH", &session_store_env),
-                ("ELEPHC_SESSION_USE_STRICT_MODE", strict),
+                ("ELEPHC_INI_session__use_strict_mode", strict),
             ],
         );
         let boundary = "elephcSTRICT";
@@ -2022,14 +2026,44 @@ fn upload_progress_honours_strict_mode_for_client_chosen_ids() {
             &[("Cookie", "PHPSESSID=attackerchosenid1"), ("Content-Type", &ctype)],
             &body,
         );
+        // A later request that starts the session with the same unknown cookie id.
+        let started = http_request(
+            &addr,
+            "GET",
+            "/?s=1",
+            &[("Cookie", "PHPSESSID=attackerchosenid1")],
+            "",
+        );
         let _ = child.kill();
         let _ = child.wait();
-        assert!(reply.contains("received"), "strict={strict}: {reply:?}");
+        assert!(reply.contains(&format!("received:{strict}")), "strict={strict}: {reply:?}");
         assert_eq!(
             session_store.join("sess_attackerchosenid1").exists(),
             expect_file,
             "strict={strict}: the client-chosen session file"
         );
+        if strict == "1" {
+            // php: a fresh id gets the session file and is announced with Set-Cookie.
+            let minted = extract_phpsessid(&reply)
+                .expect("strict mode must announce the minted id with Set-Cookie");
+            assert_ne!(minted, "attackerchosenid1");
+            assert_eq!(minted.len(), 32, "{minted}");
+            assert!(
+                session_store.join(format!("sess_{minted}")).exists(),
+                "the progress entry lives in the session file of the minted id"
+            );
+            // session_start() agrees: it refuses the unknown client id too.
+            assert!(
+                started.contains("received:1:") && !started.contains(":attackerchosenid1"),
+                "strict session_start must not adopt the client id: {started:?}"
+            );
+        } else {
+            assert!(extract_phpsessid(&reply).is_none(), "no cookie outside strict mode: {reply:?}");
+            assert!(
+                started.contains("received:0:attackerchosenid1"),
+                "lax session_start adopts the client id: {started:?}"
+            );
+        }
     }
 }
 

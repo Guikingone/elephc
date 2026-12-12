@@ -357,6 +357,9 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                     // is drained frame-by-frame so progress can be written to the session
                     // file as bytes arrive, while still buffering the complete body the
                     // handler sees. Non-tracked requests keep the simple fast path.
+                    // `Set-Cookie` announcing a session id the upload-progress tracker minted
+                    // under `session.use_strict_mode`, added to the handler's response.
+                    let mut upload_cookie: Option<String> = None;
                     let body = if crate::worker::request_declares_body(req.headers()) {
                         let collect_body = async {
                             if let Some(mut tracker) = upload_progress::begin(
@@ -370,13 +373,13 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                                 req.into_body()
                                     .collect()
                                     .await
-                                    .map(|c| c.to_bytes().to_vec())
+                                    .map(|c| (c.to_bytes().to_vec(), None))
                                     .map_err(|_| ())
                             } else {
                                 Limited::new(req.into_body(), max_body)
                                     .collect()
                                     .await
-                                    .map(|c| c.to_bytes().to_vec())
+                                    .map(|c| (c.to_bytes().to_vec(), None))
                                     .map_err(|_| ())
                             }
                         };
@@ -392,7 +395,10 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                                 reject(408);
                                 return Ok::<_, Infallible>(fixed_response(408, b"Request Timeout"));
                             }
-                            Ok(Ok(body)) => body,
+                            Ok(Ok((body, cookie))) => {
+                                upload_cookie = cookie;
+                                body
+                            }
                             Ok(Err(_)) => {
                                 reject(413);
                                 return Ok::<_, Infallible>(fixed_response(413, b"Payload Too Large"));
@@ -433,9 +439,13 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                         .await;
                     let status = handler_result.status;
                     record(status);
+                    let mut result_headers = handler_result.headers;
+                    if let Some(cookie) = upload_cookie {
+                        result_headers.insert(0, ("Set-Cookie".to_string(), cookie));
+                    }
                     let builder = crate::request_state::apply_response_headers(
                         Response::builder().status(status),
-                        handler_result.headers,
+                        result_headers,
                     );
                     let mut response = builder
                         .body(handler_result.body)
@@ -496,7 +506,7 @@ async fn drain_with_progress(
     mut body: hyper::body::Incoming,
     max_body: usize,
     tracker: &mut upload_progress::Tracker,
-) -> Result<Vec<u8>, ()> {
+) -> Result<(Vec<u8>, Option<String>), ()> {
     let mut buf: Vec<u8> = Vec::new();
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| ())?;
@@ -509,7 +519,7 @@ async fn drain_with_progress(
         }
     }
     tracker.complete(&buf);
-    Ok(buf)
+    Ok((buf, tracker.minted_cookie()))
 }
 
 /// Dispatches a request to the prestarted broker and prepares its streaming body.
