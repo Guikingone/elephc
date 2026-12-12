@@ -231,13 +231,15 @@ pub unsafe extern "C" fn elephc_web_cookie_query(header: *const c_char) -> *cons
     if exceeded {
         log_startup_warning(&exceeded_message(limit));
     }
-    let slot = core::ptr::addr_of_mut!(COOKIE_QUERY);
     // The query holds only `%XX` escapes and ASCII alphanumerics, `=` and `&`: no NUL byte.
-    core::ptr::write(slot, Some(CString::new(query).unwrap_or_default()));
-    match &*slot {
-        Some(query) => query.as_ptr(),
-        None => unreachable!("the cookie query was just stored"),
-    }
+    let stored = replace_slot(&mut *core::ptr::addr_of_mut!(COOKIE_QUERY), CString::new(query).unwrap_or_default());
+    stored.as_ptr()
+}
+
+/// Stores `value` in `slot`, dropping the value it replaces, and returns a reference to the
+/// new one. A raw `ptr::write` over an occupied slot would leak the previous value.
+fn replace_slot<T>(slot: &mut Option<T>, value: T) -> &T {
+    slot.insert(value)
 }
 
 /// Logs the startup warning for an exceeded `max_input_vars` the `parse_str` engine reported:
@@ -256,6 +258,33 @@ mod tests {
     /// Decodes the `%XX` escapes of a generated query back to text, for readable assertions.
     fn show(query: &[u8]) -> String {
         String::from_utf8_lossy(query).into_owned()
+    }
+
+    /// Verifies replacing an occupied slot drops the previous value (the cookie query slot used
+    /// to leak it through a raw `ptr::write`).
+    #[test]
+    fn replace_slot_drops_the_previous_value() {
+        use std::rc::Rc;
+        let first = Rc::new(());
+        let second = Rc::new(());
+        let mut slot = None;
+        replace_slot(&mut slot, Rc::clone(&first));
+        assert_eq!(Rc::strong_count(&first), 2);
+        replace_slot(&mut slot, Rc::clone(&second));
+        assert_eq!(Rc::strong_count(&first), 1, "the replaced value must be dropped");
+        assert_eq!(Rc::strong_count(&second), 2);
+    }
+
+    /// Verifies repeated cookie queries hand back the latest text and a valid pointer.
+    #[test]
+    fn cookie_query_pointer_tracks_the_latest_header() {
+        unsafe {
+            let a = CString::new("a=1").unwrap();
+            let b = CString::new("b=2").unwrap();
+            let first = CStr::from_ptr(elephc_web_cookie_query(a.as_ptr())).to_str().unwrap().to_owned();
+            let second = CStr::from_ptr(elephc_web_cookie_query(b.as_ptr())).to_str().unwrap().to_owned();
+            assert_eq!((first.as_str(), second.as_str()), ("a=1", "b=2"));
+        }
     }
 
     /// Verifies ini quantities parse like php's: suffixes, hex, octal and negatives.
