@@ -78,6 +78,27 @@ pub(crate) fn set_max_input_vars(raw: &str) {
     MAX_INPUT_VARS.store(limit, Ordering::Relaxed);
 }
 
+/// php's default `max_input_nesting_level`.
+pub(crate) const DEFAULT_MAX_NESTING: i64 = 64;
+
+/// The `max_input_nesting_level` of the current request, as the prelude read it from the ini.
+static MAX_NESTING: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(DEFAULT_MAX_NESTING);
+
+/// Returns the `max_input_nesting_level` in force for the current request.
+pub(crate) fn max_nesting() -> i64 {
+    MAX_NESTING.load(Ordering::Relaxed)
+}
+
+/// Records the request's `max_input_nesting_level` from the ini's raw text; a negative or
+/// unreadable value keeps php's default (the engine refuses negative values the same way).
+pub(crate) fn set_max_nesting(raw: &str) {
+    let level = match parse_ini_quantity(raw) {
+        Some(value) if value >= 0 => value,
+        _ => DEFAULT_MAX_NESTING,
+    };
+    MAX_NESTING.store(level, Ordering::Relaxed);
+}
+
 /// Appends `bytes` to `out`, percent-encoding everything but ASCII letters and digits, so the
 /// `parse_str` engine's url decoding gives back exactly `bytes` (including `+`, `%` and NUL).
 pub(crate) fn encode_component(bytes: &[u8], out: &mut Vec<u8>) {
@@ -218,6 +239,13 @@ static mut COOKIE_QUERY: Option<CString> = None;
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_input_limits(raw_max_vars: *const c_char) {
     set_max_input_vars(&text(raw_max_vars));
+}
+
+/// Records the request's `max_input_nesting_level` from the ini's raw text, for the `$_FILES`
+/// registration. The prelude calls it right after [`elephc_web_input_limits`].
+#[no_mangle]
+pub unsafe extern "C" fn elephc_web_input_nesting(raw_nesting: *const c_char) {
+    set_max_nesting(&text(raw_nesting));
 }
 
 /// Converts the `Cookie` header into the url-encoded query that `__elephc_parse_str` turns

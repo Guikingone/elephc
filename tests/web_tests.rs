@@ -3435,6 +3435,31 @@ fn web_files_are_not_cut_by_max_input_vars() {
     assert!(!log.contains("Input variables exceeded"), "uploads are not form variables: {log:?}");
 }
 
+/// Uploads never count against `max_input_vars`, whatever its value: with `0` and `1`, three
+/// plain-named files and a three-file `f[]` group arrive complete, as `php -n -d
+/// max_input_vars=0|1 -S` 8.5.10 answers (measured), and a file count above the limit is not
+/// cut.
+#[test]
+fn web_files_ignore_zero_and_one_max_input_vars() {
+    let plain = r#"{"FILES":{"a":{"name":"a.txt","full_path":"a.txt","type":"text/plain","tmp_name":"<TMP>","error":0,"size":3},"b":{"name":"b.txt","full_path":"b.txt","type":"text/plain","tmp_name":"<TMP>","error":0,"size":3},"c":{"name":"a.txt","full_path":"a.txt","type":"text/plain","tmp_name":"<TMP>","error":0,"size":3}}}"#;
+    let list = r#"{"FILES":{"f":{"name":["a.txt","b.txt","a.txt"],"full_path":["a.txt","b.txt","a.txt"],"type":["text/plain","text/plain","text/plain"],"tmp_name":["<TMP>","<TMP>","<TMP>"],"error":[0,0,0],"size":[3,3,3]}}}"#;
+    for limit in ["0", "1"] {
+        let dir = make_test_dir(&format!("web_files_vars_{limit}"));
+        let tmp = dir.join("spool");
+        fs::create_dir_all(&tmp).unwrap();
+        let src = "<?php echo json_encode(['FILES' => $_FILES], JSON_UNESCAPED_SLASHES);";
+        let ini = format!("max_input_vars={limit}");
+        let bin = compile_web_with_flags(&dir, src, "app", &["--ini", &ini]);
+        let addr = format!("127.0.0.1:{}", free_port());
+        let _server = spawn_server_in_tmp(&bin, &addr, &tmp, &[]);
+        let file = |name: &str, filename: &str| upload_part(name, Some(filename), Some("text/plain"), "abc");
+        let body = post_multipart(&addr, "/", &[file("a", "a.txt"), file("b", "b.txt"), file("c", "a.txt")]);
+        assert_eq!(mask_upload_paths(&body), plain, "max_input_vars={limit}, plain names");
+        let body = post_multipart(&addr, "/", &[file("f[]", "a.txt"), file("f[]", "b.txt"), file("f[]", "a.txt")]);
+        assert_eq!(mask_upload_paths(&body), list, "max_input_vars={limit}, f[] group");
+    }
+}
+
 /// A hostile body is bounded: 20,000 file parts write only the default 20 files, and 50,000
 /// empty file inputs register php's 1,020 (1000 + `max_file_uploads`) entries, none written.
 #[test]

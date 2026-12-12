@@ -812,21 +812,12 @@ pub unsafe extern "C" fn elephc_web_multipart_query() -> *const c_char {
     uploads().field_query.as_ptr()
 }
 
-/// Returns the number of base variable names the request's `$_FILES` entries register under.
+/// Returns the request's whole `$_FILES` array as a JSON object (empty text when no file was
+/// registered). The prelude `json_decode`s it with the associative flag, which restores php's
+/// integer keys and integer `error` / `size` leaves.
 #[no_mangle]
-pub unsafe extern "C" fn elephc_web_files_group_count() -> i64 {
-    uploads().file_groups.len() as i64
-}
-
-/// Returns the url-encoded query registering the `$_FILES` entries of base variable `i`, or
-/// empty when out of range. Parsing it with `parse_str` yields php's array shapes.
-#[no_mangle]
-pub unsafe extern "C" fn elephc_web_files_group_query(i: i64) -> *const c_char {
-    static EMPTY: [c_char; 1] = [0];
-    match usize::try_from(i).ok().and_then(|i| uploads().file_groups.get(i)) {
-        Some(query) => query.as_ptr(),
-        None => EMPTY.as_ptr(),
-    }
+pub unsafe extern "C" fn elephc_web_files_json() -> *const c_char {
+    uploads().files_json.as_ptr()
 }
 
 #[cfg(test)]

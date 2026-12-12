@@ -241,17 +241,17 @@ fn decl_extern_elephc_web_input_exceeded() -> Stmt {
         .build()
 }
 
-/// `elephc_web_files_group_count` — the number of `$_FILES` base variables of the request.
-fn decl_extern_elephc_web_files_group_count() -> Stmt {
-    extern_fn("elephc_web_files_group_count", "elephc_web")
-        .returns(CType::Int)
+/// `elephc_web_input_nesting` — hands the ini's `max_input_nesting_level` text to the bridge.
+fn decl_extern_elephc_web_input_nesting() -> Stmt {
+    extern_fn("elephc_web_input_nesting", "elephc_web")
+        .param("raw_nesting", CType::Str)
+        .returns(CType::Void)
         .build()
 }
 
-/// `elephc_web_files_group_query` — the url-encoded `$_FILES` registration query of one base variable.
-fn decl_extern_elephc_web_files_group_query() -> Stmt {
-    extern_fn("elephc_web_files_group_query", "elephc_web")
-        .param("i", CType::Int)
+/// `elephc_web_files_json` — the request's whole `$_FILES` array as JSON (empty when none).
+fn decl_extern_elephc_web_files_json() -> Stmt {
+    extern_fn("elephc_web_files_json", "elephc_web")
         .returns(CType::Str)
         .build()
 }
@@ -1075,6 +1075,12 @@ fn decl_stmt_input_limits() -> Stmt {
     s_expr(e_call("elephc_web_input_limits", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("max_input_vars")]))]))
 }
 
+/// `bootstrap input nesting` — hands php's `max_input_nesting_level` to the bridge, which
+/// applies it when it registers the `$_FILES` names.
+fn decl_stmt_input_nesting() -> Stmt {
+    s_expr(e_call("elephc_web_input_nesting", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("max_input_nesting_level")]))]))
+}
+
 /// `bootstrap 22` — transcribed from the PHP form.
 fn decl_stmt_bootstrap_22() -> Stmt {
     s_assign("_POST", e_array(vec![]))
@@ -1131,66 +1137,6 @@ fn decl_stmt_bootstrap_25() -> Stmt {
     s_assign("_FILES", e_array(vec![]))
 }
 
-/// `__elephc_files_pick` — projects one attribute (`$idx`: 0 name, 1 full_path, 2 type,
-/// 3 tmp_name, 4 error, 5 size) out of a parsed registration tree. The bridge registers one
-/// record per file at `<form name>[_]`, a string whose attributes are `&`-joined and
-/// percent-encoded; the result keeps the tree's own array shape (`f[a][b]` stays nested,
-/// `f[]` stays a list) with each record replaced by that attribute, `error` and `size` as
-/// the integers php stores.
-fn decl_fn_elephc_files_pick() -> Stmt {
-    function("__elephc_files_pick")
-        .param("node", t_mixed())
-        .param("idx", t_mixed())
-        .returns(t_mixed())
-        .body(vec![
-            s_if(
-                e_binop(
-                    e_call("isset", vec![e_index(e_var("node"), e_str("_"))]),
-                    BinOp::And,
-                    e_call("is_string", vec![e_index(e_var("node"), e_str("_"))]),
-                ),
-                vec![
-                    s_assign("parts", e_call("explode", vec![e_str("&"), e_index(e_var("node"), e_str("_"))])),
-                    s_assign("text", e_call("rawurldecode", vec![e_index(e_var("parts"), e_var("idx"))])),
-                    s_if(
-                        e_binop(e_var("idx"), BinOp::GtEq, e_int(4)),
-                        vec![s_return(e_cast(CastType::Int, e_var("text")))],
-                        vec![],
-                        None,
-                    ),
-                    s_return(e_var("text")),
-                ],
-                vec![],
-                None,
-            ),
-            s_assign("out", e_array(vec![])),
-            s_foreach(e_var("node"), Some("k"), "e", vec![
-                s_array_assign("out", e_var("k"), e_call("__elephc_files_pick", vec![e_var("e"), e_var("idx")])),
-            ]),
-            s_return(e_var("out")),
-        ])
-        .build()
-}
-
-/// `__elephc_files_entry` — one base variable of the parsed registration query, turned into
-/// php's `$_FILES` entry: one array per attribute, in php's key order.
-fn decl_fn_elephc_files_entry() -> Stmt {
-    function("__elephc_files_entry")
-        .param("entry", t_mixed())
-        .returns(t_mixed())
-        .body(vec![
-            s_assign("out", e_array(vec![])),
-            s_assign("names", e_array(vec![
-                e_str("name"), e_str("full_path"), e_str("type"), e_str("tmp_name"), e_str("error"), e_str("size"),
-            ])),
-            s_foreach(e_var("names"), Some("idx"), "attr", vec![
-                s_array_assign("out", e_var("attr"), e_call("__elephc_files_pick", vec![e_var("entry"), e_var("idx")])),
-            ]),
-            s_return(e_var("out")),
-        ])
-        .build()
-}
-
 /// `bootstrap 26` — transcribed from the PHP form.
 fn decl_stmt_bootstrap_26() -> Stmt {
     s_if(
@@ -1210,17 +1156,22 @@ fn decl_stmt_bootstrap_26() -> Stmt {
                 vec![],
                 None,
             ),
-            // The file inputs arrive as one url-encoded registration query per base variable:
-            // the same engine `parse_str` uses turns `f[name][a][b]=…` into php's nested
-            // `$_FILES` shape, with php's own key rules.
-            s_assign("__elephc_mpg", e_call("elephc_web_files_group_count", vec![])),
-            s_for(Some(s_assign("__elephc_mpi", e_int(0))), Some(e_binop(e_var("__elephc_mpi"), BinOp::Lt, e_var("__elephc_mpg"))), Some(s_expr(e_post_inc("__elephc_mpi"))), vec![
-                s_assign("__elephc_mpf", e_array(vec![])),
-                s_expr(e_call("__elephc_parse_str", vec![e_call("elephc_web_files_group_query", vec![e_var("__elephc_mpi")]), e_var("__elephc_mpf")])),
-                s_foreach(e_var("__elephc_mpf"), Some("__elephc_mpk"), "__elephc_mpe", vec![
-                    s_array_assign("_FILES", e_var("__elephc_mpk"), e_call("__elephc_files_entry", vec![e_var("__elephc_mpe")])),
-                ]),
-            ]),
+            // The bridge builds `$_FILES` itself (php's registration rules, nesting limit
+            // included) and hands it over as JSON: php does not count the attributes it
+            // generates for an upload against `max_input_vars`, and the `parse_str` engine
+            // would. `json_decode(…, true)` restores php's integer keys and integer leaves.
+            s_assign("__elephc_mpj", e_call("elephc_web_files_json", vec![])),
+            s_if(
+                e_binop(e_var("__elephc_mpj"), BinOp::StrictNotEq, e_str("")),
+                vec![
+                    s_assign("__elephc_mpf", e_call("json_decode", vec![e_var("__elephc_mpj"), e_bool(true)])),
+                    s_foreach(e_var("__elephc_mpf"), Some("__elephc_mpk"), "__elephc_mpe", vec![
+                        s_array_assign("_FILES", e_var("__elephc_mpk"), e_var("__elephc_mpe")),
+                    ]),
+                ],
+                vec![],
+                None,
+            ),
         ],
         vec![],
         None,
@@ -5515,8 +5466,8 @@ pub(crate) fn web_declarations_with_environment(
             decl_extern_elephc_web_input_limits(),
             decl_extern_elephc_web_cookie_query(),
             decl_extern_elephc_web_input_exceeded(),
-            decl_extern_elephc_web_files_group_count(),
-            decl_extern_elephc_web_files_group_query(),
+            decl_extern_elephc_web_input_nesting(),
+            decl_extern_elephc_web_files_json(),
             decl_extern_elephc_web_session_reset(),
             decl_extern_elephc_web_session_get_name(),
             decl_extern_elephc_web_session_set_name(),
@@ -5621,6 +5572,7 @@ pub(crate) fn web_declarations_with_environment(
             decl_stmt_bootstrap_18(),
             decl_stmt_bootstrap_45(),
             decl_stmt_input_limits(),
+            decl_stmt_input_nesting(),
             decl_stmt_bootstrap_19(),
             decl_stmt_bootstrap_20(),
             decl_stmt_bootstrap_21(),
@@ -5692,8 +5644,6 @@ pub(crate) fn web_declarations_with_environment(
             decl_fn_elephc_is_session_ini(),
             decl_fn_ini_restore(),
             decl_fn_elephc_ini_get_raw(),
-            decl_fn_elephc_files_pick(),
-            decl_fn_elephc_files_entry(),
             decl_fn_elephc_request_merge(),
         ]);
 
