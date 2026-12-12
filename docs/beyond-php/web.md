@@ -56,6 +56,7 @@ The produced binary accepts these arguments at runtime:
 | `--workers N` | No | CPU count | Number of worker processes to prefork. Minimum 1. |
 | `--max-body-size N` | No | `8388608` (8 MiB) | Max request body in bytes. A request whose body exceeds the cap gets `413 Payload Too Large` and the PHP handler never runs. `0` removes the cap in `worker` only: `pool` and `request` hand the body to a separate handler process over the broker protocol, which refuses anything above its own 64 MiB frame limit with the same `413`. |
 | `--max-file-uploads N` | No | `20` | Non-empty file parts accepted per `multipart/form-data` request, PHP's `max_file_uploads`; later parts are skipped without being written. `0` accepts none. See [`$_FILES`](#request-input). |
+| `--upload-max-filesize SIZE` | No | `2M` | Largest single uploaded file, PHP's `upload_max_filesize` (bytes, or a `K`/`M`/`G` suffix; `0` = unlimited). A larger file is not written and its `$_FILES` entry has `error` 1 (`UPLOAD_ERR_INI_SIZE`), taking precedence over the form's `MAX_FILE_SIZE` (error 2). |
 | `--max-requests N` | No | `0` (never) | Recycle each worker after N completed requests. It stops accepting, drains active HTTP connections, and exits after isolated handlers/brokers are reaped; the master then respawns it. |
 | `--access-log` | No | off | Log one line per request to stderr (`<ip> "<method> <path>" <status> <ms>`). |
 | `--max-execution-time N` | No | `30` | Seconds a handler may run (`php -S`'s `max_execution_time`); `0` removes the limit. In `worker`, terminate and respawn the worker. In `pool`/`request`, terminate only the timed-out handler process. |
@@ -144,8 +145,10 @@ every request and readable inside any function scope (no `global` needed):
     validating the upload. Every temp file still at its `tmp_name` is deleted when the request
     ends — normal end, `exit`, an uncaught exception — and before the worker takes the next
     request; a file you renamed away is untouched. A handler killed by `--max-execution-time`
-    or a crash cannot clean up and leaves its files in the temp directory, as `php` does when
-    it is killed.
+    or a crash cannot clean up, so the server removes its files within about a second (the
+    temp files are named `elephc_up_p<pid>_…`, and the master unlinks those whose writer
+    process no longer exists). A file larger than `--upload-max-filesize` (default `2M`) is
+    never written and gets `error` 1.
   - `move_uploaded_file()` and `is_uploaded_file()` are currently unavailable.
   - The `$_FILES` registration of one form name goes through the `parse_str()` engine, whose
     `max_input_vars` limit of 1000 variables is six per entry: the first 166 entries of the

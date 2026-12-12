@@ -35,6 +35,9 @@ Options:
   --max-body-size BYTES  Max request body in bytes; 0 = unlimited (default: 8388608)
   --max-file-uploads N   Max non-empty file parts per multipart request, php's
                          max_file_uploads; 0 = accept none (default: 20)
+  --upload-max-filesize SIZE
+                         Max size of one uploaded file, php's upload_max_filesize
+                         (bytes or K/M/G suffix; 0 = unlimited; default: 2M)
   --body-read-timeout N  Max seconds to receive a request body; 0 = unlimited (default: 30)
   --max-requests N       Drain and recycle after N completed requests; 0 = never (default: 0)
   --access-log           Log one line per request to stderr
@@ -67,6 +70,9 @@ Options:
   --max-body-size BYTES  Max request body in bytes; 0 = unlimited (default: 8388608)
   --max-file-uploads N   Max non-empty file parts per multipart request, php's
                          max_file_uploads; 0 = accept none (default: 20)
+  --upload-max-filesize SIZE
+                         Max size of one uploaded file, php's upload_max_filesize
+                         (bytes or K/M/G suffix; 0 = unlimited; default: 2M)
   --body-read-timeout N  Max seconds to receive a request body; 0 = unlimited (default: 30)
   --response-write-timeout N
                          Max seconds a response may wait on client backpressure; 0 = unlimited (default: 30)
@@ -117,6 +123,8 @@ pub(super) struct ServerArgs {
     max_exec_secs: u32,
     /// Concurrent connections one worker keeps open; `0` means unlimited.
     max_connections: usize,
+    /// Largest uploaded file in bytes (php's `upload_max_filesize`); `0` means unlimited.
+    pub(super) upload_max_filesize: i64,
     /// gzip the response when the client accepts it.
     gzip: bool,
     /// Count every request per route for `elephc monitor --apm`.
@@ -240,6 +248,7 @@ pub(super) fn parse_args(
     let mut access_log = false;
     let mut max_exec_secs: u32 = DEFAULT_MAX_EXEC_SECS;
     let mut max_connections: usize = DEFAULT_MAX_CONNECTIONS;
+    let mut upload_max_filesize: i64 = crate::uploads::DEFAULT_UPLOAD_MAX_FILESIZE;
     let mut gzip = false;
     let mut apm = false;
     let mut i = 1;
@@ -303,6 +312,23 @@ pub(super) fn parse_args(
                     _ => match value.parse() { Ok(v) => max_connections = v, Err(_) => return bad() },
                 }
             }
+            "--upload-max-filesize" => {
+                i += 1;
+                let Some(value) = args.get(i) else {
+                    eprintln!("error: --upload-max-filesize requires a size such as 2M");
+                    return ParsedArgs::Exit(2);
+                };
+                // php's ini quantity syntax (`2M`, `512K`, plain bytes); `0` = unlimited.
+                match crate::input::parse_ini_quantity(value) {
+                    Some(bytes) if !value.trim().starts_with('-') => upload_max_filesize = bytes,
+                    _ => {
+                        eprintln!(
+                            "error: --upload-max-filesize expects a size such as 2M, got '{value}'"
+                        );
+                        return ParsedArgs::Exit(2);
+                    }
+                }
+            }
             "--access-log" => access_log = true,
             "--gzip" => gzip = true,
             "--apm" => apm = true,
@@ -334,6 +360,7 @@ pub(super) fn parse_args(
             access_log,
             max_exec_secs,
             max_connections,
+            upload_max_filesize,
             gzip,
             apm,
         }),
@@ -567,6 +594,35 @@ mod tests {
                 .max_connections,
             9
         );
+    }
+
+    /// `--upload-max-filesize` defaults to php's 2M, takes bytes or an ini suffix, accepts
+    /// `0` (unlimited) and rejects anything else, in every isolation model.
+    #[test]
+    fn upload_max_filesize_flag_parses_default_suffixes_and_invalid() {
+        for isolation in [IsolationMode::Worker, IsolationMode::Pool, IsolationMode::Request] {
+            assert_eq!(run_args(&[], isolation).upload_max_filesize, 2 * 1024 * 1024);
+            for (text, bytes) in [("10", 10), ("512K", 512 << 10), ("3m", 3 << 20), ("1G", 1 << 30), ("0", 0)] {
+                assert_eq!(
+                    run_args(&["--upload-max-filesize", text], isolation).upload_max_filesize,
+                    bytes,
+                    "{text}"
+                );
+            }
+            for invalid in ["big", "-1", ""] {
+                assert!(
+                    matches!(
+                        parse_test_args_for(
+                            &["app", "--listen", "127.0.0.1:0", "--upload-max-filesize", invalid],
+                            isolation
+                        ),
+                        ParsedArgs::Exit(2)
+                    ),
+                    "{invalid:?}"
+                );
+            }
+        }
+        assert!(WORKER_HELP.contains("--upload-max-filesize") && ISOLATED_HELP.contains("--upload-max-filesize"));
     }
 
     /// `--max-file-uploads` defaults to php's 20, takes an explicit count, and accepts zero

@@ -3693,6 +3693,78 @@ fn web_uploads_are_removed_when_the_request_ends() {
     }
 }
 
+/// `upload_max_filesize` (php: 2M default, `--upload-max-filesize` here) refuses a larger
+/// file with error 1 and writes nothing, as `php -S -d upload_max_filesize=10` does; a file of
+/// exactly the limit is kept. Uses the default limit and an explicit one.
+#[test]
+fn web_upload_max_filesize_refuses_with_error_one() {
+    let dir = make_test_dir("web_upload_max_filesize");
+    let tmp = dir.join("spool");
+    fs::create_dir_all(&tmp).unwrap();
+    let src = "<?php $f = $_FILES['a'] ?? []; echo ($f['error'] ?? 'x'), '|', ($f['size'] ?? 'x'), '|', (($f['tmp_name'] ?? '') === '' ? 'nofile' : 'file');";
+    let bin = compile_web(&dir, src, "app");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_in_tmp(&bin, &addr, &tmp, &["--upload-max-filesize", "10"]);
+    let case = |data: &str| post_multipart(&addr, "/", &[upload_part("a", Some("a.txt"), None, data)]);
+    assert_eq!(case("1234567890"), "0|10|file", "exactly the limit is accepted");
+    assert_eq!(case("12345678901"), "1|0|nofile", "one byte over is error 1");
+    assert_eq!(spooled_uploads(&tmp), 0);
+    let default_addr = format!("127.0.0.1:{}", free_port());
+    let _default = spawn_server_in_tmp(&bin, &default_addr, &tmp, &[]);
+    let two_mb = "x".repeat(2 * 1024 * 1024);
+    let over = format!("{two_mb}x");
+    let body = |data: &str| post_multipart(&default_addr, "/", &[upload_part("a", Some("a.txt"), None, data)]);
+    assert_eq!(body(&two_mb), format!("0|{}|file", two_mb.len()), "php's 2M default is inclusive");
+    assert_eq!(body(&over), "1|0|nofile", "over php's 2M default");
+}
+
+/// A handler killed by `--max-execution-time` cannot remove its spooled upload; the master
+/// sweeps it once the writer process is gone, in every isolation model.
+#[test]
+fn web_killed_handler_upload_is_swept() {
+    for mode in ["worker", "pool"] {
+        let dir = make_test_dir(&format!("web_upload_sweep_{mode}"));
+        let tmp = dir.join("spool");
+        fs::create_dir_all(&tmp).unwrap();
+        let src = "<?php $t = $_FILES['f']['tmp_name'] ?? ''; if (($_GET['m'] ?? '') === 'hang') { while (true) {} } echo 'ok';";
+        let bin = if mode == "worker" {
+            compile_web(&dir, src, "app")
+        } else {
+            compile_isolated_web(&dir, src, "app", mode)
+        };
+        let addr = format!("127.0.0.1:{}", free_port());
+        let _server = spawn_server_in_tmp(&bin, &addr, &tmp, &["--max-execution-time", "1"]);
+        let body = format!("{}--B--\r\n", upload_part("f", Some("a.txt"), None, "PAYLOAD"));
+        let mut stream = TcpStream::connect(&addr).unwrap();
+        stream
+            .write_all(
+                format!(
+                    "POST /?m=hang HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let mut seen_spooled = false;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut swept = false;
+        while Instant::now() < deadline {
+            let count = spooled_uploads(&tmp);
+            if count > 0 {
+                seen_spooled = true;
+            } else if seen_spooled {
+                swept = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut sink = String::new();
+        let _ = stream.read_to_string(&mut sink);
+        assert!(seen_spooled, "{mode}: the upload was never spooled");
+        assert!(swept, "{mode}: the killed handler's upload was never removed");
+    }
+}
+
 /// Verifies a namespaced --web program (classes under a namespace) compiles and
 /// serves. The B1 uncaught-exception wrap must not reorder top-level namespace
 /// declarations away from the classes they scope (it skips the wrap entirely when

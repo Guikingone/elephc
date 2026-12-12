@@ -800,6 +800,7 @@ unsafe fn uploads() -> &'static crate::uploads::Processed {
             body,
             &content_type,
             crate::uploads::max_file_uploads(),
+            crate::uploads::upload_max_filesize(),
             &mut crate::uploads::spool_to_temp_file,
         );
         for warning in &processed.warnings {
