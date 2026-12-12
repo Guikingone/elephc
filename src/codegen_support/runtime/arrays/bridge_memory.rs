@@ -6,9 +6,16 @@
 //! - `runtime::emitters::managed` while emitting the common managed heap runtime.
 //!
 //! Key details:
-//! - `elephc_memory_charge(bytes)` compares `_gc_live + _bridge_live + bytes` with
-//!   `_heap_limit`. Over the limit it leaves through `__rt_heap_allocation_failed`, the exit
-//!   of a heap allocation, so the process dies with PHP's "Allowed memory size" fatal.
+//! - `_heap_limit` is the live ceiling every PHP heap allocation compares `_gc_live` with, and
+//!   it is kept NET of bridge charges: `_heap_limit = configured limit - _bridge_live`. A charge
+//!   lowers it, a release raises it back, so the heap fast path needs no extra load and
+//!   `memory_limit` binds whichever side allocates first. `ini_set('memory_limit')`
+//!   (`lower_set_memory_limit`) installs `request - _bridge_live`, the web request reset
+//!   restores the startup ceiling together with `_bridge_live = 0`, and the memory-fatal report
+//!   adds `_bridge_live` back to print the configured limit.
+//! - `elephc_memory_charge(bytes)` compares `_gc_live + bytes` with that ceiling. Over the limit
+//!   it leaves through `__rt_heap_allocation_failed`, the exit of a heap allocation, so the
+//!   process dies with PHP's "Allowed memory size" fatal.
 //! - Inside an active cdylib boundary the routine returns 0 instead: unwinding would skip the
 //!   Rust frames of the calling bridge, so the bridge reports its own refusal.
 //! - `_bridge_live` is separate from `_gc_live`, so allocator hot paths, heap-debug output and
@@ -40,15 +47,15 @@ fn emit_aarch64(emitter: &mut Emitter) {
     // -- would the program stay within memory_limit after this foreign allocation? --
     emitter.instruction("mov x10, x0");                                         // keep the requested byte count across the loads
     abi::emit_load_symbol_to_reg(emitter, "x11", "_gc_live", 0);
-    abi::emit_load_symbol_to_reg(emitter, "x12", "_bridge_live", 0);
     abi::emit_load_symbol_to_reg(emitter, "x13", "_heap_limit", 0);
-    emitter.instruction("adds x11, x11, x12");                                  // heap bytes plus bytes already charged by bridges
-    emitter.instruction("b.cs __rt_bridge_charge_refuse");                      // an overflowing sum is over any limit
-    emitter.instruction("adds x11, x11, x10");                                  // add the requested bytes
+    emitter.instruction("adds x11, x11, x10");                                  // heap bytes plus the requested bytes (the ceiling is already net of earlier charges)
     emitter.instruction("b.cs __rt_bridge_charge_refuse");                      // an overflowing request is over any limit
     emitter.instruction("cmp x11, x13");                                        // compare the projected total with the live ceiling
     emitter.instruction("b.hi __rt_bridge_charge_refuse");                      // above the ceiling takes the heap-exhausted exit
-    emitter.instruction("add x12, x12, x10");                                   // the projected total fit, so this sum cannot wrap
+    emitter.instruction("sub x13, x13, x10");                                   // the projected total fit, so the ceiling cannot go below zero
+    abi::emit_store_reg_to_symbol(emitter, "x13", "_heap_limit", 0);            // PHP heap allocations now see the ceiling minus this charge
+    abi::emit_load_symbol_to_reg(emitter, "x12", "_bridge_live", 0);
+    emitter.instruction("add x12, x12, x10");                                   // the charge is bounded by the ceiling, so this sum cannot wrap
     abi::emit_store_reg_to_symbol(emitter, "x12", "_bridge_live", 0);
     emitter.instruction("mov x0, #1");                                          // report the charge as accepted
     emitter.instruction("ret");                                                 // return to the bridge
@@ -69,9 +76,13 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.label_global(&release);
     // -- give back previously charged bytes, never going below zero --
     abi::emit_load_symbol_to_reg(emitter, "x11", "_bridge_live", 0);
-    emitter.instruction("subs x11, x11, x0");                                   // subtract the released bytes and keep the borrow flag
-    emitter.instruction("csel x11, xzr, x11, lo");                              // a borrow means more was released than charged, so clamp to zero
-    abi::emit_store_reg_to_symbol(emitter, "x11", "_bridge_live", 0);
+    emitter.instruction("subs x12, x11, x0");                                   // subtract the released bytes and keep the borrow flag
+    emitter.instruction("csel x12, xzr, x12, lo");                              // a borrow means more was released than charged, so clamp to zero
+    abi::emit_store_reg_to_symbol(emitter, "x12", "_bridge_live", 0);
+    emitter.instruction("sub x11, x11, x12");                                   // the bytes actually given back (the clamped amount)
+    abi::emit_load_symbol_to_reg(emitter, "x13", "_heap_limit", 0);
+    emitter.instruction("add x13, x13, x11");                                   // the PHP heap budget regains exactly what was charged
+    abi::emit_store_reg_to_symbol(emitter, "x13", "_heap_limit", 0);
     emitter.instruction("ret");                                                 // return void to the bridge
 }
 
@@ -84,15 +95,15 @@ fn emit_x86_64(emitter: &mut Emitter) {
     // -- would the program stay within memory_limit after this foreign allocation? --
     emitter.instruction("mov rsi, rdi");                                        // keep the requested byte count across the loads
     abi::emit_load_symbol_to_reg(emitter, "rax", "_gc_live", 0);
-    abi::emit_load_symbol_to_reg(emitter, "rdx", "_bridge_live", 0);
     abi::emit_load_symbol_to_reg(emitter, "rcx", "_heap_limit", 0);
-    emitter.instruction("add rax, rdx");                                        // heap bytes plus bytes already charged by bridges
-    emitter.instruction("jc __rt_bridge_charge_refuse");                        // an overflowing sum is over any limit
-    emitter.instruction("add rax, rsi");                                        // add the requested bytes
+    emitter.instruction("add rax, rsi");                                        // heap bytes plus the requested bytes (the ceiling is already net of earlier charges)
     emitter.instruction("jc __rt_bridge_charge_refuse");                        // an overflowing request is over any limit
     emitter.instruction("cmp rax, rcx");                                        // compare the projected total with the live ceiling
     emitter.instruction("ja __rt_bridge_charge_refuse");                        // above the ceiling takes the heap-exhausted exit
-    emitter.instruction("add rdx, rsi");                                        // the projected total fit, so this sum cannot wrap
+    emitter.instruction("sub rcx, rsi");                                        // the projected total fit, so the ceiling cannot go below zero
+    abi::emit_store_reg_to_symbol(emitter, "rcx", "_heap_limit", 0);            // PHP heap allocations now see the ceiling minus this charge
+    abi::emit_load_symbol_to_reg(emitter, "rdx", "_bridge_live", 0);
+    emitter.instruction("add rdx, rsi");                                        // the charge is bounded by the ceiling, so this sum cannot wrap
     abi::emit_store_reg_to_symbol(emitter, "rdx", "_bridge_live", 0);
     emitter.instruction("mov eax, 1");                                          // report the charge as accepted
     emitter.instruction("ret");                                                 // return to the bridge
@@ -114,10 +125,15 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.label_global(&release);
     // -- give back previously charged bytes, never going below zero --
     abi::emit_load_symbol_to_reg(emitter, "rax", "_bridge_live", 0);
+    emitter.instruction("mov rdx, rax");                                        // keep the charged total to derive the bytes actually given back
     emitter.instruction("xor ecx, ecx");                                        // zero is the clamp value
     emitter.instruction("sub rax, rdi");                                        // subtract the released bytes and keep the borrow flag
     emitter.instruction("cmovb rax, rcx");                                      // a borrow means more was released than charged, so clamp to zero
     abi::emit_store_reg_to_symbol(emitter, "rax", "_bridge_live", 0);
+    emitter.instruction("sub rdx, rax");                                        // the bytes actually given back (the clamped amount)
+    abi::emit_load_symbol_to_reg(emitter, "rcx", "_heap_limit", 0);
+    emitter.instruction("add rcx, rdx");                                        // the PHP heap budget regains exactly what was charged
+    abi::emit_store_reg_to_symbol(emitter, "rcx", "_heap_limit", 0);
     emitter.instruction("ret");                                                 // return void to the bridge
 }
 
@@ -146,13 +162,30 @@ mod tests {
         }
     }
 
+    /// A charge lowers the live ceiling the PHP heap compares against and a release raises it
+    /// back, on every target, so `memory_limit` binds in either allocation order.
+    #[test]
+    fn bridge_charge_and_release_move_the_heap_ceiling() {
+        for (name, charge_store, release_add) in [
+            ("linux-aarch64", "sub x13, x13, x10", "add x13, x13, x11"),
+            ("macos-aarch64", "sub x13, x13, x10", "add x13, x13, x11"),
+            ("linux-x86_64", "sub rcx, rsi", "add rcx, rdx"),
+        ] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_bridge_memory(&mut emitter);
+            let asm = emitter.output();
+            assert!(asm.contains(charge_store), "{name}: charge lowers the ceiling");
+            assert!(asm.contains(release_add), "{name}: release restores the ceiling");
+        }
+    }
+
     /// The refusal path jumps to the allocator's shared exhausted exit with the request as
     /// the tried size, and the release path clamps at zero.
     #[test]
     fn bridge_charge_refusal_uses_heap_exhausted_exit() {
         for (name, tried, clamp) in [
-            ("linux-aarch64", "mov x0, x10\n", "csel x11, xzr, x11, lo"),
-            ("macos-aarch64", "mov x0, x10\n", "csel x11, xzr, x11, lo"),
+            ("linux-aarch64", "mov x0, x10\n", "csel x12, xzr, x12, lo"),
+            ("macos-aarch64", "mov x0, x10\n", "csel x12, xzr, x12, lo"),
             ("linux-x86_64", "mov rax, rsi\n", "cmovb rax, rcx"),
         ] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());

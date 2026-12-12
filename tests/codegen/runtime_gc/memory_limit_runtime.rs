@@ -894,3 +894,94 @@ echo "not reached\n";
     assert_memory_fatal(&out, 16 * 1024 * 1024);
     assert!(out.stdout.is_empty(), "stdout: {}", out.stdout);
 }
+
+/// Bridge storage already held counts against the PHP heap too: after a 12 MiB CData under a
+/// 16 MiB limit, a 4 MiB PHP block no longer fits (the heap used to get a full limit).
+#[test]
+fn test_bridge_charge_then_heap_growth_hits_the_limit() {
+    let source = r#"<?php
+$block = FFI::new("char[13631488]");
+echo "bridge ok\n";
+$s = str_repeat("x", 3000000 + $argc - 1);
+echo "not reached\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_bridge_charge_then_heap",
+        source,
+        &["--ini", "memory_limit=16M"],
+    );
+    assert_memory_fatal(&out, 16 * 1024 * 1024);
+    assert_eq!(out.stdout, "bridge ok\n", "stderr: {}", out.stderr);
+}
+
+/// The other order still fails: a live 12 MiB PHP string leaves no room for an 8 MiB CData.
+#[test]
+fn test_heap_growth_then_bridge_charge_hits_the_limit() {
+    let source = r#"<?php
+$s = str_repeat("x", 6000000 + $argc - 1);
+echo "heap ok\n";
+$block = FFI::new("char[10485760]");
+echo "not reached\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_heap_then_bridge_charge",
+        source,
+        &["--ini", "memory_limit=16M"],
+    );
+    assert_memory_fatal(&out, 16 * 1024 * 1024);
+    assert_eq!(out.stdout, "heap ok\n", "stderr: {}", out.stderr);
+}
+
+/// Releasing the CData gives the PHP heap its budget back: the same 8 MiB string that was
+/// refused while the block was live succeeds once it is freed.
+#[test]
+fn test_bridge_release_restores_the_heap_budget() {
+    let source = r#"<?php
+$block = FFI::new("char[13631488]");
+$block = null;
+$s = str_repeat("x", 3000000 + $argc - 1);
+echo strlen($s), "\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_bridge_release_budget",
+        source,
+        &["--ini", "memory_limit=16M"],
+    );
+    assert!(out.success, "stderr: {}", out.stderr);
+    assert_eq!(out.stdout, "3000000\n", "stderr: {}", out.stderr);
+}
+
+/// `ini_set('memory_limit')` after a charge keeps the charge in force: raising 16M to 32M makes
+/// room for the 8 MiB string, and the fatal then reports the new configured limit.
+#[test]
+fn test_ini_set_after_a_bridge_charge_keeps_the_charge() {
+    let source = r#"<?php
+$block = FFI::new("char[13631488]");
+ini_set('memory_limit', '32M');
+$s = str_repeat("x", 3000000 + $argc - 1);
+echo strlen($s), "\n";
+$t = str_repeat("y", 14000000 + $argc - 1);
+echo "not reached\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_bridge_charge_ini_set",
+        source,
+        &["--ini", "memory_limit=16M"],
+    );
+    assert_memory_fatal(&out, 32 * 1024 * 1024);
+    assert_eq!(out.stdout, "3000000\n", "stderr: {}", out.stderr);
+}
+
+/// An unlimited limit still lets heap and bridge allocations coexist.
+#[test]
+fn test_bridge_charge_with_unlimited_limit_does_not_starve_the_heap() {
+    let source = r#"<?php
+$block = FFI::new("char[13631488]");
+ini_set('memory_limit', '-1');
+$s = str_repeat("x", 3000000 + $argc - 1);
+echo strlen($s), "\n";
+"#;
+    let out = compile_and_run_with_flags("elephc_bridge_charge_unlimited_heap", source, &[]);
+    assert!(out.success, "stderr: {}", out.stderr);
+    assert_eq!(out.stdout, "3000000\n", "stderr: {}", out.stderr);
+}

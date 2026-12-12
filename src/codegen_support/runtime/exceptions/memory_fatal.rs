@@ -32,7 +32,8 @@
 //!   Measured against the previous compiler: +0.5% to +0.95% instructions on a concat-heavy loop,
 //!   +0.6% on an append loop, 0% on a call-heavy one.
 //! - php lifts the limit while it reports; the equivalent here raises `_heap_limit` to `_heap_max`
-//!   before anything is written. The configured limit is kept in `_heap_fail_limit` for the text.
+//!   before anything is written. The configured limit is kept in `_heap_fail_limit` for the text;
+//!   it is `_heap_limit + _bridge_live`, because bridge charges lower the live ceiling.
 //!   The routine itself allocates nothing. The caller sets `_heap_fatal_active` first, so a second
 //!   exhaustion while reporting falls back to the minimal stderr message instead of recursing.
 //! - Never returns. The trace walker reads `_exc_call_frame_top`, so frames only appear in modules
@@ -56,6 +57,8 @@ pub fn emit_memory_fatal_report(emitter: &mut Emitter) {
     // -- lift the limit and capture the facts the text needs; nothing below allocates --
     abi::emit_store_reg_to_symbol(emitter, "x0", "_heap_fail_request", 0);      // remember the tried allocation size
     abi::emit_load_symbol_to_reg(emitter, "x10", "_heap_limit", 0);
+    abi::emit_load_symbol_to_reg(emitter, "x11", "_bridge_live", 0);
+    emitter.instruction("add x10, x10, x11");                                   // the live ceiling is net of bridge charges: add them back to get the configured limit
     abi::emit_store_reg_to_symbol(emitter, "x10", "_heap_fail_limit", 0);       // remember the limit that was exceeded
     abi::emit_load_symbol_to_reg(emitter, "x10", "_heap_max", 0);
     abi::emit_store_reg_to_symbol(emitter, "x10", "_heap_limit", 0);            // php lifts the limit while it reports
@@ -143,6 +146,8 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("and rsp, -16");                                        // realign for the calls below; this helper never returns
     abi::emit_store_reg_to_symbol(emitter, "rax", "_heap_fail_request", 0);     // remember the tried allocation size
     abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_limit", 0);
+    abi::emit_load_symbol_to_reg(emitter, "r11", "_bridge_live", 0);
+    emitter.instruction("add r10, r11");                                        // the live ceiling is net of bridge charges: add them back to get the configured limit
     abi::emit_store_reg_to_symbol(emitter, "r10", "_heap_fail_limit", 0);       // remember the limit that was exceeded
     abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_max", 0);
     abi::emit_store_reg_to_symbol(emitter, "r10", "_heap_limit", 0);            // php lifts the limit while it reports
