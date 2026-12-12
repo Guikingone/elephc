@@ -166,7 +166,7 @@ echo strlen($s), "\n";
     assert!(
         out.stderr.contains(
             "Fatal error: Allowed memory size of 2097152 bytes exhausted (tried to allocate "
-        ) && out.stderr.contains(" bytes) in Unknown on line 0"),
+        ) && out.stderr.contains(" bytes) in ") && out.stderr.contains("\nStack trace:\n"),
         "{}",
         out.stderr
     );
@@ -773,4 +773,124 @@ bool(false)\n-9223372036854775808\n",
             out.stderr
         );
     }
+}
+
+/// Asserts a program died with php's memory fatal naming `limit` and exited 255.
+fn assert_memory_fatal(out: &ProgramOutput, limit: u64) {
+    assert!(!out.success, "the allocation was not refused: {}", out.stdout);
+    assert_eq!(out.status.code(), Some(255), "stderr: {}", out.stderr);
+    assert!(
+        out.stderr.contains(&format!(
+            "Fatal error: Allowed memory size of {limit} bytes exhausted (tried to allocate "
+        )),
+        "{}",
+        out.stderr
+    );
+}
+
+/// A bridge allocation sized by PHP input is charged against `memory_limit`: a derived key far
+/// above the limit is php's memory fatal, not a ValueError, while a normal one still works.
+#[test]
+fn test_bridge_charge_hash_pbkdf2_over_memory_limit_is_the_memory_fatal() {
+    let source = r#"<?php
+echo hash_pbkdf2("sha256", "password", "salt", 1, 20), "\n";
+echo "before\n";
+echo strlen(hash_pbkdf2("sha256", "p", "s", 1, 1 << 30)), "\n";
+echo "not reached\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_bridge_charge_pbkdf2",
+        source,
+        &["--ini", "memory_limit=16M"],
+    );
+    assert_memory_fatal(&out, 16 * 1024 * 1024);
+    assert_eq!(out.stdout, "120fb6cffcf8b32c43e7\nbefore\n", "stderr: {}", out.stderr);
+    assert!(!out.stderr.contains("is too large"), "{}", out.stderr);
+}
+
+/// The same refusal follows a runtime `ini_set('memory_limit', ...)`, and a charge is released
+/// when its call returns: repeated large derivations never accumulate toward the limit.
+#[test]
+fn test_bridge_charge_follows_ini_set_and_is_released_per_call() {
+    let source = r#"<?php
+ini_set('memory_limit', '16M');
+for ($i = 0; $i < 6; $i++) {
+    $key = hash_pbkdf2("sha256", "p", "s", 1, 4 * 1024 * 1024);
+}
+echo strlen($key), "\n";
+echo strlen(hash_pbkdf2("sha256", "p", "s", 1, 1 << 30)), "\n";
+"#;
+    let out = compile_and_run_with_flags("elephc_bridge_charge_loop", source, &[]);
+    assert_memory_fatal(&out, 16 * 1024 * 1024);
+    assert_eq!(out.stdout, "4194304\n", "stderr: {}", out.stderr);
+}
+
+/// `memory_limit=-1` selects the whole arena, so a request of a few MiB goes through.
+#[test]
+fn test_bridge_charge_unlimited_memory_limit_lets_a_large_key_through() {
+    let source = r#"<?php
+ini_set('memory_limit', '-1');
+echo strlen(hash_pbkdf2("sha256", "p", "s", 1, 6 * 1024 * 1024)), "\n";
+"#;
+    let out = compile_and_run_with_flags("elephc_bridge_charge_unlimited", source, &[]);
+    assert!(out.success, "stderr: {}", out.stderr);
+    assert_eq!(out.stdout, "6291456\n", "stderr: {}", out.stderr);
+}
+
+/// CData storage is charged against `memory_limit` like php-src's allocator: a script-chosen
+/// `char[N]` far above the limit is the memory fatal rather than an FFI\Exception, while a small
+/// one works.
+#[test]
+fn test_bridge_charge_ffi_new_over_memory_limit_is_the_memory_fatal() {
+    let source = r#"<?php
+$small = FFI::new("char[1024]");
+echo FFI::sizeof($small), "\n";
+$big = FFI::new("char[1073741824]");
+echo "not reached\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_bridge_charge_ffi",
+        source,
+        &["--ini", "memory_limit=16M"],
+    );
+    assert_memory_fatal(&out, 16 * 1024 * 1024);
+    assert_eq!(out.stdout, "1024\n", "stderr: {}", out.stderr);
+    assert!(!out.stderr.contains("Out of memory"), "{}", out.stderr);
+}
+
+/// Freed CData gives its charge back: a loop that allocates 1 MiB per turn, far past the limit
+/// in total, never accumulates.
+#[test]
+fn test_bridge_charge_ffi_create_and_release_loop_does_not_accumulate() {
+    let source = r#"<?php
+for ($i = 0; $i < 64; $i++) {
+    $block = FFI::new("char[1048576]");
+}
+echo "done ", FFI::sizeof($block), "\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_bridge_charge_ffi_loop",
+        source,
+        &["--ini", "memory_limit=16M"],
+    );
+    assert!(out.success, "stderr: {}", out.stderr);
+    assert_eq!(out.stdout, "done 1048576\n", "stderr: {}", out.stderr);
+}
+
+/// The interpreter shares the same charge: `eval()` of an oversized derivation is the memory
+/// fatal as well (runtime-unknown source keeps the call inside the eval interpreter).
+#[test]
+fn test_bridge_charge_applies_inside_eval() {
+    let source = r#"<?php
+$code = $argc > 0 ? 'echo strlen(hash_pbkdf2("sha256", "p", "s", 1, 1 << 30));' : '';
+eval($code);
+echo "not reached\n";
+"#;
+    let out = compile_and_run_with_flags(
+        "elephc_bridge_charge_eval",
+        source,
+        &["--with-eval", "--ini", "memory_limit=16M"],
+    );
+    assert_memory_fatal(&out, 16 * 1024 * 1024);
+    assert!(out.stdout.is_empty(), "stdout: {}", out.stdout);
 }
