@@ -1311,8 +1311,9 @@ fn web_master_exits_nonzero_when_workers_keep_dying() {
     );
 }
 
-/// Verifies `--max-connections` parks the accept loop at the cap: a second client waits in
-/// the backlog while the first holds the only slot, and is served once that slot frees.
+/// Verifies `--max-connections` behaves like `php -S` past its descriptor bound: a connection
+/// over the cap is accepted and closed without a response while the first holds the only slot,
+/// and connections are served again once that slot frees.
 #[test]
 fn web_max_connections_caps_concurrent_connections() {
     let dir = make_test_dir("web_maxconn");
@@ -1321,28 +1322,32 @@ fn web_max_connections_caps_concurrent_connections() {
     let addr = format!("127.0.0.1:{}", port);
     let _server = spawn_server_with_args(&bin, &addr, "1", &["--max-connections", "1"]);
     wait_until_ready(&addr);
+    // Let the worker retire the readiness probe's connection before taking the only slot.
+    std::thread::sleep(Duration::from_millis(500));
     let holder = TcpStream::connect(&addr).expect("first connection");
     std::thread::sleep(Duration::from_millis(300));
-    let mut second = TcpStream::connect(&addr).expect("queued connection");
-    second
-        .write_all(format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes())
-        .unwrap();
-    second.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
-    let mut early = [0u8; 16];
-    let blocked = match second.read(&mut early) {
-        Ok(0) => false,
-        Ok(_) => false,
-        Err(error) => matches!(
-            error.kind(),
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-        ),
-    };
-    assert!(blocked, "the second connection was served while the cap was full");
-    drop(holder);
+    let mut second = TcpStream::connect(&addr).expect("over-cap connection");
+    let _ = second.write_all(
+        format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes(),
+    );
     second.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
-    let mut rest = String::new();
-    let _ = second.read_to_string(&mut rest);
-    assert!(rest.ends_with("ok"), "queued connection must be served after the slot frees: {rest:?}");
+    let mut refused = String::new();
+    let _ = second.read_to_string(&mut refused);
+    assert!(
+        !refused.contains("ok"),
+        "the over-cap connection was served while the cap was full: {refused:?}"
+    );
+    // The held connection is untouched and the slot comes back once it closes.
+    drop(holder);
+    let mut served = false;
+    for _ in 0..100 {
+        if try_http_get(&addr, "/").ends_with("ok") {
+            served = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(served, "a new connection must be served after the slot frees");
 }
 
 /// Verifies that with --workers 2, two sequential requests both succeed and

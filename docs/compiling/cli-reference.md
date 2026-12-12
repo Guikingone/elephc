@@ -577,7 +577,7 @@ runtime arguments (not elephc compiler flags):
 | `--upload-max-filesize SIZE` | No | `2M` | Largest single uploaded file (PHP's `upload_max_filesize`; bytes or `K`/`M`/`G`, `0` = unlimited); a larger file gets `$_FILES` error 1 and is never written. |
 | `--max-requests N` | No | `0` (never) | Recycle each worker after N completed requests; stop accepting, drain active HTTP connections, then respawn it. |
 | `--max-execution-time N` | No | `30` | Seconds a handler may run, like `php -S`; `0` = no limit. Kill/respawn the web worker in `worker`; kill only the handler process in `pool`/`request`. |
-| `--max-connections N` | No | `1024` | Concurrent connections per worker (`0` = unlimited); at the cap the worker stops accepting until one closes. |
+| `--max-connections N` | No | `1024` | Concurrent connections per worker (`0` = unlimited); past the cap a new connection is accepted and closed at once, as `php -S` does around its `FD_SETSIZE` (1024) bound. |
 | `--handler-concurrency N` | No | `1` | Handler processes per web worker; `pool`/`request` only. |
 | `--max-handler-requests N` | No | `1000` | Replace a persistent handler after N requests (`0` = never); `pool` only. |
 | `--body-read-timeout N` | No | `30` | Request-body receive deadline in seconds (`0` = unlimited). Enforced in every isolation mode. |

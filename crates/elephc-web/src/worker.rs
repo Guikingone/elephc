@@ -153,8 +153,8 @@ pub struct WorkerConfig {
     pub access_log: bool,
     /// Per-request handler time limit in seconds; `0` = no limit.
     pub max_exec_secs: u32,
-    /// Concurrent connections this worker keeps open; `0` = unlimited. At the cap the
-    /// worker stops accepting (the kernel backlog queues new clients) until one closes.
+    /// Concurrent connections this worker keeps open; `0` = unlimited. Past the cap a new
+    /// connection is accepted and closed immediately, as `php -S` does.
     pub max_connections: usize,
     /// gzip the response body when the client sent `Accept-Encoding: gzip`.
     pub gzip: bool,
@@ -199,11 +199,6 @@ pub(crate) const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 /// unlimited.
 pub(crate) fn accept_allowed(open: usize, max: usize) -> bool {
     max == 0 || open < max
-}
-
-/// Wake-up used while the accept loop is parked at its connection cap.
-pub(crate) async fn connection_cap_tick() {
-    tokio::time::sleep(Duration::from_millis(20)).await;
 }
 
 /// Polls application shutdown without constructing timers in the legacy specialization.
@@ -294,12 +289,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     continue;
                 }
-                accepted = listener.accept(), if accept_allowed(connections.len(), max_connections) => accepted,
-                // At the connection cap no accept arm is armed: wake periodically so
-                // finished connections are reaped at the top of the loop.
-                _ = connection_cap_tick(), if !accept_allowed(connections.len(), max_connections) => {
-                    continue;
-                }
+                accepted = listener.accept() => accepted,
             };
             // The accept future and quota notification can become ready in the
             // same poll. Serve the connection that was already accepted instead
@@ -319,6 +309,15 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     continue;
                 }
             };
+            // At the connection cap the new connection is accepted and closed at once, like
+            // `php -S` does past its select() descriptor bound; held connections are unaffected.
+            // (Count the live tasks: the list is only pruned at the top of the loop, so a
+            // connection that just closed would still occupy its slot.)
+            connections.retain(|connection: &tokio::task::JoinHandle<_>| !connection.is_finished());
+            if !accept_allowed(connections.len(), max_connections) {
+                drop(stream);
+                continue;
+            }
             // Small response writes must leave immediately. Without TCP_NODELAY the
             // Nagle/delayed-ACK interaction stalls a keep-alive response for tens of
             // milliseconds, which dominates the request under load.

@@ -77,7 +77,8 @@ pub struct WorkerConfig {
     pub access_log: bool,
     /// Per-request handler time limit in seconds; `0` = no limit.
     pub max_exec_secs: u32,
-    /// Concurrent connections this worker keeps open; `0` = unlimited.
+    /// Concurrent connections this worker keeps open; `0` = unlimited. Past the cap a new
+    /// connection is accepted and closed immediately, as `php -S` does.
     pub max_connections: usize,
     /// gzip the response body when the client sent `Accept-Encoding: gzip`.
     pub gzip: bool,
@@ -262,12 +263,7 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                     }
                     continue;
                 }
-                accepted = listener.accept(), if crate::worker::accept_allowed(connections.len(), max_connections) => accepted,
-                // At the connection cap no accept arm is armed: wake periodically so
-                // finished connections are reaped at the top of the loop.
-                _ = crate::worker::connection_cap_tick(), if !crate::worker::accept_allowed(connections.len(), max_connections) => {
-                    continue;
-                }
+                accepted = listener.accept() => accepted,
             };
             let stopping = *recycle_requested.borrow();
             let (stream, peer) = match accepted {
@@ -280,6 +276,12 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                     continue;
                 }
             };
+            // Past the connection cap: accept and close at once, like `php -S` (see worker.rs).
+            connections.retain(|connection: &tokio::task::JoinHandle<_>| !connection.is_finished());
+            if !crate::worker::accept_allowed(connections.len(), max_connections) {
+                drop(stream);
+                continue;
+            }
             // Small response writes must leave immediately; see `worker::serve_inner`.
             let _ = stream.set_nodelay(true);
             let io = TokioIo::new(stream);
