@@ -810,6 +810,9 @@ dependencies = [
 [[package]]
 name = "elephc-bcmath"
 version = "0.1.0"
+dependencies = [
+ "elephc-memory-contract",
+]
 
 [[package]]
 name = "elephc-builtin-contract"
@@ -909,6 +912,9 @@ dependencies = [
 [[package]]
 name = "elephc-gmp"
 version = "0.1.0"
+dependencies = [
+ "elephc-memory-contract",
+]
 
 [[package]]
 name = "elephc-iconv"
