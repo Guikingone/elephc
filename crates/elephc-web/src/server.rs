@@ -476,7 +476,7 @@ fn run_server(
                 if bootstrap_failed || spawned_at.elapsed() < FAST_DEATH {
                     fast_deaths += 1;
                     if fast_deaths >= MAX_FAST_DEATHS {
-                        if application.is_some() { exit_code = 1; }
+                        exit_code = 1;
                         eprintln!(
                             "elephc-web: {} workers died on startup (likely a bad --listen or a \
                              handler crashing every request); giving up",

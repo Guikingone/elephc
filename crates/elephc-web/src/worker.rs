@@ -153,6 +153,9 @@ pub struct WorkerConfig {
     pub access_log: bool,
     /// Per-request handler time limit in seconds; `0` = no limit.
     pub max_exec_secs: u32,
+    /// Concurrent connections this worker keeps open; `0` = unlimited. At the cap the
+    /// worker stops accepting (the kernel backlog queues new clients) until one closes.
+    pub max_connections: usize,
     /// gzip the response body when the client sent `Accept-Encoding: gzip`.
     pub gzip: bool,
     /// Deadline for RECEIVING the whole request body, in seconds; `0` = no limit.
@@ -183,6 +186,26 @@ pub(crate) fn serve_application(source: ListenSource, handler: extern "C" fn(), 
     serve_inner::<true>(source, handler, cfg);
 }
 
+/// Pause after a failed `accept` (typically EMFILE/ENFILE, where the pending connection
+/// stays queued and an immediate retry would spin a core at 100%).
+pub(crate) async fn accept_backoff() {
+    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+}
+
+/// How long the accept loops sleep after an accept error.
+pub(crate) const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
+
+/// Whether a worker holding `open` connections may accept another one; `max == 0` is
+/// unlimited.
+pub(crate) fn accept_allowed(open: usize, max: usize) -> bool {
+    max == 0 || open < max
+}
+
+/// Wake-up used while the accept loop is parked at its connection cap.
+pub(crate) async fn connection_cap_tick() {
+    tokio::time::sleep(Duration::from_millis(20)).await;
+}
+
 /// Polls application shutdown without constructing timers in the legacy specialization.
 async fn application_tick<const APPLICATION: bool>() {
     if APPLICATION { tokio::time::sleep(Duration::from_millis(50)).await; }
@@ -196,6 +219,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
         max_requests,
         access_log,
         max_exec_secs,
+        max_connections,
         gzip,
         body_read_secs,
         trusted_proxies,
@@ -270,7 +294,12 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     continue;
                 }
-                accepted = listener.accept() => accepted,
+                accepted = listener.accept(), if accept_allowed(connections.len(), max_connections) => accepted,
+                // At the connection cap no accept arm is armed: wake periodically so
+                // finished connections are reaped at the top of the loop.
+                _ = connection_cap_tick(), if !accept_allowed(connections.len(), max_connections) => {
+                    continue;
+                }
             };
             // The accept future and quota notification can become ready in the
             // same poll. Serve the connection that was already accepted instead
@@ -285,7 +314,10 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                 // The master owns the descriptor channel. EOF means it is gone,
                 // so this worker has no listener and must not spin.
                 Ok(None) => break,
-                Err(_) => continue,
+                Err(_) => {
+                    accept_backoff().await;
+                    continue;
+                }
             };
             // Small response writes must leave immediately. Without TCP_NODELAY the
             // Nagle/delayed-ACK interaction stalls a keep-alive response for tens of
@@ -749,6 +781,22 @@ fn run_handler(handler: extern "C" fn()) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The connection cap stops accepting at `max` open connections; `0` means unlimited.
+    #[test]
+    fn accept_is_allowed_below_the_cap_only() {
+        assert!(accept_allowed(0, 1));
+        assert!(!accept_allowed(1, 1));
+        assert!(!accept_allowed(5, 4));
+        assert!(accept_allowed(1_000_000, 0));
+    }
+
+    /// An accept error pauses the loop (no busy spin on EMFILE) for a bounded time.
+    #[test]
+    fn accept_error_backoff_is_positive_and_short() {
+        assert!(ACCEPT_ERROR_BACKOFF >= Duration::from_millis(10));
+        assert!(ACCEPT_ERROR_BACKOFF <= Duration::from_secs(1));
+    }
 
     /// The `Accept-Encoding` probe is case-insensitive and allocation-free.
     #[test]

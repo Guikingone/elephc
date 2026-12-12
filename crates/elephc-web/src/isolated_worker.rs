@@ -77,6 +77,8 @@ pub struct WorkerConfig {
     pub access_log: bool,
     /// Per-request handler time limit in seconds; `0` = no limit.
     pub max_exec_secs: u32,
+    /// Concurrent connections this worker keeps open; `0` = unlimited.
+    pub max_connections: usize,
     /// gzip the response body when the client sent `Accept-Encoding: gzip`.
     pub gzip: bool,
     /// Persistent-pool or disposable-request handler lifecycle.
@@ -184,6 +186,7 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
         max_requests,
         access_log,
         max_exec_secs,
+        max_connections,
         gzip,
         handler_mode,
         handler_concurrency,
@@ -259,7 +262,12 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                     }
                     continue;
                 }
-                accepted = listener.accept() => accepted,
+                accepted = listener.accept(), if crate::worker::accept_allowed(connections.len(), max_connections) => accepted,
+                // At the connection cap no accept arm is armed: wake periodically so
+                // finished connections are reaped at the top of the loop.
+                _ = crate::worker::connection_cap_tick(), if !crate::worker::accept_allowed(connections.len(), max_connections) => {
+                    continue;
+                }
             };
             let stopping = *recycle_requested.borrow();
             let (stream, peer) = match accepted {
@@ -267,7 +275,10 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                 // The master owns the descriptor channel. EOF means it is gone,
                 // so this worker has no listener and must not spin.
                 Ok(None) => break,
-                Err(_) => continue,
+                Err(_) => {
+                    crate::worker::accept_backoff().await;
+                    continue;
+                }
             };
             // Small response writes must leave immediately; see `worker::serve_inner`.
             let _ = stream.set_nodelay(true);

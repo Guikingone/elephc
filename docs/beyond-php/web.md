@@ -58,7 +58,8 @@ The produced binary accepts these arguments at runtime:
 | `--max-file-uploads N` | No | `20` | Non-empty file parts accepted per `multipart/form-data` request, PHP's `max_file_uploads`; later parts are skipped without being written. `0` accepts none. See [`$_FILES`](#request-input). |
 | `--max-requests N` | No | `0` (never) | Recycle each worker after N completed requests. It stops accepting, drains active HTTP connections, and exits after isolated handlers/brokers are reaped; the master then respawns it. |
 | `--access-log` | No | off | Log one line per request to stderr (`<ip> "<method> <path>" <status> <ms>`). |
-| `--max-execution-time N` | No | `0` (none) | In `worker`, terminate and respawn the worker. In `pool`/`request`, terminate only the timed-out handler process. |
+| `--max-execution-time N` | No | `30` | Seconds a handler may run (`php -S`'s `max_execution_time`); `0` removes the limit. In `worker`, terminate and respawn the worker. In `pool`/`request`, terminate only the timed-out handler process. |
+| `--max-connections N` | No | `1024` | Concurrent connections one worker keeps open; `0` is unlimited. At the cap the worker stops accepting and the kernel backlog queues new clients until a connection closes. |
 | `--handler-concurrency N` | No | `1` | Handler processes per web worker. Available only in `pool` and `request`. |
 | `--max-handler-requests N` | No | `1000` | Requests served by one persistent handler before replacement; `0` disables recycling. Available only in `pool`. |
 | `--body-read-timeout N` | No | `30` | Seconds allowed to receive a request body; `0` means unlimited. Enforced in every isolation mode, including the default `worker`. Expiry answers `408 Request Timeout` and closes the connection. |
@@ -66,6 +67,13 @@ The produced binary accepts these arguments at runtime:
 | `--gzip` | No | off | Compress responses when the client sends `Accept-Encoding: gzip`. |
 | `--apm` | No | off | Count every request per route (status class, wall time, latency histogram) for [`elephc monitor --apm`](apm.md). Needs a binary built with `--with-apm` or `--with-monitoring`; any other binary refuses it with exit code 2. |
 | `--help`, `--version` | No | — | Print usage / version and exit 0. |
+
+A numeric flag whose value is missing or is not a non-negative integer (for example
+`--max-execution-time 30s`) is a startup error naming the flag and the value, with exit
+code 2; it never falls back to the default. If workers keep dying right after they start
+(a taken `--listen` address, a handler that crashes every request) the master gives up
+and exits with status 1. A failed `accept` (descriptor exhaustion) is retried after a
+short pause instead of spinning.
 
 Mode-specific runtime flags are rejected by binaries that cannot implement
 them; they are never silently ignored.
@@ -465,7 +473,7 @@ available. The following are not yet available:
   `SIGINT`/`SIGTERM` terminate workers promptly. The application lifecycle drains
   active requests before shutdown.
 - **Worker mode does not stream responses** — `pool` and `request` do.
-- **Execution is intentionally unbounded when `--max-execution-time 0`** — a
+- **Execution is unbounded only with an explicit `--max-execution-time 0`** (the default is 30 seconds) — a
   handler that never returns keeps its process slot while its client remains
   connected. Client disconnect and response-write timeout cancellation still
   reclaim isolated handlers.

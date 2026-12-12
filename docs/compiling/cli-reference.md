@@ -575,7 +575,8 @@ runtime arguments (not elephc compiler flags):
 | `--max-body-size N` | No | `8388608` (8 MiB) | Max request body in bytes; oversized bodies get `413`. `0` removes the cap in `worker` only — `pool` and `request` still refuse a body over the 64 MiB the broker protocol carries to the handler process. |
 | `--max-file-uploads N` | No | `20` | Non-empty file parts accepted per `multipart/form-data` request (PHP's `max_file_uploads`); later parts are skipped before they are written. `0` accepts none. |
 | `--max-requests N` | No | `0` (never) | Recycle each worker after N completed requests; stop accepting, drain active HTTP connections, then respawn it. |
-| `--max-execution-time N` | No | `0` (no limit) | Kill/respawn the web worker in `worker`; kill only the handler process in `pool`/`request`. |
+| `--max-execution-time N` | No | `30` | Seconds a handler may run, like `php -S`; `0` = no limit. Kill/respawn the web worker in `worker`; kill only the handler process in `pool`/`request`. |
+| `--max-connections N` | No | `1024` | Concurrent connections per worker (`0` = unlimited); at the cap the worker stops accepting until one closes. |
 | `--handler-concurrency N` | No | `1` | Handler processes per web worker; `pool`/`request` only. |
 | `--max-handler-requests N` | No | `1000` | Replace a persistent handler after N requests (`0` = never); `pool` only. |
 | `--body-read-timeout N` | No | `30` | Request-body receive deadline in seconds (`0` = unlimited). Enforced in every isolation mode. |

@@ -1264,6 +1264,87 @@ fn web_server_requires_listen() {
     assert!(stderr.contains("--listen"), "expected --listen in stderr: {:?}", stderr);
 }
 
+/// Verifies an unparsable numeric flag value is a startup error naming the flag and the
+/// value, instead of silently falling back to the default (`30s` used to mean "unlimited").
+#[test]
+fn web_server_rejects_unparsable_numeric_flag() {
+    let dir = make_test_dir("web_badflag");
+    let bin = compile_web(&dir, "<?php echo \"ok\";", "app");
+    let output = output_with_timeout(
+        {
+            let mut command = Command::new(&bin);
+            command.args(["--listen", "127.0.0.1:0", "--max-execution-time", "30s"]);
+            command
+        },
+        Duration::from_secs(20),
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr: {stderr:?}");
+    assert!(
+        stderr.contains("--max-execution-time") && stderr.contains("30s"),
+        "the error must name the flag and the value: {stderr:?}"
+    );
+}
+
+/// Verifies the master exits non-zero after giving up on a crash loop (the listen
+/// address is already taken, so every worker dies on startup) instead of exit 0.
+#[test]
+fn web_master_exits_nonzero_when_workers_keep_dying() {
+    let dir = make_test_dir("web_crashloop_exit");
+    let bin = compile_web(&dir, "<?php echo \"ok\";", "app");
+    let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = holder.local_addr().unwrap().to_string();
+    let output = output_with_timeout(
+        {
+            let mut command = Command::new(&bin);
+            command.args(["--listen", &addr, "--workers", "1"]);
+            command
+        },
+        Duration::from_secs(60),
+    );
+    drop(holder);
+    assert!(
+        !output.status.success(),
+        "gave up on a crash loop but exited {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Verifies `--max-connections` parks the accept loop at the cap: a second client waits in
+/// the backlog while the first holds the only slot, and is served once that slot frees.
+#[test]
+fn web_max_connections_caps_concurrent_connections() {
+    let dir = make_test_dir("web_maxconn");
+    let bin = compile_web(&dir, "<?php echo \"ok\";", "app");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let _server = spawn_server_with_args(&bin, &addr, "1", &["--max-connections", "1"]);
+    wait_until_ready(&addr);
+    let holder = TcpStream::connect(&addr).expect("first connection");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut second = TcpStream::connect(&addr).expect("queued connection");
+    second
+        .write_all(format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes())
+        .unwrap();
+    second.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+    let mut early = [0u8; 16];
+    let blocked = match second.read(&mut early) {
+        Ok(0) => false,
+        Ok(_) => false,
+        Err(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ),
+    };
+    assert!(blocked, "the second connection was served while the cap was full");
+    drop(holder);
+    second.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    let mut rest = String::new();
+    let _ = second.read_to_string(&mut rest);
+    assert!(rest.ends_with("ok"), "queued connection must be served after the slot frees: {rest:?}");
+}
+
 /// Verifies that with --workers 2, two sequential requests both succeed and
 /// each response ends with "ok".
 #[test]
