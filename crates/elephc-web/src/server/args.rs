@@ -503,6 +503,57 @@ mod tests {
         assert_eq!(args.worker_config().body_read_secs, 0);
     }
 
+    /// Parses `--listen 127.0.0.1:0` plus `extra` flags and returns the runnable arguments.
+    fn run_args(extra: &[&str], isolation: IsolationMode) -> ServerArgs {
+        let mut argv = vec!["app", "--listen", "127.0.0.1:0"];
+        argv.extend_from_slice(extra);
+        match parse_test_args_for(&argv, isolation) {
+            ParsedArgs::Run(args) => args,
+            _ => panic!("{extra:?} must produce runnable server arguments"),
+        }
+    }
+
+    /// `--max-file-uploads` defaults to php's 20, takes an explicit count, accepts zero (no
+    /// upload accepted) in every isolation model, and keeps the default for a value that is
+    /// not a count, like the sibling numeric flags.
+    #[test]
+    fn max_file_uploads_flag_parses_default_value_zero_and_invalid() {
+        for isolation in [IsolationMode::Worker, IsolationMode::Pool, IsolationMode::Request] {
+            assert_eq!(run_args(&[], isolation).max_file_uploads, 20, "{isolation:?} default");
+            assert_eq!(
+                run_args(&["--max-file-uploads", "5"], isolation).max_file_uploads,
+                5,
+                "{isolation:?} explicit value"
+            );
+            assert_eq!(
+                run_args(&["--max-file-uploads", "0"], isolation).max_file_uploads,
+                0,
+                "{isolation:?} zero accepts none"
+            );
+            for invalid in ["many", "-3", "1.5", ""] {
+                assert_eq!(
+                    run_args(&["--max-file-uploads", invalid], isolation).max_file_uploads,
+                    20,
+                    "{isolation:?} invalid value {invalid:?} keeps the default"
+                );
+            }
+        }
+        assert_eq!(
+            crate::uploads::DEFAULT_MAX_FILE_UPLOADS,
+            20,
+            "the help text and docs promise php's default"
+        );
+    }
+
+    /// The flag is listed in both scoped help texts with its default.
+    #[test]
+    fn max_file_uploads_flag_is_in_every_help_text() {
+        for help in [WORKER_HELP, ISOLATED_HELP] {
+            assert!(help.contains("--max-file-uploads N"), "{help}");
+            assert!(help.contains("(default: 20)"), "{help}");
+        }
+    }
+
     /// Verifies the runtime accepts the Unix-socket form and threads it to the server.
     #[test]
     fn listen_accepts_unix_socket_path() {
