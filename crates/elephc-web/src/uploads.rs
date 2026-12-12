@@ -162,12 +162,12 @@ pub(crate) fn process(
         };
         let tmp_text = String::from_utf8_lossy(tmp_name.as_bytes()).into_owned();
         let query = groups.query_for(&part.name);
-        push_entry(query, &part.name, "name", name);
-        push_entry(query, &part.name, "full_path", full_path);
-        push_entry(query, &part.name, "type", content_type_value);
-        push_entry(query, &part.name, "tmp_name", &tmp_text);
-        push_entry(query, &part.name, "error", &error.to_string());
-        push_entry(query, &part.name, "size", &size.to_string());
+        let (error, size) = (error.to_string(), size.to_string());
+        push_record(
+            query,
+            &part.name,
+            [name, full_path, content_type_value, &tmp_text, &error, &size],
+        );
     }
     if scan.truncated {
         out.warnings.push(format!(
@@ -277,23 +277,31 @@ pub(crate) fn is_registrable_file_name(name: &str) -> bool {
     true
 }
 
-/// Returns the registration key of one `$_FILES` attribute: php inserts `[attribute]`
-/// right after the base variable name, so `f[a][b]` becomes `f[name][a][b]`.
-pub(crate) fn files_key(form_name: &str, attribute: &str) -> String {
-    match form_name.find('[') {
-        Some(open) => format!("{}[{}]{}", &form_name[..open], attribute, &form_name[open..]),
-        None => format!("{form_name}[{attribute}]"),
-    }
-}
+/// The `$_FILES` attributes one registration record carries, in php's order.
+pub(crate) const RECORD_FIELDS: usize = 6;
 
-/// Appends `key=value` to the registration query, percent-encoding both sides.
-fn push_entry(query: &mut String, form_name: &str, attribute: &str, value: &str) {
+/// Appends one file's registration pair to the query: the form name plus a trailing `[_]`
+/// level, whose value packs the six attributes (`name`, `full_path`, `type`, `tmp_name`,
+/// `error`, `size`) as percent-encoded text joined by `&`.
+///
+/// One pair per file, not one per attribute: the `parse_str` engine counts pairs against
+/// `max_input_vars`, and php does not count the attributes it generates for an upload. The
+/// trailing level keeps php's nesting depth (php inserts the attribute level into the name),
+/// and the prelude unpacks the record into the six attribute arrays of the same shape.
+fn push_record(query: &mut String, form_name: &str, fields: [&str; RECORD_FIELDS]) {
     if !query.is_empty() {
         query.push('&');
     }
-    percent_encode_into(query, files_key(form_name, attribute).as_bytes());
+    percent_encode_into(query, format!("{form_name}[_]").as_bytes());
     query.push('=');
-    percent_encode_into(query, value.as_bytes());
+    let mut packed = String::new();
+    for (index, field) in fields.iter().enumerate() {
+        if index > 0 {
+            packed.push('&');
+        }
+        percent_encode_into(&mut packed, field.as_bytes());
+    }
+    percent_encode_into(query, packed.as_bytes());
 }
 
 /// Percent-encodes every byte but ASCII letters and digits, so the `parse_str` engine
@@ -356,14 +364,37 @@ mod tests {
         }
     }
 
-    /// Joins every group's query, the way a single registration would read.
-    fn joined(processed: &Processed) -> String {
+    /// Decodes `%XX` escapes of one query component back to text.
+    fn unescape(text: &str) -> String {
+        let bytes = text.as_bytes();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] == b'%' {
+                out.push(u8::from_str_radix(&text[at + 1..at + 3], 16).unwrap());
+                at += 3;
+            } else {
+                out.push(bytes[at]);
+                at += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    /// Every registration pair of every group, in order, as the decoded form name (with its
+    /// trailing `[_]` level) and the six decoded attributes.
+    fn records(processed: &Processed) -> Vec<(String, Vec<String>)> {
         processed
             .file_groups
             .iter()
-            .map(|group| group.to_str().unwrap())
-            .collect::<Vec<_>>()
-            .join("&")
+            .flat_map(|group| group.to_str().unwrap().split('&').filter(|pair| !pair.is_empty()))
+            .map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap();
+                let fields: Vec<String> = unescape(value).split('&').map(unescape).collect();
+                assert_eq!(fields.len(), RECORD_FIELDS, "{pair}");
+                (unescape(key), fields)
+            })
+            .collect()
     }
 
     /// Entries registering under one base name share a group, and groups keep first-seen order.
@@ -378,9 +409,21 @@ mod tests {
             20,
         );
         assert_eq!(processed.file_groups.len(), 2);
-        let first = processed.file_groups[0].to_str().unwrap();
-        assert!(first.contains("a%5Bname%5D%5B%5D=1%2Etxt") && first.contains("a%5Bname%5D%5Bx%5D=3%2Etxt"));
-        assert!(processed.file_groups[1].to_str().unwrap().starts_with("b%5Bname%5D=2%2Etxt"));
+        let all = records(&processed);
+        let keys: Vec<&str> = all.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["a[][_]", "a[x][_]", "b[_]"], "group `a` first, then `b`");
+        assert_eq!(all[0].1[0], "1.txt");
+        assert_eq!(all[1].1[0], "3.txt");
+        assert_eq!(all[2].1[0], "2.txt");
+    }
+
+    /// A file is one registration pair however many attributes it has, so the engine's
+    /// form-variable limit counts files, never the attributes generated for them.
+    #[test]
+    fn a_file_is_one_registration_pair() {
+        let (processed, _) = run(&[part("f[]", Some("a.txt"), None, "x"), part("f[]", Some("b.txt"), None, "y")], 20);
+        assert_eq!(processed.file_groups.len(), 1);
+        assert_eq!(processed.file_groups[0].to_str().unwrap().matches('&').count(), 1, "two pairs");
     }
 
     /// Builds one multipart part for the fixtures.
@@ -428,10 +471,13 @@ mod tests {
             &[part("f", Some("../../../../tmp/evil.php"), Some("text/x-foo; charset=x"), "AAA")],
             20,
         );
-        let query = joined(&processed);
-        assert!(query.starts_with("f%5Bname%5D=evil%2Ephp&f%5Bfull%5Fpath%5D=%2E%2E%2F"), "{query}");
-        assert!(query.contains("f%5Btype%5D=text%2Fx%2Dfoo&"), "{query}");
-        assert!(query.contains("f%5Berror%5D=0&f%5Bsize%5D=3"), "{query}");
+        let all = records(&processed);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].0, "f[_]");
+        assert_eq!(
+            all[0].1,
+            ["evil.php", "../../../../tmp/evil.php", "text/x-foo", "/tmp/fake0", "0", "3"]
+        );
     }
 
     /// Only names php registers are accepted: plain, or a base with balanced groups.
@@ -445,12 +491,16 @@ mod tests {
         }
     }
 
-    /// `[attribute]` goes right after the base name, before any array keys.
+    /// The record level goes after the whole name, and bytes that would split the packed
+    /// attributes survive the double encoding.
     #[test]
-    fn files_key_splices_the_attribute_after_the_base() {
-        assert_eq!(files_key("f", "name"), "f[name]");
-        assert_eq!(files_key("f[]", "name"), "f[name][]");
-        assert_eq!(files_key("f[a][b]", "tmp_name"), "f[tmp_name][a][b]");
+    fn records_pack_every_attribute_without_ambiguity() {
+        let mut query = String::new();
+        push_record(&mut query, "f[a][b]", ["x&y=z", "", "t", "/tmp/p%20q", "0", "9"]);
+        let (key, value) = query.split_once('=').unwrap();
+        assert_eq!(unescape(key), "f[a][b][_]");
+        let fields: Vec<String> = unescape(value).split('&').map(unescape).collect();
+        assert_eq!(fields, ["x&y=z", "", "t", "/tmp/p%20q", "0", "9"]);
     }
 
     /// An empty file name is error 4 and does not use up an upload slot.
@@ -460,8 +510,8 @@ mod tests {
         let (processed, store) = run(&parts, 20);
         assert!(store.is_empty(), "no file may be written");
         assert!(processed.warnings.is_empty());
-        let query = joined(&processed);
-        assert_eq!(query.matches("error%5D=4").count(), 30, "every empty input is an entry");
+        let all = records(&processed);
+        assert_eq!(all.iter().filter(|(_, fields)| fields[4] == "4").count(), 30, "every empty input is an entry");
     }
 
     /// Parts past `max_file_uploads` are skipped before any write, with one warning, and
@@ -478,9 +528,9 @@ mod tests {
         assert_eq!(processed.warnings.len(), 1, "one warning per request");
         assert!(processed.warnings[0].contains("Maximum number of allowable file uploads"));
         assert_eq!(processed.field_count, 1);
-        let query = joined(&processed);
-        assert!(!query.contains("f20"), "{query}");
-        assert!(!query.contains("lateempty"), "{query}");
+        let keys: Vec<String> = records(&processed).into_iter().map(|(key, _)| key).collect();
+        assert!(!keys.iter().any(|key| key.starts_with("f20")), "{keys:?}");
+        assert!(!keys.iter().any(|key| key.starts_with("lateempty")), "{keys:?}");
     }
 
     /// A limit of zero accepts no non-empty file at all.
@@ -498,8 +548,8 @@ mod tests {
         let parts: Vec<String> =
             (0..5000).map(|i| part(&format!("e{i}"), Some(""), None, "")).collect();
         let (processed, _) = run(&parts, 20);
-        let query = joined(&processed);
-        assert_eq!(query.matches("error%5D=4").count(), max_body_parts(20));
+        let all = records(&processed);
+        assert_eq!(all.iter().filter(|(_, fields)| fields[4] == "4").count(), max_body_parts(20));
         assert!(processed.warnings.iter().any(|w| w.contains("Multipart body parts limit exceeded 1020")));
     }
 
@@ -520,10 +570,11 @@ mod tests {
             20,
         );
         assert_eq!(store.len(), 3, "f0, f2 and f3 are written, f1 is refused");
-        let query = joined(&processed);
-        assert!(query.contains("f1%5Berror%5D=2&f1%5Bsize%5D=0"), "{query}");
-        assert!(query.contains("f1%5Btype%5D=&"), "an error entry has no type: {query}");
-        assert!(query.contains("f1%5Bname%5D=a%2Etxt"), "{query}");
+        let all = records(&processed);
+        let (_, f1) = all.iter().find(|(key, _)| key == "f1[_]").unwrap();
+        assert_eq!((f1[4].as_str(), f1[5].as_str()), ("2", "0"), "{f1:?}");
+        assert_eq!(f1[2], "", "an error entry has no type");
+        assert_eq!(f1[0], "a.txt");
         assert_eq!(parse_long(b"-5"), -5);
         assert_eq!(parse_long(b"99999999999999999999999"), i64::MAX);
     }
@@ -539,7 +590,7 @@ mod tests {
             &mut |_| Err(UPLOAD_ERR_NO_TMP_DIR),
         );
         assert!(processed.spooled.is_empty());
-        assert!(joined(&processed).contains("f%5Berror%5D=6"));
+        assert_eq!(records(&processed)[0].1[4], "6");
     }
 
     /// A NUL in a file name ends it, as in php's C strings.

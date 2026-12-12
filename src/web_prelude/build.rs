@@ -1131,54 +1131,60 @@ fn decl_stmt_bootstrap_25() -> Stmt {
     s_assign("_FILES", e_array(vec![]))
 }
 
-/// `__elephc_files_ints` — casts a `$_FILES` `error` / `size` leaf, however deeply an array
-/// form name (`f[a][b]`) nested it, to the integer php stores (the registration query only
-/// carries strings).
-fn decl_fn_elephc_files_ints() -> Stmt {
-    function("__elephc_files_ints")
-        .param("v", t_mixed())
+/// `__elephc_files_pick` — projects one attribute (`$idx`: 0 name, 1 full_path, 2 type,
+/// 3 tmp_name, 4 error, 5 size) out of a parsed registration tree. The bridge registers one
+/// record per file at `<form name>[_]`, a string whose attributes are `&`-joined and
+/// percent-encoded; the result keeps the tree's own array shape (`f[a][b]` stays nested,
+/// `f[]` stays a list) with each record replaced by that attribute, `error` and `size` as
+/// the integers php stores.
+fn decl_fn_elephc_files_pick() -> Stmt {
+    function("__elephc_files_pick")
+        .param("node", t_mixed())
+        .param("idx", t_mixed())
         .returns(t_mixed())
         .body(vec![
             s_if(
-                e_call("is_array", vec![e_var("v")]),
+                e_binop(
+                    e_call("isset", vec![e_index(e_var("node"), e_str("_"))]),
+                    BinOp::And,
+                    e_call("is_string", vec![e_index(e_var("node"), e_str("_"))]),
+                ),
                 vec![
-                    s_assign("out", e_array(vec![])),
-                    s_foreach(e_var("v"), Some("k"), "e", vec![
-                        s_array_assign("out", e_var("k"), e_call("__elephc_files_ints", vec![e_var("e")])),
-                    ]),
-                    s_return(e_var("out")),
+                    s_assign("parts", e_call("explode", vec![e_str("&"), e_index(e_var("node"), e_str("_"))])),
+                    s_assign("text", e_call("rawurldecode", vec![e_index(e_var("parts"), e_var("idx"))])),
+                    s_if(
+                        e_binop(e_var("idx"), BinOp::GtEq, e_int(4)),
+                        vec![s_return(e_cast(CastType::Int, e_var("text")))],
+                        vec![],
+                        None,
+                    ),
+                    s_return(e_var("text")),
                 ],
                 vec![],
                 None,
             ),
-            s_return(e_cast(CastType::Int, e_var("v"))),
+            s_assign("out", e_array(vec![])),
+            s_foreach(e_var("node"), Some("k"), "e", vec![
+                s_array_assign("out", e_var("k"), e_call("__elephc_files_pick", vec![e_var("e"), e_var("idx")])),
+            ]),
+            s_return(e_var("out")),
         ])
         .build()
 }
 
-/// `__elephc_files_entry` — one base variable of the parsed registration query, with its
-/// `error` and `size` attributes turned back into integers.
+/// `__elephc_files_entry` — one base variable of the parsed registration query, turned into
+/// php's `$_FILES` entry: one array per attribute, in php's key order.
 fn decl_fn_elephc_files_entry() -> Stmt {
     function("__elephc_files_entry")
         .param("entry", t_mixed())
         .returns(t_mixed())
         .body(vec![
             s_assign("out", e_array(vec![])),
-            s_foreach(e_var("entry"), Some("attr"), "sub", vec![
-                s_if(
-                    e_binop(
-                        e_binop(e_var("attr"), BinOp::StrictEq, e_str("error")),
-                        BinOp::Or,
-                        e_binop(e_var("attr"), BinOp::StrictEq, e_str("size")),
-                    ),
-                    vec![
-                        s_array_assign("out", e_var("attr"), e_call("__elephc_files_ints", vec![e_var("sub")])),
-                    ],
-                    vec![],
-                    Some(vec![
-                        s_array_assign("out", e_var("attr"), e_var("sub")),
-                    ]),
-                ),
+            s_assign("names", e_array(vec![
+                e_str("name"), e_str("full_path"), e_str("type"), e_str("tmp_name"), e_str("error"), e_str("size"),
+            ])),
+            s_foreach(e_var("names"), Some("idx"), "attr", vec![
+                s_array_assign("out", e_var("attr"), e_call("__elephc_files_pick", vec![e_var("entry"), e_var("idx")])),
             ]),
             s_return(e_var("out")),
         ])
@@ -5686,7 +5692,7 @@ pub(crate) fn web_declarations_with_environment(
             decl_fn_elephc_is_session_ini(),
             decl_fn_ini_restore(),
             decl_fn_elephc_ini_get_raw(),
-            decl_fn_elephc_files_ints(),
+            decl_fn_elephc_files_pick(),
             decl_fn_elephc_files_entry(),
             decl_fn_elephc_request_merge(),
         ]);

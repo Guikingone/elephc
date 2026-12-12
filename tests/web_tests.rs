@@ -3393,6 +3393,48 @@ fn web_files_limit_flag_matches_php() {
     assert_eq!(spooled_uploads(&tmp), 0, "the request's files are removed once it ends");
 }
 
+/// The attributes elephc generates for an upload are not form variables: with
+/// `max_input_vars=4`, a plain field, a three-file group, a single file and a nested pair all
+/// keep every attribute, exactly as `php -n -d max_input_vars=4 -S` answers, and no
+/// "Input variables exceeded" warning is raised for them.
+#[test]
+fn web_files_are_not_cut_by_max_input_vars() {
+    let dir = make_test_dir("web_files_input_vars");
+    let tmp = dir.join("spool");
+    fs::create_dir_all(&tmp).unwrap();
+    let src = "<?php echo json_encode(['FILES' => $_FILES, 'POST' => $_POST], JSON_UNESCAPED_SLASHES);";
+    let bin = compile_web_with_flags(&dir, src, "app", &["--ini", "max_input_vars=4"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let stderr_path = dir.join("server.stderr");
+    let stderr = fs::File::create(&stderr_path).expect("create stderr capture");
+    let mut server = Command::new(&bin)
+        .env("TMPDIR", &tmp)
+        .args(["--listen", &addr, "--workers", "1"])
+        .stderr(Stdio::from(stderr))
+        .spawn_group()
+        .expect("spawn server");
+    wait_until_ready(&addr);
+    let file = |name: &str, filename: &str| upload_part(name, Some(filename), Some("text/plain"), "abc");
+    let parts = vec![
+        upload_part("x", None, None, "1"),
+        file("f[]", "a.txt"),
+        file("f[]", "b.txt"),
+        file("f[]", "a.txt"),
+        file("g", "b.txt"),
+        file("h[a][b]", "a.txt"),
+        file("h[a][c]", "b.txt"),
+    ];
+    let body = post_multipart(&addr, "/", &parts);
+    // Measured: `php -n -d max_input_vars=4 -S` 8.5.10 answers the same body with this JSON.
+    let expected = r#"{"FILES":{"f":{"name":["a.txt","b.txt","a.txt"],"full_path":["a.txt","b.txt","a.txt"],"type":["text/plain","text/plain","text/plain"],"tmp_name":["<TMP>","<TMP>","<TMP>"],"error":[0,0,0],"size":[3,3,3]},"g":{"name":"b.txt","full_path":"b.txt","type":"text/plain","tmp_name":"<TMP>","error":0,"size":3},"h":{"name":{"a":{"b":"a.txt","c":"b.txt"}},"full_path":{"a":{"b":"a.txt","c":"b.txt"}},"type":{"a":{"b":"text/plain","c":"text/plain"}},"tmp_name":{"a":{"b":"<TMP>","c":"<TMP>"}},"error":{"a":{"b":0,"c":0}},"size":{"a":{"b":3,"c":3}}}},"POST":{"x":"1"}}"#;
+    assert_eq!(mask_upload_paths(&body), expected);
+    let pid = server.id();
+    let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    let _ = server.wait();
+    let log = fs::read_to_string(&stderr_path).expect("read stderr");
+    assert!(!log.contains("Input variables exceeded"), "uploads are not form variables: {log:?}");
+}
+
 /// A hostile body is bounded: 20,000 file parts write only the default 20 files, and 50,000
 /// empty file inputs register php's 1,020 (1000 + `max_file_uploads`) entries, none written.
 #[test]
