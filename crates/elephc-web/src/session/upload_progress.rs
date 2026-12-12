@@ -507,6 +507,11 @@ fn resume_index(part_start: usize, scanned: usize, delim_len: usize) -> usize {
         let Some(path) = configured_session_file_path(&self.save_path, sid) else {
             return false;
         };
+        // `session.use_strict_mode`: php never adopts a client-chosen id that has no session
+        // (it mints a fresh one instead), so the tracker must not create `sess_<client id>`.
+        if !may_open_session_file(super::state::deployment_strict_mode(), &path) {
+            return false;
+        }
         let file = match open_session_file(&path, config.mode) {
             Ok(f) => f,
             Err(_) => return false,
@@ -571,6 +576,7 @@ pub(crate) fn initialize_config() {
         let _ = super::state::elephc_web_session_get_upload_progress_enabled();
         let _ = super::state::elephc_web_session_get_upload_progress_cleanup();
         let _ = super::state::elephc_web_session_get_use_only_cookies();
+        let _ = super::state::deployment_strict_mode();
     }
 }
 
@@ -667,6 +673,12 @@ pub(crate) fn begin(
         inflight_unparsable: false,
         key_provisional: false,
     })
+}
+
+/// Returns whether the tracker may open (and so, with `O_CREAT`, create) the session file at
+/// `path`: always outside `session.use_strict_mode`, and only for an existing session under it.
+fn may_open_session_file(strict: bool, path: &std::path::Path) -> bool {
+    !strict || path.is_file()
 }
 
 /// Returns the request-seeded upload-progress enabled flag.
@@ -1378,6 +1390,23 @@ mod tests {
     use super::*;
 
     mod reload_tests;
+
+    /// Under `session.use_strict_mode` the tracker may only touch a session file that
+    /// already exists (php mints a fresh id for an unknown client id instead of adopting
+    /// it); outside strict mode it keeps creating the file, as php does.
+    #[test]
+    fn strict_mode_never_creates_a_client_chosen_session_file() {
+        let dir = std::env::temp_dir().join(format!("elephc_strict_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("sess_attackerchosenid");
+        let existing = dir.join("sess_realsession");
+        std::fs::write(&existing, b"").unwrap();
+        assert!(!may_open_session_file(true, &missing));
+        assert!(may_open_session_file(true, &existing));
+        assert!(may_open_session_file(false, &missing));
+        assert!(may_open_session_file(false, &existing));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// The `php`-handler serializer must match PHP `serialize()` byte-for-byte
     /// for the progress array shape (verified against `php -r`).

@@ -335,7 +335,9 @@ seeded before the worker/broker/handler process tree is created from the
 is enabled, matching PHP 8.5.13. Configuration needed
 before the body drain can also be supplied through `ELEPHC_SESSION_NAME`,
 `ELEPHC_SESSION_SAVE_PATH`, `ELEPHC_SESSION_SERIALIZE_HANDLER`, and
-`ELEPHC_SESSION_USE_ONLY_COOKIES`. These deployment values seed both the
+`ELEPHC_SESSION_USE_ONLY_COOKIES`, plus `ELEPHC_SESSION_USE_STRICT_MODE` (default off, like
+php): when on, the tracker never creates `sess_<client id>` for an id that has no session,
+as php mints a fresh id for it instead. These deployment values seed both the
 pre-handler upload tracker and the request's later `session_start()`, so the
 cookie name, file path, serializer, and transport policy cannot diverge between
 the two phases.
@@ -420,7 +422,12 @@ Behavior:
 - Only **same-origin** URLs are rewritten: relative URLs, protocol-relative URLs
   matching the request host, and absolute URLs whose host is the request host or
   is listed in `session.trans_sid_hosts` (comma-separated). Off-host URLs are
-  never rewritten, so the id cannot leak to third-party hosts.
+  never rewritten, so the id cannot leak to third-party hosts. The host is read the way a
+  browser reads it: userinfo before the last `@` is ignored (`http://example.com:x@evil.com/`
+  goes to `evil.com`), an empty authority (`http:///evil.com/`), a malformed port and a URL
+  that starts with a backslash (`\evil.com`, `/\evil.com`, which browsers treat as
+  `//evil.com`) are never rewritten. php 8.5 rewrites the backslash forms as relative
+  paths; elephc refuses them on purpose.
 - `mailto:`, `javascript:`, fragment-only (`#…`) links, and URLs that already
   carry the session name are left untouched. The SID is inserted before any
   `#fragment`, using `?` when the URL has no query or `&` otherwise.

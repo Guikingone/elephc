@@ -168,6 +168,16 @@ struct SessionDeploymentConfig {
     upload_progress_enabled: bool,
     /// `session.upload_progress.cleanup` (defaults to on).
     upload_progress_cleanup: bool,
+    /// `session.use_strict_mode` (`ELEPHC_SESSION_USE_STRICT_MODE`, defaults to off).
+    use_strict_mode: bool,
+}
+
+/// Returns the deployment-seeded `session.use_strict_mode`. The upload-progress tracker
+/// reads it before any PHP runs (and runtime ini changes are refused while upload
+/// progress is on), so this value alone decides whether it may create a session file for a
+/// client-chosen id.
+pub(crate) fn deployment_strict_mode() -> bool {
+    deployment_config().use_strict_mode
 }
 
 /// Lazily-initialized process-level session deployment configuration.
@@ -233,6 +243,14 @@ fn deployment_config() -> &'static SessionDeploymentConfig {
                 )
             })
             .unwrap_or(true);
+        let use_strict_mode = std::env::var("ELEPHC_SESSION_USE_STRICT_MODE")
+            .map(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "on" | "true" | "yes"
+                )
+            })
+            .unwrap_or(false);
         SessionDeploymentConfig {
             auto_start,
             name,
@@ -241,6 +259,7 @@ fn deployment_config() -> &'static SessionDeploymentConfig {
             use_only_cookies,
             upload_progress_enabled,
             upload_progress_cleanup,
+            use_strict_mode,
         }
     })
 }
@@ -971,7 +990,10 @@ pub unsafe extern "C" fn elephc_web_session_reset() {
     (*core::ptr::addr_of_mut!(PUBLISHED_BUFFERS)).clear();
     (*core::ptr::addr_of_mut!(STAGING_BUFFER)).clear();
     core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), -1);
-    core::ptr::write(core::ptr::addr_of_mut!(STRICT_MODE), 0);
+    core::ptr::write(
+        core::ptr::addr_of_mut!(STRICT_MODE),
+        i64::from(config.use_strict_mode),
+    );
     reset_cstr(
         core::ptr::addr_of_mut!(SERIALIZE_HANDLER),
         configured_serializer,

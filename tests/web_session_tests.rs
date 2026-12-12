@@ -1981,6 +1981,58 @@ fn upload_progress_end_state_persists_with_cleanup_off() {
     );
 }
 
+/// `session.use_strict_mode` (`ELEPHC_SESSION_USE_STRICT_MODE`) keeps the upload-progress
+/// tracker from creating `sess_<client-chosen id>`: php mints a fresh id for an unknown
+/// client id (probed with `php -S -d session.use_strict_mode=1`, which wrote a random
+/// `sess_` file and none for the client id). Without strict mode php does create it, so the
+/// control server must still write the file.
+#[test]
+fn upload_progress_honours_strict_mode_for_client_chosen_ids() {
+    let src = "<?php echo 'received';";
+    for (strict, expect_file) in [("1", false), ("0", true)] {
+        let dir = make_test_dir(&format!("sess_upload_strict_{strict}"));
+        let session_store = dir.join("sessions");
+        fs::create_dir_all(&session_store).unwrap();
+        let session_store_env = session_store.to_string_lossy().into_owned();
+        let bin = compile_web(&dir, src, "app");
+        let addr = format!("127.0.0.1:{}", free_port());
+        let mut child = spawn_server_with_env(
+            &bin,
+            &addr,
+            "1",
+            &[
+                ("ELEPHC_SESSION_UPLOAD_PROGRESS_ENABLED", "1"),
+                ("ELEPHC_SESSION_UPLOAD_PROGRESS_CLEANUP", "0"),
+                ("ELEPHC_SESSION_SAVE_PATH", &session_store_env),
+                ("ELEPHC_SESSION_USE_STRICT_MODE", strict),
+            ],
+        );
+        let boundary = "elephcSTRICT";
+        let body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"\r\n\r\nk1\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.bin\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\nPAYLOAD\r\n--{b}--\r\n",
+            b = boundary
+        );
+        let ctype = format!("multipart/form-data; boundary={boundary}");
+        let reply = http_request(
+            &addr,
+            "POST",
+            "/upload",
+            &[("Cookie", "PHPSESSID=attackerchosenid1"), ("Content-Type", &ctype)],
+            &body,
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(reply.contains("received"), "strict={strict}: {reply:?}");
+        assert_eq!(
+            session_store.join("sess_attackerchosenid1").exists(),
+            expect_file,
+            "strict={strict}: the client-chosen session file"
+        );
+    }
+}
+
 /// Regression for the php2shell class of session-file injection: the upload-progress
 /// trigger field is client-controlled and becomes a `$_SESSION` key, so a value
 /// containing the `php` handler's `|` separator must never be written. Before the

@@ -481,10 +481,17 @@ fn has_query_param(main: &str, name: &str) -> bool {
 /// allow-list or request host; non-hierarchical schemes (`mailto:`,
 /// `javascript:`, `tel:`, `data:`) are never same-origin.
 fn is_same_origin(main: &str, hosts: &[String], req_host: Option<&str>) -> bool {
+    // A backslash right at the start is read by browsers as a slash, so `\evil.com` and
+    // `/\evil.com` are protocol-relative URLs to another host, never same-origin paths.
+    if main.starts_with('\\') || main.starts_with("/\\") {
+        return false;
+    }
     // Protocol-relative: //host/path
     if let Some(rest) = main.strip_prefix("//") {
-        let host = rest.split(|c| c == '/' || c == '?').next().unwrap_or("");
-        return host_matches(host, hosts, req_host);
+        return match authority_host(rest) {
+            Some(host) => host_matches(host, hosts, req_host),
+            None => false,
+        };
     }
     // Absolute: scheme://host/path
     if let Some(pos) = main.find("://") {
@@ -495,8 +502,10 @@ fn is_same_origin(main: &str, hosts: &[String], req_host: Option<&str>) -> bool 
                 .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
         {
             let after = &main[pos + 3..];
-            let host = after.split(|c| c == '/' || c == '?').next().unwrap_or("");
-            return host_matches(host, hosts, req_host);
+            return match authority_host(after) {
+                Some(host) => host_matches(host, hosts, req_host),
+                None => false,
+            };
         }
     }
     // Non-hierarchical scheme (mailto:, javascript:, tel:, data:): a ':' appears
@@ -517,13 +526,41 @@ fn is_same_origin(main: &str, hosts: &[String], req_host: Option<&str>) -> bool 
     true
 }
 
+/// Extracts the host (with its optional `:port`) a browser would connect to from the text
+/// that follows `//`: the authority ends at the first `/`, `\`, `?` or `#`, and everything up
+/// to its last `@` is userinfo, not host (`example.com:x@evil.com` is the host `evil.com`).
+/// Returns `None` when the authority has no host (`http:///evil.com/`) or a malformed port.
+fn authority_host(after_slashes: &str) -> Option<&str> {
+    let end = after_slashes
+        .find(|c| matches!(c, '/' | '\\' | '?' | '#'))
+        .unwrap_or(after_slashes.len());
+    let authority = &after_slashes[..end];
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let (host, port) = if let Some(inner) = host_port.strip_prefix('[') {
+        let close = inner.find(']')?;
+        (&host_port[..close + 2], &inner[close + 1..])
+    } else {
+        match host_port.find(':') {
+            Some(colon) => (&host_port[..colon], &host_port[colon..]),
+            None => (host_port, ""),
+        }
+    };
+    if host.is_empty() || host == "[]" {
+        return None;
+    }
+    if !port.is_empty() && !(port.starts_with(':') && port[1..].bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    Some(host_port)
+}
+
 /// Returns true when an absolute URL `host` (optionally with a `:port`) is
 /// allowed: it matches an entry in `hosts` when that list is non-empty, else it
 /// matches the request `Host`. Ports are ignored on both sides for the
 /// host-key comparison.
 fn host_matches(host: &str, hosts: &[String], req_host: Option<&str>) -> bool {
     if host.is_empty() {
-        return true;
+        return false;
     }
     let hk = host.split(':').next().unwrap_or(host);
     if !hosts.is_empty() {
@@ -551,6 +588,37 @@ mod tests {
             .iter()
             .map(|(t, a)| (t.to_string(), a.to_string()))
             .collect()
+    }
+
+    /// Rewrites one `<a href>` pointing at `url` for a request to `example.com` and returns
+    /// whether the SID was appended.
+    fn rewritten(url: &str) -> bool {
+        let t = tags(&[("a", "href")]);
+        let html = format!("<a href=\"{url}\">n</a>");
+        rewrite_html(&html, "PHPSESSID", "ID", &t, &[], Some("example.com")).is_some()
+    }
+
+    /// The SID never reaches another origin through userinfo, an empty authority, a
+    /// backslash, a malformed port or an unterminated IPv6 literal (php 8.5 rewrites none of
+    /// the absolute ones either; the backslash forms are refused on purpose, browsers read
+    /// them as `//host`).
+    #[test]
+    fn off_origin_urls_in_disguise_are_not_rewritten() {
+        for url in [
+            "http://example.com:x@evil.com/",
+            "http://example.com@evil.com/",
+            "http:///evil.com/",
+            "///evil.com/",
+            "\\evil.com",
+            "/\\evil.com",
+            "http://example.com:abc/",
+            "http://[example.com/",
+        ] {
+            assert!(!rewritten(url), "{url} must not receive the session id");
+        }
+        for url in ["http://example.com/x", "http://user:pw@example.com:8080/x", "//example.com/x", "/x", "x?y=1"] {
+            assert!(rewritten(url), "{url} is same-origin and must be rewritten");
+        }
     }
 
     /// A relative `<a href>` gains the SID as a new `?` query parameter.
