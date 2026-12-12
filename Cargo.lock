@@ -1042,6 +1042,7 @@ version = "0.1.0"
 dependencies = [
  "bzip2",
  "bzip2-rs",
+ "elephc-memory-contract",
  "flate2",
  "md-5 0.10.6",
  "rsa",
@@ -1166,6 +1167,7 @@ dependencies = [
 name = "elephc-zip"
 version = "0.1.0"
 dependencies = [
+ "elephc-memory-contract",
  "regex",
  "serde_json",
 ]
