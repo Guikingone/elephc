@@ -8,6 +8,10 @@ A PHP-to-native compiler written in Rust. Compiles a static subset of PHP to nat
 
 Before contributing, read `CONTRIBUTING.md` in full. It holds the complete step-by-step recipes — adding an operator, a statement type, a built-in function, an EIR optimization pass, and a crate-backed `--with-<crate>` feature — plus the assembly comment policy, the coding style, and the Pull Request workflow. This guide covers the architecture, invariants, and context that go alongside those recipes; it deliberately does not repeat them.
 
+## Review approach
+
+When the user asks for a review, apply `CONTRIBUTING.md` § "Reviewing changes" in addition to reading the diff. State the base and candidate SHAs, build the tree merged with the current `origin/main`, run the behavioral differential (for `scan`, compare `scan` against `build`), vary the result-affecting options and paths, and test every claim in the Pull Request and its documentation. Then do the inline code review. Do not declare a review complete from diff reading alone. After each review, record what it missed and refine the protocol.
+
 ## Supported target policy
 
 All supported targets are first-class targets. The supported target matrix is currently `macos-aarch64`, `ios-arm64`, `ios-sim-arm64`, `linux-aarch64`, and `linux-x86_64`.

@@ -453,6 +453,80 @@ Applications such as [DOOM](https://github.com/getelephc/doom) are maintained in
 their own repositories. Open gameplay, assets, game tests and application CI
 changes there. Compiler and runtime fixes belong in Elephc.
 
+## Reviewing changes
+
+Reviews here are behavioral acceptance reviews, not only readings of the diff.
+A change is accepted against the tree that would actually merge and against the
+behavior the Pull Request promises. Apply the gates below to every review; after
+each review, add what it missed to the checklist and to the regression corpus.
+
+### Gate 0 — review the merged tree
+
+- Merge or rebase the candidate onto the current `origin/main` before reviewing.
+  Record the exact base and candidate SHAs in the review.
+- Build the merged tree on the host that the change targets, not only the
+  isolated branch.
+- Check open Pull Requests and release notes for conflicts, especially breaking
+  CLI changes (`elephc check` → `elephc scan`, flag removals, output contracts).
+- Rebase again if `main` moved during the review; a green branch that no longer
+  merges is not evidence.
+
+### Gate 1 — differential behavior
+
+Run the same inputs through the behavior the change replaces and the behavior it
+adds. For compiler or tooling changes, use the examples corpus plus regression
+fixtures from open Pull Requests. For `elephc scan`, compare the scanner with
+the build it claims to predict:
+
+| `elephc build` | `elephc scan` | Verdict |
+|---|---|---|
+| succeeds | no blocking finding | ok |
+| succeeds | blocking finding | false positive; fix the scanner |
+| fails on a missing native package | package finding | ok |
+| fails on a missing native package | no finding | missing package detection |
+| fails in frontend or EIR codegen | clean report | ok only if the report says `Build with:` and warns that code generation was not checked; never `Compiles as:` |
+| fails for another reason | clean report | inspect and classify before accepting |
+
+Run the full corpus locally before requesting review; CI may run a
+representative subset. Do not infer compilation from analysis: code generation
+is only proven by a successful build.
+
+### Gate 2 — variants
+
+Vary what changes the result rather than testing one happy path:
+
+- scan/build options (`--target`, `--php-version`, `--strict-php`, `--define`,
+  `--with-*`, `--ini`) and their repetition in any suggested command;
+- paths containing spaces and quoted option values;
+- broken includes that declare symbols used by healthy files;
+- typed parameters and typed properties as receivers, not only `new C`;
+- fatal scans with `--json`/`--html` (verify no sidecar is written when the
+  scan fails);
+- text, JSON and HTML output, including the HTML page's JavaScript.
+
+### Gate 3 — claims and contract
+
+Check every claim in the Pull Request and its documentation against the
+behavior: labels, suggested commands, exit codes, sidecar files, supported
+options, and documented limitations. Test the edge the claim names, not a
+nearby case. Call out breaking changes and conflicts with open Pull Requests.
+
+### Gate 4 — inline review
+
+Only after Gates 0–3, review the diff for correctness, ownership/GC, target
+coverage, tests, docs, and the conventions in this guide. Inline code review
+complements the behavioral gates; it does not replace them.
+
+### Applying and refining the protocol
+
+- The agent or maintainer reviewing a change states the base and candidate SHAs
+  and runs Gates 0–3 before a model or human reads the diff.
+- Model reviewers receive the differential summary and are allowed to run the
+  focused harness; do not forbid builds globally.
+- After each review, record the misses in the review notes and add a regression
+  test or fixture that would have caught them. Update this section when the
+  process itself was the cause.
+
 ## Coding Style
 
 Try to follow the style already used throughout the codebase.
