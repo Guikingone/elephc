@@ -77,7 +77,9 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     // -- return this block's PHP object handle to the pool before the storage goes --
     // Probe the authoritative side table inline, but only for object kinds: strings, arrays,
     // hashes and Mixed cells carry no handle, so the kind read skips the side-table load.
-    emitter.instruction("ldrb w12, [x9, #8]");                                  // read the heap kind early to skip the handle side table for non-objects
+    // Read the kind from x0's own header: the free guard loads its symbol into x12 through the
+    // x9 address scratch, so the earlier `x9 = x0 - 16` header pointer is no longer live here.
+    emitter.instruction("ldrb w12, [x0, #-8]");                                 // read the heap kind early to skip the handle side table for non-objects
     emitter.instruction("cmp w12, #4");                                         // plain object instances own a PHP handle
     emitter.instruction("b.eq __rt_heap_free_object_handle_probe");             // probe the handle table for kind 4
     emitter.instruction("cmp w12, #6");                                         // throwable objects own one too (issue #448)
@@ -702,6 +704,30 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
 mod tests {
     use super::*;
     use crate::codegen_support::platform::Target;
+
+    /// Verifies the AArch64 object-handle probe reads the freed block's kind from the payload
+    /// header. `emit_free_guard` loads its flag through the x9 address scratch, so the earlier
+    /// header pointer in x9 cannot be reused for the kind check.
+    #[test]
+    fn aarch64_heap_free_reads_kind_from_payload_after_free_guard() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64"] {
+            let target = Target::parse(name).unwrap();
+            let mut emitter = Emitter::new(target);
+            emit_heap_free(&mut emitter, false, false);
+            let output = emitter.output();
+            let guard_done = output
+                .find("__rt_heap_free_web_guard_done:")
+                .unwrap_or_else(|| panic!("{name}: missing free guard label"));
+            let kind_load = output
+                .find("ldrb w12, [x0, #-8]")
+                .unwrap_or_else(|| panic!("{name}: missing payload-header kind load"));
+            let probe = output
+                .find("__rt_heap_free_object_handle_probe:")
+                .unwrap_or_else(|| panic!("{name}: missing object-handle probe label"));
+            assert!(guard_done < kind_load && kind_load < probe, "{name}");
+            assert!(!output[guard_done..probe].contains("ldrb w12, [x9, #8]"), "{name}");
+        }
+    }
 
     /// Non-object frees bypass the preserving handle helper through its authoritative side table.
     #[test]

@@ -543,3 +543,31 @@ unset($r, $m, $copy, $map, $key);
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A released WeakReference wrapper and an emptied WeakMap must be reusable: dropping the last
+/// wrapper clears the referent's wrapper cache through `__rt_weak_reference_retire`, so later
+/// `WeakReference::create()` and WeakMap mutations observe live objects rather than recycled
+/// storage.
+#[test]
+fn test_core_weak_reference_and_weak_map_reuse_released_wrappers() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class WeakCacheKey { public function __construct(public int $id) {} }
+class WeakCacheMagic { public function __call($name, $args) { return null; } }
+$object = new stdClass();
+$first = WeakReference::create($object);
+unset($first);
+$second = WeakReference::create($object);
+echo get_class($second), ':', $second->get() === $object ? '1' : '0', ';';
+$map = new WeakMap();
+for ($i = 0; $i < 4; $i++) {
+    $key = new WeakCacheKey($i);
+    $map[$key] = $i;
+    echo count($map);
+}
+echo ':ok';
+unset($map, $key, $second, $object);
+"#);
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "WeakReference:1;1111:ok", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
