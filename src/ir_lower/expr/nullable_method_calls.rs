@@ -438,11 +438,9 @@ pub(super) fn lower_guarded_cdata_method_call(
     // the store the reference it carries: acquiring it again left a second owner nothing
     // released, so `make(): mixed` followed by `make()->args([])` kept the discarded
     // configurator alive past its statement and its `__destruct` never flushed the definition.
-    let retained = if ctx.value_is_owning_temporary(object) {
-        object
-    } else {
-        crate::ir_lower::ownership::acquire_if_refcounted(ctx, object, Some(expr.span))
-    };
+    // A named PHP local load reports provisional ownership in this pass, so route it through
+    // the hidden-temp helper that distinguishes that borrow from a real owning temporary.
+    let retained = acquire_borrowed_for_hidden_temp(ctx, object, expr.span);
     ctx.store_local(&object_local, retained, object_ty, Some(expr.span));
     let class = ctx.intern_class_name("FFI\\CData");
     let probe = ctx.load_local(&object_local, Some(expr.span));

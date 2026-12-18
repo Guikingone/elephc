@@ -440,3 +440,33 @@ echo 'after;';
 "#);
     assert_eq!(out, "Dx;after;");
 }
+
+/// A borrowed local receiver passes through the FFI CData guard. The guard's hidden slot must
+/// acquire its own reference before the local's load is moved into it: treating the local load
+/// as an owning temporary released the local's only reference at the end of the method call and
+/// destroyed the still-referenced object mid-scope. Symfony Demo's `getManagerForClass()` runs
+/// this shape twice per request on its service-manager local and lost two EntityManager
+/// references per request under cycle collection.
+#[test]
+fn test_cdata_guard_acquires_a_borrowed_local_receiver() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class GuardedBorrowedReceiver {
+    public static int $destroyed = 0;
+    public function __construct(private string $id) {}
+    public function __destruct() { self::$destroyed++; }
+    public function ping(): string { return $this->id; }
+}
+class GuardedBorrowedRegistry {
+    public function getService(): object { return new GuardedBorrowedReceiver('x'); }
+}
+class_exists('FFI');
+$registry = new GuardedBorrowedRegistry();
+$service = $registry->getService();
+echo $service->ping(), ':', GuardedBorrowedReceiver::$destroyed, ';';
+unset($service);
+echo GuardedBorrowedReceiver::$destroyed, ';';
+"#);
+    assert!(out.success, "stdout={:?}\n{}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "x:0;1;", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
