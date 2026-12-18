@@ -566,7 +566,12 @@ pub(super) const BRIDGES: &[BridgeStaticlib] = &[
         env_var: "ELEPHC_CURL_LIB_DIR",
         crate_name: "elephc-curl",
         flag_name: "curl",
-        whole_archive: true,
+        // Auto-detected curl links pull only the members the program references; explicit
+        // `--with-curl` still whole-archives the bridge through `forced_bridge_libs`.
+        // Whole-archiving it on every curl use force-loads its bundled Rust std and
+        // allocator shims beside `libelephc_web.a` in a `--web` link, where Apple `ld`
+        // rejects the duplicate `___rust_alloc` family.
+        whole_archive: false,
         apple_frameworks: &[
             "Security",
             "CoreFoundation",
@@ -2453,21 +2458,23 @@ mod tests {
         assert!(!web.whole_archive);
         assert_eq!(web.php_extensions, &["session"]);
 
-        // `--with-curl` force-links the whole archive: a program that names no
-        // `curl_*` function/class/constant (the ordinary pay-for-use detection path,
-        // `src/curl_prelude/detect.rs`) but is compiled with the flag anyway references
-        // no `elephc_curl_*` symbol at all, so a selective (non-whole-archive) link
-        // would pull in nothing from the archive. The Apple link also needs the same
-        // framework set as the crate's gated native tests (`crates/elephc-curl/build.rs`):
-        // Security/CoreFoundation/CoreServices mirror curl 8.21's upstream
-        // `APPLE_SECTRUST_LDFLAGS`, while SystemConfiguration satisfies macOS's
-        // `SCDynamicStoreCopyProxies` reference (and is harmless on iOS, where that
-        // source path is compiled out).
+        // `--with-curl` force-links the whole archive through the pipeline's forced list:
+        // a program that names no `curl_*` function/class/constant (the ordinary
+        // pay-for-use detection path, `src/curl_prelude/detect.rs`) but is compiled with
+        // the flag anyway references no `elephc_curl_*` symbol at all, so a selective
+        // (non-whole-archive) link would pull in nothing from the archive. Ordinary
+        // detection must stay selective so a `--web` link does not force-load curl's
+        // bundled Rust std/allocator shims beside `libelephc_web.a` and duplicate them.
+        // The Apple link also needs the same framework set as the crate's gated native
+        // tests (`crates/elephc-curl/build.rs`): Security/CoreFoundation/CoreServices
+        // mirror curl 8.21's upstream `APPLE_SECTRUST_LDFLAGS`, while SystemConfiguration
+        // satisfies macOS's `SCDynamicStoreCopyProxies` reference (and is harmless on iOS,
+        // where that source path is compiled out).
         let curl = bridge_for_library("elephc_curl").expect("curl bridge");
         assert_eq!(curl.crate_name, "elephc-curl");
         assert_eq!(curl.env_var, "ELEPHC_CURL_LIB_DIR");
         assert_eq!(curl.archive_filename(), "libelephc_curl.a");
-        assert!(curl.whole_archive);
+        assert!(!curl.whole_archive);
         assert!(curl.needs_libdl);
         assert_eq!(
             curl.apple_frameworks,
@@ -2611,6 +2618,26 @@ mod tests {
                     origin: LinkOrigin::Bridge { name },
                     ..
                 } if name == "elephc_tls" && *whole_archive == expected_whole_archive
+            )));
+        }
+    }
+
+    /// Auto-detected curl links selectively; `--with-curl` still force-loads the archive.
+    #[test]
+    fn curl_whole_archive_is_reserved_for_explicit_forcing() {
+        let archive = std::env::current_exe().expect("test executable path");
+        let plan = LinkPlan::from_items(vec![LinkItem::named_runtime("elephc_curl")]);
+
+        for (forced, expected_whole_archive) in [(&[][..], false), (&["elephc_curl".to_string()][..], true)] {
+            let resolution = resolve_with(&plan, forced, Platform::MacOS, |_| Ok(archive.clone()))
+                .expect("curl bridge must resolve");
+            assert!(resolution.plan.items().iter().any(|item| matches!(
+                item,
+                LinkItem::StaticArchive {
+                    whole_archive,
+                    origin: LinkOrigin::Bridge { name },
+                    ..
+                } if name == "elephc_curl" && *whole_archive == expected_whole_archive
             )));
         }
     }

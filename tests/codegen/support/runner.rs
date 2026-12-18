@@ -1360,9 +1360,7 @@ mod bridge_staticlib_dir_tests {
 /// and keeps one definition; without it, this harness's `ld` invocation turned the SAME
 /// duplicates into a hard `ld: N duplicate symbols` link failure — first surfaced by the
 /// eval+curl fixtures in `tests/codegen/curl/eval.rs`, which are also what confirmed this
-/// one-flag difference (not `archive_dedup.rs`-style whole-archive deduplication, which
-/// only `elephc_curl`'s `whole_archive: true` entry among the three involved bridges
-/// participates in) is the actual, sufficient fix.
+/// one-flag difference is the actual, sufficient fix.
 pub(crate) fn link_binary(
     obj_path: &Path,
     runtime_obj: &Path,
