@@ -82,23 +82,30 @@ pub(crate) fn emit_free_guard(emitter: &mut Emitter) {
         emitter.instruction("and ecx, 7");                                      // select the bit within the bitmap byte
         abi::emit_symbol_address(emitter, "r8", "_heap_live_bases");
         emitter.instruction("movzx r9d, BYTE PTR [r8 + rdx]");                  // inspect allocator-owned identity metadata
-        emitter.instruction("shr r9d, cl");                                     // move the exact payload marker to the low bit
-        emitter.instruction("test r9b, 1");                                     // require an allocation not already retired by a prior free
+        emitter.instruction("mov r11d, 1");                                     // build the exact payload-base mask
+        emitter.instruction("shl r11d, cl");                                    // move the mask to the selected granule bit
+        emitter.instruction("test r9b, r11b");                                  // require an allocation not already retired by a prior free
         emitter.instruction("jz __rt_heap_free_cache_small_duplicate");         // fail before accounting or free-list mutation
+        emitter.instruction("not r11d");                                        // invert the mask for the single clear below
+        emitter.instruction("and r9b, r11b");                                   // retire the exact payload base in the same bitmap visit
+        emitter.instruction("mov BYTE PTR [r8 + rdx], r9b");                    // publish the retired base before storage reuse
     } else {
         abi::emit_load_symbol_to_reg(emitter, "x12", "_web_heap_guard_enabled", 0);
         emitter.instruction("cbz x12, __rt_heap_free_web_guard_done");          // keep CLI frees on their established path
-        abi::emit_symbol_address(emitter, "x12", "_heap_buf");
-        emitter.instruction("sub x13, x0, x12");                                // derive the offset already bounded by heap_free's entry checks
+        emitter.instruction("sub x13, x0, x16");                                // derive the offset from heap_free's retained heap base
         emitter.instruction("tst x13, #7");                                     // require an exact aligned payload base
         emitter.instruction("b.ne __rt_heap_free_cache_small_duplicate");       // reject interior pointers before metadata retirement
-        emitter.instruction("lsr x14, x13, #6");                                // locate the bitmap byte covering this payload
+        emitter.instruction("lsr x15, x13, #6");                                // locate the bitmap byte covering this payload
         emitter.instruction("lsr x13, x13, #3");                                // express the offset in payload granules
         emitter.instruction("and x13, x13, #7");                                // select the payload marker within the byte
         abi::emit_symbol_address(emitter, "x12", "_heap_live_bases");
-        emitter.instruction("ldrb w14, [x12, x14]");                            // inspect allocator-owned identity metadata
-        emitter.instruction("lsr w14, w14, w13");                               // move the exact payload marker to the low bit
-        emitter.instruction("tbz w14, #0, __rt_heap_free_cache_small_duplicate"); // reject a retired allocation in constant time
+        emitter.instruction("mov w14, #1");                                     // build the exact payload-base mask
+        emitter.instruction("lsl w14, w14, w13");                               // move the mask to the selected granule bit
+        emitter.instruction("ldrb w13, [x12, x15]");                            // inspect allocator-owned identity metadata
+        emitter.instruction("tst w13, w14");                                    // require an allocation not already retired by a prior free
+        emitter.instruction("b.eq __rt_heap_free_cache_small_duplicate");       // reject a retired allocation in constant time
+        emitter.instruction("bic w13, w13, w14");                               // retire the exact payload base in the same bitmap visit
+        emitter.instruction("strb w13, [x12, x15]");                            // publish the retired base before storage reuse
     }
     emitter.label("__rt_heap_free_web_guard_done");
 }

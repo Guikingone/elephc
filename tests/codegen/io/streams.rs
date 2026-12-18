@@ -5156,6 +5156,21 @@ echo substr($req, 0, 19);
     assert_eq!(out, "GET /echo HTTP/1.0\r");
 }
 
+/// Verifies `file_get_contents()` runs a network read with the context argument active.
+#[test]
+fn test_file_get_contents_http_method_overrides_via_context() {
+    let (_server, port) = spawn_http_echo_server();
+    let out = compile_and_run(
+        &r#"<?php
+$context = stream_context_create(['http' => ['method' => 'POST']]);
+$req = file_get_contents("http://127.0.0.1:PHP_TEST_PORT/api", false, $context);
+echo substr($req, 0, 21);
+"#
+        .replace("PHP_TEST_PORT", &port.to_string()),
+    );
+    assert_eq!(out, "POST /api HTTP/1.0\r\nH");
+}
+
 /// Verifies compiled PHP output for fopen http method overrides via context.
 #[test]
 fn test_fopen_http_method_overrides_via_context() {

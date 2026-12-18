@@ -53,7 +53,7 @@ mod tests {
             &mut Default::default(),
             None,
         );
-        usage::collect(&injected).references("elephc_web_env_count")
+        usage::collect(&injected).references("__elephc_web_env_snapshot")
     }
 
     /// Environment-independent handlers avoid enumeration even with dynamic callbacks or probes.

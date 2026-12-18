@@ -25,6 +25,10 @@ pub(super) fn emit_candidate(emitter: &mut Emitter, protected: &str, direct: &st
 
 /// Preserves AAPCS64 inputs while authenticating an empty indexed array.
 fn emit_aarch64(emitter: &mut Emitter, protected: &str, direct: &str) {
+    // -- plain string storage release never invokes PHP code --
+    abi::emit_symbol_address(emitter, "x9", "__rt_heap_free_safe");
+    emitter.instruction("cmp x0, x9");                                          // only the plain heap-free callback has no PHP cleanup
+    emitter.instruction(&format!("b.eq {direct}"));                             // strings cannot run destructors or throw
     // -- authenticate the typed array callback before borrowing a header --
     abi::emit_symbol_address(emitter, "x9", "__rt_decref_array");
     emitter.instruction("cmp x0, x9");                                          // only the original typed indexed-array dispatcher has this proof
@@ -40,6 +44,8 @@ fn emit_aarch64(emitter: &mut Emitter, protected: &str, direct: &str) {
     emitter.instruction(&format!("b.hs {protected}"));                          // out-of-range values retain existing behavior
     emitter.instruction("ldr w10, [x1, #-12]");                                 // inspect the actual owner count without changing it
     emitter.instruction(&format!("cbz w10, {protected}"));                      // freed or collector-doomed storage is not admitted
+    emitter.instruction("cmp w10, #2");                                         // a shared array only decrements without running destructors
+    emitter.instruction(&format!("b.hs {direct}"));                             // shared owners cannot execute PHP cleanup hooks
     emitter.instruction("ldr w10, [x1, #-16]");                                 // borrow the allocated payload byte count
     emitter.instruction("cmp w10, #24");                                        // indexed arrays own a three-word header
     emitter.instruction(&format!("b.lo {protected}"));                          // short storage cannot qualify as an array
@@ -54,6 +60,10 @@ fn emit_aarch64(emitter: &mut Emitter, protected: &str, direct: &str) {
 
 /// Preserves System V inputs while authenticating an empty indexed array.
 fn emit_x86(emitter: &mut Emitter, protected: &str, direct: &str) {
+    // -- plain string storage release never invokes PHP code --
+    abi::emit_symbol_address(emitter, "r9", "__rt_heap_free_safe");
+    emitter.instruction("cmp rdi, r9");                                         // only the plain heap-free callback has no PHP cleanup
+    emitter.instruction(&format!("je {direct}"));                               // strings cannot run destructors or throw
     // -- validate the exact typed callback and managed header --
     abi::emit_symbol_address(emitter, "r9", "__rt_decref_array");
     emitter.instruction("cmp rdi, r9");                                         // only the typed indexed-array dispatcher qualifies here
@@ -68,6 +78,8 @@ fn emit_x86(emitter: &mut Emitter, protected: &str, direct: &str) {
     emitter.instruction(&format!("jae {protected}"));                           // out-of-range storage cannot qualify
     emitter.instruction("cmp DWORD PTR [rsi - 12], 0");                         // require a live real owner
     emitter.instruction(&format!("je {protected}"));                            // freed and collector-doomed blocks remain protected
+    emitter.instruction("cmp DWORD PTR [rsi - 12], 2");                         // a shared array only decrements without running destructors
+    emitter.instruction(&format!("jae {direct}"));                              // shared owners cannot execute PHP cleanup hooks
     emitter.instruction("cmp DWORD PTR [rsi - 16], 24");                        // require the complete indexed-array header
     emitter.instruction(&format!("jb {protected}"));                            // reject malformed short storage
     emitter.instruction("mov r10, QWORD PTR [rsi - 8]");                        // preserve the full stamped kind word for validation

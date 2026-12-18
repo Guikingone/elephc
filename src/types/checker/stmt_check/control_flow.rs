@@ -1526,6 +1526,7 @@ impl Checker {
                 normal_exit_proofs.extend(self.body_exit_proofs.take());
                 let try_tail = self.snapshot_flow_exit(env);
                 let mut normal_exits = Vec::new();
+                let mut unreachable_catch_exits = Vec::new();
                 if try_falls_through {
                     normal_exits.push(self.snapshot_flow_exit(env));
                 }
@@ -1555,6 +1556,9 @@ impl Checker {
                     if reachable && catch_falls_through {
                         normal_exits.push(self.snapshot_flow_exit(env));
                     } else if !reachable {
+                        if catch_falls_through {
+                            unreachable_catch_exits.push(self.snapshot_flow_exit(env));
+                        }
                         self.discard_finally_exits_after(&catch_exit_counts);
                         self.apply_finally_to_loop_exits(&catch_loop_counts, env, true);
                     }
@@ -1562,6 +1566,22 @@ impl Checker {
                 let falls_through = !normal_exits.is_empty();
                 if let Some(joined) = self.join_scoped_flow_snapshots(&normal_exits, &try_entry) {
                     self.restore_flow_snapshot(&joined, env);
+                } else if let Some(catch_joined) =
+                    self.join_scoped_flow_snapshots(&unreachable_catch_exits, &try_entry)
+                {
+                    // The try returns and every handler was pruned as non-throwing, so the
+                    // statements after the try are unreachable. They are still type-checked,
+                    // and a catch variable (or value the handler would have bound) has its
+                    // declared type there rather than vanishing from the restored entry state.
+                    self.restore_flow_snapshot(&try_entry, env);
+                    let bound = catch_joined.bound;
+                    for (name, ty) in catch_joined.views {
+                        if try_entry.views.contains_key(&name) || !bound.contains(&name) {
+                            continue;
+                        }
+                        env.insert(name.clone(), ty);
+                        self.definitely_bound_locals.insert(name);
+                    }
                 } else { self.restore_flow_snapshot(&try_entry, env); }
                 let function_exits = self.end_finally_region();
                 // The `finally` block runs between those bodies and the next statement.

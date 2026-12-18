@@ -383,6 +383,21 @@ var_dump(filter_input_array(INPUT_GET));
     );
 }
 
+/// The raw snapshot shares its request array until a superglobal write detaches it, so
+/// mutating `$_GET` after seeding leaves `filter_input()` on the original values.
+#[test]
+fn test_filter_input_snapshot_survives_superglobal_mutation() {
+    let out = compile_and_run(
+        r#"<?php
+__elephc_filter_seed_request(INPUT_GET, ["a" => "first"], "unsafe_raw", 0, false, true);
+$_GET["a"] = "changed";
+$_GET["b"] = "new";
+echo filter_input(INPUT_GET, "a"), ":", filter_input(INPUT_GET, "b") === null ? "null" : "set";
+"#,
+    );
+    assert_eq!(out, "first:null");
+}
+
 /// Verifies FILTER_THROW_ON_FAILURE and the Filter exception hierarchy.
 #[test]
 fn test_filter_throw_on_failure_matches_php() {

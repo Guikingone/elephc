@@ -1596,6 +1596,24 @@ echo "array_rand";
     assert!(!has_function(&program, "__elephc_array_rand"));
 }
 
+/// Verifies a first-class Intl callable roots the synthetic helper its wrapper calls.
+///
+/// The wrapper calls `__elephc_intl_grapheme_pos`, which has no direct AST reference in user
+/// code; without the prelude-helper edge the helper was pruned and codegen failed on an
+/// unrelated program that merely built a callable table.
+#[test]
+fn prune_keeps_intl_helper_for_first_class_callable() {
+    let source = r#"<?php
+function __elephc_intl_grapheme_pos(string $family, string $method, array $args): mixed { return false; }
+$find = grapheme_strpos(...);
+echo $find("abc", "b");
+"#;
+    let usage = scan_program(&parse(source));
+    assert!(usage.functions.contains(&php_symbol_key("__elephc_intl_grapheme_pos")));
+    let (program, _) = prune(source);
+    assert!(has_function(&program, "__elephc_intl_grapheme_pos"));
+}
+
 /// Verifies explicitly marked compiler-owned closure dispatch does not pin sibling methods.
 #[test]
 fn prune_ignores_internal_prelude_closure_dispatch_hazard() {

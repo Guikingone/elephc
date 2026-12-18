@@ -61,13 +61,24 @@ fn emit_append(e: &mut Emitter, name: &str, vector: &str, bit: u32, header: bool
     let prefix = format!("__rt_gc_candidate_{name}");
     let done = format!("{prefix}_done");
     let ready = format!("{prefix}_ready");
+    let body = format!("{prefix}_body");
     e.blank();
     e.comment(&format!("--- runtime: gc_candidate_{name} ---"));
     e.label_global(&prefix);
     abi::emit_frame_prologue(e, 32);
     save(e, 0);
-    abi::emit_call_label(e, "__rt_gc_candidate_live");
-    abi::emit_branch_if_int_result_zero(e, &done);
+    if name != "queue" {
+        // Decref helpers queue a block that just kept another owner, so its live identity is
+        // already established; validating it again in the bitmap was pure per-release overhead.
+        abi::emit_call_label(e, "__rt_gc_candidate_live");
+        abi::emit_branch_if_int_result_zero(e, &done);
+        abi::emit_jump(e, &body);
+        let known = format!("{prefix}_known");
+        e.label_global(&known);
+        abi::emit_frame_prologue(e, 32);
+        save(e, 0);
+    }
+    e.label(&body);
     op(e, "ldr x9, [x0, #-8]", "mov r10, QWORD PTR [rax - 8]", "inspect kind and membership before appending a graph identity");
     if name == "seed" {
         op(e, &format!("tbnz x9, #20, {done}"), "test r10, 0x100000", "test whether a real worker root already proves liveness");
@@ -100,7 +111,7 @@ fn emit_append(e: &mut Emitter, name: &str, vector: &str, bit: u32, header: bool
         op(e, "ldr x9, [x0, #-8]", "test DWORD PTR [rax - 8], 0x20000", "deduplicate the active snapshot before any cached-path work");
         op(e, &format!("tbnz x9, #17, {done}"), &format!("jnz {done}"), "an already selected member needs no repeated proof validation");
         save(e, 8);
-        abi::emit_call_label(e, "__rt_gc_proof_valid");
+        abi::emit_call_label(e, "__rt_gc_proof_valid_known");
         abi::emit_branch_if_int_result_nonzero(e, &done);
         restore(e, 8);
     }
@@ -148,9 +159,97 @@ fn emit_note(e: &mut Emitter) {
     e.blank();
     e.comment("--- runtime: gc_note_candidate ---");
     e.label_global("__rt_gc_note_candidate");
-    load(e, "x9", "r10", "_gc_candidates_enabled");
-    op(e, "cbz x9, __rt_gc_note_candidate_return", "test r10, r10", "test whether application candidate tracking is active");
-    if e.target.arch == Arch::X86_64 { op(e, "", "jz __rt_gc_note_candidate_return", "keep legacy decrements outside queue maintenance"); }
+    match e.target.arch {
+        Arch::AArch64 => {
+            abi::emit_symbol_address(e, "x9", "_gc_candidates_enabled");
+            e.instruction("ldr x9, [x9]");                                       // read whether application candidate tracking is active
+            e.instruction("cbz x9, __rt_gc_note_candidate_return");              // legacy programs skip candidate bookkeeping
+            e.instruction("ldr x9, [x0, #-8]");                                  // inspect the allocation's kind and pending marker
+            e.instruction("tbnz x9, #31, __rt_gc_note_candidate_return");         // an already queued identity needs no second slot
+            e.instruction("and w10, w9, #0xff");                                 // isolate the physical allocation kind
+            e.instruction("cmp w10, #2");                                        // arrays and hashes start at kind two
+            e.instruction("b.lo __rt_gc_note_candidate_return");                 // scalar and string storage cannot form cycles
+            e.instruction("cmp w10, #5");                                        // boxed values end the ordinary container range
+            e.instruction("b.ls __rt_gc_note_candidate_container");              // hashes, objects, boxes and arrays share the container check
+            e.instruction("cmp w10, #8");                                        // managed reference cells own graph children
+            e.instruction("b.eq __rt_gc_note_candidate_kind_ok");                // accept reference cells
+            e.instruction("cmp w10, #9");                                        // callable descriptors own capture graphs
+            e.instruction("b.eq __rt_gc_note_candidate_kind_ok");                // accept callable descriptors
+            e.instruction("b __rt_gc_note_candidate_return");                    // unsupported allocation shapes stay unqueued
+            e.label("__rt_gc_note_candidate_container");
+            e.instruction("cmp w10, #2");                                        // does this container need its element descriptor checked?
+            e.instruction("b.ne __rt_gc_note_candidate_kind_ok");                // hashes, objects and boxes are accepted directly
+            e.instruction("ubfx w10, w9, #8, #7");                               // isolate the array's packed element descriptor
+            e.instruction("cmp w10, #4");                                        // scalar and string arrays cannot own graph children
+            e.instruction("b.lo __rt_gc_note_candidate_return");                 // skip arrays that cannot participate in cycles
+            e.instruction("cmp w10, #10");                                       // callable arrays own descriptor nodes
+            e.instruction("b.eq __rt_gc_note_candidate_kind_ok");                // accept callable arrays
+            e.instruction("cmp w10, #7");                                        // bound the supported graph-bearing element descriptors
+            e.instruction("b.hi __rt_gc_note_candidate_return");                 // exclude unknown element representations
+            e.label("__rt_gc_note_candidate_kind_ok");
+            load(e, "x9", "r10", "_gc_candidates_roots_count");
+            load(e, "x10", "r11", "_gc_candidates_roots_capacity");
+            e.instruction("cmp x9, x10");                                        // is there room in the pending-root vector?
+            e.instruction("b.hs __rt_gc_note_candidate_slow");                   // grow the vector through the full preserving path
+            load(e, "x10", "r11", "_gc_candidates_roots");
+            e.instruction("add x10, x10, x9, lsl #3");                           // address the next pending-root slot
+            e.instruction("str x0, [x10]");                                      // publish the payload in the pending-root vector
+            abi::emit_symbol_address(e, "x9", "_gc_candidates_roots_count");
+            e.instruction("ldr x10, [x9]");                                      // reload the published vector length
+            e.instruction("add x10, x10, #1");                                   // account for the appended identity
+            e.instruction("str x10, [x9]");                                      // publish the grown vector length
+            e.instruction("ldr x9, [x0, #-8]");                                  // reload the allocation kind word
+            e.instruction("orr x9, x9, #0x80000000");                            // claim pending-root membership on this allocation
+            e.instruction("str x9, [x0, #-8]");                                  // publish the pending marker
+            e.instruction("b __rt_gc_note_candidate_return");                    // return without saving any caller register
+        }
+        Arch::X86_64 => {
+            abi::emit_symbol_address(e, "r10", "_gc_candidates_enabled");
+            e.instruction("mov r10, QWORD PTR [r10]");                           // read whether application candidate tracking is active
+            e.instruction("test r10, r10");                                      // test whether candidate bookkeeping is enabled
+            e.instruction("jz __rt_gc_note_candidate_return");                   // legacy programs skip candidate bookkeeping
+            e.instruction("mov r10, QWORD PTR [rax - 8]");                       // inspect the allocation's kind and pending marker
+            e.instruction("test r10d, 0x80000000");                              // is this identity already queued?
+            e.instruction("jnz __rt_gc_note_candidate_return");                  // an already queued identity needs no second slot
+            e.instruction("mov r11d, r10d");                                     // preserve the kind word while isolating its low byte
+            e.instruction("and r11d, 0xff");                                     // isolate the physical allocation kind
+            e.instruction("cmp r11d, 2");                                        // arrays and hashes start at kind two
+            e.instruction("jb __rt_gc_note_candidate_return");                   // scalar and string storage cannot form cycles
+            e.instruction("cmp r11d, 5");                                        // boxed values end the ordinary container range
+            e.instruction("jbe __rt_gc_note_candidate_container");               // hashes, objects, boxes and arrays share the container check
+            e.instruction("cmp r11d, 8");                                        // managed reference cells own graph children
+            e.instruction("je __rt_gc_note_candidate_kind_ok");                  // accept reference cells
+            e.instruction("cmp r11d, 9");                                        // callable descriptors own capture graphs
+            e.instruction("je __rt_gc_note_candidate_kind_ok");                  // accept callable descriptors
+            e.instruction("jmp __rt_gc_note_candidate_return");                  // unsupported allocation shapes stay unqueued
+            e.label("__rt_gc_note_candidate_container");
+            e.instruction("cmp r11d, 2");                                        // does this container need its element descriptor checked?
+            e.instruction("jne __rt_gc_note_candidate_kind_ok");                 // hashes, objects and boxes are accepted directly
+            e.instruction("mov r11d, r10d");                                     // preserve the kind word before reading its descriptor
+            e.instruction("shr r11d, 8");                                        // move the packed element descriptor into the low bits
+            e.instruction("and r11d, 0x7f");                                     // drop array flags from the element descriptor
+            e.instruction("cmp r11d, 4");                                        // scalar and string arrays cannot own graph children
+            e.instruction("jb __rt_gc_note_candidate_return");                   // skip arrays that cannot participate in cycles
+            e.instruction("cmp r11d, 10");                                       // callable arrays own descriptor nodes
+            e.instruction("je __rt_gc_note_candidate_kind_ok");                  // accept callable arrays
+            e.instruction("cmp r11d, 7");                                        // bound the supported graph-bearing element descriptors
+            e.instruction("ja __rt_gc_note_candidate_return");                   // exclude unknown element representations
+            e.label("__rt_gc_note_candidate_kind_ok");
+            abi::emit_symbol_address(e, "r10", "_gc_candidates_roots_count");
+            e.instruction("mov r10, QWORD PTR [r10]");                           // load the pending-root vector length
+            abi::emit_symbol_address(e, "r11", "_gc_candidates_roots_capacity");
+            e.instruction("cmp r10, QWORD PTR [r11]");                           // is there room in the pending-root vector?
+            e.instruction("jae __rt_gc_note_candidate_slow");                    // grow the vector through the full preserving path
+            abi::emit_symbol_address(e, "r11", "_gc_candidates_roots");
+            e.instruction("lea r11, [r11 + r10 * 8]");                           // address the next pending-root slot
+            e.instruction("mov QWORD PTR [r11], rax");                           // publish the payload in the pending-root vector
+            abi::emit_symbol_address(e, "r11", "_gc_candidates_roots_count");
+            e.instruction("add QWORD PTR [r11], 1");                             // account for the appended identity
+            e.instruction("or DWORD PTR [rax - 8], 0x80000000");                 // claim pending-root membership on this allocation
+            e.instruction("jmp __rt_gc_note_candidate_return");                  // return without saving any caller register
+        }
+    }
+    e.label("__rt_gc_note_candidate_slow");
     abi::emit_frame_prologue(e, 160);
     // -- preserve the decrement caller around bookkeeping --
     let registers: Vec<String> = if e.target.arch == Arch::AArch64 {

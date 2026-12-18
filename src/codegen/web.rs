@@ -371,9 +371,8 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     // php-src frees the last error at request shutdown (`php_free_request_globals`).
     abi::emit_call_label(emitter, "__rt_error_clear_last");
     abi::emit_call_label(emitter, "__rt_diag_reset");
-    // php drops the previous request's last diagnostic and its run-time class aliases at request
-    // shutdown. Both records outlive the arena wipe (libc copies, a table of arena pointers).
-    abi::emit_call_label(emitter, "__rt_last_error_clear");
+    // php drops the previous request's run-time class aliases at request shutdown; the alias
+    // table outlives the arena wipe, so it is released here by name.
     if super::frame::module_calls_runtime_fn(module, |id| *id == RuntimeFnId::ClassAlias) {
         abi::emit_call_label(emitter, "__rt_class_alias_release");
     }

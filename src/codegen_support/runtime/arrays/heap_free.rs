@@ -93,11 +93,11 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     if mbstring {
         // -- string identity belongs to the child buffer, never its Mixed wrapper --
         emitter.instruction("ldr w9, [x0, #-8]");                               // inspect the validated allocation kind and identity flag after eval observers retire
+        emitter.instruction(&format!("tst w9, #{}", crate::codegen_support::sentinels::MBSTRING_IDENTITY_TRACKED)); // does this allocation carry native string identity metadata?
+        emitter.instruction("b.eq __rt_heap_free_mbstring_done");               // untracked strings skip the full bridge callback
         emitter.instruction("and w10, w9, #0xff");                              // isolate the top-level heap kind from header flags
         emitter.instruction("cmp w10, #5");                                     // a Mixed wrapper cannot be a native string identity owner
         emitter.instruction("b.eq __rt_heap_free_mbstring_done");               // let the separately owned string child retire its own identity
-        emitter.instruction(&format!("tst w9, #{}", crate::codegen_support::sentinels::MBSTRING_IDENTITY_TRACKED)); // does this allocation carry native string identity metadata?
-        emitter.instruction("b.eq __rt_heap_free_mbstring_done");               // untracked strings skip the full bridge callback
         emitter.instruction("stp x0, x30, [sp, #-16]!");                        // preserve the freed pointer and caller return address across the metadata callback
         emitter.instruction("bl __rt_mbstring_ini_forget");                     // retire the string identity before allocator reuse
         emitter.instruction("ldp x0, x30, [sp], #16");                          // restore the frameless allocator's input and original return address
@@ -113,7 +113,10 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("ldp x0, x30, [sp], #16");                              // restore the freed pointer and caller return address after validation
     emitter.label("__rt_heap_free_debug_checked");
 
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x11", "_web_heap_guard_enabled", 0);
+    emitter.instruction("cbnz x11, __rt_heap_free_live_base_done");             // the web guard already retired this exact base bit
     super::heap_live_bases::emit_update(emitter, false);
+    emitter.label("__rt_heap_free_live_base_done");
     // -- compute header address and block end --
     emitter.instruction("sub x9, x0, #16");                                     // x9 = header address (block_size lives here)
     emitter.instruction("ldr w11, [x9]");                                       // x11 = block size (32-bit, zero-extends)
@@ -121,9 +124,9 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     // Nothing else reads the refcount here: free clears it and moves on, so releasing a block
     // another value still holds is silent, and the block comes back out of the free list to a
     // second owner. Reading it first names the caller that got it wrong.
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x16", "_heap_debug_enabled");
-    emitter.instruction("ldr x16, [x16]");                                      // load the heap-debug enabled flag
-    emitter.instruction("cbz x16, __rt_heap_free_live_checked");                // skip the owner check outside heap-debug
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x17", "_heap_debug_enabled");
+    emitter.instruction("ldr x17, [x17]");                                      // load the heap-debug enabled flag once for owner checks, poisoning and bin marks
+    emitter.instruction("cbz x17, __rt_heap_free_poison_done");                 // skip both debug checks when heap-debug mode is disabled
     emitter.instruction("ldr w16, [x9, #4]");                                   // load the refcount the caller is freeing through
     emitter.instruction("and w16, w16, #0x7fffffff");                           // drop the destruction-in-progress flag a destructor leaves set
     emitter.instruction("cmp w16, #1");                                         // does another owner still hold this block?
@@ -132,9 +135,6 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction(&format!("mov x2, #{}", live_free_msg.len()));          // pass the exact live-free debug message length
     emitter.instruction("b __rt_heap_debug_fail");                              // report the premature free and terminate immediately
     emitter.label("__rt_heap_free_live_checked");
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x16", "_heap_debug_enabled");
-    emitter.instruction("ldr x16, [x16]");                                      // load the heap-debug enabled flag
-    emitter.instruction("cbz x16, __rt_heap_free_poison_done");                 // skip freed-block poisoning when heap-debug mode is disabled
     emitter.instruction("mov x12, x0");                                         // start poisoning at the beginning of the user payload
     emitter.instruction("add x13, x0, x11");                                    // compute the end of the user payload
     emitter.instruction("mov w14, #0xA5");                                      // use a recognizable freed-memory poison byte pattern
@@ -179,9 +179,7 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_heap_small_bins");
     emitter.instruction("add x10, x10, x11");                                   // the head for payload n lives at offset n - 8
     emitter.instruction("sub x10, x10, #8");                                    // x10 = address of this size class's bin head
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x16", "_heap_debug_enabled");
-    emitter.instruction("ldr x16, [x16]");                                      // load the heap-debug enabled flag
-    emitter.instruction("cbz x16, __rt_heap_free_cache_small_insert");          // normal web frees already passed the exact live-base guard
+    emitter.instruction("cbz x17, __rt_heap_free_cache_small_insert");          // normal web frees already passed the exact live-base guard
     emitter.label("__rt_heap_free_cache_small_guarded");
     crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_heap_buf");
     emitter.instruction("sub x13, x9, x12");                                    // x13 = header offset from the heap base
@@ -211,7 +209,8 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("ldr x12, [x10]");                                      // x12 = current small-bin head before insertion
     emitter.instruction("str x12, [x9, #16]");                                  // cached_block->next = previous small-bin head
     emitter.instruction("str x9, [x10]");                                       // publish the freed block as the new head of the selected bin
-    emitter.instruction("b __rt_heap_free_post_validate");                      // finish through the common debug validation and free counting path
+    emitter.instruction("cbz x17, __rt_heap_free_count");                       // normal web frees skip the debug validation pass
+    emitter.instruction("b __rt_heap_free_post_validate");                      // finish through the common debug validation path
 
     // -- larger blocks still use the ordered free list for coalescing --
     emitter.label("__rt_heap_free_insert");
@@ -312,9 +311,7 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
 
     // -- debug mode: validate the free list after mutation --
     emitter.label("__rt_heap_free_post_validate");
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x16", "_heap_debug_enabled");
-    emitter.instruction("ldr x16, [x16]");                                      // load the heap-debug enabled flag
-    emitter.instruction("cbz x16, __rt_heap_free_count");                       // skip validation when heap-debug mode is disabled
+    emitter.instruction("cbz x17, __rt_heap_free_count");                       // skip validation when heap-debug mode is disabled
     emitter.instruction("stp x0, x30, [sp, #-16]!");                            // preserve the freed pointer and caller return address before nested validation
     emitter.instruction("bl __rt_heap_debug_validate_free_list");               // verify the free list after insertion, coalescing, and tail trimming
     emitter.instruction("ldp x0, x30, [sp], #16");                              // restore the freed pointer and caller return address after validation
@@ -447,25 +444,29 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
     if mbstring {
         // -- string identity belongs to the child buffer, never its Mixed wrapper --
         emitter.instruction("mov r10d, DWORD PTR [rax - 8]");                   // inspect the validated allocation kind and identity flag after eval observers retire
+        emitter.instruction(&format!("test r10d, 0x{:x}", crate::codegen_support::sentinels::MBSTRING_IDENTITY_TRACKED)); // does this allocation carry native string identity metadata?
+        emitter.instruction("jz __rt_heap_free_mbstring_done");                 // untracked strings skip the full bridge callback
         emitter.instruction("and r10d, 0xff");                                  // isolate the top-level heap kind from header flags
         emitter.instruction("cmp r10d, 5");                                     // a Mixed wrapper cannot be a native string identity owner
         emitter.instruction("je __rt_heap_free_mbstring_done");                 // let the separately owned string child retire its own identity
-        emitter.instruction(&format!("test DWORD PTR [rax - 8], 0x{:x}", crate::codegen_support::sentinels::MBSTRING_IDENTITY_TRACKED)); // does this allocation carry native string identity metadata?
-        emitter.instruction("jz __rt_heap_free_mbstring_done");                 // untracked strings skip the full bridge callback
         emitter.instruction("sub rsp, 8");                                      // align the identity-retirement call from the frameless entry
         emitter.instruction("call __rt_mbstring_ini_forget");                   // retire the string identity before allocator reuse
         emitter.instruction("add rsp, 8");                                      // restore the allocator's entry stack
         emitter.label("__rt_heap_free_mbstring_done");
     }
 
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r10", "_web_heap_guard_enabled", 0);
+    emitter.instruction("test r10, r10");                                       // did the web guard already retire this exact base bit?
+    emitter.instruction("jnz __rt_heap_free_live_base_done");                   // skip the second bitmap visit for web frees
     super::heap_live_bases::emit_update(emitter, false);
+    emitter.label("__rt_heap_free_live_base_done");
     emitter.instruction("lea r9, [rax - 16]");                                  // recover the internal block header address from the user payload pointer
     emitter.instruction("mov r11d, DWORD PTR [r9]");                            // load the block payload size from the uniform heap header before releasing it
     // -- heap-debug: a block with owners left must not be freed (see the AArch64 arm) --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_debug_enabled");
-    emitter.instruction("mov r8, QWORD PTR [r8]");                              // load the heap-debug enabled flag
-    emitter.instruction("test r8, r8");                                         // is heap-debug mode active?
-    emitter.instruction("jz __rt_heap_free_live_checked");                      // skip the owner check outside heap-debug
+    crate::codegen_support::abi::emit_symbol_address(emitter, "rdi", "_heap_debug_enabled");
+    emitter.instruction("mov rdi, QWORD PTR [rdi]");                            // load the heap-debug enabled flag once for owner checks, poisoning and bin marks
+    emitter.instruction("test rdi, rdi");                                       // is heap-debug mode active?
+    emitter.instruction("jz __rt_heap_free_poison_done");                       // skip both debug checks when heap-debug mode is disabled
     emitter.instruction("mov esi, DWORD PTR [r9 + 4]");                         // load the refcount the caller is freeing through
     emitter.instruction("and esi, 0x7fffffff");                                 // drop the destruction-in-progress flag a destructor leaves set
     emitter.instruction("cmp esi, 1");                                          // does another owner still hold this block?
@@ -474,10 +475,6 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
     emitter.instruction(&format!("mov rdx, {}", live_free_msg.len()));          // pass the exact live-free debug message length
     emitter.instruction("jmp __rt_heap_debug_fail");                            // report the premature free and terminate immediately
     emitter.label("__rt_heap_free_live_checked");
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_debug_enabled");
-    emitter.instruction("mov r8, QWORD PTR [r8]");                              // reload the heap-debug enabled flag before optional payload poisoning
-    emitter.instruction("test r8, r8");                                         // should the x86_64 heap runtime poison freed payload bytes?
-    emitter.instruction("jz __rt_heap_free_poison_done");                       // skip payload poisoning entirely when heap-debug mode is disabled
     emitter.instruction("mov rcx, rax");                                        // start poisoning at the first user payload byte
     emitter.instruction("lea rdx, [rax + r11]");                                // compute the end of the user payload for the poison loop
     emitter.instruction("mov esi, 0xa5");                                       // use the recognizable freed-memory poison byte pattern
@@ -520,9 +517,7 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
     emitter.instruction("ja __rt_heap_free_insert");                            // larger payloads still use the ordered coalescing free list
     crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_small_bins");
     emitter.instruction("lea r10, [r10 + r11 - 8]");                            // r10 = this size class's bin head (payload n at offset n - 8)
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_debug_enabled");
-    emitter.instruction("mov r8, QWORD PTR [r8]");                              // reload the heap-debug enabled flag before checking cached-bin duplicates
-    emitter.instruction("test r8, r8");                                         // is heap-debug duplicate detection enabled?
+    emitter.instruction("test rdi, rdi");                                       // is heap-debug duplicate detection enabled?
     emitter.instruction("jz __rt_heap_free_cache_small_insert");                // normal web frees already passed the exact live-base guard
     emitter.label("__rt_heap_free_cache_small_guarded");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_buf");
@@ -552,6 +547,8 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
     emitter.instruction("mov rdx, QWORD PTR [r10]");                            // load the previous cached head for this small-bin size class
     emitter.instruction("mov QWORD PTR [r9 + 16], rdx");                        // splice the freed block onto the front of the selected small-bin chain
     emitter.instruction("mov QWORD PTR [r10], r9");                             // publish the freed block as the new small-bin head
+    emitter.instruction("test rdi, rdi");                                       // did the guarded path retain a nonzero debug flag?
+    emitter.instruction("jz __rt_heap_free_count");                             // normal web frees skip the post-mutation validation pass
     emitter.instruction("jmp __rt_heap_free_post_validate");                    // finish through the shared post-mutation validation and free-counting path
 
     // -- larger blocks still use the ordered free list for coalescing --

@@ -131,7 +131,7 @@ fn emit_prepare(e: &mut Emitter) {
     if e.target.arch == Arch::X86_64 { op(e, "", "jnc __rt_gc_prepare_root_next", "skip identities that no longer belong to this pending set"); }
     op(e, "bic x9, x9, #0x80000000", "and DWORD PTR [rax - 8], 0x7fffffff", "retire pending membership before seeding the forward closure");
     if e.target.arch == Arch::AArch64 { op(e, "str x9, [x0, #-8]", "", "publish the cleared pending marker before nested work"); }
-    abi::emit_call_label(e, "__rt_gc_candidate_seed");
+    abi::emit_call_label(e, "__rt_gc_candidate_seed_known");
     e.label("__rt_gc_prepare_root_next");
     increment_slot(e, 8);
     abi::emit_jump(e, "__rt_gc_prepare_root_loop");

@@ -1414,7 +1414,6 @@ fn backend_gap_arity_helper(builtin: &str, argc: usize) -> Option<&'static str> 
         ("passthru", 2) => crate::exec_prelude::PASSTHRU_FULL_NAME,
         ("fputcsv", 5..=6) => crate::csv_prelude::FPUTCSV_FULL_NAME,
         ("fgetcsv", 4..=5) => crate::csv_prelude::FGETCSV_FULL_NAME,
-        ("escapeshellarg", 1) => crate::backend_gap_prelude::ESCAPESHELLARG_NAME,
         ("cli_set_process_title" | "setproctitle", 1) => {
             crate::backend_gap_prelude::CLI_SET_PROCESS_TITLE_NAME
         }

@@ -48,10 +48,25 @@ pub fn emit_mixed_unbox(emitter: &mut Emitter) {
     emitter.label("__rt_mixed_unbox_loop");
     emitter.instruction("mov x10, x0");                                         // preserve the current mixed cell pointer while inspecting its tag
     emitter.instruction("ldr x9, [x0]");                                        // x9 = boxed payload tag
+    emitter.instruction("cmp x9, #4");                                          // scalars (tags 0-3) need no container null normalization
+    emitter.instruction("b.lo __rt_mixed_unbox_scalar");                        // the scalar hot path loads and returns the payload triple
+    emitter.instruction("cmp x9, #6");                                          // arrays, hashes and objects occupy tags 4 through 6
+    emitter.instruction("b.hi __rt_mixed_unbox_not_container");                 // other tags take the wrapper and marker paths
+    emitter.instruction("mov x0, x9");                                          // return the concrete container tag in x0
+    emitter.instruction("ldr x1, [x10, #8]");                                   // return the concrete payload low word in x1
+    emitter.instruction("ldr x2, [x10, #16]");                                  // return the concrete payload high word in x2
+    emit_branch_if_null_container(emitter, "x1", "x9", "__rt_mixed_unbox_null"); // legacy container-shaped boxes with null payloads unbox as null
+    emitter.instruction("ret");                                                 // return the unboxed payload triple
+    emitter.label("__rt_mixed_unbox_scalar");
+    emitter.instruction("mov x0, x9");                                          // return the concrete scalar runtime tag in x0
+    emitter.instruction("ldr x1, [x10, #8]");                                   // return the concrete payload low word in x1
+    emitter.instruction("ldr x2, [x10, #16]");                                  // return the concrete payload high word in x2
+    emitter.instruction("ret");                                                 // scalar payloads preserve sentinel-colliding integer bit patterns
+    emitter.label("__rt_mixed_unbox_not_container");
     emitter.instruction("cmp x9, #7");                                          // does this mixed box wrap another mixed value?
     emitter.instruction("b.eq __rt_mixed_unbox_nested");                        // peel the nested wrapper
-    emitter.instruction("cmp x9, #12");                                         // every scalar and container tag sits below the marker tags
-    emitter.instruction("b.lo __rt_mixed_unbox_done");                          // the hot path stops after four instructions
+    emitter.instruction("cmp x9, #12");                                         // every remaining scalar and marker tag sits at or above 12
+    emitter.instruction("b.lo __rt_mixed_unbox_done");                          // tags 8-11 load and return the payload triple directly
     emitter.instruction(&format!("cmp x9, #{}", ARRAY_GLOBAL_REF_CELL_TAG));    // is this an array element that owns a global reference?
     emitter.instruction("b.eq __rt_mixed_unbox_ref");                           // read the referenced value, never the marker
     emitter.instruction(&format!("cmp x9, #{}", ARRAY_LOCAL_REF_CELL_TAG));     // is this an array element that owns a local reference?
@@ -86,6 +101,7 @@ pub fn emit_mixed_unbox(emitter: &mut Emitter) {
     emitter.instruction("mov x0, x9");                                          // return the concrete runtime tag in x0
     emitter.instruction("ldr x1, [x10, #8]");                                   // return the concrete payload low word in x1
     emitter.instruction("ldr x2, [x10, #16]");                                  // return the concrete payload high word in x2
+    emitter.instruction("ret");                                                 // other heap tags are not null-container encodings
     emitter.label("__rt_mixed_unbox_check");
     emitter.instruction("cmp x0, #4");                                          // only container-shaped tags can encode null in their payload pointer
     emitter.instruction("b.lt __rt_mixed_unbox_return");                        // scalar payloads preserve sentinel-colliding integer bit patterns
@@ -139,10 +155,25 @@ fn emit_mixed_unbox_linux_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_mixed_unbox_loop");
     emitter.instruction("mov r10, rax");                                        // preserve the current mixed cell pointer while inspecting its tag
     emitter.instruction("mov r11, QWORD PTR [rax]");                            // r11 = boxed payload tag
+    emitter.instruction("cmp r11, 4");                                          // scalars (tags 0-3) need no container null normalization
+    emitter.instruction("jb __rt_mixed_unbox_scalar");                          // the scalar hot path loads and returns the payload triple
+    emitter.instruction("cmp r11, 6");                                          // arrays, hashes and objects occupy tags 4 through 6
+    emitter.instruction("ja __rt_mixed_unbox_not_container");                   // other tags take the wrapper and marker paths
+    emitter.instruction("mov rax, r11");                                        // return the concrete container tag in rax
+    emitter.instruction("mov rdi, QWORD PTR [r10 + 8]");                        // return the concrete payload low word in rdi
+    emitter.instruction("mov rdx, QWORD PTR [r10 + 16]");                       // return the concrete payload high word in rdx
+    emit_branch_if_null_container(emitter, "rdi", "r11", "__rt_mixed_unbox_null"); // legacy container-shaped boxes with null payloads unbox as null
+    emitter.instruction("ret");                                                 // return the unboxed payload triple
+    emitter.label("__rt_mixed_unbox_scalar");
+    emitter.instruction("mov rax, r11");                                        // return the concrete scalar runtime tag in rax
+    emitter.instruction("mov rdi, QWORD PTR [r10 + 8]");                        // return the concrete payload low word in rdi
+    emitter.instruction("mov rdx, QWORD PTR [r10 + 16]");                       // return the concrete payload high word in rdx
+    emitter.instruction("ret");                                                 // scalar payloads preserve sentinel-colliding integer bit patterns
+    emitter.label("__rt_mixed_unbox_not_container");
     emitter.instruction("cmp r11, 7");                                          // does this mixed box wrap another mixed value?
     emitter.instruction("je __rt_mixed_unbox_nested");                          // peel the nested wrapper
-    emitter.instruction("cmp r11, 12");                                         // every scalar and container tag sits below the marker tags
-    emitter.instruction("jb __rt_mixed_unbox_done");                            // the hot path stops after four instructions
+    emitter.instruction("cmp r11, 12");                                         // every remaining scalar and marker tag sits at or above 12
+    emitter.instruction("jb __rt_mixed_unbox_done");                            // tags 8-11 load and return the payload triple directly
     emitter.instruction(&format!("cmp r11, {}", ARRAY_GLOBAL_REF_CELL_TAG));    // is this an array element that owns a global reference?
     emitter.instruction("je __rt_mixed_unbox_ref");                             // read the referenced value, never the marker
     emitter.instruction(&format!("cmp r11, {}", ARRAY_LOCAL_REF_CELL_TAG));     // is this an array element that owns a local reference?
@@ -177,6 +208,7 @@ fn emit_mixed_unbox_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, r11");                                        // return the concrete runtime tag in rax
     emitter.instruction("mov rdi, QWORD PTR [r10 + 8]");                        // return the concrete payload low word in rdi
     emitter.instruction("mov rdx, QWORD PTR [r10 + 16]");                       // return the concrete payload high word in rdx
+    emitter.instruction("ret");                                                 // other heap tags are not null-container encodings
     emitter.label("__rt_mixed_unbox_check");
     emitter.instruction("cmp rax, 4");                                          // only container-shaped tags can encode null in their payload pointer
     emitter.instruction("jl __rt_mixed_unbox_return");                          // scalar payloads preserve sentinel-colliding integer bit patterns

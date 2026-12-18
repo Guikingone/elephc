@@ -137,21 +137,19 @@ pub fn emit_mixed_from_value(emitter: &mut Emitter) {
     emitter.label("__rt_mixed_from_value_dispatch");
     emitter.instruction("cmp x0, #1");                                          // does this mixed payload hold a string?
     emitter.instruction("b.eq __rt_mixed_from_value_string");                   // strings must be persisted for the boxed owner
-    emitter.instruction("cmp x0, #4");                                          // does this mixed payload hold an indexed array?
-    emitter.instruction("b.eq __rt_mixed_from_value_retain");                   // refcounted child pointers must be retained for the boxed owner
-    emitter.instruction("cmp x0, #5");                                          // does this mixed payload hold an associative array?
-    emitter.instruction("b.eq __rt_mixed_from_value_retain");                   // refcounted child pointers must be retained for the boxed owner
-    emitter.instruction("cmp x0, #6");                                          // does this mixed payload hold an object?
-    emitter.instruction("b.eq __rt_mixed_from_value_retain");                   // refcounted child pointers must be retained for the boxed owner
-    emitter.instruction("cmp x0, #7");                                          // does this mixed payload hold another mixed cell?
-    emitter.instruction("b.eq __rt_mixed_from_value_retain");                   // nested mixed cells must also be retained
-    emitter.instruction("cmp x0, #10");                                         // does this mixed payload hold a callable descriptor?
+    emitter.instruction("cmp x0, #4");                                          // scalar tags 0, 2, 3 and null 8 need no ownership work
+    emitter.instruction("b.lo __rt_mixed_from_value_alloc");                    // scalars can be boxed without additional retention
+    emitter.instruction("cmp x0, #7");                                          // arrays, hashes, objects and nested Mixed cells own children
+    emitter.instruction("b.ls __rt_mixed_from_value_retain");                   // refcounted child pointers must be retained for the boxed owner
+    emitter.instruction("cmp x0, #8");                                          // canonical boxed null owns no child
+    emitter.instruction("b.eq __rt_mixed_from_value_alloc");                    // null can be boxed without additional retention
+    emitter.instruction("cmp x0, #9");                                          // does this mixed payload hold a PHP resource?
+    emitter.instruction("b.eq __rt_mixed_from_value_resource");                 // resources need a display id bound before they can be shown
+    emitter.instruction("cmp x0, #10");                                         // callable descriptors and managed reference cells own children
     emitter.instruction("b.eq __rt_mixed_from_value_retain");                   // callable descriptors are retained for the boxed owner
     emitter.instruction("cmp x0, #11");                                         // does this mixed payload hold a managed reference cell?
     emitter.instruction("b.eq __rt_mixed_from_value_retain");                   // boxed references retain their cell ownership share
-    emitter.instruction("cmp x0, #9");                                          // does this mixed payload hold a PHP resource?
-    emitter.instruction("b.eq __rt_mixed_from_value_resource");                 // resources need a display id bound before they can be shown
-    emitter.instruction("b __rt_mixed_from_value_alloc");                       // scalars can be boxed without additional retention
+    emitter.instruction("b __rt_mixed_from_value_alloc");                       // remaining tags box without additional retention
 
     emitter.label("__rt_mixed_from_value_resource");
     emitter.instruction("cmp x2, #2");                                          // resource kind 2 = the raw incremental-hash context
@@ -344,21 +342,19 @@ fn emit_mixed_from_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_mixed_from_value_dispatch");
     emitter.instruction("cmp rax, 1");                                          // detect string payloads that need their own owned copy inside the mixed box
     emitter.instruction("je __rt_mixed_from_value_string");                     // strings must be persisted so the mixed cell owns a stable payload
-    emitter.instruction("cmp rax, 4");                                          // detect indexed arrays that participate in refcounted ownership
-    emitter.instruction("je __rt_mixed_from_value_retain");                     // retain indexed arrays before storing them inside the mixed cell
-    emitter.instruction("cmp rax, 5");                                          // detect associative arrays that participate in refcounted ownership
-    emitter.instruction("je __rt_mixed_from_value_retain");                     // retain associative arrays before storing them inside the mixed cell
-    emitter.instruction("cmp rax, 6");                                          // detect objects that participate in refcounted ownership
-    emitter.instruction("je __rt_mixed_from_value_retain");                     // retain objects before storing them inside the mixed cell
-    emitter.instruction("cmp rax, 7");                                          // detect nested mixed cells that participate in refcounted ownership
-    emitter.instruction("je __rt_mixed_from_value_retain");                     // retain nested mixed cells before storing them inside the parent mixed cell
-    emitter.instruction("cmp rax, 10");                                         // detect callable descriptors that participate in callable ownership
+    emitter.instruction("cmp rax, 4");                                          // scalar tags 0, 2, 3 and null 8 need no ownership work
+    emitter.instruction("jl __rt_mixed_from_value_alloc");                      // scalars can be boxed without additional retention
+    emitter.instruction("cmp rax, 7");                                          // arrays, hashes, objects and nested Mixed cells own children
+    emitter.instruction("jle __rt_mixed_from_value_retain");                    // retain refcounted children before storing them inside the mixed cell
+    emitter.instruction("cmp rax, 8");                                          // canonical boxed null owns no child
+    emitter.instruction("je __rt_mixed_from_value_alloc");                      // null can be boxed without additional retention
+    emitter.instruction("cmp rax, 9");                                          // detect PHP resources, which carry a displayed id rather than ownership
+    emitter.instruction("je __rt_mixed_from_value_resource");                   // resources need a display id bound before they can be shown
+    emitter.instruction("cmp rax, 10");                                         // callable descriptors and managed reference cells own children
     emitter.instruction("je __rt_mixed_from_value_retain");                     // retain callable descriptors before storing them inside the mixed cell
     emitter.instruction("cmp rax, 11");                                         // detect managed reference-cell payloads
     emitter.instruction("je __rt_mixed_from_value_retain");                     // boxed references retain their cell ownership share
-    emitter.instruction("cmp rax, 9");                                          // detect PHP resources, which carry a displayed id rather than ownership
-    emitter.instruction("je __rt_mixed_from_value_resource");                   // resources need a display id bound before they can be shown
-    emitter.instruction("jmp __rt_mixed_from_value_alloc");                     // scalars can be boxed directly without additional ownership work
+    emitter.instruction("jmp __rt_mixed_from_value_alloc");                     // remaining tags box without additional retention
 
     emitter.label("__rt_mixed_from_value_resource");
     emitter.instruction("cmp QWORD PTR [rbp - 24], 2");                         // resource kind 2 = the raw incremental-hash context

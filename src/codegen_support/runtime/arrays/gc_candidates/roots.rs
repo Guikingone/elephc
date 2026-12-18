@@ -35,7 +35,7 @@ pub(super) fn emit(e: &mut Emitter) {
     op(e, "tbnz x9, #20, __rt_gc_candidate_root_done", "test r10, 0x100000", "test the temporary root anchor to stop alias cycles");
     if e.target.arch == Arch::X86_64 { op(e, "", "jnz __rt_gc_candidate_root_done", "return when this identity is already an established anchor"); }
     save(e, 0);
-    abi::emit_call_label(e, "__rt_gc_candidate_anchor");
+    abi::emit_call_label(e, "__rt_gc_candidate_anchor_known");
     restore(e, 0);
     op(e, "ldrb w9, [x0, #-8]", "movzx r10d, BYTE PTR [rax - 8]", "classify the validated root before normalizing its prefix");
     op(e, "cmp w9, #4", "cmp r10d, 4", "identify an object whose direct properties can be anchored");

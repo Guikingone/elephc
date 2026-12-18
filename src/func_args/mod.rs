@@ -443,6 +443,40 @@ mod tests {
         assert!(!is_generated_local_name("__elephc_func_args"));
     }
 
+    /// Verifies the generated application lifecycle callbacks keep the fixed C ABI with no
+    /// hidden argument collector even when whole-program frame capture is active.
+    #[test]
+    fn application_lifecycle_callbacks_keep_c_abi_without_hidden_collector() {
+        let source = r#"<?php
+function __elephc_web_application_ready(): int { return 1; }
+function __elephc_web_application_request(): void { try { throw new \Exception('x'); } catch (\Throwable) {} }
+function __elephc_web_application_shutdown(): void {}
+function probe(): array { return debug_backtrace(); }
+"#;
+        let tokens = crate::lexer::tokenize(source).expect("fixture tokenizes");
+        let program = crate::parser::parse(&tokens).expect("fixture parses");
+        let desugared = super::desugar(program).expect("desugar succeeds");
+        for stmt in &desugared {
+            let crate::parser::ast::StmtKind::FunctionDecl { name, params, variadic, .. } = &stmt.kind else {
+                continue;
+            };
+            if matches!(
+                name.as_str(),
+                "__elephc_web_application_ready"
+                    | "__elephc_web_application_request"
+                    | "__elephc_web_application_shutdown"
+            ) {
+                assert!(params.is_empty(), "{name} must keep zero parameters");
+                assert_eq!(variadic.as_deref(), None, "{name} must keep the C ABI");
+            }
+        }
+        let probe = desugared.iter().find_map(|stmt| match &stmt.kind {
+            crate::parser::ast::StmtKind::FunctionDecl { name, variadic, .. } if name == "probe" => Some(variadic.clone()),
+            _ => None,
+        }).expect("probe function");
+        assert_eq!(probe.as_deref(), Some(HIDDEN_ARGS_PARAM), "normal frames keep argument capture");
+    }
+
     /// Compiler-owned collectors remain stable when eval forces another frame-capture pass.
     #[test]
     fn existing_hidden_collector_is_not_reinterpreted_as_a_source_variadic() {

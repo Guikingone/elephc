@@ -259,6 +259,106 @@ pub fn emit_retire_slot(emitter: &mut Emitter) {
         let name = if mixed { "__rt_retire_mixed_slot" } else { "__rt_retire_slot" };
         emitter.blank();
         emitter.label_global(name);
+        if mixed {
+            // Frameless fast path: empty slots, scalar/null boxes and shared owners cannot run PHP
+            // destructors, so they skip the frame and exception-preserving cleanup boundary.
+            let fast_zero = format!("{name}_fast_zero");
+            let fast_direct = format!("{name}_fast_direct");
+            let slow = format!("{name}_fast_slow");
+            match arch {
+                crate::codegen_support::platform::Arch::AArch64 => {
+                    emitter.instruction("ldr x9, [x0]");                               // the slot's owned value, or 0
+                    emitter.instruction(&format!("cbz x9, {fast_zero}"));              // an empty slot owns nothing
+                    emitter.instruction("str xzr, [x0]");                              // clear the owner before its release can re-enter
+                    abi::emit_load_int_immediate(emitter, "x10", crate::codegen_support::sentinels::NULL_SENTINEL);
+                    emitter.instruction("cmp x9, x10");                                // the in-band null container owns nothing
+                    emitter.instruction(&format!("b.eq {fast_zero}"));
+                    emitter.instruction("ldr x10, [x9]");                              // the boxed payload's tag
+                    emitter.instruction("cmp x10, #3");                                // int, string, float and bool payloads
+                    emitter.instruction(&format!("b.ls {fast_direct}"));               // cannot run a destructor
+                    emitter.instruction("cmp x10, #8");                                // nor can the canonical null
+                    emitter.instruction(&format!("b.eq {fast_direct}"));
+                    abi::emit_symbol_address(emitter, "x10", "_heap_buf");
+                    emitter.instruction("add x11, x10, #16");                          // first valid heap payload
+                    emitter.instruction("cmp x9, x11");                                // non-heap values need the ordinary boundary
+                    emitter.instruction(&format!("b.lo {slow}"));
+                    abi::emit_symbol_address(emitter, "x11", "_heap_off");
+                    emitter.instruction("ldr x11, [x11]");                             // current heap bump offset
+                    emitter.instruction("add x11, x10, x11");                          // current heap end
+                    emitter.instruction("cmp x9, x11");                                // addresses beyond the heap need the boundary
+                    emitter.instruction(&format!("b.hs {slow}"));
+                    emitter.instruction("ldr w10, [x9, #-12]");                        // the boxed cell owner count
+                    emitter.instruction("cmp w10, #2");                                // a shared cell cannot run a destructor
+                    emitter.instruction(&format!("b.lo {slow}"));
+                    emitter.label(&fast_direct);
+                    emitter.instruction("stp x30, xzr, [sp, #-16]!");                  // preserve the caller return address across the nested decrement
+                    emitter.instruction("mov x0, x9");                                 // payload for the direct scalar/shared decrement
+                    abi::emit_call_label(emitter, "__rt_decref_mixed");
+                    emitter.instruction("mov x0, #0");                                 // direct releases never catch an exception
+                    emitter.instruction("ldp x30, xzr, [sp], #16");                    // restore the caller return address before returning
+                    emitter.instruction("ret");
+                    emitter.label(&fast_zero);
+                    emitter.instruction("mov x0, #0");                                 // empty and null slots catch nothing
+                    emitter.instruction("ret");
+                    emitter.label(&slow);
+                    abi::emit_frame_prologue(emitter, RETIRE_FRAME);
+                    abi::store_at_offset(emitter, "x9", SLOT);
+                    abi::emit_symbol_address(emitter, "x0", "__rt_decref_mixed");
+                    abi::load_at_offset(emitter, "x1", SLOT);
+                    abi::emit_frame_slot_address(emitter, "x2", 16);
+                    abi::emit_call_label(emitter, "__rt_cleanup_preserve_exception");
+                    abi::emit_frame_restore(emitter, RETIRE_FRAME);
+                    abi::emit_return(emitter);
+                }
+                crate::codegen_support::platform::Arch::X86_64 => {
+                    emitter.instruction("mov rax, QWORD PTR [rdi]");                   // the slot's owned value, or 0
+                    emitter.instruction("test rax, rax");                              // an empty slot owns nothing
+                    emitter.instruction(&format!("jz {fast_zero}"));
+                    emitter.instruction("mov QWORD PTR [rdi], 0");                     // clear the owner before its release can re-enter
+                    abi::emit_load_int_immediate(emitter, "r10", crate::codegen_support::sentinels::NULL_SENTINEL);
+                    emitter.instruction("cmp rax, r10");                               // the in-band null container owns nothing
+                    emitter.instruction(&format!("je {fast_zero}"));
+                    emitter.instruction("mov r10, QWORD PTR [rax]");                   // the boxed payload's tag
+                    emitter.instruction("cmp r10, 3");                                 // int, string, float and bool payloads
+                    emitter.instruction(&format!("jbe {fast_direct}"));                // cannot run a destructor
+                    emitter.instruction("cmp r10, 8");                                 // nor can the canonical null
+                    emitter.instruction(&format!("je {fast_direct}"));
+                    abi::emit_symbol_address(emitter, "r9", "_heap_buf");
+                    emitter.instruction("lea r10, [r9 + 16]");                         // first valid heap payload
+                    emitter.instruction("cmp rax, r10");                               // non-heap values need the ordinary boundary
+                    emitter.instruction(&format!("jb {slow}"));
+                    abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_off", 0);
+                    emitter.instruction("add r10, r9");                                // current heap end
+                    emitter.instruction("cmp rax, r10");                               // addresses beyond the heap need the boundary
+                    emitter.instruction(&format!("jae {slow}"));
+                    emitter.instruction("cmp DWORD PTR [rax - 12], 2");                // a shared cell cannot run a destructor
+                    emitter.instruction(&format!("jb {slow}"));
+                    emitter.instruction("mov r10, QWORD PTR [rax - 8]");               // stamped kind word
+                    emitter.instruction("shr r10, 32");                                // isolate the managed-heap marker
+                    emitter.instruction(&format!("cmp r10, {}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32));
+                    emitter.instruction(&format!("jne {slow}"));
+                    emitter.label(&fast_direct);
+                    emitter.instruction("sub rsp, 8");                                 // align the nested decref call from frameless entry parity
+                    abi::emit_call_label(emitter, "__rt_decref_mixed");
+                    emitter.instruction("add rsp, 8");                                 // restore entry stack parity
+                    emitter.instruction("xor eax, eax");                               // direct releases never catch an exception
+                    emitter.instruction("ret");
+                    emitter.label(&fast_zero);
+                    emitter.instruction("xor eax, eax");                               // empty and null slots catch nothing
+                    emitter.instruction("ret");
+                    emitter.label(&slow);
+                    abi::emit_frame_prologue(emitter, RETIRE_FRAME);
+                    abi::store_at_offset(emitter, "rax", SLOT);
+                    abi::emit_symbol_address(emitter, "rdi", "__rt_decref_mixed");
+                    abi::load_at_offset(emitter, "rsi", SLOT);
+                    abi::emit_frame_slot_address(emitter, "rdx", 16);
+                    abi::emit_call_label(emitter, "__rt_cleanup_preserve_exception");
+                    abi::emit_frame_restore(emitter, RETIRE_FRAME);
+                    abi::emit_return(emitter);
+                }
+            }
+            continue;
+        }
         abi::emit_frame_prologue(emitter, RETIRE_FRAME);
         abi::store_at_offset(emitter, arg0, SLOT);
         if !mixed {

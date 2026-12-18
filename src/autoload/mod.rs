@@ -2221,11 +2221,12 @@ fn fold_existence_conditions_in(body: Program, decide: &dyn Fn(&Expr) -> Option<
         let source_mode = stmt.source_mode;
         let strict_types = stmt.strict_types;
         let attributes = stmt.attributes;
+        let rebuild_attributes = attributes.clone();
         let rebuild = move |kind: StmtKind| {
             let mut rebuilt = Stmt::new(kind, span);
             rebuilt.source_mode = source_mode;
             rebuilt.strict_types = strict_types;
-            rebuilt.attributes = attributes.clone();
+            rebuilt.attributes = rebuild_attributes.clone();
             rebuilt
         };
         match stmt.kind {
@@ -2273,13 +2274,35 @@ fn fold_existence_conditions_in(body: Program, decide: &dyn Fn(&Expr) -> Option<
                     }));
                     continue;
                 }
+                // Keep the original conditional when decision took a branch that declares no
+                // class-like: a guard such as
+                // `if (!class_exists(Base::class)) { throw ...; } else { class Child extends Base {} }`
+                // whose base is absent folds to its throwing branch, and splicing that bare
+                // `throw` into the top-level program ran it at boot in every worker instead of
+                // only when php's autoloader includes the file for `Child`. Preserving the
+                // conditional lets `first_conditionally_declared_class_like` leave the file out
+                // of the boot-time declarations.
+                let original = Stmt::new(
+                    StmtKind::If {
+                        condition: condition.clone(),
+                        then_body: then_body.clone(),
+                        elseif_clauses: elseif_clauses.clone(),
+                        else_body: else_body.clone(),
+                    },
+                    span,
+                );
+                let original = {
+                    let mut stmt = original;
+                    stmt.source_mode = source_mode;
+                    stmt.strict_types = strict_types;
+                    stmt.attributes = attributes.clone();
+                    stmt
+                };
                 match decided_branch(condition, then_body, elseif_clauses, else_body, span, decide) {
-                    Ok(taken) => folded.extend(fold_existence_conditions_in(taken, decide)),
-                    Err(mut untouched) => {
-                        untouched.source_mode = source_mode;
-                        untouched.strict_types = strict_types;
-                        folded.push(untouched);
+                    Ok(taken) if !walk::collect_declared_fqns(&taken).is_empty() => {
+                        folded.extend(fold_existence_conditions_in(taken, decide));
                     }
+                    Ok(_) | Err(_) => folded.push(original),
                 }
             }
             kind => folded.push(rebuild(kind)),
@@ -3168,6 +3191,39 @@ final class Slugger {}
         };
         let folded = fold_existence_conditions_in(resolved, &decide);
         assert_eq!(file_scope_guard_classes(&folded), vec!["Demo\\Missing".to_string()]);
+    }
+
+    /// A conditional class file whose missing-dependency guard folds to its throwing branch keeps
+    /// its conditional shape, so the loader defers it instead of splicing the bare throw at boot.
+    #[test]
+    fn missing_dependency_guard_keeps_conditional_class_file_deferred() {
+        let source = r#"<?php
+namespace Demo;
+if (!class_exists(MissingBase::class)) {
+    throw new \LogicException('missing base');
+} else {
+    class Child extends MissingBase {}
+}
+"#;
+        let tokens = crate::lexer::tokenize(source).expect("tokenization should succeed");
+        let parsed = crate::parser::parse(&tokens).expect("parsing should succeed");
+        let resolved = crate::name_resolver::resolve(parsed).expect("resolution should succeed");
+        let decide = |condition: &Expr| {
+            existence_condition(
+                condition,
+                &|_| false,
+                &|_, _| None,
+                &|_, _| None,
+                &|_, _| None,
+            )
+        };
+        let folded = fold_existence_conditions_in(resolved, &decide);
+        assert_eq!(
+            walk::first_conditionally_declared_class_like(&folded),
+            Some("Demo\\Child".to_string()),
+            "the conditional class declaration must survive the fold for deferral"
+        );
+        assert!(file_scope_guard_classes(&folded).is_empty(), "no bare throwing guard may remain");
     }
 
     /// Verifies declaration binding dependencies autoload while callable signature types stay lazy.

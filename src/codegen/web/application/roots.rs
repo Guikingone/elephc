@@ -34,8 +34,16 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
         emitter.label(&skip);
     }
     for name in &module.data.global_names {
-        if !module.extern_globals.contains_key(name) {
-            borrow(emitter, &ir_global_symbol(name));
+        if module.extern_globals.contains_key(name) {
+            continue;
+        }
+        // An eval-aware constant fetch registers its name for the eval runtime but never writes
+        // the native `_eir_global_*` slot, so it has no storage to borrow. Referencing it would
+        // fail to link a `--web-lifecycle=application` build (the request reset already skips
+        // the same names).
+        let symbol = ir_global_symbol(name);
+        if data.has_comm(&symbol) {
+            borrow(emitter, &symbol);
         }
     }
     abi::emit_frame_restore(emitter, 16);

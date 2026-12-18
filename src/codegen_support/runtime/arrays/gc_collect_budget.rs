@@ -15,7 +15,9 @@
 //!   reachable heap or crowd a nearly full arena, whatever each removal strands.
 //! - A disabled or nested collector would return without scanning, so those calls defer,
 //!   keeping the saved credit and the live limit for a safe point that can collect.
-//! - Candidate mode (web applications) already scales with lost owners and always collects.
+//! - Candidate mode (web applications) shares the same budget: scanning every worker root at
+//!   every `unset()` cost more than the cycle work it replaced. Request boundaries still collect
+//!   explicitly, and the live limit keeps garbage bounded inside one long request.
 
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
@@ -39,22 +41,14 @@ pub(super) fn emit_gc_collect_budget(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: gc_collect_cycles_budgeted ---");
     emitter.label_global("__rt_gc_collect_cycles_budgeted");
-    super::gc_candidates::load(emitter, "x9", "r8", "_gc_candidates_enabled");
     match emitter.target.arch {
         Arch::AArch64 => {
-            emitter.instruction("cbz x9, __rt_gc_collect_cycles_budget_check"); // budget only the full-heap collector outside candidate mode
-            emitter.instruction("b __rt_gc_collect_cycles");                    // candidate collections already scale with the owners that changed
-            emitter.label("__rt_gc_collect_cycles_budget_check");
             abi::emit_symbol_address(emitter, "x10", "_gc_safe_point_credit");
             emitter.instruction("ldr x11, [x10]");                              // read the scan credit saved by earlier deferred safe points
             emitter.instruction(&format!("mov x12, #{GC_SAFE_POINT_SCAN_CREDIT}")); // materialize the credit one safe point earns
             emitter.instruction("add x11, x11, x12");                           // add this safe point's credit to the saved budget
         }
         Arch::X86_64 => {
-            emitter.instruction("test r8, r8");                                 // test whether candidate collection is active
-            emitter.instruction("jz __rt_gc_collect_cycles_budget_check");      // budget only the full-heap collector outside candidate mode
-            emitter.instruction("jmp __rt_gc_collect_cycles");                  // candidate collections already scale with the owners that changed
-            emitter.label("__rt_gc_collect_cycles_budget_check");
             abi::emit_symbol_address(emitter, "r9", "_gc_safe_point_credit");
             emitter.instruction("mov r10, QWORD PTR [r9]");                     // read the scan credit saved by earlier deferred safe points
             emitter.instruction(&format!("add r10, {GC_SAFE_POINT_SCAN_CREDIT}")); // add this safe point's credit to the saved budget
@@ -179,8 +173,9 @@ mod tests {
     use super::*;
     use crate::codegen_support::platform::{AppleVariant, Platform, Target};
 
-    /// Every target checks candidate mode, the grown credit against `_heap_off`, then live bytes
-    /// against their limit, and refreshes that limit after each collection.
+    /// Every target budgets safe points, checking the grown credit against php's possible-root
+    /// threshold, then live bytes against their limit, and refreshes that limit after each
+    /// collection. Candidate mode is not exempt from the budget.
     #[test]
     fn budgeted_safe_point_defers_until_credit_or_live_growth_requires_collection() {
         for target in [
@@ -193,10 +188,10 @@ mod tests {
             let mut emitter = Emitter::new(target);
             emit_gc_collect_budget(&mut emitter);
             let asm = emitter.output();
-            let candidates = asm.find("_gc_candidates_enabled").expect("candidate mode check");
             let credit = asm.find("_gc_safe_point_credit").expect("saved scan credit");
             let heap = asm.find("10000").expect("php's possible-root threshold");
-            assert!(candidates < credit && credit < heap, "{target:?}\n{asm}");
+            assert!(credit < heap, "{target:?}\n{asm}");
+            assert!(!asm.contains("_gc_candidates_enabled"), "{target:?}\n{asm}");
             assert!(asm.contains("__rt_gc_collect_cycles_budget_collect:"), "{target:?}\n{asm}");
             assert!(asm.contains(&GC_SAFE_POINT_SCAN_CREDIT.to_string()), "{target:?}\n{asm}");
             let call = match target.arch {

@@ -19,9 +19,10 @@ class EndValue {
     public static int $destroyed = 0;
     public ?EndValue $cycle = null;
     public function __destruct() {
-        $size = count($_GET) + count($_SERVER) + count($_ENV);
+        $size = count($_GET) + count($_SERVER) + count($_ENV) + count($_SESSION);
         $_SERVER['during_cleanup'] = 'yes';
         $_ENV['during_cleanup'] = 'yes';
+        $_SESSION['during_cleanup'] = 'yes';
         self::$destroyed++;
     }
 }
@@ -35,6 +36,8 @@ class ShutdownValue {
 class Application implements Elephc\Web\WorkerApplication {
     public function __construct(public string $config) {}
     public function handle(Elephc\Web\Request $request): void {
+        $sessionRef = &$_SESSION;
+        $sessionRef['shared'] = 'yes';
         $cycle = new EndValue();
         $cycle->cycle = $cycle;
         $_SERVER['owner'] = new EndValue();

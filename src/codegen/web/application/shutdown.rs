@@ -45,8 +45,14 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
         emitter.label(&skip);
     }
     for name in &module.data.global_names {
-        if !superglobals::is_superglobal(name) && !module.extern_globals.contains_key(name) {
-            release(emitter, scope, &ir_global_symbol(name), &PhpType::Mixed, Slot::Global);
+        if superglobals::is_superglobal(name) || module.extern_globals.contains_key(name) {
+            continue;
+        }
+        // Eval-only constant names registered by the eval runtime have no `_eir_global_*` storage
+        // to release; the request reset skips them the same way.
+        let symbol = ir_global_symbol(name);
+        if data.has_comm(&symbol) {
+            release(emitter, scope, &symbol, &PhpType::Mixed, Slot::Global);
         }
     }
     if crate::codegen::context::module_uses_pcntl_signal_handlers(module) {

@@ -3271,12 +3271,6 @@ fn runtime_builtin_descriptor_cases_at_arity(
         .iter()
         .map(|decl| php_symbol_key(decl.name.trim_start_matches('\\')))
         .collect();
-    let has_gmp_helper = function_keys.contains("__elephc_gmp_abs");
-    let has_sodium_helper = ctx
-        .module
-        .functions
-        .iter()
-        .any(|function| function.name.starts_with("__elephc_sodium_"));
     let alias_entries: Vec<(&'static str, String, String)> =
         crate::name_resolver::function_alias_names()
             .filter_map(|alias| {
@@ -3328,32 +3322,18 @@ fn runtime_builtin_descriptor_cases_at_arity(
                 ctx.module.required_runtime_features,
             )
         };
+        // A wrapper whose lowering forwards to prelude helpers (array_rand, XML, GMP, Sodium,
+        // system, Intl) can only be built when those helpers survive in the lowered module.
+        // Without the injected prelude there is no helper to wrap, and a callable-table entry
+        // would only fail codegen on an unrelated program.
         if !(reachable.contains(name) || !reachable_aliases.is_empty())
             || !wrapper_supported
             || runtime_builtin_needs_unlinked_bridge(ctx, name)
             || runtime_builtin_callable_needs_interpreter(ctx, name)
             || extern_keys.contains(&name_key)
-            || !crate::builtins::registry::dynamic_wrapper_prelude_callees(name)
+            || !crate::builtins::registry::callable_wrapper_prelude_helpers(name)
                 .iter()
                 .all(|callee| function_keys.contains(&php_symbol_key(callee)))
-        {
-            continue;
-        }
-        // GMP's EIR lowering forwards to prelude helpers. Without the injected prelude
-        // (`--with-gmp`, or a compiled GMP reference) there is no helper to wrap, and a
-        // callable-table entry would only fail codegen on an unrelated eval host.
-        if elephc_builtin_contract::lookup(name)
-            .is_some_and(|contract| contract.module == elephc_builtin_contract::PhpModule::Gmp)
-            && !has_gmp_helper
-        {
-            continue;
-        }
-        // Sodium's EIR lowering also forwards to prelude helpers. Without the injected
-        // sodium prelude there is no helper to wrap, and a callable-table entry would
-        // fail codegen on an unrelated eval host.
-        if elephc_builtin_contract::lookup(name)
-            .is_some_and(|contract| contract.module == elephc_builtin_contract::PhpModule::Sodium)
-            && !has_sodium_helper
         {
             continue;
         }

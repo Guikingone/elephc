@@ -2699,6 +2699,47 @@ $stmt->debugDumpParams();
     );
 }
 
+/// Rebinding the same parameter replaces its recorded slot instead of appending a
+/// duplicate, so repeated execute() calls neither leak bound storage nor replay stale
+/// bindings; a by-value bind also replaces an earlier by-reference binding.
+#[test]
+fn test_pdo_statement_rebinding_reuses_bound_storage_and_replaces_ref_bindings() {
+    let out = compile_and_run(
+        r#"<?php
+$db = new \PDO("sqlite::memory:");
+$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$stmt = $db->prepare("SELECT ? || ?");
+$value = "";
+$baseline = 0;
+$delta = 0;
+$row = "";
+for ($i = 0; $i < 600; $i++) {
+    $stmt->bindValue(1, "a");
+    $stmt->bindValue(2, (string) $i);
+    $stmt->bindValue(1, "b");
+    $stmt->bindParam(2, $value);
+    $value = (string) $i;
+    $stmt->execute();
+    $row = $stmt->fetchColumn();
+    $stmt->closeCursor();
+    if ($i === 50) {
+        $baseline = memory_get_usage();
+    }
+    if ($i === 599) {
+        $delta = memory_get_usage() - $baseline;
+    }
+}
+$ref = "reference";
+$override = $db->prepare("SELECT ?");
+$override->bindParam(1, $ref);
+$override->bindValue(1, "byvalue");
+$override->execute();
+echo $row, ":", $delta < 4096 ? "bounded" : "leaked", ":", $override->fetchColumn();
+"#,
+    );
+    assert_eq!(out, "b599:bounded:byvalue");
+}
+
 /// F-STMT-12: php-src stamps PDO_PARAM_STR (2) on EVERY element of an `execute($params)`
 /// array, whatever the PHP value's type — an integer bound this way still dumps as
 /// `param_type=2`. This pins the split between the type elephc DISPATCHES on (recorded

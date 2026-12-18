@@ -384,26 +384,6 @@ impl Scanner<'_> {
                 false,
             ));
         }
-        // The xml registry builtins' EIR lowerings call the xml prelude's helpers directly;
-        // the same rule keeps those edges next to that lowering contract.
-        for helper in crate::builtins::xml::prelude_helpers_for(&key) {
-            self.record_callable(helper);
-        }
-        // The GMP registry builtins' EIR lowerings call their prelude helpers directly;
-        // root the whole family next to that lowering contract.
-        for helper in crate::builtins::gmp::prelude_helpers_for(&key) {
-            self.record_callable(helper);
-        }
-        for helper in crate::builtins::sodium::prelude_helpers_for(&key) {
-            self.record_callable(helper);
-        }
-        for helper in crate::builtins::system::prelude_helpers_for(&key) {
-            self.record_callable(helper);
-        }
-        // The Intl registry builtins' EIR lowerings call the synthetic AST bridge helpers.
-        for helper in crate::intl::prelude_helpers_for(&key) {
-            self.record_callable(helper);
-        }
         // Only the calls matched below read the normalized arguments. Normalizing clones every
         // argument tree, and doing it for every function call of the program was most of the
         // declaration-pruning phase on a Symfony build.
@@ -1673,14 +1653,13 @@ impl Scanner<'_> {
             self.usage.indirect_functions.insert(key.clone());
         }
         self.usage.functions.insert(key.clone()); self.usage.externs.insert(key.clone());
-        // The proc_open() family's lowerings call their `__elephc_proc_*` prelude twins (and
-        // `proc_open()` a second pipes helper) directly. Root them here rather than at direct
-        // call sites, so `call_user_func('proc_nice', 0)` and other callable references to a
-        // proc builtin keep the helpers alive too.
-        for helper in crate::builtins::proc::prelude_helpers_for(&key) {
+        // Registry builtins whose EIR lowering (or callable wrapper) calls prelude helpers
+        // directly root those helpers from the reference itself: direct calls, first-class
+        // callables, callback literals and `call_user_func()` names all take this edge.
+        crate::builtins::registry::visit_callable_wrapper_prelude_helpers(&key, |helper| {
             self.usage.functions.insert(helper.to_string());
             self.usage.externs.insert(helper.to_string());
-        }
+        });
         key
     }
 

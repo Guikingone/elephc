@@ -2259,6 +2259,30 @@ foreach ([null, 7] as $v) {
     assert_eq!(out, "--- NULL\n[8192] Exception::__construct(): Passing null to parameter #1 ($message) of type string is deprecated @6\nstring(0) \"\"\n[8192] Exception::__construct(): Passing null to parameter #2 ($code) of type int is deprecated @8\nint(0)\n[8192] ArrayObject::__construct(): Passing null to parameter #2 ($flags) of type int is deprecated @10\nint(1)\n[8192] SplFixedArray::__construct(): Passing null to parameter #1 ($size) of type int is deprecated @12\nint(0)\n--- 7\nstring(1) \"7\"\nint(7)\nint(1)\nint(7)\n");
 }
 
+/// A catch binding introduced only by a handler still has its declared type in code after an
+/// always-returning try, which the checker type-checks even though the runtime path is dead.
+///
+/// Symfony's `ContainerControllerResolver::instantiateController()` returns a parent call
+/// inside `try` and passes `$e` to a `Throwable` parameter after the empty `catch`; treating the
+/// handler as unreachable dropped `$e` and reported "got null" during a build with schema errors.
+#[test]
+fn test_catch_binding_keeps_its_type_after_an_always_returning_try() {
+    let out = compile_and_run(
+        r#"<?php
+function describeThrowable(\Throwable $error): string { return get_class($error); }
+function alwaysReturns(string $value): string {
+    try {
+        return $value;
+    } catch (\Error $e) {
+    }
+    return describeThrowable($e);
+}
+echo alwaysReturns("ok"), "\n";
+"#,
+    );
+    assert_eq!(out, "ok\n");
+}
+
 /// A catch variable that no try body can reach stays null, and the `if (null !== $e) { throw $e; }`
 /// that follows is a branch the guard rules out: php runs the program (the dead `throw` is never
 /// reached) and elephc must not refuse it as "throw requires an object value". php -n prints 1.

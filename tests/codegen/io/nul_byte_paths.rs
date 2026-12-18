@@ -216,8 +216,8 @@ spawned: false
 /// Verifies a non-literal `zip://` path with a `$context` still compiles behind the NUL guard and
 /// still throws php's `ValueError` when the path holds a NUL byte (output from php 8.5.10).
 ///
-/// The guard wraps every non-literal path operand, so the `zip://` prefix proof that lets
-/// `file_get_contents()` accept a context has to look through it.
+/// The guard wraps every non-literal path operand, so a `$context` argument never bypasses the
+/// ValueError: the builtin lowering forwards the guarded string to the runtime reader.
 #[test]
 fn test_nul_guard_is_transparent_to_wrapper_prefix_context() {
     let out = compile_and_run(

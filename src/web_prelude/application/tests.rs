@@ -49,12 +49,15 @@ fn application_environment_demand_omits_unobserved_values() {
     for source in [
         "<?php echo 'ok';",
         "<?php echo getenv('PATH');",
+        // `$_SERVER` never carries the process environment (`php -S` leaves it in `$_ENV`
+        // only), so observing it does not retain the per-request `$_ENV` snapshot.
+        "<?php echo $_SERVER['PATH'];",
         "<?php $fn = 'strlen'; echo $fn('ok');",
         "<?php $fn = fn() => 'ok'; echo $fn();",
         "<?php session_set_cookie_params(['path' => '/']); session_start();",
     ] {
         let usage = application_request_usage(source, false, false);
-        assert!(!usage.references("elephc_web_env_count"), "{source}");
+        assert!(!usage.references("__elephc_web_env_snapshot"), "{source}");
         assert!(usage.storage_variables.contains("_ENV"), "{source}");
     }
 }
@@ -64,7 +67,6 @@ fn application_environment_demand_omits_unobserved_values() {
 fn application_environment_demand_keeps_observable_values() {
     for source in [
         "<?php echo $_ENV['PATH'];",
-        "<?php echo $_SERVER['PATH'];",
         "<?php $_ENV['local'] = 'value';",
         "<?php echo $GLOBALS['_ENV']['PATH'];",
         "<?php $fn = fn() => $_ENV['PATH']; echo $fn();",
@@ -73,7 +75,7 @@ fn application_environment_demand_keeps_observable_values() {
         "<?php eval($code);",
         "<?php function invoke(string $fn) { $fn(); } invoke($callback);",
     ] {
-        assert!(application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
 }
 
@@ -91,7 +93,7 @@ fn application_environment_demand_ignores_unreferenced_callbacks() {
         "<?php function unused() { other($fn); } function other(callable $callback) { unused(); $callback(); } echo 'ok';",
         "<?php interface Resource { public function close(): void; } class Host implements Resource { public function close(): void {} public function unused() { self::dispatch($fn); } private static function dispatch(callable $callback) { $callback(); } } echo 'ok';",
     ] {
-        assert!(!application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(!application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
 }
 
@@ -131,7 +133,7 @@ fn application_environment_demand_preserves_referenced_callbacks() {
         "<?php class Config { public function map(callable $callback) { $callback(); } } $config?->$method($callback);",
         "<?php extern function invoke_native(callable $callback): void; function helper(callable $callback) { $callback(); } invoke_native($target);",
     ] {
-        assert!(application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
 }
 
@@ -172,11 +174,11 @@ function helper(mixed ...$values): int {{
     $prefix = 'ev'; $fn = $prefix . 'al'; $fn('echo $_ENV["PATH"];'); return 0;
 }}
 {call};"#);
-        assert!(application_request_usage(&source, false, false).references("elephc_web_env_count"), "{call}");
+        assert!(application_request_usage(&source, false, false).references("__elephc_web_env_snapshot"), "{call}");
     }
     assert!(application_request_usage(
         "<?php $dispatch = 'compact'; $dispatch('_ENV');", false, false,
-    ).references("elephc_web_env_count"));
+    ).references("__elephc_web_env_snapshot"));
 }
 
 /// Escaped PHP bytes match UTF-8 identifiers without decoding identifier text a second time.
@@ -187,11 +189,11 @@ fn application_environment_demand_keeps_escaped_callable_names() {
         r#"<?php class C { public static function méthode(callable $callback) { $callback(); } } $fn = "C::m\xc3\xa9thode"; $fn($source);"#,
         r#"<?php class C { public function méthode(callable $callback) { $callback(); } } $fn = [$object, "m\xc3\xa9thode"]; $fn($source);"#,
     ] {
-        assert!(application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
     let source = format!(r#"<?php function target{suffix}(callable $callback) {{ $callback(); }}
 $fn = "target\u{{e000}}"; $fn($source);"#, suffix = '\u{e000}');
-    assert!(application_request_usage(&source, false, false).references("elephc_web_env_count"));
+    assert!(application_request_usage(&source, false, false).references("__elephc_web_env_snapshot"));
 }
 
 /// Native callback constructors follow aliases and keep unread string/array targets conservative.
@@ -204,7 +206,7 @@ fn application_environment_demand_keeps_native_callback_constructors() {
         "<?php use RecursiveCallbackFilterIterator as Filter; function helper(callable $callback) { $callback(); } new Filter($iterator, callback: 'hel' . 'per');",
         "<?php class Handler { public function test() { $prefix = 'ev'; $fn = $prefix . 'al'; $fn($source); } } new CallbackFilterIterator($iterator, [new Handler(), 'te' . 'st']);",
     ] {
-        assert!(application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
     for source in [
         "<?php function unused(callable $callback) { $callback(); } new Fiber('strlen');",
@@ -212,7 +214,7 @@ fn application_environment_demand_keeps_native_callback_constructors() {
         "<?php function unused(callable $callback) { $callback(); } $fn = 'array_any'; echo 'ok';",
         "<?php function unused(callable $callback) { $callback(); } $fn = 'strlen'; $fn('array_any');",
     ] {
-        assert!(!application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(!application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
 }
 
@@ -236,7 +238,7 @@ fn application_environment_demand_keeps_native_constructor_paths() {
         let source = if construction.starts_with("namespace") {
             format!("<?php namespace {{ {helper} }} {construction}")
         } else { format!("<?php {helper} {construction}") };
-        assert!(application_request_usage(&source, false, false).references("elephc_web_env_count"), "{construction}");
+        assert!(application_request_usage(&source, false, false).references("__elephc_web_env_snapshot"), "{construction}");
     }
     for construction in [
         "new CallbackFilterIterator($iterator, 'strlen');",
@@ -247,7 +249,7 @@ fn application_environment_demand_keeps_native_constructor_paths() {
         "class Filter extends CallbackFilterIterator { public static function make($iterator) { return new parent($iterator, 'strlen'); } } Filter::make($iterator);",
     ] {
         let source = format!("<?php function unused(callable $callback) {{ $callback(); }} {construction}");
-        assert!(!application_request_usage(&source, false, false).references("elephc_web_env_count"), "{construction}");
+        assert!(!application_request_usage(&source, false, false).references("__elephc_web_env_snapshot"), "{construction}");
     }
     for source in [
         "<?php new Fiber($callback);",
@@ -255,11 +257,11 @@ fn application_environment_demand_keeps_native_constructor_paths() {
         "<?php new CallbackFilterIterator($iterator, $callback);",
         "<?php new $class($callback);",
     ] {
-        assert!(application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
     assert!(!application_request_usage(
         "<?php class Data { public function __construct(string $label) {} } new Data('ok'); function_exists($name);", false, false,
-    ).references("elephc_web_env_count"));
+    ).references("__elephc_web_env_snapshot"));
 }
 
 /// Variadic locals cannot inherit a global binding with the same name.
@@ -275,11 +277,11 @@ class Handler {{ public function test(): void {{
     $prefix = 'ev'; $exec = $prefix . 'al'; $exec('echo $_ENV["PATH"];');
 }} }}
 {dispatch}"#);
-        assert!(application_request_usage(&source, false, false).references("elephc_web_env_count"), "{dispatch}");
+        assert!(application_request_usage(&source, false, false).references("__elephc_web_env_snapshot"), "{dispatch}");
     }
     assert!(!application_request_usage(
         "<?php function unused(mixed ...$fn) {} $fn = 'strlen'; $fn('ok');", false, false,
-    ).references("elephc_web_env_count"));
+    ).references("__elephc_web_env_snapshot"));
 }
 
 /// Explicit function/method type arguments name their template before monomorphization.
@@ -290,14 +292,14 @@ fn application_environment_demand_keeps_explicit_generic_calls() {
         "<?php namespace App; function dispatch<T>(callable $callback, T $value) { $callback($value); } dispatch<App\\Value>($source, $value);",
         "<?php class C { public function dispatch<T>(callable $callback, T $value) { $callback($value); } } $object = new C(); $object->dispatch<int>($source, 1);",
     ] {
-        assert!(application_request_usage(source, false, false).references("elephc_web_env_count"), "{source}");
+        assert!(application_request_usage(source, false, false).references("__elephc_web_env_snapshot"), "{source}");
     }
 }
 
 /// Autoload probe demand retains population even when the entry program has no observer.
 #[test]
 fn application_environment_demand_keeps_autoloaded_values() {
-    assert!(application_request_usage("<?php echo 'ok';", true, false).references("elephc_web_env_count"));
+    assert!(application_request_usage("<?php echo 'ok';", true, false).references("__elephc_web_env_snapshot"));
 }
 
 /// A 2 MiB embedder thread can inject a deeply nested program and return it to its owner.

@@ -29,37 +29,73 @@ pub(super) fn emit(e: &mut Emitter) {
     emit_valid(e);
 }
 
-/// Finds a borrowed proof record by exact payload base in the sorted cache.
+/// Finds a borrowed proof record by exact payload base in the open-addressed index.
 fn emit_lookup(e: &mut Emitter) {
     e.blank();
     e.comment("--- runtime: gc_proof_lookup ---");
     e.label_global("__rt_gc_proof_lookup");
-    // -- binary search immutable records without allocating or adding PHP references --
-    load(e, "x9", "r8", "_gc_proofs");
-    load(e, "x10", "r9", "_gc_proofs_count");
-    op(e, "mov x11, #0", "xor r10d, r10d", "start at the first proof record");
-    e.label("__rt_gc_proof_lookup_loop");
-    op(e, "cmp x11, x10", "cmp r10, r9", "test whether the remaining search interval is empty");
-    op(e, "b.hs __rt_gc_proof_lookup_missing", "jae __rt_gc_proof_lookup_missing", "return unknown when this payload has no cached path");
-    op(e, "add x12, x11, x10", "lea rcx, [r10 + r9]", "select a midpoint inside the remaining sorted interval");
-    op(e, "lsr x12, x12, #1", "shr rcx, 1", "halve the interval without changing its bounds");
-    op(e, "add x13, x12, x12, lsl #1", "lea r11, [rcx + rcx * 2]", "scale the record index by its three pointer-sized fields");
-    op(e, "add x13, x9, x13, lsl #3", "lea r11, [r8 + r11 * 8]", "address the candidate cache record");
-    op(e, "ldr x14, [x13]", "mov rdx, QWORD PTR [r11]", "inspect the record's exact payload identity");
-    op(e, "cmp x0, x14", "cmp rax, rdx", "compare unsigned payload addresses in the cache's ordering");
-    abi::emit_branch_if_equal_wide(e, "__rt_gc_proof_lookup_found");
-    op(e, "b.lo __rt_gc_proof_lookup_lower", "jb __rt_gc_proof_lookup_lower", "discard records above the requested payload");
-    op(e, "add x11, x12, #1", "lea r10, [rcx + 1]", "discard records below the requested payload");
-    abi::emit_jump(e, "__rt_gc_proof_lookup_loop");
-    e.label("__rt_gc_proof_lookup_lower");
-    op(e, "mov x10, x12", "mov r9, rcx", "keep the lower half of the remaining interval");
-    abi::emit_jump(e, "__rt_gc_proof_lookup_loop");
-    e.label("__rt_gc_proof_lookup_found");
-    op(e, "mov x1, x12", "mov rdi, rcx", "return the matching record index for its parallel epoch word");
-    op(e, "mov x0, x13", "mov rax, r11", "return a borrowed record without changing application ownership");
-    abi::emit_return(e);
+    // -- probe the open-addressed payload index built beside the immutable records --
+    match e.target.arch {
+        Arch::AArch64 => {
+            load(e, "x9", "r8", "_gc_proof_index");
+            e.instruction("cbz x9, __rt_gc_proof_lookup_missing");              // no forest has been built yet
+            load(e, "x10", "r9", "_gc_proof_index_mask");
+            e.instruction("lsr x11, x0, #4");                                   // fold the aligned payload granule into the hash
+            e.instruction("lsr x12, x0, #12");                                  // mix the higher address bits into the low half
+            e.instruction("eor x11, x11, x12");                                 // combine both bit ranges
+            e.instruction("and x11, x11, x10");                                 // select the initial index slot
+            load(e, "x12", "r10", "_gc_proofs");
+            e.label("__rt_gc_proof_lookup_loop");
+            e.instruction("ldr x13, [x9, x11, lsl #3]");                        // load the stored record index plus one
+            e.instruction("cbz x13, __rt_gc_proof_lookup_missing");             // an empty slot proves the key is absent
+            e.instruction("sub x14, x13, #1");                                  // recover the sorted record index
+            e.instruction("add x15, x14, x14, lsl #1");                         // scale the index by three pointer-sized fields
+            e.instruction("add x15, x12, x15, lsl #3");                         // address the immutable proof record
+            e.instruction("ldr x13, [x15]");                                    // read the record's exact payload identity
+            e.instruction("cmp x0, x13");                                       // does this slot hold the requested payload base?
+            e.instruction("b.eq __rt_gc_proof_lookup_found");                   // return the borrowed record and its memo index
+            e.instruction("add x11, x11, #1");                                  // linear probing: advance to the next slot
+            e.instruction("and x11, x11, x10");                                 // wrap the probe index inside the table
+            e.instruction("b __rt_gc_proof_lookup_loop");                       // keep probing until the key or an empty slot is reached
+            e.label("__rt_gc_proof_lookup_found");
+            e.instruction("mov x0, x15");                                       // return the borrowed record without changing ownership
+            e.instruction("mov x1, x14");                                       // return the record index for its parallel epoch word
+            abi::emit_return(e);
+        }
+        Arch::X86_64 => {
+            load(e, "x9", "r8", "_gc_proof_index");
+            e.instruction("test r8, r8");                                       // has a proof forest been built yet?
+            e.instruction("jz __rt_gc_proof_lookup_missing");                   // absent index means no cached paths exist
+            load(e, "x10", "r9", "_gc_proof_index_mask");
+            e.instruction("mov r11, rax");                                      // preserve the payload key while deriving its hash
+            e.instruction("shr r11, 4");                                        // fold the aligned payload granule into the hash
+            e.instruction("mov rcx, rax");                                      // preserve the payload key for the high-bit mix
+            e.instruction("shr rcx, 12");                                       // mix the higher address bits into the low half
+            e.instruction("xor r11, rcx");                                      // combine both bit ranges
+            e.instruction("and r11, r9");                                       // select the initial index slot
+            load(e, "x12", "r10", "_gc_proofs");
+            e.label("__rt_gc_proof_lookup_loop");
+            e.instruction("mov rcx, QWORD PTR [r8 + r11 * 8]");                 // load the stored record index plus one
+            e.instruction("test rcx, rcx");                                     // an empty slot proves the key is absent
+            e.instruction("jz __rt_gc_proof_lookup_missing");                   // stop probing at the first unused slot
+            e.instruction("lea rdx, [rcx - 1]");                                // recover the sorted record index
+            e.instruction("lea rsi, [rdx + rdx * 2]");                          // scale the index by three pointer-sized fields
+            e.instruction("lea rsi, [r10 + rsi * 8]");                          // address the immutable proof record
+            e.instruction("mov rdi, QWORD PTR [rsi]");                          // read the record's exact payload identity
+            e.instruction("cmp rax, rdi");                                      // does this slot hold the requested payload base?
+            e.instruction("je __rt_gc_proof_lookup_found");                     // return the borrowed record and its memo index
+            e.instruction("add r11, 1");                                        // linear probing: advance to the next slot
+            e.instruction("and r11, r9");                                       // wrap the probe index inside the table
+            e.instruction("jmp __rt_gc_proof_lookup_loop");                     // keep probing until the key or an empty slot is reached
+            e.label("__rt_gc_proof_lookup_found");
+            e.instruction("mov rax, rsi");                                      // return the borrowed record without changing ownership
+            e.instruction("mov rdi, rdx");                                      // return the record index for its parallel epoch word
+            abi::emit_return(e);
+        }
+    }
     e.label("__rt_gc_proof_lookup_missing");
     abi::emit_load_int_immediate(e, abi::int_result_reg(e), 0);
+    abi::emit_load_int_immediate(e, if e.target.arch == Arch::AArch64 { "x1" } else { "rdi" }, 0);
     abi::emit_return(e);
 }
 
@@ -67,7 +103,20 @@ fn emit_lookup(e: &mut Emitter) {
 fn emit_valid(e: &mut Emitter) {
     e.blank();
     e.comment("--- runtime: gc_proof_valid ---");
-    e.label_global("__rt_gc_proof_valid");
+    // Candidate seeding has just validated the starting payload through the allocator
+    // bitmap, so this entry skips repeating that exact validation on the first path step.
+    e.label_global("__rt_gc_proof_valid_known");
+    abi::emit_frame_prologue(e, 64);
+    save(e, 0);
+    save(e, 8);
+    load(e, "x0", "rax", "_gc_proofs_count");
+    abi::emit_branch_if_int_result_zero(e, "__rt_gc_proof_valid_missing");
+    save(e, 16);
+    restore(e, 8);
+    abi::emit_jump(e, "__rt_gc_proof_valid_live_ok");
+    // Keep the ordinary entry in the same linker atom as the known-live entry: its
+    // branches target labels inside this body, which dead-stripping must not separate.
+    e.label("__rt_gc_proof_valid");
     abi::emit_frame_prologue(e, 64);
     save(e, 0);
     save(e, 8);
@@ -83,6 +132,7 @@ fn emit_valid(e: &mut Emitter) {
     restore(e, 8);
     abi::emit_call_label(e, "__rt_gc_candidate_live");
     abi::emit_branch_if_int_result_zero(e, "__rt_gc_proof_valid_missing");
+    e.label("__rt_gc_proof_valid_live_ok");
     load(e, "x9", "r10", "_gc_proofs_visited");
     op(e, "add x9, x9, #1", "add r10, 1", "count path validation as real collector work");
     abi::emit_store_reg_to_symbol(e, reg(e, "x9", "r10"), "_gc_proofs_visited", 0);
@@ -94,10 +144,10 @@ fn emit_valid(e: &mut Emitter) {
     op(e, "ldr x10, [x9, x1, lsl #3]", "mov r11, QWORD PTR [r10 + rdi * 8]", "inspect the outcome already established for this record in the current pass");
     load(e, "x9", "r10", "_gc_proof_epoch");
     op(e, "cmp x10, x9", "cmp r11, r10", "reuse an unproved prefix without treating it as dead");
-    abi::emit_branch_if_equal_wide(e, "__rt_gc_proof_valid_missing");
+    abi::emit_branch_if_equal_wide(e, "__rt_gc_proof_valid_memo_missing");
     op(e, "orr x9, x9, #1", "or r10, 1", "select the proved variant of this pass generation");
     op(e, "cmp x10, x9", "cmp r11, r10", "reuse a prefix whose actual current path already reached a root");
-    abi::emit_branch_if_equal_wide(e, "__rt_gc_proof_valid_found");
+    abi::emit_branch_if_equal_wide(e, "__rt_gc_proof_valid_memo_found");
     op(e, "ldr x9, [x0, #16]", "mov r10, QWORD PTR [rax + 16]", "recover the logical slot rather than a stale entry-buffer address");
     op(e, "str x9, [sp, #24]", "mov QWORD PTR [rsp + 24], r10", "preserve the logical slot across parent-base validation");
     op(e, "ldr x0, [x0, #8]", "mov rax, QWORD PTR [rax + 8]", "follow the cache's non-owning spanning-tree parent");
@@ -112,6 +162,15 @@ fn emit_valid(e: &mut Emitter) {
     save(e, 8);
     abi::emit_jump(e, "__rt_gc_proof_valid_loop");
     memo::finish(e);
+    abi::emit_jump(e, "__rt_gc_proof_valid_exit");
+    // A memo hit for the starting payload already carries this pass's outcome and needs no
+    // second lookup to restamp its one-node prefix.
+    e.label("__rt_gc_proof_valid_memo_found");
+    restore(e, 0);
+    abi::emit_jump(e, "__rt_gc_proof_valid_exit");
+    e.label("__rt_gc_proof_valid_memo_missing");
+    abi::emit_load_int_immediate(e, abi::int_result_reg(e), 0);
+    e.label("__rt_gc_proof_valid_exit");
     abi::emit_frame_restore(e, 64);
     abi::emit_return(e);
 }

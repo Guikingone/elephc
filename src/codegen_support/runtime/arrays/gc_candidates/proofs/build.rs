@@ -138,13 +138,9 @@ fn refresh(e: &mut Emitter) {
     }
     increment(e);
     abi::emit_jump(e, "__rt_gc_proofs_clear_loop");
-    // -- immutable address ordering makes later pure reads logarithmic in cache lookup --
+    // -- records stay in discovery order; the open-addressed index answers exact lookups --
     e.label("__rt_gc_proofs_sort");
-    load(e, "x0", "rdi", "_gc_proofs");
-    load(e, "x1", "rsi", "_gc_proofs_count");
-    abi::emit_load_int_immediate(e, reg(e, "x2", "rdx"), 24);
-    abi::emit_symbol_address(e, reg(e, "x3", "rcx"), "__rt_gc_proof_compare");
-    e.bl_c("qsort"); // make exact payload lookup logarithmic without changing graph ownership
+    rebuild_index(e);
     abi::emit_call_label(e, "__rt_gc_proof_memo_reset");
     load(e, "x0", "rax", "_gc_proofs_count");
     load(e, "x9", "r10", "_gc_proofs_visited");
@@ -156,6 +152,137 @@ fn refresh(e: &mut Emitter) {
     roots(e, "restore");
     abi::emit_frame_restore(e, 32);
     abi::emit_return(e);
+}
+
+
+/// Rebuilds the open-addressed payload index used to find proof records in constant probes.
+fn rebuild_index(e: &mut Emitter) {
+    e.blank();
+    e.comment("--- runtime: gc_proof_index rebuild ---");
+    match e.target.arch {
+        Arch::AArch64 => {
+            // -- choose a power-of-two table covering twice the proof capacity --
+            load(e, "x9", "r9", "_gc_proofs_capacity");
+            e.instruction("lsl x10, x9, #1");                                   // keep the load factor at or below one half
+            e.instruction("cmp x10, #512");                                     // provide a minimum table for tiny forests
+            e.instruction("b.hs __rt_gc_proof_index_capacity_ready");           // keep the doubled capacity when already sufficient
+            e.instruction("mov x10, #512");                                     // initialize the first index allocation
+            e.label("__rt_gc_proof_index_capacity_ready");
+            load(e, "x11", "r11", "_gc_proof_index_capacity");
+            e.instruction("cmp x11, x10");                                      // is the existing table large enough?
+            e.instruction("b.hs __rt_gc_proof_index_allocated");                // reuse the existing raw table storage
+            abi::emit_store_reg_to_symbol(e, "x10", "_gc_proof_index_capacity", 0);
+            e.instruction("lsl x1, x10, #3");                                   // convert slots into bytes for libc
+            load(e, "x0", "rdi", "_gc_proof_index");
+            abi::emit_call_label(e, "__rt_gc_candidate_realloc");
+            abi::emit_branch_if_int_result_nonzero(e, "__rt_gc_proof_index_allocated_ptr");
+            abi::emit_jump(e, "__rt_heap_allocation_failed");
+            e.label("__rt_gc_proof_index_allocated_ptr");
+            abi::emit_store_reg_to_symbol(e, abi::int_result_reg(e), "_gc_proof_index", 0);
+            load(e, "x10", "r10", "_gc_proof_index_capacity");
+            e.label("__rt_gc_proof_index_allocated");
+            e.instruction("sub x11, x10, #1");                                  // derive the probe mask from the table size
+            abi::emit_store_reg_to_symbol(e, "x11", "_gc_proof_index_mask", 0);
+            // -- clear every index slot before inserting the current records --
+            load(e, "x9", "r8", "_gc_proof_index");
+            e.instruction("mov x12, x10");                                      // clear one eight-byte index slot per iteration
+            e.label("__rt_gc_proof_index_clear");
+            e.instruction("str xzr, [x9], #8");                                 // retire the previous table entry
+            e.instruction("subs x12, x12, #1");                                 // count down the table slots
+            e.instruction("b.ne __rt_gc_proof_index_clear");                    // clear every slot before publishing records
+            // -- insert each sorted proof record index plus one --
+            load(e, "x9", "r8", "_gc_proofs");
+            load(e, "x10", "r9", "_gc_proofs_count");
+            load(e, "x12", "r10", "_gc_proof_index");
+            load(e, "x13", "r11", "_gc_proof_index_mask");
+            e.instruction("mov x11, #0");                                       // start at the first proof record
+            e.label("__rt_gc_proof_index_fill");
+            e.instruction("cmp x11, x10");                                      // have all proof records been inserted?
+            e.instruction("b.hs __rt_gc_proof_index_done");                     // finish after the last record is indexed
+            e.instruction("add x14, x11, x11, lsl #1");                         // scale the record index by three words
+            e.instruction("add x14, x9, x14, lsl #3");                          // address the proof record
+            e.instruction("ldr x15, [x14]");                                    // read the record's exact payload key
+            e.instruction("lsr x16, x15, #4");                                  // fold the aligned payload granule into the hash
+            e.instruction("lsr x17, x15, #12");                                 // mix the higher address bits into the low half
+            e.instruction("eor x16, x16, x17");                                 // combine both bit ranges
+            e.instruction("and x16, x16, x13");                                 // select the initial index slot
+            e.label("__rt_gc_proof_index_probe");
+            e.instruction("ldr x17, [x12, x16, lsl #3]");                       // inspect the current index slot
+            e.instruction("cbz x17, __rt_gc_proof_index_insert");               // an empty slot terminates probing
+            e.instruction("add x16, x16, #1");                                  // advance to the next linear-probe slot
+            e.instruction("and x16, x16, x13");                                 // wrap inside the table
+            e.instruction("b __rt_gc_proof_index_probe");                       // keep probing for an empty slot
+            e.label("__rt_gc_proof_index_insert");
+            e.instruction("add x17, x11, #1");                                  // store record index plus one so zero means empty
+            e.instruction("str x17, [x12, x16, lsl #3]");                       // publish the record index in the table
+            e.instruction("add x11, x11, #1");                                  // advance to the next proof record
+            e.instruction("b __rt_gc_proof_index_fill");                        // insert every remaining proof key
+            e.label("__rt_gc_proof_index_done");
+        }
+        Arch::X86_64 => {
+            load(e, "x9", "r9", "_gc_proofs_capacity");
+            e.instruction("lea r10, [r9 * 2]");                                 // keep the load factor at or below one half
+            e.instruction("cmp r10, 512");                                      // provide a minimum table for tiny forests
+            e.instruction("jae __rt_gc_proof_index_capacity_ready");            // keep the doubled capacity when already sufficient
+            e.instruction("mov r10, 512");                                      // initialize the first index allocation
+            e.label("__rt_gc_proof_index_capacity_ready");
+            load(e, "x11", "r11", "_gc_proof_index_capacity");
+            e.instruction("cmp r11, r10");                                      // is the existing table large enough?
+            e.instruction("jae __rt_gc_proof_index_allocated");                 // reuse the existing raw table storage
+            abi::emit_store_reg_to_symbol(e, "r10", "_gc_proof_index_capacity", 0);
+            e.instruction("mov rsi, r10");                                      // pass the table slot count to the byte-size calculation
+            e.instruction("shl rsi, 3");                                        // convert slots into bytes for libc
+            load(e, "x0", "rdi", "_gc_proof_index");
+            abi::emit_call_label(e, "__rt_gc_candidate_realloc");
+            abi::emit_branch_if_int_result_nonzero(e, "__rt_gc_proof_index_allocated_ptr");
+            abi::emit_jump(e, "__rt_heap_allocation_failed");
+            e.label("__rt_gc_proof_index_allocated_ptr");
+            abi::emit_store_reg_to_symbol(e, abi::int_result_reg(e), "_gc_proof_index", 0);
+            load(e, "x10", "r10", "_gc_proof_index_capacity");
+            e.label("__rt_gc_proof_index_allocated");
+            e.instruction("lea r11, [r10 - 1]");                                // derive the probe mask from the table size
+            abi::emit_store_reg_to_symbol(e, "r11", "_gc_proof_index_mask", 0);
+            // -- clear every index slot before inserting the current records --
+            load(e, "x9", "r8", "_gc_proof_index");
+            e.instruction("mov rcx, r10");                                      // clear one eight-byte index slot per iteration
+            e.label("__rt_gc_proof_index_clear");
+            e.instruction("mov QWORD PTR [r8], 0");                             // retire the previous table entry
+            e.instruction("add r8, 8");                                         // advance to the next index slot
+            e.instruction("sub rcx, 1");                                        // count down the table slots
+            e.instruction("jnz __rt_gc_proof_index_clear");                     // clear every slot before publishing records
+            // -- insert each sorted proof record index plus one --
+            load(e, "x9", "r8", "_gc_proofs");
+            load(e, "x10", "r9", "_gc_proofs_count");
+            load(e, "x12", "r10", "_gc_proof_index");
+            load(e, "x13", "r11", "_gc_proof_index_mask");
+            e.instruction("xor esi, esi");                                      // start at the first proof record
+            e.label("__rt_gc_proof_index_fill");
+            e.instruction("cmp rsi, r9");                                       // have all proof records been inserted?
+            e.instruction("jae __rt_gc_proof_index_done");                      // finish after the last record is indexed
+            e.instruction("lea rcx, [rsi + rsi * 2]");                          // scale the record index by three words
+            e.instruction("lea rcx, [r8 + rcx * 8]");                           // address the proof record
+            e.instruction("mov rax, QWORD PTR [rcx]");                          // read the record's exact payload key
+            e.instruction("mov rdx, rax");                                      // preserve the key while deriving its hash
+            e.instruction("shr rdx, 4");                                        // fold the aligned payload granule into the hash
+            e.instruction("mov rcx, rax");                                      // preserve the key for the high-bit mix
+            e.instruction("shr rcx, 12");                                       // mix the higher address bits into the low half
+            e.instruction("xor rdx, rcx");                                      // combine both bit ranges
+            e.instruction("and rdx, r11");                                      // select the initial index slot
+            e.label("__rt_gc_proof_index_probe");
+            e.instruction("mov rdi, QWORD PTR [r10 + rdx * 8]");                // inspect the current index slot
+            e.instruction("test rdi, rdi");                                     // an empty slot terminates probing
+            e.instruction("jz __rt_gc_proof_index_insert");                     // insert here when the slot is unused
+            e.instruction("add rdx, 1");                                        // advance to the next linear-probe slot
+            e.instruction("and rdx, r11");                                      // wrap inside the table
+            e.instruction("jmp __rt_gc_proof_index_probe");                     // keep probing for an empty slot
+            e.label("__rt_gc_proof_index_insert");
+            e.instruction("lea rdi, [rsi + 1]");                                // store record index plus one so zero means empty
+            e.instruction("mov QWORD PTR [r10 + rdx * 8], rdi");                // publish the record index in the table
+            e.instruction("add rsi, 1");                                        // advance to the next proof record
+            e.instruction("jmp __rt_gc_proof_index_fill");                      // insert every remaining proof key
+            e.label("__rt_gc_proof_index_done");
+        }
+    }
 }
 
 /// Invokes the compiler-published current-root visitor without assuming it exists.

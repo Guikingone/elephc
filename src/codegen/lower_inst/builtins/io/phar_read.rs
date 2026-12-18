@@ -27,18 +27,10 @@ pub(crate) fn lower_file_get_contents(
     inst: &Instruction,
 ) -> Result<()> {
     ensure_arg_count_between(inst, "file_get_contents", 1, 5)?;
-    let path_prefix = match inst.operands.first().copied() {
-        Some(path) => static_string_prefix(ctx, path)?,
-        None => None,
-    };
-    let literal_user_wrapper = path_prefix.as_deref().is_some_and(path_is_user_wrapper);
-    if !literal_user_wrapper {
-        require_absent_stream_context(ctx, inst, 2, "file_get_contents")?;
-    }
-    // A `$context` is accepted like `fopen()`'s only for the injected `zip://` wrapper; its options
-    // reach the network wrappers through the stream-context state `stream_context_create()`
-    // records, and php ignores it for a plain file (league/uri's `Uri::fromPath()` forwards a
-    // `resource|null` parameter here).
+    // The optional `$context` operand is already active: `runtime_functions::lower()` swaps the
+    // caller's context into the shared stream-context state around this call, so network and
+    // user-space wrapper reads see its options and notification callback, while plain files
+    // ignore it exactly as php does (league/uri's `Uri::fromPath()` forwards a `resource|null`).
     let range = FileReadRange::from_operands(ctx, inst, 3, 4)?;
     range.emit_negative_length_guard(ctx, FILE_GET_CONTENTS_NEGATIVE_LENGTH_MESSAGE)?;
     let path = expect_operand(inst, 0)?;
@@ -145,99 +137,6 @@ fn emit_file_get_contents_bytes(
         },
     );
     Ok(())
-}
-
-/// Returns whether a literal path provably uses the injected `zip://` user-space wrapper.
-///
-/// The wrapper reads the shared context slot, so it is the one literal scheme for which
-/// `file_get_contents()` accepts a non-null `$context`. Scheme matching is case-insensitive,
-/// as php-src lowercases wrapper protocols before lookup.
-fn path_is_user_wrapper(path: &str) -> bool {
-    path.to_ascii_lowercase().starts_with("zip://")
-}
-
-/// Returns the statically-known prefix of a concatenated path.
-///
-/// `file_get_contents('zip://' . $file . '#entry', false, $context)` is provably a
-/// `zip://` read even though the whole path is not constant: the left spine of the
-/// `StrConcat` graph starts at a literal. An unknown value stops the proof, so a
-/// dynamic `$url` still reaches the reader without a context.
-fn static_string_prefix(ctx: &FunctionContext<'_>, value: ValueId) -> Result<Option<String>> {
-    // The registry wraps a path operand in a `StrNulGuard`; the prefix lives in what it guards.
-    let value = crate::codegen::lower_inst::str_nul_guard::str_nul_guard_source(ctx, value);
-    if let Some(literal) = optional_const_string_operand(ctx, value)? {
-        return Ok(Some(literal));
-    }
-    let Some(value_ref) = ctx.function.value(value) else {
-        return Ok(None);
-    };
-    let ValueDef::Instruction { inst, .. } = value_ref.def else {
-        return Ok(None);
-    };
-    let Some(inst_ref) = ctx.function.instruction(inst) else {
-        return Ok(None);
-    };
-    // The call operand is normally an `acquire` of the concatenated value; follow it
-    // (and any further copies) back to the value that actually owns the literal prefix.
-    if inst_ref.op == Op::Acquire {
-        let Some(source) = inst_ref.operands.first().copied() else {
-            return Ok(None);
-        };
-        return static_string_prefix(ctx, source);
-    }
-    if inst_ref.op != Op::StrConcat {
-        return Ok(None);
-    }
-    let Some(left) = inst_ref.operands.first().copied() else {
-        return Ok(None);
-    };
-    static_string_prefix(ctx, left)
-}
-
-/// Rejects a non-null `$context` argument for a built-in reader that cannot honor it.
-///
-/// An omitted argument, a literal `null`, and the registry's `null` default all materialize a
-/// statically null operand and are accepted. User-space wrapper reads are handled by the
-/// path check above and reach `__rt_file_get_contents_wrapper`.
-fn require_absent_stream_context(
-    ctx: &FunctionContext<'_>,
-    inst: &Instruction,
-    index: usize,
-    name: &str,
-) -> Result<()> {
-    let Some(context) = inst.operands.get(index).copied() else {
-        return Ok(());
-    };
-    if operand_is_statically_null(ctx, context)? {
-        return Ok(());
-    }
-    Err(CodegenIrError::unsupported(format!(
-        "{}() $context argument: elephc cannot honor a stream context on this read, pass null",
-        name
-    )))
-}
-
-/// Reports whether an operand is the PHP `null` value at compile time.
-///
-/// Covers both spellings the argument planner produces: a `ConstNull` instruction for a literal
-/// `null` argument or a filled-in `null` default, and a `Void`-typed value for an operand the
-/// planner materialized without a concrete constant.
-fn operand_is_statically_null(ctx: &FunctionContext<'_>, value: ValueId) -> Result<bool> {
-    if matches!(ctx.value_php_type(value)?.codegen_repr(), PhpType::Void) {
-        return Ok(true);
-    }
-    let value_ref = ctx
-        .function
-        .value(value)
-        .ok_or_else(|| CodegenIrError::missing_entry("value", value.as_raw()))?;
-    let ValueDef::Instruction { inst, .. } = value_ref.def else {
-        return Ok(false);
-    };
-    let inst_ref = ctx
-        .function
-        .instruction(inst)
-        .ok_or_else(|| CodegenIrError::missing_entry("instruction", inst.as_raw()))?;
-    Ok(inst_ref.op == Op::ConstNull)
 }
 
 /// The `$offset`/`$length` window a one-shot file read applies to the bytes it produced.

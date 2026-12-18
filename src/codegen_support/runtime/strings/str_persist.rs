@@ -216,12 +216,24 @@ pub fn emit_str_persist(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("b.eq __rt_str_persist_done");                          // a missing string has no payload to allocate or copy
 
     // -- take over a transient `.` operator temporary instead of duplicating it --
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
+    emitter.instruction("add x10, x9, #16");                                    // first valid heap payload address
+    emitter.instruction("cmp x1, x10");                                         // is this source below the managed heap?
+    emitter.instruction("b.lo __rt_str_persist_duplicate");                     // literals and foreign strings need a fresh owned duplicate
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_heap_off");
+    emitter.instruction("ldr x10, [x10]");                                      // current heap bump offset
+    emitter.instruction("add x10, x9, x10");                                    // current heap end address
+    emitter.instruction("cmp x1, x10");                                         // is this source outside the live heap window?
+    emitter.instruction("b.hs __rt_str_persist_duplicate");                     // owned/static strings outside the heap are duplicated
+    emitter.instruction("ldr x11, [x1, #-8]");                                  // inspect the preceding allocation kind
+    emitter.instruction(&format!("cmp x11, #{}", CONCAT_TEMP_HEAP_KIND));       // only a transient concat block can be adopted in place
+    emitter.instruction("b.ne __rt_str_persist_duplicate");                     // ordinary owned strings still need a fresh duplicate
     emitter.instruction("stp x29, x30, [sp, #-16]!");                           // preserve the frame pointer and return address across the heap-kind probe
     emitter.instruction("mov x29, sp");                                         // establish the persist-helper probe frame pointer
     emitter.instruction("mov x0, x1");                                          // pass the source payload pointer to the uniform heap-kind probe
     emitter.instruction("bl __rt_str_transient_base");                          // require the exact base of a live transient block
     emitter.instruction("ldp x29, x30, [sp], #16");                             // restore the frame pointer and return address after the probe
-    emitter.instruction("cbz x0, __rt_str_persist_duplicate");                  // every other source, including slices, gets a fresh owned duplicate
+    emitter.instruction("cbz x0, __rt_str_persist_duplicate");                  // forged interior markers still get a fresh owned duplicate
     emitter.instruction("mov x9, #1");                                          // heap kind 1 = persisted elephc string
     emitter.instruction("str x9, [x1, #-8]");                                   // retag the concat temporary as an owned string in place
     if mbstring {
@@ -270,11 +282,17 @@ pub fn emit_str_persist(emitter: &mut Emitter, mbstring: bool) {
     // of this helper's samples on a Symfony request. Only x3-x6 are touched, as before.
     emitter.label("__rt_str_persist_copy16");
     emitter.instruction("cmp x4, #16");                                         // are at least sixteen bytes left?
-    emitter.instruction("b.lo __rt_str_persist_copy");                          // no — finish with the byte tail
+    emitter.instruction("b.lo __rt_str_persist_copy8");                         // no — try one eight-byte chunk
     emitter.instruction("ldp x5, x6, [x1], #16");                               // load sixteen source bytes, advance
     emitter.instruction("stp x5, x6, [x3], #16");                               // store them to the heap copy, advance
     emitter.instruction("sub x4, x4, #16");                                     // sixteen fewer bytes remain
     emitter.instruction("b __rt_str_persist_copy16");                           // continue with the next chunk
+    emitter.label("__rt_str_persist_copy8");
+    emitter.instruction("cmp x4, #8");                                          // are at least eight bytes left?
+    emitter.instruction("b.lo __rt_str_persist_copy");                          // no — finish with the byte tail
+    emitter.instruction("ldr x5, [x1], #8");                                    // load eight source bytes, advance
+    emitter.instruction("str x5, [x3], #8");                                    // store them to the heap copy, advance
+    emitter.instruction("sub x4, x4, #8");                                      // eight fewer bytes remain
     emitter.raw(".p2align 6");
     emitter.label("__rt_str_persist_copy");
     emitter.instruction("cbz x4, __rt_str_persist_ret");                        // all bytes copied
@@ -330,9 +348,24 @@ fn emit_str_persist_linux_x86_64(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // save the source length across the heap allocation helper call
 
     // -- take over a transient `.` operator temporary instead of duplicating it --
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_buf");
+    emitter.instruction("lea rcx, [r8 + 16]");                                  // first valid heap payload address
+    emitter.instruction("cmp rax, rcx");                                        // is this source below the managed heap?
+    emitter.instruction("jb __rt_str_persist_duplicate");                       // literals and foreign strings need a fresh owned duplicate
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_off");
+    emitter.instruction("mov r9, QWORD PTR [r9]");                              // current heap bump offset
+    emitter.instruction("add r9, r8");                                          // current heap end address
+    emitter.instruction("cmp rax, r9");                                         // is this source outside the live heap window?
+    emitter.instruction("jae __rt_str_persist_duplicate");                      // owned/static strings outside the heap are duplicated
+    emitter.instruction("test al, 7");                                          // real payload bases are eight-byte aligned
+    emitter.instruction("jnz __rt_str_persist_duplicate");                      // interior byte pointers cannot be adopted
+    emitter.instruction("mov r10, QWORD PTR [rax - 8]");                        // inspect the preceding allocation kind
+    emitter.instruction(&format!("mov r11, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(CONCAT_TEMP_HEAP_KIND))); // materialize the transient kind word
+    emitter.instruction("cmp r10, r11");                                        // only a transient concat block can be adopted in place
+    emitter.instruction("jne __rt_str_persist_duplicate");                      // ordinary owned strings still need a fresh duplicate
     emitter.instruction("call __rt_str_transient_base");                        // require the exact base of a live transient block
     emitter.instruction("test eax, eax");                                       // did the exact-base probe accept this payload?
-    emitter.instruction("jz __rt_str_persist_duplicate");                       // every other source, including slices, gets a fresh owned duplicate
+    emitter.instruction("jz __rt_str_persist_duplicate");                       // forged interior markers still get a fresh owned duplicate
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the concat temporary payload pointer for the in-place retag
     emitter.instruction(&format!("mov r10, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(1))); // materialize the owned-string heap kind word with the x86_64 heap magic marker
     emitter.instruction("mov QWORD PTR [rax - 8], r10");                        // retag the concat temporary as an owned string in place

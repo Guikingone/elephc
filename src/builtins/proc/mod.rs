@@ -6,7 +6,7 @@
 //!
 //! Called from:
 //! - Each `crate::builtins::proc::*` home file through `builtin!`.
-//! - Reachability's call scan through [`prelude_helpers_for`].
+//! - Reachability's call scan through `crate::builtins::registry::visit_callable_wrapper_prelude_helpers`.
 //!
 //! Key details:
 //! - WHY REGISTRY BUILTINS AND NOT PRELUDE FUNCTIONS. `proc_open()`'s `$pipes` is a
@@ -80,12 +80,6 @@ pub(crate) fn dynamic_wrapper_helpers(name: &str) -> &'static [&'static str] {
 /// casts `[9]` to `1` before the helper's TypeError, precision and strict-mode checks run.
 pub(crate) fn callable_takes_boxed_operands(name: &str) -> bool {
     matches!(name, "proc_terminate" | "proc_nice")
-}
-
-/// Returns the prelude helpers to root when `name` is a public proc builtin: only that
-/// builtin's own twins, so a program calling just `proc_nice()` prunes the spawning half.
-pub(crate) fn prelude_helpers_for(name: &str) -> impl Iterator<Item = &'static str> {
-    dynamic_wrapper_helpers(name).iter().copied()
 }
 
 /// Builds the shared descriptor for one public proc builtin.
@@ -307,10 +301,11 @@ mod tests {
     #[test]
     fn every_proc_contract_roots_its_helpers() {
         for name in elephc_builtin_contract::PROC_FUNCTIONS {
-            let helpers: Vec<_> = prelude_helpers_for(name).collect();
+            let helpers: Vec<_> =
+                crate::builtins::registry::callable_wrapper_prelude_helpers(name);
             assert!(helpers.contains(&format!("__elephc_{name}").as_str()), "{name}");
         }
-        assert!(prelude_helpers_for("popen").next().is_none());
-        assert_eq!(prelude_helpers_for("proc_nice").collect::<Vec<_>>(), ["__elephc_proc_nice"]);
+        assert!(dynamic_wrapper_helpers("popen").is_empty());
+        assert_eq!(dynamic_wrapper_helpers("proc_nice"), ["__elephc_proc_nice"]);
     }
 }

@@ -191,9 +191,6 @@ function __elephc_autoload_retry(string $class, int $kind): bool {
 }
 "#;
 
-/// Reserved helper used for `escapeshellarg()` calls.
-pub(crate) const ESCAPESHELLARG_NAME: &str = "__elephc_escapeshellarg";
-
 /// Reserved helper used for `cli_set_process_title()` calls outside a native CLI bridge.
 pub(crate) const CLI_SET_PROCESS_TITLE_NAME: &str = "__elephc_cli_set_process_title";
 
@@ -677,21 +674,6 @@ function __elephc_array_search_mixed(mixed $needle, array $haystack, bool $stric
 }
 "#;
 
-/// POSIX shell argument quoting compatible with PHP on the supported Unix targets.
-const ESCAPESHELLARG_SRC: &str = r#"<?php
-function __elephc_escapeshellarg(string $argument): string {
-    $result = "'";
-    $length = strlen($argument);
-    $position = 0;
-    while ($position < $length) {
-        $character = $argument[$position];
-        $result .= $character === "'" ? "'\\''" : $character;
-        $position++;
-    }
-    return $result."'";
-}
-"#;
-
 /// Reports that process-title mutation is unavailable without changing observable process state.
 const CLI_SET_PROCESS_TITLE_SRC: &str = r#"<?php
 function __elephc_cli_set_process_title(string $title): bool {
@@ -797,11 +779,6 @@ function __elephc_shuffle_mixed(array &$values): bool {
 }
 "#;
 
-/// PHP-visible wrapper for `escapeshellarg()`.
-const ESCAPESHELLARG_WRAPPER_SRC: &str = r#"<?php
-function escapeshellarg(string $argument): string { return __elephc_escapeshellarg($argument); }
-"#;
-
 /// PHP-visible wrappers for the process-title aliases.
 const CLI_SET_PROCESS_TITLE_WRAPPER_SRC: &str = r#"<?php
 function cli_set_process_title(string $title): bool { return __elephc_cli_set_process_title($title); }
@@ -878,10 +855,6 @@ pub fn inject_if_used(
         // A build that links the interpreter has no compiled chain: the guard asks the
         // interpreter's queue (`spl_autoload_call`).
         needs_class_guard = true;
-    }
-    if usage.references("escapeshellarg") {
-        sources.push(ESCAPESHELLARG_SRC);
-        sources.push(ESCAPESHELLARG_WRAPPER_SRC);
     }
     if usage.references("cli_set_process_title") || usage.references("setproctitle") {
         sources.push(CLI_SET_PROCESS_TITLE_SRC);

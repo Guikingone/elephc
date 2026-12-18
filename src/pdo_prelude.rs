@@ -3669,6 +3669,7 @@ class PDOStatement implements IteratorAggregate {
     // Append-only bind indexes seen by the driver's execute-time normalization
     // hook. Named binds report paramno=-1 until their index appears here.
     private array $boundNormalizedIndexes;
+    private int $boundIndex;
     // bindParam() reference getters, keyed by the append index in boundValues.
     private array $boundParamRefIndexes;
     private array $boundParamRefGetters;
@@ -3789,6 +3790,7 @@ class PDOStatement implements IteratorAggregate {
         $this->boundDriverOptions = [];
         $this->boundPhpTypes = [];
         $this->boundNormalizedIndexes = [];
+        $this->boundIndex = 0;
         $this->boundParamRefIndexes = [];
         $this->boundParamRefGetters = [];
         $this->boundParamRefStreamReaders = [];
@@ -4167,17 +4169,76 @@ class PDOStatement implements IteratorAggregate {
         } else {
             $_slot = (int) elephc_pdo_bind_parameter_index($this->stmt, (string) $parameter);
             $_pname = (string) $parameter;
+            if (!str_starts_with($_pname, ":")) {
+                $_pname = ":" . $_pname;
+            }
         }
-        $this->boundParams[] = $_slot;
-        $this->boundNames[] = $_pname;
-        $this->boundValues[] = $value;
-        $this->boundTypes[] = $type;
-        $this->boundDriverOptions[] = $driverOption;
-        // F-STMT-12: php-src reports a bindValue()/bindParam() bind with the type the
-        // caller passed, flags and all (param->param_type is stored verbatim) — so the
-        // reported type and the dispatch type are the same value on this path.
-        $this->boundPhpTypes[] = $type;
+        // Replacing a key updates its existing slot instead of appending a duplicate:
+        // pdo_stmt.c keys bound_params by positional index or normalized name.
+        $_bindIndex = -1;
+        $_bindCount = count($this->boundValues);
+        for ($_bi = 0; $_bi < $_bindCount; $_bi++) {
+            if ($this->boundNames[$_bi] === $_pname && ($_pname !== "" || $this->boundParams[$_bi] == $_slot)) {
+                $_bindIndex = $_bi;
+                break;
+            }
+        }
+        if ($_bindIndex >= 0) {
+            $this->boundParams[$_bindIndex] = $_slot;
+            $this->boundNames[$_bindIndex] = $_pname;
+            $this->boundValues[$_bindIndex] = $value;
+            $this->boundTypes[$_bindIndex] = $type;
+            $this->boundDriverOptions[$_bindIndex] = $driverOption;
+            $this->boundPhpTypes[$_bindIndex] = $type;
+        } else {
+            $this->boundParams[] = $_slot;
+            $this->boundNames[] = $_pname;
+            $this->boundValues[] = $value;
+            $this->boundTypes[] = $type;
+            $this->boundDriverOptions[] = $driverOption;
+            // F-STMT-12: php-src reports a bindValue()/bindParam() bind with the type the
+            // caller passed, flags and all (param->param_type is stored verbatim) — so the
+            // reported type and the dispatch type are the same value on this path.
+            $this->boundPhpTypes[] = $type;
+            $_bindIndex = count($this->boundValues) - 1;
+        }
+        // A by-value bind replaces a previous by-reference binding for the same key.
+        $this->__elephcDropParamRef($_bindIndex);
+        $this->boundIndex = $_bindIndex;
         return true;
+    }
+
+    private function __elephcDropParamRef(int $index): void {
+        $_found = false;
+        $_refCount = count($this->boundParamRefIndexes);
+        for ($_ri = 0; $_ri < $_refCount; $_ri++) {
+            if ($this->boundParamRefIndexes[$_ri] == $index) {
+                $_found = true;
+                break;
+            }
+        }
+        if ($_found) {
+            $_keptIndexes = [];
+            $_keptGetters = [];
+            $_keptStreamReaders = [];
+            $_keptSetters = [];
+            $_keptMaxLengths = [];
+            for ($_ri = 0; $_ri < $_refCount; $_ri++) {
+                if ($this->boundParamRefIndexes[$_ri] == $index) {
+                    continue;
+                }
+                $_keptIndexes[] = $this->boundParamRefIndexes[$_ri];
+                $_keptGetters[] = $this->boundParamRefGetters[$_ri];
+                $_keptStreamReaders[] = $this->boundParamRefStreamReaders[$_ri];
+                $_keptSetters[] = $this->boundParamRefSetters[$_ri];
+                $_keptMaxLengths[] = $this->boundParamMaxLengths[$_ri];
+            }
+            $this->boundParamRefIndexes = $_keptIndexes;
+            $this->boundParamRefGetters = $_keptGetters;
+            $this->boundParamRefStreamReaders = $_keptStreamReaders;
+            $this->boundParamRefSetters = $_keptSetters;
+            $this->boundParamMaxLengths = $_keptMaxLengths;
+        }
     }
 
     public function bindParam($parameter, mixed &$variable, int $type = 2, int $maxLength = 0, mixed $driverOptions = null): bool {
@@ -4196,7 +4257,7 @@ class PDOStatement implements IteratorAggregate {
         // bindValue bookkeeping supplies slot/name/type metadata; execute() replaces
         // its stored snapshot with this getter's current value immediately before bind.
         $_ok = $this->bindValueWithDriverOption($parameter, $variable, $type, $driverOptions);
-        $_boundIndex = count($this->boundValues) - 1;
+        $_boundIndex = $this->boundIndex;
         $_getter = function() use (&$variable): mixed {
             return $variable;
         };
@@ -4312,6 +4373,7 @@ class PDOStatement implements IteratorAggregate {
         elephc_pdo_clear_bindings($this->stmt);
         $this->hasPendingStep = false;
         $this->pendingStep = 0;
+        $this->boundNormalizedIndexes = [];
         // F-STMT-06 / F-PARSE-06: neither replay loop below used to check the
         // resolved slot index OR any elephc_pdo_bind_* return code, so a named
         // placeholder the prepared SQL never declares (bind_parameter_index()

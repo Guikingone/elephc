@@ -91,6 +91,10 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     cleanup.call(emitter, "__rt_web_ambient_reset", false);
     for name in superglobals::SUPERGLOBALS {
         let symbol = ir_global_symbol(name);
+        if superglobals::uses_shared_ref_cell(module, name) {
+            emit_shared_superglobal_reset(emitter, cleanup, &symbol);
+            continue;
+        }
         abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), &symbol, 0);
         abi::store_at_offset(emitter, abi::int_result_reg(emitter), 24);
         // Keep every typed Hash slot valid while destructors can read or write superglobals.
@@ -137,6 +141,58 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     shutdown::emit(emitter, module, data);
 }
 
+/// Replaces a shared-ref-cell superglobal with a fresh empty hash in a fresh cell, then
+/// releases the previous cell through the protected cleanup path.
+///
+/// A superglobal bound by reference (`&$_SESSION` in Symfony's GenericRuntime or
+/// NativeSessionStorage) lives in a `GLOBAL_REF_CELL_HEAP_KIND` cell rather than a bare hash
+/// pointer. Releasing it as a hash decremented and deep-freed the cell as if it were a hash table.
+/// Destructors still see a valid empty array because the symbol is replaced before the old cell is
+/// released.
+fn emit_shared_superglobal_reset(emitter: &mut Emitter, cleanup: Scope, symbol: &str) {
+    let result = abi::int_result_reg(emitter).to_string();
+    abi::emit_load_symbol_to_reg(emitter, &result, symbol, 0);
+    abi::store_at_offset(emitter, &result, 24);
+    // Build the replacement empty hash before the new cell owns it.
+    abi::emit_load_int_immediate(emitter, abi::int_arg_reg_name(emitter.target, 0), 0);
+    abi::emit_load_int_immediate(emitter, abi::int_arg_reg_name(emitter.target, 1), 7);
+    abi::emit_call_label(emitter, "__rt_hash_new");
+    abi::emit_push_reg(emitter, &result);
+    // Allocate and stamp the fresh 16-byte global ref cell.
+    abi::emit_load_int_immediate(emitter, &result, 16);
+    abi::emit_call_label(emitter, "__rt_heap_alloc");
+    let kind_reg = abi::secondary_scratch_reg(emitter).to_string();
+    let kind_word = match emitter.target.arch {
+        Arch::AArch64 => crate::codegen_support::sentinels::GLOBAL_REF_CELL_HEAP_KIND as i64,
+        Arch::X86_64 => crate::codegen_support::sentinels::x86_64_heap_kind_word(
+            crate::codegen_support::sentinels::GLOBAL_REF_CELL_HEAP_KIND.into(),
+        ) as i64,
+    };
+    abi::emit_load_int_immediate(emitter, &kind_reg, kind_word);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("str {}, [{}, #-8]", kind_reg, result)); // stamp the global-cell heap kind
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("mov QWORD PTR [{} - 8], {}", result, kind_reg)); // stamp the global-cell heap kind
+        }
+    }
+    abi::emit_store_zero_to_address(emitter, &result, 0);
+    abi::emit_store_zero_to_address(emitter, &result, 8);
+    abi::emit_store_reg_to_symbol(emitter, &result, symbol, 0);
+    // Move the pushed hash into the cell's boxed payload and release the caller's hash owner.
+    // The internal helper takes the cell in the result register and the hash in x1/rdi.
+    let hash_reg = match emitter.target.arch {
+        Arch::AArch64 => "x1",
+        Arch::X86_64 => "rdi",
+    };
+    abi::emit_pop_reg(emitter, hash_reg);
+    abi::emit_call_label(emitter, "__rt_shared_cell_hash_store");
+    // Release the previous cell with the protected cleanup boundary.
+    abi::load_at_offset(emitter, &result, 24);
+    cleanup.call(emitter, "__rt_global_ref_cell_decref", false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,8 +218,10 @@ mod tests {
                 link_libs: vec![],
             });
             module.data.global_names.push("probe".into());
+            let mut data = DataSection::new();
+            data.add_comm(ir_global_symbol("probe"), 8);
             let mut emitter = Emitter::new(target);
-            emit(&mut emitter, &module, &DataSection::new());
+            emit(&mut emitter, &module, &data);
             let assembly = emitter.output();
             let entry = assembly.find(&format!("{}:\n", target.extern_symbol("elephc_web_application_shutdown_cleanup"))).unwrap();
             let shutdown = &assembly[entry..];
@@ -185,8 +243,10 @@ mod tests {
             let target = Target::parse(name).unwrap();
             let mut module = Module::new(target);
             module.data.global_names.push("probe".into());
+            let mut data = DataSection::new();
+            data.add_comm(ir_global_symbol("probe"), 8);
             let mut emitter = Emitter::new(target);
-            emit(&mut emitter, &module, &DataSection::new());
+            emit(&mut emitter, &module, &data);
             let assembly = emitter.output();
             let entry = assembly.find(&format!("{}:\n", target.extern_symbol("elephc_web_application_shutdown_cleanup"))).unwrap();
             let shutdown = &assembly[entry..];
@@ -261,8 +321,10 @@ mod tests {
             let target = Target::parse(name).unwrap();
             let mut module = Module::new(target);
             module.data.global_names.push("probe".into());
+            let mut data = DataSection::new();
+            data.add_comm(ir_global_symbol("probe"), 8);
             let mut emitter = Emitter::new(target);
-            emit(&mut emitter, &module, &DataSection::new());
+            emit(&mut emitter, &module, &data);
             let assembly = emitter.output();
             let entry = assembly.find(&format!("{}:\n", target.extern_symbol("elephc_web_application_shutdown_cleanup"))).unwrap();
             let shutdown = &assembly[entry..];
@@ -300,4 +362,48 @@ mod tests {
             assert!(!cleanup.contains("_print_r_base"), "{name}: removed print_r buffer symbol");
         }
     }
+    /// Verifies a reference-bound superglobal is reset through its global ref cell instead of
+    /// being deep-freed as a hash table.
+    #[test]
+    fn application_shared_superglobal_resets_through_global_ref_cell() {
+        let source = r#"<?php $sessionRef = &$_SESSION;"#;
+        let target = Target::parse("macos-aarch64").unwrap();
+        let module = crate::ir_lower::tests::lower_source_at_for_target(
+            source,
+            std::path::Path::new("main.php"),
+            std::path::Path::new("."),
+            target,
+        );
+        let mut emitter = Emitter::new(target);
+        emit(&mut emitter, &module, &DataSection::new());
+        let assembly = emitter.output();
+        assert!(assembly.contains("__rt_global_ref_cell_decref"), "shared cell release missing");
+        assert!(assembly.contains("__rt_shared_cell_hash_store"), "fresh cell hash store missing");
+    }
+
+    /// Verifies application roots and shutdown skip eval-only global names that have no native
+    /// storage, while still visiting a real global that does.
+    #[test]
+    fn application_roots_and_shutdown_skip_eval_only_globals_without_storage() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let target = Target::parse(name).unwrap();
+            let mut module = Module::new(target);
+            module.data.global_names.push("EVAL_ONLY".into());
+            module.data.global_names.push("real_global".into());
+            let mut data = DataSection::new();
+            data.add_comm(ir_global_symbol("real_global"), 8);
+            let mut emitter = Emitter::new(target);
+            emit(&mut emitter, &module, &data);
+            let assembly = emitter.output();
+            assert!(
+                !assembly.contains(&ir_global_symbol("EVAL_ONLY")),
+                "{name}: eval-only constant referenced without storage"
+            );
+            assert!(
+                assembly.contains(&ir_global_symbol("real_global")),
+                "{name}: real global missing from application boundaries"
+            );
+        }
+    }
+
 }

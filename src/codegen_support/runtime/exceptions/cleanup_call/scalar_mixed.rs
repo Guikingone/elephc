@@ -64,6 +64,8 @@ fn emit_aarch64_gate(emitter: &mut Emitter) {
     emitter.instruction(&format!("b.hs {PROTECTED}"));                          // leave invalid payload handling to the protected dispatcher
     emitter.instruction("ldr w10, [x1, #-12]");                                 // inspect real ownership without changing the refcount
     emitter.instruction(&format!("cbz w10, {PROTECTED}"));                      // freed or doomed cells retain the ordinary dispatch path
+    emitter.instruction("cmp w10, #2");                                         // a shared cell only decrements without running destructors
+    emitter.instruction(&format!("b.hs {DIRECT}"));                             // shared owners cannot execute PHP cleanup hooks
     emitter.instruction("ldr w10, [x1, #-16]");                                 // confirm storage can contain the complete Mixed cell
     emitter.instruction("cmp w10, #24");                                        // current boxed cells contain three words
     emitter.instruction(&format!("b.lo {PROTECTED}"));                          // malformed or older short cells do not use this optimization
@@ -97,6 +99,8 @@ fn emit_x86_gate(emitter: &mut Emitter) {
     emitter.instruction(&format!("jae {PROTECTED}"));                           // out-of-range values cannot qualify
     emitter.instruction("cmp DWORD PTR [rsi - 12], 0");                         // inspect the actual owner count
     emitter.instruction(&format!("je {PROTECTED}"));                            // freed and collector-doomed cells retain the original dispatcher
+    emitter.instruction("cmp DWORD PTR [rsi - 12], 2");                         // a shared cell only decrements without running destructors
+    emitter.instruction(&format!("jae {DIRECT}"));                              // shared owners cannot execute PHP cleanup hooks
     emitter.instruction("cmp DWORD PTR [rsi - 16], 24");                        // require the complete three-word Mixed storage
     emitter.instruction(&format!("jb {PROTECTED}"));                            // short or invalid storage cannot be interpreted as a current cell
     emitter.instruction("mov r10, QWORD PTR [rsi - 8]");                        // preserve storage kind and collector flags while authenticating the marker

@@ -835,6 +835,16 @@ fn clone_hook_candidates(ctx: &FunctionContext<'_>) -> Result<Vec<CloneHookCandi
     let method_key = php_symbol_key("__clone");
     let mut candidates = Vec::new();
     for (runtime_class, runtime_info) in &ctx.module.class_infos {
+        // A class the contract refuses to clone raises "Trying to clone an uncloneable object"
+        // in `emit_declared_uncloneable_guard` before hook dispatch. Its `__clone()` body is
+        // never invoked, so a synthetic uncloneable class whose private guard body was pruned
+        // (PgSql\Result, XMLWriter, PDO, ...) does not need a callable target here.
+        if !crate::types::builtin_classes::class_allows_clone(
+            runtime_class,
+            &ctx.module.class_infos,
+        ) {
+            continue;
+        }
         let mut owner = Some(runtime_class.as_str());
         while let Some(class_name) = owner {
             let Some(info) = ctx.module.class_infos.get(class_name) else {
@@ -1208,5 +1218,54 @@ fn visibility_name(visibility: &Visibility) -> &'static str {
         Visibility::Public => "public",
         Visibility::Protected => "protected",
         Visibility::Private => "private",
+    }
+}
+
+/// Regressions for clone-hook dispatch across classes whose clone is refused before the hook.
+#[cfg(test)]
+mod uncloneable_hook_tests {
+    use crate::codegen_support::platform::Target;
+
+    /// Verifies an internal uncloneable class whose private `__clone()` body was pruned does
+    /// not fail codegen when another class is cloned.
+    ///
+    /// PgSql\Result is declared in the pgsql prelude with a private empty `__clone()` and a
+    /// non-cloneable builtin contract. A program that kept the class metadata while pruning the
+    /// body used to fail compiling the `clone` callable wrapper with "method call to
+    /// PgSql\Result::__clone without an emitted EIR method body", even though cloning that
+    /// class is refused by the declared-uncloneable guard before the hook is ever called.
+    #[test]
+    fn uncloneable_class_without_hook_body_does_not_fail_clone_dispatch() {
+        let source = r#"<?php
+namespace PgSql {
+    final class Result {
+        private function __clone() {}
+    }
+}
+namespace {
+    class ClonedBox { public int $n = 1; }
+    $box = new ClonedBox();
+    $copy = clone $box;
+    echo $copy->n;
+}
+"#;
+        let target = Target::parse("macos-aarch64").unwrap();
+        let mut module = crate::ir_lower::tests::lower_source_at_for_target(
+            source,
+            std::path::Path::new("main.php"),
+            std::path::Path::new("."),
+            target,
+        );
+        let info = module
+            .class_infos
+            .get_mut("PgSql\\Result")
+            .expect("PgSql\\Result class info");
+        info.is_internal = true;
+        module
+            .class_methods
+            .retain(|function| function.name != "PgSql\\Result::__clone");
+        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false)
+            .expect("clone dispatch must skip the uncloneable class hook");
+        assert!(assembly.contains("ClonedBox"), "program assembly must remain present");
     }
 }

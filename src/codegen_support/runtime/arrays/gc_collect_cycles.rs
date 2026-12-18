@@ -52,6 +52,14 @@ pub fn emit_gc_collect_cycles(emitter: &mut Emitter) {
 
     crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x10", "_gc_release_suppressed", 0);
     emitter.instruction("cbnz x10, __rt_gc_collect_cycles_done");               // defer root scans until enclosing container cleanup is complete
+    // -- candidate mode has nothing to trace when no lost owner was queued --
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x10", "_gc_candidates_enabled", 0);
+    emitter.instruction("cbz x10, __rt_gc_collect_cycles_candidates_checked");  // legacy mode keeps scanning the whole heap
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x10", "_gc_candidates_roots_count", 0);
+    emitter.instruction("cbnz x10, __rt_gc_collect_cycles_candidates_checked"); // pending suspects need the candidate pass
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x10", "_gc_candidates_nodes_count", 0);
+    emitter.instruction("cbz x10, __rt_gc_collect_cycles_done");                // no pending or snapshot candidates means nothing to collect
+    emitter.label("__rt_gc_collect_cycles_candidates_checked");
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_gc_collecting");
     emitter.instruction("mov x10, #1");                                         // guard nested collection before any PHP destructor can run
     emitter.instruction("str x10, [x9]");                                       // publish the active collector state on AArch64

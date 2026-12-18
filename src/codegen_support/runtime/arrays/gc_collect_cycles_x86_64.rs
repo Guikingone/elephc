@@ -45,6 +45,17 @@ pub(super) fn emit_gc_collect_cycles_linux_x86_64(emitter: &mut Emitter) {
     crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r9", "_gc_release_suppressed", 0);
     emitter.instruction("test r9, r9");                                         // inspect whether an enclosing release is still processing children
     emitter.instruction("jnz __rt_gc_collect_cycles_done");                     // defer collection until partially released containers are gone
+    // -- candidate mode has nothing to trace when no lost owner was queued --
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r9", "_gc_candidates_enabled", 0);
+    emitter.instruction("test r9, r9");                                         // test whether application candidate tracking is active
+    emitter.instruction("jz __rt_gc_collect_cycles_candidates_checked");        // legacy mode keeps scanning the whole heap
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r9", "_gc_candidates_roots_count", 0);
+    emitter.instruction("test r9, r9");                                         // inspect the pending lost-owner queue length
+    emitter.instruction("jnz __rt_gc_collect_cycles_candidates_checked");       // pending suspects need the candidate pass
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r9", "_gc_candidates_nodes_count", 0);
+    emitter.instruction("test r9, r9");                                         // inspect the previous snapshot length
+    emitter.instruction("jz __rt_gc_collect_cycles_done");                      // no pending or snapshot candidates means nothing to collect
+    emitter.label("__rt_gc_collect_cycles_candidates_checked");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_gc_collecting");
     emitter.instruction("mov QWORD PTR [r8], 1");                               // guard nested collection before invoking PHP destructors
 

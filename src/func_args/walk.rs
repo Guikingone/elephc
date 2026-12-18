@@ -377,6 +377,11 @@ impl Rewriter {
                 self.next_scope_count_only = !self.detect_only
                     && !name.starts_with("__elephc_")
                     && !self.variant_function_names.contains(name.as_str());
+                // The application lifecycle callbacks are invoked from Rust through the fixed
+                // `extern "C" fn()` ABI, which has no hidden variadic collector register. Giving
+                // them one read whatever `x0`/`rdi` happened to hold as the frame's arguments and
+                // crashed the backtrace walker on the first exception trace.
+                self.next_scope_opts_out_of_capture = is_c_abi_callback(name.as_str());
                 self.walk_function_scope(
                     label,
                     params,
@@ -1087,6 +1092,15 @@ fn name_is_eval(name: &Name) -> bool {
 /// Returns whether a string literal spells a Core backtrace builtin as a callable name.
 ///
 /// PHP accepts one optional leading namespace separator in a callable string, so exactly one
+
+/// Returns whether `name` is one of the generated application lifecycle callbacks called by
+/// Rust through a fixed no-argument C ABI.
+fn is_c_abi_callback(name: &str) -> bool {
+    name == crate::web_prelude::application::READY
+        || name == crate::web_prelude::application::REQUEST
+        || name == crate::web_prelude::application::SHUTDOWN
+}
+
 /// is stripped before the comparison.
 fn string_literal_names_backtrace(literal: &str) -> bool {
     segment_is_backtrace(literal.strip_prefix('\\').unwrap_or(literal))

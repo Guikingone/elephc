@@ -1051,6 +1051,7 @@ pub(crate) fn emit_runtime_data_fixed(
         "_gc_proofs", "_gc_proofs_count", "_gc_proofs_capacity", "_gc_proofs_initialized",
         "_gc_proof_parent", "_gc_proof_slot", "_gc_proofs_debt", "_gc_proofs_visited",
         "_gc_proof_epoch", "_gc_proof_memos", "_gc_proof_memos_capacity", "_gc_proofs_cost",
+        "_gc_proof_index", "_gc_proof_index_capacity", "_gc_proof_index_mask",
     ] {
         out.push_str(&comm_directive(symbol, 8, target));
     }

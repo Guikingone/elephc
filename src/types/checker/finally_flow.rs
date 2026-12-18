@@ -116,7 +116,9 @@ impl Checker {
     pub(super) fn enter_catch_flow(&mut self, handler: usize, fallback: &FlowSnapshot, scope: &FlowSnapshot, env: &mut TypeEnv) -> bool {
         let edges: Vec<_> = self.finally_flow_frames.last().expect("active try").inputs.iter()
             .filter(|edge| edge.handler == Some(handler)).map(|edge| edge.flow.clone()).collect();
-        let reachable = !edges.is_empty();
+        // Without an exception summary every try body may throw: pruning the handler from an
+        // empty edge set would drop the bindings it introduces from the state after the try.
+        let reachable = self.exception_analysis.is_none() || !edges.is_empty();
         let incoming = self.join_scoped_flow_snapshots(&edges, scope)
             .unwrap_or_else(|| self.join_scoped_flow_snapshots(std::slice::from_ref(fallback), scope).expect("fallback edge"));
         self.restore_flow_snapshot(&incoming, env);

@@ -2967,6 +2967,7 @@ fn pdostatement_elephcinitialize() -> MethodBuilder {
             s_prop_assign(e_this(), "boundDriverOptions", e_array(vec![])),
             s_prop_assign(e_this(), "boundPhpTypes", e_array(vec![])),
             s_prop_assign(e_this(), "boundNormalizedIndexes", e_array(vec![])),
+            s_prop_assign(e_this(), "boundIndex", e_int(0)),
             s_prop_assign(e_this(), "boundParamRefIndexes", e_array(vec![])),
             s_prop_assign(e_this(), "boundParamRefGetters", e_array(vec![])),
             s_prop_assign(e_this(), "boundParamRefStreamReaders", e_array(vec![])),
@@ -3419,15 +3420,112 @@ fn pdostatement_bindvaluewithdriveroption() -> MethodBuilder {
                 Some(vec![
                 s_assign("_slot", e_cast(CastType::Int, e_call("elephc_pdo_bind_parameter_index", vec![e_this_prop("stmt"), e_cast(CastType::String, e_var("parameter"))]))),
                 s_assign("_pname", e_cast(CastType::String, e_var("parameter"))),
+                s_if(
+                    e_not(e_call("str_starts_with", vec![e_var("_pname"), e_str(":")])),
+                    vec![s_assign("_pname", e_binop(e_str(":"), BinOp::Concat, e_var("_pname")))],
+                    vec![],
+                    None,
+                ),
             ]),
             ),
-            s_prop_array_push(e_this(), "boundParams", e_var("_slot")),
-            s_prop_array_push(e_this(), "boundNames", e_var("_pname")),
-            s_prop_array_push(e_this(), "boundValues", e_var("value")),
-            s_prop_array_push(e_this(), "boundTypes", e_var("type")),
-            s_prop_array_push(e_this(), "boundDriverOptions", e_var("driverOption")),
-            s_prop_array_push(e_this(), "boundPhpTypes", e_var("type")),
+            // Replacing a key updates its existing slot instead of appending a duplicate:
+            // pdo_stmt.c keys bound_params by positional index or normalized name.
+            s_assign("_bindIndex", e_neg(e_int(1))),
+            s_assign("_bindCount", e_call("count", vec![e_this_prop("boundValues")])),
+            s_for(Some(s_assign("_bi", e_int(0))), Some(e_binop(e_var("_bi"), BinOp::Lt, e_var("_bindCount"))), Some(s_expr(e_post_inc("_bi"))), vec![
+                s_if(
+                    e_binop(
+                        e_binop(e_index(e_this_prop("boundNames"), e_var("_bi")), BinOp::StrictEq, e_var("_pname")),
+                        BinOp::And,
+                        e_binop(
+                            e_binop(e_var("_pname"), BinOp::StrictNotEq, e_str("")),
+                            BinOp::Or,
+                            e_binop(e_index(e_this_prop("boundParams"), e_var("_bi")), BinOp::Eq, e_var("_slot")),
+                        ),
+                    ),
+                    vec![
+                        s_assign("_bindIndex", e_var("_bi")),
+                        s_break(1),
+                    ],
+                    vec![],
+                    None,
+                ),
+            ]),
+            s_if(
+                e_binop(e_var("_bindIndex"), BinOp::GtEq, e_int(0)),
+                vec![
+                    s_prop_array_assign(e_this(), "boundParams", e_var("_bindIndex"), e_var("_slot")),
+                    s_prop_array_assign(e_this(), "boundNames", e_var("_bindIndex"), e_var("_pname")),
+                    s_prop_array_assign(e_this(), "boundValues", e_var("_bindIndex"), e_var("value")),
+                    s_prop_array_assign(e_this(), "boundTypes", e_var("_bindIndex"), e_var("type")),
+                    s_prop_array_assign(e_this(), "boundDriverOptions", e_var("_bindIndex"), e_var("driverOption")),
+                    s_prop_array_assign(e_this(), "boundPhpTypes", e_var("_bindIndex"), e_var("type")),
+                ],
+                vec![],
+                Some(vec![
+                    s_prop_array_push(e_this(), "boundParams", e_var("_slot")),
+                    s_prop_array_push(e_this(), "boundNames", e_var("_pname")),
+                    s_prop_array_push(e_this(), "boundValues", e_var("value")),
+                    s_prop_array_push(e_this(), "boundTypes", e_var("type")),
+                    s_prop_array_push(e_this(), "boundDriverOptions", e_var("driverOption")),
+                    s_prop_array_push(e_this(), "boundPhpTypes", e_var("type")),
+                    s_assign("_bindIndex", e_binop(e_call("count", vec![e_this_prop("boundValues")]), BinOp::Sub, e_int(1))),
+                ]),
+            ),
+            // A by-value bind replaces a previous by-reference binding for the same key.
+            s_expr(e_method_call(e_this(), "__elephcDropParamRef", vec![e_var("_bindIndex")])),
+            s_prop_assign(e_this(), "boundIndex", e_var("_bindIndex")),
             s_return(e_bool(true)),
+        ])
+}
+
+/// `__elephcDropParamRef` — drops any by-reference binding metadata stored for one bound index.
+fn pdostatement_elephcdropparamref() -> MethodBuilder {
+    method("__elephcDropParamRef")
+        .private()
+        .param("index", TypeExpr::Int)
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_assign("_found", e_bool(false)),
+            s_assign("_refCount", e_call("count", vec![e_this_prop("boundParamRefIndexes")])),
+            s_for(Some(s_assign("_ri", e_int(0))), Some(e_binop(e_var("_ri"), BinOp::Lt, e_var("_refCount"))), Some(s_expr(e_post_inc("_ri"))), vec![
+                s_if(
+                    e_binop(e_index(e_this_prop("boundParamRefIndexes"), e_var("_ri")), BinOp::Eq, e_var("index")),
+                    vec![s_assign("_found", e_bool(true)), s_break(1)],
+                    vec![],
+                    None,
+                ),
+            ]),
+            s_if(
+                e_var("_found"),
+                vec![
+                    s_assign("_keptIndexes", e_array(vec![])),
+                    s_assign("_keptGetters", e_array(vec![])),
+                    s_assign("_keptStreamReaders", e_array(vec![])),
+                    s_assign("_keptSetters", e_array(vec![])),
+                    s_assign("_keptMaxLengths", e_array(vec![])),
+                    s_for(Some(s_assign("_ri", e_int(0))), Some(e_binop(e_var("_ri"), BinOp::Lt, e_var("_refCount"))), Some(s_expr(e_post_inc("_ri"))), vec![
+                        s_if(
+                            e_binop(e_index(e_this_prop("boundParamRefIndexes"), e_var("_ri")), BinOp::Eq, e_var("index")),
+                            vec![s_continue(1)],
+                            vec![],
+                            None,
+                        ),
+                        s_array_push("_keptIndexes", e_index(e_this_prop("boundParamRefIndexes"), e_var("_ri"))),
+                        s_array_push("_keptGetters", e_index(e_this_prop("boundParamRefGetters"), e_var("_ri"))),
+                        s_array_push("_keptStreamReaders", e_index(e_this_prop("boundParamRefStreamReaders"), e_var("_ri"))),
+                        s_array_push("_keptSetters", e_index(e_this_prop("boundParamRefSetters"), e_var("_ri"))),
+                        s_array_push("_keptMaxLengths", e_index(e_this_prop("boundParamMaxLengths"), e_var("_ri"))),
+                    ]),
+                    s_prop_assign(e_this(), "boundParamRefIndexes", e_var("_keptIndexes")),
+                    s_prop_assign(e_this(), "boundParamRefGetters", e_var("_keptGetters")),
+                    s_prop_assign(e_this(), "boundParamRefStreamReaders", e_var("_keptStreamReaders")),
+                    s_prop_assign(e_this(), "boundParamRefSetters", e_var("_keptSetters")),
+                    s_prop_assign(e_this(), "boundParamMaxLengths", e_var("_keptMaxLengths")),
+                ],
+                vec![],
+                None,
+            ),
         ])
 }
 
@@ -3461,7 +3559,7 @@ fn pdostatement_bindparam() -> MethodBuilder {
                 None,
             ),
             s_assign("_ok", e_method_call(e_this(), "bindValueWithDriverOption", vec![e_var("parameter"), e_var("variable"), e_var("type"), e_var("driverOptions")])),
-            s_assign("_boundIndex", e_binop(e_call("count", vec![e_this_prop("boundValues")]), BinOp::Sub, e_int(1))),
+            s_assign("_boundIndex", e_this_prop("boundIndex")),
             s_assign("_getter", closure()
                 .captures_ref("variable")
                 .returns(t_mixed())
@@ -3662,6 +3760,7 @@ fn pdostatement_execute() -> MethodBuilder {
             s_expr(e_call("elephc_pdo_clear_bindings", vec![e_this_prop("stmt")])),
             s_prop_assign(e_this(), "hasPendingStep", e_bool(false)),
             s_prop_assign(e_this(), "pendingStep", e_int(0)),
+            s_prop_assign(e_this(), "boundNormalizedIndexes", e_array(vec![])),
             s_assign("_bindError", e_str("")),
             s_if(
                 e_binop(e_var("params"), BinOp::StrictEq, e_null()),
@@ -11888,6 +11987,7 @@ fn decl_class_pdostatement(php_version: PhpVersion) -> Stmt {
         .private_prop("boundDriverOptions", t_array(), None)
         .private_prop("boundPhpTypes", t_array(), None)
         .private_prop("boundNormalizedIndexes", t_array(), None)
+        .private_prop("boundIndex", TypeExpr::Int, None)
         .private_prop("boundParamRefIndexes", t_array(), None)
         .private_prop("boundParamRefGetters", t_array(), None)
         .private_prop("boundParamRefStreamReaders", t_array(), None)
@@ -12082,6 +12182,7 @@ fn decl_class_pdostatement(php_version: PhpVersion) -> Stmt {
         )
         .method(pdostatement_bindvalue())
         .method(pdostatement_bindvaluewithdriveroption())
+        .method(pdostatement_elephcdropparamref())
         .method(pdostatement_bindparam())
         .method(pdostatement_bindcolumn())
         .method(pdostatement_syncoutputparameters())

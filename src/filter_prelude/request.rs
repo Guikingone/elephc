@@ -188,12 +188,10 @@ fn seed_request_decl() -> Stmt {
             s_if(
                 e_var("snapshot"),
                 vec![
-                    s_assign("raw", e_array(vec![])),
-                    s_foreach(e_var("values"), Some("key"), "value", vec![s_array_assign(
-                        "raw",
-                        e_var("key"),
-                        e_var("value"),
-                    )]),
+                    // Share the array until either owner mutates it: COW keeps the raw snapshot
+                    // unchanged when a later request write detaches the superglobal, and copying
+                    // five request arrays entry by entry on every request was pure overhead.
+                    s_assign("raw", e_var("values")),
                     s_if(
                         crate::synthetic_class::e_not(e_call(
                             "is_array",

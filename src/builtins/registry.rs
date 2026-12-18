@@ -162,22 +162,54 @@ fn registry() -> &'static HashMap<String, BuiltinDef> {
 /// retaining the prelude is what makes the helper exist, and a program that only builds the
 /// callable name at run time never injects it.
 pub fn dynamic_wrapper_prelude_callees(name: &str) -> &'static [&'static str] {
-    match crate::names::php_symbol_key(name.trim_start_matches('\\')).as_str() {
+    let key = crate::names::php_symbol_key(name.trim_start_matches('\\'));
+    dynamic_wrapper_prelude_callees_for_key(&key)
+}
+
+/// Returns the runtime-selected wrapper callees for an already-normalized symbol key.
+fn dynamic_wrapper_prelude_callees_for_key(key: &str) -> &'static [&'static str] {
+    match key {
         "array_rand" => &[crate::random_prelude::ARRAY_RAND_HELPER],
         key => crate::builtins::proc::dynamic_wrapper_helpers(key),
     }
 }
 
+/// Visits every compiler prelude function a builtin's callable wrapper may call directly: the
+/// runtime-selected wrapper callees, and the XML, GMP, Sodium, system and Intl helpers their
+/// lowerings forward to.
+///
+/// `key` must already be normalized with `php_symbol_key`.
+pub fn visit_callable_wrapper_prelude_helpers(key: &str, mut visit: impl FnMut(&'static str)) {
+    for helper in dynamic_wrapper_prelude_callees_for_key(key) {
+        visit(helper);
+    }
+    for helper in crate::builtins::xml::prelude_helpers_for(key) {
+        visit(helper);
+    }
+    for helper in crate::builtins::gmp::prelude_helpers_for(key) {
+        visit(helper);
+    }
+    for helper in crate::builtins::sodium::prelude_helpers_for(key) {
+        visit(helper);
+    }
+    for helper in crate::builtins::system::prelude_helpers_for(key) {
+        visit(helper);
+    }
+    for helper in crate::intl::prelude_helpers_for(key) {
+        visit(helper);
+    }
+}
+
 /// Returns every compiler prelude function a builtin's callable wrapper may call directly: the
-/// runtime-selected wrapper callees, and the XML and GMP helpers their lowerings forward to.
+/// runtime-selected wrapper callees, and the XML, GMP, Sodium, system and Intl helpers their
+/// lowerings forward to.
 ///
 /// A wrapper can only be built when all of them are declared, which happens when the program
 /// calls the builtin or names it as a literal where a declared `callable` keeps the string.
 pub fn callable_wrapper_prelude_helpers(name: &str) -> Vec<&'static str> {
     let key = crate::names::php_symbol_key(name.trim_start_matches('\\'));
-    let mut helpers = dynamic_wrapper_prelude_callees(&key).to_vec();
-    helpers.extend_from_slice(crate::builtins::xml::prelude_helpers_for(&key));
-    helpers.extend(crate::builtins::gmp::prelude_helpers_for(&key));
+    let mut helpers = Vec::new();
+    visit_callable_wrapper_prelude_helpers(&key, |helper| helpers.push(helper));
     helpers
 }
 
@@ -1535,6 +1567,22 @@ mod tests {
             };
             assert_eq!(target.fallback_result_type(&[], &definition.return_type), expected, "{name}");
         }
+    }
+
+    /// Verifies callable-wrapper helper discovery includes every prelude-backed lowering
+    /// family, so a wrapper is only emitted when the helpers it calls survived pruning.
+    #[test]
+    fn callable_wrapper_prelude_helpers_cover_intl_system_and_sodium() {
+        let intl = callable_wrapper_prelude_helpers("grapheme_strpos");
+        assert!(intl.contains(&"__elephc_intl_grapheme_pos"), "{intl:?}");
+        let system = callable_wrapper_prelude_helpers("constant");
+        assert!(system.contains(&"__elephc_dynamic_constant"), "{system:?}");
+        let sodium = callable_wrapper_prelude_helpers("sodium_bin2hex");
+        assert!(
+            sodium.iter().any(|helper| helper.starts_with("__elephc_sodium_")),
+            "{sodium:?}"
+        );
+        assert!(callable_wrapper_prelude_helpers("strlen").is_empty());
     }
 
 }

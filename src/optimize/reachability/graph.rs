@@ -154,20 +154,14 @@ pub fn compute(
         state.behavioral.functions.insert(name);
     }
     // A builtin named as a literal where a declared `callable` keeps the string is invoked
-    // through a wrapper that calls the XML or GMP prelude helpers directly, exactly like a
-    // call to the builtin; root those helpers the way the call's own scan does.
+    // through a wrapper that calls the prelude helpers directly, exactly like a call to the
+    // builtin; root those helpers the way the call's own scan does.
     for name in &check_result.declared_callable_names {
         let key = php_symbol_key(name.trim_start_matches('\\'));
-        let helpers = crate::builtins::xml::prelude_helpers_for(&key)
-            .iter()
-            .copied()
-            .chain(crate::builtins::gmp::prelude_helpers_for(&key))
-            .chain(crate::builtins::sodium::prelude_helpers_for(&key))
-            .chain(crate::builtins::system::prelude_helpers_for(&key).iter().copied());
-        for helper in helpers {
+        for helper in crate::builtins::registry::callable_wrapper_prelude_helpers(&key) {
             let helper = php_symbol_key(helper);
             state.reach.functions.insert(helper.clone());
-            state.behavioral.functions.insert(helper);
+            state.behavioral.functions.insert(helper.clone());
         }
     }
     // An extern class is C struct layout metadata with no emitted code. Besides `ptr_cast<T>`

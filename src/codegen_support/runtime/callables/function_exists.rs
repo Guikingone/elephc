@@ -71,7 +71,18 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.label("__rt_function_exists_lookup_save");
     emitter.instruction("str x0, [sp, #0]");                                    // save the normalized needle pointer for repeated comparisons
     emitter.instruction("str x1, [sp, #8]");                                    // save the normalized needle length for repeated comparisons
+    // PHP function names never contain a colon, so a controller-style "Class::method" misses without scanning the table.
+    emitter.instruction("mov x9, #0");                                          // start scanning the needle for an impossible separator
+    emitter.label("__rt_function_exists_lookup_colon");
+    emitter.instruction("cmp x9, x1");                                          // have all needle bytes been inspected?
+    emitter.instruction("b.hs __rt_function_exists_lookup_scan");               // no colon found: scan the candidate table
+    emitter.instruction("ldrb w10, [x0, x9]");                                  // read the next needle byte
+    emitter.instruction("cmp w10, #58");                                        // is this a colon, which no function name can contain?
+    emitter.instruction("b.eq __rt_function_exists_lookup_false");              // reject "Class::method" without scanning the table
+    emitter.instruction("add x9, x9, #1");                                      // advance to the next needle byte
+    emitter.instruction("b __rt_function_exists_lookup_colon");                 // continue checking the needle
 
+    emitter.label("__rt_function_exists_lookup_scan");
     emitter.label("__rt_function_exists_lookup_loop");
     emitter.instruction("ldr x9, [sp, #32]");                                   // load the current table index
     emitter.instruction("ldr x10, [sp, #24]");                                  // load the table entry count
@@ -82,6 +93,10 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("add x12, x12, x9, lsl #3");                            // complete index * 24, the entry stride
     emitter.instruction("add x11, x11, x12");                                   // compute the address of the current entry
     emitter.instruction("str x11, [sp, #40]");                                  // preserve the entry pointer across the comparison call
+    emitter.instruction("ldr x9, [x11, #8]");                                   // read the candidate name length before comparing bytes
+    emitter.instruction("ldr x10, [sp, #8]");                                   // read the needle length for the cheap rejection
+    emitter.instruction("cmp x9, x10");                                         // differing lengths cannot name the same function
+    emitter.instruction("b.ne __rt_function_exists_lookup_next");               // skip the case-insensitive comparison for nonmatching lengths
     emitter.instruction("ldr x1, [sp, #0]");                                    // reload the needle pointer as comparison left side
     emitter.instruction("ldr x2, [sp, #8]");                                    // reload the needle length as comparison left side
     emitter.instruction("ldr x3, [x11]");                                       // pass the candidate name pointer as comparison right side
@@ -145,7 +160,18 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_function_exists_lookup_save_x86_64");
     emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // save the normalized needle pointer for repeated comparisons
     emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                       // save the normalized needle length for repeated comparisons
+    // PHP function names never contain a colon, so a controller-style "Class::method" misses without scanning the table.
+    emitter.instruction("xor r10d, r10d");                                      // start scanning the needle for an impossible separator
+    emitter.label("__rt_function_exists_lookup_colon_x86_64");
+    emitter.instruction("cmp r10, rsi");                                        // have all needle bytes been inspected?
+    emitter.instruction("jae __rt_function_exists_lookup_scan_x86_64");         // no colon found: scan the candidate table
+    emitter.instruction("movzx r11d, BYTE PTR [rdi + r10]");                    // read the next needle byte
+    emitter.instruction("cmp r11d, 58");                                        // is this a colon, which no function name can contain?
+    emitter.instruction("je __rt_function_exists_lookup_false_x86_64");         // reject "Class::method" without scanning the table
+    emitter.instruction("add r10, 1");                                          // advance to the next needle byte
+    emitter.instruction("jmp __rt_function_exists_lookup_colon_x86_64");        // continue checking the needle
 
+    emitter.label("__rt_function_exists_lookup_scan_x86_64");
     emitter.label("__rt_function_exists_lookup_loop_x86_64");
     emitter.instruction("mov r10, QWORD PTR [rbp - 40]");                       // load the current table index
     emitter.instruction("cmp r10, QWORD PTR [rbp - 32]");                       // have all candidate names been compared?
@@ -157,6 +183,9 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add r10, r8");                                         // combine the scaled parts into index * 24
     emitter.instruction("add r11, r10");                                        // compute the address of the current entry
     emitter.instruction("mov QWORD PTR [rbp - 48], r11");                       // preserve the entry pointer across the comparison call
+    emitter.instruction("mov r8, QWORD PTR [r11 + 8]");                         // read the candidate name length before comparing bytes
+    emitter.instruction("cmp r8, QWORD PTR [rbp - 16]");                        // differing lengths cannot name the same function
+    emitter.instruction("jne __rt_function_exists_lookup_next_x86_64");         // skip the case-insensitive comparison for nonmatching lengths
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the needle pointer as comparison left side
     emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // reload the needle length as comparison left side
     emitter.instruction("mov rdx, QWORD PTR [r11]");                            // pass the candidate name pointer as comparison right side
@@ -256,6 +285,18 @@ mod tests {
                 entry_reload
             );
         }
+    }
+
+    /// A controller-style `Class::method` name can never exist as a PHP function and must be
+    /// rejected before the candidate table scan.
+    #[test]
+    fn colon_needles_are_rejected_before_the_table_scan() {
+        let aarch64 = emit_for(Arch::AArch64);
+        assert!(aarch64.contains("cmp w10, #58"), "aarch64 must reject a colon in the needle");
+        assert!(aarch64.contains("b.eq __rt_function_exists_lookup_false"), "aarch64 colon rejection branch");
+        let x86_64 = emit_for(Arch::X86_64);
+        assert!(x86_64.contains("cmp r11d, 58"), "x86_64 must reject a colon in the needle");
+        assert!(x86_64.contains("je __rt_function_exists_lookup_false_x86_64"), "x86_64 colon rejection branch");
     }
 
     /// The helper must normalize a single leading namespace separator and reject an empty needle,

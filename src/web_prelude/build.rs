@@ -1348,21 +1348,25 @@ fn decl_stmt_bootstrap_32(populate_request: bool) -> Stmt {
     s_assign("_REQUEST", e_call("__elephc_request_merge", vec![e_var("_REQUEST"), e_var("_POST")]))
 }
 
-/// `bootstrap 33` — transcribed from the PHP form.
-fn decl_stmt_bootstrap_33() -> Stmt {
-    s_assign("_ENV", e_array(vec![]))
+/// `__elephc_web_env_snapshot` — returns the live process environment as PHP's `getenv()`
+/// array. The helper gives request preparation one call and one marker name for the
+/// environment population step, independent of any user `getenv()` call.
+fn decl_fn_elephc_web_env_snapshot() -> Stmt {
+    function("__elephc_web_env_snapshot")
+        .returns(t_mixed())
+        .body(vec![s_return(e_call("getenv", vec![]))])
+        .build()
 }
 
-/// `bootstrap 34` — transcribed from the PHP form.
-fn decl_stmt_bootstrap_34() -> Stmt {
-    s_assign("__elephc_envc", e_call("elephc_web_env_count", vec![]))
-}
-
-/// `bootstrap 35` — transcribed from the PHP form.
-fn decl_stmt_bootstrap_35() -> Stmt {
-    s_for(Some(s_assign("__elephc_envi", e_int(0))), Some(e_binop(e_var("__elephc_envi"), BinOp::Lt, e_var("__elephc_envc"))), Some(s_expr(e_post_inc("__elephc_envi"))), vec![
-        s_array_assign("_ENV", e_call("elephc_web_env_name", vec![e_var("__elephc_envi")]), e_call("elephc_web_env_value", vec![e_var("__elephc_envi")])),
-    ])
+/// `bootstrap 33` — seeds `$_ENV` from the live process environment when the program
+/// can observe it. One `getenv()` call builds the same name => value map without two extern
+/// calls and a persisted string copy per variable.
+fn decl_stmt_bootstrap_33(populate_environment: bool) -> Stmt {
+    if populate_environment {
+        s_assign("_ENV", e_call("__elephc_web_env_snapshot", vec![]))
+    } else {
+        s_assign("_ENV", e_array(vec![]))
+    }
 }
 
 /// php's refusal to touch the response head once output was sent (`php -n -S`, output_buffering
@@ -6058,6 +6062,7 @@ pub(crate) fn web_declarations_with_environment(
             decl_extern_elephc_web_session_get_auto_start(),
             decl_extern_elephc_web_session_set_auto_start(),
             decl_fn_elephc_php_version_id(php_version.version_id()),
+            decl_fn_elephc_web_env_snapshot(),
             decl_stmt_bootstrap_1(),
             decl_stmt_bootstrap_2(),
             decl_stmt_bootstrap_3(),
@@ -6098,14 +6103,8 @@ pub(crate) fn web_declarations_with_environment(
             decl_stmt_bootstrap_30(populate_request),
             decl_stmt_bootstrap_31(populate_request),
             decl_stmt_bootstrap_32(populate_request),
-            decl_stmt_bootstrap_33(),
+            decl_stmt_bootstrap_33(populate_environment),
         ];
-        if populate_environment {
-            declarations.extend([
-                decl_stmt_bootstrap_34(),
-                decl_stmt_bootstrap_35(),
-            ]);
-        }
         declarations.extend([
             decl_fn_elephc_emit_cookie(),
             decl_fn_setcookie(),
