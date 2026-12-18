@@ -663,7 +663,7 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     super::heap_live_bases::emit_update(emitter, true);
     // -- allocator statistics share one block: one address materialization serves all three --
     crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_gc_live");
-    emitter.instruction("inc QWORD PTR [r8 + 16]");                            // count the newly allocated or reused heap block in gc_allocs
+    emitter.instruction("inc QWORD PTR [r8 + 16]");                             // count the newly allocated or reused heap block in gc_allocs
     emitter.instruction("mov r11d, DWORD PTR [r10]");                           // load the finalized payload size from the allocated block header
     emitter.instruction("add r11, 16");                                         // include the uniform 16-byte header in the live-footprint accounting
     emitter.instruction("mov r9, QWORD PTR [r8]");                              // load the current live-byte count before adding this block footprint
@@ -671,7 +671,7 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [r8], r9");                              // store the updated live-byte count
     emitter.instruction("mov r11, QWORD PTR [r8 + 32]");                        // load the previous live-byte high watermark (gc_peak, block offset 32)
     emitter.instruction("cmp r9, r11");                                         // did this allocation raise the live-byte peak?
-    emitter.instruction("cmovb r11, r9");                                       // keep the larger of current live bytes and the previous peak
+    emitter.instruction("cmova r11, r9");                                       // keep the larger of current live bytes and the previous peak
     emitter.instruction("mov QWORD PTR [r8 + 32], r11");                        // store the updated peak-live-bytes counter
     emitter.instruction("ret");                                                 // return to caller
 
@@ -977,5 +977,33 @@ mod tests {
         assert!(asm.contains("cmp rax, r10\n"));
         assert!(asm.contains("ja __rt_heap_alloc_size_overflow\n"));
         assert!(asm.contains("__rt_heap_alloc_size_overflow:\n"));
+    }
+
+    /// Verifies the x86_64 allocation path keeps the larger live-byte peak (`cmova`, not the
+    /// inverted `cmovb`), and that the shared statistics labels are contiguous `.data` words.
+    #[test]
+    fn allocator_statistics_keep_the_x86_64_peak_and_stay_contiguous() {
+        let mut emitter = Emitter::new(Target::new(Platform::Linux, Arch::X86_64));
+        emit_heap_alloc(&mut emitter);
+        let asm = emitter.output();
+        assert!(asm.contains("cmova r11, r9\n"), "{asm}");
+        assert!(!asm.contains("cmovb r11, r9\n"));
+
+        let data = crate::codegen_support::runtime::emit_runtime_data_fixed(
+            65_536,
+            Target::parse("macos-aarch64").unwrap(),
+            crate::php_version::PhpVersion::Php85,
+            crate::codegen_support::RuntimeFeatures::none(),
+        );
+        let live = data.find(".globl _gc_live\n_gc_live:\n    .quad 0\n").unwrap();
+        let tail = &data[live..];
+        let limit = tail.find(".globl _heap_limit\n_heap_limit:\n").unwrap();
+        let allocs = tail.find(".globl _gc_allocs\n_gc_allocs:\n    .quad 0\n").unwrap();
+        let frees = tail.find(".globl _gc_frees\n_gc_frees:\n    .quad 0\n").unwrap();
+        let peak = tail.find(".globl _gc_peak\n_gc_peak:\n    .quad 0\n").unwrap();
+        assert!(limit < allocs && allocs < frees && frees < peak);
+        assert!(!data.contains(".comm _gc_allocs,"));
+        assert!(!data.contains(".comm _gc_frees,"));
+        assert!(!data.contains(".comm _gc_peak,"));
     }
 }

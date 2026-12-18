@@ -34,7 +34,7 @@ use crate::synthetic_class::{class, e_array, e_array_assoc, e_binop, e_bool, e_c
     e_post_inc, e_static_prop, e_str, e_suppress, e_ternary, e_this, e_this_prop, e_var,
     extern_fn, function, interface, internal_declarations, method, s_array_assign, s_assign,
     s_continue, s_do_while, s_expr, s_for, s_foreach, s_global, s_if, s_prop_assign, s_return,
-    s_return_void, s_static_prop_array_assign, s_static_prop_assign, s_synthetic, s_throw,
+    s_return_void, s_static_prop_array_assign, s_static_prop_assign, s_throw,
     t_array, t_class, t_mixed, t_nullable, t_ptr, t_union
 };
 use crate::web_prelude::PhpVersion;
@@ -1355,14 +1355,6 @@ fn decl_fn_elephc_web_env_snapshot() -> Stmt {
     function("__elephc_web_env_snapshot")
         .returns(t_mixed())
         .body(vec![s_return(e_call("getenv", vec![]))])
-        .build()
-}
-
-/// `elephc_web_env_capture` — retains the boot-time `$_ENV` as the shared per-request
-/// template. Called once after the application entry script has run.
-fn decl_extern_elephc_web_env_capture() -> Stmt {
-    extern_fn("elephc_web_env_capture", "elephc_web")
-        .returns(CType::Void)
         .build()
 }
 

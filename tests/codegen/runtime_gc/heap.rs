@@ -939,3 +939,66 @@ echo implode(",", $a), "|", implode(",", $b);
         .expect("heap debug reports the peak");
     assert!(peak < 260_000, "promotion copied the strings: peak {peak}");
 }
+
+/// Extracts one numeric `key=value` counter from the `--heap-debug` summary line.
+fn heap_debug_stat(stderr: &str, key: &str) -> u64 {
+    let summary = stderr
+        .lines()
+        .find(|line| line.contains("HEAP DEBUG: allocs="))
+        .unwrap_or_else(|| panic!("missing heap-debug summary in:\n{stderr}"));
+    let prefix = format!("{key}=");
+    summary
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix(&prefix))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("missing {key} in: {summary}"))
+}
+
+/// Verifies `--heap-debug` reports real allocator statistics for a workload with objects and
+/// heap strings: the contiguous statistics block must record allocations, frees, and a peak.
+#[test]
+fn test_heap_debug_reports_allocator_statistics() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class StatsBox { public function __construct(public string $value) {} }
+$held = [];
+for ($i = 0; $i < 20; $i++) {
+    $held[] = new StatsBox(str_repeat("x", 64));
+}
+unset($held);
+echo "done\n";
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "done\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+    let allocs = heap_debug_stat(&out.stderr, "allocs");
+    let frees = heap_debug_stat(&out.stderr, "frees");
+    let peak = heap_debug_stat(&out.stderr, "peak_live_bytes");
+    assert!(allocs >= 20, "allocs not recorded: {allocs}");
+    assert_eq!(allocs, frees, "freed blocks not recorded: {allocs} vs {frees}");
+    assert!(peak > 0, "peak live bytes not recorded: {peak}");
+}
+
+/// Verifies heap-debug frees still reclaim bump-tail blocks: repeatedly releasing a 1 KiB string
+/// must fit a 64 KiB heap. A clobbered heap base across the debug validator or poison accounting
+/// loses the tail reset, grows the bump frontier every iteration, and exhausts the tiny heap.
+#[test]
+fn test_heap_debug_reclaims_tail_blocks_in_small_heap() {
+    let out = compile_and_run_with_heap_debug_sized(
+        r#"<?php
+$total = 0;
+for ($i = 0; $i < 2000; $i++) {
+    $s = str_repeat("x", 1024);
+    $total += strlen($s);
+    unset($s);
+}
+echo $total;
+"#,
+        65_536,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "2048000");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+    assert!(heap_debug_stat(&out.stderr, "frees") >= 2000, "{}", out.stderr);
+}

@@ -1181,9 +1181,9 @@ pub(crate) fn emit_runtime_data_fixed(
         ".globl _heap_limit\n_heap_limit:\n    .quad {}\n",
         memory_limit
     ));
-    out.push_str(&comm_directive("_gc_allocs", 8, target));
-    out.push_str(&comm_directive("_gc_frees", 8, target));
-    out.push_str(&comm_directive("_gc_peak", 8, target));
+    out.push_str(".globl _gc_allocs\n_gc_allocs:\n    .quad 0\n");
+    out.push_str(".globl _gc_frees\n_gc_frees:\n    .quad 0\n");
+    out.push_str(".globl _gc_peak\n_gc_peak:\n    .quad 0\n");
     // The startup ceiling is immutable: `ini_set('memory_limit', …)` only moves `_heap_limit`,
     // and the web request boundary copies this value back so one request cannot cap the next.
     out.push_str(&format!(

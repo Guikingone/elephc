@@ -73,7 +73,6 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("b.hi __rt_heap_free_done");                            // yes — reject the invalid block before free-list insertion
 
     super::heap_live_bases::emit_free_guard(emitter);
-    emitter.instruction("mov x15, x16");                                       // keep the heap base in x15; x16/x17 are reused below
 
     // -- return this block's PHP object handle to the pool before the storage goes --
     // Probe the authoritative side table inline, but only for object kinds: strings, arrays,
@@ -84,7 +83,7 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("cmp w12, #6");                                         // throwable objects own one too (issue #448)
     emitter.instruction("b.ne __rt_heap_free_object_handle_done");              // every other kind has no handle to release
     emitter.label("__rt_heap_free_object_handle_probe");
-    emitter.instruction("sub x10, x0, x15");                                    // derive this validated payload's heap-relative byte offset
+    emitter.instruction("sub x10, x0, x16");                                    // derive this validated payload's heap-relative byte offset
     emitter.instruction("lsr x10, x10, #4");                                    // convert the payload offset to its object-handle granule index
     crate::codegen_support::abi::emit_symbol_address(emitter, "x13", "_obj_handle_index");
     emitter.instruction("ldr w14, [x13, x10, lsl #2]");                         // inspect the handle bound to this allocation granule
@@ -120,6 +119,7 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("ldp x0, x30, [sp], #16");                              // restore the freed pointer and caller return address after validation
     emitter.label("__rt_heap_free_debug_checked");
 
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x11", "_web_heap_guard_enabled", 0);
     emitter.instruction("cbnz x11, __rt_heap_free_live_base_done");             // the web guard already retired this exact base bit
     super::heap_live_bases::emit_update(emitter, false);
     emitter.label("__rt_heap_free_live_base_done");
@@ -160,11 +160,13 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("add x14, x14, #1");                                    // count this released heap block
     emitter.instruction("str x14, [x13, #24]");                                 // store the updated free counter
     emitter.instruction("str wzr, [x9, #4]");                                   // mark the block header as not live while it is being freed
-    emitter.instruction(&format!("cmp w12, #{REFERENCE_CELL_HEAP_KIND}"));      // a managed reference cell carries an address canary (kind read early)
+    emitter.instruction("ldrb w16, [x9, #8]");                                  // reload the heap kind before it is cleared
+    emitter.instruction(&format!("cmp w16, #{REFERENCE_CELL_HEAP_KIND}"));      // a managed reference cell carries an address canary
     emitter.instruction("b.ne __rt_heap_free_canary_done");                     // other blocks have no canary to retire
     emitter.instruction(&format!("str xzr, [x9, #{}]", 16 + REFERENCE_CELL_CANARY_OFFSET)); // stale storage must never prove a live cell again
     emitter.label("__rt_heap_free_canary_done");
     emitter.instruction("str xzr, [x9, #8]");                                   // clear the heap kind while the block sits on the free list
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x15", "_heap_buf");
     crate::codegen_support::abi::emit_symbol_address(emitter, "x13", "_heap_off");
     emitter.instruction("ldr x14, [x13]");                                      // x14 = current heap offset
     emitter.instruction("add x14, x15, x14");                                   // x14 = heap_buf + heap_off = heap end
@@ -432,7 +434,7 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
     emitter.instruction("cmp r10d, 6");                                         // throwable objects own one too (issue #448)
     emitter.instruction("jne __rt_heap_free_object_handle_done");               // every other kind has no handle to release
     emitter.label("__rt_heap_free_object_handle_probe");
-    emitter.instruction("mov r11, rax");                                       // copy the validated payload before deriving its heap granule
+    emitter.instruction("mov r11, rax");                                        // copy the validated payload before deriving its heap granule
     emitter.instruction("sub r11, r9");                                         // convert the payload address to a heap-relative byte offset
     emitter.instruction("shr r11, 4");                                          // convert the byte offset to its object-handle granule index
     crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_obj_handle_index");
@@ -460,7 +462,8 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
         emitter.label("__rt_heap_free_mbstring_done");
     }
 
-    emitter.instruction("test r11, r11");                                       // did the web guard already retire this exact base bit?
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r10", "_web_heap_guard_enabled", 0);
+    emitter.instruction("test r10, r10");                                       // did the web guard already retire this exact base bit?
     emitter.instruction("jnz __rt_heap_free_live_base_done");                   // skip the second bitmap visit for web frees
     super::heap_live_bases::emit_update(emitter, false);
     emitter.label("__rt_heap_free_live_base_done");
@@ -497,7 +500,7 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
     emitter.instruction("mov QWORD PTR [r8], rcx");                             // store the updated live-byte count after freeing the block
     emitter.instruction("inc QWORD PTR [r8 + 24]");                             // count this released heap block in gc_frees (block offset 24)
     emitter.instruction("mov DWORD PTR [r9 + 4], 0");                           // clear the live refcount while this block sits on the free list or in a small bin
-    emitter.instruction(&format!("cmp r10d, {REFERENCE_CELL_HEAP_KIND}"));      // a managed reference cell carries an address canary (kind read early)
+    emitter.instruction(&format!("cmp BYTE PTR [r9 + 8], {REFERENCE_CELL_HEAP_KIND}")); // a managed reference cell carries an address canary
     emitter.instruction("jne __rt_heap_free_canary_done");                      // other blocks have no canary to retire
     emitter.instruction(&format!("mov QWORD PTR [r9 + {}], 0", 16 + REFERENCE_CELL_CANARY_OFFSET)); // stale storage must never prove a live cell again
     emitter.label("__rt_heap_free_canary_done");
@@ -714,6 +717,73 @@ mod tests {
             let call = output.find("__rt_object_handle_release").unwrap();
             assert!(probe < call && call < skip, "{name}");
         }
+    }
+
+    /// Verifies the AArch64 fast path reloads the web guard flag and heap base after nested
+    /// heap-debug calls, and reloads the block kind after poison/statistics scratch use.
+    #[test]
+    fn aarch64_heap_free_reloads_clobbered_scratch_registers() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64"] {
+            let target = Target::parse(name).unwrap();
+            let mut emitter = Emitter::new(target);
+            emit_heap_free(&mut emitter, false, true);
+            let output = emitter.output();
+            assert!(!output.contains("mov x15, x16"), "{name}: early heap-base copy clobbered");
+            let debug_checked = output.find("__rt_heap_free_debug_checked:\n").unwrap();
+            let after_checked = &output[debug_checked..];
+            let after_label = &after_checked[after_checked
+                .find('\n')
+                .expect("debug_checked label ends with newline") + 1..];
+            let guard_load = after_label
+                .find("_web_heap_guard_enabled")
+                .unwrap_or_else(|| panic!("{name}: missing guard-flag reload after debug validator"));
+            let guard_test = after_label
+                .find("cbnz x11, __rt_heap_free_live_base_done")
+                .unwrap();
+            assert!(guard_load < guard_test, "{name}");
+            let cleared = output.find("str wzr, [x9, #4]").unwrap();
+            let after_clear = &output[cleared..];
+            let kind_load = after_clear
+                .find("ldrb w16, [x9, #8]")
+                .unwrap_or_else(|| panic!("{name}: missing kind reload before canary clear"));
+            let kind_cmp = after_clear
+                .find("cmp w16, #")
+                .unwrap_or_else(|| panic!("{name}: missing kind comparison after reload"));
+            assert!(kind_load < kind_cmp, "{name}");
+            let canary_done = output.find("__rt_heap_free_canary_done:\n").unwrap();
+            let after_canary = &output[canary_done..];
+            let base_load = after_canary
+                .find("_heap_buf")
+                .unwrap_or_else(|| panic!("{name}: missing heap-base reload after canary block"));
+            let off_load = after_canary
+                .find("_heap_off")
+                .unwrap_or_else(|| panic!("{name}: missing heap-offset load"));
+            assert!(base_load < off_load, "{name}");
+        }
+    }
+
+    /// Verifies the x86_64 fast path reloads `_web_heap_guard_enabled` after its nested calls
+    /// and reads the kind from the header before clearing it instead of reusing clobbered scratch.
+    #[test]
+    fn x86_64_heap_free_reloads_clobbered_scratch_registers() {
+        let target = Target::parse("linux-x86_64").unwrap();
+        let mut emitter = Emitter::new(target);
+        emit_heap_free(&mut emitter, false, true);
+        let output = emitter.output();
+        let handle_done = output.find("__rt_heap_free_object_handle_done:\n").unwrap();
+        let after_handle = &output[handle_done..];
+        let guard_load = after_handle
+            .find("_web_heap_guard_enabled")
+            .unwrap_or_else(|| panic!("missing guard-flag reload after handle/mbstring calls"));
+        let guard_test = after_handle.find("test r10, r10").unwrap();
+        assert!(guard_load < guard_test);
+        assert!(
+            output.contains(&format!(
+                "cmp BYTE PTR [r9 + 8], {}",
+                REFERENCE_CELL_HEAP_KIND
+            )),
+            "canary check must read the cleared kind from the header"
+        );
     }
 
     /// `__rt_heap_free_safe` leaves an already-freed block alone on every target: a second
