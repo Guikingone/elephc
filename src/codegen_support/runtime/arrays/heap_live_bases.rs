@@ -62,9 +62,12 @@ pub(crate) fn emit_update(emitter: &mut Emitter, live: bool) {
 /// Foreign pointers retain heap_free's existing no-op handling; interior managed pointers fail.
 pub(crate) fn emit_free_guard(emitter: &mut Emitter) {
     // -- web frees validate allocation identity without traversing a free-list chain --
+    // The caller loads `_web_heap_guard_enabled` once into the flag register and this guard
+    // keeps it there, so heap_free's later live-base skip reuses the same value.
     if emitter.target.arch == Arch::X86_64 {
-        abi::emit_load_symbol_to_reg(emitter, "r8", "_web_heap_guard_enabled", 0);
-        emitter.instruction("test r8, r8");                                     // keep CLI frees on their established path
+        let flag = "r11";
+        abi::emit_load_symbol_to_reg(emitter, flag, "_web_heap_guard_enabled", 0);
+        emitter.instruction("test r11, r11");                                   // keep CLI frees on their established path
         emitter.instruction("jz __rt_heap_free_web_guard_done");                // web ownership checks are opt-in
         abi::emit_symbol_address(emitter, "r8", "_heap_buf");
         emitter.instruction("mov rdx, rax");                                    // preserve the payload while deriving its bitmap index
@@ -90,8 +93,8 @@ pub(crate) fn emit_free_guard(emitter: &mut Emitter) {
         emitter.instruction("and r9b, r11b");                                   // retire the exact payload base in the same bitmap visit
         emitter.instruction("mov BYTE PTR [r8 + rdx], r9b");                    // publish the retired base before storage reuse
     } else {
-        abi::emit_load_symbol_to_reg(emitter, "x12", "_web_heap_guard_enabled", 0);
-        emitter.instruction("cbz x12, __rt_heap_free_web_guard_done");          // keep CLI frees on their established path
+        abi::emit_load_symbol_to_reg(emitter, "x11", "_web_heap_guard_enabled", 0);
+        emitter.instruction("cbz x11, __rt_heap_free_web_guard_done");          // keep CLI frees on their established path
         emitter.instruction("sub x13, x0, x16");                                // derive the offset from heap_free's retained heap base
         emitter.instruction("tst x13, #7");                                     // require an exact aligned payload base
         emitter.instruction("b.ne __rt_heap_free_cache_small_duplicate");       // reject interior pointers before metadata retirement

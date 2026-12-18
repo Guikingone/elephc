@@ -256,23 +256,21 @@ pub fn emit_heap_alloc(emitter: &mut Emitter) {
 
     emitter.label("__rt_heap_alloc_count");
     super::heap_live_bases::emit_update(emitter, true);
-    // -- increment gc_allocs counter --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_gc_allocs");
-    emitter.instruction("ldr x13, [x12]");                                      // load current count
+    // -- allocator statistics share one block: one address materialization serves all four --
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_gc_live");
+    emitter.instruction("ldr x13, [x12, #16]");                                 // load the gc_allocs counter (block offset 16)
     emitter.instruction("add x13, x13, #1");                                    // increment
-    emitter.instruction("str x13, [x12]");                                      // store back
+    emitter.instruction("str x13, [x12, #16]");                                 // store back
     // -- update current/peak live heap footprint --
     emitter.instruction("ldr w14, [x10]");                                      // load the allocated payload size from the finalized header
     emitter.instruction("add x14, x14, #16");                                   // include the 16-byte header in the live-footprint accounting
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_gc_live");
     emitter.instruction("ldr x13, [x12]");                                      // load current live bytes
     emitter.instruction("add x13, x13, x14");                                   // add this block's total footprint to live bytes
     emitter.instruction("str x13, [x12]");                                      // store updated live bytes
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_gc_peak");
-    emitter.instruction("ldr x15, [x12]");                                      // load the previous live-byte high watermark
+    emitter.instruction("ldr x15, [x12, #32]");                                 // load the previous live-byte high watermark (block offset 32)
     emitter.instruction("cmp x13, x15");                                        // did this allocation raise the live-byte peak?
     emitter.instruction("csel x15, x13, x15, hi");                              // keep the larger of current live bytes and the previous peak
-    emitter.instruction("str x15, [x12]");                                      // store the updated peak-live-bytes counter
+    emitter.instruction("str x15, [x12, #32]");                                 // store the updated peak-live-bytes counter
     emitter.instruction("ret");                                                 // return to caller
 
     // -- no free block found, bump allocate with header --
@@ -663,24 +661,20 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.label("__rt_heap_alloc_count");
     super::heap_live_bases::emit_update(emitter, true);
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_gc_allocs");
-    emitter.instruction("mov r9, QWORD PTR [r8]");                              // load the current allocation counter before recording this heap allocation
-    emitter.instruction("add r9, 1");                                           // count the newly allocated or reused heap block
-    emitter.instruction("mov QWORD PTR [r8], r9");                              // store the updated allocation counter back into runtime state
+    // -- allocator statistics share one block: one address materialization serves all three --
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_gc_live");
+    emitter.instruction("inc QWORD PTR [r8 + 16]");                            // count the newly allocated or reused heap block in gc_allocs
     emitter.instruction("mov r11d, DWORD PTR [r10]");                           // load the finalized payload size from the allocated block header
     emitter.instruction("add r11, 16");                                         // include the uniform 16-byte header in the live-footprint accounting
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_gc_live");
     emitter.instruction("mov r9, QWORD PTR [r8]");                              // load the current live-byte count before adding this block footprint
     emitter.instruction("add r9, r11");                                         // add this block's payload-plus-header footprint to the live-byte count
-    emitter.instruction("mov QWORD PTR [r8], r9");                              // store the updated live-byte count after the allocation
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_gc_peak");
-    emitter.instruction("mov rcx, QWORD PTR [r8]");                             // load the previous live-byte peak watermark before comparing against the new total
-    emitter.instruction("cmp r9, rcx");                                         // did this allocation raise the peak live-byte watermark?
-    emitter.instruction("cmova rcx, r9");                                       // keep the larger of the current live total and the previous peak watermark
-    emitter.instruction("mov QWORD PTR [r8], rcx");                             // store the updated peak live-byte watermark back into runtime state
-    emitter.instruction("ret");                                                 // return the owned user payload pointer in rax
+    emitter.instruction("mov QWORD PTR [r8], r9");                              // store the updated live-byte count
+    emitter.instruction("mov r11, QWORD PTR [r8 + 32]");                        // load the previous live-byte high watermark (gc_peak, block offset 32)
+    emitter.instruction("cmp r9, r11");                                         // did this allocation raise the live-byte peak?
+    emitter.instruction("cmovb r11, r9");                                       // keep the larger of current live bytes and the previous peak
+    emitter.instruction("mov QWORD PTR [r8 + 32], r11");                        // store the updated peak-live-bytes counter
+    emitter.instruction("ret");                                                 // return to caller
 
-    // -- no reusable block found; bump allocate from the heap buffer --
     emitter.label("__rt_heap_alloc_bump");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_off");
     emitter.instruction("mov r10, QWORD PTR [r9]");                             // load the current bump offset from the heap state

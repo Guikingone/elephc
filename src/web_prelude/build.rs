@@ -34,8 +34,8 @@ use crate::synthetic_class::{class, e_array, e_array_assoc, e_binop, e_bool, e_c
     e_post_inc, e_static_prop, e_str, e_suppress, e_ternary, e_this, e_this_prop, e_var,
     extern_fn, function, interface, internal_declarations, method, s_array_assign, s_assign,
     s_continue, s_do_while, s_expr, s_for, s_foreach, s_global, s_if, s_prop_assign, s_return,
-    s_return_void, s_static_prop_array_assign, s_static_prop_assign, s_throw, t_array, t_class,
-    t_mixed, t_nullable, t_ptr, t_union
+    s_return_void, s_static_prop_array_assign, s_static_prop_assign, s_synthetic, s_throw,
+    t_array, t_class, t_mixed, t_nullable, t_ptr, t_union
 };
 use crate::web_prelude::PhpVersion;
 
@@ -1358,12 +1358,36 @@ fn decl_fn_elephc_web_env_snapshot() -> Stmt {
         .build()
 }
 
-/// `bootstrap 33` — seeds `$_ENV` from the live process environment when the program
-/// can observe it. One `getenv()` call builds the same name => value map without two extern
-/// calls and a persisted string copy per variable.
+/// `elephc_web_env_capture` — retains the boot-time `$_ENV` as the shared per-request
+/// template. Called once after the application entry script has run.
+fn decl_extern_elephc_web_env_capture() -> Stmt {
+    extern_fn("elephc_web_env_capture", "elephc_web")
+        .returns(CType::Void)
+        .build()
+}
+
+/// `elephc_web_env_template_restore` — republishes the shared `$_ENV` template; returns 1
+/// when a template exists, 0 so the caller rebuilds the map from the C environment.
+fn decl_extern_elephc_web_env_template_restore() -> Stmt {
+    extern_fn("elephc_web_env_template_restore", "elephc_web")
+        .returns(CType::Int)
+        .build()
+}
+
+/// `bootstrap 33` — seeds `$_ENV` from the shared boot-time template when the program
+/// can observe it. The first population builds the map once (`getenv()`) and hands it to
+/// the native runtime; every later request shares it copy-on-write instead of rebuilding
+/// one hash entry per environment variable.
 fn decl_stmt_bootstrap_33(populate_environment: bool) -> Stmt {
     if populate_environment {
-        s_assign("_ENV", e_call("__elephc_web_env_snapshot", vec![]))
+        // Restore the shared boot-time template copy-on-write when the application
+        // captured one; otherwise build the map once from the live C environment.
+        s_if(
+            e_not(e_call("elephc_web_env_template_restore", vec![])),
+            vec![s_assign("_ENV", e_call("__elephc_web_env_snapshot", vec![]))],
+            vec![],
+            None,
+        )
     } else {
         s_assign("_ENV", e_array(vec![]))
     }
@@ -5970,6 +5994,7 @@ pub(crate) fn web_declarations_with_environment(
             decl_extern_elephc_web_env_count(),
             decl_extern_elephc_web_env_name(),
             decl_extern_elephc_web_env_value(),
+            decl_extern_elephc_web_env_template_restore(),
             decl_extern_elephc_web_multipart_query(),
             decl_extern_elephc_web_input_limits(),
             decl_extern_elephc_web_cookie_query(),

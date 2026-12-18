@@ -982,6 +982,54 @@ pub unsafe extern "C" fn elephc_web_env_count() -> i64 {
     env_cache().len() as i64
 }
 
+extern "C" {
+    // The assembler defines these labels verbatim; on Mach-O rustc prepends one `_` to
+    // every external name, so the Apple `link_name` drops the leading underscore.
+    #[cfg_attr(target_vendor = "apple", link_name = "_rt_incref")]
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "__rt_incref")]
+    fn rt_incref(ptr: *mut core::ffi::c_void);
+    #[cfg_attr(target_vendor = "apple", link_name = "_rt_decref_any")]
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "__rt_decref_any")]
+    fn rt_decref_any(ptr: *mut core::ffi::c_void);
+    #[cfg_attr(target_vendor = "apple", link_name = "web_env_template")]
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "_web_env_template")]
+    static mut WEB_ENV_TEMPLATE: *mut core::ffi::c_void;
+    #[cfg_attr(target_vendor = "apple", link_name = "eir_global__u_ENV")]
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "_eir_global__u_ENV")]
+    static mut EIR_GLOBAL_ENV: *mut core::ffi::c_void;
+}
+
+/// Captures the boot-time `$_ENV` hash as the shared per-request template. The runtime
+/// keeps one owning reference outside the per-request superglobal reset, so every request
+/// can restore `$_ENV` copy-on-write instead of rebuilding one hash entry per variable.
+/// Called once after the application entry script has run (its `putenv()` calls included).
+#[no_mangle]
+pub unsafe extern "C" fn elephc_web_env_capture() {
+    let env = *core::ptr::addr_of!(EIR_GLOBAL_ENV);
+    if !env.is_null() {
+        rt_incref(env);
+        *core::ptr::addr_of_mut!(WEB_ENV_TEMPLATE) = env;
+    }
+}
+
+/// Restores `$_ENV` from the shared template: returns 1 and republishes the template
+/// (with a fresh owner reference) when one was captured, 0 otherwise so the caller falls
+/// back to building the map from the live C environment.
+#[no_mangle]
+pub unsafe extern "C" fn elephc_web_env_template_restore() -> i64 {
+    let template = *core::ptr::addr_of!(WEB_ENV_TEMPLATE);
+    if template.is_null() {
+        return 0;
+    }
+    let slot = core::ptr::addr_of_mut!(EIR_GLOBAL_ENV);
+    let old = core::ptr::replace(slot, template);
+    rt_incref(template);
+    if !old.is_null() {
+        rt_decref_any(old);
+    }
+    1
+}
+
 /// Returns the name of environment variable at index `i`, or empty when out of range.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_env_name(i: i64) -> *const c_char {

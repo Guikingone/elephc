@@ -48,6 +48,7 @@ pub use request_state::elephc_web_write;
 // request-inspection getters exposed as C-ABI symbols by the bridge.
 pub use request_state::{
     elephc_web_body_len, elephc_web_body_ptr, elephc_web_env_count, elephc_web_env_name,
+    elephc_web_env_capture, elephc_web_env_template_restore,
     elephc_web_env_value, elephc_web_header_count, elephc_web_header_name, elephc_web_header_value,
     elephc_web_exit_hook, elephc_web_files_depth, elephc_web_files_json,
     elephc_web_method, elephc_web_multipart_query, elephc_web_path, elephc_web_protocol, elephc_web_query_string,

@@ -972,6 +972,9 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_heap_consolidated_frees", 8, target));
     out.push_str(&comm_directive("_heap_debug_enabled", 8, target));
     out.push_str(&comm_directive("_web_heap_guard_enabled", 8, target));
+    // The boot-time `$_ENV` hash retained by the web bridge, so each application request can
+    // restore the superglobal copy-on-write instead of rebuilding the environment map.
+    out.push_str(&comm_directive("_web_env_template", 8, target));
     // Raised by `__rt_web_reset` for the request-end teardown, lowered by its arena reset.
     out.push_str(&comm_directive("_heap_discard_frees", 8, target));
     out.push_str(".globl _error_log_nl\n_error_log_nl:\n    .ascii \"\\n\"\n");
@@ -1170,10 +1173,17 @@ pub(crate) fn emit_runtime_data_fixed(
     // `_heap_limit` directly follows `_gc_live`: the allocator's live-budget check reads both
     // through one address (`[_gc_live]` and `[_gc_live + 8]`). Keep the two words adjacent.
     out.push_str(".globl _gc_live\n_gc_live:\n    .quad 0\n");
+    // Allocator statistics share one block so the hot alloc/free paths load their base
+    // address once: `_gc_live`, `_heap_limit`, `_gc_allocs`, `_gc_frees`, `_gc_peak`.
+    // `_heap_limit` directly follows `_gc_live`: the allocator's live-budget check reads both
+    // through one address (`[_gc_live]` and `[_gc_live + 8]`). Keep the two words adjacent.
     out.push_str(&format!(
         ".globl _heap_limit\n_heap_limit:\n    .quad {}\n",
         memory_limit
     ));
+    out.push_str(&comm_directive("_gc_allocs", 8, target));
+    out.push_str(&comm_directive("_gc_frees", 8, target));
+    out.push_str(&comm_directive("_gc_peak", 8, target));
     // The startup ceiling is immutable: `ini_set('memory_limit', …)` only moves `_heap_limit`,
     // and the web request boundary copies this value back so one request cannot cap the next.
     out.push_str(&format!(
@@ -1681,8 +1691,6 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _fiber_msg_stack_alloc_failed\n_fiber_msg_stack_alloc_failed:\n    .ascii \"Cannot allocate fiber stack\"\n");
     out.push_str(".globl _fiber_msg_switch_signal\n_fiber_msg_switch_signal:\n    .ascii \"Cannot switch fibers in current execution context\"\n");
     out.push_str(&emit_builtin_callable_data(target));
-    out.push_str(&comm_directive("_gc_allocs", 8, target));
-    out.push_str(&comm_directive("_gc_frees", 8, target));
     // Bytes that Rust bridge crates hold outside the PHP heap, charged against `_heap_limit`
     // by `elephc_memory_charge`. Kept apart from `_gc_live` so the allocator and its
     // statistics never see them.
@@ -1694,7 +1702,6 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_bridge_peak", 8, target));
     out.push_str(&comm_directive("_gc_peak_all", 8, target));
     out.push_str(&comm_directive("_bridge_live_max", 8, target));
-    out.push_str(&comm_directive("_gc_peak", 8, target));
     out.push_str(&comm_directive("_cstr_buf", 4096, target));
     // C-string bridge buffers use the fixed scratch region for small inputs and retain one
     // runtime-heap replacement for larger inputs. The dynamic path prevents an arbitrary
