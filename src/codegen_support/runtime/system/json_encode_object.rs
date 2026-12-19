@@ -7,7 +7,8 @@
 //!
 //! Key details:
 //! - Public-property walking and JsonSerializable dispatch depend on emitted per-class JSON descriptors.
-//! - A serializer returning its enum receiver walks its persistent properties once.
+//! - A serializer returning its own receiver walks the public properties once,
+//!   for ordinary classes and enums alike (php-src semantics).
 
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
@@ -163,7 +164,12 @@ pub(crate) fn emit_json_encode_object(emitter: &mut Emitter) {
     emitter.instruction("ldr x10, [sp, #72]");                                  // reload the outer JSON depth limit after user code returns
     emitter.instruction("str x10, [x9]");                                       // restore _json_depth_limit before recursive JSON encoding resumes
     emitter.instruction("ldr x0, [sp, #48]");                                   // restore the boxed mixed return value before encoding it
-    // -- expose persistent enum properties once on a serializer self return --
+    // -- walk public properties once on a serializer self return --
+    // php-src encodes a self-returned receiver by walking its public properties
+    // rather than recursing into jsonSerialize again, and this holds for every
+    // class, not only enums. The boxed result holds one retain on the receiver
+    // from __rt_mixed_from_value, so retiring the box releases exactly that
+    // retain while the caller's own reference keeps the receiver alive.
     emitter.instruction("cbz x0, __rt_json_obj_jsonserialize_mixed");           // null returns retain the ordinary mixed encoder
     emitter.instruction("ldr x9, [x0]");                                        // inspect the boxed result tag
     emitter.instruction("cmp x9, #6");                                          // only object results can be the receiver
@@ -172,11 +178,7 @@ pub(crate) fn emit_json_encode_object(emitter: &mut Emitter) {
     emitter.instruction("ldr x10, [sp, #0]");                                   // load the original receiver identity
     emitter.instruction("cmp x9, x10");                                         // did jsonSerialize return its own receiver?
     emitter.instruction("b.ne __rt_json_obj_jsonserialize_mixed");              // distinct objects retain recursive encoding
-    emitter.instruction("ldr x12, [x10]");                                      // load the receiver class id after identity comparison
-    abi::emit_symbol_address(emitter, "x13", "_class_enum_kinds");
-    emitter.instruction("ldr x13, [x13, x12, lsl #3]");                         // identify persistent enum receivers
-    emitter.instruction("cbz x13, __rt_json_obj_jsonserialize_mixed");          // ordinary classes retain their existing recursive path
-    emitter.instruction("bl __rt_decref_mixed");                                // retire the owned result box while its enum receiver remains persistent
+    emitter.instruction("bl __rt_decref_mixed");                                // retire the owned result box, releasing its retain on the receiver
     emitter.instruction("ldr x12, [sp, #0]");                                   // reload the still-owned receiver after cleanup
     emitter.instruction("ldr x12, [x12]");                                      // recover its class id
     abi::emit_symbol_address(emitter, "x13", "_class_json_desc_ptrs");
@@ -566,7 +568,12 @@ fn emit_json_encode_object_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10, QWORD PTR [rbp - 96]");                       // reload the outer JSON depth limit after user code returns
     abi::emit_store_reg_to_symbol(emitter, "r10", "_json_depth_limit", 0);      // restore _json_depth_limit before recursive JSON encoding resumes
     emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                       // restore the boxed mixed return value before encoding it
-    // -- expose persistent enum properties once on a serializer self return --
+    // -- walk public properties once on a serializer self return --
+    // php-src encodes a self-returned receiver by walking its public properties
+    // rather than recursing into jsonSerialize again, and this holds for every
+    // class, not only enums. The boxed result holds one retain on the receiver
+    // from __rt_mixed_from_value, so retiring the box releases exactly that
+    // retain while the caller's own reference keeps the receiver alive.
     emitter.instruction("test rax, rax");                                       // null returns retain the ordinary mixed encoder
     emitter.instruction("je __rt_json_obj_jsonserialize_mixed_x");              // skip object inspection for a null result
     emitter.instruction("cmp QWORD PTR [rax], 6");                              // only object results can be the receiver
@@ -574,11 +581,7 @@ fn emit_json_encode_object_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rcx, QWORD PTR [rax + 8]");                        // load the returned object identity
     emitter.instruction("cmp rcx, QWORD PTR [rbp - 8]");                        // compare against the original receiver identity
     emitter.instruction("jne __rt_json_obj_jsonserialize_mixed_x");             // distinct objects retain recursive encoding
-    emitter.instruction("mov rcx, QWORD PTR [rcx]");                            // load the receiver class id after identity comparison
-    abi::emit_symbol_address(emitter, "rdi", "_class_enum_kinds");
-    emitter.instruction("cmp QWORD PTR [rdi + rcx*8], 0");                      // identify persistent enum receivers
-    emitter.instruction("je __rt_json_obj_jsonserialize_mixed_x");              // ordinary classes retain their existing recursive path
-    emitter.instruction("call __rt_decref_mixed");                              // retire the owned result box while its enum receiver remains persistent
+    emitter.instruction("call __rt_decref_mixed");                              // retire the owned result box, releasing its retain on the receiver
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the still-owned receiver after cleanup
     emitter.instruction("mov rcx, QWORD PTR [rax]");                            // recover its class id
     abi::emit_symbol_address(emitter, "rdi", "_class_json_desc_ptrs");

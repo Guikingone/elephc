@@ -172,3 +172,33 @@ echo json_encode(new Plain());
     );
     assert_eq!(out, r#"{"a":1}"#);
 }
+
+/// Verifies a jsonSerialize() that returns $this on a PLAIN (non-enum) class
+/// walks the public properties once instead of recursing into the serializer
+/// until the stack overflows (php-src semantics, #2968). A serializer returning
+/// a DISTINCT object still encodes that object recursively.
+#[test]
+fn test_jsonserialize_plain_class_self_return_walks_public_props() {
+    let source = r#"<?php
+class PlainSelf implements JsonSerializable {
+    public int $x = 1;
+    public function jsonSerialize(): mixed { return $this; }
+}
+class PlainOther { public int $z = 2; }
+class PlainDistinct implements JsonSerializable {
+    public function jsonSerialize(): mixed { return new PlainOther(); }
+}
+echo json_encode(new PlainSelf()) . "\n";
+echo json_encode(new PlainDistinct()) . "\n";
+echo json_encode([new PlainSelf()]) . "\n";
+"#;
+    let expected = "{\"x\":1}\n{\"z\":2}\n[{\"x\":1}]\n";
+    let run = || {
+        assert_eq!(compile_and_run(source), expected);
+        let debug = compile_and_run_with_heap_debug(source);
+        assert!(debug.success, "{}", debug.stderr);
+        assert_eq!(debug.stdout, expected);
+    };
+    run();
+    without_ir_opt(run);
+}
