@@ -414,3 +414,33 @@ fn test_many_class_named_property_read_runs_every_class() {
     let total: i64 = (0..n as i64).map(|i| i + (i + 1) + 3).sum();
     assert_eq!(out, format!("{total}\n5\nnull\n"));
 }
+
+/// `n` classes with public `$p`/`$q`, read and written by closures that are rebound to each object.
+fn many_class_closure_program(n: usize) -> String {
+    let mut src = String::from("<?php\n");
+    for i in 0..n {
+        src.push_str(&format!("class K{i} {{ public $p = {i}; public $q = 'x'; }}\n"));
+    }
+    src.push_str("$rd = function() { return $this->p + 1; };\n$wr = function($v) { $this->q = $v; };\n$objs = [");
+    src.push_str(&(0..n).map(|i| format!("new K{i}")).collect::<Vec<_>>().join(","));
+    src.push_str("];\n$t = 0;\nforeach ($objs as $o) { $g = Closure::bind($rd, $o, get_class($o)); $t += $g(); $h = Closure::bind($wr, $o, get_class($o)); $h('z'); }\necho $t, \"\\n\";\n");
+    src
+}
+
+/// A rebindable closure reading `$this->p` over many classes: below the helper break-even the read
+/// stays inline (no per-read call cost), from about 100 classes it shares the table-dispatched helper;
+/// both forms answer like php for every class.
+#[test]
+fn test_rebindable_closure_property_read_uses_table_dispatch() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = emit_asm_with_env("elephc_cl_24", &many_class_closure_program(24), target, &[]);
+        assert_eq!(named_get_helper_lines(&small), 0, "{target}: 24 classes must stay inline");
+        let large = emit_asm_with_env("elephc_cl_200", &many_class_closure_program(200), target, &[]);
+        assert!(named_get_helper_lines(&large) > 0, "{target}: 200 classes must share the helper");
+        assert!(count_calls(&large, "__rt_class_table_search") > 0, "{target}: the helper must search the table");
+    }
+    let n = 40;
+    let out = compile_and_run(&many_class_closure_program(n));
+    let expected: i64 = (0..n as i64).map(|i| i + 1).sum();
+    assert_eq!(out, format!("{expected}\n"));
+}

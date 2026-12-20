@@ -508,7 +508,10 @@ pub(super) fn lower_declared_mixed_prop_get(
         let label_start = ctx.emitter.checkpoint();
         ctx.emitter.label(label);
         let body_start = ctx.emitter.checkpoint();
-        emit_declared_read_arm(ctx, candidate, property, mode, &done_label)?;
+        ctx.shared_arm_mode = table_label.is_some();
+        let arm = emit_declared_read_arm(ctx, candidate, property, mode, &done_label);
+        ctx.shared_arm_mode = false;
+        arm?;
         if table_label.is_some() {
             let target = arm_dedup.finish_arm_for_table(ctx.emitter, label_start, body_start, label);
             resolved.insert(label.clone(), target);
