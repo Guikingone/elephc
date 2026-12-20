@@ -21,6 +21,25 @@ pub(super) fn lower_fiber_start(
             "Fiber::start with more than seven EIR arguments",
         ));
     }
+    // A fiber that is already started rejects `start()` with a FiberError. Boxing the arguments
+    // first would leave owned boxes behind that nothing releases (the throw skips the store), and
+    // storing them would overwrite the slots the first start() left to the fiber's own release.
+    // The guard therefore runs before any argument is materialized.
+    let started_label = ctx.next_label("fiber_start_rejected");
+    let done_label = ctx.next_label("fiber_start_done");
+    let receiver_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    ctx.load_value_to_reg(object, receiver_arg)?;
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("ldr x9, [x0, #{}]", runtime::FIBER_STATE_OFFSET)); // x9 = receiver fiber state
+            ctx.emitter.instruction(&format!("cmp x9, #{}", runtime::FIBER_STATE_NOT_STARTED)); // is the fiber still NotStarted?
+            ctx.emitter.instruction(&format!("b.ne {}", started_label));        // an already started fiber takes the rejecting path
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("cmp QWORD PTR [rdi + {}], {}", runtime::FIBER_STATE_OFFSET, runtime::FIBER_STATE_NOT_STARTED)); // is the fiber still NotStarted?
+            ctx.emitter.instruction(&format!("jne {}", started_label));         // an already started fiber takes the rejecting path
+        }
+    }
     let param_types = vec![PhpType::Mixed; args.len()];
     let assignments =
         abi::build_outgoing_arg_assignments_for_target(ctx.emitter.target, &param_types, 1);
@@ -36,11 +55,15 @@ pub(super) fn lower_fiber_start(
         abi::emit_push_result_value(ctx.emitter, &push_ty);
     }
     let overflow_bytes = abi::materialize_outgoing_args(ctx.emitter, &assignments);
-    let receiver_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
     ctx.load_value_to_reg(object, receiver_arg)?;
     emit_store_fiber_start_args(ctx, &assignments, args.len())?;
     abi::emit_call_label(ctx.emitter, "__rt_fiber_start");
     abi::emit_release_temporary_stack(ctx.emitter, overflow_bytes);
+    abi::emit_jump(ctx.emitter, &done_label);
+    ctx.emitter.label(&started_label);
+    ctx.load_value_to_reg(object, receiver_arg)?;
+    abi::emit_call_label(ctx.emitter, "__rt_fiber_start");                      // raises the already-started FiberError without touching start_args
+    ctx.emitter.label(&done_label);
     store_if_result(ctx, inst)
 }
 
@@ -379,6 +402,23 @@ pub(super) fn lower_mixed_maybe_fiber_method(
     abi::emit_push_reg(ctx.emitter, payload_reg); // park the unboxed Fiber while the arguments are materialized
     match method {
         MixedFiberMethod::Start => {
+            // Same guard as `lower_fiber_start`: an already started fiber must not box (and leak)
+            // or store arguments before `start()` raises its FiberError.
+            let rejected_label = ctx.next_label("fiber_start_rejected");
+            let started_done_label = ctx.next_label("fiber_start_done");
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => {
+                    ctx.emitter.instruction("ldr x9, [sp]");                   // x9 = the parked Fiber receiver
+                    ctx.emitter.instruction(&format!("ldr x9, [x9, #{}]", runtime::FIBER_STATE_OFFSET)); // x9 = receiver fiber state
+                    ctx.emitter.instruction(&format!("cmp x9, #{}", runtime::FIBER_STATE_NOT_STARTED)); // is the fiber still NotStarted?
+                    ctx.emitter.instruction(&format!("b.ne {}", rejected_label)); // an already started fiber takes the rejecting path
+                }
+                Arch::X86_64 => {
+                    ctx.emitter.instruction("mov r10, QWORD PTR [rsp]");       // r10 = the parked Fiber receiver
+                    ctx.emitter.instruction(&format!("cmp QWORD PTR [r10 + {}], {}", runtime::FIBER_STATE_OFFSET, runtime::FIBER_STATE_NOT_STARTED)); // is the fiber still NotStarted?
+                    ctx.emitter.instruction(&format!("jne {}", rejected_label)); // an already started fiber takes the rejecting path
+                }
+            }
             let args = fiber_start_visible_args(ctx, inst)?;
             let param_types = vec![PhpType::Mixed; args.len()];
             let assignments =
@@ -403,6 +443,11 @@ pub(super) fn lower_mixed_maybe_fiber_method(
             abi::emit_pop_reg(ctx.emitter, receiver_arg); // the parked Fiber is the receiver
             emit_store_fiber_start_args(ctx, &assignments, args.len())?;
             abi::emit_call_label(ctx.emitter, "__rt_fiber_start");
+            abi::emit_jump(ctx.emitter, &started_done_label);
+            ctx.emitter.label(&rejected_label);
+            abi::emit_pop_reg(ctx.emitter, receiver_arg); // the parked Fiber is the receiver
+            abi::emit_call_label(ctx.emitter, "__rt_fiber_start"); // raises the already-started FiberError
+            ctx.emitter.label(&started_done_label);
         }
         MixedFiberMethod::Resume => {
             let value = fiber_single_optional_arg(

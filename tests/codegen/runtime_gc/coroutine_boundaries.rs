@@ -84,6 +84,23 @@ unset($failing);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
+/// A rejected second start() on a mixed-typed Fiber receiver boxes and stores nothing.
+#[test]
+fn test_gc_coroutine_boundary_rejected_mixed_start_releases_argument_boxes() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function boundaryMake(): mixed { return new Fiber(static function(string $v): void { echo strlen($v), '|'; }); }
+for ($i = 0; $i < 3; $i++) {
+    $fiber = boundaryMake();
+    $fiber->start(str_repeat('a', 4096));
+    try { $fiber->start(str_repeat('b', 4096)); } catch (FiberError $error) { echo 'E|'; }
+    unset($fiber);
+}
+"#);
+    assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "4096|E|".repeat(3), "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
 /// A warning callback can suspend and collect with a complete native owner activation.
 #[test]
 fn test_gc_coroutine_boundary_enumerates_suspended_warning_frames() {
