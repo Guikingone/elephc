@@ -88,19 +88,16 @@ pub(crate) fn emit_preg_split(emitter: &mut Emitter) {
     emitter.instruction("tbnz x3, #30, __rt_preg_split_fail");                  // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("str x3, [sp, #{}]", regex_flags_off));        // save regex compilation flags
 
-    // -- materialize the PCRE pattern as a C string --
-    emitter.instruction("bl __rt_pcre_to_posix");                               // materialize PCRE pattern as a C string
-    emitter.instruction(&format!("str x0, [sp, #{}]", pattern_cstr_off));       // save null-terminated PCRE pattern
+    // -- compile the stripped pattern body by length --
 
     // -- prepare locale state for regex helpers --
     super::emit_prepare_regex_locale(emitter);
 
     // -- compile regex --
     emitter.instruction(&format!("add x0, sp, #{}", handle_off));               // pass opaque-handle output storage
-    emitter.instruction(&format!("ldr x1, [sp, #{}]", pattern_cstr_off));       // pass null-terminated PCRE pattern
-    emitter.instruction(&format!("ldr x2, [sp, #{}]", regex_flags_off));        // pass PCRE2 POSIX compile flags from delimiter parsing
-    emitter.instruction(&format!("add x3, sp, #{}", nmatch_off));               // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction(&format!("ldr x3, [sp, #{}]", regex_flags_off));        // pass PCRE2 POSIX compile flags from delimiter parsing
+    emitter.instruction(&format!("add x4, sp, #{}", nmatch_off));               // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved
     emitter.instruction("cbnz x0, __rt_preg_split_fail");                       // return an empty result array when compilation fails
 
     // -- allocate a reusable fixed offset-pair buffer --
@@ -118,7 +115,7 @@ pub(crate) fn emit_preg_split(emitter: &mut Emitter) {
     // -- null-terminate subject --
     emitter.instruction(&format!("ldr x1, [sp, #{}]", subject_ptr_off));        // load elephc subject pointer
     emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // load elephc subject length
-    emitter.instruction("bl __rt_cstr2");                                       // materialize a null-terminated subject copy
+    emitter.instruction("mov x0, x1");                                          // the subject is read in place: REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_cstr_off));       // save subject C string
     super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_end_off));        // save the subject end offset for every exec range
@@ -525,14 +522,12 @@ fn emit_preg_split_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("bt rcx, 30");                                          // did delimiter parsing reject the pattern?
     emitter.instruction("jc __rt_preg_split_fail_linux_x86_64");                // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rcx", regex_flags_off)); // preserve delimiter-strip regex flags
-    emitter.instruction("call __rt_pcre_to_posix");                             // materialize PCRE pattern as a C string
-    emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", pattern_cstr_off)); // preserve null-terminated PCRE pattern
     super::emit_prepare_regex_locale(emitter);
     emitter.instruction(&format!("lea rdi, [rsp + {}]", handle_off));           // pass opaque-handle output storage
-    emitter.instruction(&format!("mov rsi, QWORD PTR [rsp + {}]", pattern_cstr_off)); // pass null-terminated PCRE pattern to PCRE2
-    emitter.instruction(&format!("mov edx, DWORD PTR [rsp + {}]", regex_flags_off)); // pass PCRE2 POSIX compile flags from delimiter parsing
-    emitter.instruction(&format!("lea rcx, [rsp + {}]", nmatch_off));           // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction("mov rsi, rax");                                        // pass the stripped pattern body pointer
+    emitter.instruction(&format!("mov ecx, DWORD PTR [rsp + {}]", regex_flags_off)); // pass PCRE2 POSIX compile flags from delimiter parsing
+    emitter.instruction(&format!("lea r8, [rsp + {}]", nmatch_off));           // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved
     emitter.instruction("test eax, eax");                                       // did regex compilation succeed?
     emitter.instruction("jnz __rt_preg_split_fail_linux_x86_64");               // return an empty result array on compilation failure
 
@@ -549,7 +544,7 @@ fn emit_preg_split_linux_x86_64(emitter: &mut Emitter) {
     emit_preg_split_alloc_result_x86_64(emitter, "main", preg_flags_off, array_ptr_off);
     emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", subject_ptr_off)); // reload elephc subject pointer before C-string conversion
     emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // reload elephc subject length before C-string conversion
-    emitter.instruction("call __rt_cstr2");                                     // materialize a null-terminated subject copy
+    // the subject is read in place (rax already holds it): REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_cstr_off)); // save subject C string pointer
     super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_end_off)); // save the subject end offset for every exec range

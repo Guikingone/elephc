@@ -130,13 +130,10 @@ pub(crate) fn emit_preg_replace_callback(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_preg_strip");                                  // strip delimiters and expose supported regex flags
     emitter.instruction("tbnz x3, #30, __rt_preg_replace_callback_fail");       // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("str x3, [sp, #{}]", flags_off));              // save regex flags from the stripped pattern
-    emitter.instruction("bl __rt_pcre_to_posix");                               // materialize PCRE pattern as a C string
-    emitter.instruction(&format!("str x0, [sp, #{}]", pattern_cstr_off));       // save null-terminated PCRE pattern
     emitter.instruction(&format!("add x0, sp, #{}", handle_off));               // pass opaque-handle output storage
-    emitter.instruction(&format!("ldr x1, [sp, #{}]", pattern_cstr_off));       // pass null-terminated PCRE pattern to regcomp
-    emitter.instruction(&format!("ldr x2, [sp, #{}]", flags_off));              // pass PCRE2 POSIX compile flags from delimiter parsing
-    emitter.instruction(&format!("add x3, sp, #{}", nmatch_off));               // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction(&format!("ldr x3, [sp, #{}]", flags_off));              // pass PCRE2 POSIX compile flags from delimiter parsing
+    emitter.instruction(&format!("add x4, sp, #{}", nmatch_off));               // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved
     emitter.instruction("cbnz x0, __rt_preg_replace_callback_fail");            // PHP returns null when regex compilation fails
 
     // -- allocate a reusable fixed offset-pair buffer --
@@ -523,13 +520,11 @@ fn emit_preg_replace_callback_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("bt rcx, 30");                                          // did delimiter parsing reject the pattern?
     emitter.instruction("jc __rt_preg_replace_callback_fail_linux_x86_64");     // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rcx", flags_off));  // preserve delimiter-strip flags for regcomp
-    emitter.instruction("call __rt_pcre_to_posix");                             // materialize PCRE pattern as a C string
-    emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", pattern_cstr_off)); // preserve null-terminated PCRE pattern across compilation
     emitter.instruction(&format!("lea rdi, [rsp + {}]", handle_off));           // pass opaque-handle output storage
-    emitter.instruction(&format!("mov rsi, QWORD PTR [rsp + {}]", pattern_cstr_off)); // pass null-terminated PCRE pattern to regcomp
-    emitter.instruction(&format!("mov edx, DWORD PTR [rsp + {}]", flags_off));  // pass PCRE2 POSIX compile flags from delimiter parsing
-    emitter.instruction(&format!("lea rcx, [rsp + {}]", nmatch_off));           // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction("mov rsi, rax");                                        // pass the stripped pattern body pointer
+    emitter.instruction(&format!("mov ecx, DWORD PTR [rsp + {}]", flags_off));  // pass PCRE2 POSIX compile flags from delimiter parsing
+    emitter.instruction(&format!("lea r8, [rsp + {}]", nmatch_off));           // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved
     emitter.instruction("test eax, eax");                                       // did regex compilation succeed?
     emitter.instruction("jnz __rt_preg_replace_callback_fail_linux_x86_64");    // PHP returns null when regex compilation fails
 

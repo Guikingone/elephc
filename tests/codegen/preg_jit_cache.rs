@@ -64,3 +64,11 @@ fn test_preg_match_all_flags_use_the_order_byte_like_php() {
     let out = compile_and_run(include_str!("../fixtures/preg_jit/match_all_flags.php"));
     assert_eq!(out, include_str!("../fixtures/preg_jit/match_all_flags.stdout"));
 }
+
+/// The preg helpers read the subject in place (no NUL-terminated copy) and the pattern by
+/// length: literal, empty, binary and NUL-bearing subjects behave as in php.
+#[test]
+fn test_preg_helpers_read_the_subject_in_place_like_php() {
+    let out = compile_and_run(include_str!("../fixtures/preg_jit/inplace_subject.php"));
+    assert_eq!(out, include_str!("../fixtures/preg_jit/inplace_subject.stdout"));
+}
