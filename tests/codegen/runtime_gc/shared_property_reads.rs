@@ -12,6 +12,7 @@ use crate::support::*;
 /// Shared helpers preserve class scope, dynamic hashes, probes and catchable getter failures.
 #[test]
 fn test_shared_property_read_owners_bundle() {
+    let _eval = with_eval();
     let body = r#"
 class SharedReadVault {
     public string $visible = "public";

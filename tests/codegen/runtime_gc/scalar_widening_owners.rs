@@ -13,6 +13,7 @@ use crate::support::*;
 /// Scalar stores and unset retire old boxes even when opaque eval occurs later in source order.
 #[test]
 fn test_future_eval_boxing_releases_earlier_scalar_owners() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $flag = $argc > 0;
 $number = 13;
@@ -33,12 +34,14 @@ unset($source);
 /// Scalar retirement before eval boxing also holds without EIR optimization.
 #[test]
 fn test_future_eval_boxing_releases_earlier_scalar_owners_no_ir_opt() {
+    let _eval = with_eval();
     without_ir_opt(test_future_eval_boxing_releases_earlier_scalar_owners);
 }
 
 /// String keys consumed before later eval widening retire the detached cast copy exactly once.
 #[test]
 fn test_future_eval_boxing_releases_mixed_array_string_key_copies() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function writeKeysBeforeEval(string $source): void {
     $items = [1, 'a']; $key = str_repeat('k', 40);

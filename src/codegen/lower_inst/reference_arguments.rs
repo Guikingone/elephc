@@ -1198,7 +1198,12 @@ pub(super) fn emit_ref_arg_writebacks_guarding_result(
                 abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
                 emit_heap_ref_writeback(ctx, writeback)?;
             }
-            PhpType::Str => emit_string_ref_writeback(ctx, writeback)?,
+            PhpType::Str => {
+                // The cell's box is unboxed first: the writeback guard reads the runtime tag
+                // from the first result register and the string payload from the next two.
+                abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+                emit_string_ref_writeback(ctx, writeback)?;
+            }
             _ => {
                 abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
                 move_reg_to_int_result(ctx, mixed_unbox_low_payload_reg(ctx));

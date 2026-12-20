@@ -35,6 +35,7 @@ unset($kept);
 /// Runtime-selected sort descriptors share the direct boxed-array copy and exceptional publication.
 #[test]
 fn test_core_boxed_usort_opaque_descriptor_cow_and_throw_cleanup() {
+    let _eval = with_eval();
     let source = r#"<?php
 function dispatchBoxedSort(callable $sort, array &$items, callable $compare): void {
     $sort($items, $compare);
@@ -170,6 +171,7 @@ unset($alias, $items, $copy);
 /// Throwing comparators still publish a dense snapshot and retire callback and temporary owners.
 #[test]
 fn test_core_boxed_usort_throw_publishes_snapshot_without_leaks() {
+    let _eval = with_eval();
     let source = r#"<?php
 class ThrowingSortBag { public array $items = ['b' => 2, 'a' => 1]; }
 $bag = new ThrowingSortBag();
@@ -226,6 +228,7 @@ fn assert_clean_sort(source: &str, expected: &str) {
 /// only once the helper has returned. Reviewed on #893.
 #[test]
 fn test_boxed_array_usort_throwing_static_comparator_leaks_nothing_on_a_mixed_widened_local() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function cmpThrows(int $x, int $y): int { throw new RuntimeException("cmp"); }
 function cmpOk(int $x, int $y): int { return $x <=> $y; }

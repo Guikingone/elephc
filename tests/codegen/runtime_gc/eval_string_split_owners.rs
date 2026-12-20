@@ -12,6 +12,7 @@ use crate::support::*;
 /// Split arrays preserve empty segments and limits while releasing all construction owners.
 #[test]
 fn test_eval_string_split_results_release_segment_owners() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $source = $argc > 0 ? '
 for ($index = 0; $index < 3; $index++) {

@@ -13,6 +13,7 @@ use crate::support::*;
 /// Value-only builtin arguments release their read operands on normal and exceptional paths.
 #[test]
 fn test_eval_builtin_value_argument_owners_bundle() {
+    let _eval = with_eval();
     let body = r#"
 class EvalArgTargetBox { public string $text = "AB"; }
 class EvalArgTargetAccess implements ArrayAccess {

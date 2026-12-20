@@ -13,6 +13,7 @@ use crate::support::*;
 /// Weak coercion, embedded NUL bytes, stack arguments, and returned borrows survive native calls.
 #[test]
 fn test_core_eval_native_string_arguments_preserve_coercions_and_returns() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeStringArguments {
     public string $text;
@@ -39,6 +40,7 @@ eval($source);
 /// Native method and constructor calls do not leak redundant persisted by-value string copies.
 #[test]
 fn test_core_eval_native_string_arguments_release_each_activation() {
+    let _eval = with_eval();
     let native = r#"
 class NativeStringArgumentSink {
     public function __construct(string $text) {}

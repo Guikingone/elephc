@@ -14,6 +14,7 @@ use crate::support::*;
 /// Factory results retire their original object owner along with nested Reflection metadata.
 #[test]
 fn test_eval_reflection_factory_results_release_metadata_graphs() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $source = $argc > 0 ? '
 class EvalReflectionFactoryTarget { public string $name = "kept"; }
@@ -46,6 +47,7 @@ unset($source);
 /// Reflection allocation transfer remains balanced without EIR optimization.
 #[test]
 fn test_eval_reflection_factory_results_release_metadata_graphs_no_ir_opt() {
+    let _eval = with_eval();
     without_ir_opt(test_eval_reflection_factory_results_release_metadata_graphs);
 }
 

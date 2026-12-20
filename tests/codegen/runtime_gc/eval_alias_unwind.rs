@@ -13,6 +13,7 @@ use crate::support::*;
 /// Receiver and argument leases survive throws without changing successful alias retirement.
 #[test]
 fn test_eval_widened_reflector_and_alias_argument_unwind_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class AliasUnwindNode {
     public mixed $child = null;

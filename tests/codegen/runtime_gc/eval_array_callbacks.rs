@@ -21,6 +21,7 @@ use crate::support::*;
 /// each replaced carry, including a callback that returns its own argument.
 #[test]
 fn test_eval_array_callback_builtins_release_per_element_reads() {
+    let _eval = with_eval();
     let source = r#"<?php
 class EvalArrayCallbackTarget {
     public function by($a, $b) { return $a <=> $b; }
@@ -70,6 +71,7 @@ echo implode("|", $out), "\n";
 /// kept order of equal elements was an accident of adjacent swaps.
 #[test]
 fn test_eval_usort_is_stable_and_n_log_n() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 echo eval('

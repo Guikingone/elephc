@@ -23,8 +23,9 @@
 //! - The report shares the uncaught-exception machinery: it writes through `__rt_stdout_write`
 //!   (stdout, or the `--web` response body), renders the frames with `__rt_uncaught_write_trace`,
 //!   and exits through `__rt_run_exit_hook` with status 255.
-//! - The location is the last diagnostic site published by compiled code (`_php_diagnostic_file` /
-//!   `_php_diagnostic_line`, the same slots a `Warning: ... on line N` reads). It is omitted when no
+//! - The location is the last site published by compiled code: the `_php_site` record, expanded by
+//!   `__rt_diag_resolve_site` into `_php_diagnostic_file` / `_php_diagnostic_line`, the same slots a
+//!   `Warning: ... on line N` reads. It is omitted when no
 //!   site was ever published rather than invented. Calls publish a site, and so do the allocating
 //!   operations that are not calls (concatenation, interpolation, integer-to-string, array append):
 //!   `publish_allocation_site` in `codegen/lower_inst/core_builtins/backtrace.rs` stores the line
@@ -77,6 +78,7 @@ pub fn emit_memory_fatal_report(emitter: &mut Emitter) {
     write_number_aarch64(emitter, "_heap_fail_request");
     write_symbol_aarch64(emitter, "_heap_fatal_close", HEAP_FATAL_CLOSE.len());
     // -- ` in <file> on line <n>` from the last published diagnostic site --
+    emitter.instruction("bl __rt_diag_resolve_site");                           // call and allocation sites publish one `_php_site` record: expand it into the diagnostic words
     abi::emit_load_symbol_to_reg(emitter, "x10", "_php_diagnostic_line", 0);
     emitter.instruction("cbz x10, __rt_memory_fatal_trace");                    // no site was ever published: omit the location rather than invent one
     abi::emit_load_symbol_to_reg(emitter, "x11", "_php_diagnostic_file", 0);
@@ -166,6 +168,7 @@ fn emit_x86_64(emitter: &mut Emitter) {
     write_number_x86_64(emitter, "_heap_fail_request");
     write_symbol_x86_64(emitter, "_heap_fatal_close", HEAP_FATAL_CLOSE.len());
     // -- ` in <file> on line <n>` from the last published diagnostic site --
+    emitter.instruction("call __rt_diag_resolve_site");                         // call and allocation sites publish one `_php_site` record: expand it into the diagnostic words
     abi::emit_load_symbol_to_reg(emitter, "r10", "_php_diagnostic_line", 0);
     emitter.instruction("test r10, r10");                                       // was a diagnostic site ever published?
     emitter.instruction("jz __rt_memory_fatal_trace");                          // no site: omit the location rather than invent one

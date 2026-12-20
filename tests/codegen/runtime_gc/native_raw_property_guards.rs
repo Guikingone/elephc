@@ -12,6 +12,7 @@ use crate::support::*;
 /// A raw reflection write rejects null with a catchable TypeError before native storage changes.
 #[test]
 fn test_native_raw_property_null_guard_preserves_value() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class NativeRawPropertyNode {}
 class NativeRawPropertyOwner { public NativeRawPropertyNode $node; }
@@ -53,6 +54,7 @@ unset($property, $error);
 /// Eval can inspect an AOT DOMException's inherited accessors without losing native owners.
 #[test]
 fn test_native_dom_exception_accessors_from_eval() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $failure = new DOMException('Invalid Character Error', 5, new Exception('previous'));
 $source = $argc > 0 ? 'echo get_class($failure), ":", $failure->getCode(), ":", $failure->getMessage(), ":", $failure->getPrevious()->getMessage();' : '';

@@ -17,12 +17,14 @@ fn test_property_dimension_fetch_modes_bundle() { verify_fetch_modes(false); }
 /// XML capability must preserve ordinary append diagnostics in both execution paths.
 #[test]
 fn test_property_dimension_xml_fetch_modes_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_property_dimension_xml_fetch_modes_bundle") { return; }
     verify_fetch_modes(true);
 }
 
 /// Compiles independent capability variants so XML detection cannot mask the ordinary path.
 fn verify_fetch_modes(xml: bool) {
+    let _eval = with_eval();
     let source = r#"<?php
 set_error_handler(function(int $level, string $message): bool { echo 'unexpected-warning|'; return true; });
 class GuardFetchNull { public ?ArrayObject $items = null; }
@@ -254,6 +256,7 @@ restore_error_handler();
 /// Legal W initialization shares declaration/access checks without relaxing RW or foreach reads.
 #[test]
 fn test_property_uninitialized_array_autovivification_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class AutoInitNullable { public ?array $items; }
 class AutoInitArray { public array $items; }

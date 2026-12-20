@@ -119,6 +119,7 @@ try {
 /// prints "ok" with a clean heap-debug leak summary.
 #[test]
 fn test_throwable_layout_repeated_owned_fields_are_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class PositionedException extends Exception {
     public function relocate(string $file, int $line): void {
@@ -148,6 +149,7 @@ echo 'ok';
 /// file's `__FILE__` and `__LINE__`. PHP outputs "file:line".
 #[test]
 fn test_throwable_layout_runtime_include_records_creation_site() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             ("main.php", "<?php $file = 'runtime'; include __DIR__.'/'.$file.'.php';"),

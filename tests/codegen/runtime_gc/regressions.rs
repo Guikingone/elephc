@@ -1059,6 +1059,7 @@ foreach ($resolved as $class => $envs) {
 /// native calls; the second call must still receive the live promoted map.
 #[test]
 fn test_repeated_by_ref_method_calls_preserve_promoted_associative_map() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             (
@@ -2096,6 +2097,7 @@ echo $acc;
 /// pre-existing unsupported shape, so the array escape is the coverable transfer path.
 #[test]
 fn test_regression_escaped_caught_exception_retained_once() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 $keep = [];
@@ -2147,6 +2149,7 @@ echo $t;
 /// Callees that return or store the parameter must still see it alive.
 #[test]
 fn test_regression_owned_call_result_through_nullable_nominal_guard_is_released() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 class Keeper { public ?Throwable $p = null; function take(?Throwable $p): ?Throwable { $this->p = $p; return $p; } }

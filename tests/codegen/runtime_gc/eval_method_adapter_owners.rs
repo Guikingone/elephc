@@ -8,11 +8,13 @@
 //! - Optional parameters force opaque receivers through the eval method bridge.
 //! - Both successful calls and exceptions retire adapters before scope teardown.
 
+use crate::support::with_eval;
 use crate::support::compile_and_run_with_heap_debug;
 
 /// Opaque post-eval method dispatch retires adapter boxes before normal or throwing status checks.
 #[test]
 fn test_fileinfo_eval_method_adapter_owners() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class EvalMethodAdapterOwners {
     public function value(string $text, string $suffix = "!"): string { return $text . $suffix; }
@@ -50,5 +52,6 @@ unset($object, $code, $sentinel, $error);
 /// The unoptimized backend preserves the same post-eval method adapter ownership.
 #[test]
 fn test_fileinfo_eval_method_adapter_owners_without_ir_opt() {
+    let _eval = with_eval();
     crate::support::without_ir_opt(test_fileinfo_eval_method_adapter_owners);
 }

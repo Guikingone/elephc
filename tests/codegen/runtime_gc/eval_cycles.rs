@@ -20,6 +20,7 @@ use crate::support::*;
 /// eval is not reachable by the shutdown pass, so deferring it would never run its destructor.
 #[test]
 fn test_eval_cycle_multi_operand_unset_order_matches_aot() {
+    let _eval = with_eval();
     let body = r#"
 class GroupCycle {
     public $name;
@@ -46,6 +47,7 @@ echo "after";
 /// Cyclic destructor exceptions are chained while every remaining destructor still executes.
 #[test]
 fn test_eval_cycle_destructor_exception_chain() {
+    let _eval = with_eval();
     let output = compile_and_run(r#"<?php
 $source = $argc > 0 ? '
 class ChainedCycle {
@@ -71,6 +73,7 @@ echo "after";
 /// Repeated catch-and-discard of cyclic destructor exceptions transfers each raw Throwable owner once.
 #[test]
 fn test_eval_cycle_throwable_transfer_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "$box = new OwnedThrowableCycle(); $box->self = $box; try { unset($box); } catch (Exception) {}\n".repeat(count);
@@ -96,6 +99,7 @@ eval($source);
 /// Native exceptions caught and rethrown by opaque eval balance both ownership transfers.
 #[test]
 fn test_eval_throwable_native_round_trip_releases_both_box_owners() {
+    let _eval = with_eval();
     let result = compile_and_run_with_heap_debug(r#"<?php
 function throwNativePreviousOwner(): void { throw new RuntimeException("inner", 13); }
 function checkNativeEvalPreviousOwner(string $source): void {
@@ -121,6 +125,7 @@ unset($source);
 /// Dynamic instanceof metadata retires native adapter boxes without consuming borrowed Mixed inputs.
 #[test]
 fn test_eval_dynamic_instanceof_releases_native_boxes_and_preserves_borrowed_target() {
+    let _eval = with_eval();
     let result = compile_and_run_with_heap_debug(r#"<?php
 class EvalDynamicOwnerBase {}
 class EvalDynamicOwnerChild extends EvalDynamicOwnerBase {}
@@ -155,6 +160,7 @@ unset($borrowedTarget, $source);
 /// A surviving object alias keeps its dynamic-property cycle readable through mbstring calls.
 #[test]
 fn test_mbstring_eval_cycle_root_survives_conversion() {
+    let _eval = with_eval();
     let output = compile_and_run(r#"<?php
 $source = $argc > 0 ? '
 class RootedCycle {
@@ -177,6 +183,7 @@ eval($source);
 /// Every destructor can inspect other objects in a cycle before any property storage is freed.
 #[test]
 fn test_eval_cycle_destructors_read_intact_peer_properties() {
+    let _eval = with_eval();
     let output = compile_and_run(r#"<?php
 $source = $argc > 0 ? '
 class PeerCycle {
@@ -205,6 +212,7 @@ eval($source);
 /// A dynamic destructor exception is catchable and does not disable a later cycle scan.
 #[test]
 fn test_eval_cycle_throwing_destructor_restores_collection() {
+    let _eval = with_eval();
     let output = compile_and_run(r#"<?php
 $source = $argc > 0 ? '
 class ThrowingCycle {
@@ -228,24 +236,28 @@ eval($source);
 /// Releasing the last argument-array snapshot runs a non-throwing native destructor.
 #[test]
 fn test_eval_call_array_last_owner_native_non_throwing_destructor_boundary() {
+    let _eval = with_eval();
     assert_eval_call_array_last_owner_destructor_boundary(true, false);
 }
 
 /// Releasing the last argument-array snapshot catches a throwing native destructor.
 #[test]
 fn test_eval_call_array_last_owner_native_throwing_destructor_boundary() {
+    let _eval = with_eval();
     assert_eval_call_array_last_owner_destructor_boundary(true, true);
 }
 
 /// Releasing the last argument-array snapshot runs a non-throwing eval destructor.
 #[test]
 fn test_eval_call_array_last_owner_eval_non_throwing_destructor_boundary() {
+    let _eval = with_eval();
     assert_eval_call_array_last_owner_destructor_boundary(false, false);
 }
 
 /// Releasing the last argument-array snapshot catches a throwing eval destructor.
 #[test]
 fn test_eval_call_array_last_owner_eval_throwing_destructor_boundary() {
+    let _eval = with_eval();
     assert_eval_call_array_last_owner_destructor_boundary(false, true);
 }
 

@@ -13,6 +13,7 @@ use crate::support::*;
 /// Mangled native/eval inventories release metadata arrays, keys, and property result cells.
 #[test]
 fn test_core_eval_mangled_inventory_releases_metadata_temporaries() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeMangledGcParent { private int $secret = 3; protected int $guard = 4; }",
         "class EvalMangledGcChild extends NativeMangledGcParent { public int $secret = 5; }
@@ -24,6 +25,7 @@ fn test_core_eval_mangled_inventory_releases_metadata_temporaries() {
 /// SPL mutators own inserted values and offset readers do not consume the eval caller's indexes.
 #[test]
 fn test_core_eval_spl_intrinsics_preserve_caller_cells_and_stored_values() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$list = new SplDoublyLinkedList();
 $value = str_repeat("v", 24); $index = 0;
@@ -48,6 +50,7 @@ eval($source);
 /// SPL insertion and offset operations release their transferred owners across repeated invocations.
 #[test]
 fn test_core_eval_spl_intrinsic_transfers_release_consumed_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "",
         "$list = new SplDoublyLinkedList(); $index = 0;
@@ -64,6 +67,7 @@ fn test_core_eval_spl_intrinsic_transfers_release_consumed_cells() {
 /// Native property storage must retain borrowed variable cells independently of later assignments.
 #[test]
 fn test_core_eval_property_assignments_keep_independent_cell_owners() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$box = new stdClass(); $value = "first";
 $box->value = $value; $value = "second";
@@ -83,6 +87,7 @@ echo ":", eval($source);
 /// Direct and dynamic property assignments release fresh values and receiver/name leases.
 #[test]
 fn test_core_eval_property_assignments_release_temporary_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$box = new stdClass(); $name = \"value\";",
         "$box->value = \"first\";
@@ -94,6 +99,7 @@ fn test_core_eval_property_assignments_release_temporary_cells() {
 /// Eval object defaults and assignment values are freed when their sole object owner disappears.
 #[test]
 fn test_core_eval_property_defaults_release_temporary_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "class OwnedDefaults { public string $value = \"initial\"; }",
         "$box = new OwnedDefaults(); $box->value = \"changed\"; unset($box);",
@@ -103,6 +109,7 @@ fn test_core_eval_property_defaults_release_temporary_cells() {
 /// Concatenation releases the owned string copies created for both boxed operands.
 #[test]
 fn test_core_eval_concat_releases_string_cast_copies() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$left = \"left\"; $right = \"right\";",
         "$joined = $left . $right; unset($joined);",
@@ -112,6 +119,7 @@ fn test_core_eval_concat_releases_string_cast_copies() {
 /// Object concatenation releases string-hook results in either operand and after a later throw.
 #[test]
 fn test_core_eval_concat_releases_tostring_result_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "class ConcatValue { public function __toString(): string { return \"value\"; } }
          class ConcatFailure { public function __toString(): string { throw new Exception(\"stop\"); } }
@@ -126,6 +134,7 @@ fn test_core_eval_concat_releases_tostring_result_cells() {
 /// Successful dynamic string hooks release their returned cells without relying on exception cleanup.
 #[test]
 fn test_core_eval_concat_successful_hooks_release_results() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "class ConcatSuccess { public function __toString(): string { return \"value\"; } }
          $object = new ConcatSuccess();",
@@ -136,6 +145,7 @@ fn test_core_eval_concat_successful_hooks_release_results() {
 /// Repeated native calls with borrowed arguments release the bridge's boxed argument indexes.
 #[test]
 fn test_core_eval_native_argument_packing_releases_indexes() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeArgumentSink { public function accept(int $value): void {} }",
         "$object = new NativeArgumentSink(); $value = 7;",
@@ -146,6 +156,7 @@ fn test_core_eval_native_argument_packing_releases_indexes() {
 /// Native method syntax releases fresh positional, named, and dynamic-call operands.
 #[test]
 fn test_core_eval_native_method_calls_release_source_temporaries() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeTemporarySink {
             public function accept(int $value): void {}
@@ -168,6 +179,7 @@ fn test_core_eval_native_method_calls_release_source_temporaries() {
 /// Source argument cleanup preserves returns aliasing native and eval method parameters.
 #[test]
 fn test_core_eval_method_argument_cleanup_preserves_return_values() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeIdentityMethod {
     public static function identity(string $value): string { return $value; }
@@ -187,6 +199,7 @@ eval($source);
 /// Native static calls free nested default arrays and their materialization operands.
 #[test]
 fn test_core_eval_native_default_arguments_release_nested_arrays() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeDefaultSink { public static function accept(array $items = [1, 2]): void {} }",
         "",
@@ -197,6 +210,7 @@ fn test_core_eval_native_default_arguments_release_nested_arrays() {
 /// Repeated reflection writes release displaced strings and arrays without leaking same-cell writes.
 #[test]
 fn test_core_eval_reflection_static_replacements_release_displaced_values() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "class RetainedStaticSlots { public static $value = null; }
          $class = new ReflectionClass(\"RetainedStaticSlots\");
@@ -213,12 +227,14 @@ fn test_core_eval_reflection_static_replacements_release_displaced_values() {
 /// The string-producing operand used by reflection GC fixtures leaves no per-call argument cells.
 #[test]
 fn test_core_eval_str_repeat_releases_operand_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup("", "$text = str_repeat(\"x\", 24); unset($text);");
 }
 
 /// Object-valued defaults release both their constructor operands and the completed temporary object.
 #[test]
 fn test_core_eval_native_default_arguments_release_objects() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeDefaultPayload {
             public string $text;
@@ -235,6 +251,7 @@ fn test_core_eval_native_default_arguments_release_objects() {
 /// Unchanged nullable references release native slot owners for constructors and both method kinds.
 #[test]
 fn test_core_eval_native_unchanged_mixed_references_release_activation_leases() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeUnchangedReferenceSink {
             public function __construct(?string &$value) {}
@@ -256,6 +273,7 @@ fn test_core_eval_native_unchanged_mixed_references_release_activation_leases() 
 /// Native by-value returns detach from nullable Mixed reference cells before bridge writeback.
 #[test]
 fn test_core_eval_native_mixed_reference_returns_survive_writeback() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeReturnedReference {
     public function replace(?string &$value, ?string $next): ?string {
@@ -282,6 +300,7 @@ eval($source);
 /// Repeated native Mixed reference returns balance both the returned owner and caller storage.
 #[test]
 fn test_core_eval_native_mixed_reference_returns_release_independent_owners() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeReturnedReferenceGC {
             public function replace(?string &$value, ?string $next): ?string {
@@ -300,6 +319,7 @@ fn test_core_eval_native_mixed_reference_returns_release_independent_owners() {
 /// Native reference coercions leave caller variables usable after the activation releases its lease.
 #[test]
 fn test_core_eval_native_reference_coercion_retains_caller_value() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeReferenceSink {
     public function change(string &$value): void { $value = $value . "!"; }
@@ -314,6 +334,7 @@ eval($source);
 /// Native exception construction releases argument defaults independently of string-hook execution.
 #[test]
 fn test_core_eval_native_exception_construction_releases_arguments() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "",
         "try { throw new Exception(\"stop\"); } catch (Exception $caught) { unset($caught); }",
@@ -323,6 +344,7 @@ fn test_core_eval_native_exception_construction_releases_arguments() {
 /// Empty defaults and explicit previous-exception chains release all construction owners.
 #[test]
 fn test_core_eval_native_exception_defaults_and_previous_release() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "",
         "try { throw new Exception(); } catch (Exception $caught) { unset($caught); }
@@ -334,6 +356,7 @@ fn test_core_eval_native_exception_defaults_and_previous_release() {
 /// Native string, Mixed, array, and object properties release previous owners including self-assignment.
 #[test]
 fn test_core_eval_native_property_replacements_release_displaced_values() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeOwnedSlots { public string $text = \"seed\"; public mixed $value = null;
             public array $items = []; public object $child; }
@@ -349,6 +372,7 @@ fn test_core_eval_native_property_replacements_release_displaced_values() {
 /// Native and eval string hooks preserve conversion order, operands, and exceptions.
 #[test]
 fn test_core_eval_concat_native_and_dynamic_string_hooks() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeConcatValue {
     public function __toString(): string { echo "N"; return "native"; }
@@ -373,6 +397,7 @@ eval($source);
 /// Concatenation keeps scalar cast scratch separate from owned string copies.
 #[test]
 fn test_core_eval_concat_preserves_borrowed_scalar_cast_results() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$text = "x"; $number = 23; $flag = true; $nothing = null;
 echo $text . $number, ":", $number . $text, ":", $flag . $text,
@@ -385,6 +410,7 @@ eval($source);
 /// Compound writes and increments release read results, arithmetic cells, and receiver/name leases.
 #[test]
 fn test_core_eval_property_compound_updates_release_temporary_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$box = new stdClass(); $box->n = 0; $box->text = \"\"; $name = \"n\"; $delta = 3;",
         "$box->n += $delta; $box->{$name} += 2;
@@ -395,6 +421,7 @@ fn test_core_eval_property_compound_updates_release_temporary_cells() {
 /// Compound property statements evaluate receiver, dynamic name, and RHS once in source order.
 #[test]
 fn test_core_eval_property_compound_updates_preserve_evaluation_order() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'function receiver($box) { echo "R"; return $box; }
 function member() { echo "N"; return "n"; }
@@ -423,6 +450,7 @@ echo ":", eval($source);
 /// Indexed, appended, compound, and unset property writes release keys, clones, and read cells.
 #[test]
 fn test_core_eval_property_array_mutations_release_temporary_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$box = new stdClass(); $box->items = [1]; $name = \"items\"; $key = \"0\";",
         "$box->items[] = \"a\"; $box->{$name}[$key] = 3;
@@ -434,6 +462,7 @@ fn test_core_eval_property_array_mutations_release_temporary_cells() {
 /// Property array writes preserve borrowed source arrays and evaluate receiver, key, then RHS.
 #[test]
 fn test_core_eval_property_array_mutations_preserve_cow_and_order() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'function receiver($box) { echo "R"; return $box; }
 function member() { echo "N"; return "items"; }
@@ -454,6 +483,7 @@ eval($source);
 /// COW property arrays keep PHP element references through append, assignment, and unrelated unset.
 #[test]
 fn test_core_eval_property_array_mutations_preserve_element_references() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$value = 1; $original = [&$value];
 $box = new stdClass(); $box->items = $original;
@@ -472,6 +502,7 @@ eval($source);
 /// A variable aliased to a property keeps its own owner after writing and destroying the object.
 #[test]
 fn test_core_eval_property_reference_survives_receiver_release() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'class OwnedAlias { public $value; }
 $box = new OwnedAlias(); $original = "before";
@@ -485,12 +516,14 @@ echo eval($source);
 /// Native class-method inventories release temporary names on direct, CUF, and FCC paths.
 #[test]
 fn test_core_eval_class_method_results_release_temporary_cells() {
+    let _eval = with_eval();
     assert_class_method_inventory_cleanup("\"NativeMethodOwners\"");
 }
 
 /// Eval-declared class inventories keep the same cleanup coverage in a separate CI timeout budget.
 #[test]
 fn test_core_eval_declared_class_method_results_release_temporary_cells() {
+    let _eval = with_eval();
     assert_class_method_inventory_cleanup("\"EvalMethodOwners\"");
 }
 
@@ -509,6 +542,7 @@ fn assert_class_method_inventory_cleanup(target: &str) {
 /// Repeated caught builtin errors release constructor operands as well as the exception object.
 #[test]
 fn test_core_eval_builtin_error_construction_releases_temporary_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "",
         "try { trigger_error(\"invalid\", 2); } catch (ValueError $error) { unset($error); }
@@ -520,6 +554,7 @@ fn test_core_eval_builtin_error_construction_releases_temporary_cells() {
 /// CUF string arguments and returned aliases retire after both successful calls and caught failures.
 #[test]
 fn test_core_eval_call_user_func_operands_release_after_success_and_throw() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "function ownedCufIdentity($value) { return $value; }",
         "$result = call_user_func(\"ownedCufIdentity\", \"temporary\");
@@ -538,6 +573,7 @@ fn assert_core_eval_collection_cleanup(setup: &str, body: &str) {
 /// Reflection adapters may return a fallback operand, which must outlive source argument cleanup.
 #[test]
 fn test_core_eval_reflection_default_result_survives_argument_cleanup() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeMissingStaticValue {}
 $source = '$reflection = new ReflectionClass("NativeMissingStaticValue");
@@ -577,6 +613,7 @@ echo eval($source);
 /// reclaimed with the call.
 #[test]
 fn test_core_eval_optional_parameter_frames_release_argument_collectors() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "function nativeOptionalCollector($first, $second = \"pad\") { return count(func_get_args()); }",
         "$payload = str_repeat(\"p\", 24);",
@@ -593,6 +630,7 @@ fn test_core_eval_optional_parameter_frames_release_argument_collectors() {
 /// here would grow with the call count while the surrounding indexed shapes stayed flat.
 #[test]
 fn test_core_eval_named_variadic_tails_release_container_keys() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "function nativeNamedTailCollector($first, ...$rest) { return count($rest); }",
         "$payload = str_repeat(\"p\", 24);",
@@ -604,6 +642,7 @@ fn test_core_eval_named_variadic_tails_release_container_keys() {
 /// Repeated typed-property unset releases the old nested payload without releasing it twice.
 #[test]
 fn test_core_eval_native_typed_unset_releases_nested_property_payloads() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup_with_native(
         "class NativeUnsetPayload { public mixed $payload; }",
         "class EvalUnsetPayload extends NativeUnsetPayload { public mixed $payload; }
@@ -615,6 +654,7 @@ fn test_core_eval_native_typed_unset_releases_nested_property_payloads() {
 /// Both nested constant categories and their boxed operands are released with the outer result.
 #[test]
 fn test_core_eval_categorized_constants_release_nested_results() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "define(\"GC_USER_PAYLOAD\", [1, 2, 3]); $categorized = true;",
         "$result = get_defined_constants($categorized); unset($result);",
@@ -687,6 +727,7 @@ for ($i = 0; $i < 3; $i++) {{
 /// Declaration inventories, frame inventories, and GC status free their nested temporary cells.
 #[test]
 fn test_core_eval_metadata_collections_release_each_result() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$core = \"core\";",
         "$result = get_defined_functions(); unset($result);
@@ -701,6 +742,7 @@ fn test_core_eval_metadata_collections_release_each_result() {
 /// Repeated string-byte reads preserve their length and release no borrowed input storage.
 #[test]
 fn test_core_eval_extension_name_byte_views_do_not_allocate() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$core = \"CoRe\";",
         "$result = get_extension_funcs($core); unset($result);",
@@ -710,6 +752,7 @@ fn test_core_eval_extension_name_byte_views_do_not_allocate() {
 /// Native byte-view ABI results preserve the string length and leave caller variables readable.
 #[test]
 fn test_core_eval_extension_name_byte_views_preserve_contents() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$core = "CoRe"; $first = get_extension_funcs($core);
 $second = get_extension_funcs($core); return count($first) + count($second);' . ' // ' . $argc;
@@ -721,6 +764,7 @@ echo eval($source);
 /// Explicit numeric options release conversion cells even when the input variables are borrowed.
 #[test]
 fn test_core_eval_numeric_options_release_conversion_cells() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$mask = 0; $options = 2; $limit = 1;",
         "$result = error_reporting($mask); unset($result);
@@ -731,6 +775,7 @@ fn test_core_eval_numeric_options_release_conversion_cells() {
 /// Literal, cast, comparison, and branch-produced Core arguments release their temporary owners.
 #[test]
 fn test_core_eval_scalar_argument_expressions_release_temporaries() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$flag = false; $nothing = null;",
         "get_defined_constants(false);
@@ -746,6 +791,7 @@ fn test_core_eval_scalar_argument_expressions_release_temporaries() {
 /// Repeated assignment to the same ordinary and referenced cells leaves exactly one scope owner.
 #[test]
 fn test_core_eval_same_cell_assignments_release_previous_leases() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "$value = \"keep\"; $alias =& $value; $plain = \"plain\";",
         "$value = $value; $alias = $alias; $plain = $plain;
@@ -756,6 +802,7 @@ fn test_core_eval_same_cell_assignments_release_previous_leases() {
 /// Nested literal defaults release keys and values without consuming persistent constants.
 #[test]
 fn test_core_eval_class_constant_defaults_release_inventory_leases() {
+    let _eval = with_eval();
     assert_core_eval_collection_cleanup(
         "class GcDefaultConstant {
             const TOKEN = \"keep\";
@@ -769,6 +816,7 @@ fn test_core_eval_class_constant_defaults_release_inventory_leases() {
 /// Defaults referring to scalar, nested-array, and enum constants survive freeing both inventories.
 #[test]
 fn test_core_eval_class_constant_defaults_remain_readable() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'enum SharedDefaultCase { case Ready; }
 class SharedDefaults {
@@ -790,6 +838,7 @@ echo ":", eval($source);
 /// First-use and cached builtin enum cases stay alive after boolean conversion and condition cleanup.
 #[test]
 fn test_core_eval_property_hook_case_survives_temporary_conditions() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$first = (bool) PropertyHookType::Get; unset($first);
 if (PropertyHookType::Get) { echo "live:"; }
@@ -803,6 +852,7 @@ echo eval($source);
 /// Repeating opaque eval constant inventories leaves no extra live allocations after cleanup.
 #[test]
 fn test_core_eval_flat_constant_inventory_releases_each_result() {
+    let _eval = with_eval();
     let outstanding = |iterations: usize| {
         let started = std::time::Instant::now();
         eprintln!("flat constant inventory: compiling and running iterations={iterations}");
@@ -1133,6 +1183,7 @@ function run() {
 /// Static SPL factory wrappers retain the hidden class word through AOT and opaque eval calls.
 #[test]
 fn test_core_fixed_array_factory_callable_abi_bundle() {
+    let _eval = with_eval();
     let source = r###"<?php
 $factory = SplFixedArray::fromArray(...);
 $first = $factory([4, 5]);

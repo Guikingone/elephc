@@ -25,6 +25,7 @@ fn assert_clean(out: ProgramOutput, expected: &str) {
 /// Aliasing a plain local, an array element and an object property after an opaque eval is clean.
 #[test]
 fn test_reference_alias_of_a_fresh_name_after_opaque_eval_keeps_the_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 class Q { public int $value = 5; }

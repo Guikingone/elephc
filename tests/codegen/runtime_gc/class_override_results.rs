@@ -14,6 +14,7 @@ use crate::support::*;
 /// Instance, late-static and callable uses copy the value and retire each transferred lease.
 #[test]
 fn test_class_reference_override_value_snapshots_bundle() {
+    let _eval = with_eval();
     let declarations = r#"<?php
 class ClassReferenceParent {
     public function items(int $a, int $b, int $c, int $d, int $e, int $f, int $g, int $h): mixed { return []; }

@@ -13,6 +13,7 @@ use crate::support::*;
 /// Native and eval unset detach an owned typed cell while a surviving AOT alias stays writable.
 #[test]
 fn test_native_reference_property_unset_detaches_surviving_aliases_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeReferenceUnsetParent {
     public string $value = 'old';
@@ -80,6 +81,7 @@ unset($holder);
 /// Opaque eval probes uninitialized native slots without going through the rejecting getter.
 #[test]
 fn test_core_eval_native_isset_skips_uninitialized_and_unset_property_reads() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeIssetState { public ?int $value; }
 function probeNativeIssetState(string $source): void {
@@ -102,6 +104,7 @@ probeNativeIssetState($source);
 /// Eval-declared throwing destructors release their object and fields before the catch resumes.
 #[test]
 fn test_core_eval_dynamic_destructor_throw_consumes_last_owner() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function releaseDynamicEvalObjects(string $source): void { eval($source); }
 $source = 'class DynamicReleaseThrow {
@@ -127,6 +130,7 @@ unset($source);
 /// Scope retirement finishes all Rust-held owners before an escaping destructor throw reaches PHP.
 #[test]
 fn test_core_eval_scope_teardown_finishes_all_throwing_children_before_escape() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeScopeThrowChild {
     public static int $calls = 0;
@@ -147,6 +151,7 @@ catch (RuntimeException $error) {
 /// Releasing eval arrays contains native child destructor throws before returning through Rust.
 #[test]
 fn test_core_eval_array_release_contains_native_destructor_exceptions() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class EvalReleaseNativeChild {
     public string $buffer;
@@ -185,6 +190,7 @@ echo gc_status()["protected"] ? "protected" : "ready";
 /// A destructor thrown during native-slot unset is caught inside eval without losing outer native state.
 #[test]
 fn test_core_eval_native_unset_contains_destructor_exceptions_and_restores_scope() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeUnsetThrowChild {
     public string $buffer;
@@ -222,6 +228,7 @@ exerciseNativeUnsetThrow($source);
 /// Repeated destructor throws free native children and temporary exception boxes after eval catches them.
 #[test]
 fn test_core_eval_native_unset_destructor_exceptions_do_not_accumulate_owners() {
+    let _eval = with_eval();
     super::core_builtins::assert_core_eval_collection_cleanup_with_native(
         "class NativeUnsetThrowOwner {
             public string $buffer;
@@ -238,6 +245,7 @@ fn test_core_eval_native_unset_destructor_exceptions_do_not_accumulate_owners() 
 /// Magic native unsetters remain callable for inaccessible and absent properties without recursive reentry.
 #[test]
 fn test_core_eval_native_unset_magic_fallback_and_exception_guard() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeMagicUnset {
     private int $hidden = 1;
@@ -261,12 +269,14 @@ eval($source);
 /// Repeated native unsets release nested values and do not accumulate metadata owners.
 #[test]
 fn test_core_eval_native_unset_releases_payload_and_metadata_owners() {
+    let _eval = with_eval();
     assert_unset_payload_cleanup("NativeUnsetOwners");
 }
 
 /// Inherited physical-slot unsets release both payload and eval metadata owners.
 #[test]
 fn test_core_eval_inherited_unset_releases_payload_and_metadata_owners() {
+    let _eval = with_eval();
     assert_unset_payload_cleanup("EvalUnsetOwners");
 }
 
@@ -282,6 +292,7 @@ fn assert_unset_payload_cleanup(class: &str) {
 /// A native lexical private slot is unset without clearing a same-named public child property.
 #[test]
 fn test_core_eval_native_unset_selects_lexical_private_storage() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeUnsetPrivate {
     private int $value = 3;
@@ -303,6 +314,7 @@ eval($source);
 /// Native and inherited typed slots become uninitialized, accept reassignment, and survive repeated unset.
 #[test]
 fn test_core_eval_native_unset_marks_physical_slots_uninitialized() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeUnsetMatrix {
     public int $number = 7;
@@ -330,6 +342,7 @@ eval($source);
 /// Native private, asymmetric-set, readonly, and hooked properties reject unauthorized unsets.
 #[test]
 fn test_core_eval_native_unset_preserves_property_guards() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeUnsetGuards {
     private int $hidden = 1;
@@ -354,6 +367,7 @@ eval($source);
 /// Eval-declared readonly properties cannot be unset after initialization, even inside their constructor.
 #[test]
 fn test_core_eval_unset_rejects_initialized_readonly_and_hooked_properties() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'class EvalUnsetReadonly {
     public readonly int $value;
@@ -379,6 +393,7 @@ eval($source);
 /// Uninitialized native readonly properties require their declaring scope even before a first write.
 #[test]
 fn test_core_eval_native_unset_uninitialized_readonly_requires_scope() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeUnsetUninitializedReadonly {
     public readonly int $value;
