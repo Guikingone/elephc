@@ -100,26 +100,34 @@ pub unsafe extern "C" fn elephc_filter_apply_int(
     range_flags: i64,
 ) -> i64 {
     run(|| {
-        let value = hex_arg(value_hex);
-        let Some(parsed) = validate::int(&value, flags) else {
-            return Outcome::Failed;
-        };
-        if range_flags & 1 != 0 && parsed < min { return Outcome::Failed; }
-        if range_flags & 2 != 0 && parsed > max { return Outcome::Failed; }
-        Outcome::Int(parsed)
+        int_outcome(&hex_arg(value_hex), flags, min, max, range_flags)
     })
+}
+
+/// Shared FILTER_VALIDATE_INT body over raw bytes, with `range_flags` bounds.
+fn int_outcome(value: &[u8], flags: i64, min: i64, max: i64, range_flags: i64) -> Outcome {
+    let Some(parsed) = validate::int(value, flags) else {
+        return Outcome::Failed;
+    };
+    if range_flags & 1 != 0 && parsed < min { return Outcome::Failed; }
+    if range_flags & 2 != 0 && parsed > max { return Outcome::Failed; }
+    Outcome::Int(parsed)
 }
 
 /// Returns FILTER_VALIDATE_BOOL's result.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_filter_apply_bool(value_hex: *const c_char) -> i64 {
     run(|| {
-        let value = hex_arg(value_hex);
-        match validate::boolean(&value) {
-            Some(value) => Outcome::Bool(value),
-            None => Outcome::Failed,
-        }
+        bool_outcome(&hex_arg(value_hex))
     })
+}
+
+/// Shared FILTER_VALIDATE_BOOL body over raw bytes.
+fn bool_outcome(value: &[u8]) -> Outcome {
+    match validate::boolean(value) {
+        Some(value) => Outcome::Bool(value),
+        None => Outcome::Failed,
+    }
 }
 
 /// Returns FILTER_VALIDATE_FLOAT's result after separators and `range_flags` bounds.
@@ -326,3 +334,42 @@ pub extern "C" fn elephc_filter_result_hex() -> *const c_char {
 
 #[cfg(test)]
 mod tests;
+
+/// Borrows one plain C string argument as bytes; null reads as empty.
+///
+/// The raw entry points below serve values the caller already proved NUL-free, so the
+/// C-string copy the extern ABI makes is byte-exact and no hex round-trip is needed.
+unsafe fn raw_arg<'a>(ptr: *const c_char) -> &'a [u8] {
+    if ptr.is_null() { return &[]; }
+    CStr::from_ptr(ptr).to_bytes()
+}
+
+/// FILTER_VALIDATE_INT over a plain C string; same validation as `elephc_filter_apply_int`.
+#[no_mangle]
+pub unsafe extern "C" fn elephc_filter_apply_int_raw(
+    flags: i64,
+    value: *const c_char,
+    min: i64,
+    max: i64,
+    range_flags: i64,
+) -> i64 {
+    run(|| int_outcome(raw_arg(value), flags, min, max, range_flags))
+}
+
+/// FILTER_VALIDATE_BOOL over a plain C string; same validation as `elephc_filter_apply_bool`.
+#[no_mangle]
+pub unsafe extern "C" fn elephc_filter_apply_bool_raw(value: *const c_char) -> i64 {
+    run(|| bool_outcome(raw_arg(value)))
+}
+
+/// FILTER_VALIDATE_DOMAIN over a plain C string.
+#[no_mangle]
+pub unsafe extern "C" fn elephc_filter_apply_domain_raw(flags: i64, value: *const c_char) -> i64 {
+    run(|| Outcome::Bool(validate::domain(raw_arg(value), flags)))
+}
+
+/// FILTER_VALIDATE_IP over a plain C string.
+#[no_mangle]
+pub unsafe extern "C" fn elephc_filter_apply_ip_raw(flags: i64, value: *const c_char) -> i64 {
+    run(|| Outcome::Bool(validate::ip(raw_arg(value), flags)))
+}

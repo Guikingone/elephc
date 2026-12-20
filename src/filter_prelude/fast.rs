@@ -1,6 +1,6 @@
 //! Purpose:
-//! Builds the hot path of `filter_var()`: a string or int value validated by
-//! FILTER_VALIDATE_INT or FILTER_VALIDATE_BOOL with a plain flag word, which is what
+//! Builds the hot path of `filter_var()`: a scalar value validated by
+//! FILTER_VALIDATE_INT, _BOOL, _IP or _DOMAIN with a plain flag word, which is what
 //! framework request bags (`ParameterBag::getInt()` / `getBoolean()`) call on every request.
 //!
 //! Called from:
@@ -11,9 +11,9 @@
 //!   `__elephc_filter_validation_failed` helpers as the general walk, so the validation
 //!   semantics have exactly one implementation (the `elephc_filter` bridge).
 //! - Eligibility is decided by `__elephc_filter_fast_flags`: an int options word, or an
-//!   array holding only an int `flags` entry, limited to ALLOW_OCTAL/ALLOW_HEX,
-//!   NULL_ON_FAILURE and REQUIRE_SCALAR. Anything else (default/min_range/max_range
-//!   options, THROW_ON_FAILURE, array flags, callbacks) returns -1 and takes the general path.
+//!   array holding only an int `flags` entry (the shape `ParameterBag::filter()` builds),
+//!   without REQUIRE_ARRAY/FORCE_ARRAY/THROW_ON_FAILURE. Anything else (default/min_range/
+//!   max_range options, array flags, callbacks) returns -1 and takes the general path.
 //! - The effective flag word adds REQUIRE_SCALAR exactly like `__elephc_filter_parse_options`
 //!   does for a scalar value, so the bridge sees the same flags in both paths.
 
@@ -28,19 +28,15 @@ pub(super) fn declarations() -> Program {
     vec![fast_flags_decl(), fast_decl()]
 }
 
-/// Builds the union of the flag bits the fast path accepts.
-fn allowed_flags_union() -> crate::parser::ast::Expr {
+/// Builds the union of the flag bits the fast path refuses: array shapes and exceptions.
+fn refused_flags_union() -> crate::parser::ast::Expr {
     e_binop(
-        e_const("FILTER_FLAG_ALLOW_OCTAL"),
+        e_const("FILTER_REQUIRE_ARRAY"),
         BinOp::BitOr,
         e_binop(
-            e_const("FILTER_FLAG_ALLOW_HEX"),
+            e_const("FILTER_FORCE_ARRAY"),
             BinOp::BitOr,
-            e_binop(
-                e_const("FILTER_NULL_ON_FAILURE"),
-                BinOp::BitOr,
-                e_const("FILTER_REQUIRE_SCALAR"),
-            ),
+            e_const("FILTER_THROW_ON_FAILURE"),
         ),
     )
 }
@@ -73,9 +69,9 @@ fn fast_flags_decl() -> Stmt {
             ),
             s_if(
                 e_binop(
-                    e_binop(e_var("flags"), BinOp::BitOr, allowed_flags_union()),
+                    e_binop(e_var("flags"), BinOp::BitAnd, refused_flags_union()),
                     BinOp::StrictNotEq,
-                    allowed_flags_union(),
+                    e_int(0),
                 ),
                 vec![s_return(e_int(-1))],
                 vec![],
@@ -98,6 +94,23 @@ fn fast_decl() -> Stmt {
                 crate::parser::ast::CastType::String,
                 e_var("value"),
             )),
+            s_if(
+                e_binop(e_var("filter"), BinOp::StrictEq, e_int(275)),
+                vec![s_return(e_call("__elephc_filter_validate_ip", vec![
+                    e_var("string"),
+                    e_var("flags"),
+                    e_str("filter_var"),
+                ]))],
+                vec![(
+                    e_binop(e_var("filter"), BinOp::StrictEq, e_int(277)),
+                    vec![s_return(e_call("__elephc_filter_validate_domain", vec![
+                        e_var("string"),
+                        e_var("flags"),
+                        e_str("filter_var"),
+                    ]))],
+                )],
+                None,
+            ),
             s_assign("result", e_call("__elephc_filter_bridge", vec![
                 e_var("filter"),
                 e_var("flags"),

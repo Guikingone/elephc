@@ -31,12 +31,20 @@ fn filter_var_decl() -> Stmt {
         .body(vec![
             s_if(
                 e_binop(
-                    e_binop(e_call("is_string", vec![e_var("value")]), BinOp::Or, e_call("is_int", vec![e_var("value")])),
+                    e_binop(e_call("is_scalar", vec![e_var("value")]), BinOp::Or, e_call("is_null", vec![e_var("value")])),
                     BinOp::And,
                     e_binop(
-                        e_binop(e_var("filter"), BinOp::StrictEq, e_int(257)),
+                        e_binop(
+                            e_binop(e_var("filter"), BinOp::StrictEq, e_int(257)),
+                            BinOp::Or,
+                            e_binop(e_var("filter"), BinOp::StrictEq, e_int(258)),
+                        ),
                         BinOp::Or,
-                        e_binop(e_var("filter"), BinOp::StrictEq, e_int(258)),
+                        e_binop(
+                            e_binop(e_var("filter"), BinOp::StrictEq, e_int(275)),
+                            BinOp::Or,
+                            e_binop(e_var("filter"), BinOp::StrictEq, e_int(277)),
+                        ),
                     ),
                 ),
                 vec![
