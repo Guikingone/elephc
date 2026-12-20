@@ -161,7 +161,8 @@ mod tests {
             let asm = comparison.output();
             if target == "linux-x86_64" {
                 assert!(asm.contains("ucomisd xmm0, xmm1"), "{target}");
-                assert!(asm.contains("jp __rt_mixed_strict_eq_false"), "{target}");
+                // Unordered (NaN) operands must never compare equal: `setnp` masks the `sete`.
+                assert!(asm.contains("setnp al") && asm.contains("and al, dl"), "{target}");
             } else {
                 assert!(asm.contains("fcmp d0, d1"), "{target}");
                 assert!(asm.contains("cset x0, eq"), "{target}");
