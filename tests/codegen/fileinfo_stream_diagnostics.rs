@@ -140,6 +140,7 @@ unlink($file); unset($file, $resource, $f);
 #[test]
 fn test_fileinfo_filtered_directories() {
     if fileinfo_native::skip("test_fileinfo_filtered_directories") { return; }
+    let _eval = with_eval();
     let (out, _) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 $f = new finfo(FILEINFO_MIME_TYPE);
 set_error_handler(function(int $n, string $message): bool { echo "unexpected:", $message, "\n"; return true; });
