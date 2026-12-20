@@ -1841,6 +1841,7 @@ mod tests {
                 LinkRequirement::SystemLibrary("bz2".to_string()),
                 LinkRequirement::Bridge("elephc_magician"),
                 LinkRequirement::Bridge("elephc_bcmath"),
+                LinkRequirement::Bridge("elephc_random"),
                 LinkRequirement::Bridge("elephc_mbstring")
             ]
         );

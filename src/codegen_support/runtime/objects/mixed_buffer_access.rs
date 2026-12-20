@@ -457,6 +457,7 @@ fn emit_x86_64(e: &mut Emitter) {
     e.instruction("ret");                                                       // done
     e.label("__rt_mixed_buffer_set_record");
     e.instruction("call __rt_throw_packed_as_value");                           // a record is not a scalar: raise instead of corrupting it
+    e.instruction("ud2");                                                       // the throw never returns; trap instead of falling into the next helper
 
     // __rt_packed_ref_field: rdi = Mixed tag 16, rsi = name, rdx = length -> rax = field address (0
     // when the record has no such field), rdx = kind, rcx = nested layout.
@@ -516,6 +517,7 @@ fn emit_x86_64(e: &mut Emitter) {
     e.instruction("ret");                                                       // rax = Mixed*
     e.label("__rt_packed_ref_get_miss");
     e.instruction("call __rt_throw_packed_unknown_field");                      // the typed record refuses an unknown field at compile time
+    e.instruction("ud2");                                                       // the throw never returns; trap instead of falling into the next helper
 
     // __rt_packed_ref_set: rdi = Mixed tag 16, rsi = name, rdx = length, rcx = boxed value (borrowed).
     e.blank();
@@ -538,6 +540,8 @@ fn emit_x86_64(e: &mut Emitter) {
     e.instruction("jmp __rt_mixed_buffer_set_after_stash");                     // store it like a buffer element
     e.label("__rt_packed_ref_set_record");
     e.instruction("call __rt_throw_packed_as_value");                           // a record is not a scalar: raise instead of corrupting it
+    e.instruction("ud2");                                                       // the throw never returns; trap instead of falling into the next helper
     e.label("__rt_packed_ref_set_miss");
     e.instruction("call __rt_throw_packed_unknown_field");                      // the typed record refuses an unknown field at compile time
+    e.instruction("ud2");                                                       // the throw never returns; trap instead of falling into the next helper
 }

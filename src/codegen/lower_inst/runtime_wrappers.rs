@@ -2058,7 +2058,8 @@ mod tests {
                     RuntimeCallWrapperKind::Builtin { strict_php: false, reports_deprecation },
                 )
                 .unwrap();
-                assert_eq!(raises(&wrapper), reports_deprecation, "{name}");
+                assert_eq!(raises(&wrapper), reports_deprecation, "{name}: {:?}",
+                    wrapper.instructions.iter().filter(|inst| inst.op == Op::CoreBuiltin).collect::<Vec<_>>());
             }
         }
         crate::codegen_support::set_compile_profile(previous.0, previous.1);

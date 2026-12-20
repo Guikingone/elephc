@@ -413,7 +413,8 @@ mod tests {
             emit_phpext_exports(&mut emitter, &mut data, target, &[&export], false, None);
             let asm = emitter.output();
             let release = asm.find("L_wide_release_replacement_owner:").unwrap();
-            let compare = asm[release..].find("cmp x9, x10").unwrap() + release;
+            let compare = asm[release..].find("cmp x9, x10").unwrap_or_else(|| panic!(
+                "{target:?}: {}", &asm[release..asm.len().min(release + 3000)])) + release;
             let setup = &asm[release..compare];
             let base = setup.find("sub x9, x29, #256").unwrap();
             let count = setup.find(PHPEXT_REPLACEMENT_OWNER_COUNT).unwrap();

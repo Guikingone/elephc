@@ -141,7 +141,15 @@ mod tests {
     #[test]
     fn borrowed_numeric_consumers_keep_the_read_only_call_contract() {
         let allowed = ["__rt_mixed_unbox", "__rt_mixed_cast_int", "__rt_mixed_cast_float",
-            "__rt_mixed_from_value", "__rt_mixed_str_operand_is_float"];
+            "__rt_mixed_from_value", "__rt_mixed_str_operand_is_float",
+            // Audited: reads the operand tags to name the types and throws the TypeError; it
+            // never retains, stores or releases an operand and an unwinding throw frees nothing.
+            "__rt_throw_unsupported_operands_by_code",
+            // Audited: the non-numeric string diagnostics. `__rt_cstr` copies the bounded bytes
+            // into scratch, `__rt_php_num_scan` and `__rt_numeric_site_resolve` only read, and
+            // `__rt_arith_scan_warn` / `__rt_diag_warning` report from that scratch copy.
+            "__rt_cstr", "__rt_php_num_scan", "__rt_numeric_site_resolve", "__rt_arith_scan_warn",
+            "__rt_diag_warning"];
         for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
             let target = Target::parse(name).unwrap();
             for pic in [false, true] {
