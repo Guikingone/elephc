@@ -295,6 +295,8 @@ const INTL_HELPERS: &[&str] = &[
     "__elephc_intl_normalizer_raw",
     "__elephc_intl_normalizer_checked",
     "__elephc_intl_normalizer_checked_bool",
+    "__elephc_intl_locale_set_default",
+    "__elephc_intl_locale_get_default",
 ];
 
 /// Returns every synthetic Intl function that must survive declaration pruning.
@@ -334,6 +336,8 @@ fn extern_declarations() -> Vec<Stmt> {
         ("elephc_intl_global_error_message", vec![], "string"),
         ("elephc_intl_live_count", vec![], "int"),
         ("elephc_intl_version", vec![], "string"),
+        ("elephc_intl_locale_set_default", vec![("locale", "string")], "int"),
+        ("elephc_intl_locale_get_default", vec![], "string"),
         ("elephc_intl_data_version", vec![], "string"),
     ] {
         declarations.push(Stmt::new(
@@ -852,6 +856,30 @@ fn helper_functions(callback_overrides: &[String]) -> Vec<Stmt> {
                     e_concat(e_var("method"), e_str("()")),
                 ])),
             ])
+            .build(),
+    );
+    // `locale_set_default()` / `Locale::setDefault()` and their getter cross the bridge with the
+    // locale as a C string: the generic path packed, hex-encoded, decoded and re-wrapped a
+    // one-string call on every request of an application that publishes its locale.
+    helpers.push(
+        function("__elephc_intl_locale_set_default")
+            .param("locale", TypeExpr::Str)
+            .returns(TypeExpr::Bool)
+            .body(vec![
+                s_if(e_call("str_contains", vec![e_var("locale"), e_str("\0")]), vec![
+                    s_throw(e_new("ValueError", vec![e_str(
+                        "locale_set_default(): Argument #1 ($locale) must not contain any null bytes",
+                    )])),
+                ], vec![], None),
+                s_expr(e_call("elephc_intl_locale_set_default", vec![e_var("locale")])),
+                s_return(crate::synthetic_class::e_bool(true)),
+            ])
+            .build(),
+    );
+    helpers.push(
+        function("__elephc_intl_locale_get_default")
+            .returns(TypeExpr::Str)
+            .body(vec![s_return(e_call("elephc_intl_locale_get_default", vec![]))])
             .build(),
     );
     helpers.push(

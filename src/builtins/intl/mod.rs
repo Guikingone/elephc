@@ -137,6 +137,15 @@ fn lower_intl_builtin(
     ctx: &mut dyn BuiltinLoweringContext,
     call: &NormalizedBuiltinCall<'_>,
 ) -> Result<LoweredBuiltinValue, BuiltinLoweringError> {
+    // The default-locale pair has a dedicated C-string bridge entry (no payload encoding).
+    if matches!(call.name, "locale_set_default" | "locale_get_default") {
+        let (helper, result_type) = if call.name == "locale_set_default" {
+            ("__elephc_intl_locale_set_default", PhpType::Bool)
+        } else {
+            ("__elephc_intl_locale_get_default", PhpType::Str)
+        };
+        return Ok(ctx.emit_user_call(helper, call.operands.to_vec(), result_type, Some(call.span)));
+    }
     let (family, helper, result_type) = intl_family_and_helper(call.name, call.result_type);
     let family = ctx.intern_string(family);
     let family = ctx.emit_value(

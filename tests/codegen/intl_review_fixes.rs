@@ -1171,3 +1171,30 @@ echo $fmt->format(0), $num->format(1.5), $col->compare('a', 'b'), intltz_get_id(
     let _ = std::fs::remove_dir_all(&dir);
     assert!(user_asm.contains("__elephc_handle_value"), "the accessor must be emitted");
 }
+
+/// `Locale::setDefault()` / `getDefault()` through the dedicated C-string bridge entry follow php:
+/// the value is kept as spelled, an unknown tag is accepted, `""` restores the system default and
+/// a NUL byte is a ValueError that leaves the default alone.
+#[test]
+fn test_review_intl_locale_default_pair_matches_php() {
+    if skip_without_intl("test_review_intl_locale_default_pair_matches_php") { return; }
+    let out = compile_and_run(
+        r#"<?php
+$system = Locale::getDefault();
+var_dump(Locale::setDefault("de_DE"), Locale::getDefault());
+var_dump(Locale::setDefault("fr-CA"), Locale::getDefault());
+var_dump(Locale::setDefault("fr-CA"), Locale::getDefault());
+try { Locale::setDefault("a\0b"); } catch (ValueError $e) { echo get_class($e), "\n"; }
+var_dump(Locale::getDefault());
+var_dump(Locale::setDefault("zz_INVALID_xx!!"), Locale::getDefault());
+var_dump(Locale::setDefault(""), Locale::getDefault() === $system);
+var_dump(locale_set_default("en_US_POSIX"), locale_get_default(), intl_get_error_code());
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\nstring(5) \"de_DE\"\nbool(true)\nstring(5) \"fr-CA\"\nbool(true)\nstring(5) \"fr-CA\"\n\
+ValueError\nstring(5) \"fr-CA\"\nbool(true)\nstring(15) \"zz_INVALID_xx!!\"\nbool(true)\nbool(true)\n\
+bool(true)\nstring(11) \"en_US_POSIX\"\nint(0)\n"
+    );
+}
