@@ -290,12 +290,15 @@ impl Checker {
         {
             return cached.clone();
         }
-        let class_sigs = self.classes.values()
-            .flat_map(|class| [class.methods.get(&key), class.static_methods.get(&key)]);
+        // The per-class-table name index answers "every class method named `key`" without
+        // walking all classes for each new (name, argument count) pair, which this scan did on
+        // every round: 661 of 18 843 samples on the Symfony skeleton. Flags are OR-ed, so the
+        // order the signatures arrive in does not matter.
+        let class_sigs = self.named_method_sigs(&key);
         let interface_sigs = self.interfaces.values()
             .flat_map(|interface| [interface.methods.get(&key), interface.static_methods.get(&key)]);
         let mut flags: Option<Vec<bool>> = None;
-        for sig in class_sigs.chain(interface_sigs).flatten() {
+        for sig in class_sigs.into_iter().chain(interface_sigs.flatten()) {
             #[cfg(test)]
             CLASS_SCANS.with(|scans| scans.set(scans.get() + 1));
             let flags = flags.get_or_insert_with(|| vec![false; args.len()]);
