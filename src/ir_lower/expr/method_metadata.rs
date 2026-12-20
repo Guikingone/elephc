@@ -860,7 +860,20 @@ pub(super) fn method_signature_for_call(
     if !dynamic_method_receiver_needs_mixed_fallback(&ctx.builder.value_php_type(object)) {
         return Some(signature);
     }
-    if !signature_accepts_argument_count(&signature, arg_count) {
+    // A borrowed by-reference SHAPE has its defaults cleared (they are not this call's), so the
+    // required-count test below would reject every call that omits a trailing optional parameter:
+    // `$stmt->bindParam(':x', $x, 1)` through a `mixed` receiver, whose candidates are
+    // `PDOStatement::bindParam` (five parameters) and `SQLite3Stmt::bindParam` (three). Only the
+    // upper bound is the shape's to enforce; the callee the receiver turns out to be fills or
+    // refuses the omitted ones.
+    let accepts = |sig: &FunctionSig| {
+        if borrowed_shape {
+            sig.variadic.is_some() || arg_count <= sig.params.len()
+        } else {
+            signature_accepts_argument_count(sig, arg_count)
+        }
+    };
+    if !accepts(&signature) {
         return None;
     }
     // An omitted by-reference parameter is NOT a reason to drop the signature: `pad_omitted_by_ref_args`
@@ -875,7 +888,7 @@ pub(super) fn method_signature_for_call(
     // the call then kept only the operands that fit the shape's one parameter, so every extractor
     // that really takes three raised "Too few arguments". Acceptance is decided on the signature
     // the call is lowered against.
-    if borrowed_shape && !signature_accepts_argument_count(&source, arg_count) {
+    if borrowed_shape && !accepts(&source) {
         return None;
     }
     Some(source)
