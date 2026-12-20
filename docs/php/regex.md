@@ -44,6 +44,19 @@ Use `--offline` when the verified source and artifact are already cached. See
 [Native dependencies](../compiling/native-dependencies.md) for command,
 toolchain, cache, and integrity details.
 
+## Pattern cache and JIT
+
+Compiled patterns are cached per thread, keyed by the pattern bytes, the modifiers and the
+`LC_CTYPE` locale the character tables came from, so `setlocale()` never serves a stale
+pattern. The cache holds up to 4096 patterns (php's bound) and 32 MiB of compiled code, and
+evicts the least recently used entry beyond either bound. A pattern that fails to compile is
+never cached, so its warning is raised on every call.
+
+The managed PCRE2 is built with its JIT on every target except iOS, which forbids runtime code
+generation; there matching uses the interpreter. Matches run under php's default limits
+(`pcre.backtrack_limit` 1000000, `pcre.recursion_limit` 100000) with a 32-192 KiB JIT stack, and
+`preg_last_error()` reports `PREG_JIT_STACKLIMIT_ERROR` when that stack runs out.
+
 ## Compiling a regex program
 
 ```php
