@@ -9,9 +9,9 @@
 //! - Options parsing may replace the filter with the array form's `filter` key; unknown ids
 //!   selected there fall back to unsafe_raw inside the scalar dispatcher.
 
-use crate::parser::ast::{Expr, Program, Stmt, TypeExpr};
+use crate::parser::ast::{BinOp, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
-    e_bool, e_call, e_concat_all, e_const, e_int, e_not, e_null, e_str, e_var, function, s_assign,
+    e_binop, e_bool, e_call, e_concat_all, e_const, e_int, e_not, e_null, e_str, e_var, function, s_assign,
     s_expr, s_if, s_return, t_mixed,
 };
 
@@ -29,6 +29,32 @@ fn filter_var_decl() -> Stmt {
         .param_default("options", t_mixed(), e_int(0))
         .returns(t_mixed())
         .body(vec![
+            s_if(
+                e_binop(
+                    e_binop(e_call("is_string", vec![e_var("value")]), BinOp::Or, e_call("is_int", vec![e_var("value")])),
+                    BinOp::And,
+                    e_binop(
+                        e_binop(e_var("filter"), BinOp::StrictEq, e_int(257)),
+                        BinOp::Or,
+                        e_binop(e_var("filter"), BinOp::StrictEq, e_int(258)),
+                    ),
+                ),
+                vec![
+                    s_assign("fast_flags", e_call("__elephc_filter_fast_flags", vec![e_var("options")])),
+                    s_if(
+                        e_binop(e_var("fast_flags"), BinOp::GtEq, e_int(0)),
+                        vec![s_return(e_call("__elephc_filter_fast", vec![
+                            e_var("value"),
+                            e_var("filter"),
+                            e_var("fast_flags"),
+                        ]))],
+                        vec![],
+                        None,
+                    ),
+                ],
+                vec![],
+                None,
+            ),
             s_assign("filter", e_call("__elephc_filter_int_arg", vec![
                 e_var("filter"),
                 e_str("filter_var"),
