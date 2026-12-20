@@ -98,6 +98,13 @@ impl Checker {
                 }
             }
             BinOp::Add => {
+                // An object beside an array has no union and no operator overload: php raises
+                // `TypeError: Unsupported operand types: Foo + array` when the expression runs.
+                if (is_array_like_type(&lt) && matches!(rt, PhpType::Object(_)))
+                    || (matches!(lt, PhpType::Object(_)) && is_array_like_type(&rt))
+                {
+                    return Ok(PhpType::Mixed);
+                }
                 if is_array_like_type(&lt) || is_array_like_type(&rt) {
                     return self.infer_array_union_type(&lt, &rt, left, right, expr);
                 }
