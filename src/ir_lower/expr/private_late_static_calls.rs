@@ -176,9 +176,16 @@ fn private_late_static_arms(
     };
     let scope_private = scope_info.static_method_visibilities.get(&key) == Some(&Visibility::Private)
         && scope_info.static_method_impl_classes.get(&key).map(String::as_str) == Some(scope);
-    if !scope_private {
+    // A non-private static method is dispatched through the static vtable, which already runs a
+    // redeclaration; only a redeclaration that widens a parameter to `mixed` needs an arm,
+    // because the argument guard of the site would otherwise judge it against the scope's type.
+    let widening_scope = !scope_private
+        && scope_info.static_methods.contains_key(&key)
+        && scope_info.static_method_visibilities.get(&key) != Some(&Visibility::Private);
+    if !scope_private && !widening_scope {
         return Vec::new();
     }
+    let scope_signature = scope_info.static_methods.get(&key);
     let mut classes = ctx
         .classes
         .iter()
@@ -194,6 +201,22 @@ fn private_late_static_arms(
         let Some(found) = late_bound_lookup(ctx, class_name, scope, &key) else {
             continue;
         };
+        if widening_scope {
+            let widens = !found.is_abstract
+                && !found.private
+                && found.is_static
+                && ctx
+                    .classes
+                    .get(found.class.as_str())
+                    .and_then(|info| info.static_methods.get(&key))
+                    .zip(scope_signature)
+                    .is_some_and(|(own, site)| {
+                        super::override_arity::widens_param_to_mixed(own, site, site.params.len())
+                    });
+            if !widens {
+                continue;
+            }
+        }
         let arm = if found.is_abstract {
             // Only an abstract called class can find an abstract `m`, and `$this` is never an
             // instance of one, so the arm is unreachable from a caller with `$this`.

@@ -12,13 +12,13 @@ use super::*;
 /// Verifies var_dump() produces correct error when called with no arguments.
 #[test]
 fn test_error_var_dump_wrong_args() {
-    expect_error("<?php var_dump();", "var_dump() takes at least 1 argument");
+    expect_error("<?php var_dump();", "var_dump() expects at least 1 argument, 0 given");
 }
 
 /// Verifies debug_zval_dump() produces correct error when called with no arguments.
 #[test]
 fn test_error_debug_zval_dump_wrong_args() {
-    expect_error("<?php debug_zval_dump();", "debug_zval_dump() takes at least 1 argument");
+    expect_error("<?php debug_zval_dump();", "debug_zval_dump() expects at least 1 argument, 0 given");
 }
 
 /// Verifies print_r() produces correct error when called with no arguments.
@@ -163,7 +163,7 @@ fn test_error_formatted_stream_io_wrong_args() {
     for (source, message) in [
         (
             "<?php fprintf(STDOUT);",
-            "fprintf() takes at least 2 arguments",
+            "fprintf() expects at least 2 arguments, 1 given",
         ),
         (
             r#"<?php vfprintf(STDOUT, "%s");"#,
@@ -171,7 +171,7 @@ fn test_error_formatted_stream_io_wrong_args() {
         ),
         (
             "<?php fscanf(STDIN);",
-            "fscanf() takes at least 2 arguments",
+            "fscanf() expects at least 2 arguments, 1 given",
         ),
     ] {
         expect_error(source, message);

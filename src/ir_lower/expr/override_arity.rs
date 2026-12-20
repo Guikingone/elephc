@@ -79,6 +79,13 @@ pub(super) fn lower_wider_override_dispatch(
         let refusing = refusing_implementation_arms(ctx, &base, &method_key, found, &targets);
         targets.extend(refusing);
     }
+    // A site typed by an interface that some implementation widens to `mixed` guards the argument
+    // against the interface's signature, so a refusal would name the interface; php names the
+    // implementation that runs. Every other implementation gets its own arm for that.
+    if table_sig.is_some() && !targets.is_empty() {
+        let remaining = implementation_arms(ctx, &base, &method_key, &targets);
+        targets.extend(remaining);
+    }
     if targets.is_empty() {
         return None;
     }
@@ -202,6 +209,29 @@ fn refusing_implementation_arms(
         if mismatches.iter().any(|(class, message)| *class == declaring && message.is_some()) {
             found.push((name.to_string(), info.class_id));
         }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    override_arms(ctx, method_key, found)
+}
+
+/// Arms for every concrete class of `base`, not already served by `served`, that declares its own
+/// implementation of the method.
+fn implementation_arms(
+    ctx: &LoweringContext<'_, '_>,
+    base: &str,
+    method_key: &str,
+    served: &[WiderOverrideArm],
+) -> Vec<WiderOverrideArm> {
+    let covered = |id: u64| served.iter().any(|arm| arm.id_ranges.iter().any(|&(first, last)| first <= id && id <= last));
+    let mut found = Vec::new();
+    for name in classes_that_are_or_implement(ctx, base).iter() {
+        let Some(info) = ctx.classes.get(name.as_str()) else {
+            continue;
+        };
+        if info.is_abstract || covered(info.class_id) || !info.methods.contains_key(method_key) {
+            continue;
+        }
+        found.push((name.to_string(), info.class_id));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     override_arms(ctx, method_key, found)
@@ -537,7 +567,8 @@ fn compute_wider_override_classes(
         // arity rule applies to it.
         if !wider
             && (method_key == "__construct"
-                || !stores_site_params_differently(sig, storage_sig, site_fixed))
+                || !(stores_site_params_differently(sig, storage_sig, site_fixed)
+                    || widens_param_to_mixed(sig, storage_sig, site_fixed)))
         {
             continue;
         }
@@ -697,6 +728,28 @@ fn stores_site_params_differently(sig: &FunctionSig, site_sig: &FunctionSig, fix
             let by_ref = site_sig.ref_params.get(index).copied().unwrap_or(false)
                 || sig.ref_params.get(index).copied().unwrap_or(false);
             !by_ref && site_ty.codegen_repr() != own_ty.codegen_repr()
+        })
+}
+
+/// Whether `sig` declares `mixed` for a by-value parameter the site signature narrows.
+///
+/// php checks a parameter in the callee, so an override that widens `array $a` to `mixed $a`
+/// accepts a value the ancestor's own check would reject. The site guards the argument against the
+/// signature it was lowered with; routing the override's class through its own arm lowers the
+/// call against the override, whose `mixed` parameter has no guard.
+pub(super) fn widens_param_to_mixed(sig: &FunctionSig, site_sig: &FunctionSig, fixed: usize) -> bool {
+    site_sig
+        .params
+        .iter()
+        .zip(sig.params.iter())
+        .take(fixed)
+        .enumerate()
+        .any(|(index, ((_, site_ty), (_, own_ty)))| {
+            let by_ref = site_sig.ref_params.get(index).copied().unwrap_or(false)
+                || sig.ref_params.get(index).copied().unwrap_or(false);
+            !by_ref
+                && *own_ty == PhpType::Mixed
+                && *site_ty != PhpType::Mixed
         })
 }
 

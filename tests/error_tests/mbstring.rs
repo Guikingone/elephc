@@ -264,7 +264,7 @@ fn test_error_mbstring_conversion_contract() {
 #[test]
 fn test_error_mbstring_convert_variables_contract() {
     for (source, message) in [
-        ("<?php mb_convert_variables();", "mb_convert_variables() takes at least 3 arguments"),
+        ("<?php mb_convert_variables();", "mb_convert_variables() expects at least 3 arguments, 0 given"),
         ("<?php declare(strict_types=1); $value = \"\"; mb_convert_variables(\"UTF-8\", 1, $value);", "mb_convert_variables() from_encoding argument must be array or string"),
         ("<?php mb_convert_variables(\"UTF-8\", \"UTF-8\", null);", "mb_convert_variables(): Argument #3 ($var) could not be passed by reference"),
         ("<?php $value = \"\"; mb_convert_variables(\"UTF-8\", \"UTF-8\", $value, null);", "mb_convert_variables() variadic parameter $vars must be passed a variable"),

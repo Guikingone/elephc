@@ -326,6 +326,7 @@ var_dump(\array_last($b), \array_first([]));
 /// collision keeps the first position with the later value, and any non-zero `$case` is upper.
 #[test]
 fn test_array_change_key_case_matches_php() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 echo json_encode(array_change_key_case(['Foo' => 1, 'BAR' => 2, 5 => 'x'])), "\n";

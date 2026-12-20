@@ -363,13 +363,13 @@ fn test_error_str_replace_wrong_args() {
 /// Verifies that `sprintf()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_sprintf_no_args() {
-    expect_error("<?php sprintf();", "sprintf() takes at least 1 argument");
+    expect_error("<?php sprintf();", "sprintf() expects at least 1 argument, 0 given");
 }
 
 /// Verifies that `printf()` with no arguments produces the correct arity error.
 #[test]
 fn test_error_printf_no_args() {
-    expect_error("<?php printf();", "printf() takes at least 1 argument");
+    expect_error("<?php printf();", "printf() expects at least 1 argument, 0 given");
 }
 
 /// Verifies that `ord()` with no arguments produces the correct arity error.
@@ -595,7 +595,7 @@ fn test_error_hash_context_cannot_be_constructed_directly() {
 fn test_error_sscanf_wrong_args() {
     expect_error(
         r#"<?php sscanf("hi");"#,
-        "sscanf() takes at least 2 arguments",
+        "sscanf() expects at least 2 arguments, 1 given",
     );
 }
 

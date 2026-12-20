@@ -39,6 +39,7 @@ mod codegen {
     mod ctype_php_src;
     mod parse_ini_php_src;
     mod arrays;
+    mod argument_errors;
     mod math;
     mod types;
     mod list_hash_param_binding;

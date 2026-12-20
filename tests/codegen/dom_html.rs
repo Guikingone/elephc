@@ -176,3 +176,49 @@ echo $el->nodeName, ':', $el->getAttribute('class'), ':', $el->nodeValue;
     );
     assert_eq!(out, "span:font-bold:Ok");
 }
+
+/// `extension_loaded('dom')` is true exactly when the program carries a DOM surface (Symfony's
+/// `XmlUtils` refuses to load a file otherwise), and `$list[$i]` reads a `DOMNodeList` item like
+/// php 8.5's dimension handler: null for an out-of-range or non-numeric offset, an `Error` on write.
+#[test]
+fn test_dom_extension_loaded_and_nodelist_dimension_reads() {
+    let out = compile_and_run(
+        r#"<?php
+$d = new DOMDocument();
+$d->loadXML('<a><b>1</b><b>2</b></a>');
+$l = $d->getElementsByTagName('b');
+var_dump(extension_loaded('dom'), extension_loaded('DOM'), $l instanceof ArrayAccess);
+echo $l[0]->nodeValue, $l[1]->nodeValue, "\n";
+var_dump(isset($l[0]), isset($l[5]), $l[5] ?? 'dflt', $l['x']);
+try { $l[0] = 1; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { unset($l[0]); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\nbool(true)\nbool(false)\n12\nbool(true)\nbool(false)\nstring(4) \"dflt\"\nNULL\nError: Cannot use object of type DOMNodeList as array\nError: Cannot use object of type DOMNodeList as array\n"
+    );
+}
+
+/// A `DOMNodeList` held in an untyped array element and an untyped property is read by offset
+/// through the runtime class-id dimension tables, and stays not-ArrayAccess.
+#[test]
+fn test_dom_nodelist_dimension_reads_on_mixed_receivers() {
+    let out = compile_and_run(
+        r#"<?php
+class Holder { public $list; }
+$d = new DOMDocument();
+$d->loadXML('<r><a>1</a><a>2</a></r>');
+$bag = ['l' => $d->getElementsByTagName('a')];
+$h = new Holder();
+$h->list = $d->getElementsByTagName('a');
+echo $bag['l'][1]->nodeValue, $h->list[0]->nodeValue, "\n";
+var_dump(isset($bag['l'][1]), isset($h->list[5]), $bag['l'][7], $bag['l'] instanceof ArrayAccess);
+try { $bag['l'][0] = 1; } catch (Error $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "21\nbool(true)\nbool(false)\nNULL\nbool(false)\nCannot use object of type DOMNodeList as array\n"
+    );
+}

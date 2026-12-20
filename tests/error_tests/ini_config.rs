@@ -36,16 +36,11 @@ fn test_ini_config_arity_errors() {
 /// accept only the PHP parameter names.
 #[test]
 fn test_ini_config_argument_errors() {
-    for (call, param) in [
-        ("set_include_path([])", "include_path"),
-        ("ini_parse_quantity([])", "shorthand"),
-        ("get_cfg_var([])", "option"),
-    ] {
-        let error = check_source(&format!("<?php {call};")).expect_err("an array must fail");
-        assert!(error.contains(&format!("(${param}) must be of type string, array given")), "{call}: {error}");
+    // Wrong scalars and unknown names compile: php's `TypeError` / `Error` is raised when the call
+    // runs (asserted by `codegen::argument_errors`).
+    for call in ["set_include_path([])", "ini_parse_quantity([])", "get_cfg_var([])", "set_include_path(path: \"x\")"] {
+        assert!(check_source(&format!("<?php {call};")).is_ok(), "{call}");
     }
-    let error = check_source("<?php set_include_path(path: \"x\");").expect_err("an unknown name must fail");
-    assert!(error.contains("$path"), "{error}");
     assert!(check_source(
         "<?php set_include_path(include_path: \"x\"); GET_CFG_VAR(option: \"x\"); ini_parse_quantity(shorthand: \"1K\");"
     )

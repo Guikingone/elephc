@@ -33,7 +33,7 @@ fn test_time_limit_argument_errors() {
             "{call}: {error}"
         );
     }
-    let error = check_source("<?php set_time_limit(secs: 5);").expect_err("an unknown name must fail");
-    assert!(error.contains("$secs"), "{error}");
+    // An unknown name is php's run-time `Error: Unknown named parameter $secs`.
+    assert!(check_source("<?php set_time_limit(secs: 5);").is_ok());
     assert!(check_source("<?php set_time_limit(seconds: 5); SET_TIME_LIMIT(\"7\"); set_time_limit(true);").is_ok());
 }

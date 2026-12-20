@@ -100,6 +100,7 @@ var_dump(@stream_register_wrapper("aliasdemo", "AliasWrapper"));
 /// returns.
 #[test]
 fn test_socket_set_timeout_is_deprecated_alias_of_stream_set_timeout() {
+    let _eval = with_eval();
     let output = compile_and_run_capture(
         r#"<?php
 $h = fopen("php://memory", "w+");
@@ -118,6 +119,7 @@ echo eval('return socket_set_timeout($h, 1);') ? "set" : "unset";
 /// Verifies every alias resolves and runs inside `eval()` through the shared alias hook.
 #[test]
 fn test_standard_aliases_inside_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 echo eval('return doubleval("2.5") + 1;'), "\n";

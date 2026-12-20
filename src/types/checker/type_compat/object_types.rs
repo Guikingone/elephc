@@ -315,6 +315,7 @@ impl Checker {
     /// Accepts ordinary ArrayAccess objects and reviewed internal dimension handlers.
     pub(crate) fn object_type_supports_dimensions(&self, type_name: &str) -> bool {
         crate::types::builtin_classes::has_native_dimensions(type_name, &self.classes)
+            || crate::types::builtin_classes::has_adapter_dimensions(type_name, &self.classes)
             || self.object_type_implements_interface(type_name, "ArrayAccess")
     }
 
