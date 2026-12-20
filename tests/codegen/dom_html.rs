@@ -187,7 +187,7 @@ fn test_dom_extension_loaded_and_nodelist_dimension_reads() {
 $d = new DOMDocument();
 $d->loadXML('<a><b>1</b><b>2</b></a>');
 $l = $d->getElementsByTagName('b');
-var_dump(extension_loaded('dom'), extension_loaded('DOM'));
+var_dump(extension_loaded('dom'), extension_loaded('DOM'), $l instanceof ArrayAccess);
 echo $l[0]->nodeValue, $l[1]->nodeValue, "\n";
 var_dump(isset($l[0]), isset($l[5]), $l[5] ?? 'dflt', $l['x']);
 try { $l[0] = 1; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
@@ -196,6 +196,6 @@ try { unset($l[0]); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMe
     );
     assert_eq!(
         out,
-        "bool(true)\nbool(true)\n12\nbool(true)\nbool(false)\nstring(4) \"dflt\"\nNULL\nError: Cannot use object of type DOMNodeList as array\nError: Cannot use object of type DOMNodeList as array\n"
+        "bool(true)\nbool(true)\nbool(false)\n12\nbool(true)\nbool(false)\nstring(4) \"dflt\"\nNULL\nError: Cannot use object of type DOMNodeList as array\nError: Cannot use object of type DOMNodeList as array\n"
     );
 }

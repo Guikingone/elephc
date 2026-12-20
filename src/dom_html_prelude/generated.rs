@@ -797,7 +797,6 @@ fn decl_class_domnodelist() -> Stmt {
     class("DOMNodeList")
         .implements("IteratorAggregate")
         .implements("Countable")
-        .implements("ArrayAccess")
         .prop("length", TypeExpr::Int, Some(e_int(0)))
         .prop("__items", t_mixed(), Some(e_array(vec![])))
         .method(
@@ -865,11 +864,10 @@ fn decl_class_domnodelist() -> Stmt {
                     s_return(e_this_prop("length")),
                 ]),
         )
-        // php-src's `dom_nodelist_read_dimension` / `has_dimension` handlers: an integer (or
-        // integer-numeric string) offset reads `item()`, anything else reads null, and a write or
-        // unset raises "Cannot use object of type DOMNodeList as array". elephc has no
-        // handler-only dimension access, so the surface rides `ArrayAccess` (the one visible
-        // difference is `$list instanceof ArrayAccess`).
+        // php-src's `dom_nodelist_read_dimension` / `has_dimension` handlers: a numeric offset
+        // reads `item()`, anything else reads null, and a write or unset raises "Cannot use
+        // object of type DOMNodeList as array". The class contract's `DOM_NODE_LIST_OPERATORS`
+        // routes dimension syntax to these adapters, so the class is not `ArrayAccess`.
         .method(
             method("offsetExists")
                 .param("offset", t_mixed())

@@ -60,6 +60,7 @@ pub(crate) fn type_satisfies_array_access_for_ir(
 /// Resolves array syntax independently of PHP-visible interface membership.
 pub(super) fn object_name_supports_dimensions_for_ir(ctx: &LoweringContext<'_, '_>, name: &str) -> bool {
     crate::types::builtin_classes::has_native_dimensions(name, ctx.classes)
+        || crate::types::builtin_classes::has_adapter_dimensions(name, ctx.classes)
         || object_name_satisfies_interface_for_ir(ctx, name, "ArrayAccess")
 }
 

@@ -176,7 +176,7 @@ pub(crate) static CLASSES: &[ClassContract] = &[
     class!("DOMImplementation", "domimplementation", Class, Dom, Prelude),
     class!("DOMNamedNodeMap", "domnamednodemap", Class, Dom, Prelude),
     class!("DOMNode", "domnode", Class, Dom, Prelude),
-    class!("DOMNodeList", "domnodelist", Class, Dom, Prelude),
+    class!("DOMNodeList", "domnodelist", Class, Dom, Prelude, operators: &crate::object_operators::DOM_NODE_LIST_OPERATORS, visible_methods: &["item", "count", "getIterator"]),
     class!("DOMProcessingInstruction", "domprocessinginstruction", Class, Dom, Prelude),
     class!("DOMText", "domtext", Class, Dom, Prelude),
     class!("Dom\\XMLDocument", "dom\\xmldocument", Class, Dom, Prelude, since: Php84),
