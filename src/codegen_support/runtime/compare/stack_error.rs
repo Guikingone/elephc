@@ -200,8 +200,7 @@ fn emit_error(emitter: &mut Emitter, label: &str, message_symbol: &str, len: usi
     emitter.comment(&format!("--- runtime: {} ---", label.trim_start_matches("__rt_")));
     emitter.label_global(label);
     emitter.instruction(if arm { "stp x29, x30, [sp, #-16]!" } else { "sub rsp, 8" }); // keep linkage on AArch64 and realign the SysV stack after the entering call
-    emitter.instruction(if arm { "mov x0, #56" } else { "mov eax, 56" });       // request the compact Throwable payload
-    abi::emit_call_label(emitter, "__rt_heap_alloc");
+    crate::codegen_support::throwable_layout::emit_allocate(emitter, crate::codegen_support::throwable_layout::PAYLOAD_SIZE);
     if arm {
         emitter.instruction("mov x9, #6");                                      // stamp a runtime object owner
         emitter.instruction("str x9, [x0, #-8]");                               // publish the heap kind before acquiring an object handle
@@ -212,21 +211,23 @@ fn emit_error(emitter: &mut Emitter, label: &str, message_symbol: &str, len: usi
     abi::emit_call_label(emitter, "__rt_object_handle_acquire");
     abi::emit_load_symbol_to_reg(emitter, scratch, "_spl_error_class_id", 0);
     emitter.instruction(if arm { "str x9, [x0]" } else { "mov QWORD PTR [rax], r10" }); // identify the catchable PHP Error class
+    // The message goes through the layout helpers: a program that stores a non-string Throwable
+    // message declares the slot as a boxed `mixed`, and the length store then boxes the string.
     abi::emit_symbol_address(emitter, scratch, message_symbol);
-    emitter.instruction(if arm { "str x9, [x0, #8]" } else { "mov QWORD PTR [rax + 8], r10" }); // borrow the immutable diagnostic text
+    crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, object, scratch); // borrow the immutable diagnostic text
     if arm {
         emitter.instruction(&format!("mov x9, #{len}"));                        // preserve the exact PHP diagnostic length
-        emitter.instruction("str x9, [x0, #16]");                               // publish message length beside its pointer
-        emitter.instruction("str xzr, [x0, #24]");                              // default the exception code to zero
-        emitter.instruction("str xzr, [x0, #40]");                              // initialize the previous exception to null
     } else {
-        emitter.instruction(&format!("mov QWORD PTR [rax + 16], {len}"));       // publish the exact PHP diagnostic length
-        emitter.instruction("mov QWORD PTR [rax + 24], 0");                     // default the exception code to zero
-        emitter.instruction("mov QWORD PTR [rax + 40], 0");                     // initialize the previous exception to null
+        emitter.instruction(&format!("mov r10, {len}"));                        // preserve the exact PHP diagnostic length
     }
+    crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, object, scratch); // publish message length beside its pointer
     sentinels::emit_throwable_creation_line_unknown(emitter, object);
     abi::emit_store_reg_to_symbol(emitter, object, "_exc_value", 0);
     abi::emit_store_zero_to_symbol(emitter, GUARD_OBJECT_SYMBOL, 0);
+    // The unwind abandons every native `===` frame, whose recursion nodes live on that stack: a
+    // chain head left pointing at them would make the next strict comparison read dead frames and
+    // report a cycle that is not there.
+    abi::emit_store_zero_to_symbol(emitter, "__rt_array_compare_chain", 0);
     if arm {
         emitter.instruction("ldp x29, x30, [sp], #16");                         // retire local linkage before entering the unwinder
     }
