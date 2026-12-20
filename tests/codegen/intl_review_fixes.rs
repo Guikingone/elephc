@@ -1184,7 +1184,9 @@ $system = Locale::getDefault();
 var_dump(Locale::setDefault("de_DE"), Locale::getDefault());
 var_dump(Locale::setDefault("fr-CA"), Locale::getDefault());
 var_dump(Locale::setDefault("fr-CA"), Locale::getDefault());
-try { Locale::setDefault("a\0b"); } catch (ValueError $e) { echo get_class($e), "\n"; }
+$nul = $argc > 5 ? "" : "a\0b";
+try { Locale::setDefault($nul); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_set_default($nul); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
 var_dump(Locale::getDefault());
 var_dump(Locale::setDefault("zz_INVALID_xx!!"), Locale::getDefault());
 var_dump(Locale::setDefault(""), Locale::getDefault() === $system);
@@ -1194,7 +1196,7 @@ var_dump(locale_set_default("en_US_POSIX"), locale_get_default(), intl_get_error
     assert_eq!(
         out,
         "bool(true)\nstring(5) \"de_DE\"\nbool(true)\nstring(5) \"fr-CA\"\nbool(true)\nstring(5) \"fr-CA\"\n\
-ValueError\nstring(5) \"fr-CA\"\nbool(true)\nstring(15) \"zz_INVALID_xx!!\"\nbool(true)\nbool(true)\n\
+Locale::setDefault(): Argument #1 ($locale) must not contain any null bytes\nlocale_set_default(): Argument #1 ($locale) must not contain any null bytes\nstring(5) \"fr-CA\"\nbool(true)\nstring(15) \"zz_INVALID_xx!!\"\nbool(true)\nbool(true)\n\
 bool(true)\nstring(11) \"en_US_POSIX\"\nint(0)\n"
     );
 }

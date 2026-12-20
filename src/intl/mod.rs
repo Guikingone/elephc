@@ -3144,6 +3144,12 @@ fn build_locale_class() -> Stmt {
                 e_var("_result"), e_str(&format!("Locale::{name}()")),
             ])));
             builder = builder.method(static_method_typed(name, params, t_union(vec![TypeExpr::Str, TypeExpr::False]), body));
+        } else if name == "setDefault" || name == "getDefault" {
+            // The NUL check above already named `Locale::setDefault()`; the C-string entries
+            // skip the generic payload round trip.
+            let helper = if name == "setDefault" { "__elephc_intl_locale_set_default" } else { "__elephc_intl_locale_get_default" };
+            body.push(s_return(e_call(helper, args)));
+            builder = builder.method(static_method(name, params, body));
         } else {
             body.push(s_assign("_result", e_call("__elephc_intl_invoke", vec![
                 e_str("locale"), e_str(locale_bridge_method(name)), e_array(args),
@@ -6520,7 +6526,11 @@ fn build_collator_class() -> Stmt {
         builder = builder.constant(constant, const_value_expr(value));
     }
     builder = builder
-        .method(method("__construct").param("locale", t_nullable(TypeExpr::Str)).body(vec![
+        .method(method("__construct").param_default("locale", t_nullable(TypeExpr::Str), e_null()).body(vec![
+            // php's internal-function wording, not the user-function "Too few arguments" one.
+            s_if(e_binop(e_call("func_num_args", vec![]), BinOp::Lt, e_int(1)), vec![
+                s_throw(e_new("ArgumentCountError", vec![e_str("Collator::__construct() expects exactly 1 argument, 0 given")])),
+            ], vec![], None),
             intl_present_null_guard("Collator::__construct()", "locale", 1, "string", e_str("")),
             s_if(e_binop(e_this_prop("__elephc_handle"), BinOp::StrictNotEq, e_int(0)), vec![
                 s_throw(e_new("Error", vec![e_str("Collator object is already constructed")])),
