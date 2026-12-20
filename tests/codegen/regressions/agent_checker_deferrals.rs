@@ -873,12 +873,14 @@ echo "\n";
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
-/// A user function may reuse a PHP alias name (`pos` is `current`'s alias): the runtime string
-/// callable must keep naming the program's function.
+/// A namespaced user function may reuse a PHP alias name (`pos` is `current`'s alias; the global
+/// spelling is a "Cannot redeclare function" fatal in php): the runtime string callable must keep
+/// naming the program's function.
 #[test]
 fn test_runtime_string_callable_prefers_a_program_function_over_a_builtin_alias() {
     let out = compile_and_run(
         r#"<?php
+namespace App;
 function pos($x) { return $x > 0; }
 function walk(array $array, $callback): bool {
     foreach ($array as $key => $value) {
@@ -886,7 +888,7 @@ function walk(array $array, $callback): bool {
     }
     return true;
 }
-echo walk([1, 2, 3], "pos") ? "y" : "n", walk([1, -2], "pos") ? "y" : "n", "\n";
+echo walk([1, 2, 3], "App\\pos") ? "y" : "n", walk([1, -2], "App\\pos") ? "y" : "n", "\n";
 "#,
     );
     assert_eq!(out, "yn\n");
