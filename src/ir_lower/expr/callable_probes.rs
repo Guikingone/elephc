@@ -459,13 +459,7 @@ pub(super) fn lower_static_call_user_func(
                 // storage and drop the warning, so leave those signatures to the descriptor
                 // invoker, which owns the by-value contract.
                 let signature = callable_descriptor_signature_for_expr(ctx, callback_arg);
-                // A literal the parser promoted to keys (`[&$x]` becomes `[0 => $x]`, an element
-                // written as a reference) binds by reference in php with no warning, which the
-                // direct call below does, as it does for a string callback.
-                let reference_literal = matches!(arg_array.kind, ExprKind::ArrayLiteralAssoc(_));
-                if !reference_literal
-                    && signature.as_ref().is_some_and(|sig| sig.ref_params.iter().any(|is_ref| *is_ref))
-                {
+                if signature.as_ref().is_some_and(|sig| sig.ref_params.iter().any(|is_ref| *is_ref)) {
                     return None;
                 }
                 if callback_args.iter().any(|arg| is_native_selection_reference_argument(ctx, arg)) {
