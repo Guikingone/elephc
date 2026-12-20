@@ -64,7 +64,7 @@ pub(super) fn object_name_supports_dimensions_for_ir(ctx: &LoweringContext<'_, '
 }
 
 /// Returns true when a class or interface name satisfies the requested interface.
-pub(super) fn object_name_satisfies_interface_for_ir(
+pub(in crate::ir_lower) fn object_name_satisfies_interface_for_ir(
     ctx: &LoweringContext<'_, '_>,
     class_name: &str,
     interface_name: &str,
