@@ -621,10 +621,10 @@ pub(super) fn is_dynamic_new_mixed_aot_candidate(class_name: &str) -> bool {
 ///
 /// NOT the same question as `codegen_support::dynamic_new::supported_dynamic_new_builtin_class_names`,
 /// despite the near-identical name: that list is what a `new $c` can construct at all, and this
-/// one is the subset whose allocation this path can emit statically. Widening this to the other
-/// list makes `new $c("stdClass")` with `ReflectionClass` fail to compile —
-/// `unsupported EIR backend feature: dynamic_object_new_mixed for default value of property
-/// $__constants with PHP type Mixed` — so the difference is load-bearing, not drift.
+/// one is the subset whose allocation this path can emit. The Reflection reflectors are in it
+/// because their `Mixed` property defaults (`$__constants`) take the property-init thunk the
+/// literal `new ReflectionClass(...)` already uses; without them `new $c("K")` allocated the
+/// reflector with no constructor run.
 pub(super) fn supported_dynamic_new_builtin_class_names() -> &'static [&'static str] {
     &[
         "ArgumentCountError",
@@ -655,6 +655,19 @@ pub(super) fn supported_dynamic_new_builtin_class_names() -> &'static [&'static 
         "OverflowException",
         "RangeException",
         "RecursiveCallbackFilterIterator",
+        "ReflectionClass",
+        "ReflectionObject",
+        "ReflectionEnum",
+        "ReflectionClassConstant",
+        "ReflectionEnumUnitCase",
+        "ReflectionEnumBackedCase",
+        "ReflectionProperty",
+        "ReflectionMethod",
+        "ReflectionParameter",
+        "ReflectionFunction",
+        "ReflectionNamedType",
+        "ReflectionUnionType",
+        "ReflectionIntersectionType",
         "ReflectionException",
         "RuntimeException",
         "SplDoublyLinkedList",

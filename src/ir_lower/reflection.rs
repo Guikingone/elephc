@@ -188,6 +188,31 @@ fn module_has_runtime_named_call(module: &Module) -> bool {
     })
 }
 
+/// Keeps the constructor and every interface method body of a table-built reflector class: an
+/// allocation of it (literal or `new $c`) needs them even when nothing calls them.
+fn insert_table_reflector_bodies(
+    module: &Module,
+    reflector: &str,
+    methods: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    insert_builtin_reflection_method(module, reflector, "__construct", methods);
+    let interfaces = module
+        .class_infos
+        .get(reflector)
+        .map(|info| info.interfaces.clone())
+        .unwrap_or_default();
+    for interface in interfaces {
+        let required = module
+            .interface_infos
+            .get(&interface)
+            .map(|info| info.method_order.clone())
+            .unwrap_or_default();
+        for method_name in required {
+            insert_builtin_reflection_method(module, reflector, &method_name, methods);
+        }
+    }
+}
+
 /// Collects Reflection constructors and methods reachable from EIR calls and descriptors.
 fn referenced_builtin_reflection_methods(module: &Module) -> BTreeMap<String, BTreeSet<String>> {
     let family = reflection_family(module);
@@ -231,31 +256,21 @@ fn referenced_builtin_reflection_methods(module: &Module) -> BTreeMap<String, BT
                         if crate::reflection_table::enabled()
                             && TABLE_REFLECTOR_CLASSES.contains(&reflector.as_str())
                         {
-                            insert_builtin_reflection_method(
-                                module,
-                                &reflector,
-                                "__construct",
-                                &mut methods,
-                            );
-                            let interfaces = module
-                                .class_infos
-                                .get(&reflector)
-                                .map(|info| info.interfaces.clone())
-                                .unwrap_or_default();
-                            for interface in interfaces {
-                                let required = module
-                                    .interface_infos
-                                    .get(&interface)
-                                    .map(|info| info.method_order.clone())
-                                    .unwrap_or_default();
-                                for method_name in required {
-                                    insert_builtin_reflection_method(
-                                        module,
-                                        &reflector,
-                                        &method_name,
-                                        &mut methods,
-                                    );
-                                }
+                            insert_table_reflector_bodies(module, &reflector, &mut methods);
+                        }
+                    }
+                }
+                // `new $c(...)` with a name only known at run time can build any Reflection class
+                // (php parity): each needs its constructor and interface bodies, like a literal
+                // `new ReflectionClass(...)` gets. Without them the ladder arm is dropped and the
+                // object comes back with no constructor run ("Failed to retrieve the reflection
+                // object" on its first method).
+                Op::DynamicObjectNewMixed => {
+                    for reflector in TABLE_REFLECTOR_CLASSES {
+                        if module.class_infos.contains_key(*reflector) {
+                            insert_builtin_reflection_method(module, reflector, "__construct", &mut methods);
+                            if crate::reflection_table::enabled() {
+                                insert_table_reflector_bodies(module, reflector, &mut methods);
                             }
                         }
                     }
