@@ -444,3 +444,20 @@ echo $s, ':', json_encode($box->items), ':', json_encode($copy), "\n";
     assert_eq!(out.stdout, "3:[[3]]\n12:[[12]]:[[3]]\n", "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// With the XML capability and an opaque `eval()` in the program, `isset()` over an
+/// uninitialized typed property through a `mixed` receiver is false and never raises.
+#[test]
+fn test_xml_capability_isset_of_uninitialized_typed_property_on_mixed_is_false() {
+    let _eval = with_eval();
+    if skip_without_xml_native("test_xml_capability_isset_of_uninitialized_typed_property_on_mixed_is_false") { return; }
+    let out = compile_and_run(r#"<?php
+function Cap(): void { simplexml_load_string("<r/>"); }
+class GU { public ?ArrayObject $items; }
+function probe(mixed $box): void { echo isset($box->items) ? 'set;' : 'empty;'; }
+probe(new GU());
+$s = $argc > 0 ? 'echo "e;";' : '';
+eval($s);
+"#);
+    assert_eq!(out, "empty;e;");
+}
