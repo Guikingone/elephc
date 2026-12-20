@@ -1013,6 +1013,38 @@ fn web_reset_clears_globals_between_runs() {
     );
 }
 
+/// A `--web` worker keeps the allocator's guarded free path (the live-base bitmap is retired and
+/// checked on every free) correct across requests: churn of short strings, small arrays and
+/// objects must produce the same answer on every request, with the request arena reset between
+/// them. Exercises the plain-small-block free fast path with `_web_heap_guard_enabled` set.
+#[test]
+fn web_guarded_free_fast_path_survives_allocation_churn_across_requests() {
+    let dir = make_test_dir("web_guarded_free");
+    let src = r#"<?php
+class Pt { public $a; public $b; function __construct($a, $b) { $this->a = $a; $this->b = $b; } }
+$t = 0;
+for ($i = 0; $i < 3000; $i++) {
+    $s = "k" . $i . "-" . ($i * 7);
+    $arr = [$i, $i + 1, $s];
+    $o = new Pt($s, $arr);
+    $t += strlen($o->a) + count($o->b);
+    if ($i % 5 == 0) { $keep[] = $s; }
+    if ($i % 50 == 0) { $keep = []; }
+}
+echo $t, ":", count($keep ?? []);
+"#;
+    let bin = compile_web(&dir, src, "app");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let mut child = spawn_server(&bin, &addr, "1");
+    let responses: Vec<String> = (0..3).map(|_| http_get(&addr, "/")).collect();
+    let _ = child.kill();
+    let _ = child.wait();
+    for (n, response) in responses.iter().enumerate() {
+        assert!(response.contains("39301:9"), "request {n} body: {response:?}");
+    }
+}
+
 /// Returns a process's virtual size in KiB, as `ps` reports it on macOS and Linux alike.
 fn process_virtual_kib(pid: u32) -> u64 {
     let output = Command::new("ps")
