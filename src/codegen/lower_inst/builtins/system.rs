@@ -1158,14 +1158,14 @@ fn emit_exit_strict_status_error(ctx: &mut FunctionContext<'_>, actual: &str) {
 pub(super) fn lower_exit(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     ensure_arg_count_between(inst, "exit", 0, 1)?;
     crate::codegen::frame::emit_php_shutdown_drain(ctx);
-    if ctx.web {
-        // A web worker invokes the compiled top level once per HTTP request. PHP `exit` ends
-        // that request, not the prefork worker: flush captured output and return to
-        // `elephc_web_run` so it can construct the response and serve the next request.
+    if ctx.web && ctx.module.web_application {
+        // An application worker's bootstrap and requests run in one retained frame, with no
+        // exit landing: `exit` ends the current phase and returns to `elephc_web_run`. The
+        // epilogue destructs the request's objects and then flushes the output buffers (php's
+        // order, so a destructor's echo lands inside the buffer), so no flush happens here.
         if let Some(status) = inst.operands.first().copied() {
             emit_exit_status(ctx, status)?;
         }
-        abi::emit_call_label(ctx.emitter, "__rt_ob_flush_all");
         crate::codegen::frame::emit_web_handler_epilogue(ctx);
         return Ok(());
     }

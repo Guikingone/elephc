@@ -1909,9 +1909,8 @@ pub(super) fn emit_web_handler_epilogue(ctx: &mut FunctionContext<'_>) {
         // that cleanup, so the output flush and the request-end steps below still happen.
         abi::emit_store_imm_to_symbol(ctx.emitter, "_web_shutdown_phase", 0, WEB_PHASE_CLEANUP);
     }
-    // php flushes what `ob_start()` still holds at the end of the request, before destructors,
-    // as `emit_main_epilogue` does at the end of the script. The response lost it otherwise.
-    abi::emit_call_label(ctx.emitter, "__rt_ob_flush_all");
+    // No flush here: php destructs the objects first and flushes the open buffers last, so a
+    // destructor's echo lands inside the buffer (and its callback); the flush below does it.
     emit_main_local_epilogue_cleanup(ctx);
     if !ctx.module.web_application {
         // Function static locals and ordinary globals die with the request, after the locals as
