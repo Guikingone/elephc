@@ -1074,6 +1074,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_hash_write_guard_top", 8, target));
     out.push_str(&comm_directive("_gc_runs", 8, target));
     out.push_str(&comm_directive("_gc_safe_point_credit", 8, target));
+    out.push_str(&comm_directive("_gc_request_end_collect", 8, target));
     out.push_str(&comm_directive("_gc_safe_point_live_limit", 8, target));
     out.push_str(&comm_directive("_callable_failure_prefix", 16, target));
     out.push_str(&comm_directive("_gc_collected", 8, target));
