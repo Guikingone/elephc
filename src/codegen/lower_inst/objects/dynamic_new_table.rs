@@ -147,17 +147,17 @@ pub(super) fn build_table(
 /// variadic tail, bit 33 an internal class (php words its refusal differently). Zero without a
 /// constructor, which takes any count.
 fn constructor_arity_word(ctx: &FunctionContext<'_>, class_name: &str) -> u64 {
-    let Some(constructor) = ctx
-        .module
-        .class_infos
-        .get(class_name)
-        .and_then(|info| info.methods.get(&php_symbol_key("__construct")))
+    let class_info = ctx.module.class_infos.get(class_name);
+    let Some(constructor) = class_info.and_then(|info| info.methods.get(&php_symbol_key("__construct")))
     else {
         return 0;
     };
     let regular = crate::types::call_args::regular_param_count(constructor);
     let required = constructor.defaults.iter().take(regular).filter(|default| default.is_none()).count();
-    let internal = super::dynamic_mixed_candidates::known_dynamic_new_builtin_class_names().contains(&class_name);
+    // A class the compiler injects as PHP-internal (SPL, intl, ...) words its refusal like php's
+    // internal classes, whether or not the fixed builtin list below names it.
+    let internal = class_info.is_some_and(|info| info.is_internal)
+        || super::dynamic_mixed_candidates::known_dynamic_new_builtin_class_names().contains(&class_name);
     (required.min(0xffff) as u64)
         | ((regular.min(0xffff) as u64) << 16)
         | (u64::from(constructor.variadic.is_some()) << 32)
@@ -711,6 +711,6 @@ pub(super) fn too_few_message(
     let exact = required == regular;
     let (file, line) = site_location(ctx, inst);
     Some(super::dynamic_mixed_candidates::too_few_arguments_message(
-        class_name, &file, line, count, required, exact,
+        &ctx.module.class_infos, class_name, &file, line, count, required, exact,
     ))
 }

@@ -553,6 +553,43 @@ fn hierarchy_program(classes: usize) -> String {
     source
 }
 
+/// The distinct shared dynamic-new helpers (symbols starting with `helper_prefix`) that the
+/// program's own code calls, in first-call order.
+///
+/// A dynamic `new $class(...)` makes every builtin class a candidate, so the Reflection classes
+/// are compiled into the program too and their own `new $class(...)` sites bring helpers of
+/// their own; those are not what a test about the program's sites measures, so callers whose
+/// function label names a Reflection class are left out.
+fn program_dynamic_new_helpers(asm: &str, helper_prefix: &str) -> Vec<String> {
+    let mut function = String::new();
+    let mut helpers: Vec<String> = Vec::new();
+    for line in asm.lines() {
+        if !line.starts_with(' ') && !line.starts_with('\t') && line.ends_with(':') {
+            let label = line.trim_end_matches(':');
+            if !label.starts_with('L') && !label.starts_with(".L") && !label.starts_with(|c: char| c.is_ascii_digit()) {
+                function = label.to_string();
+            }
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let Some(target) = trimmed
+            .strip_prefix("bl ")
+            .or_else(|| trimmed.strip_prefix("call "))
+            .map(str::trim)
+        else {
+            continue;
+        };
+        if target.starts_with(helper_prefix)
+            && !function.contains("Reflection")
+            && !function.starts_with(helper_prefix)
+            && !helpers.iter().any(|known| known == target)
+        {
+            helpers.push(target.to_string());
+        }
+    }
+    helpers
+}
+
 /// The instruction lines inside every function whose label starts with `prefix`.
 fn instructions_in_functions(asm: &str, prefix: &str) -> usize {
     let mut inside = false;
@@ -1102,7 +1139,11 @@ fn positional_dynamic_new_program(classes: usize) -> String {
 #[test]
 fn test_positional_dynamic_new_does_not_grow_with_the_class_count() {
     let site = |asm: &str| {
-        instructions_in_functions(asm, "_eir_shared_dyn_new_") + instructions_in_functions(asm, "_fn_build")
+        program_dynamic_new_helpers(asm, "_eir_shared_dyn_new_")
+            .iter()
+            .map(|helper| instructions_in_functions(asm, helper))
+            .sum::<usize>()
+            + instructions_in_functions(asm, "_fn_build")
     };
     for target in ["macos-aarch64", "linux-x86_64"] {
         let on = [("ELEPHC_DYNAMIC_NEW_CONTAINER", "1")];
@@ -1597,15 +1638,7 @@ echo implode(',', $out), "\n";
 "#;
     for target in ["macos-aarch64", "linux-x86_64"] {
         let asm = emit_asm_with_env("elephc_dn_shapes", source, target, &[]);
-        let helpers = asm
-            .lines()
-            .filter(|line| {
-                line.starts_with("_eir_shared_dyn_new_ctor_")
-                    && line.ends_with(':')
-                    && !line.contains("_epilogue")
-                    && !line.contains("_cleanup")
-            })
-            .count();
+        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_ctor_").len();
         // One helper per arity (one and two arguments), not one per argument-type shape.
         assert_eq!(helpers, 2, "{target}: constructor helpers");
     }
@@ -1740,15 +1773,7 @@ echo mixedArg(1.5), ',', nullableArg(null), ',', nullableArg(new Box()), ',', un
 "#;
     for target in ["macos-aarch64", "linux-x86_64"] {
         let asm = emit_asm_with_env("elephc_dn_boxed", source, target, &[]);
-        let helpers = asm
-            .lines()
-            .filter(|line| {
-                line.starts_with("_eir_shared_dyn_new_ctor_")
-                    && line.ends_with(':')
-                    && !line.contains("_epilogue")
-                    && !line.contains("_cleanup")
-            })
-            .count();
+        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_ctor_").len();
         assert_eq!(helpers, 1, "{target}: constructor helpers");
     }
     let out = compile_and_run_with_heap_debug(source);

@@ -257,7 +257,7 @@ mod tests {
 
     /// The sorter and every entry stub assemble for each supported target, allocate and release
     /// their scratch space, never call themselves (the runtime stack is bounded), and every
-    /// entry stub tail-calls it with a comparison thunk of the matching slot width.
+    /// user-comparator stub tail-calls it with a comparison thunk of the matching slot width.
     #[test]
     fn merge_sort_and_its_entry_stubs_emit_on_every_supported_target() {
         for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
@@ -284,9 +284,10 @@ mod tests {
             crate::codegen_support::runtime::arrays::emit_usort(&mut emitter);
             crate::codegen_support::runtime::arrays::emit_usort_str(&mut emitter);
             let stubs = emitter.output();
+            // The plain int/string sorts order through the float-aware comparison entries
+            // (`float_sort`), so only the user-comparator sorts tail-call the merge sorter.
             for label in ["__rt_sort_int:", "__rt_rsort_int:", "__rt_sort_str:", "__rt_rsort_str:",
-                          "__rt_usort:", "__rt_usort_str:", "__rt_msort_cmp_int_asc:", "__rt_msort_cmp_int_desc:",
-                          "__rt_msort_cmp_str_asc:", "__rt_msort_cmp_str_desc:", "__rt_msort_cmp_user:",
+                          "__rt_usort:", "__rt_usort_str:", "__rt_msort_cmp_user:",
                           "__rt_msort_cmp_user_str:"] {
                 assert!(stubs.contains(label), "{name}: {label}");
             }
@@ -294,7 +295,7 @@ mod tests {
                 .lines()
                 .filter(|line| matches!(line.trim(), "b __rt_merge_sort" | "jmp __rt_merge_sort"))
                 .count();
-            assert_eq!(tail_calls, 6, "{name}: one tail-call per entry stub");
+            assert_eq!(tail_calls, 2, "{name}: one tail-call per user-comparator entry stub");
         }
     }
 }

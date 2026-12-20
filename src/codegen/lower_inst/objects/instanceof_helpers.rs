@@ -18,8 +18,12 @@ pub(super) fn emit_normalized_dynamic_instanceof_value(
     match value_ty {
         // `Iterable` joins `Object` for the same reason as the named path: the slot holds the
         // unboxed payload, so the raw pointer is already the matcher's input.
-        PhpType::Object(_) | PhpType::Iterable => {
+        PhpType::Object(_) => {
             ctx.load_value_to_reg(value, abi::int_result_reg(ctx.emitter))?;
+        }
+        PhpType::Iterable => {
+            ctx.load_value_to_reg(value, abi::int_result_reg(ctx.emitter))?;
+            emit_iterable_object_or_null(ctx);
         }
         PhpType::Callable => {
             emit_callable_object_capture_or_null(ctx, value)?;
@@ -33,6 +37,41 @@ pub(super) fn emit_normalized_dynamic_instanceof_value(
         }
     }
     Ok(())
+}
+
+/// Narrows the unboxed `iterable` payload in the result register to an object pointer or null.
+///
+/// An `iterable` slot holds either an array or an object. The class matcher reads the first
+/// payload word as a class id, which for an array is its element count: a two-element array
+/// walked the parent-id table from class 2 and could reach the "metadata never emitted"
+/// sentinel. Only a payload whose heap kind is an object (6) reaches the matcher; an array
+/// becomes null, which every matcher answers false. Preserves nothing but the result register.
+pub(super) fn emit_iterable_object_or_null(ctx: &mut FunctionContext<'_>) {
+    let done = ctx.next_label("iterable_instanceof_done");
+    let result = abi::int_result_reg(ctx.emitter).to_string();
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbz x0, {done}"));                // a null iterable is no object and needs no probe
+            abi::emit_push_reg(ctx.emitter, &result);
+            abi::emit_call_label(ctx.emitter, "__rt_heap_kind");
+            ctx.emitter.instruction("mov x9, x0");                              // keep the probed heap kind across the pointer restore
+            abi::emit_pop_reg(ctx.emitter, &result);
+            ctx.emitter.instruction("cmp x9, #6");                              // is the payload an object rather than an array?
+            ctx.emitter.instruction("csel x0, x0, xzr, eq");                    // arrays become null so the matcher answers false
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("test rax, rax");                           // a null iterable is no object and needs no probe
+            ctx.emitter.instruction(&format!("jz {done}"));                     // skip the heap-kind probe for null
+            abi::emit_push_reg(ctx.emitter, &result);
+            abi::emit_call_label(ctx.emitter, "__rt_heap_kind");
+            ctx.emitter.instruction("mov r10, rax");                            // keep the probed heap kind across the pointer restore
+            abi::emit_pop_reg(ctx.emitter, &result);
+            ctx.emitter.instruction("xor r11d, r11d");                          // zero is the null the matcher rejects
+            ctx.emitter.instruction("cmp r10, 6");                              // is the payload an object rather than an array?
+            ctx.emitter.instruction("cmovne rax, r11");                         // arrays become null so the matcher answers false
+        }
+    }
+    ctx.emitter.label(&done);
 }
 
 /// Extracts an invokable-object receiver from a callable descriptor, or returns null.

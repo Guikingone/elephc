@@ -283,6 +283,7 @@ pub(super) fn dynamic_new_mixed_refusals(
                 class_name: class_name.to_string(),
                 class_id: class_info.class_id,
                 message: too_few_arguments_message(
+                    &ctx.module.class_infos,
                     constructor_class_name,
                     ctx.module.source_path.as_deref().unwrap_or(""),
                     line,
@@ -372,6 +373,7 @@ pub(super) fn dynamic_new_constrained_refusals(
                 class_name: class_name.to_string(),
                 class_id: class_info.class_id,
                 message: too_few_arguments_message(
+                    &ctx.module.class_infos,
                     class_name,
                     ctx.module.source_path.as_deref().unwrap_or(""),
                     line,
@@ -545,6 +547,7 @@ pub(super) enum DynamicNewRefusalKind {
 /// `exactly` only when there is nothing further to pass — no optional parameter and no variadic
 /// tail; php words those cases apart and so does this.
 pub(super) fn too_few_arguments_message(
+    classes: &crate::fast_hash::FastMap<String, crate::types::ClassInfo>,
     class_name: &str,
     source_path: &str,
     line: u32,
@@ -553,7 +556,11 @@ pub(super) fn too_few_arguments_message(
     exact: bool,
 ) -> String {
     let bound = if exact { "exactly" } else { "at least" };
-    if known_dynamic_new_builtin_class_names().contains(&class_name) {
+    // An injected internal class (an extension's prelude such as intl's `Collator`) is worded like
+    // a builtin even though the fixed list does not name it.
+    let internal = known_dynamic_new_builtin_class_names().contains(&class_name)
+        || classes.get(class_name).is_some_and(|info| info.is_internal);
+    if internal {
         let plural = if required == 1 { "argument" } else { "arguments" };
         return format!(
             "{}::__construct() expects {} {} {}, {} given",

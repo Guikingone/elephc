@@ -15,7 +15,7 @@
 
 mod detect;
 
-use crate::parser::ast::{BinOp, CType, Expr, Program, Stmt, TypeExpr};
+use crate::parser::ast::{BinOp, CType, Expr, Program, Stmt, StmtKind, TypeExpr};
 use crate::sodium_prelude::dsl::*;
 use crate::synthetic_class::*;
 
@@ -30,10 +30,27 @@ pub fn inject_if_used(
     if !force && !detect::program_uses_password(&program) {
         return program;
     }
+    // A second pass (an autoload round, a harness that mirrors the pipeline's early and late
+    // gates) must not declare the surface again: the injected bodies themselves name
+    // `PASSWORD_*` constants, so detection stays true once the declarations are present.
+    if program_declares_function(&program, "password_hash") {
+        return program;
+    }
     let mut declarations = declarations();
     inventory.record_program("password", &declarations);
     declarations.append(&mut program);
     declarations
+}
+
+/// Returns whether a top-level, guarded or synthetic statement already declares `name`.
+fn program_declares_function(program: &[Stmt], name: &str) -> bool {
+    program.iter().any(|stmt| match &stmt.kind {
+        StmtKind::FunctionDecl { name: declared, .. } => declared.eq_ignore_ascii_case(name),
+        StmtKind::NamespaceBlock { name: None, body }
+        | StmtKind::Synthetic(body)
+        | StmtKind::IncludeOnceGuard { body, .. } => program_declares_function(body, name),
+        _ => false,
+    })
 }
 
 /// Builds every declaration the core password surface contributes.

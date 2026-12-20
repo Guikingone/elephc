@@ -2691,8 +2691,17 @@ fn intlgregcal_create_instance_body() -> Vec<Stmt> {
 
 /// Applies one generated parameter to a free-function builder.
 fn apply_param(builder: FunctionBuilder, param: &IntlParam) -> FunctionBuilder {
-    let ty = type_from_str(param.ty);
+    let mut ty = type_from_str(param.ty);
     let default = param.default.map(default_from_str);
+    // An `UNKNOWN` stub default is an optional parameter php gives no value: it reads as null, so
+    // a scalar declaration is implicitly nullable (`int $hour = null`); a typed `int` would reject
+    // the null the omitted argument binds to (`intlcal_set($c, 2021, 6, 15)`).
+    if param.default == Some("UNKNOWN") {
+        ty = ty.map(|ty| match ty {
+            TypeExpr::Int | TypeExpr::Float | TypeExpr::Str | TypeExpr::Bool => t_nullable(ty),
+            other => other,
+        });
+    }
     match (ty, default, param.by_ref) {
         (Some(ty), Some(default), true) => builder.param_by_ref_default(param.name, Some(ty), default),
         (Some(ty), Some(default), false) => builder.param_default(param.name, ty, default),
