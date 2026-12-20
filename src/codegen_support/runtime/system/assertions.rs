@@ -739,8 +739,13 @@ fn build_throwable(
 ) {
     let [t0, t1, t2, ..] = a.t;
     let ret = a.ret;
-    a.li(ret, 56);
-    a.call("__rt_heap_alloc");
+    // The payload is the shared Throwable layout (message, code, file, line, trace, previous):
+    // a hand-sized block overran the allocation when the layout grew, and its unwritten slots
+    // held the previous owner's bytes. `emit_allocate` sizes it and clears every slot.
+    crate::codegen_support::throwable_layout::emit_allocate(
+        a.e,
+        crate::codegen_support::throwable_layout::PAYLOAD_SIZE,
+    );
     match a.e.target.arch {
         Arch::AArch64 => {
             a.e.instruction("mov x9, #6");                                      // heap kind 6 = object instance
@@ -766,14 +771,12 @@ fn build_throwable(
     a.load(t2, payload_slot);
     a.store_word(t0, t2, 0);
     a.load(t0, message.0);
-    a.store_word(t0, t2, 8);
+    crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(a.e, t2, t0);
     a.load(t0, message.1);
-    a.store_word(t0, t2, 16);
+    crate::codegen_support::throwable_layout::emit_throwable_message_len_store(a.e, t2, t0);
     a.li(t0, code);
     a.store_word(t0, t2, 24);
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(a.e, t2);
-    a.li(t0, 0);
-    a.store_word(t0, t2, 40);
     a.symbol(t1, "_exc_value");
     a.store_word(t2, t1, 0);
 }
