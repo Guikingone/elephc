@@ -28,12 +28,16 @@ if (trim($datetime) === "") {
     $datetime = "now";
 }
 // Split a trailing fractional second before the state helper parses the wall clock.
+$__clock = microtime(false);
 $this->microsecond = DateTime::__elephc_extract_micros($datetime);
 $datetime = DateTime::__elephc_strip_micros($datetime);
 $state = DateTime::__elephc_construct_state($datetime, $timezone);
 $this->timestamp = $state[0];
 $this->timezone_name = $state[1];
 $this->__elephc_fixed_zone = $state[3];
+if ($this->microsecond === 0) {
+    $this->microsecond = DateTime::__elephc_now_micros($datetime, $timezone !== null ? $timezone->getName() : "", $__clock);
+}
 $this->__elephc_initialized = true;
 "#;
 

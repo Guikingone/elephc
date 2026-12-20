@@ -68,12 +68,21 @@ pub(super) fn construct() -> Vec<Stmt> {
                 vec![],
                 None,
             ),
+        s_assign("__clock", e_call("microtime", vec![e_bool(false)])),
         s_prop_assign(e_this(), "microsecond", e_static_call("DateTime", "__elephc_extract_micros", vec![e_var("datetime")])),
         s_assign("datetime", e_static_call("DateTime", "__elephc_strip_micros", vec![e_var("datetime")])),
         s_assign("state", e_static_call("DateTime", "__elephc_construct_state", vec![e_var("datetime"), e_var("timezone")])),
         s_prop_assign(e_this(), "timestamp", e_index(e_var("state"), e_int(0))),
         s_prop_assign(e_this(), "timezone_name", e_index(e_var("state"), e_int(1))),
         s_prop_assign(e_this(), "__elephc_fixed_zone", e_index(e_var("state"), e_int(3))),
+        s_if(
+            e_binop(e_this_prop("microsecond"), BinOp::StrictEq, e_int(0)),
+            vec![
+                s_prop_assign(e_this(), "microsecond", e_static_call("DateTime", "__elephc_now_micros", vec![e_var("datetime"), e_ternary(e_binop(e_var("timezone"), BinOp::StrictNotEq, e_null()), e_method_call(e_var("timezone"), "getName", vec![]), e_str("")), e_var("__clock")])),
+            ],
+            vec![],
+            None,
+        ),
         s_prop_assign(e_this(), "__elephc_initialized", e_bool(true)),
     ]
 }
