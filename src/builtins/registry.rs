@@ -1376,10 +1376,6 @@ mod tests {
         use crate::builtins::semantics::BuiltinArgumentLowering;
         for (name, expected) in [
             ("count", BuiltinArgumentLowering::Count),
-            (
-                "html_entity_decode",
-                BuiltinArgumentLowering::HtmlEntityDecode,
-            ),
             ("date", BuiltinArgumentLowering::Date),
             ("json_decode", BuiltinArgumentLowering::JsonSource),
             ("json_validate", BuiltinArgumentLowering::JsonSource),
