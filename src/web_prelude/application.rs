@@ -211,7 +211,7 @@ pub fn wrap_bootstrap(program: Program) -> Program {
         // Capture the boot-time process environment (entry `putenv()` calls included) as the
         // shared per-request template, so `__elephc_web_prepare_request` restores it
         // copy-on-write.
-        if declares_function(&declarations, ENV_SNAPSHOT) {
+        if requests_observe_environment(&declarations) {
             executable.push(s_assign("_ENV", e_call(ENV_SNAPSHOT, vec![])));
         }
         executable.push(s_expr(e_call("elephc_web_env_capture", vec![])));
@@ -228,11 +228,28 @@ pub fn wrap_bootstrap(program: Program) -> Program {
 /// Request-prelude function building `$_ENV` from the live process environment.
 pub(crate) const ENV_SNAPSHOT: &str = "__elephc_web_env_snapshot";
 
-/// Returns whether the program declares the global function `name` (also inside synthetic wrappers).
-pub(crate) fn declares_function(program: &[Stmt], name: &str) -> bool {
+/// Returns whether the request prelude declares the snapshot function (it always does).
+#[cfg(test)]
+pub(crate) fn declares_snapshot_function(program: &[Stmt]) -> bool {
     program.iter().any(|stmt| match &stmt.kind {
-        StmtKind::FunctionDecl { name: declared, .. } => declared == name,
-        StmtKind::Synthetic(stmts) => declares_function(stmts, name),
+        StmtKind::FunctionDecl { name, .. } => name == ENV_SNAPSHOT,
+        StmtKind::Synthetic(stmts) => declares_snapshot_function(stmts),
+        _ => false,
+    })
+}
+
+/// Returns whether the request helper builds `$_ENV` from the process environment, which is
+/// what requests observing the environment need (and what the bootstrap must then snapshot).
+///
+/// The snapshot function is declared unconditionally by the request prelude, so its declaration
+/// says nothing: only a reference from `__elephc_web_prepare_request` does. A worker whose
+/// requests never observe `$_ENV` must not pay a second entrywise copy of the environment.
+pub(crate) fn requests_observe_environment(program: &[Stmt]) -> bool {
+    program.iter().any(|stmt| match &stmt.kind {
+        StmtKind::FunctionDecl { name, body, .. } if name == "__elephc_web_prepare_request" => {
+            crate::prelude_prune::usage::collect(body).references(ENV_SNAPSHOT)
+        }
+        StmtKind::Synthetic(stmts) => requests_observe_environment(stmts),
         _ => false,
     })
 }

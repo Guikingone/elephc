@@ -66,7 +66,7 @@ pub(crate) const COMMIT: &str = "__elephc_web_handler_commit";
 /// Appends the interception declarations (hoistable) to `program`.
 pub(crate) fn inject(mut program: Program, spec: &HandlerSpec) -> Program {
     // The request prelude's environment snapshot exists only when requests observe `$_ENV`.
-    let snapshot = super::application::declares_function(&program, super::application::ENV_SNAPSHOT);
+    let snapshot = super::application::requests_observe_environment(&program);
     program.extend(declarations(snapshot, spec));
     program
 }
