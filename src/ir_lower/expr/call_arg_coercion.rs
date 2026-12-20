@@ -3285,6 +3285,16 @@ fn param_error_text(
 ) -> (String, String) {
     let param_name = &sig.params[index].0;
     let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
+    // A reserved `__elephc_*` helper stands in for a builtin: php's error names the builtin and
+    // its parameter and carries no userland call site.
+    if let Some((builtin, Some(param))) = reserved_helper_builtin(&callable, index) {
+        let prefix = format!(
+            "{builtin}(): Argument #{} (${param}) must be of type {}, ",
+            index + 1,
+            crate::types::diagnostic_names::php_type_name(declared),
+        );
+        return (prefix, " given".to_string());
+    }
     let prefix = format!(
         "{callable}(): Argument #{} (${param_name}) must be of type {}, ",
         index + 1,
