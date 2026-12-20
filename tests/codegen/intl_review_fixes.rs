@@ -1200,3 +1200,28 @@ Locale::setDefault(): Argument #1 ($locale) must not contain any null bytes\nloc
 bool(true)\nstring(11) \"en_US_POSIX\"\nint(0)\n"
     );
 }
+
+/// A literal NUL byte in a `locale_*` argument is php's runtime ValueError, not a compile error.
+#[test]
+fn test_review_locale_literal_nul_is_a_runtime_value_error() {
+    if skip_without_intl("test_review_locale_literal_nul_is_a_runtime_value_error") { return; }
+    let out = compile_and_run(
+        r#"<?php
+try { locale_get_region("a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_set_default("a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_get_display_name("en", "a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_filter_matches("a\0b", "en"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_lookup(["en"], "a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+echo "done\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "locale_get_region(): Argument #1 ($locale) must not contain any null bytes\n\
+locale_set_default(): Argument #1 ($locale) must not contain any null bytes\n\
+locale_get_display_name(): Argument #2 ($displayLocale) must not contain any null bytes\n\
+locale_filter_matches(): Argument #1 ($languageTag) must not contain any null bytes\n\
+locale_lookup(): Argument #2 ($locale) must not contain any null bytes\n\
+done\n"
+    );
+}
