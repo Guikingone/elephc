@@ -168,18 +168,24 @@ var_dump(INI_ALTER("include_path", "/m"), \get_include_path());
     );
 }
 
-/// Verifies the injected `ini_alter()` keeps PHP's signature: a missing or surplus argument and
-/// an array option fail to compile. Through the CLI, whose pipeline declares the wrapper's helpers.
+/// Verifies the injected `ini_alter()` keeps PHP's signature: a missing or surplus argument fails
+/// to compile (through the CLI, whose pipeline declares the wrapper's helpers) and an array option
+/// throws php's `TypeError` at run time, as `php -n` does.
 #[test]
 fn test_core_ini_config_ini_alter_argument_errors() {
     for (call, expected) in [
         ("ini_alter(\"include_path\")", "expects 2 arguments, got 1"),
         ("ini_alter(\"include_path\", \"a\", \"b\")", "expects 2 arguments, got 3"),
-        ("ini_alter([], \"x\")", "parameter $option expects string"),
     ] {
         let error = compile_cli_file_with_flags_expect_failure(&format!("<?php {call};\n"), &[]);
         assert!(error.contains("ini_alter") && error.contains(expected), "{call}: {error}");
     }
+    let out = compile_and_run(
+        r#"<?php
+try { ini_alter([], "x"); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "ini_alter(): Argument #1 ($option) must be of type string, array given\n");
 }
 
 /// Verifies `ini_parse_quantity()` against PHP 8.5.10 on every branch of php-src's parser:

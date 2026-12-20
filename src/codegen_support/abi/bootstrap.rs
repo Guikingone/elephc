@@ -279,6 +279,8 @@ pub fn emit_exit_code_helper(emitter: &mut Emitter) {
         (super::super::platform::Platform::MacOS, Arch::AArch64)
         | (super::super::platform::Platform::Linux, Arch::AArch64) => {
             emitter.instruction("mov x19, x0");                                 // stash the exit code in a callee-saved register (this path never returns)
+            emitter.instruction("mov x0, #0");                                  // do not force a drain already in progress
+            emitter.instruction("bl __rt_shutdown_hook");                       // run the register_shutdown_function() callbacks once, before the output buffers flush
             emitter.instruction("bl __rt_ob_flush_all");                        // drain still-active output buffers to stdout before terminating
             emitter.instruction("mov x0, x19");                                 // the exit hook is told the exit status (review: it was told whatever the flush left)
             emitter.instruction("bl __rt_run_exit_hook");                       // the hook the program's entry published, if any: this helper lives in a runtime object shared by programs with and without hosted extensions
@@ -288,6 +290,8 @@ pub fn emit_exit_code_helper(emitter: &mut Emitter) {
         (super::super::platform::Platform::Linux, Arch::X86_64) => {
             emitter.instruction("mov rbx, rdi");                                // stash the exit code in a callee-saved register (this path never returns)
             emitter.instruction("and rsp, -16");                                // realign the stack for the flush call (this path never returns)
+            emitter.instruction("xor edi, edi");                                // do not force a drain already in progress
+            emitter.instruction("call __rt_shutdown_hook");                     // run the register_shutdown_function() callbacks once, before the output buffers flush
             emitter.instruction("call __rt_ob_flush_all");                      // drain still-active output buffers to stdout before terminating
             emitter.instruction("mov edi, ebx");                                // the exit hook is told the exit status (review: it was told whatever the flush left)
             emitter.instruction("call __rt_run_exit_hook");                     // the hook the program's entry published, if any: this helper lives in a runtime object shared by programs with and without hosted extensions
