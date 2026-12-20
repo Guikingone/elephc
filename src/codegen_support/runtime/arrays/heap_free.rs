@@ -375,19 +375,28 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("ret");                                                 // return without freeing
 }
 
-/// Emits the `__rt_heap_free` fast path: a plain, small, non-tail block freed outside heap-debug
-/// and the web guard is retired and parked in its size-class bin in one straight sequence.
+/// Emits the `__rt_heap_free` fast path: a plain small non-tail block freed outside heap-debug is
+/// retired and parked in its size-class bin in one straight sequence. The web guard's
+/// live-base check is part of it, and objects take it while no PHP handle is bound to them.
 ///
-/// Every condition it does not model (object handles, string identity, reference-cell canaries,
-/// bump-tail trimming, larger blocks, heap-debug, the web guard) branches to
+/// Every condition it does not model (bound object handles, string identity, reference-cell
+/// canaries, bump-tail blocks, larger blocks, heap-debug) branches to
 /// `__rt_heap_free_slow` before anything is mutated, so the full path sees the same state.
 /// Entry state: `x0` payload, `x9` header, `x11` payload size, `x16` heap base, `x17` heap end.
 fn emit_heap_free_fast_path_aarch64(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("ldrb w13, [x0, #-8]");                                 // x13 = heap kind byte
-    emitter.instruction("cmp w13, #4");                                         // plain objects own a PHP handle: the full path releases it
-    emitter.instruction("b.eq __rt_heap_free_slow");                            // take the full path for objects
+    emitter.instruction("cmp w13, #4");                                         // plain objects own a PHP handle
+    emitter.instruction("b.eq __rt_heap_free_fast_object");                     // probe the handle side table
     emitter.instruction("cmp w13, #6");                                         // throwables own a handle too
-    emitter.instruction("b.eq __rt_heap_free_slow");                            // take the full path for throwables
+    emitter.instruction("b.ne __rt_heap_free_fast_kind_done");                  // every other kind has no handle to release
+    emitter.label("__rt_heap_free_fast_object");
+    emitter.instruction("sub x10, x0, x16");                                    // payload offset from the heap base
+    emitter.instruction("lsr x10, x10, #4");                                    // object-handle granule index
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x14", "_obj_handle_index");
+    emitter.instruction("ldr w14, [x14, x10, lsl #2]");                         // handle bound to this allocation granule
+    emitter.instruction("cbnz w14, __rt_heap_free_slow");                       // a live handle needs the full release path
+    emitter.instruction("ldrb w13, [x0, #-8]");                                 // reload the kind byte the probe clobbered
+    emitter.label("__rt_heap_free_fast_kind_done");
     emitter.instruction(&format!("cmp w13, #{REFERENCE_CELL_HEAP_KIND}"));      // reference cells carry an address canary to retire
     emitter.instruction("b.eq __rt_heap_free_slow");                            // take the full path for reference cells
     if mbstring {
@@ -395,11 +404,11 @@ fn emit_heap_free_fast_path_aarch64(emitter: &mut Emitter, mbstring: bool) {
         emitter.instruction(&format!("tst w13, #{}", crate::codegen_support::sentinels::MBSTRING_IDENTITY_TRACKED));// does this allocation carry native string identity metadata?
         emitter.instruction("b.ne __rt_heap_free_slow");                        // retire the identity through the full path
     }
-    emitter.instruction(&format!("cmp x11, #{}", HEAP_BIN_MAX));                // does this payload have an exact size-class bin?
-    emitter.instruction("b.hi __rt_heap_free_slow");                            // larger blocks join the ordered coalescing list
     emitter.instruction("add x12, x0, x11");                                    // x12 = payload end address
     emitter.instruction("cmp x12, x17");                                        // does the block end at the bump frontier?
     emitter.instruction("b.eq __rt_heap_free_slow");                            // tail blocks shrink the bump pointer through the full path
+    emitter.instruction(&format!("cmp x11, #{}", HEAP_BIN_MAX));                // does this payload have an exact size-class bin?
+    emitter.instruction("b.hi __rt_heap_free_slow");                            // larger blocks join the ordered coalescing list
     crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_heap_debug_enabled");
     emitter.instruction("ldr x10, [x10]");                                      // is heap-debug mode active?
     emitter.instruction("cbnz x10, __rt_heap_free_slow");                       // heap-debug keeps its owner checks, poisoning and bin marks
@@ -455,10 +464,6 @@ fn emit_heap_free_fast_path_x86_64(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction(&format!("cmp r11d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32));// does this payload belong to the x86_64 heap runtime?
     emitter.instruction("jne __rt_heap_free_slow");                             // foreign pointers take the full path's silent ignore
     emitter.instruction("movzx r11d, r10b");                                    // r11 = heap kind byte
-    emitter.instruction("cmp r11d, 4");                                         // plain objects own a PHP handle: the full path releases it
-    emitter.instruction("je __rt_heap_free_slow");                              // take the full path for objects
-    emitter.instruction("cmp r11d, 6");                                         // throwables own a handle too
-    emitter.instruction("je __rt_heap_free_slow");                              // take the full path for throwables
     emitter.instruction(&format!("cmp r11d, {REFERENCE_CELL_HEAP_KIND}"));      // reference cells carry an address canary to retire
     emitter.instruction("je __rt_heap_free_slow");                              // take the full path for reference cells
     if mbstring {
@@ -466,8 +471,6 @@ fn emit_heap_free_fast_path_x86_64(emitter: &mut Emitter, mbstring: bool) {
         emitter.instruction("jnz __rt_heap_free_slow");                         // retire the identity through the full path
     }
     emitter.instruction("mov r11d, DWORD PTR [rax - 16]");                      // r11 = block payload size
-    emitter.instruction(&format!("cmp r11, {}", HEAP_BIN_MAX));                 // does this payload have an exact size-class bin?
-    emitter.instruction("ja __rt_heap_free_slow");                              // larger blocks join the ordered coalescing list
     crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_buf");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_off");
     emitter.instruction("mov rcx, QWORD PTR [r9]");                             // rcx = current bump offset
@@ -475,6 +478,20 @@ fn emit_heap_free_fast_path_x86_64(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("lea rdx, [rax + r11]");                                // rdx = payload end address
     emitter.instruction("cmp rdx, rcx");                                        // does the block end at the bump frontier?
     emitter.instruction("je __rt_heap_free_slow");                              // tail blocks shrink the bump pointer through the full path
+    emitter.instruction(&format!("cmp r11, {}", HEAP_BIN_MAX));                 // does this payload have an exact size-class bin?
+    emitter.instruction("ja __rt_heap_free_slow");                              // larger blocks join the ordered coalescing list
+    emitter.instruction("cmp r10b, 4");                                         // plain objects own a PHP handle
+    emitter.instruction("je __rt_heap_free_fast_object");                       // probe the handle side table
+    emitter.instruction("cmp r10b, 6");                                         // throwables own a handle too
+    emitter.instruction("jne __rt_heap_free_fast_kind_done");                   // every other kind has no handle to release
+    emitter.label("__rt_heap_free_fast_object");
+    emitter.instruction("mov rdx, rax");                                        // copy the payload before deriving its heap granule
+    emitter.instruction("sub rdx, r8");                                         // heap-relative byte offset
+    emitter.instruction("shr rdx, 4");                                          // object-handle granule index
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_obj_handle_index");
+    emitter.instruction("cmp DWORD PTR [r9 + rdx * 4], 0");                     // handle bound to this allocation granule
+    emitter.instruction("jne __rt_heap_free_slow");                             // a live handle needs the full release path
+    emitter.label("__rt_heap_free_fast_kind_done");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_debug_enabled");
     emitter.instruction("cmp QWORD PTR [r9], 0");                               // is heap-debug mode active?
     emitter.instruction("jne __rt_heap_free_slow");                             // heap-debug keeps its owner checks, poisoning and bin marks
