@@ -72,6 +72,11 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("cmp x12, x17");                                        // would the candidate payload overrun the live heap?
     emitter.instruction("b.hi __rt_heap_free_done");                            // yes — reject the invalid block before free-list insertion
 
+    if !eval_bridge {
+        emit_heap_free_fast_path_aarch64(emitter, mbstring);
+    } else {
+        emitter.label("__rt_heap_free_slow");
+    }
     super::heap_live_bases::emit_free_guard(emitter);
 
     // -- return this block's PHP object handle to the pool before the storage goes --
@@ -370,6 +375,154 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("ret");                                                 // return without freeing
 }
 
+/// Emits the `__rt_heap_free` fast path: a plain, small, non-tail block freed outside heap-debug
+/// and the web guard is retired and parked in its size-class bin in one straight sequence.
+///
+/// Every condition it does not model (object handles, string identity, reference-cell canaries,
+/// bump-tail trimming, larger blocks, heap-debug, the web guard) branches to
+/// `__rt_heap_free_slow` before anything is mutated, so the full path sees the same state.
+/// Entry state: `x0` payload, `x9` header, `x11` payload size, `x16` heap base, `x17` heap end.
+fn emit_heap_free_fast_path_aarch64(emitter: &mut Emitter, mbstring: bool) {
+    emitter.instruction("ldrb w13, [x0, #-8]");                                 // x13 = heap kind byte
+    emitter.instruction("cmp w13, #4");                                         // plain objects own a PHP handle: the full path releases it
+    emitter.instruction("b.eq __rt_heap_free_slow");                            // take the full path for objects
+    emitter.instruction("cmp w13, #6");                                         // throwables own a handle too
+    emitter.instruction("b.eq __rt_heap_free_slow");                            // take the full path for throwables
+    emitter.instruction(&format!("cmp w13, #{REFERENCE_CELL_HEAP_KIND}"));      // reference cells carry an address canary to retire
+    emitter.instruction("b.eq __rt_heap_free_slow");                            // take the full path for reference cells
+    if mbstring {
+        emitter.instruction("ldr w13, [x0, #-8]");                              // reload the kind word with its identity flag
+        emitter.instruction(&format!("tst w13, #{}", crate::codegen_support::sentinels::MBSTRING_IDENTITY_TRACKED));// does this allocation carry native string identity metadata?
+        emitter.instruction("b.ne __rt_heap_free_slow");                        // retire the identity through the full path
+    }
+    emitter.instruction(&format!("cmp x11, #{}", HEAP_BIN_MAX));                // does this payload have an exact size-class bin?
+    emitter.instruction("b.hi __rt_heap_free_slow");                            // larger blocks join the ordered coalescing list
+    emitter.instruction("add x12, x0, x11");                                    // x12 = payload end address
+    emitter.instruction("cmp x12, x17");                                        // does the block end at the bump frontier?
+    emitter.instruction("b.eq __rt_heap_free_slow");                            // tail blocks shrink the bump pointer through the full path
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_heap_debug_enabled");
+    emitter.instruction("ldr x10, [x10]");                                      // is heap-debug mode active?
+    emitter.instruction("cbnz x10, __rt_heap_free_slow");                       // heap-debug keeps its owner checks, poisoning and bin marks
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_web_heap_guard_enabled");
+    emitter.instruction("ldr x10, [x10]");                                      // x10 = web guard flag (a plain load keeps the header pointer in x9, unlike the folded loader)
+    // -- retire the exact payload base in the live-base bitmap (x10 = web guard flag) --
+    emitter.instruction("sub x13, x0, x16");                                    // payload offset from the heap base
+    emitter.instruction("cbz x10, __rt_heap_free_fast_aligned");                // CLI frees do not validate the base
+    emitter.instruction("tst x13, #7");                                         // the web guard requires an exact aligned payload base
+    emitter.instruction("b.ne __rt_heap_free_slow");                            // let the full path report the interior pointer
+    emitter.label("__rt_heap_free_fast_aligned");
+    emitter.instruction("lsr x14, x13, #6");                                    // select one bitmap byte for each 64 heap bytes
+    emitter.instruction("ubfx x13, x13, #3, #3");                               // select the payload-base bit within that byte
+    emitter.instruction("mov w15, #1");                                         // begin with the low bit set
+    emitter.instruction("lsl w15, w15, w13");                                   // move the marker to this payload's granule bit
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_heap_live_bases");
+    emitter.instruction("ldrb w13, [x12, x14]");                                // load the bitmap byte that owns this payload base
+    emitter.instruction("cbz x10, __rt_heap_free_fast_clear");                  // CLI frees clear the bit without checking it
+    emitter.instruction("tst w13, w15");                                        // the web guard requires a still-live allocation
+    emitter.instruction("b.eq __rt_heap_free_slow");                            // let the full path report the duplicate free
+    emitter.label("__rt_heap_free_fast_clear");
+    emitter.instruction("bic w13, w13, w15");                                   // clear the marker before the storage can be reused
+    emitter.instruction("strb w13, [x12, x14]");                                // publish the updated side-table byte
+    // -- book the free and park the block at the head of its size-class bin --
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x13", "_gc_live");
+    emitter.instruction("ldr x14, [x13]");                                      // load current live bytes
+    emitter.instruction("add x15, x11, #16");                                   // freed block footprint including its header
+    emitter.instruction("sub x14, x14, x15");                                   // subtract the freed footprint from the live-byte total
+    emitter.instruction("str x14, [x13]");                                      // store updated live bytes
+    emitter.instruction("ldr x14, [x13, #24]");                                 // load the gc_frees counter (block offset 24)
+    emitter.instruction("add x14, x14, #1");                                    // count this released heap block
+    emitter.instruction("str x14, [x13, #24]");                                 // store the updated free counter
+    emitter.instruction("stp x11, xzr, [x9]");                                  // keep the size, clear the refcount and the heap kind in one store
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_heap_small_bins");
+    emitter.instruction("add x10, x10, x11");                                   // the head for payload n lives at offset n - 8
+    emitter.instruction("sub x10, x10, #8");                                    // x10 = address of this size class's bin head
+    emitter.instruction("ldr x12, [x10]");                                      // x12 = current small-bin head before insertion
+    emitter.instruction("str x12, [x9, #16]");                                  // cached_block->next = previous small-bin head
+    emitter.instruction("str x9, [x10]");                                       // publish the freed block as the new head of the selected bin
+    emitter.instruction("ret");                                                 // return to caller
+    emitter.label("__rt_heap_free_slow");
+}
+
+/// Emits the x86_64 `__rt_heap_free` fast path; see the AArch64 twin for the contract.
+///
+/// Entry state: `rax` payload. It validates the heap marker like the full path, then models a
+/// plain small non-tail block outside heap-debug and the web guard, and branches to
+/// `__rt_heap_free_slow` (before any mutation) for everything else.
+fn emit_heap_free_fast_path_x86_64(emitter: &mut Emitter, mbstring: bool) {
+    emitter.instruction("mov r10, QWORD PTR [rax - 8]");                        // r10 = stamped heap kind word
+    emitter.instruction("mov r11, r10");                                        // keep the kind word while isolating the ownership marker
+    emitter.instruction("shr r11, 32");                                         // isolate the high-word heap marker
+    emitter.instruction(&format!("cmp r11d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32));// does this payload belong to the x86_64 heap runtime?
+    emitter.instruction("jne __rt_heap_free_slow");                             // foreign pointers take the full path's silent ignore
+    emitter.instruction("movzx r11d, r10b");                                    // r11 = heap kind byte
+    emitter.instruction("cmp r11d, 4");                                         // plain objects own a PHP handle: the full path releases it
+    emitter.instruction("je __rt_heap_free_slow");                              // take the full path for objects
+    emitter.instruction("cmp r11d, 6");                                         // throwables own a handle too
+    emitter.instruction("je __rt_heap_free_slow");                              // take the full path for throwables
+    emitter.instruction(&format!("cmp r11d, {REFERENCE_CELL_HEAP_KIND}"));      // reference cells carry an address canary to retire
+    emitter.instruction("je __rt_heap_free_slow");                              // take the full path for reference cells
+    if mbstring {
+        emitter.instruction(&format!("test r10d, 0x{:x}", crate::codegen_support::sentinels::MBSTRING_IDENTITY_TRACKED));// does this allocation carry native string identity metadata?
+        emitter.instruction("jnz __rt_heap_free_slow");                         // retire the identity through the full path
+    }
+    emitter.instruction("mov r11d, DWORD PTR [rax - 16]");                      // r11 = block payload size
+    emitter.instruction(&format!("cmp r11, {}", HEAP_BIN_MAX));                 // does this payload have an exact size-class bin?
+    emitter.instruction("ja __rt_heap_free_slow");                              // larger blocks join the ordered coalescing list
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_buf");
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_off");
+    emitter.instruction("mov rcx, QWORD PTR [r9]");                             // rcx = current bump offset
+    emitter.instruction("add rcx, r8");                                         // rcx = heap end address
+    emitter.instruction("lea rdx, [rax + r11]");                                // rdx = payload end address
+    emitter.instruction("cmp rdx, rcx");                                        // does the block end at the bump frontier?
+    emitter.instruction("je __rt_heap_free_slow");                              // tail blocks shrink the bump pointer through the full path
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_debug_enabled");
+    emitter.instruction("cmp QWORD PTR [r9], 0");                               // is heap-debug mode active?
+    emitter.instruction("jne __rt_heap_free_slow");                             // heap-debug keeps its owner checks, poisoning and bin marks
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r10", "_web_heap_guard_enabled", 0);
+    // -- retire the exact payload base in the live-base bitmap when it lies in the heap (r10 = web guard flag) --
+    emitter.instruction("mov rdx, rax");                                        // copy the payload before deriving its heap-relative offset
+    emitter.instruction("sub rdx, r8");                                         // payload offset from the heap base
+    emitter.instruction("cmp rdx, 16");                                         // is the payload at or past the first managed payload?
+    emitter.instruction("jb __rt_heap_free_fast_base_done");                    // foreign pointers stay out of the side table
+    emitter.instruction("cmp rax, rcx");                                        // is the payload inside the live heap extent?
+    emitter.instruction("jae __rt_heap_free_fast_base_done");                   // never index the bitmap with a pointer past the heap end
+    emitter.instruction("test r10, r10");                                       // is the web guard active?
+    emitter.instruction("jz __rt_heap_free_fast_aligned");                      // CLI frees do not validate the base
+    emitter.instruction("test dl, 7");                                          // the web guard requires an exact aligned payload base
+    emitter.instruction("jnz __rt_heap_free_slow");                             // let the full path report the interior pointer
+    emitter.label("__rt_heap_free_fast_aligned");
+    emitter.instruction("mov rcx, rdx");                                        // preserve the offset for the granule-bit calculation
+    emitter.instruction("shr rdx, 6");                                          // select one bitmap byte for each 64 heap bytes
+    emitter.instruction("shr rcx, 3");                                          // convert the byte offset to its 8-byte granule index
+    emitter.instruction("and ecx, 7");                                          // select the payload-base bit within that byte
+    emitter.instruction("mov r9d, 1");                                          // begin with the low bit set
+    emitter.instruction("shl r9d, cl");                                         // move the marker to this payload's granule bit
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_live_bases");
+    emitter.instruction("test r10, r10");                                       // is the web guard active?
+    emitter.instruction("jz __rt_heap_free_fast_clear");                        // CLI frees clear the bit without checking it
+    emitter.instruction("test BYTE PTR [r8 + rdx], r9b");                       // the web guard requires a still-live allocation
+    emitter.instruction("jz __rt_heap_free_slow");                              // let the full path report the duplicate free
+    emitter.label("__rt_heap_free_fast_clear");
+    emitter.instruction("not r9d");                                             // invert the one-bit mask for clearing
+    emitter.instruction("and BYTE PTR [r8 + rdx], r9b");                        // retire this base before allocator reuse
+    emitter.label("__rt_heap_free_fast_base_done");
+    // -- book the free and park the block at the head of its size-class bin --
+    emitter.instruction("lea r9, [rax - 16]");                                  // r9 = internal block header address
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_gc_live");
+    emitter.instruction("lea rcx, [r11 + 16]");                                 // freed block footprint including its header
+    emitter.instruction("sub QWORD PTR [r8], rcx");                             // subtract the footprint from the live-byte count
+    emitter.instruction("inc QWORD PTR [r8 + 24]");                             // count this released heap block in gc_frees (block offset 24)
+    emitter.instruction("mov DWORD PTR [r9 + 4], 0");                           // clear the live refcount while the block sits in its bin
+    emitter.instruction("mov QWORD PTR [r9 + 8], 0");                           // clear the heap kind so the free block does not look like a typed payload
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_small_bins");
+    emitter.instruction("lea r10, [r10 + r11 - 8]");                            // r10 = this size class's bin head (payload n at offset n - 8)
+    emitter.instruction("mov rdx, QWORD PTR [r10]");                            // load the previous cached head for this size class
+    emitter.instruction("mov QWORD PTR [r9 + 16], rdx");                        // splice the freed block onto the front of the chain
+    emitter.instruction("mov QWORD PTR [r10], r9");                             // publish the freed block as the new small-bin head
+    emitter.instruction("ret");                                                 // return to caller
+    emitter.label("__rt_heap_free_slow");
+}
+
 /// Emits the x86_64-specific portion of `__rt_heap_free` and `__rt_heap_free_safe`.
 ///
 /// Mirrors the ARM64 `emit_heap_free` logic for the x86_64 SYSV ABI:
@@ -391,6 +544,11 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
 
     emitter.instruction("test rax, rax");                                       // ignore null pointers so the x86_64 heap runtime matches the shared heap_free contract
     emitter.instruction("jz __rt_heap_free_done");                              // null payloads do not own heap storage and therefore need no release work
+    if !eval_bridge {
+        emit_heap_free_fast_path_x86_64(emitter, mbstring);
+    } else {
+        emitter.label("__rt_heap_free_slow");
+    }
     super::heap_live_bases::emit_free_guard(emitter);
     crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_debug_enabled");
     emitter.instruction("mov r8, QWORD PTR [r8]");                              // load the heap-debug enabled flag before mutating free-list state
@@ -859,7 +1017,8 @@ mod tests {
                     } else { "je __rt_heap_free_mbstring_done" }).unwrap();
                     let call = output.find("__rt_mbstring_ini_forget").unwrap();
                     let done = output.find("__rt_heap_free_mbstring_done:").unwrap();
-                    let clear = output.find(if target.arch == Arch::AArch64 {
+                    // The fast path clears the kind earlier; the full path's clear follows the callbacks.
+                    let clear = done + output[done..].find(if target.arch == Arch::AArch64 {
                         "str xzr, [x9, #8]"
                     } else { "mov QWORD PTR [r9 + 8], 0" }).unwrap();
                     assert!(guard < call && call < done && done < clear, "{name}, PIC {pic}");
