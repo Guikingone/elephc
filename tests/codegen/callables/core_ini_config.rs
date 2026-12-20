@@ -361,6 +361,8 @@ echo error_get_last()["message"], "\n";
 /// compiled program's `include_path`.
 #[test]
 fn test_core_ini_config_runs_inside_eval() {
+    // The fixture evals source fragments that only the interpreter runs.
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 set_error_handler(function ($no, $str) { echo $str, "\n"; return true; });

@@ -205,6 +205,8 @@ var_dump($d('strtoupper', "abc"));
 /// A function called from a literal `eval` fragment receives a callback nothing else sees.
 #[test]
 fn test_function_called_from_a_literal_eval_fragment() {
+    // The fixture evals source fragments that only the interpreter runs.
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function ev(callable $f): void { $r = $f(); echo var_export($r, true), "\n"; }

@@ -111,6 +111,8 @@ var_dump(@$f("dynamic"));
 /// record carries the site elephc displays.
 #[test]
 fn test_core_last_error_records_eval_diagnostics() {
+    // The fixture evals source fragments that only the interpreter runs.
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 error_reporting(0);
