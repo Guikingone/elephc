@@ -980,7 +980,10 @@ def resolve_non_registry_lowering(
                 f"comment) — falling back to another area's prelude would publish a page "
                 f"pointing at the wrong file with the wrong prose."
             ) from None
-        lowering.sig_file = contract_catalog_file(repo, read, sig_file, canonical)
+        # The area's aggregator is narrowed to one file only when the matching home does not
+        # name its own signature file (the fileinfo and var_export homes live in `io`, but their
+        # contracts are in `catalog_surfaces.rs`, which the aggregator never declares).
+        home_sig_file = False
         prelude, label, match = None, None, None
         codegen_function = canonical
         for candidate, candidate_label, *candidate_sig_file in homes:
@@ -994,7 +997,10 @@ def resolve_non_registry_lowering(
                     lowering.sig_file = contract_catalog_file(
                         repo, read, candidate_sig_file[0], canonical
                     )
+                    home_sig_file = True
                 break
+        if not home_sig_file:
+            lowering.sig_file = contract_catalog_file(repo, read, sig_file, canonical)
         if match is None and module == "pgsql" and deprecated:
             # Legacy spellings clone the canonical declaration. The same contract
             # deprecation message selects the target in add_aliases().
