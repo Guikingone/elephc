@@ -19,7 +19,6 @@ use crate::support::*;
 /// Adopted boxes stay balanced through the shared helper on success and when `__set` throws.
 #[test]
 fn test_shared_literal_write_adopts_owned_boxes_through_throws() {
-    let _eval = with_eval();
     if skip_without_xml_native("test_shared_literal_write_adopts_owned_boxes_through_throws") { return; }
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 class AdoptBlock { public mixed $innerHTML = ''; }
@@ -67,14 +66,12 @@ adopt_run();
 /// The adopting body keeps the same balance without EIR optimization.
 #[test]
 fn test_shared_literal_write_adopts_owned_boxes_through_throws_no_ir_opt() {
-    let _eval = with_eval();
     without_ir_opt(test_shared_literal_write_adopts_owned_boxes_through_throws);
 }
 
 /// The adopting body publishes the box before an overwritten value's destructor throws.
 #[test]
 fn test_shared_literal_write_adopts_through_a_throwing_destructor() {
-    let _eval = with_eval();
     if skip_without_xml_native("test_shared_literal_write_adopts_through_a_throwing_destructor") { return; }
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 class AdoptBlock { public mixed $innerHTML = ''; }
@@ -148,7 +145,6 @@ const UNSTORED_STDOUT: &str = "xml\nCannot access private property UnstoredPriva
 /// and dispatch miss.
 #[test]
 fn test_adopted_box_is_retired_when_the_write_stores_nothing() {
-    let _eval = with_eval();
     if skip_without_xml_native("test_adopted_box_is_retired_when_the_write_stores_nothing") { return; }
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(UNSTORED_WRITES);
     assert!(out.success, "{}", out.stderr);
@@ -160,7 +156,6 @@ fn test_adopted_box_is_retired_when_the_write_stores_nothing() {
 /// The non-storing writes keep the same balance without EIR optimization.
 #[test]
 fn test_adopted_box_is_retired_when_the_write_stores_nothing_no_ir_opt() {
-    let _eval = with_eval();
     without_ir_opt(test_adopted_box_is_retired_when_the_write_stores_nothing);
 }
 

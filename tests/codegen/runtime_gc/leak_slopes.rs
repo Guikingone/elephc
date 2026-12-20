@@ -689,7 +689,6 @@ echo $total, "\n";
 /// subclass must still be retained and released with its owner.
 #[test]
 fn test_exception_subclass_parent_constructor_releases_the_default_previous() {
-    let _eval = with_eval();
     assert_no_leak_slope(
         r#"<?php
 class E extends Exception {

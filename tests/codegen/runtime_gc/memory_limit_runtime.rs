@@ -151,7 +151,6 @@ echo "not reached\n";
 /// exits 255 instead of the reserved-arena overflow diagnostic.
 #[test]
 fn test_string_growth_above_memory_limit_uses_allowed_memory_fatal() {
-    let _eval = with_eval();
     let source = r#"<?php
 $s = str_repeat("a", 3 * 1024 * 1024);
 echo strlen($s), "\n";

@@ -39,7 +39,6 @@ unset($source);
 /// Runtime predicate operand ownership is independent of EIR optimization.
 #[test]
 fn test_instanceof_opaque_eval_temporary_operands_release_no_ir_opt_bundle() {
-    let _eval = with_eval();
     without_ir_opt(test_instanceof_opaque_eval_temporary_operands_release_bundle);
 }
 

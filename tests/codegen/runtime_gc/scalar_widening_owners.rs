@@ -34,7 +34,6 @@ unset($source);
 /// Scalar retirement before eval boxing also holds without EIR optimization.
 #[test]
 fn test_future_eval_boxing_releases_earlier_scalar_owners_no_ir_opt() {
-    let _eval = with_eval();
     without_ir_opt(test_future_eval_boxing_releases_earlier_scalar_owners);
 }
 
