@@ -11,7 +11,7 @@
 //! - Request environment population follows source/autoload demand; bootstrap keeps its full copy.
 
 use crate::parser::ast::{CType, Program, Stmt, StmtKind};
-use crate::synthetic_class::{e_bool, e_call, e_static_call, e_var, extern_fn, function, s_expr};
+use crate::synthetic_class::{e_bool, e_call, e_static_call, e_var, extern_fn, function, s_assign, s_expr};
 use super::PhpVersion;
 
 /// Names of the three generated no-argument C-compatible lifecycle callbacks.
@@ -181,8 +181,12 @@ pub fn wrap_bootstrap(program: Program) -> Program {
         executable.push(s_expr(e_call("elephc_web_application_commit_bootstrap", vec![])));
         executable.push(s_expr(e_static_call("Elephc\\Web\\Worker", "completeBootstrap", vec![])));
         executable.push(s_expr(e_call("elephc_web_application_cache_roots", vec![])));
-        // Capture the boot-time `$_ENV` (entry `putenv()` calls included) as the shared
-        // per-request template, so `__elephc_web_prepare_request` restores it copy-on-write.
+        // Capture the boot-time process environment (entry `putenv()` calls included) as the
+        // shared per-request template, so `__elephc_web_prepare_request` restores it
+        // copy-on-write.
+        if declares_function(&declarations, ENV_SNAPSHOT) {
+            executable.push(s_assign("_ENV", e_call(ENV_SNAPSHOT, vec![])));
+        }
         executable.push(s_expr(e_call("elephc_web_env_capture", vec![])));
     }
     let mut wrapper: Stmt = crate::name_resolver::resolve(vec![super::web_wrap_stmt()])
@@ -192,4 +196,16 @@ pub fn wrap_bootstrap(program: Program) -> Program {
     *try_body = executable;
     declarations.push(wrapper);
     declarations
+}
+
+/// Request-prelude function building `$_ENV` from the live process environment.
+pub(crate) const ENV_SNAPSHOT: &str = "__elephc_web_env_snapshot";
+
+/// Returns whether the program declares the global function `name` (also inside synthetic wrappers).
+pub(crate) fn declares_function(program: &[Stmt], name: &str) -> bool {
+    program.iter().any(|stmt| match &stmt.kind {
+        StmtKind::FunctionDecl { name: declared, .. } => declared == name,
+        StmtKind::Synthetic(stmts) => declares_function(stmts, name),
+        _ => false,
+    })
 }

@@ -47,7 +47,7 @@ fn prologue_lands_on_implementors_only() {
             final class C { public function run(): int { return 3; } }
         }";
     let mut program = parse(source);
-    program.extend(declarations());
+    program.extend(declarations(false));
     let resolved = crate::name_resolver::resolve(program).expect("resolves");
     let rewritten = intercept_runs(resolved);
     let mut guarded = Vec::new();

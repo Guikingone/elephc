@@ -23,7 +23,7 @@ use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
 use crate::parser::ast::{ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
     class, e_bool, e_call, e_int, e_method_call, e_new, e_static_call, e_this, e_this_prop, e_var,
-    function, internal_declarations, method, s_expr, s_if, s_namespace, s_prop_assign, s_return,
+    function, internal_declarations, s_assign, method, s_expr, s_if, s_namespace, s_prop_assign, s_return,
     s_try, t_bool, t_class,
 };
 
@@ -84,17 +84,19 @@ fn declared_after_namespace_statement(program: &[Stmt]) -> bool {
 
 /// Appends the interception declarations (hoistable) to `program`.
 pub(crate) fn inject(mut program: Program) -> Program {
-    program.extend(declarations());
+    // The request prelude's environment snapshot exists only when requests observe `$_ENV`.
+    let snapshot = super::application::declares_function(&program, super::application::ENV_SNAPSHOT);
+    program.extend(declarations(snapshot));
     program
 }
 
 /// Builds the worker application wrapper, the interception and the commit functions.
-pub(crate) fn declarations() -> Program {
+pub(crate) fn declarations(env_snapshot: bool) -> Program {
     internal_declarations(|| {
         vec![
             s_namespace("Elephc\\Web", vec![application_class()]),
             intercept_function(),
-            commit_function(),
+            commit_function(env_snapshot),
         ]
     })
 }
@@ -152,10 +154,14 @@ fn intercept_function() -> Stmt {
 }
 
 /// `__elephc_web_runner_commit()`: the bootstrap's closing statements, run at most once.
-fn commit_function() -> Stmt {
-    function(COMMIT)
-        .returns(t_class("void"))
-        .body(vec![
+fn commit_function(env_snapshot: bool) -> Stmt {
+    let mut capture = Vec::new();
+    if env_snapshot {
+        // The template is the process environment, not whatever the entry wrote into `$_ENV`.
+        capture.push(s_assign("_ENV", e_call(&format!("\\{}", super::application::ENV_SNAPSHOT), vec![])));
+    }
+    capture.push(s_expr(e_call("\\elephc_web_env_capture", vec![])));
+    let mut body = vec![
             s_if(
                 crate::synthetic_class::e_binop(
                     e_call("\\elephc_web_application_phase", vec![]),
@@ -169,9 +175,9 @@ fn commit_function() -> Stmt {
             s_expr(e_call("\\elephc_web_application_commit_bootstrap", vec![])),
             s_expr(e_static_call("\\Elephc\\Web\\Worker", "completeBootstrap", vec![])),
             s_expr(e_call("\\elephc_web_application_cache_roots", vec![])),
-            s_expr(e_call("\\elephc_web_env_capture", vec![])),
-        ])
-        .build()
+        ];
+    body.extend(capture);
+    function(COMMIT).returns(t_class("void")).body(body).build()
 }
 
 /// Returns whether the flattened program carries the interception declarations.
