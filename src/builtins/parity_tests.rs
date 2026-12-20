@@ -194,7 +194,6 @@ fn injected_prelude_programs() -> Vec<(&'static str, crate::parser::ast::Program
         ("dynamic_define_prelude", crate::dynamic_define_prelude::declarations()),
         ("preg_array_prelude", crate::preg_array_prelude::declarations()),
         ("parse_ini_prelude", crate::parse_ini_prelude::declarations()),
-        ("array_edge_prelude", crate::array_edge_prelude::declarations()),
         ("array_gradual_prelude", crate::array_gradual_prelude::declarations()),
         ("array_ucompare_prelude", crate::array_ucompare_prelude::declarations()),
     ];
@@ -323,6 +322,78 @@ const PRELUDE_SHADOWED_REGISTRY_BUILTINS: &[(&str, &str)] = &[(
     "error_log",
     "the registry builtin (`src/builtins/system/error_log.rs` + `__rt_error_log`) writes the      message to stderr and ignores `$message_type`, which is right for the one-argument call      and wrong for every other. `crate::error_handling_prelude` declares a PHP `error_log()`      that implements PHP's `message_type` routing (mail/file/SAPI) on top of it and shadows      the builtin — in BOTH SAPIs now (it used to be `--web` only, so a CLI      `error_log($m, 3, $file)` logged to the console), and pay-for-use: a program that never      spells `error_log` keeps the direct runtime call. `Implemented(Registry)` is the route      every compile has; the prelude one is added by the injection gate.",
 ),
+    (
+        "array_diff_uassoc",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
+    (
+        "array_diff_ukey",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
+    (
+        "array_intersect_uassoc",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
+    (
+        "array_intersect_ukey",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
+    (
+        "array_udiff_assoc",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
+    (
+        "array_udiff_uassoc",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
+    (
+        "array_uintersect_assoc",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
+    (
+        "array_uintersect_uassoc",
+        "the contract routes the family through the registry builtins (`src/builtins/array/`), \
+         the route every compile takes. `crate::array_ucompare_prelude` still declares php's \
+         full variadic user-comparator form (any number of arrays before the comparator(s), \
+         both comparators of the `*_uassoc` and `u*_u*` variants), which the registry checker \
+         rejects at compile time today ("takes exactly 3 arguments"); the declaration stays \
+         until the registry covers those forms, and then goes.",
+    ),
     (
         "error_get_last",
         "`crate::error_handling_prelude` declares the PHP reader over the runtime \
@@ -981,6 +1052,7 @@ fn default_text(default: &DefaultSpec) -> String {
 #[test]
 fn catalog_hosted_preludes_declare_no_uncontracted_php_function() {
     let mut audited = 0usize;
+    let mut wrong_route: Vec<String> = Vec::new();
     for (prelude, source, published) in catalog_hosted_preludes() {
         if !published {
             continue;
@@ -1021,13 +1093,16 @@ fn catalog_hosted_preludes_declare_no_uncontracted_php_function() {
                 );
                 continue;
             }
-            assert_eq!(
-                aot_support(contract),
-                BackendSupport::Implemented(BackendImplementation::Prelude),
-                "{name} is declared by {prelude} but its contract claims another AOT route"
-            );
+            // Collected, not asserted in place, so one run names every stale declaration.
+            if aot_support(contract) != BackendSupport::Implemented(BackendImplementation::Prelude) {
+                wrong_route.push(format!(
+                    "{name} is declared by {prelude} but its contract claims another AOT route ({:?})",
+                    aot_support(contract)
+                ));
+            }
         }
     }
+    assert!(wrong_route.is_empty(), "{}", wrong_route.join("\n"));
     assert!(
         audited >= 12,
         "every injected prelude is catalog-hosted and audited, saw only {audited}"

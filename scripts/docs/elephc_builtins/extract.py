@@ -628,11 +628,9 @@ PRELUDE_SOURCES: dict[str, tuple[tuple[tuple[str, ...], ...], str]] = {
     # Prelude-provided contracts seeded from the built prelude declarations live under
     # catalog_data/ (resolved per contract by ``contract_catalog_file``); each area maps
     # to the prelude (or preludes) declaring it.
-    # `array_first` / `array_last` / `array_find_key` / `array_change_key_case`, and the
-    # user-comparator set family (`array_udiff_assoc` and its siblings).
+    # The user-comparator set family (`array_udiff_assoc` and its siblings).
     "array": (
         (
-            ("array_edge_prelude.rs", "array-edge"),
             ("array_ucompare_prelude.rs", "array-ucompare"),
         ),
         "crates/elephc-builtin-contract/src/catalog_data.rs",

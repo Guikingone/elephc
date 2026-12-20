@@ -636,7 +636,6 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     let resolved = elephc::random_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::testing_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::parse_ini_prelude::inject_if_used(resolved, &mut prelude_inventory);
-    let resolved = elephc::array_edge_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved =
         elephc::dom_modern_prelude::inject_if_used(resolved, php_version, false, &mut prelude_inventory);
@@ -770,7 +769,6 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // Mirrors `pipeline::compile`: the hash and random gates read the autoloaded program again.
     let resolved = elephc::hash_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::random_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
-    let resolved = elephc::array_edge_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::dom_html_prelude::inject_after_autoload(resolved, &mut prelude_inventory)
         .expect("autoload DOM prelude injection failed");

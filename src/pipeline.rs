@@ -811,8 +811,6 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     let ast = crate::parse_ini_prelude::inject_if_used(ast, &mut prelude_inventory);
-    // php 8.5's `array_first()`/`array_last()`; the late gate below covers autoloaded callers.
-    let ast = crate::array_edge_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     // Inject the DOM HTML subset (`DOMDocument` family, built as AST so it participates in name
@@ -1425,7 +1423,6 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // `random_bytes()` first named by an autoloaded file (Symfony's `FilesystemCommonTrait` in a
     // `--web` build) is likewise only visible here.
     let ast = crate::random_prelude::inject_late_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_edge_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     // Discover DOM use inside newly loaded classes, resolving only injected declarations (an

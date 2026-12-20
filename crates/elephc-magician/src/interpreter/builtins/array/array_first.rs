@@ -7,9 +7,8 @@
 //! Key details:
 //! - `null` for an empty array, else the value at the first/last iteration position; the
 //!   array's internal pointer is not touched.
-//! - The compiled program gets these from `elephc::array_edge_prelude`, which interpreted code
-//!   cannot reach: a Symfony container generated on php 8.5 calls `\array_first(...)` while it
-//!   is interpreted, and `symfony/polyfill-php85` declares nothing on an 8.5 profile.
+//! - A Symfony container generated on php 8.5 calls `\array_first(...)` while it is
+//!   interpreted, and `symfony/polyfill-php85` declares nothing on an 8.5 profile.
 
 use super::super::super::*;
 
