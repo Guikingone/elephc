@@ -72,3 +72,29 @@ t(fn() => (new ReflectionClass('stdClass'))->getMethod('nope'));
         "ReflectionException -1 Class \"App\\Nosuch\" does not exist\nReflectionException -1 Class \"Lit\\Nosuch\" does not exist\nReflectionException -1 Class \"App\\Nosuch\" does not exist\nReflectionException 0 Class \"App\\Nosuch\" does not exist\nReflectionException 0 Method stdClass::nope() does not exist\n"
     );
 }
+
+/// Throwables raised by runtime helpers and builtin guards (`ValueError`, `DivisionByZeroError`)
+/// also show `int(0)` in the `$code` property when the program widens `$code` to `mixed`.
+/// Expected output is `php -n`'s.
+#[test]
+fn test_core_runtime_helper_throwables_show_int_zero_code_when_code_is_mixed() {
+    let out = compile_and_run(
+        r#"<?php
+class Coded extends Exception {
+    public function __construct(string $m) { parent::__construct($m); $this->code = "42S02"; }
+}
+function t(callable $f) { try { $f(); } catch (Throwable $e) { echo get_class($e), ' '; var_dump(((array)$e)["\0*\0code"]); var_dump($e->getCode()); } }
+$n = $argc + 2;
+t(fn() => array_combine([1], range(1, $n)));
+t(fn() => array_fill(0, -$n, 1));
+t(fn() => str_repeat('x', -$n));
+t(fn() => intdiv(1, $argc - 1));
+var_dump((new Coded("x"))->getCode());
+"#,
+    );
+    let one = "int(0)\nint(0)\n";
+    assert_eq!(
+        out,
+        format!("ValueError {one}ValueError {one}ValueError {one}DivisionByZeroError {one}string(5) \"42S02\"\n")
+    );
+}

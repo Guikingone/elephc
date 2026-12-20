@@ -41,7 +41,6 @@ pub(super) fn lower_builtin_throwable_new(
     restore_throwable_after_init(ctx);
     let object_reg = abi::int_result_reg(ctx.emitter);
     emit_throwable_trace_capture(ctx, object_reg);
-    emit_throwable_zero_code_seed(ctx, object_reg);
     store_if_result(ctx, inst)
 }
 
@@ -389,9 +388,10 @@ pub(super) fn emit_throwable_creation_site(
     emit_throwable_zero_code_seed(ctx, object_reg);
 }
 
-/// Gives a Throwable built here a real `int(0)` in a boxed `$code` slot, so a property read or a
-/// dump of the property answers `0` like php instead of `null` (see
-/// `throwable_layout::emit_seed_boxed_zero_code`). A no-op for the raw-word slot.
+/// Gives a user-subclass Throwable built here (a generic object allocation, not the shared
+/// Throwable one that seeds through `__rt_throwable_seed_code`) a real `int(0)` in a boxed `$code`
+/// slot, so a property read or a dump answers `0` like php instead of `null`
+/// (`throwable_layout::emit_seed_boxed_zero_code`). A no-op for the raw-word slot.
 pub(in crate::codegen::lower_inst) fn emit_throwable_zero_code_seed(ctx: &mut FunctionContext<'_>, object_reg: &str) {
     if !crate::codegen_support::throwable_layout::code_slot_is_boxed(&ctx.module.class_infos) {
         return;

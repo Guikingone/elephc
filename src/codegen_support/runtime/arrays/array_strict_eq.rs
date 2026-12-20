@@ -88,11 +88,9 @@ fn emit_array_compare_recursive(emitter: &mut Emitter) {
     if arm {
         emitter.instruction(&format!("mov x9, #{len}"));                        // preserve the exact PHP diagnostic length
         crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x9");                               // publish message length beside its pointer
-        emitter.instruction("str xzr, [x0, #24]");                              // default the exception code to zero
         emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                              // initialize the previous exception to null
     } else {
         crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", &len.to_string());       // publish the exact PHP diagnostic length
-        emitter.instruction("mov QWORD PTR [rax + 24], 0");                     // default the exception code to zero
         emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                     // initialize the previous exception to null
     }
     crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, if arm { "x0" } else { "rax" });

@@ -201,8 +201,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
     let typed_property_label = ctx.next_label("typed_property_throw");
     let line_known = ctx.next_label("static_exception_line_known");
     let file_known = ctx.next_label("static_exception_file_known");
-    let code_seeded = ctx.next_label("static_exception_code_seeded");
-    let seed_code = throwable_layout::code_slot_is_boxed(&ctx.module.class_infos);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction(&format!("mov {}, {}", record, result)); // keep the record across the allocating calls below
@@ -240,7 +238,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                     // store the static exception message pointer
             abi::emit_load_from_address(ctx.emitter, "x9", record, field::MESSAGE_LEN);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                    // store the exception message length
-            ctx.emitter.instruction("str xzr, [x0, #24]");                   // exception code defaults to zero
             abi::emit_load_from_address(ctx.emitter, "x9", record, field::CREATION_LINE);
             ctx.emitter.instruction("mov w10, #-1");                         // the calling-site line sentinel, u32::MAX
             ctx.emitter.instruction("cmp x9, x10");                          // does the line come from the calling site?
@@ -263,9 +260,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
                 "str xzr, [x0, #{}]",
                 throwable_layout::PREVIOUS_OFFSET
             ));                                                              // previous defaults to null
-            if seed_code {
-                throwable_layout::emit_seed_boxed_zero_code(ctx.emitter, "x0", &code_seeded);
-            }
             abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
             abi::emit_jump(ctx.emitter, "__rt_throw_current");
         }
@@ -310,7 +304,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");         // store the static exception message pointer
             abi::emit_load_from_address(ctx.emitter, "r10", record, field::MESSAGE_LEN);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", "r10");        // store the exception message length
-            ctx.emitter.instruction("mov QWORD PTR [rax + 24], 0");          // exception code defaults to zero
             abi::emit_load_from_address(ctx.emitter, "r10", record, field::CREATION_LINE);
             ctx.emitter.instruction("mov r11d, 0xffffffff");                 // the calling-site line sentinel, u32::MAX
             ctx.emitter.instruction("cmp r10, r11");                         // does the line come from the calling site?
@@ -334,9 +327,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
                 "mov QWORD PTR [rax + {}], 0",
                 throwable_layout::PREVIOUS_OFFSET
             ));                                                              // previous defaults to null
-            if seed_code {
-                throwable_layout::emit_seed_boxed_zero_code(ctx.emitter, "rax", &code_seeded);
-            }
             abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
             abi::emit_jump(ctx.emitter, "__rt_throw_current");
         }

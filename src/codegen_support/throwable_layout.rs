@@ -135,6 +135,8 @@ pub(crate) fn emit_allocate(emitter: &mut Emitter, payload_size: usize) {
         }
     }
     emit_initial_file(emitter, result);
+    // -- a boxed `$code` slot reads int(0), not null, on a Throwable built without a code --
+    abi::emit_call_label(emitter, "__rt_throwable_seed_code");
 }
 
 /// Initializes the per-object source-file property with the known module path.

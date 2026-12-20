@@ -872,6 +872,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // Non-zero when `fatal_error_backtraces=0` was configured: the memory-limit fatal then ends
     // at its line number instead of printing php 8.5's `Stack trace:` block.
     out.push_str(&comm_directive("_rt_fatal_backtraces_off", 8, target));
+    // One when the program declares the Throwable `$code` as boxed `mixed`: `__rt_throwable_seed_code`
+    // then boxes `int(0)` into every natively allocated Throwable. The main prologue publishes it.
+    out.push_str(&comm_directive("_rt_throwable_code_boxed", 8, target));
     // One engine diagnostic, accumulated as rendered bytes so it can be offered WHOLE to a
     // `set_error_handler()` callback. Raise sites deliver a diagnostic in fragments — the
     // undefined-array-key warning is prefix, key, newline, three `__rt_diag_warning` calls —

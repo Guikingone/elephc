@@ -116,7 +116,6 @@ fn emit_parse_url_throw_component_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x9, [x0]");                                        // install the ValueError class id
     emitter.instruction("ldp x10, x11, [sp, #16]");                             // reload the owned diagnostic message
     crate::codegen_support::throwable_layout::emit_throwable_message_pair_store(emitter, "x0", "x10", "x11");                              // install message pointer and byte length
-    emitter.instruction("str xzr, [x0, #24]");                                  // exception code defaults to zero
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous exception defaults to null
     abi::emit_symbol_address(emitter, "x9", "_exc_value");
     emitter.instruction("str x0, [x9]");                                        // publish the active ValueError for the unwinder
@@ -154,7 +153,6 @@ fn emit_parse_url_throw_component_x86_64(emitter: &mut Emitter) {
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // install diagnostic message pointer
     emitter.instruction("mov r10, QWORD PTR [rbp - 32]");                       // reload diagnostic message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // install diagnostic message byte length
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // exception code defaults to zero
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous exception defaults to null
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);
     emitter.instruction("mov rsp, rbp");                                        // release the helper frame before unwinding

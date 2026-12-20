@@ -2244,6 +2244,12 @@ fn emit_main_function(
         abi::emit_load_int_immediate(ctx.emitter, result, encoded);
         abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_display_errors", 0);
     }
+    if crate::codegen_support::throwable_layout::code_slot_is_boxed(&module.class_infos) {
+        // The shared allocation seeds a boxed int(0) into every native Throwable's `$code`.
+        let result = abi::int_result_reg(ctx.emitter);
+        abi::emit_load_int_immediate(ctx.emitter, result, 1);
+        abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_throwable_code_boxed", 0);
+    }
     if !crate::codegen_support::fatal_error_backtraces_enabled() {
         // `fatal_error_backtraces=0`: the memory-limit fatal omits php 8.5's `Stack trace:` block.
         let result = abi::int_result_reg(ctx.emitter);

@@ -263,7 +263,6 @@ fn emit_intdiv_overflow_throw(ctx: &mut FunctionContext<'_>) {
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                        // store the static ArithmeticError message pointer
             ctx.emitter.instruction(&format!("mov x9, #{}", msg_len));          // materialize the static ArithmeticError message length
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                       // store the exception message length
-            ctx.emitter.instruction("str xzr, [x0, #24]");                      // store the default zero exception code
             crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
             ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
             abi::emit_symbol_address(ctx.emitter, "x9", "_exc_value");
@@ -287,7 +286,6 @@ fn emit_intdiv_overflow_throw(ctx: &mut FunctionContext<'_>) {
             ctx.emitter.instruction(&format!("lea r10, [rip + {}]", msg_label)); // materialize the static ArithmeticError message pointer
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");            // store the static ArithmeticError message pointer
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", &msg_len.to_string());                                                                  // store the exception message length
-            ctx.emitter.instruction("mov QWORD PTR [rax + 24], 0");             // store the default zero exception code
             crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
             ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
             ctx.emitter.instruction("mov QWORD PTR [rip + _exc_value], rax");   // publish the active ArithmeticError object

@@ -159,7 +159,6 @@ fn emit_throw_dynamic_bcmath_error_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x9, [x0]");                                        // install the selected throwable class id
     emitter.instruction("ldp x10, x11, [sp, #24]");                             // reload the owned dynamic message pair
     crate::codegen_support::throwable_layout::emit_throwable_message_pair_store(emitter, "x0", "x10", "x11");                              // install the throwable message pointer and length
-    emitter.instruction("str xzr, [x0, #24]");                                  // exception code defaults to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "x0");
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous exception defaults to null
     abi::emit_symbol_address(emitter, "x9", "_exc_value");
@@ -204,7 +203,6 @@ fn emit_throw_dynamic_bcmath_error_x86_64(emitter: &mut Emitter) {
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // install the throwable message pointer
     emitter.instruction("mov r10, QWORD PTR [rbp - 40]");                       // reload the owned dynamic message length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // install the throwable message length
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // exception code defaults to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "rax");
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous exception defaults to null
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);          // publish the active BCMath throwable
