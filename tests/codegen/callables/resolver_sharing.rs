@@ -193,3 +193,75 @@ for ($round = 0; $round < 2; $round++) {
     );
     assert_eq!(output, "i:x\nm:x\nc:x\nX\ni:x\nm:x\nc:x\nX\n");
 }
+
+/// Classes that each declare a private method (the scopes a rebound closure may search from),
+/// then one class whose method builds `sites` closures that each resolve a runtime method name.
+///
+/// `body` is the closure statement: `$o->$m(...)` creates the callable, `[$o, $m]()` calls it.
+fn rebindable_closure_fixture(classes: usize, sites: usize, body: &str) -> String {
+    let mut source = String::from("<?php\n");
+    for index in 0..classes {
+        source.push_str(&format!(
+            "class P{index} {{ private function hid(): int {{ return {index}; }} public function m(): int {{ return {index}; }} }}\n"
+        ));
+    }
+    source.push_str("class Site {\n    public function run($o, $m): array {\n        $out = [];\n");
+    for _ in 0..sites {
+        source.push_str(&format!(
+            "        $out[] = function () use ($o, $m) {{ return {body}; }};\n"
+        ));
+    }
+    source.push_str(
+        "        return $out;\n    }\n}\n$fs = (new Site())->run(new P0(), 'm');\n\
+         $g = Closure::bind($fs[0], null, P1::class);\necho count($fs), \"\\n\";\n",
+    );
+    source
+}
+
+/// A closure that resolves a callable array indexes its scope table: the code a site adds does
+/// not grow with the number of classes that declare a non-public method (a compare-and-call arm
+/// per such class, in every closure, before).
+#[test]
+fn a_rebindable_closure_site_indexes_its_scope_table() {
+    let per_site = |classes: usize| {
+        let small = assembly_lines(&rebindable_closure_fixture(classes, 1, "call_user_func_array([$o, $m], [])"));
+        let large = assembly_lines(&rebindable_closure_fixture(classes, 10, "call_user_func_array([$o, $m], [])"));
+        (large - small) / 9
+    };
+    let few = per_site(12);
+    let many = per_site(48);
+    assert!(many < few + 40, "a site costs {few} lines with 12 classes and {many} with 48");
+}
+
+/// `$object->$method(...)` converts once where it is written: no forwarding closure runs the
+/// receiver expression and the whole method search on every call of the result. Compared with
+/// the forwarding closure it used to desugar to, the program is tens of thousands of lines smaller.
+#[test]
+fn a_dynamic_method_closure_is_resolved_at_creation() {
+    let converted = assembly_lines(&rebindable_closure_fixture(48, 1, "$o->$m(...)"));
+    let forwarding = assembly_lines(&rebindable_closure_fixture(
+        48, 1, "fn(...$a) => call_user_func_array([$o, $m], $a)",
+    ));
+    assert!(
+        converted + 10_000 < forwarding,
+        "converted {converted} lines, forwarding closure {forwarding} lines"
+    );
+}
+
+/// A closure rebound to another class searches its callable arrays from that class's scope:
+/// the private method of the new scope is reachable, the one of the old scope is not.
+#[test]
+fn a_rebound_closure_resolves_callable_arrays_from_its_new_scope() {
+    let output = compile_and_run(
+        r#"<?php
+class Old { private function hid(): string { return "old"; } public static function make($o, $m) {
+    return function () use ($o, $m) { try { return call_user_func_array([$o, $m], []); } catch (Throwable $e) { return "refused"; } }; } }
+class Neu { private function hid(): string { return "new"; } }
+$f = Old::make(new Neu(), 'hid');
+$g = Closure::bind($f, null, Neu::class);
+$h = Closure::bind($f, null, Old::class);
+echo $f(), " ", $g(), " ", $h(), "\n";
+"#,
+    );
+    assert_eq!(output, "refused new refused\n");
+}

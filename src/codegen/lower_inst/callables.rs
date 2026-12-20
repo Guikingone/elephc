@@ -2230,6 +2230,9 @@ fn emit_magic_call_forwarder(ctx: &mut FunctionContext<'_>, done_label: &str) ->
         emit_invokable_lookup_table(ctx.data, cases).map_err(CodegenIrError::invalid_module)?;
     let no_forwarder = ctx.next_label("callable_array_no_magic_call");
     let not_closure = ctx.next_label("callable_array_magic_call_not_closure");
+    // Only an object receiver has a class to ask: `[null, 'm']` reached this search through the
+    // static arms and read a class id out of a null payload.
+    emit_branch_if_stack_tag_mismatch(ctx, MIXED_RECEIVER_TAG_OFFSET, MIXED_TAG_OBJECT, &no_forwarder);
     emit_invokable_table_lookup_call(ctx, table, MIXED_RECEIVER_PAYLOAD_OFFSET, &no_forwarder);
     emit_branch_if_lookup_missed(ctx, &no_forwarder);
 
@@ -6408,28 +6411,46 @@ fn emit_mixed_callable_array_descriptor_lookup(
             .map(|(name, info)| (info.class_id, name.trim_start_matches('\\').to_string()))
             .collect();
         classes.sort();
-        let stamp = match ctx.emitter.target.arch {
-            Arch::AArch64 => "x9",
-            Arch::X86_64 => "r10",
-        };
-        for (class_id, class_name) in classes {
-            let next = ctx.next_label("callable_array_lookup_scope_next");
-            abi::load_at_offset(ctx.emitter, stamp, offset);
+        if !classes.is_empty() {
+            // One table row per stamp (class id plus one) naming that scope's shared search body,
+            // `0` for a stamp no scope owns: the site indexes it instead of comparing against
+            // every class, so it no longer grows with the program. The row words do not depend
+            // on the site's own scope, so every closure of the program shares one table.
+            let rows = classes.last().map_or(0, |(class_id, _)| *class_id as usize + 2);
+            let mut words = vec![DataWord::U64(0); rows];
+            for (class_id, class_name) in &classes {
+                let label = shared_callable_array_lookup_label(ctx, &miss, Some(class_name));
+                words[*class_id as usize + 1] = DataWord::Symbol(label);
+            }
+            let table = ctx.data.add_words(words);
+            let fallback = ctx.next_label("callable_array_lookup_scope_lexical");
             match ctx.emitter.target.arch {
                 Arch::AArch64 => {
-                    // `cmp` takes a 12-bit immediate, and a large world has more classes than that.
-                    abi::emit_load_int_immediate(ctx.emitter, "x11", (class_id + 1) as i64);
-                    ctx.emitter.instruction(&format!("cmp {}, x11", stamp));    // is the closure bound to this class at run time?
-                    ctx.emitter.instruction(&format!("b.ne {}", next));         // another scope: keep looking
+                    abi::emit_symbol_address(ctx.emitter, "x10", &table);
+                    abi::load_at_offset(ctx.emitter, "x9", offset);
+                    abi::emit_load_int_immediate(ctx.emitter, "x11", rows as i64);
+                    ctx.emitter.instruction("cmp x9, x11");                 // is the stamp inside the scope table?
+                    ctx.emitter.instruction(&format!("b.hs {}", fallback)); // never rebound, or a scope token past the table: lexical scope
+                    ctx.emitter.instruction("ldr x9, [x10, x9, lsl #3]");   // read the shared search body of the stamped scope
+                    ctx.emitter.instruction(&format!("cbz x9, {}", fallback)); // no scope owns this stamp: lexical scope
                 }
                 Arch::X86_64 => {
-                    ctx.emitter.instruction(&format!("cmp {}, {}", stamp, class_id + 1)); // is the closure bound to this class at run time?
-                    ctx.emitter.instruction(&format!("jne {}", next));          // another scope: keep looking
+                    abi::emit_symbol_address(ctx.emitter, "r11", &table);
+                    abi::load_at_offset(ctx.emitter, "r10", offset);
+                    ctx.emitter.instruction(&format!("cmp r10, {}", rows)); // is the stamp inside the scope table?
+                    ctx.emitter.instruction(&format!("jae {}", fallback));  // never rebound, or a scope token past the table: lexical scope
+                    ctx.emitter.instruction("mov r10, QWORD PTR [r11 + r10*8]"); // read the shared search body of the stamped scope
+                    ctx.emitter.instruction("test r10, r10");               // does a scope own this stamp?
+                    ctx.emitter.instruction(&format!("jz {}", fallback));   // no scope owns it: lexical scope
                 }
             }
-            emit_shared_callable_array_lookup_call(ctx, &miss, Some(&class_name));
+            let target = match ctx.emitter.target.arch {
+                Arch::AArch64 => "x9",
+                Arch::X86_64 => "r10",
+            };
+            abi::emit_call_reg(ctx.emitter, target);
             abi::emit_jump(ctx.emitter, &call_done);
-            ctx.emitter.label(&next);
+            ctx.emitter.label(&fallback);
         }
     }
     emit_shared_callable_array_lookup_call(ctx, &miss, lexical.as_deref());
@@ -6448,12 +6469,13 @@ fn emit_mixed_callable_array_descriptor_lookup(
     Ok(())
 }
 
-/// Calls the shared callable-array search body of `scope` (`None` = global scope).
-fn emit_shared_callable_array_lookup_call(
+/// Requests the shared callable-array search body of `scope` (`None` = global scope) and returns
+/// its entry symbol.
+fn shared_callable_array_lookup_label(
     ctx: &mut FunctionContext<'_>,
     miss: &CallableResolverMiss,
     scope: Option<&str>,
-) {
+) -> String {
     let key = format!("{}:{:?}:{}", CALLABLE_ARRAY_LOOKUP_PREFIX, miss, scope.unwrap_or(""));
     let label = ctx.keyed_global_label(&key, CALLABLE_ARRAY_LOOKUP_PREFIX);
     ctx.shared.request_dynamic_prop_helper(
@@ -6462,6 +6484,16 @@ fn emit_shared_callable_array_lookup_call(
         DynamicPropHelperKind::MixedCallableArrayLookup(miss.clone()),
         scope,
     );
+    label
+}
+
+/// Calls the shared callable-array search body of `scope` (`None` = global scope).
+fn emit_shared_callable_array_lookup_call(
+    ctx: &mut FunctionContext<'_>,
+    miss: &CallableResolverMiss,
+    scope: Option<&str>,
+) {
+    let label = shared_callable_array_lookup_label(ctx, miss, scope);
     abi::emit_call_label(ctx.emitter, &label);
 }
 

@@ -444,40 +444,16 @@ pub(super) fn parse_arrow_closure(
 /// Builds the Closure `$receiver->$name(...)` / `$receiver::$name(...)` stands for.
 ///
 /// PHP's first-class callable syntax on a RUNTIME method name has no static target to bind, so it
-/// becomes what it means: a closure forwarding every argument to that method,
-/// `fn(...$args) => call_user_func_array([$receiver, $name], $args)`, capturing the receiver and
-/// the name by value as an arrow function does. Symfony's DeepClone polyfill rebuilds named
-/// closures exactly this way (`$obj->$name(...)`, `$obj::$name(...)`).
+/// is the global Closure conversion of the callable pair, `Closure::<factory>([$receiver, $name])`
+/// (the marker `$callable(...)` already uses). The receiver and the name are evaluated once,
+/// where the syntax is written, and the method is resolved there, from that scope: the Closure
+/// the factory returns is bound to the resolved method, so calling it never searches the class
+/// again. A forwarding closure `fn(...$args) => call_user_func_array([$receiver, $name], $args)`
+/// ran the receiver expression and the whole lookup on every call. Symfony's DeepClone polyfill
+/// rebuilds named closures exactly this way (`$obj->$name(...)`, `$obj::$name(...)`).
 pub(super) fn dynamic_member_closure(receiver: Expr, member: Expr, span: Span) -> Expr {
-    let args = "__elephc_fcc_args".to_string();
-    let body_expr = Expr::new(
-        ExprKind::FunctionCall {
-            name: crate::syntax::names::Name::unqualified("call_user_func_array"),
-            args: vec![
-                Expr::new(ExprKind::ArrayLiteral(vec![receiver, member]), span),
-                Expr::new(ExprKind::Variable(args.clone()), span),
-            ],
-        },
-        span,
-    );
-    let captures = infer_arrow_captures(&body_expr, &[], Some(&args));
-    Expr::new(
-        ExprKind::Closure {
-            params: Vec::new(),
-            param_attributes: vec![Vec::new()],
-            variadic: Some(args),
-            variadic_by_ref: false,
-            variadic_type: None,
-            return_type: None,
-            body: vec![Stmt::new(StmtKind::Return(Some(body_expr)), span)],
-            is_arrow: true,
-            is_static: false,
-            by_ref_return: false,
-            captures,
-            capture_refs: vec![],
-        },
-        span,
-    )
+    let pair = Expr::new(ExprKind::ArrayLiteral(vec![receiver, member]), span);
+    super::calls::dynamic_first_class_callable(pair, span)
 }
 
 /// Infers PHP arrow-function implicit captures from free variable reads in the body expression.

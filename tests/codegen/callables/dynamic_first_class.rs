@@ -240,3 +240,96 @@ try { $bad = Closure::fromCallable($outside); } catch (TypeError $e) { echo get_
     assert!(out.success, "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// `$object->$method(...)` binds the receiver and resolves the method where it is written:
+/// visibility is the creation scope's, `__call` answers a method the scope cannot reach, a static
+/// method converts too, and the receiver expression runs once however often the result is called.
+#[test]
+fn test_dynamic_method_first_class_callable_binds_at_creation() {
+    let out = compile_and_run(r#"<?php
+class A {
+    private function priv($x) { return "priv$x"; }
+    public function pub($x) { return "pub$x"; }
+    public static function st($x) { return "st$x"; }
+    public function __call($n, $a) { return "call:$n"; }
+    public function mk($m) { return $this->$m(...); }
+}
+class B { public function pub($x) { return "B$x"; } }
+class D { public function inc(&$v) { $v++; } }
+class E { public function named($a, $b = 2) { return "$a-$b"; } }
+function r() { echo "R "; return new B; }
+$a = new A; $m = 'pub';
+$f = $a->$m(...);
+var_dump($f instanceof Closure);
+echo get_class($f), "|", $f(1), "\n";
+$m = 'priv'; $f = $a->$m(...); echo $f(2), "\n";
+$f = $a->mk('priv'); echo $f(3), "\n";
+$m = 'st'; $f = $a->$m(...); echo $f(4), "\n";
+$m = 'nope'; $f = $a->$m(...); echo $f(5), "\n";
+$m = 'pub'; $f = r()->$m(...); echo $f(1), $f(2), "\n";
+echo (new ReflectionFunction($f))->getName(), "\n";
+$d = new D; $m = 'inc'; $f = $d->$m(...); $n = 1; $f($n); echo $n, "\n";
+$e = new E; $m = 'named'; $f = $e->$m(...); echo $f(b: 5, a: 1), "\n";
+"#);
+    assert_eq!(
+        out,
+        "bool(true)\nClosure|pub1\ncall:priv\npriv3\nst4\ncall:nope\nR B1B2\npub\n2\n1-5\n"
+    );
+}
+
+/// An unreachable or missing method, a null receiver and a non-string name fail where the
+/// closure is created, as `Error`, and leave the variable the result was assigned to untouched.
+#[test]
+fn test_dynamic_method_first_class_callable_errors_at_creation() {
+    let out = compile_and_run(r#"<?php
+class C { private function priv() {} public function ok() { return "ok"; } }
+class M { public function __call($n, $a) { return "m"; } }
+$c = new C; $m = 'ok';
+$f = $c->$m(...);
+foreach ([[$c, 'priv'], [$c, 'zzz'], [null, 'zzz'], [$c, 5], [new M, 'x']] as [$o, $m]) {
+    try { $g = $o->$m(...); echo "created|"; } catch (Error $e) { echo get_class($e), "|"; }
+}
+echo $f();
+"#);
+    assert_eq!(out, "Error|Error|Error|Error|created|ok");
+}
+
+/// A callable array whose receiver is null is refused like any other unusable pair, also when a
+/// class declares `__call()`: the `__call()` forwarder read a class id out of the null payload.
+#[test]
+fn test_closure_from_null_receiver_pair_with_magic_call_class() {
+    let out = compile_and_run(r#"<?php
+class A { public function __call($n, $a) { return "call:$n"; } }
+$a = new A;
+$p = [null, $argc > 0 ? 'pub' : 'x'];
+try { $f = Closure::fromCallable($p); echo "created\n"; } catch (Throwable $e) { echo get_class($e), "\n"; }
+try { $g = $p(...); echo "created\n"; } catch (Throwable $e) { echo get_class($e), "\n"; }
+echo "after\n";
+"#);
+    assert_eq!(out, "TypeError\nError\nafter\n");
+}
+
+/// The receiver a `$object->$method(...)` closure binds is owned by the closure: creating,
+/// calling, replacing and dropping them, and a creation that fails, leaves the heap clean.
+#[test]
+fn test_dynamic_method_first_class_callable_releases_its_bound_receiver() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class Box { public function __construct(public string $v) {} public function get(string $p) { return $p . $this->v; }
+    private function hid() { return "h"; } }
+$m = 'get';
+for ($i = 0; $i < 20; $i++) {
+    $f = (new Box("v$i"))->$m(...);
+    $g = $f;
+    echo $g("-");
+    $f = null;
+}
+echo "\n";
+$m = 'hid';
+try { $h = (new Box("x"))->$m(...); } catch (Error $e) { echo get_class($e), "\n"; }
+unset($g, $f);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert!(out.stdout.starts_with("-v0-v1-v2"), "{}", out.stdout);
+    assert!(out.stdout.ends_with("-v19\nError\n"), "{}", out.stdout);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
