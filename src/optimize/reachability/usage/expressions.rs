@@ -177,7 +177,7 @@ impl Scanner<'_> {
                 // `Closure::fromCallable('f')` invokes what it names, like `call_user_func`.
                 if classes.contains(&php_symbol_key("Closure"))
                     && (php_symbol_key(method) == php_symbol_key("fromCallable")
-                        || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY)
+                        || crate::parser::ast::is_dynamic_callable_factory(method))
                 {
                     self.callable_or_hazard(args.first().map(unwrap_named_arg));
                 }

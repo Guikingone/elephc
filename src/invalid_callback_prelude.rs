@@ -275,6 +275,9 @@ fn is_direct() -> Expr {
     )
 }
 
+/// The `Closure::fromCallable()` failure text: php separates its reason with a colon, not a comma.
+pub(crate) const FROM_CALLABLE_PREFIX: &str = "Failed to create closure from callable";
+
 /// Marks a direct call's wording prefix that carries the caller's class: `"\u{1}Scope"`. The empty
 /// prefix is a direct call from the global scope.
 pub(crate) const SCOPE_MARKER: &str = "\u{1}";
@@ -285,7 +288,15 @@ fn fail(direct: Expr, validation: Expr) -> Vec<Stmt> {
         s_if(is_direct(), vec![s_throw(e_new_fq("Error", vec![direct]))], vec![], None),
         s_throw(e_new_fq(
             "TypeError",
-            vec![e_concat_all(vec![e_var("prefix"), e_str(", "), validation])],
+            vec![e_concat_all(vec![
+                e_var("prefix"),
+                e_ternary(
+                    e_binop(e_var("prefix"), BinOp::StrictEq, e_str(FROM_CALLABLE_PREFIX)),
+                    e_str(": "),
+                    e_str(", "),
+                ),
+                validation,
+            ])],
         )),
     ]
 }

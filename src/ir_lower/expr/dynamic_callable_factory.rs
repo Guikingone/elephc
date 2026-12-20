@@ -13,6 +13,13 @@ use super::*;
 pub(super) fn lower(
     ctx: &mut LoweringContext<'_, '_>, args: &[Expr], method: &str, expr: &Expr,
 ) -> LoweredValue {
+    if method == crate::parser::ast::DYNAMIC_MEMBER_CALLABLE_FACTORY {
+        if let [Expr { kind: ExprKind::ArrayLiteral(items), .. }] = args {
+            if let [receiver, name] = items.as_slice() {
+                return lower_member_call(ctx, receiver, name, expr);
+            }
+        }
+    }
     let result_name = ctx.declare_owned_hidden_temp(PhpType::Callable);
     let result_owner = ctx.local_slots[&result_name];
     register_owned_call_operand(ctx, result_owner, expr.span);
@@ -33,7 +40,7 @@ pub(super) fn lower(
     let owner = ctx.local_slots[&source_name];
     register_owned_call_operand(ctx, owner, expr.span);
     let value = ctx.load_local(&source_name, Some(expr.span));
-    let dynamic = method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY;
+    let dynamic = crate::parser::ast::is_dynamic_callable_factory(method);
     let factory = if declared_source { Immediate::DeclaredCallableFactory(dynamic) } else { Immediate::Bool(dynamic) };
     let exception = if dynamic { "Error" } else { "TypeError" };
     let message = if dynamic { "Value is not callable" } else { "Failed to create closure from callable" };
@@ -113,4 +120,48 @@ pub(super) fn lower(
     let descriptor = crate::ir_lower::ownership::acquire_if_refcounted(ctx, descriptor, Some(expr.span));
     retire_owned_call_operand(ctx, result_owner, expr.span);
     descriptor
+}
+
+/// Lowers `$object->$name(...)`: the receiver and the name are evaluated once, in source order,
+/// into hidden PHP locals, then refused with php's wording before any callable lookup -- a
+/// non-string name (`Method name must be a string`, checked first) and a receiver that is not an
+/// object (`Call to a member function m() on null`). The conversion itself is the plain factory
+/// over the `[$receiver, $name]` pair, so a callable array `[...](...)` keeps the array wording.
+fn lower_member_call(
+    ctx: &mut LoweringContext<'_, '_>, receiver: &Expr, name: &Expr, expr: &Expr,
+) -> LoweredValue {
+    use crate::synthetic_class::{
+        e_array, e_call, e_concat_all, e_new_fq, e_not, e_str, e_var, s_assign, s_if, s_throw,
+    };
+    let base = ctx.declare_hidden_temp(PhpType::Mixed);
+    let (receiver_var, name_var) = (format!("{base}_recv"), format!("{base}_name"));
+    let checks = [
+        s_assign(&receiver_var, receiver.clone()),
+        s_assign(&name_var, name.clone()),
+        s_if(
+            e_not(e_call("is_string", vec![e_var(&name_var)])),
+            vec![s_throw(e_new_fq("Error", vec![e_str("Method name must be a string")]))],
+            vec![],
+            None,
+        ),
+        s_if(
+            e_not(e_call("is_object", vec![e_var(&receiver_var)])),
+            vec![s_throw(e_new_fq(
+                "Error",
+                vec![e_concat_all(vec![
+                    e_str("Call to a member function "),
+                    e_var(&name_var),
+                    e_str("() on "),
+                    e_call("get_debug_type", vec![e_var(&receiver_var)]),
+                ])],
+            ))],
+            vec![],
+            None,
+        ),
+    ];
+    for check in &checks {
+        crate::ir_lower::stmt::lower_stmt(ctx, check);
+    }
+    let pair = e_array(vec![e_var(&receiver_var), e_var(&name_var)]);
+    lower(ctx, &[pair], crate::parser::ast::DYNAMIC_CALLABLE_FACTORY, expr)
 }
