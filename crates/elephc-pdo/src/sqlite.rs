@@ -240,6 +240,18 @@ impl SqliteConn {
         // failing immediately with SQLITE_BUSY. `ATTR_TIMEOUT`/`setAttribute`
         // still override this later via `set_busy_timeout`.
         unsafe { ffi::sqlite3_busy_timeout(db, 60_000) };
+        // `libsqlite3-sys`'s bundled build compiles the amalgamation with
+        // `SQLITE_DEFAULT_FOREIGN_KEYS=1`, while a stock php's pdo_sqlite (the
+        // SQLite default) starts every connection with `PRAGMA foreign_keys = 0`.
+        // Match php: constraints are enforced only after the program asks for them.
+        unsafe {
+            ffi::sqlite3_db_config(
+                db,
+                ffi::SQLITE_DBCONFIG_ENABLE_FKEY,
+                0 as c_int,
+                ptr::null_mut::<c_int>(),
+            )
+        };
         Ok(SqliteConn {
             db,
             released: Cell::new(false),
