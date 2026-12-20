@@ -81,7 +81,30 @@ pub fn emit_mixed_from_value(emitter: &mut Emitter) {
     emitter.instruction("cmp x1, #0");                                          // is this the null pointer word?
     emitter.instruction("csel x0, x9, xzr, eq");                                // box 0 as PHP null and any address as an integer
     emitter.label("__rt_mixed_from_value_tagged");
+    // -- scalar tags box through the frameless heap leaf; every other tag takes the full path --
+    emitter.instruction("cmp x0, #1");                                          // tag 1 is the owned string path
+    emitter.instruction("b.eq __rt_mixed_from_value_slow");                     // strings need persistence and a full frame
+    emitter.instruction("cmp x0, #4");                                          // int, float and bool tags sit below four
+    emitter.instruction("b.lo __rt_mixed_from_value_fast_scalar");              // scalars box through the frameless heap leaf
+    emitter.instruction("b __rt_mixed_from_value_slow");                        // containers and resources use the full path
 
+    emitter.label("__rt_mixed_from_value_fast_scalar");
+    emitter.instruction("stp x0, x1, [sp, #-32]!");                             // save the tag and low payload in an aligned frame
+    emitter.instruction("stp x2, x30, [sp, #16]");                              // save the high payload and caller return address
+    emitter.instruction("mov x0, #24");                                         // mixed cells store tag plus two payload words
+    emitter.instruction("bl __rt_heap_alloc");                                  // allocate the mixed cell storage
+    emitter.instruction("mov x9, #5");                                          // low byte 5 = mixed cell heap kind
+    emitter.instruction("str x9, [x0, #-8]");                                   // install the mixed-cell heap kind in the uniform header
+    emitter.instruction("ldp x9, x10, [sp, #0]");                               // recover the saved tag and low payload word
+    emitter.instruction("str x9, [x0, #0]");                                    // publish the runtime value tag at mixed[0]
+    emitter.instruction("str x10, [x0, #8]");                                   // publish the low payload word at mixed[8]
+    emitter.instruction("ldr x9, [sp, #16]");                                   // recover the saved high payload word
+    emitter.instruction("str x9, [x0, #16]");                                   // publish the high payload word at mixed[16]
+    emitter.instruction("ldr x30, [sp, #24]");                                  // restore the leaf return address
+    emitter.instruction("add sp, sp, #32");                                     // release the scalar spill frame
+    emitter.instruction("ret");                                                 // return the boxed scalar cell in x0
+
+    emitter.label("__rt_mixed_from_value_slow");
     emitter.instruction("sub sp, sp, #48");                                     // allocate stack frame for the incoming payload and boxed result
     emitter.instruction("stp x29, x30, [sp, #32]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #32");                                    // set up the new frame pointer
@@ -293,7 +316,30 @@ fn emit_mixed_from_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("test rdi, rdi");                                       // is this the null pointer word?
     emitter.instruction("cmovz rax, r10");                                      // box 0 as PHP null
     emitter.label("__rt_mixed_from_value_x86_tagged");
+    // -- scalar tags box through the frameless heap leaf; every other tag takes the full path --
+    emitter.instruction("cmp rax, 1");                                          // tag 1 is the owned string path
+    emitter.instruction("je __rt_mixed_from_value_x86_slow");                   // strings need persistence and a full frame
+    emitter.instruction("cmp rax, 4");                                          // int, float and bool tags sit below four
+    emitter.instruction("jl __rt_mixed_from_value_x86_fast_scalar");            // scalars box through the frameless heap leaf
+    emitter.instruction("jmp __rt_mixed_from_value_x86_slow");                  // containers and resources use the full path
 
+    emitter.label("__rt_mixed_from_value_x86_fast_scalar");
+    emitter.instruction("push rax");                                            // preserve the runtime value tag across allocation
+    emitter.instruction("push rdi");                                            // preserve the low payload word and align the stack
+    emitter.instruction("push rsi");                                            // preserve the high payload word across allocation
+    emitter.instruction("mov rax, 24");                                         // mixed cells store tag plus two payload words
+    emitter.instruction("call __rt_heap_alloc");                                // allocate the mixed cell storage through the heap wrapper
+    emitter.instruction(&format!("mov r10, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(5))); // materialize the mixed-cell heap kind word
+    emitter.instruction("mov QWORD PTR [rax - 8], r10");                        // stamp the allocated payload as a mixed cell
+    emitter.instruction("pop rsi");                                             // recover the saved high payload word
+    emitter.instruction("pop rdi");                                             // recover the saved low payload word
+    emitter.instruction("pop r10");                                             // recover the saved runtime value tag
+    emitter.instruction("mov QWORD PTR [rax], r10");                            // store the runtime value tag at mixed[0]
+    emitter.instruction("mov QWORD PTR [rax + 8], rdi");                        // store the low payload word at mixed[8]
+    emitter.instruction("mov QWORD PTR [rax + 16], rsi");                       // store the high payload word at mixed[16]
+    emitter.instruction("ret");                                                 // return the boxed scalar cell in rax
+
+    emitter.label("__rt_mixed_from_value_x86_slow");
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer before boxing the mixed payload
     emitter.instruction("mov rbp, rsp");                                        // establish a stable frame base for the temporary payload spill
     emitter.instruction("sub rsp, 32");                                         // reserve local slots for tag, value_lo, value_hi, and future helper-preserved scratch state

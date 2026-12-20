@@ -27,7 +27,11 @@ pub(super) fn load_property_store_value_to_result(
         declared_slot.php_type = declared.clone();
         declared_slot.boxed_declared = None;
         load_property_store_value_to_result(ctx, value, &declared_slot)?;
-        emit_box_current_value_as_mixed(ctx.emitter, &declared.codegen_repr());
+        // The declared-type materialization produced the owned result the slot would store
+        // directly (a persisted copy for a string, a retained reference for a container), so
+        // transfer that ownership into the Mixed cell instead of boxing it as a borrowed value:
+        // `__rt_mixed_from_value` persists another string copy and leaked the first one.
+        crate::codegen::emit_box_current_owned_value_as_mixed(ctx.emitter, &declared.codegen_repr());
         return Ok(());
     }
     let slot_ty = &slot.php_type;

@@ -14,8 +14,29 @@
 //!   holding only libc-owned strings.
 
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{CStr, OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::sync::OnceLock;
+
+/// Returns the process environment vector from libc.
+#[cfg(target_vendor = "apple")]
+unsafe fn current_environ() -> *const *mut std::ffi::c_char {
+    extern "C" {
+        fn _NSGetEnviron() -> *mut *mut *mut std::ffi::c_char;
+    }
+    // SAFETY: `_NSGetEnviron` returns libc's live environment vector pointer.
+    unsafe { *_NSGetEnviron() as *const *mut std::ffi::c_char }
+}
+
+/// Returns the process environment vector from libc on Linux-like systems.
+#[cfg(not(target_vendor = "apple"))]
+unsafe fn current_environ() -> *const *mut std::ffi::c_char {
+    extern "C" {
+        static environ: *const *mut std::ffi::c_char;
+    }
+    // SAFETY: libc's `environ` names the live NUL-terminated environment vector.
+    unsafe { environ }
+}
 
 /// The environment as it was before the first request this process served.
 static BASELINE: OnceLock<HashMap<OsString, OsString>> = OnceLock::new();
@@ -36,12 +57,56 @@ fn is_runtime_managed(name: &std::ffi::OsStr) -> bool {
     name == "TZ"
 }
 
+/// Returns whether the process environment still matches the captured baseline, skipping the
+/// runtime-managed `TZ` entry and allocating nothing for untouched variables.
+fn environment_matches_baseline(baseline: &HashMap<OsString, OsString>) -> bool {
+    // SAFETY: libc keeps the `environ` pointer valid for the process lifetime; the scan below
+    // reads each NUL-terminated entry and never mutates or retains the pointers.
+    let entries = unsafe { current_environ() };
+    if entries.is_null() {
+        return false;
+    }
+    let expected = baseline.len() - usize::from(baseline.keys().any(|name| is_runtime_managed(name)));
+    let mut seen = 0usize;
+    let mut offset = 0usize;
+    loop {
+        // SAFETY: the environment vector is NUL-terminated by a null pointer entry.
+        let entry = unsafe { *entries.add(offset) };
+        if entry.is_null() {
+            break;
+        }
+        offset += 1;
+        // SAFETY: every environment entry points at a NUL-terminated C string.
+        let bytes = unsafe { CStr::from_ptr(entry) }.to_bytes();
+        let Some(eq) = bytes.iter().position(|byte| *byte == b'=') else {
+            continue;
+        };
+        let (name, value) = bytes.split_at(eq);
+        let value = &value[1..];
+        if name == b"TZ" {
+            continue;
+        }
+        let name = OsStr::from_bytes(name);
+        let Some(original) = baseline.get(name) else {
+            return false;
+        };
+        if original.as_os_str().as_bytes() != value {
+            return false;
+        }
+        seen += 1;
+    }
+    seen == expected
+}
+
 /// Undoes every environment change the request just made: added variables are removed, changed
 /// or removed ones get their baseline value back.
 pub(crate) fn restore_baseline() {
     let Some(baseline) = BASELINE.get() else {
         return;
     };
+    if environment_matches_baseline(baseline) {
+        return;
+    }
     for (name, value) in std::env::vars_os() {
         if is_runtime_managed(&name) {
             continue;

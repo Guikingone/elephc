@@ -143,7 +143,7 @@ pub(super) fn emit_dynamic_hash_ref_cell_arm(
     inst: &Instruction,
 ) -> Result<()> {
     if let PropertyRuntimeAction::DynamicHash { hash_offset, .. } = &arm.action {
-        emit_dynamic_property_creation_deprecation(
+        super::named_property_writes::emit_dynamic_property_creation_deprecation_for_arm(
             ctx,
             None,
             &arm.class_name,

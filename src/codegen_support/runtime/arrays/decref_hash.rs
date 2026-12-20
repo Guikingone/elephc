@@ -40,15 +40,11 @@ pub fn emit_decref_hash(emitter: &mut Emitter) {
 
     // -- heap range check: x0 >= _heap_buf --
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
-    emitter.instruction("cmp x0, x9");                                          // is pointer below heap start?
-    emitter.instruction("b.lo __rt_decref_hash_skip");                          // yes — not a heap pointer, skip
-
-    // -- heap range check: x0 < _heap_buf + _heap_off --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_heap_off");
-    emitter.instruction("ldr x10, [x10]");                                      // x10 = current heap offset
-    emitter.instruction("add x10, x9, x10");                                    // x10 = heap_buf + heap_off = heap end
-    emitter.instruction("cmp x0, x10");                                         // is pointer at or beyond heap end?
-    emitter.instruction("b.hs __rt_decref_hash_skip");                          // yes — not a valid heap pointer, skip
+    emitter.instruction("sub x10, x0, x9");                                     // unsigned offset; below-base values wrap above the extent
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_off");
+    emitter.instruction("ldr x9, [x9]");                                        // load the current live arena extent
+    emitter.instruction("cmp x10, x9");                                         // is the pointer outside the live heap window?
+    emitter.instruction("b.hs __rt_decref_hash_skip");                          // non-heap pointers need no ownership update
 
     // -- debug mode: reject decref on freed storage --
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_debug_enabled");
@@ -64,7 +60,8 @@ pub fn emit_decref_hash(emitter: &mut Emitter) {
     emitter.instruction("subs w9, w9, #1");                                     // decrement refcount, set flags
     emitter.instruction("str w9, [x0, #-12]");                                  // store decremented refcount
     emitter.instruction("b.eq __rt_decref_hash_free");                          // zero refcount means the hash can be freed immediately
-
+    emitter.instruction("ldr x10, [x0, #-8]");                                  // inspect queue membership before calling the full filter
+    emitter.instruction("tbnz x10, #31, __rt_decref_hash_skip");                // an already pending identity needs no second queue slot
     emitter.instruction("b __rt_gc_note_candidate");                            // non-zero refcount stays alive until an explicit GC safe point
 
     // -- refcount reached zero: deep free the hash table and its owned entries --
@@ -93,15 +90,13 @@ fn emit_decref_hash_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("test rax, rax");                                       // skip null hash pointers immediately because they do not own heap storage
     emitter.instruction("jz __rt_decref_hash_skip");                            // null hash values need no release work
     crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
-    emitter.instruction("lea r10, [r10 + 16]");                                 // first valid user payload begins after the initial heap header
-    emitter.instruction("cmp rax, r10");                                        // reject null sentinels, scalar values, and static pointers before reading a heap header
-    emitter.instruction("jb __rt_decref_hash_skip");                            // non-heap values below the managed heap do not own hash-table storage
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_off");
-    emitter.instruction("mov r11, QWORD PTR [r11]");                            // load the current x86_64 heap bump extent before deriving the live heap end
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
-    emitter.instruction("add r11, r10");                                        // compute the managed heap end address from the base and live offset
-    emitter.instruction("cmp rax, r11");                                        // is the candidate hash pointer outside the live heap window?
-    emitter.instruction("jae __rt_decref_hash_skip");                           // pointers above the live heap end are not refcounted hashes
+    emitter.instruction("mov r11, rax");                                        // preserve the payload while computing its heap-relative offset
+    emitter.instruction("sub r11, r10");                                        // derive the unsigned offset; below-base values wrap huge
+    emitter.instruction("cmp r11, 16");                                         // reject addresses below the first managed payload
+    emitter.instruction("jb __rt_decref_hash_skip");                            // non-heap values below the managed heap are ignored
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_off");
+    emitter.instruction("cmp r11, QWORD PTR [r10]");                            // is the offset at or beyond the live heap extent?
+    emitter.instruction("jae __rt_decref_hash_skip");                           // pointers outside the live heap window are ignored
     emitter.instruction("mov r10, QWORD PTR [rax - 8]");                        // load the stamped x86_64 heap kind word from the uniform header
     emitter.instruction("shr r10, 32");                                         // isolate the high-word heap marker used by the x86_64 heap wrapper
     emitter.instruction(&format!("cmp r10d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // ignore foreign pointers that do not carry the elephc x86_64 heap marker
@@ -110,6 +105,9 @@ fn emit_decref_hash_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("sub r10d, 1");                                         // decrement the hash refcount for the releasing x86_64 owner
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // store the decremented hash refcount back into the uniform heap header
     emitter.instruction("jz __rt_decref_hash_free");                            // zero refcount means the hash and its owned entries can be released now
+    emitter.instruction("mov r10, QWORD PTR [rax - 8]");                        // inspect queue membership before calling the full filter
+    emitter.instruction("test r10d, 0x80000000");                               // is this identity already in the pending-root queue?
+    emitter.instruction("jnz __rt_decref_hash_skip");                           // an already pending identity needs no second queue slot
     emitter.instruction("jmp __rt_gc_note_candidate");                          // non-zero refcount stays alive until an explicit GC safe point
     emitter.label("__rt_decref_hash_skip");
     emitter.instruction("ret");                                                 // nothing else needs to happen for non-zero refcounts or foreign pointers

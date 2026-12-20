@@ -2450,6 +2450,25 @@ fn test_microtime() {
     assert_eq!(out, "ok");
 }
 
+/// Verifies the float form agrees with `time()` to within a second and that two reads never run
+/// backwards by more than clock noise: libc `gettimeofday` writes a 32-bit `tv_usec` and leaves the
+/// padding word undefined, so reading it as 64 bits made the fraction (and every GC phase clock
+/// built on it) garbage.
+#[test]
+fn test_microtime_float_tracks_time_and_has_a_sane_fraction() {
+    let out = compile_and_run(
+        r#"<?php
+$a = microtime(true);
+$b = microtime(true);
+echo abs($a - time()) < 2.0 ? "near" : "far", ":";
+echo $b >= $a ? "mono" : "back", ":";
+echo ($a - floor($a)) < 1.0 ? "frac" : "bad", ":";
+echo ($b - $a) < 1.0 ? "tight" : "loose";
+"#,
+    );
+    assert_eq!(out, "near:mono:frac:tight");
+}
+
 // Tests `microtime()` / `microtime(false)` return the "0.NNNNNNNN sec" string form.
 /// Verifies that the string form begins with "0." and carries the separating space at the fixed
 /// position 10 (after "0." plus eight fractional digits), for both the omitted-argument and

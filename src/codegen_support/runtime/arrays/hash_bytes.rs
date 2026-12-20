@@ -62,12 +62,24 @@ pub fn emit_hash_bytes(emitter: &mut Emitter) {
     emitter.instruction("b __rt_hash_bytes_word");
 
     emitter.label("__rt_hash_bytes_tail");
-    emitter.instruction("cbz x2, __rt_hash_bytes_final");                       // no byte left
-    emitter.instruction("ldrb w10, [x1], #1");                                  // one of at most seven trailing bytes
+    emitter.instruction("cmp x2, #4");                                          // at least a four-byte tail chunk left?
+    emitter.instruction("b.lo __rt_hash_bytes_tail2");                          // no — try a two-byte tail chunk
+    emitter.instruction("ldr w10, [x1], #4");                                   // load four tail bytes, advancing the cursor
     emitter.instruction("eor x0, x0, x10");
     emitter.instruction("mul x0, x0, x9");
-    emitter.instruction("sub x2, x2, #1");
-    emitter.instruction("b __rt_hash_bytes_tail");
+    emitter.instruction("sub x2, x2, #4");
+    emitter.label("__rt_hash_bytes_tail2");
+    emitter.instruction("cmp x2, #2");                                          // at least a two-byte tail chunk left?
+    emitter.instruction("b.lo __rt_hash_bytes_tail1");                          // no — finish with zero or one byte
+    emitter.instruction("ldrh w10, [x1], #2");                                  // load two tail bytes, advancing the cursor
+    emitter.instruction("eor x0, x0, x10");
+    emitter.instruction("mul x0, x0, x9");
+    emitter.instruction("sub x2, x2, #2");
+    emitter.label("__rt_hash_bytes_tail1");
+    emitter.instruction("cbz x2, __rt_hash_bytes_final");                       // no byte left
+    emitter.instruction("ldrb w10, [x1]");                                      // the final trailing byte
+    emitter.instruction("eor x0, x0, x10");
+    emitter.instruction("mul x0, x0, x9");
 
     emitter.label("__rt_hash_bytes_final");
     emitter.instruction("eor x0, x0, x0, lsr #32");                             // avalanche: every input bit reaches the low bits
@@ -101,14 +113,27 @@ fn emit_hash_bytes_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_hash_bytes_word");
 
     emitter.label("__rt_hash_bytes_tail");
-    emitter.instruction("test rsi, rsi");                                       // no byte left?
-    emitter.instruction("jz __rt_hash_bytes_final");
-    emitter.instruction("movzx ecx, BYTE PTR [rdi]");                           // one of at most seven trailing bytes
+    emitter.instruction("cmp rsi, 4");                                          // at least a four-byte tail chunk left?
+    emitter.instruction("jb __rt_hash_bytes_tail2");                            // no — try a two-byte tail chunk
+    emitter.instruction("mov ecx, DWORD PTR [rdi]");                            // load four tail bytes
     emitter.instruction("xor rax, rcx");
     emitter.instruction("imul rax, r8");
-    emitter.instruction("add rdi, 1");
-    emitter.instruction("sub rsi, 1");
-    emitter.instruction("jmp __rt_hash_bytes_tail");
+    emitter.instruction("add rdi, 4");
+    emitter.instruction("sub rsi, 4");
+    emitter.label("__rt_hash_bytes_tail2");
+    emitter.instruction("cmp rsi, 2");                                          // at least a two-byte tail chunk left?
+    emitter.instruction("jb __rt_hash_bytes_tail1");                            // no — finish with zero or one byte
+    emitter.instruction("movzx ecx, WORD PTR [rdi]");                           // load two tail bytes
+    emitter.instruction("xor rax, rcx");
+    emitter.instruction("imul rax, r8");
+    emitter.instruction("add rdi, 2");
+    emitter.instruction("sub rsi, 2");
+    emitter.label("__rt_hash_bytes_tail1");
+    emitter.instruction("test rsi, rsi");                                       // no byte left?
+    emitter.instruction("jz __rt_hash_bytes_final");
+    emitter.instruction("movzx ecx, BYTE PTR [rdi]");                           // the final trailing byte
+    emitter.instruction("xor rax, rcx");
+    emitter.instruction("imul rax, r8");
 
     emitter.label("__rt_hash_bytes_final");
     emitter.instruction("mov rcx, rax");                                        // avalanche: every input bit reaches the low bits

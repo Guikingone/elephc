@@ -351,6 +351,8 @@ arrays::emit_hash_sort_require_scalars(emitter);
     objects::emit_mixed_array_append(emitter);
     objects::emit_mixed_array_fetch_for_write(emitter);
     objects::emit_new_by_name(emitter, features.native_reference_validation);
+    objects::emit_hidden_private_property_inits(emitter);
+    objects::emit_object_init_reference_cells(emitter);
     objects::emit_class_id_by_name(emitter);
     objects::emit_class_alias(emitter);
     objects::emit_stdclass_prop_ref_cell(emitter);

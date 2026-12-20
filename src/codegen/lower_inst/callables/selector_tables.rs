@@ -211,7 +211,7 @@ pub(super) fn emit_string_case_table_lookup(
 
 /// Replaces a matched descriptor that does not record `origin` yet (a row without a static
 /// origin variant) with a private runtime copy that does; a marked variant reaches `done_label`.
-fn emit_runtime_origin_copy_unless_marked(ctx: &mut FunctionContext<'_>, origin: u64, done_label: &str) {
+pub(super) fn emit_runtime_origin_copy_unless_marked(ctx: &mut FunctionContext<'_>, origin: u64, done_label: &str) {
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction("ldr x9, [x0]");                            // load the selected descriptor kind word

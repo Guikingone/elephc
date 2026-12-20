@@ -471,3 +471,25 @@ for ($index = 0; $index < 3; $index++) { insertNarrowedString(str_repeat('ab', $
 fn test_borrowed_string_reads_narrowed_parameter_array_insertions_no_ir_opt() {
     crate::support::without_ir_opt(test_borrowed_string_reads_narrowed_parameter_array_insertions);
 }
+
+/// Verifies `substr_replace()` releases owned string arguments after persisting its result.
+///
+/// The builtin writes into its own reservation, so its `BuiltinResultOwnership` is
+/// `Independent`; when it sat in `MayAliasArguments`, a dynamic subject and replacement stayed
+/// alive for the result's whole lifetime and leaked one block per call.
+#[test]
+fn test_substr_replace_releases_dynamic_string_arguments() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+$base = str_repeat('Lorem ipsum ', 3);
+for ($i = 0; $i < 25; $i++) {
+    $subject = $base . $i;
+    $replacement = 'X' . $i;
+    $result = substr_replace($subject, $replacement, 3, 4);
+    echo $i === 0 ? $result : ($result === '' ? 'bad' : '');
+}
+echo "\n";
+"#);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "LorX0psum Lorem ipsum Lorem ipsum 0\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

@@ -93,6 +93,8 @@ mod agent_backend_deferrals;
 mod no_interpreter_refusals;
 #[path = "regressions/dyn_prop_tables.rs"]
 mod dyn_prop_tables;
+#[path = "regressions/relation_callable_tables.rs"]
+mod relation_callable_tables;
 #[path = "regressions/ref_param_type_change.rs"]
 mod ref_param_type_change;
 #[path = "regressions/ref_param_step.rs"]

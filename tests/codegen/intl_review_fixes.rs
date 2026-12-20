@@ -1171,3 +1171,91 @@ echo $fmt->format(0), $num->format(1.5), $col->compare('a', 'b'), intltz_get_id(
     let _ = std::fs::remove_dir_all(&dir);
     assert!(user_asm.contains("__elephc_handle_value"), "the accessor must be emitted");
 }
+
+/// Verifies procedural Intl lowering releases its argument arrays, Mixed boxes and names.
+///
+/// `lower_intl_builtin` builds the indexed operand array (and the parameter-name array for
+/// `locale_*`), boxes every operand, and calls the synthetic `__elephc_intl_invoke*` helper.
+/// Without releasing each box after `array_push` or pinning/releasing the owned arrays around the
+/// call, every procedural Intl call leaked two to five heap blocks, including the caught
+/// `ValueError` path. `locale_get_default`/`locale_set_default` exercise the helper with the
+/// separate names array.
+#[test]
+fn test_review_procedural_intl_results_release_arguments_heap_clean() {
+    if skip_without_intl("test_review_procedural_intl_results_release_arguments_heap_clean") {
+        return;
+    }
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+$total = 0;
+for ($i = 0; $i < 20; $i++) {
+    $s = "a\xCC\x8A" . "bc" . $i;
+    $total += grapheme_strlen($s);
+    $slice = grapheme_substr($s, 1, 3);
+    $pos = grapheme_strpos($s, 'b', 0);
+    $norm = normalizer_normalize("e\xCC\x81" . $i);
+    $is = normalizer_is_normalized($norm);
+    locale_set_default('en_US');
+    $loc = locale_get_default();
+    $total += strlen($slice) + ($pos === false ? 0 : $pos) + strlen($norm)
+        + ($is ? 1 : 0) + strlen($loc > 0 ? $loc : 'x');
+    try {
+        grapheme_substr($s, 1000, 1);
+    } catch (ValueError $e) {
+        $total += strlen($e->getMessage());
+    }
+}
+echo $total > 0 ? "ok" : "bad";
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "ok");
+    assert!(
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected procedural Intl calls to leave a clean heap, got: {}",
+        out.stderr
+    );
+}
+
+/// Verifies an Intl operand that is already a Mixed cell is cloned before its box is released.
+///
+/// Passing a by-reference-promoted local to `locale_compose()` boxes the reference cell's Mixed
+/// payload into the argument array. `lower_intl_builtin` releases that box after `array_push`,
+/// so it must own a distinct cell; returning the borrowed source made the release drop the
+/// reference cell's only owner and freed the argument while the helper was still reading it.
+#[test]
+fn test_review_procedural_intl_mixed_reference_argument_keeps_source_alive() {
+    if skip_without_intl("test_review_procedural_intl_mixed_reference_argument_keeps_source_alive") {
+        return;
+    }
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function fallback_for(string $locale): ?string {
+    $subtags = locale_parse($locale) ?? ['language' => $locale];
+    if (1 === count($subtags)) {
+        return $subtags['language'];
+    }
+    array_pop($subtags);
+    $fallback = locale_compose($subtags);
+    return false !== $fallback ? $fallback : null;
+}
+var_dump(fallback_for('en_US'));
+var_dump(fallback_for('fr_FR'));
+var_dump(fallback_for('en'));
+$subtags = locale_parse('de_DE');
+array_pop($subtags);
+$compose = 'locale_compose';
+var_dump($compose($subtags));
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "string(2) \"en\"\nstring(2) \"fr\"\nstring(2) \"en\"\nstring(2) \"de\"\n"
+    );
+    assert!(
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected the composed-locale fixtures to leave a clean heap, got: {}",
+        out.stderr
+    );
+}

@@ -365,10 +365,46 @@ pub fn emit_float_result_to_int_result(emitter: &mut Emitter) {
     emit_php_float_to_int(emitter, int_result_reg(emitter));
 }
 
+/// Returns whether `value` is an AArch64 bitmask immediate, materializable by one `mov`.
+///
+/// Mirrors the in-house encoder's `logical_immediate` rule: the 64-bit pattern must be a
+/// rotation of a contiguous run of ones repeated across a power-of-two element size.
+fn is_aarch64_bitmask_immediate(value: u64) -> bool {
+    if value == 0 || value == u64::MAX {
+        return false;
+    }
+    let mut size = 64u32;
+    while size > 2 {
+        let half = size / 2;
+        let mask = (1u64 << half) - 1;
+        if value & mask != (value >> half) & mask {
+            break;
+        }
+        size = half;
+    }
+    let element = if size == 64 {
+        value
+    } else {
+        value & ((1u64 << size) - 1)
+    };
+    let ones = element.count_ones();
+    let run = (1u64 << ones) - 1;
+    let element_mask = if size == 64 { u64::MAX } else { (1u64 << size) - 1 };
+    (0..size).any(|rotation| {
+        let rotated = if rotation == 0 {
+            run
+        } else {
+            ((run << rotation) | (run >> (size - rotation))) & element_mask
+        };
+        rotated == element
+    })
+}
+
 /// Loads a 64-bit immediate integer `value` into `reg`.
 ///
-/// AArch64: uses `mov` for values in [−65536, 65535]; otherwise constructs the value using
-/// `movz`/`movk` pairs for each 16-bit chunk (low, bits 16–31, 32–47, 48–63).
+/// AArch64: uses `mov` for values in [−65536, 65535] and for bitmask immediates (including the
+/// in-band null sentinel); otherwise constructs the value using `movz`/`movk` pairs for each
+/// 16-bit chunk (low, bits 16–31, 32–47, 48–63).
 /// x86_64: a single `mov` instruction handles any immediate since x86_64 immediates are 32-bit
 /// sign-extended to 64-bit.
 pub fn emit_load_int_immediate(emitter: &mut Emitter, reg: &str, value: i64) {
@@ -378,6 +414,8 @@ pub fn emit_load_int_immediate(emitter: &mut Emitter, reg: &str, value: i64) {
                 emitter.instruction(&format!("mov {}, #{}", reg, value));       // load a small non-negative immediate directly into the target register
             } else if (-65536..0).contains(&value) {
                 emitter.instruction(&format!("mov {}, #{}", reg, value));       // load a small negative immediate directly into the target register
+            } else if is_aarch64_bitmask_immediate(value as u64) {
+                emitter.instruction(&format!("mov {}, #0x{:x}", reg, value as u64)); // one logical-immediate instruction for a bitmask pattern
             } else {
                 let uval = value as u64;
                 emitter.instruction(&format!("movz {}, #0x{:x}", reg, uval & 0xFFFF)); // seed the low 16 bits of the wider immediate value

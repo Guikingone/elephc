@@ -18,11 +18,29 @@ pub(super) fn lower(
     ensure_runtime_dynamic_property_name(ctx, name, inst)?;
     ensure_dynamic_property_miss_supported(inst)?;
     let known_name = const_string_operand(ctx, name)?;
+    // A statically typed receiver with a literal name needs no whole-program class ladder:
+    // the ordinary property read resolves its slot, runtime plan, magic accessor and refusal
+    // directly, with the same quiet uninitialized-slot policy.
+    if let Some(property) = known_name.as_deref() {
+        if matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Object(_)) {
+            return super::dynamic_property_read_entry::lower_const_dynamic_prop_get(
+                ctx, object, property, inst,
+            );
+        }
+    }
     let candidates = declared_mixed_property_get_candidates(
         ctx, PropertyFetchMode::QuietRead, known_name.as_deref(), inst, None,
     )?;
-    let mut classes = ctx.module.class_infos.iter()
-        .map(|(name, info)| (name.clone(), info.class_id)).collect::<Vec<_>>();
+    // Only classes that can answer from dynamic hash storage or a `__get()` accessor need an
+    // arm of their own. Every other class reaches the same unsupported-missing-property error,
+    // emitted once instead of once per class of the program.
+    let mut classes = Vec::new();
+    for (name, info) in &ctx.module.class_infos {
+        let has_hash = dynamic_property_hash_offset_for_class(ctx, name, "")?.is_some();
+        if has_hash || class_declares_method(ctx, name, "__get") {
+            classes.push((name.clone(), info.class_id));
+        }
+    }
     classes.sort_by_key(|(_, id)| *id);
     let labels = classes.iter().map(|_| ctx.next_label("unset_prop_class")).collect::<Vec<_>>();
     let slot_labels = candidates.iter().map(|_| ctx.next_label("unset_prop_slot")).collect::<Vec<_>>();
@@ -46,9 +64,8 @@ pub(super) fn lower(
     for ((_, id), label) in classes.iter().zip(&labels) {
         emit_branch_if_stacked_object_class_matches(ctx, *id, 16, label);
     }
-    abi::emit_release_temporary_stack(ctx.emitter, 32);
-    super::super::exceptions::emit_error(ctx, "Unsupported unset(): opaque property has no runtime storage metadata");
-    abi::emit_jump(ctx.emitter, &done);
+    let default_error = ctx.next_label("unset_prop_default_error");
+    abi::emit_jump(ctx.emitter, &default_error);
 
     for (candidate, label) in candidates.iter().zip(&slot_labels) {
         ctx.emitter.label(label);
@@ -73,8 +90,11 @@ pub(super) fn lower(
                 abi::emit_release_temporary_stack(ctx.emitter, 32);
             }
             MixedPropertyReadKind::ScopeDynamic | MixedPropertyReadKind::MagicDeferred => {
-                let position = classes.iter().position(|(_, id)| *id == candidate.candidate.class_id)
-                    .ok_or_else(|| CodegenIrError::invalid_module("unset property candidate has no runtime class"))?;
+                let Some(position) = classes.iter().position(|(_, id)| *id == candidate.candidate.class_id)
+                else {
+                    abi::emit_jump(ctx.emitter, &default_error);
+                    continue;
+                };
                 abi::emit_jump(ctx.emitter, &labels[position]);
                 continue;
             }
@@ -86,6 +106,14 @@ pub(super) fn lower(
         read_dynamic(ctx, inst, object, name, class)?;
         abi::emit_jump(ctx.emitter, &done);
     }
+    ctx.emitter.label(&default_error);
+    abi::emit_release_temporary_stack(ctx.emitter, 32);
+    super::super::exceptions::emit_error(
+        ctx,
+        "Unsupported unset(): missing opaque property requires a raw storage fetch",
+    );
+    abi::emit_jump(ctx.emitter, &done);
+
     ctx.emitter.label(&scalar);
     emit_dynamic_property_miss_result(ctx, inst);
     ctx.emitter.label(&done);
@@ -112,7 +140,7 @@ fn read_dynamic(
             "Unsupported unset(): missing opaque property requires a raw storage fetch");
     } else {
         let hash = hash.expect("dynamic storage checked above");
-        emit_dynamic_property_creation_deprecation(
+        super::named_property_writes::emit_dynamic_property_creation_deprecation_for_arm(
             ctx, None, class, hash, 16, 0, inst.span.map_or(0, |span| span.line),
         )?;
         create_null(ctx, hash);

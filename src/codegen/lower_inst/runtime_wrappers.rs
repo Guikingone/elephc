@@ -1458,6 +1458,25 @@ impl crate::builtins::semantics::BuiltinLoweringContext
         self.builder.value_php_type(value)
     }
 
+    /// Boxes one wrapper operand as an owned Mixed cell, cloning an already-boxed operand so a
+    /// later box release cannot drop the operand's only reference.
+    fn box_operand_as_mixed(
+        &mut self,
+        value: ValueId,
+        php_type: PhpType,
+        span: Option<crate::span::Span>,
+    ) -> crate::builtins::semantics::LoweredBuiltinValue {
+        let op = if matches!(
+            self.value_php_type(value).codegen_repr(),
+            PhpType::Mixed | PhpType::Union(_)
+        ) {
+            Op::MixedClone
+        } else {
+            Op::MixedBox
+        };
+        self.emit_value(op, vec![value], None, php_type, op.default_effects(), span)
+    }
+
     /// Reads the literal text of a `ConstStr` operand from the wrapper module's data pool.
     fn string_literal(&self, value: ValueId) -> Option<String> {
         let inst = self.builder.value_defining_instruction(value)?;
@@ -1494,7 +1513,7 @@ impl crate::builtins::semantics::BuiltinLoweringContext
     ) -> crate::builtins::semantics::LoweredBuiltinValue {
         // Synthetic wrappers bypass AST lowering's final ownership analysis.
         // Allocation primitives still transfer their fresh owner to their consumer.
-        let ownership = if matches!(op, Op::MixedBox | Op::ArrayNew | Op::HashNew) {
+        let ownership = if matches!(op, Op::MixedBox | Op::MixedClone | Op::ArrayNew | Op::HashNew) {
             Ownership::Owned
         } else {
             Ownership::for_php_type(&php_type)

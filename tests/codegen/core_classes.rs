@@ -241,6 +241,24 @@ tokens('first', 'second');
     assert!(out.ends_with("SensitiveParameterValue:first:SensitiveParameterValue:second"), "{out}");
 }
 
+/// A SensitiveParameterValue wrapper reserves its full declared layout when the program
+/// reserves dynamic-property storage on classes; freeing it must not read past the allocation.
+#[test]
+fn test_core_classes_sensitive_wrapper_keeps_declared_object_layout() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function dyn(mixed $o, string $name): void { $o->$name = 1; }
+function secret(#[SensitiveParameter] string $password): void {
+    $frames = debug_backtrace();
+    $args = $frames[0]['args'];
+    echo get_class($args[0]), ':', $args[0]->getValue(), "\n";
+}
+secret('password');
+"#);
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "SensitiveParameterValue:password\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
 /// Interpreted parameters retain SensitiveParameter metadata for backtrace redaction.
 #[test]
 fn test_core_classes_sensitive_backtrace_in_opaque_eval() {
