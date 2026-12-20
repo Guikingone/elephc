@@ -333,3 +333,17 @@ unset($g, $f);
     assert!(out.stdout.ends_with("-v19\nError\n"), "{}", out.stdout);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Bound-method closures compare equal when they share function and receiver, like php.
+#[test]
+fn test_bound_method_closures_compare_by_function_and_receiver() {
+    let out = compile_and_run(r#"<?php
+class E { public function named() {} public static function s() {} }
+$e = new E; $m = 'named';
+$a = $e->named(...); $b = $e->named(...);
+var_dump($a == $b, $a === $b, $a == $e->$m(...), $a == (new E)->named(...));
+var_dump(E::s(...) == E::s(...), strlen(...) == strlen(...), Closure::fromCallable([$e, 'named']) == $a);
+$f = function () {}; $g = $f; var_dump($f == $g, $f == function () {});
+"#);
+    assert_eq!(out, "bool(true)\nbool(false)\nbool(true)\nbool(false)\nbool(true)\nbool(true)\nbool(true)\nbool(true)\nbool(false)\n");
+}

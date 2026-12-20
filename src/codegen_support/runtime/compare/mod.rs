@@ -18,6 +18,7 @@
 //!   a fallback cap for contexts without a published floor (see `MAX_LOOSE_EQ_DEPTH`).
 
 mod array_loose_eq;
+mod callable_loose_eq;
 mod mixed_loose_eq;
 mod obj_loose_eq;
 mod php_compare;
@@ -25,6 +26,7 @@ pub(in crate::codegen_support::runtime) mod stack_error;
 
 pub use stack_error::emit_compare_stack_error;
 pub use array_loose_eq::emit_mixed_array_loose_eq;
+pub use callable_loose_eq::emit_callable_loose_eq;
 pub use mixed_loose_eq::emit_mixed_loose_eq;
 pub use obj_loose_eq::emit_obj_loose_eq;
 pub use php_compare::emit_php_compare;

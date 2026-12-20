@@ -327,6 +327,12 @@ fn emit_mixed_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x12, [sp, #56]");                                  // reload the right payload word
     emitter.instruction("cmp x11, x12");                                        // compare int/resource/callable payloads exactly
     emitter.instruction("cset x0, eq");                                         // materialize the same-tag payload equality
+    emitter.instruction("b.eq __rt_mle_done");                                  // the very same payload (or object) is equal
+    emitter.instruction("cmp x9, #10");                                         // are the unequal payloads two Closure descriptors?
+    emitter.instruction("b.ne __rt_mle_done");                                  // other tags differ when their payload words differ
+    emitter.instruction("mov x0, x11");                                         // pass the left Closure descriptor
+    emitter.instruction("mov x1, x12");                                         // pass the right Closure descriptor
+    emitter.instruction("bl __rt_callable_loose_eq");                           // bound methods of one function and receiver are equal
     emitter.instruction("b __rt_mle_done");                                     // return the exact payload comparison
 
     emitter.label("__rt_mle_numeric_float");
@@ -679,7 +685,15 @@ fn emit_mixed_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp rax, QWORD PTR [rbp - 64]");                       // compare int/resource/callable payloads exactly
     emitter.instruction("sete al");                                             // materialize the same-tag payload equality
     emitter.instruction("movzx rax, al");                                       // widen the boolean byte into the result register
+    emitter.instruction("jne __rt_mle_numeric_payload_differs");                // unequal payload words: only Closure descriptors can still be equal
     emitter.instruction("jmp __rt_mle_done");                                   // return the exact payload comparison
+    emitter.label("__rt_mle_numeric_payload_differs");
+    emitter.instruction("cmp r10, 10");                                         // are the unequal payloads two Closure descriptors?
+    emitter.instruction("jne __rt_mle_done");                                   // other tags differ when their payload words differ
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 40]");                       // pass the left Closure descriptor
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 64]");                       // pass the right Closure descriptor
+    abi::emit_call_label(emitter, "__rt_callable_loose_eq"); // bound methods of one function and receiver are equal
+    emitter.instruction("jmp __rt_mle_done");                                   // return the Closure comparison
 
     emitter.label("__rt_mle_numeric_float");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the left boxed operand
