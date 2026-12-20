@@ -99,3 +99,37 @@ echo P::$st, "\n";
          TypeError: Cannot assign string to reference held by property P::$st of type int\n2\n"
     );
 }
+
+/// php binds a parameter in the method that runs: an override widening `array` to `mixed`
+/// (instance, `static::` and interface dispatch) accepts the value its ancestor would refuse.
+#[test]
+fn test_mixed_argument_reaches_the_widened_override() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public function f(array $a): void { echo "A\n"; } public static function g(array $a): void { echo "gA\n"; } public static function go(mixed $v): void { static::g($v); } }
+class B extends A { public function f(mixed $a): void { echo "B:", gettype($a), "\n"; } public static function g(mixed $a): void { echo "gB:", gettype($a), "\n"; } }
+interface I { public function h(array $a): void; }
+class C implements I { public function h(array $a): void { echo "C\n"; } }
+class D implements I { public function h(mixed $a): void { echo "D:", gettype($a), "\n"; } }
+function run(A $a, mixed $v): void { $a->f($v); }
+function runI(I $i, mixed $v): void { $i->h($v); }
+function t(callable $c) { try { $c(); } catch (Throwable $e) { echo get_class($e), ": ", explode(", called", $e->getMessage())[0], "\n"; } }
+t(fn() => run(new B, 5));
+t(fn() => run(new B, [1]));
+t(fn() => run(new A, [1]));
+t(fn() => run(new A, 5));
+t(fn() => B::go(5));
+t(fn() => A::go(5));
+t(fn() => A::go([1]));
+t(fn() => runI(new D, 5));
+t(fn() => runI(new C, [1]));
+t(fn() => runI(new C, 5));
+"#,
+    );
+    assert_eq!(
+        out,
+        "B:integer\nB:array\nA\nTypeError: A::f(): Argument #1 ($a) must be of type array, int given\n\
+         gB:integer\nTypeError: A::g(): Argument #1 ($a) must be of type array, int given\ngA\n\
+         D:integer\nC\nTypeError: C::h(): Argument #1 ($a) must be of type array, int given\n"
+    );
+}

@@ -444,19 +444,19 @@ fn test_error_mixed_rejected_at_array_return_boundary() {
     );
 }
 
-/// Verifies a `mixed` argument is still refused at the `array` parameter of a method PHP
-/// selects at run time when a subclass overrides it: the caller-side check would read the
-/// static signature, while the override may accept the value.
+/// php binds a method's parameter in the callee that runs, so a `mixed` argument at the `array`
+/// parameter of a method a subclass overrides with `mixed` compiles; the override accepts the
+/// value. The run-time behavior is asserted by
+/// `codegen::argument_errors::test_mixed_argument_reaches_the_widened_override`.
 #[test]
-#[ignore = "elephc-zje0: a mixed argument is coerced against the base signature at the call site"]
 fn test_error_mixed_rejected_at_array_param_of_overridden_method() {
-    expect_error(
+    expect_php_accepts(
         "<?php class A { public function f(array $a): void {} } \
          class B extends A { public function f(mixed $a): void {} } \
          function run(A $a, mixed $v): void { $a->f($v); }",
         "Method A::f parameter $a expects array, got mixed",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php class A { public static function f(array $a): void {} \
          public static function go(mixed $v): void { static::f($v); } } \
          class B extends A { public static function f(mixed $a): void {} }",
@@ -464,17 +464,16 @@ fn test_error_mixed_rejected_at_array_param_of_overridden_method() {
     );
 }
 
-/// Verifies a `mixed` argument is refused at the parameters of an interface method, whose
-/// call names no single implementation the caller could check the value against.
+/// An interface method's call names no single implementation, so php checks the argument in the
+/// implementation that runs; the program compiles.
 #[test]
-#[ignore = "elephc-zje0: a mixed argument is coerced against the interface signature at the call site"]
 fn test_error_mixed_rejected_at_interface_method_params() {
-    expect_error(
+    expect_php_accepts(
         "<?php interface I { public function f(array $a): void; } \
          function run(I $i, mixed $v): void { $i->f($v); }",
         "Method I::f parameter $a expects array, got mixed",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php class X {} interface I { public function f(?X $a): void; } \
          function run(I $i, mixed $v): void { $i->f($v); }",
         "Method I::f parameter $a expects X|null, got mixed",
