@@ -75,3 +75,63 @@ Elephc\Web\Worker::register(new Application());
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// Declares and installs the managed ICU package in `dir` from the shared native cache.
+///
+/// Returns false (a local skip) when the package is not provisioned; `ELEPHC_TEST_REQUIRE_INTL_NATIVE`
+/// turns that into a failure, as the codegen Intl fixtures do.
+fn provision_icu(dir: &Path) -> bool {
+    // `compile_web_with_flags` points XDG_CACHE_HOME at an empty directory; pin the real native cache.
+    if std::env::var_os("ELEPHC_NATIVE_CACHE").is_none_or(|value| value.is_empty()) {
+        let root = match std::env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
+            Some(xdg) => PathBuf::from(xdg).join("elephc/native"),
+            None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache/elephc/native"),
+        };
+        std::env::set_var("ELEPHC_NATIVE_CACHE", root);
+    }
+    let run = |args: &[&str]| Command::new(elephc_bin()).args(args).current_dir(dir).output().unwrap();
+    let ok = run(&["native", "add", "icu"]).status.success()
+        && run(&["native", "install", "--locked"]).status.success()
+        || run(&["native", "install"]).status.success();
+    if !ok {
+        assert!(
+            std::env::var_os("ELEPHC_TEST_REQUIRE_INTL_NATIVE").is_none(),
+            "managed ICU is required in CI"
+        );
+        eprintln!("ELEPHC_INTL_NATIVE_SKIP_GATE web locale test: run elephc native add icu");
+    }
+    ok
+}
+
+/// A request's `Locale::setDefault()` is gone in the next request of the same application worker.
+#[test]
+fn web_application_locale_default_does_not_cross_requests() {
+    let dir = make_test_dir("web_application_locale_reset");
+    if !provision_icu(&dir) {
+        fs::remove_dir_all(dir).unwrap();
+        return;
+    }
+    let source = r#"<?php
+class Application implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $before = Locale::getDefault();
+        if ($request->path === '/set') { Locale::setDefault('fr_CA'); echo $before, '>', Locale::getDefault(); return; }
+        echo $before;
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new Application());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "locale_reset", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    let first = http_get(&addr, "/");
+    let initial = raw_response_body(&first).to_string();
+    assert!(!initial.is_empty() && initial != "fr_CA", "{initial}");
+    for round in 0..3 {
+        assert_eq!(raw_response_body(&http_get(&addr, "/set")), format!("{initial}>fr_CA").as_str(), "round {round}");
+        assert_eq!(raw_response_body(&http_get(&addr, "/")), initial.as_str(), "round {round}");
+        assert_eq!(raw_response_body(&http_get(&addr, "/")), initial.as_str(), "round {round}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
