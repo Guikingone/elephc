@@ -1133,9 +1133,9 @@ fn decl_stmt_bootstrap_21() -> Stmt {
         // nesting limit and `max_input_vars`; it stops reading after the limit, so an
         // oversized query costs a bounded amount.
         vec![
-            s_assign("__elephc_gp", e_array(vec![])),
-            s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_qs"), e_var("__elephc_gp")])])),
-            s_assign("_GET", e_var("__elephc_gp")),
+            s_assign("__elephc_gp#gen", e_array(vec![])),
+            s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_qs"), e_var("__elephc_gp#gen")])])),
+            s_assign("_GET", e_var("__elephc_gp#gen")),
         ],
         vec![],
         None,
@@ -1222,9 +1222,9 @@ fn decl_stmt_bootstrap_24() -> Stmt {
                         vec![],
                         None,
                     ),
-                    s_assign("__elephc_pp", e_array(vec![])),
-                    s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_body"), e_var("__elephc_pp")])])),
-                    s_assign("_POST", e_var("__elephc_pp")),
+                    s_assign("__elephc_pp#gen", e_array(vec![])),
+                    s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_body"), e_var("__elephc_pp#gen")])])),
+                    s_assign("_POST", e_var("__elephc_pp#gen")),
                 ],
                 vec![],
                 None,
@@ -1256,9 +1256,9 @@ fn decl_stmt_bootstrap_26() -> Stmt {
             s_if(
                 e_binop(e_var("__elephc_mpq"), BinOp::StrictNotEq, e_str("")),
                 vec![
-                    s_assign("__elephc_pp", e_array(vec![])),
-                    s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_mpq"), e_var("__elephc_pp")])])),
-                    s_assign("_POST", e_var("__elephc_pp")),
+                    s_assign("__elephc_pp#gen", e_array(vec![])),
+                    s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_mpq"), e_var("__elephc_pp#gen")])])),
+                    s_assign("_POST", e_var("__elephc_pp#gen")),
                 ],
                 vec![],
                 None,
@@ -1305,9 +1305,9 @@ fn decl_stmt_bootstrap_29() -> Stmt {
         // `rawurldecode`d values, at most `max_input_vars` of them) and hands back a query
         // the `parse_str` engine turns into `$_COOKIE`.
         vec![
-            s_assign("__elephc_cp", e_array(vec![])),
-            s_expr(e_call("__elephc_parse_str", vec![e_call("elephc_web_cookie_query", vec![e_var("__elephc_ck")]), e_var("__elephc_cp")])),
-            s_assign("_COOKIE", e_var("__elephc_cp")),
+            s_assign("__elephc_cp#gen", e_array(vec![])),
+            s_expr(e_call("__elephc_parse_str", vec![e_call("elephc_web_cookie_query", vec![e_var("__elephc_ck")]), e_var("__elephc_cp#gen")])),
+            s_assign("_COOKIE", e_var("__elephc_cp#gen")),
         ],
         vec![],
         None,
@@ -1572,7 +1572,7 @@ fn decl_fn_request_parse_body() -> Stmt {
         .param_untyped_default("options", e_null())
         .body(vec![
             s_assign("__elephc_ct", e_ternary(e_call("isset", vec![e_index(e_var("_SERVER"), e_str("CONTENT_TYPE"))]), e_index(e_var("_SERVER"), e_str("CONTENT_TYPE")), e_str(""))),
-            s_assign("__elephc_post", e_array(vec![])),
+            s_assign("__elephc_post#gen", e_array(vec![])),
             s_assign("__elephc_files", e_array(vec![])),
             s_if(
                 e_binop(e_var("__elephc_ct"), BinOp::StrictEq, e_str("")),
@@ -1602,12 +1602,12 @@ fn decl_fn_request_parse_body() -> Stmt {
                                 vec![],
                                 None,
                             ),
-                            s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_body"), e_var("__elephc_post")])])),
+                            s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_body"), e_var("__elephc_post#gen")])])),
                         ],
                         vec![],
                         None,
                     ),
-                    s_return(e_array(vec![e_var("__elephc_post"), e_var("__elephc_files")])),
+                    s_return(e_array(vec![e_var("__elephc_post#gen"), e_var("__elephc_files")])),
                 ],
                 vec![],
                 None,
@@ -1622,9 +1622,9 @@ fn decl_fn_request_parse_body() -> Stmt {
                             s_if(
                                 e_binop(e_var("__elephc_mpq"), BinOp::StrictNotEq, e_str("")),
                                 vec![
-                                    s_assign("__elephc_pp", e_array(vec![])),
-                                    s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_mpq"), e_var("__elephc_pp")])])),
-                                    s_assign("__elephc_post", e_var("__elephc_pp")),
+                                    s_assign("__elephc_pp#gen", e_array(vec![])),
+                                    s_expr(e_call("elephc_web_input_exceeded", vec![e_call("__elephc_parse_str", vec![e_var("__elephc_mpq"), e_var("__elephc_pp#gen")])])),
+                                    s_assign("__elephc_post#gen", e_var("__elephc_pp#gen")),
                                 ],
                                 vec![],
                                 None,
@@ -1645,7 +1645,7 @@ fn decl_fn_request_parse_body() -> Stmt {
                         vec![],
                         None,
                     ),
-                    s_return(e_array(vec![e_var("__elephc_post"), e_var("__elephc_files")])),
+                    s_return(e_array(vec![e_var("__elephc_post#gen"), e_var("__elephc_files")])),
                 ],
                 vec![],
                 None,
