@@ -45,6 +45,29 @@ impl ArmDeduper {
     }
 }
 
+impl ArmDeduper {
+    /// Like `finish_arm`, for a ladder that reaches its arms through a table of arm addresses
+    /// instead of compare-and-branch entries. `label_start` is the checkpoint taken BEFORE the arm's
+    /// own label was emitted: a duplicate arm is rolled back entirely, label included, because the
+    /// table can name the canonical arm directly. Returns the label that runs this arm's code.
+    pub(super) fn finish_arm_for_table(
+        &mut self,
+        emitter: &mut Emitter,
+        label_start: usize,
+        body_start: usize,
+        label: &str,
+    ) -> String {
+        let key = normalized_arm_text(emitter.text_since(body_start));
+        if let Some(canonical) = self.canonical.get(&key) {
+            let canonical = canonical.clone();
+            emitter.rollback_to(label_start);
+            return canonical;
+        }
+        self.canonical.insert(key, label.to_string());
+        label.to_string()
+    }
+}
+
 /// Whether `byte` can appear inside an assembler symbol.
 fn is_symbol_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'.')

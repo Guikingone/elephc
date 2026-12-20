@@ -275,3 +275,172 @@ fn test_untyped_receiver_method_call_inline_fallbacks() {
     assert_eq!(count_definitions(&off, "_eir_shared_mixed_method_call_"), 0);
     assert_eq!(count_calls(&off, "_eir_shared_mixed_method_call_"), 0);
 }
+
+/// Builds a program with `n` classes that all declare `m()` and `k()`, called through four untyped
+/// receiver sites (two helper keys) that cycle through every class.
+fn many_class_program(n: usize) -> String {
+    let mut src = String::from("<?php\n");
+    for i in 0..n {
+        src.push_str(&format!(
+            "class C{i} {{ public function m(string $a, int $x) {{ return $x + {i}; }} public function k(int $x) {{ return $x * {}; }} }}\n",
+            i % 7 + 1
+        ));
+    }
+    for s in 0..4 {
+        src.push_str(&format!("function s{s}($o, $x) {{ return $o->m('s{s}', $x) + $o->k($x); }}\n"));
+    }
+    src.push_str("class Bare {}\n$objs = [");
+    src.push_str(&(0..n).map(|i| format!("new C{i}")).collect::<Vec<_>>().join(","));
+    src.push_str("];\n$t = 0;\nforeach ($objs as $o) { $t += s0($o, 1) + s1($o, 2) + s2($o, 3) + s3($o, 4); }\necho $t, \"\\n\";\n");
+    src.push_str("try { s0(new Bare, 1); } catch (Error $e) { echo $e->getMessage(), \"\\n\"; }\n");
+    src
+}
+
+/// Counts the assembly lines between a shared method-call helper's entry label and the next
+/// non-local label, summed over every helper, ignoring comments and directives.
+fn helper_instruction_lines(asm: &str) -> usize {
+    let mut total = 0;
+    let mut inside = false;
+    for line in asm.lines() {
+        if line.starts_with("_eir_shared_mixed_method_call_") && line.ends_with(':') {
+            inside = true;
+            continue;
+        }
+        if inside && !line.starts_with(' ') && line.ends_with(':') && !line.starts_with("L") && !line.starts_with(".L") && !line.starts_with("_eir_") {
+            inside = false;
+        }
+        if inside && line.starts_with("    ") && !line.trim_start().starts_with(['.', '/']) {
+            total += 1;
+        }
+    }
+    total
+}
+
+/// With many classes a helper searches one class-id table instead of comparing against every
+/// class: the helper's instruction count must not depend on the number of classes, on both targets.
+#[test]
+fn test_many_class_method_call_helper_size_is_independent_of_class_count() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = helper_instruction_lines(&emit_asm_with_env("elephc_mc_table_48", &many_class_program(48), target, &[]));
+        let large = helper_instruction_lines(&emit_asm_with_env("elephc_mc_table_200", &many_class_program(200), target, &[]));
+        assert!(small > 0, "{target}: no helper found");
+        assert_eq!(small, large, "{target}: helper size grew with the class count ({small} vs {large})");
+    }
+}
+
+/// Dispatch through the table reaches the right class for every class and still reports a class
+/// without the method as PHP does; output equals `php -n`.
+#[test]
+fn test_many_class_method_call_table_dispatch_runs_every_class() {
+    let n = 40;
+    let out = compile_and_run(&many_class_program(n));
+    let mut total = 0i64;
+    for i in 0..n as i64 {
+        let k = i % 7 + 1;
+        for (x, _) in [(1, 0), (2, 1), (3, 2), (4, 3)] {
+            total += x + i + x * k;
+        }
+    }
+    assert_eq!(out, format!("{total}\nCall to undefined method Bare::m()\n"));
+}
+
+/// Below the measured break-even (about 34 classes) the inline compare chain is cheaper per call
+/// than the table search, so a 24-class ladder must not call `__rt_class_table_search`; a 48-class
+/// one must.
+#[test]
+fn test_method_call_table_dispatch_threshold_follows_the_measured_break_even() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let below = emit_asm_with_env("elephc_mc_thr_24", &many_class_program(24), target, &[]);
+        let above = emit_asm_with_env("elephc_mc_thr_48b", &many_class_program(48), target, &[]);
+        assert_eq!(count_calls(&below, "__rt_class_table_search"), 0, "{target}: 24 classes must stay inline");
+        assert!(count_calls(&above, "__rt_class_table_search") > 0, "{target}: 48 classes must use the table");
+    }
+}
+
+/// `n` classes that each declare public `$p` and `$q`, read and written through untyped receivers,
+/// plus a `stdClass` and a class without the properties (the dispatch's fall-through routes).
+fn many_class_property_program(n: usize) -> String {
+    let mut src = String::from("<?php\n");
+    for i in 0..n {
+        src.push_str(&format!("class P{i} {{ public $p = {i}; public $q = 'x'; }}\n"));
+    }
+    src.push_str("class NoProps {}\n");
+    src.push_str("function g0($o) { return $o->p; }\nfunction g1($o) { return $o->p + 1; }\n");
+    src.push_str("function w0($o, $v) { $o->p = $v; }\nfunction w1($o, $v) { $o->q = $v; }\n");
+    src.push_str("$objs = [");
+    src.push_str(&(0..n).map(|i| format!("new P{i}")).collect::<Vec<_>>().join(","));
+    src.push_str("];\n$t = 0;\nforeach ($objs as $o) { $t += g0($o) + g1($o); w0($o, 3); w1($o, 'z'); $t += g0($o); }\necho $t, \"\\n\";\n");
+    src.push_str("$s = new stdClass; $s->p = 5; echo g0($s), \"\\n\";\n");
+    src.push_str("echo @g0(new NoProps) === null ? \"null\" : \"set\", \"\\n\";\n");
+    src
+}
+
+/// Counts the assembly lines inside every `_eir_shared_named_prop_get_*` helper.
+fn named_get_helper_lines(asm: &str) -> usize {
+    let mut total = 0;
+    let mut inside = false;
+    for line in asm.lines() {
+        if line.starts_with("_eir_shared_named_prop_get_") && line.ends_with(':') {
+            inside = true;
+            continue;
+        }
+        if inside && line.starts_with('_') && line.ends_with(':') {
+            inside = false;
+        }
+        if inside && line.starts_with("    ") {
+            total += 1;
+        }
+    }
+    total
+}
+
+/// A named property read over many classes costs one table line per class, not one ladder entry
+/// plus one arm: 152 more classes add far fewer lines than the 9 per class the ladder needed.
+#[test]
+fn test_many_class_named_property_read_grows_one_table_line_per_class() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = named_get_helper_lines(&emit_asm_with_env("elephc_pg_48", &many_class_property_program(48), target, &[]));
+        let large = named_get_helper_lines(&emit_asm_with_env("elephc_pg_200", &many_class_property_program(200), target, &[]));
+        assert!(small > 0, "{target}: no named-read helper found");
+        assert!(large - small <= 152 * 2, "{target}: helper grew by {} lines for 152 classes", large - small);
+    }
+}
+
+/// Reads and writes through the table reach every class, the stdClass hash and the miss route.
+#[test]
+fn test_many_class_named_property_read_runs_every_class() {
+    let n = 40;
+    let out = compile_and_run(&many_class_property_program(n));
+    let total: i64 = (0..n as i64).map(|i| i + (i + 1) + 3).sum();
+    assert_eq!(out, format!("{total}\n5\nnull\n"));
+}
+
+/// `n` classes with public `$p`/`$q`, read and written by closures that are rebound to each object.
+fn many_class_closure_program(n: usize) -> String {
+    let mut src = String::from("<?php\n");
+    for i in 0..n {
+        src.push_str(&format!("class K{i} {{ public $p = {i}; public $q = 'x'; }}\n"));
+    }
+    src.push_str("$rd = function() { return $this->p + 1; };\n$wr = function($v) { $this->q = $v; };\n$objs = [");
+    src.push_str(&(0..n).map(|i| format!("new K{i}")).collect::<Vec<_>>().join(","));
+    src.push_str("];\n$t = 0;\nforeach ($objs as $o) { $g = Closure::bind($rd, $o, get_class($o)); $t += $g(); $h = Closure::bind($wr, $o, get_class($o)); $h('z'); }\necho $t, \"\\n\";\n");
+    src
+}
+
+/// A rebindable closure reading `$this->p` over many classes: below the helper break-even the read
+/// stays inline (no per-read call cost), from about 100 classes it shares the table-dispatched helper;
+/// both forms answer like php for every class.
+#[test]
+fn test_rebindable_closure_property_read_uses_table_dispatch() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = emit_asm_with_env("elephc_cl_24", &many_class_closure_program(24), target, &[]);
+        assert_eq!(named_get_helper_lines(&small), 0, "{target}: 24 classes must stay inline");
+        let large = emit_asm_with_env("elephc_cl_200", &many_class_closure_program(200), target, &[]);
+        assert!(named_get_helper_lines(&large) > 0, "{target}: 200 classes must share the helper");
+        assert!(count_calls(&large, "__rt_class_table_search") > 0, "{target}: the helper must search the table");
+    }
+    let n = 40;
+    let out = compile_and_run(&many_class_closure_program(n));
+    let expected: i64 = (0..n as i64).map(|i| i + 1).sum();
+    assert_eq!(out, format!("{expected}\n"));
+}

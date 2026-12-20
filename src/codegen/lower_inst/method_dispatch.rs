@@ -596,18 +596,29 @@ pub(super) fn lower_mixed_method_call(
         abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
         emit_mixed_method_object_payload_or_fatal(ctx, receiver_reg, &non_object_label);
     }
-    emit_mixed_method_class_dispatch(
-        ctx,
-        receiver_reg,
-        &candidates,
-        &match_labels,
-        &no_match_label,
-    );
+    // Many candidate classes: one shared search over a class-id table instead of a compare per class.
+    let table_label = (candidates.len() >= TABLE_DISPATCH_MIN_ARMS)
+        .then(|| ctx.next_label("mixed_method_table"));
+    match &table_label {
+        Some(table) => emit_mixed_method_table_dispatch(
+            ctx, receiver_reg, candidates.len(), table, &no_match_label,
+        ),
+        None => emit_mixed_method_class_dispatch(
+            ctx,
+            receiver_reg,
+            &candidates,
+            &match_labels,
+            &no_match_label,
+        ),
+    }
 
     // Most arms are the same code for every class (argument conversion, then a call through the
-    // shared vtable slot); an arm identical to an earlier one becomes a jump to it.
+    // shared vtable slot); an arm identical to an earlier one becomes a jump to it, or, behind a
+    // table, disappears: the table names the canonical arm for every class.
     let mut arms = super::arm_dedup::ArmDeduper::default();
+    let mut table_targets: Vec<(u32, String)> = Vec::new();
     for (candidate, label) in candidates.iter().zip(match_labels.iter()) {
+        let label_start = ctx.emitter.checkpoint();
         ctx.emitter.label(label);
         let body_start = ctx.emitter.checkpoint();
         // A reflector that arrives boxed is still a reflector: this arm is only reached once the
@@ -628,7 +639,15 @@ pub(super) fn lower_mixed_method_call(
             lower_mixed_method_candidate_call(ctx, inst, receiver_reg, candidate, method_name)?;
         }
         abi::emit_jump(ctx.emitter, &done_label);
-        arms.finish_arm(ctx.emitter, body_start, label);
+        if table_label.is_some() {
+            let target = arms.finish_arm_for_table(ctx.emitter, label_start, body_start, label);
+            table_targets.push((candidate.class_id as u32, target));
+        } else {
+            arms.finish_arm(ctx.emitter, body_start, label);
+        }
+    }
+    if let Some(table) = &table_label {
+        emit_class_table(ctx, table, table_targets);
     }
 
     ctx.emitter.label(&no_match_label);
@@ -1433,6 +1452,68 @@ pub(super) fn emit_mixed_method_object_payload_or_fatal(
             ctx.emitter
                 .instruction(&format!("mov {}, rdi", receiver_reg)); // preserve the unboxed object payload across argument lowering
         }
+    }
+}
+
+/// Fewest candidate classes for which a ladder searches a class-id table instead of comparing
+/// the receiver's class id against every class in turn. Measured on aarch64 in retired
+/// instructions per call against the inline chain (uniform class mix): 16 classes +17, 24 +10,
+/// 32 +0.8, 40 -6, 48 -4, 200 -220. The table is never slower from about 34 classes on, so no
+/// ladder pays a per-call regression for the size win.
+pub(in crate::codegen::lower_inst) const TABLE_DISPATCH_MIN_ARMS: usize = 36;
+
+/// Looks the receiver's class id up in the sorted `table` (see `emit_class_table`) through the
+/// shared `__rt_class_table_search` and jumps to the arm it names, or to `no_match_label` when the
+/// class declares no candidate. The code here is the same size for every number of classes.
+fn emit_mixed_method_table_dispatch(
+    ctx: &mut FunctionContext<'_>,
+    receiver_reg: &str,
+    entries: usize,
+    table: &str,
+    no_match_label: &str,
+) {
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("ldr x9, [{}]", receiver_reg));    // load the receiver class id for Mixed method dispatch
+            ctx.emitter.instruction(&format!("adr x10, {}", table));            // address the sorted class-id table placed after the arms
+            abi::emit_load_int_immediate(ctx.emitter, "x11", entries as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_class_table_search");
+            ctx.emitter.instruction(&format!("cbz x9, {}", no_match_label));    // a class without a candidate takes the no-match path
+            ctx.emitter.instruction("br x9");                                   // jump to the arm the table names for this class
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("mov r11, QWORD PTR [{}]", receiver_reg)); // load the receiver class id for Mixed method dispatch
+            ctx.emitter.instruction(&format!("lea r10, [rip + {}]", table));    // address the sorted class-id table placed after the arms
+            abi::emit_load_int_immediate(ctx.emitter, "r8", entries as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_class_table_search");
+            ctx.emitter.instruction("test r10, r10");                           // did the search find an arm for this class?
+            ctx.emitter.instruction(&format!("jz {}", no_match_label));         // a class without a candidate takes the no-match path
+            ctx.emitter.instruction("jmp r10");                                 // jump to the arm the table names for this class
+        }
+    }
+}
+
+/// `emit_class_table` for a ladder whose code can fall through to the place the table goes: a jump
+/// over the table keeps the fall-through path unchanged.
+pub(in crate::codegen::lower_inst) fn emit_class_table_guarded(
+    ctx: &mut FunctionContext<'_>,
+    table: &str,
+    targets: Vec<(u32, String)>,
+) {
+    let after = ctx.next_label("class_table_end");
+    abi::emit_jump(ctx.emitter, &after);
+    emit_class_table(ctx, table, targets);
+    ctx.emitter.label(&after);
+}
+
+/// Emits the class-id table behind the arms: eight bytes per class, sorted by class id, holding
+/// the id (`.long`) and the signed offset from the table to the arm that serves it (`.long`).
+fn emit_class_table(ctx: &mut FunctionContext<'_>, table: &str, mut targets: Vec<(u32, String)>) {
+    targets.sort();
+    ctx.emitter.raw("    .p2align 2");
+    ctx.emitter.label(table);
+    for (class_id, target) in targets {
+        ctx.emitter.raw(&format!("    .long {}, {} - {}", class_id, target, table));
     }
 }
 
