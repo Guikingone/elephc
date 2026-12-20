@@ -207,3 +207,35 @@ echo "x\n";
     assert_eq!(out.stdout, "x\ns1\ndirect nested\nvia string\n", "{}", out.stderr);
     assert_eq!(out.status.code(), Some(9), "{}", out.stderr);
 }
+
+/// Verifies Symfony's `ErrorHandler` flow: an exception handler that records status 255, rethrows
+/// the error so php's own report prints it, and a shutdown function that registers the exit
+/// through `register_shutdown_function('register_shutdown_function', ...)`. Output and status are
+/// `php -n`'s (the fixture path aside).
+#[test]
+fn test_core_shutdown_functions_rethrowing_handler_reports_and_exits_255() {
+    let out = compile_and_run_capture_raw(
+        r#"<?php
+class H {
+    public static $code = 0;
+    static function h(Throwable $e) { self::$code = 255; echo "handler\n"; throw $e; }
+    static function shut() {
+        if ($c = self::$code) {
+            register_shutdown_function('register_shutdown_function', static function () use ($c) { exit($c); });
+        }
+    }
+}
+set_exception_handler(['H', 'h']);
+register_shutdown_function(['H', 'shut']);
+echo "start\n";
+function boot($c) { return new $c(); }
+boot('Missing\\Klass');
+"#,
+    );
+    assert!(
+        out.stdout.starts_with("start\nhandler\n\nFatal error: Uncaught Error: Class \"Missing\\Klass\" not found in "),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(out.status.code(), Some(255), "{}", out.stderr);
+}

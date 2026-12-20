@@ -23,7 +23,7 @@ use crate::synthetic_class::{
     s_prop_assign,
 };
 
-use super::class_relations::throw_new_reflection_exception;
+use super::class_relations::{throw_new_reflection_exception, throw_new_reflection_exception_with_code};
 
 /// Which constructor to build.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -350,13 +350,14 @@ pub(super) fn fill_values_method() -> ClassMethod {
     )
 }
 
-/// `throw new ReflectionException('Class "' . $name . '" does not exist');`
+/// `throw new ReflectionException('Class "' . $name . '" does not exist', -1);`
 fn missing_class_exception() -> Stmt {
-    throw_new_reflection_exception(
+    throw_new_reflection_exception_with_code(
         e_concat(
             e_concat(e_str("Class \""), e_var("name")),
             e_str("\" does not exist"),
         ),
+        -1,
         crate::span::Span::dummy(),
     )
 }

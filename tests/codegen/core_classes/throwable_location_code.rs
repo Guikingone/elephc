@@ -51,3 +51,24 @@ var_dump((new Coded("x"))->getCode());
     );
     assert_eq!(out, "int(0)\nint(0)\nint(0)\nstring(5) \"42S02\"\n");
 }
+
+/// `new ReflectionClass` / `ReflectionEnum` on a missing class raise php's code `-1`; the member
+/// failures keep `0`. Symfony's console logs `exited with code "-1"` for it. Output is `php -n`'s.
+#[test]
+fn test_core_reflection_missing_class_exception_code_is_minus_one() {
+    let out = compile_and_run(
+        r#"<?php
+function t(callable $f) { try { $f(); } catch (Throwable $e) { echo get_class($e), ' ', var_export($e->getCode(), true), ' ', $e->getMessage(), "\n"; } }
+$n = $argc > 5 ? 'x' : 'App\\Nosuch';
+t(fn() => new ReflectionClass($n));
+t(fn() => new ReflectionClass('Lit\\Nosuch'));
+t(fn() => new ReflectionEnum($n));
+t(fn() => new ReflectionMethod($n, 'x'));
+t(fn() => (new ReflectionClass('stdClass'))->getMethod('nope'));
+"#,
+    );
+    assert_eq!(
+        out,
+        "ReflectionException -1 Class \"App\\Nosuch\" does not exist\nReflectionException -1 Class \"Lit\\Nosuch\" does not exist\nReflectionException -1 Class \"App\\Nosuch\" does not exist\nReflectionException 0 Class \"App\\Nosuch\" does not exist\nReflectionException 0 Method stdClass::nope() does not exist\n"
+    );
+}
