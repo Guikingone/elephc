@@ -172,17 +172,23 @@ pub(super) fn datetime_zone_constructor() -> ClassMethod {
                 ),
                 Stmt::new(
                     StmtKind::If {
+                        // The exact spelling `UTC` is a zone-database identifier (timezone_type 3);
+                        // `utc`, `GMT` and every other abbreviation stay fixed (type 2) in php.
                         condition: binop(
-                            binop(var("__token"), BinOp::StrictNotEq, Expr::new(ExprKind::BoolLiteral(false), dummy())),
-                            BinOp::And,
                             binop(
-                                Expr::new(ExprKind::ArrayAccess {
-                                    array: Box::new(var("__token")),
-                                    index: Box::new(int(2)),
-                                }, dummy()),
-                                BinOp::StrictEq,
-                                int(0),
+                                binop(var("__token"), BinOp::StrictNotEq, Expr::new(ExprKind::BoolLiteral(false), dummy())),
+                                BinOp::And,
+                                binop(
+                                    Expr::new(ExprKind::ArrayAccess {
+                                        array: Box::new(var("__token")),
+                                        index: Box::new(int(2)),
+                                    }, dummy()),
+                                    BinOp::StrictEq,
+                                    int(0),
+                                ),
                             ),
+                            BinOp::And,
+                            binop(var("__name"), BinOp::StrictNotEq, strlit("UTC")),
                         ),
                         then_body: vec![
                             Stmt::assign(
