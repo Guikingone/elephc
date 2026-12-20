@@ -1946,15 +1946,6 @@ pub fn emit_var_dump_hash(emitter: &mut Emitter) {
     emitter.instruction("ldr x1, [sp, #8]");                                    // reload iterator cursor
     emitter.instruction("bl __rt_hash_iter_next");                              // x0=next cursor, x1=key ptr, x2=key len, x3=val_lo, x4=val_hi, x5=raw val_tag
     emitter.instruction("str xzr, [sp, #72]");                                  // assume the entry is not a shared reference
-    emitter.instruction("cmp x5, #11");                                         // does the entry hold a hash-entry reference cell?
-    emitter.instruction("b.ne __rt_vd_hash_deref");                             // ordinary entries carry no reference marker
-    emitter.instruction("ldr w9, [x3, #-12]");                                  // the reference cell's holder count
-    emitter.instruction("cmp w9, #1");                                          // held by anything besides this entry?
-    emitter.instruction("b.ls __rt_vd_hash_deref");                             // a lone reference prints as a value
-    emitter.instruction("mov x9, #1");                                          // shared reference
-    emitter.instruction("str x9, [sp, #72]");                                   // print `&` on this entry's value line
-    emitter.label("__rt_vd_hash_deref");
-    emitter.instruction("bl __rt_hash_entry_deref");                            // replace a reference-cell payload with the value it owns
     emitter.instruction("str x0, [sp, #8]");                                    // save the next iterator cursor
     emitter.instruction("str x1, [sp, #32]");                                   // save key ptr (or integer payload)
     emitter.instruction("str x2, [sp, #40]");                                   // save key len (-1 sentinel for integer keys)
@@ -2046,13 +2037,6 @@ fn emit_var_dump_hash_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // reload iterator cursor
     emitter.instruction("call __rt_hash_iter_next");                            // rax=next cursor, rdi=key ptr, rdx=key len, rcx=val_lo, r8=val_hi, r9=raw val_tag
     emitter.instruction("mov QWORD PTR [rbp - 80], 0");                         // assume the entry is not a shared reference
-    emitter.instruction("cmp r9, 11");                                          // does the entry hold a hash-entry reference cell?
-    emitter.instruction("jne __rt_vd_hash_deref_x86");                          // ordinary entries carry no reference marker
-    emitter.instruction("cmp DWORD PTR [rcx - 12], 1");                         // held by anything besides this entry?
-    emitter.instruction("jbe __rt_vd_hash_deref_x86");                          // a lone reference prints as a value
-    emitter.instruction("mov QWORD PTR [rbp - 80], 1");                         // print `&` on this entry's value line
-    emitter.label("__rt_vd_hash_deref_x86");
-    emitter.instruction("call __rt_hash_entry_deref");                          // replace a reference-cell payload with the value it owns
     emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // save the next iterator cursor
     emitter.instruction("mov QWORD PTR [rbp - 40], rdi");                       // save key ptr (or integer payload)
     emitter.instruction("mov QWORD PTR [rbp - 48], rdx");                       // save key len (-1 sentinel for integer keys)
