@@ -163,12 +163,21 @@ fn emit_valid(e: &mut Emitter) {
     abi::emit_jump(e, "__rt_gc_proof_valid_loop");
     memo::finish(e);
     abi::emit_jump(e, "__rt_gc_proof_valid_exit");
-    // A memo hit for the starting payload already carries this pass's outcome and needs no
-    // second lookup to restamp its one-node prefix.
+    // A memo hit on the starting payload already carries this pass's outcome and needs no second
+    // lookup to restamp its one-node prefix. A hit further along the walk must still stamp every
+    // node walked so far, or later validations of the same deep prefix repeat the whole walk.
     e.label("__rt_gc_proof_valid_memo_found");
+    op(e, "ldr x9, [sp]", "mov r10, QWORD PTR [rsp]", "recover the payload this validation started from");
+    op(e, "ldr x10, [sp, #8]", "mov r11, QWORD PTR [rsp + 8]", "recover the payload whose memo outcome was just reused");
+    op(e, "cmp x9, x10", "cmp r10, r11", "was the reused outcome the starting payload's own?");
+    op(e, "b.ne __rt_gc_proof_valid_found", "jne __rt_gc_proof_valid_found", "stamp the walked prefix as proved when the hit was deeper in the path");
     restore(e, 0);
     abi::emit_jump(e, "__rt_gc_proof_valid_exit");
     e.label("__rt_gc_proof_valid_memo_missing");
+    op(e, "ldr x9, [sp]", "mov r10, QWORD PTR [rsp]", "recover the payload this validation started from");
+    op(e, "ldr x10, [sp, #8]", "mov r11, QWORD PTR [rsp + 8]", "recover the payload whose memo outcome was just reused");
+    op(e, "cmp x9, x10", "cmp r10, r11", "was the reused outcome the starting payload's own?");
+    op(e, "b.ne __rt_gc_proof_valid_missing", "jne __rt_gc_proof_valid_missing", "stamp the walked prefix as unproved when the hit was deeper in the path");
     abi::emit_load_int_immediate(e, abi::int_result_reg(e), 0);
     e.label("__rt_gc_proof_valid_exit");
     abi::emit_frame_restore(e, 64);
