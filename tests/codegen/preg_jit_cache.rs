@@ -56,3 +56,11 @@ fn test_preg_ini_startup_overrides_match_php() {
     let out = compile_and_run_capture_with_ini(include_str!("../fixtures/preg_jit/ini_startup.php"), &ini).stdout;
     assert_eq!(out, include_str!("../fixtures/preg_jit/ini_startup.stdout"));
 }
+
+/// `preg_match_all()` reads only the low byte of its flags as the order mode, like php: bits
+/// above it (1024, 2048) are ignored and an order byte outside 0..=2 is a ValueError.
+#[test]
+fn test_preg_match_all_flags_use_the_order_byte_like_php() {
+    let out = compile_and_run(include_str!("../fixtures/preg_jit/match_all_flags.php"));
+    assert_eq!(out, include_str!("../fixtures/preg_jit/match_all_flags.stdout"));
+}
