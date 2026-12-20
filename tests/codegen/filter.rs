@@ -183,7 +183,7 @@ eval($code);
     )
     .expect("write fixture");
     let output = elephc_cli_command(&dir)
-        .args(["--php-version", "8.5", "main.php"])
+        .args(["--php-version", "8.5", "--with-eval", "main.php"])
         .output()
         .expect("run elephc");
     assert!(

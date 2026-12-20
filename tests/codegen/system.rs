@@ -3122,6 +3122,7 @@ echo $result;
 /// Verifies regex callbacks preserve their match array when they capture lexical state and `$this`.
 #[test]
 fn test_preg_replace_callback_match_array_with_this_and_captures() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class RegexCallbackState {
@@ -3150,6 +3151,7 @@ eval('$state = new RegexCallbackState(); $resolving = []; $resolving["known"] = 
 /// Verifies nested regex replacement callbacks preserve each invocation's match array.
 #[test]
 fn test_preg_replace_callback_nested_match_arrays() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class NestedRegexCallbackState {
