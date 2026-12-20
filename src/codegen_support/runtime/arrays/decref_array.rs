@@ -30,8 +30,7 @@ pub fn emit_decref_array(emitter: &mut Emitter) {
     // -- heap range check: x0 >= _heap_buf --
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
     emitter.instruction("sub x10, x0, x9");                                     // unsigned offset; below-base values wrap above the extent
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_off");
-    emitter.instruction("ldr x9, [x9]");                                        // load the current live arena extent
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_off", 0);                     // load the current live arena extent
     emitter.instruction("cmp x10, x9");                                         // is the pointer outside the live heap window?
     emitter.instruction("b.hs __rt_decref_array_skip");                         // non-heap pointers need no ownership update
 
@@ -44,8 +43,7 @@ pub fn emit_decref_array(emitter: &mut Emitter) {
     emitter.label("__rt_decref_array_kind_checked");
 
     // -- debug mode: reject decref on freed storage --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_debug_enabled");
-    emitter.instruction("ldr x9, [x9]");                                        // load the heap-debug enabled flag
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_debug_enabled", 0);           // load the heap-debug enabled flag
     emitter.instruction("cbz x9, __rt_decref_array_checked");                   // skip debug validation when heap-debug mode is disabled
     emitter.instruction("str x30, [sp, #-16]!");                                // preserve the caller return address before nested validation
     emitter.instruction("bl __rt_heap_debug_check_live");                       // ensure the array block still has a live refcount
