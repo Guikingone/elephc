@@ -456,7 +456,7 @@ pub(super) fn lower_throwable_get_previous(
                 if result_reg != "x0" {
                     ctx.emitter.instruction(&format!("mov {}, x0", result_reg));
                 }
-                emit_box_current_owned_value_as_mixed(ctx.emitter, &object_ty);
+                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
                 ctx.emitter.instruction(&format!("b {}", done_label));
 
                 ctx.emitter.label(&boxed_label);
@@ -490,7 +490,7 @@ pub(super) fn lower_throwable_get_previous(
                 if result_reg != "rax" {
                     ctx.emitter.instruction(&format!("mov {}, rax", result_reg));
                 }
-                emit_box_current_owned_value_as_mixed(ctx.emitter, &object_ty);
+                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
                 ctx.emitter.instruction(&format!("jmp {}", done_label));
 
                 ctx.emitter.label(&boxed_label);
@@ -523,7 +523,7 @@ pub(super) fn lower_throwable_get_previous(
                     .instruction(&format!("mov {}, x0", result_reg)); // restore result register
             }
             if result_is_mixed {
-                emit_box_current_owned_value_as_mixed(ctx.emitter, &object_ty);
+                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
             } else {
                 abi::emit_incref_if_refcounted(ctx.emitter, &object_ty);
             }
@@ -554,7 +554,7 @@ pub(super) fn lower_throwable_get_previous(
                     .instruction(&format!("mov {}, rax", result_reg)); // restore result register
             }
             if result_is_mixed {
-                emit_box_current_owned_value_as_mixed(ctx.emitter, &object_ty);
+                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
             } else {
                 abi::emit_incref_if_refcounted(ctx.emitter, &object_ty);
             }
