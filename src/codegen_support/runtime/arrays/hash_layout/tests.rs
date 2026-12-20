@@ -99,6 +99,8 @@ fn native_hash_owned_growth_preserves_identity_and_entries() {
     }
     emitter.label_global("__rt_object_handle_acquire");
     emitter.instruction("ret");                                                 // fixture Error objects need no external handle registry
+    emitter.label_global("__rt_throwable_seed_code");
+    emitter.instruction("ret");                                                 // the fixture Error has no boxed `$code`: the object stays in the result register
     runtime_state_stubs(&mut emitter);
     emitter.label_global("fixture_grow_owned");
     if target.arch == Arch::X86_64 {
@@ -133,7 +135,7 @@ fn native_hash_owned_growth_preserves_identity_and_entries() {
     assert!(built.status.success(), "hash fixture build failed: {}", String::from_utf8_lossy(&built.stderr));
     let result = Command::new(&executable).output().unwrap();
     let _ = std::fs::remove_dir_all(directory);
-    assert!(result.status.success(), "hash fixture failed: {}", String::from_utf8_lossy(&result.stderr));
+    assert!(result.status.success(), "hash fixture failed ({}): {}", result.status, String::from_utf8_lossy(&result.stderr));
 }
 
 /// Assembles the changed hash allocation, insertion, append, and COW helpers for every supported target.
