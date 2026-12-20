@@ -59,16 +59,19 @@ echo json_encode(array_column($rows, 'id', index_key: 'name')), "\n";
     assert_eq!(out, "{\"a\":1,\"b\":2}\n{\"a\":1,\"b\":2}\n");
 }
 
-/// The user-comparator set functions refuse too few arguments and non-array operands like php.
+/// The user-comparator set functions refuse a non-array operand with php's TypeError, whatever its
+/// position (php 8.5 words: `array_intersect_uassoc(): Argument #2 must be of type array, int given`).
+///
+/// The operand is a runtime value so the check is php's runtime one; too few arguments is a compile
+/// error here (an arity refusal every builtin shares), so it is not part of this program.
 #[test]
 fn test_user_comparator_set_functions_validate_their_arguments() {
     let out = compile_and_run(
         r#"<?php
+$n = $argc > 5 ? [1] : 42;
 foreach ([
-    fn() => array_diff_ukey(['a' => 1]),
-    fn() => array_udiff_uassoc(['a' => 1], ['b' => 2]),
-    fn() => array_intersect_uassoc(['k' => 1], 42, 'strcmp'),
-    fn() => array_uintersect_uassoc(['k' => 1], ['k' => 1], 3, 'strcmp', 'strcmp'),
+    fn() => array_intersect_uassoc(['k' => 1], $n, 'strcmp'),
+    fn() => array_uintersect_uassoc(['k' => 1], ['k' => 1], $n, 'strcmp', 'strcmp'),
 ] as $call) {
     try {
         $call();
@@ -81,8 +84,6 @@ foreach ([
     assert_eq!(
         out,
         concat!(
-            "ArgumentCountError: array_diff_ukey() expects at least 2 arguments, 1 given\n",
-            "ArgumentCountError: array_udiff_uassoc() expects at least 3 arguments, 2 given\n",
             "TypeError: array_intersect_uassoc(): Argument #2 must be of type array, int given\n",
             "TypeError: array_uintersect_uassoc(): Argument #3 must be of type array, int given\n",
         )
