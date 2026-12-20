@@ -176,3 +176,26 @@ echo $el->nodeName, ':', $el->getAttribute('class'), ':', $el->nodeValue;
     );
     assert_eq!(out, "span:font-bold:Ok");
 }
+
+/// `extension_loaded('dom')` is true exactly when the program carries a DOM surface (Symfony's
+/// `XmlUtils` refuses to load a file otherwise), and `$list[$i]` reads a `DOMNodeList` item like
+/// php 8.5's dimension handler: null for an out-of-range or non-numeric offset, an `Error` on write.
+#[test]
+fn test_dom_extension_loaded_and_nodelist_dimension_reads() {
+    let out = compile_and_run(
+        r#"<?php
+$d = new DOMDocument();
+$d->loadXML('<a><b>1</b><b>2</b></a>');
+$l = $d->getElementsByTagName('b');
+var_dump(extension_loaded('dom'), extension_loaded('DOM'));
+echo $l[0]->nodeValue, $l[1]->nodeValue, "\n";
+var_dump(isset($l[0]), isset($l[5]), $l[5] ?? 'dflt', $l['x']);
+try { $l[0] = 1; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { unset($l[0]); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\nbool(true)\n12\nbool(true)\nbool(false)\nstring(4) \"dflt\"\nNULL\nError: Cannot use object of type DOMNodeList as array\nError: Cannot use object of type DOMNodeList as array\n"
+    );
+}

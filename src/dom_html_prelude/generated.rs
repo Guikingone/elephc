@@ -797,6 +797,7 @@ fn decl_class_domnodelist() -> Stmt {
     class("DOMNodeList")
         .implements("IteratorAggregate")
         .implements("Countable")
+        .implements("ArrayAccess")
         .prop("length", TypeExpr::Int, Some(e_int(0)))
         .prop("__items", t_mixed(), Some(e_array(vec![])))
         .method(
@@ -862,6 +863,57 @@ fn decl_class_domnodelist() -> Stmt {
                 .returns(TypeExpr::Int)
                 .body(vec![
                     s_return(e_this_prop("length")),
+                ]),
+        )
+        // php-src's `dom_nodelist_read_dimension` / `has_dimension` handlers: an integer (or
+        // integer-numeric string) offset reads `item()`, anything else reads null, and a write or
+        // unset raises "Cannot use object of type DOMNodeList as array". elephc has no
+        // handler-only dimension access, so the surface rides `ArrayAccess` (the one visible
+        // difference is `$list instanceof ArrayAccess`).
+        .method(
+            method("offsetExists")
+                .param("offset", t_mixed())
+                .returns(TypeExpr::Bool)
+                .body(vec![
+                    s_if(
+                        e_not(e_call("is_numeric", vec![e_var("offset")])),
+                        vec![s_return(e_bool(false))],
+                        vec![],
+                        None,
+                    ),
+                    s_assign("_i", e_cast(CastType::Int, e_var("offset"))),
+                    s_return(e_binop(e_binop(e_var("_i"), BinOp::GtEq, e_int(0)), BinOp::And, e_binop(e_var("_i"), BinOp::Lt, e_this_prop("length")))),
+                ]),
+        )
+        .method(
+            method("offsetGet")
+                .param("offset", t_mixed())
+                .returns(t_mixed())
+                .body(vec![
+                    s_if(
+                        e_not(e_call("is_numeric", vec![e_var("offset")])),
+                        vec![s_return(e_null())],
+                        vec![],
+                        None,
+                    ),
+                    s_return(e_method_call(e_this(), "item", vec![e_cast(CastType::Int, e_var("offset"))])),
+                ]),
+        )
+        .method(
+            method("offsetSet")
+                .param("offset", t_mixed())
+                .param("value", t_mixed())
+                .returns(TypeExpr::Void)
+                .body(vec![
+                    s_throw(e_new("Error", vec![e_str("Cannot use object of type DOMNodeList as array")])),
+                ]),
+        )
+        .method(
+            method("offsetUnset")
+                .param("offset", t_mixed())
+                .returns(TypeExpr::Void)
+                .body(vec![
+                    s_throw(e_new("Error", vec![e_str("Cannot use object of type DOMNodeList as array")])),
                 ]),
         )
         .build()

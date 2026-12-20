@@ -763,6 +763,12 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         .expect("autoload DOM prelude injection failed");
     let resolved =
         elephc::dom_modern_prelude::inject_if_used(resolved, php_version, false, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`: an injected DOM surface is the `dom` extension.
+    if prelude_inventory.groups.contains_key(elephc::dom_html_prelude::GROUP)
+        || prelude_inventory.groups.contains_key(elephc::dom_modern_prelude::GROUP)
+    {
+        linked_php_surfaces.push("dom".to_string());
+    }
     let resolved = elephc::array_ucompare_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::attribute_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_merge_prelude::inject_if_used(resolved, &mut prelude_inventory);

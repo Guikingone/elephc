@@ -1434,6 +1434,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         // eval()-interpreted vendor code reaches these classes through the native-class bridge.
         forced_groups.insert(crate::dom_modern_prelude::GROUP.to_string());
     }
+    // Symfony's `XmlUtils` and Doctrine's requirement checks gate on `extension_loaded('dom')`: the
+    // extension is present exactly when one of the DOM surfaces above was injected for this
+    // program (its classes are a pay-for-use prelude, so the link manifest is the fact).
+    if prelude_inventory.groups.contains_key(crate::dom_html_prelude::GROUP)
+        || prelude_inventory.groups.contains_key(crate::dom_modern_prelude::GROUP)
+    {
+        linked_php_surfaces.push("dom".to_string());
+    }
     // `Attribute`'s TARGET_* constants are named by every attribute class declaration, including
     // ones only the interpreter reads at run time.
     let ast = crate::attribute_prelude::inject_if_used(ast, &mut prelude_inventory);
