@@ -216,8 +216,6 @@ string(0) ""
 /// PHP 8.5.12.
 #[test]
 fn test_core_assert_namespaced_strict_and_eval_calls() {
-    // The fixture evals source fragments that only the interpreter runs.
-    let _eval = with_eval();
     let out = compile_and_run(
         r##"<?php
 declare(strict_types=1);

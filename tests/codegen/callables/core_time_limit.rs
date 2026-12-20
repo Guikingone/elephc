@@ -428,8 +428,6 @@ echo "done\n";
 /// same directive the compiled program reads.
 #[test]
 fn test_core_time_limit_runs_inside_eval() {
-    // The fixture evals source fragments that only the interpreter runs.
-    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 eval('var_dump(set_time_limit(9));');

@@ -7,6 +7,7 @@
 //! - `crate::source::finalize_physical_program()`, per physical file, before magic constants.
 //!
 //! Key details:
+//! - Only builds without the interpreter use it; `--with-eval` keeps `eval` interpreted.
 //! - Only the statement shapes whose value has a home are inlined: `eval(...);`,
 //!   `$x = eval(...);`, `return eval(...);` and `echo eval(...);`. Any other position, a
 //!   non-literal source, a fragment that does not parse, one that includes a file, yields or
@@ -34,7 +35,12 @@ static EVAL_TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 pub fn apply(program: Program, path: &Path, source: &str) -> Program {
     // `--strict-php` hides the extension builtins from eval, so a fragment must reach the
     // runtime visibility check instead of failing the build.
-    if crate::strict_php::is_enabled() || !source.to_ascii_lowercase().contains("eval") {
+    // A build that opted into the interpreter (`--with-eval`, `elephc.toml`) keeps `eval` an
+    // interpreter call; the pass is what lets a build WITHOUT one compile its literal evals.
+    if !crate::no_interpreter::is_enabled()
+        || crate::strict_php::is_enabled()
+        || !source.to_ascii_lowercase().contains("eval")
+    {
         return program;
     }
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -76,7 +82,11 @@ impl Pass for InlineEval {
             return stmt;
         };
         let span = stmt.span;
-        let temp = format!("__elephc_eval_{}", EVAL_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed));
+        // Marked generated, so `get_defined_vars()` and eval scope sync never report the temporary.
+        let temp = crate::names::generated_local_name(&format!(
+            "__elephc_eval_{}",
+            EVAL_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         let mut out = crate::resolver::inline_eval_fragment(body, &temp, span);
         let value = Expr::new(ExprKind::Variable(temp), span);
         match delivery {

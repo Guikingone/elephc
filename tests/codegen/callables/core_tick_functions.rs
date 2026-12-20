@@ -475,8 +475,6 @@ echo "\n";
 /// function into the ticking statement, and eval'd code starting with ticks off.
 #[test]
 fn test_core_tick_functions_run_in_every_context() {
-    // The fixture evals source fragments that only the interpreter runs.
-    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function first() { echo "first "; throw new Exception("boom"); }
