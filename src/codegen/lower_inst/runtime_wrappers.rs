@@ -2039,16 +2039,20 @@ mod tests {
         for name in ["utf8_encode", "utf8_decode", "doubleval", "metaphone", "strcoll"] {
             assert!(deprecated.contains(&name), "{name} is not a deprecated registry builtin");
         }
+        // A builtin's own lowering may carry deprecation ops of its own (`assert_options()` does),
+        // so the wrapper's contract deprecation is the ONE op the `reports_deprecation` variant
+        // adds over the silent variant that the eval bridge uses.
         let raises = |wrapper: &Function| {
-            wrapper.instructions.iter().any(|inst| {
+            wrapper.instructions.iter().filter(|inst| {
                 inst.op == Op::CoreBuiltin
                     && inst.immediate
                         == Some(Immediate::I64(crate::ir::CoreBuiltinOp::BuiltinDeprecated.as_i64()))
-            })
+            }).count()
         };
         for name in deprecated {
             let sig = crate::builtins::registry::first_class_callable_sig(name).unwrap();
-            for reports_deprecation in [true, false] {
+            let mut counts = [0usize; 2];
+            for (slot, reports_deprecation) in [false, true].into_iter().enumerate() {
                 let mut module = crate::ir::Module::new(crate::codegen::platform::Target::parse("linux-x86_64").unwrap());
                 let wrapper = build_runtime_call_wrapper_function(
                     WrapperData::Owned(&mut module),
@@ -2058,9 +2062,9 @@ mod tests {
                     RuntimeCallWrapperKind::Builtin { strict_php: false, reports_deprecation },
                 )
                 .unwrap();
-                assert_eq!(raises(&wrapper), reports_deprecation, "{name}: {:?}",
-                    wrapper.instructions.iter().filter(|inst| inst.op == Op::CoreBuiltin).collect::<Vec<_>>());
+                counts[slot] = raises(&wrapper);
             }
+            assert_eq!(counts[1], counts[0] + 1, "{name}: the reporting wrapper adds exactly one deprecation");
         }
         crate::codegen_support::set_compile_profile(previous.0, previous.1);
     }

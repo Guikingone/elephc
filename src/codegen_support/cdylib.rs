@@ -416,7 +416,9 @@ mod tests {
             let compare = asm[release..].find("cmp x9, x10").unwrap_or_else(|| panic!(
                 "{target:?}: {}", &asm[release..asm.len().min(release + 3000)])) + release;
             let setup = &asm[release..compare];
-            let base = setup.find("sub x9, x29, #256").unwrap();
+            // The saved owner base lands in x10 (a frame load whose spelling depends on the
+            // frame offset) before the count symbol load reuses x9.
+            let base = setup.find("x10, [x29").unwrap_or_else(|| panic!("{target:?}: {setup}"));
             let count = setup.find(PHPEXT_REPLACEMENT_OWNER_COUNT).unwrap();
             assert!(base < count, "{target:?}: {asm}");
         }
