@@ -188,3 +188,22 @@ ArgumentCountError: Internal function register_shutdown_function() does not acce
 done\n0\n2\n"
     );
 }
+
+/// Verifies Symfony's exit idiom: `register_shutdown_function('register_shutdown_function', fn)`
+/// run while the queue drains registers a callback that still runs, and its `exit(255)` decides the
+/// process status. Expected output and status come from `php -n`.
+#[test]
+fn test_core_shutdown_functions_string_callable_registers_during_shutdown() {
+    let out = compile_and_run_capture_raw(
+        r#"<?php
+register_shutdown_function(function () {
+    echo "s1\n";
+    register_shutdown_function(function () { echo "direct nested\n"; });
+    register_shutdown_function('register_shutdown_function', function () { echo "via string\n"; exit(9); });
+});
+echo "x\n";
+"#,
+    );
+    assert_eq!(out.stdout, "x\ns1\ndirect nested\nvia string\n", "{}", out.stderr);
+    assert_eq!(out.status.code(), Some(9), "{}", out.stderr);
+}
