@@ -441,10 +441,44 @@ static elephc_pcre2_v1_entry *elephc_pcre2_v1_cache_insert(
     return entry;
 }
 
+/* Bumped after every libc setlocale() the program performs (the `__elephc_setlocale_set`
+ * lowering calls elephc_pcre2_v1_locale_changed); a thread re-reads the LC_CTYPE identity only
+ * when its copy of the generation is stale. */
+static volatile uint64_t elephc_pcre2_v1_locale_generation = 0;
+static ELEPHC_TLS uint64_t elephc_pcre2_v1_locale_seen = UINT64_MAX;
+static ELEPHC_TLS int elephc_pcre2_v1_locale_known = 0;
+static ELEPHC_TLS char elephc_pcre2_v1_locale_name[256];
+
+/* Marks the process LC_CTYPE as possibly changed. */
+void elephc_pcre2_v1_locale_changed(void) {
+    __atomic_add_fetch(&elephc_pcre2_v1_locale_generation, 1U, __ATOMIC_RELEASE);
+}
+
 /* The LC_CTYPE identity a compile would build tables from: the locale name when it differs from
    the built-in tables' "C"/"C.UTF-8", NULL otherwise. Part of the cache key. */
 static const char *elephc_pcre2_v1_locale_identity(void) {
-    return elephc_pcre2_wants_locale_tables() ? setlocale(LC_CTYPE, NULL) : NULL;
+    uint64_t generation = __atomic_load_n(&elephc_pcre2_v1_locale_generation, __ATOMIC_ACQUIRE);
+
+    /* One integer compare per call: the libc locale only moves through elephc's setlocale()
+     * lowering, which bumps the generation after libc applied the change. */
+    if (generation == elephc_pcre2_v1_locale_seen) {
+        return elephc_pcre2_v1_locale_known ? elephc_pcre2_v1_locale_name : NULL;
+    }
+    {
+        const char *name = elephc_pcre2_wants_locale_tables() ? setlocale(LC_CTYPE, NULL) : NULL;
+
+        if (name != NULL && strlen(name) < sizeof(elephc_pcre2_v1_locale_name)) {
+            memcpy(elephc_pcre2_v1_locale_name, name, strlen(name) + 1U);
+            elephc_pcre2_v1_locale_known = 1;
+        } else if (name != NULL) {
+            /* An over-long name is never cached: recompute on every call. */
+            return name;
+        } else {
+            elephc_pcre2_v1_locale_known = 0;
+        }
+        elephc_pcre2_v1_locale_seen = generation;
+    }
+    return elephc_pcre2_v1_locale_known ? elephc_pcre2_v1_locale_name : NULL;
 }
 
 /* Gives a freshly compiled pattern JIT code when pcre.jit is on and the target allows it. A

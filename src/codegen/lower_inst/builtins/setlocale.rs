@@ -106,6 +106,13 @@ fn lower_aarch64_set(
     super::strings::load_as_int(ctx, category, "setlocale category")?;
     ctx.emitter.instruction("add x1, sp, #16");                                 // pass the NUL-terminated locale name
     ctx.emitter.bl_c("setlocale");                                              // apply the requested libc locale
+    if ctx.module.required_runtime_features.regex {
+        ctx.emitter.instruction("sub sp, sp, #16");                             // keep libc's answer across the generation bump
+        ctx.emitter.instruction("str x0, [sp]");                                // save the returned locale name
+        ctx.emitter.bl_c("elephc_pcre2_v1_locale_changed");                     // invalidate the regex runtime's cached LC_CTYPE identity
+        ctx.emitter.instruction("ldr x0, [sp]");                                // restore the returned locale name
+        ctx.emitter.instruction("add sp, sp, #16");                             // release the save slot
+    }
     let after_call = ctx.next_label("setlocale_after_call");
     ctx.emitter.instruction(&format!("b {after_call}"));                        // join the shared result handling
     ctx.emitter.label(&too_long);
@@ -144,6 +151,13 @@ fn lower_x86_64_set(
     ctx.emitter.instruction("mov rdi, rax");                                    // pass the locale category
     ctx.emitter.instruction("lea rsi, [rsp + 16]");                             // pass the NUL-terminated locale name
     ctx.emitter.bl_c("setlocale");                                              // apply the requested libc locale
+    if ctx.module.required_runtime_features.regex {
+        ctx.emitter.instruction("sub rsp, 16");                                 // keep libc's answer across the generation bump
+        ctx.emitter.instruction("mov QWORD PTR [rsp], rax");                    // save the returned locale name
+        ctx.emitter.bl_c("elephc_pcre2_v1_locale_changed");                     // invalidate the regex runtime's cached LC_CTYPE identity
+        ctx.emitter.instruction("mov rax, QWORD PTR [rsp]");                    // restore the returned locale name
+        ctx.emitter.instruction("add rsp, 16");                                 // release the save slot
+    }
     let after_call = ctx.next_label("setlocale_after_call");
     ctx.emitter.instruction(&format!("jmp {after_call}"));                      // join the shared result handling
     ctx.emitter.label(&too_long);
