@@ -437,6 +437,32 @@ fn probe_detects_weak_references_in_autoloaded_classes() {
     }
 }
 
+/// A symfony/runtime `RunnerInterface` declared by a Composer-loaded file (reached because an
+/// autoloaded class implements it) selects the application runner interception; a class that
+/// implements nothing of the sort does not.
+#[test]
+fn probe_detects_runner_interface_in_autoloaded_classes() {
+    let project = ProbeProject::new();
+    fs::create_dir(project.0.join("rt")).unwrap();
+    fs::write(
+        project.0.join("composer.json"),
+        r#"{"autoload":{"psr-4":{"App\\":"src/","Symfony\\Component\\Runtime\\":"rt/"}}}"#,
+    ).unwrap();
+    fs::write(project.0.join("rt/RunnerInterface.php"),
+        "<?php namespace Symfony\\Component\\Runtime; interface RunnerInterface { public function run(): int; }",
+    ).unwrap();
+    let defines = crate::fast_hash::FastSet::default();
+    for (body, expected) in [
+        (r"final class Probe implements \Symfony\Component\Runtime\RunnerInterface { public function run(): int { return 0; } }", true),
+        (r"final class Probe { public function run(): int { return 0; } }", false),
+    ] {
+        fs::write(project.0.join("src/Probe.php"), format!("<?php namespace App; {body}")).unwrap();
+        let (registry, program) = Registry::build(&project.0, parse("<?php new App\\Probe();"));
+        let groups = autoloaded_prelude_groups(&program, &project.0, &registry, &defines);
+        assert_eq!(groups.contains("runner_interface"), expected, "{body}");
+    }
+}
+
 /// Every per-function OPcache/INI and version prelude name an autoloaded class alone calls is
 /// reported, and only that one, so pay-for-use per function survives.
 #[test]
