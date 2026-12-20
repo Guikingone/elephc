@@ -5,6 +5,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
 #include <pcre2posix.h>
@@ -150,45 +154,103 @@ static uint32_t elephc_pcre2_native_options(uint32_t cflags, uint32_t *extra_opt
     return options;
 }
 
+/* Per-thread state shim-wide: the preg_last_error() record, the compile warning, the pending
+ * delimiter failure and the compiled-pattern cache are all thread-local, so concurrent worker
+ * threads never share a mutable word or a returned buffer. */
+#define ELEPHC_TLS __thread
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+/* iOS forbids runtime code generation: the managed recipe builds PCRE2 without JIT there and the
+ * shim never asks for it. */
+#define ELEPHC_PCRE2_JIT_ALLOWED 0
+#else
+#define ELEPHC_PCRE2_JIT_ALLOWED 1
+#endif
+
+/* php's own limits: pcre.backtrack_limit and pcre.recursion_limit defaults, and the JIT stack
+ * php-src allocates (PCRE_JIT_STACK_MIN_SIZE / PCRE_JIT_STACK_MAX_SIZE). */
+#define ELEPHC_PCRE2_MATCH_LIMIT 1000000U
+#define ELEPHC_PCRE2_DEPTH_LIMIT_DEFAULT 100000U
+#define ELEPHC_PCRE2_JIT_STACK_MIN (32U * 1024U)
+#define ELEPHC_PCRE2_JIT_STACK_MAX (192U * 1024U)
+/* Private exec status for PCRE2_ERROR_JIT_STACKLIMIT; preg_last_error() reports 6. */
+#define ELEPHC_PCRE2_JIT_STACK_LIMIT_ERROR 6
+
+/* pcre.jit: on by default, as php. Per thread, as php's ini is per request. */
+static ELEPHC_TLS int elephc_pcre2_v1_jit_enabled = 1;
+
+typedef struct elephc_pcre2_v1_entry {
+    struct elephc_pcre2_v1_entry *hash_next;
+    struct elephc_pcre2_v1_entry *lru_prev;
+    struct elephc_pcre2_v1_entry *lru_next;
+    uint64_t hash;
+    char *pattern;
+    size_t length;
+    uint32_t cflags;
+    char *locale;          /* LC_CTYPE name the tables were built for; NULL = built-in tables */
+    pcre2_code *code;
+    uint32_t capture_count;
+    size_t bytes;
+    int refs;              /* the cache's own reference plus one per live handle (atomic) */
+} elephc_pcre2_v1_entry;
+
 typedef struct elephc_pcre2_v1_handle {
     regex_t regex;
     size_t slot_count;
     int anchored;
-    /* 0 when the compiled pattern belongs to the cache below: freeing the handle then releases
-       only its match data. */
+    /* The cache entry whose reference this handle holds, or NULL when the handle owns its code
+       (a pattern too large to cache, or a cache that could not be allocated). */
+    elephc_pcre2_v1_entry *entry;
     int owns_code;
 } elephc_pcre2_v1_handle;
 
-/* Compiled patterns kept for the life of the process, as php's own PCRE cache keeps them.
+/* Compiled patterns kept per thread, as php's own PCRE cache keeps them per process.
  *
  * Every preg_* call compiles its pattern, and a request of a real application calls preg_* on
- * the same few hundred patterns again and again: Symfony's router and Twig's lexer compiled the
- * same patterns on every request, which cost more than matching them did. A compiled pattern is
- * read-only while it matches, so one can serve every handle; each handle still gets its own
- * match data, so a pattern used again while a match on it is in progress (a preg_replace_callback
- * callback running the same pattern) never shares state with the outer call.
+ * the same few hundred patterns again and again. A compiled pattern is read-only while it
+ * matches, so one can serve every handle; each handle gets its own match data, so a pattern
+ * used again while a match on it is in progress (a preg_replace_callback callback running the
+ * same pattern) never shares state with the outer call.
  *
- * Open addressing over the pattern bytes and the compile flags, at most half full. Once
- * ELEPHC_PCRE2_CACHE_LIMIT patterns are cached, further patterns compile for their handle alone,
- * which bounds the memory a program building patterns from its data can pin. A pattern that
- * fails to compile is never cached, so its warning is raised on every call, as php raises it. */
-#define ELEPHC_PCRE2_CACHE_SLOTS 8192U
+ * The key is the pattern bytes, the compile flags AND the LC_CTYPE identity the character
+ * tables were built from: a pattern compiled before setlocale() must not be served after it.
+ * The cache is bounded by entries (php's 4096) and by bytes (pattern + compiled code + JIT code);
+ * once full the least recently used entry is evicted, so a program that builds patterns from
+ * its data keeps caching the hot ones instead of recompiling forever. Entries are reference
+ * counted (atomically) because a handle may outlive its entry's eviction, and may be freed on
+ * another thread. A pattern that fails to compile is never cached, so its warning is raised on
+ * every call, as php raises it. */
+#define ELEPHC_PCRE2_CACHE_BUCKETS 8192U
 #define ELEPHC_PCRE2_CACHE_LIMIT 4096U
+#define ELEPHC_PCRE2_CACHE_BYTE_LIMIT ((size_t)32U * 1024U * 1024U)
 
-typedef struct elephc_pcre2_v1_cached {
-    char *pattern;
-    size_t length;
-    uint32_t cflags;
-    pcre2_code *code;
-    uint32_t capture_count;
-} elephc_pcre2_v1_cached;
+typedef struct elephc_pcre2_v1_cache {
+    elephc_pcre2_v1_entry **buckets;
+    elephc_pcre2_v1_entry *head;   /* most recently used */
+    elephc_pcre2_v1_entry *tail;   /* least recently used */
+    size_t count;
+    size_t bytes;
+} elephc_pcre2_v1_cache;
 
-static elephc_pcre2_v1_cached *elephc_pcre2_v1_cache = NULL;
-static size_t elephc_pcre2_v1_cache_count = 0;
+static ELEPHC_TLS elephc_pcre2_v1_cache elephc_pcre2_v1_cache_state;
+static ELEPHC_TLS pcre2_match_context *elephc_pcre2_v1_match_context = NULL;
+static ELEPHC_TLS int elephc_pcre2_v1_match_context_ready = 0;
+static ELEPHC_TLS pcre2_jit_stack *elephc_pcre2_v1_jit_stack = NULL;
+static pthread_key_t elephc_pcre2_v1_exit_key;
+static pthread_once_t elephc_pcre2_v1_exit_once = PTHREAD_ONCE_INIT;
 
-/* FNV-1a over the pattern bytes, then the flags, so one pattern under two modifier sets is two
-   entries. */
-static size_t elephc_pcre2_v1_cache_home(const char *pattern, size_t length, uint32_t cflags) {
+/* Drops one reference; the last one frees the compiled code and the key. */
+static void elephc_pcre2_v1_entry_unref(elephc_pcre2_v1_entry *entry) {
+    if (__atomic_sub_fetch(&entry->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        pcre2_code_free(entry->code);
+        free(entry->pattern);
+        free(entry->locale);
+        free(entry);
+    }
+}
+
+/* FNV-1a over the pattern bytes, the flags and the locale identity. */
+static uint64_t elephc_pcre2_v1_cache_hash(const char *pattern, size_t length, uint32_t cflags, const char *locale) {
     uint64_t hash = 0xcbf29ce484222325ULL;
     size_t index;
 
@@ -196,29 +258,216 @@ static size_t elephc_pcre2_v1_cache_home(const char *pattern, size_t length, uin
         hash = (hash ^ (unsigned char)pattern[index]) * 0x100000001b3ULL;
     }
     hash = (hash ^ cflags) * 0x100000001b3ULL;
-    return (size_t)(hash & (ELEPHC_PCRE2_CACHE_SLOTS - 1U));
+    if (locale != NULL) {
+        for (index = 0; locale[index] != '\0'; ++index) {
+            hash = (hash ^ (unsigned char)locale[index]) * 0x100000001b3ULL;
+        }
+        hash = (hash ^ 0xffU) * 0x100000001b3ULL;
+    }
+    return hash;
 }
 
-/* Returns the slot holding the pattern, or the empty slot that ends its probe, or NULL when the
-   cache could not be allocated. */
-static elephc_pcre2_v1_cached *elephc_pcre2_v1_cache_slot(const char *pattern, size_t length, uint32_t cflags) {
-    size_t slot;
+/* Detaches an entry from its bucket chain and the LRU list and drops the cache's reference. */
+static void elephc_pcre2_v1_cache_remove(elephc_pcre2_v1_cache *cache, elephc_pcre2_v1_entry *entry) {
+    elephc_pcre2_v1_entry **link = &cache->buckets[entry->hash & (ELEPHC_PCRE2_CACHE_BUCKETS - 1U)];
 
-    if (elephc_pcre2_v1_cache == NULL) {
-        elephc_pcre2_v1_cache = (elephc_pcre2_v1_cached *)calloc(ELEPHC_PCRE2_CACHE_SLOTS, sizeof(*elephc_pcre2_v1_cache));
-        if (elephc_pcre2_v1_cache == NULL) {
+    while (*link != NULL && *link != entry) {
+        link = &(*link)->hash_next;
+    }
+    if (*link == entry) {
+        *link = entry->hash_next;
+    }
+    if (entry->lru_prev != NULL) entry->lru_prev->lru_next = entry->lru_next; else cache->head = entry->lru_next;
+    if (entry->lru_next != NULL) entry->lru_next->lru_prev = entry->lru_prev; else cache->tail = entry->lru_prev;
+    cache->count -= 1U;
+    cache->bytes -= entry->bytes;
+    elephc_pcre2_v1_entry_unref(entry);
+}
+
+/* Moves an entry to the most-recently-used end. */
+static void elephc_pcre2_v1_cache_touch(elephc_pcre2_v1_cache *cache, elephc_pcre2_v1_entry *entry) {
+    if (cache->head == entry) {
+        return;
+    }
+    if (entry->lru_prev != NULL) entry->lru_prev->lru_next = entry->lru_next;
+    if (entry->lru_next != NULL) entry->lru_next->lru_prev = entry->lru_prev; else cache->tail = entry->lru_prev;
+    entry->lru_prev = NULL;
+    entry->lru_next = cache->head;
+    cache->head->lru_prev = entry;
+    cache->head = entry;
+}
+
+/* Frees every entry the thread's cache holds (thread exit); live handles keep theirs alive. */
+static void elephc_pcre2_v1_cache_clear(void *unused) {
+    (void)unused;
+    while (elephc_pcre2_v1_cache_state.tail != NULL) {
+        elephc_pcre2_v1_cache_remove(&elephc_pcre2_v1_cache_state, elephc_pcre2_v1_cache_state.tail);
+    }
+    free(elephc_pcre2_v1_cache_state.buckets);
+    elephc_pcre2_v1_cache_state.buckets = NULL;
+    if (elephc_pcre2_v1_match_context != NULL) {
+        pcre2_match_context_free(elephc_pcre2_v1_match_context);
+        elephc_pcre2_v1_match_context = NULL;
+    }
+#if ELEPHC_PCRE2_JIT_ALLOWED
+    if (elephc_pcre2_v1_jit_stack != NULL) {
+        pcre2_jit_stack_free(elephc_pcre2_v1_jit_stack);
+        elephc_pcre2_v1_jit_stack = NULL;
+    }
+#endif
+}
+
+static void elephc_pcre2_v1_make_exit_key(void) {
+    (void)pthread_key_create(&elephc_pcre2_v1_exit_key, elephc_pcre2_v1_cache_clear);
+}
+
+/* Looks a pattern up; on a hit returns the entry with one reference taken for the caller's
+   handle and the entry marked most recently used. */
+static elephc_pcre2_v1_entry *elephc_pcre2_v1_cache_find(
+    const char *pattern, size_t length, uint32_t cflags, const char *locale
+) {
+    elephc_pcre2_v1_cache *cache = &elephc_pcre2_v1_cache_state;
+    elephc_pcre2_v1_entry *entry;
+    uint64_t hash;
+
+    if (cache->buckets == NULL) {
+        return NULL;
+    }
+    hash = elephc_pcre2_v1_cache_hash(pattern, length, cflags, locale);
+    for (entry = cache->buckets[hash & (ELEPHC_PCRE2_CACHE_BUCKETS - 1U)]; entry != NULL; entry = entry->hash_next) {
+        if (entry->hash == hash && entry->cflags == cflags && entry->length == length
+            && ((entry->locale == NULL) == (locale == NULL))
+            && (locale == NULL || strcmp(entry->locale, locale) == 0)
+            && (length == 0 || memcmp(entry->pattern, pattern, length) == 0)) {
+            elephc_pcre2_v1_cache_touch(cache, entry);
+            __atomic_add_fetch(&entry->refs, 1, __ATOMIC_RELAXED);
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+/* Caches a freshly compiled pattern, evicting least recently used entries until both bounds
+   hold. Returns the entry with the cache's reference and one for the caller's handle, or NULL
+   when the pattern is not cached (too large for the byte bound, or out of memory); the caller
+   then owns the code. */
+static elephc_pcre2_v1_entry *elephc_pcre2_v1_cache_insert(
+    const char *pattern, size_t length, uint32_t cflags, const char *locale,
+    pcre2_code *code, uint32_t capture_count
+) {
+    elephc_pcre2_v1_cache *cache = &elephc_pcre2_v1_cache_state;
+    elephc_pcre2_v1_entry *entry;
+    size_t code_size = 0;
+    size_t jit_size = 0;
+    size_t bytes;
+    size_t bucket;
+
+    (void)pcre2_pattern_info(code, PCRE2_INFO_SIZE, &code_size);
+    (void)pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size);
+    bytes = sizeof(*entry) + length + 1U + (locale != NULL ? strlen(locale) + 1U : 0U) + code_size + jit_size;
+    if (bytes > ELEPHC_PCRE2_CACHE_BYTE_LIMIT) {
+        return NULL;
+    }
+    if (cache->buckets == NULL) {
+        cache->buckets = (elephc_pcre2_v1_entry **)calloc(ELEPHC_PCRE2_CACHE_BUCKETS, sizeof(*cache->buckets));
+        if (cache->buckets == NULL) {
             return NULL;
         }
+        (void)pthread_once(&elephc_pcre2_v1_exit_once, elephc_pcre2_v1_make_exit_key);
+        (void)pthread_setspecific(elephc_pcre2_v1_exit_key, cache);
     }
-    slot = elephc_pcre2_v1_cache_home(pattern, length, cflags);
-    while (elephc_pcre2_v1_cache[slot].code != NULL) {
-        const elephc_pcre2_v1_cached *entry = &elephc_pcre2_v1_cache[slot];
-        if (entry->cflags == cflags && entry->length == length && memcmp(entry->pattern, pattern, length) == 0) {
-            break;
+    entry = (elephc_pcre2_v1_entry *)calloc(1, sizeof(*entry));
+    if (entry == NULL) {
+        return NULL;
+    }
+    entry->pattern = (char *)malloc(length + 1U);
+    if (entry->pattern == NULL) {
+        free(entry);
+        return NULL;
+    }
+    memcpy(entry->pattern, pattern, length);
+    entry->pattern[length] = '\0';
+    if (locale != NULL) {
+        size_t locale_length = strlen(locale) + 1U;
+        entry->locale = (char *)malloc(locale_length);
+        if (entry->locale == NULL) {
+            free(entry->pattern);
+            free(entry);
+            return NULL;
         }
-        slot = (slot + 1U) & (ELEPHC_PCRE2_CACHE_SLOTS - 1U);
+        memcpy(entry->locale, locale, locale_length);
     }
-    return &elephc_pcre2_v1_cache[slot];
+    while (cache->tail != NULL
+        && (cache->count >= ELEPHC_PCRE2_CACHE_LIMIT || cache->bytes + bytes > ELEPHC_PCRE2_CACHE_BYTE_LIMIT)) {
+        elephc_pcre2_v1_cache_remove(cache, cache->tail);
+    }
+    entry->length = length;
+    entry->cflags = cflags;
+    entry->code = code;
+    entry->capture_count = capture_count;
+    entry->bytes = bytes;
+    entry->refs = 2;
+    entry->hash = elephc_pcre2_v1_cache_hash(pattern, length, cflags, locale);
+    bucket = (size_t)(entry->hash & (ELEPHC_PCRE2_CACHE_BUCKETS - 1U));
+    entry->hash_next = cache->buckets[bucket];
+    cache->buckets[bucket] = entry;
+    entry->lru_next = cache->head;
+    if (cache->head != NULL) cache->head->lru_prev = entry; else cache->tail = entry;
+    cache->head = entry;
+    cache->count += 1U;
+    cache->bytes += bytes;
+    return entry;
+}
+
+/* The LC_CTYPE identity a compile would build tables from: the locale name when it differs from
+   the built-in tables' "C"/"C.UTF-8", NULL otherwise. Part of the cache key. */
+static const char *elephc_pcre2_v1_locale_identity(void) {
+    return elephc_pcre2_wants_locale_tables() ? setlocale(LC_CTYPE, NULL) : NULL;
+}
+
+/* Gives a freshly compiled pattern JIT code when pcre.jit is on and the target allows it. A
+   pattern PCRE2 cannot JIT (or a build without JIT) keeps matching through the interpreter. */
+static void elephc_pcre2_v1_jit_compile(pcre2_code *code) {
+#if ELEPHC_PCRE2_JIT_ALLOWED
+    if (elephc_pcre2_v1_jit_enabled) {
+        (void)pcre2_jit_compile(code, PCRE2_JIT_COMPLETE);
+    }
+#else
+    (void)code;
+#endif
+}
+
+/* Sets php's pcre.jit for the calling thread: nonzero enables JIT compilation and matching. */
+void elephc_pcre2_v1_set_jit(int32_t enabled) {
+    elephc_pcre2_v1_jit_enabled = enabled != 0;
+}
+
+/* The thread's match context: php's backtrack and recursion limits and a 32K-192K JIT stack.
+   NULL (PCRE2 defaults) when it cannot be built. */
+static pcre2_match_context *elephc_pcre2_v1_context(void) {
+    if (!elephc_pcre2_v1_match_context_ready) {
+        pcre2_match_context *context = pcre2_match_context_create(NULL);
+
+        elephc_pcre2_v1_match_context_ready = 1;
+        if (context != NULL) {
+            pcre2_set_match_limit(context, ELEPHC_PCRE2_MATCH_LIMIT);
+            pcre2_set_depth_limit(context, ELEPHC_PCRE2_DEPTH_LIMIT_DEFAULT);
+#if ELEPHC_PCRE2_JIT_ALLOWED
+            {
+                pcre2_jit_stack *stack = pcre2_jit_stack_create(
+                    ELEPHC_PCRE2_JIT_STACK_MIN, ELEPHC_PCRE2_JIT_STACK_MAX, NULL);
+                if (stack != NULL) {
+                    pcre2_jit_stack_assign(context, NULL, stack);
+                    elephc_pcre2_v1_jit_stack = stack;
+                }
+            }
+#endif
+            elephc_pcre2_v1_match_context = context;
+            (void)pthread_once(&elephc_pcre2_v1_exit_once, elephc_pcre2_v1_make_exit_key);
+            (void)pthread_setspecific(elephc_pcre2_v1_exit_key, &elephc_pcre2_v1_cache_state);
+        }
+    }
+    return elephc_pcre2_v1_match_context;
 }
 
 /* php's preg_last_error() code for the most recent compile or match: 0 none, 1 internal,
@@ -226,7 +475,7 @@ static elephc_pcre2_v1_cached *elephc_pcre2_v1_cache_slot(const char *pattern, s
    that is not valid UTF-8 under /u fails in PCRE2 itself; the runtime helpers read that as
    "no more matches" and returned the subject, while php returns null (preg_replace) or false
    (preg_match). Callers typed for the failure read this after the call. */
-static int32_t elephc_pcre2_v1_error = 0;
+static ELEPHC_TLS int32_t elephc_pcre2_v1_error = 0;
 
 static int32_t elephc_pcre2_v1_error_from_match(int rc) {
     if (rc >= 0 || rc == PCRE2_ERROR_NOMATCH) {
@@ -241,18 +490,26 @@ static int32_t elephc_pcre2_v1_error_from_match(int rc) {
     if (rc == PCRE2_ERROR_MATCHLIMIT) {
         return 2;
     }
+    if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
+        return ELEPHC_PCRE2_JIT_STACK_LIMIT_ERROR;
+    }
     if (rc == PCRE2_ERROR_DEPTHLIMIT || rc == PCRE2_ERROR_HEAPLIMIT) {
         return 3;
     }
     return 1;
 }
 
-/* Frees a handle and its match data, and its compiled pattern unless the cache holds it. */
+/* Frees a handle and its match data, and its compiled pattern unless a cache entry holds it
+   (the entry's reference is dropped instead). */
 static void elephc_pcre2_v1_release(elephc_pcre2_v1_handle *handle) {
     if (handle->owns_code) {
-        pcre2_regfree(&handle->regex);
+        pcre2_match_data_free((pcre2_match_data *)handle->regex.re_match_data);
+        pcre2_code_free((pcre2_code *)handle->regex.re_pcre2_code);
     } else {
         pcre2_match_data_free((pcre2_match_data *)handle->regex.re_match_data);
+        if (handle->entry != NULL) {
+            elephc_pcre2_v1_entry_unref(handle->entry);
+        }
     }
     free(handle);
 }
@@ -296,10 +553,10 @@ void elephc_pcre2_v1_last_error_msg(const char **message_out, uint64_t *length_o
    php reports a pattern PCRE2 rejects as `<function>(): Compilation failed: <message> at offset
    <n>` and the call returns false or null; the runtime asks for that text right after the call,
    so one static record of the last failure is enough. */
-static int elephc_pcre2_v1_compile_failed = 0;
-static int elephc_pcre2_v1_compile_errorcode = 0;
-static PCRE2_SIZE elephc_pcre2_v1_compile_erroffset = 0;
-static char elephc_pcre2_v1_warning[512];
+static ELEPHC_TLS int elephc_pcre2_v1_compile_failed = 0;
+static ELEPHC_TLS int elephc_pcre2_v1_compile_errorcode = 0;
+static ELEPHC_TLS PCRE2_SIZE elephc_pcre2_v1_compile_erroffset = 0;
+static ELEPHC_TLS char elephc_pcre2_v1_warning[512];
 
 /* Pattern errors php reports before PCRE2 ever sees the pattern. The runtime's delimiter
    stripper records one, and the compile that always follows it fails with that reason instead
@@ -310,10 +567,10 @@ static char elephc_pcre2_v1_warning[512];
 #define ELEPHC_PCRE2_PATTERN_MODIFIER 4
 #define ELEPHC_PCRE2_PATTERN_NO_END_MATCHING 5
 #define ELEPHC_PCRE2_PATTERN_NUL_MODIFIER 6
-static int32_t elephc_pcre2_v1_pending_kind = 0;
-static uint32_t elephc_pcre2_v1_pending_byte = 0;
-static int32_t elephc_pcre2_v1_failure_kind = 0;
-static uint32_t elephc_pcre2_v1_failure_byte = 0;
+static ELEPHC_TLS int32_t elephc_pcre2_v1_pending_kind = 0;
+static ELEPHC_TLS uint32_t elephc_pcre2_v1_pending_byte = 0;
+static ELEPHC_TLS int32_t elephc_pcre2_v1_failure_kind = 0;
+static ELEPHC_TLS uint32_t elephc_pcre2_v1_failure_byte = 0;
 
 /* Records a delimiter or modifier error for the next compile to report. */
 void elephc_pcre2_v1_record_pattern_error(int32_t kind, uint32_t byte) {
@@ -402,43 +659,26 @@ int32_t elephc_pcre2_v1_compile_warning(
     return 1;
 }
 
-int32_t elephc_pcre2_v1_compile(
+/* Compiles one pattern, or takes its compiled form from the thread's cache, and builds the
+ * handle around it. The pattern is a byte string of authoritative length; a pattern that
+ * fails to compile records php's warning state and is never cached. */
+static int32_t elephc_pcre2_v1_build(
     void **handle_out,
-    const char *pattern_z,
+    const uint8_t *pattern,
+    size_t length,
     uint32_t cflags,
     uint64_t *match_slot_count_out
 ) {
     elephc_pcre2_v1_handle *handle;
-    uint32_t native_options;
-    uint32_t extra_options;
+    elephc_pcre2_v1_entry *entry;
     pcre2_code *code;
     pcre2_match_data *match_data;
-    uint32_t capture_count;
-    int errorcode;
-    PCRE2_SIZE erroffset;
-    size_t pattern_length;
-    elephc_pcre2_v1_cached *cached;
-
-    elephc_pcre2_v1_error = 0;
-    elephc_pcre2_v1_compile_failed = 0;
-    if (handle_out != NULL) {
-        *handle_out = NULL;
-    }
-    if (match_slot_count_out != NULL) {
-        *match_slot_count_out = 0;
-    }
-    if (handle_out == NULL || match_slot_count_out == NULL || pattern_z == NULL || cflags > INT_MAX) {
-        elephc_pcre2_v1_error = 1;
-        return (int32_t)REG_BADPAT;
-    }
-    if (elephc_pcre2_v1_pending_kind != 0) {
-        elephc_pcre2_v1_failure_kind = elephc_pcre2_v1_pending_kind;
-        elephc_pcre2_v1_failure_byte = elephc_pcre2_v1_pending_byte;
-        elephc_pcre2_v1_pending_kind = 0;
-        elephc_pcre2_v1_compile_failed = 1;
-        elephc_pcre2_v1_error = 1;
-        return (int32_t)REG_BADPAT;
-    }
+    uint32_t native_options;
+    uint32_t extra_options = 0;
+    uint32_t capture_count = 0;
+    const char *locale;
+    int errorcode = 0;
+    PCRE2_SIZE erroffset = 0;
 
     handle = (elephc_pcre2_v1_handle *)calloc(1, sizeof(*handle));
     if (handle == NULL) {
@@ -460,14 +700,14 @@ int32_t elephc_pcre2_v1_compile(
        modifier's target PCRE2_* option identical to what pcre2_regcomp() set,
        while adding the four PHP modifiers Symfony's compiled routes need. */
     native_options = elephc_pcre2_native_options(cflags, &extra_options);
-
-    pattern_length = strlen(pattern_z);
-    cached = elephc_pcre2_v1_cache_slot(pattern_z, pattern_length, cflags);
-    if (cached != NULL && cached->code != NULL) {
-        code = cached->code;
-        capture_count = cached->capture_count;
+    locale = elephc_pcre2_v1_locale_identity();
+    entry = elephc_pcre2_v1_cache_find((const char *)pattern, length, cflags, locale);
+    if (entry != NULL) {
+        code = entry->code;
+        capture_count = entry->capture_count;
+        handle->entry = entry;
     } else {
-        code = elephc_pcre2_compile_locale((const uint8_t *)pattern_z, PCRE2_ZERO_TERMINATED, native_options, extra_options, &errorcode, &erroffset);
+        code = elephc_pcre2_compile_locale(pattern, (PCRE2_SIZE)length, native_options, extra_options, &errorcode, &erroffset);
         if (code == NULL) {
             free(handle);
             elephc_pcre2_v1_error = 1;
@@ -477,31 +717,26 @@ int32_t elephc_pcre2_v1_compile(
             elephc_pcre2_v1_compile_erroffset = erroffset;
             return (int32_t)REG_BADPAT;
         }
-        capture_count = 0;
-        if (pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &capture_count) != 0) {
+        if (pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &capture_count) != 0
+            || capture_count == UINT32_MAX) {
             pcre2_code_free(code);
             free(handle);
             return (int32_t)REG_ESPACE;
         }
-        handle->owns_code = 1;
-        if (cached != NULL && elephc_pcre2_v1_cache_count < ELEPHC_PCRE2_CACHE_LIMIT) {
-            char *key = (char *)malloc(pattern_length + 1U);
-            if (key != NULL) {
-                memcpy(key, pattern_z, pattern_length + 1U);
-                cached->pattern = key;
-                cached->length = pattern_length;
-                cached->cflags = cflags;
-                cached->code = code;
-                cached->capture_count = capture_count;
-                elephc_pcre2_v1_cache_count += 1U;
-                handle->owns_code = 0;
-            }
+        elephc_pcre2_v1_jit_compile(code);
+        entry = elephc_pcre2_v1_cache_insert((const char *)pattern, length, cflags, locale, code, capture_count);
+        if (entry != NULL) {
+            handle->entry = entry;
+        } else {
+            handle->owns_code = 1;
         }
     }
     match_data = pcre2_match_data_create_from_pattern(code, NULL);
     if (match_data == NULL) {
         if (handle->owns_code) {
             pcre2_code_free(code);
+        } else if (handle->entry != NULL) {
+            elephc_pcre2_v1_entry_unref(handle->entry);
         }
         free(handle);
         return (int32_t)REG_ESPACE;
@@ -513,25 +748,44 @@ int32_t elephc_pcre2_v1_compile(
     handle->regex.re_nsub = (size_t)capture_count;
     handle->regex.re_erroffset = 0;
     handle->regex.re_cflags = 0;
-
-    if (handle->regex.re_nsub == SIZE_MAX) {
-        elephc_pcre2_v1_release(handle);
-        return (int32_t)REG_ESPACE;
-    }
     handle->slot_count = handle->regex.re_nsub + 1;
-#if SIZE_MAX > UINT64_MAX
-    if (handle->slot_count > UINT64_MAX) {
-        elephc_pcre2_v1_release(handle);
-        return (int32_t)REG_ESPACE;
-    }
-#endif
     *match_slot_count_out = (uint64_t)handle->slot_count;
     *handle_out = handle;
     return 0;
 }
 
+int32_t elephc_pcre2_v1_compile(
+    void **handle_out,
+    const char *pattern_z,
+    uint32_t cflags,
+    uint64_t *match_slot_count_out
+) {
+    elephc_pcre2_v1_error = 0;
+    elephc_pcre2_v1_compile_failed = 0;
+    if (handle_out != NULL) {
+        *handle_out = NULL;
+    }
+    if (match_slot_count_out != NULL) {
+        *match_slot_count_out = 0;
+    }
+    if (handle_out == NULL || match_slot_count_out == NULL || pattern_z == NULL || cflags > INT_MAX) {
+        elephc_pcre2_v1_error = 1;
+        return (int32_t)REG_BADPAT;
+    }
+    if (elephc_pcre2_v1_pending_kind != 0) {
+        elephc_pcre2_v1_failure_kind = elephc_pcre2_v1_pending_kind;
+        elephc_pcre2_v1_failure_byte = elephc_pcre2_v1_pending_byte;
+        elephc_pcre2_v1_pending_kind = 0;
+        elephc_pcre2_v1_compile_failed = 1;
+        elephc_pcre2_v1_error = 1;
+        return (int32_t)REG_BADPAT;
+    }
+
+    return elephc_pcre2_v1_build(handle_out, (const uint8_t *)pattern_z, strlen(pattern_z), cflags, match_slot_count_out);
+}
+
 /* Compiles one pattern body with an authoritative byte length. Embedded NUL bytes are part
- * of the pattern, so this path never falls back to strlen. It does not use the pattern cache. */
+ * of the pattern, so this path never falls back to strlen. It shares the pattern cache with the NUL-terminated entry point. */
 int32_t elephc_pcre2_v1_compile_len(
     void **handle_out,
     const uint8_t *pattern,
@@ -539,15 +793,6 @@ int32_t elephc_pcre2_v1_compile_len(
     uint32_t cflags,
     uint64_t *match_slot_count_out
 ) {
-    elephc_pcre2_v1_handle *handle;
-    pcre2_code *code;
-    pcre2_match_data *match_data;
-    uint32_t native_options;
-    uint32_t extra_options;
-    uint32_t capture_count = 0;
-    int errorcode = 0;
-    PCRE2_SIZE erroffset = 0;
-
     elephc_pcre2_v1_error = 0;
     elephc_pcre2_v1_compile_failed = 0;
     if (handle_out != NULL) {
@@ -572,45 +817,44 @@ int32_t elephc_pcre2_v1_compile_len(
         return (int32_t)REG_BADPAT;
     }
 
-    native_options = elephc_pcre2_native_options(cflags, &extra_options);
-    code = elephc_pcre2_compile_locale(pattern == NULL ? (const uint8_t *)"" : pattern,
-        (PCRE2_SIZE)length, native_options, extra_options, &errorcode, &erroffset);
-    if (code == NULL) {
-        elephc_pcre2_v1_error = 1;
-        elephc_pcre2_v1_compile_failed = 1;
-        elephc_pcre2_v1_failure_kind = 0;
-        elephc_pcre2_v1_compile_errorcode = errorcode;
-        elephc_pcre2_v1_compile_erroffset = erroffset;
-        return (int32_t)REG_BADPAT;
+    return elephc_pcre2_v1_build(handle_out, pattern == NULL ? (const uint8_t *)"" : pattern, (size_t)length, cflags, match_slot_count_out);
+}
+
+/* Runs one match with php's limits, through the JIT when pcre.jit is on and the pattern has JIT
+ * code, the interpreter otherwise.
+ *
+ * A global match continues on a subject its first match already validated, so a continuation
+ * skips the UTF check and calls pcre2_jit_match() directly, as php-src does: re-validating the
+ * whole subject on every continuation made a many-match /u scan quadratic. The first match goes
+ * through pcre2_match(), which validates and then dispatches to the JIT itself. */
+static int elephc_pcre2_v1_run(
+    const pcre2_code *code,
+    PCRE2_SPTR subject,
+    PCRE2_SIZE length,
+    PCRE2_SIZE offset,
+    uint32_t options,
+    pcre2_match_data *match_data,
+    int continuation
+) {
+    pcre2_match_context *context = elephc_pcre2_v1_context();
+#if ELEPHC_PCRE2_JIT_ALLOWED
+    size_t jit_size = 0;
+
+    if (elephc_pcre2_v1_jit_enabled) {
+        if (continuation && pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size) == 0 && jit_size != 0) {
+            return pcre2_jit_match(code, subject, length, offset,
+                options & ~(uint32_t)PCRE2_NO_JIT, match_data, context);
+        }
+    } else {
+        options |= PCRE2_NO_JIT;
     }
-    if (pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &capture_count) != 0
-        || capture_count == UINT32_MAX) {
-        pcre2_code_free(code);
-        return (int32_t)REG_ESPACE;
+#else
+    options |= PCRE2_NO_JIT;
+#endif
+    if (continuation) {
+        options |= PCRE2_NO_UTF_CHECK;
     }
-    handle = (elephc_pcre2_v1_handle *)calloc(1, sizeof(*handle));
-    if (handle == NULL) {
-        pcre2_code_free(code);
-        return (int32_t)REG_ESPACE;
-    }
-    match_data = pcre2_match_data_create(capture_count + 1, NULL);
-    if (match_data == NULL) {
-        pcre2_code_free(code);
-        free(handle);
-        return (int32_t)REG_ESPACE;
-    }
-    handle->owns_code = 1;
-    handle->anchored = (cflags & ELEPHC_PCRE2_ANCHORED) != 0;
-    handle->regex.re_pcre2_code = (void *)code;
-    handle->regex.re_match_data = (void *)match_data;
-    handle->regex.re_endp = NULL;
-    handle->regex.re_nsub = (size_t)capture_count;
-    handle->regex.re_erroffset = 0;
-    handle->regex.re_cflags = 0;
-    handle->slot_count = handle->regex.re_nsub + 1;
-    *match_slot_count_out = (uint64_t)handle->slot_count;
-    *handle_out = handle;
-    return 0;
+    return pcre2_match(code, subject, length, offset, options, match_data, context);
 }
 
 int32_t elephc_pcre2_v1_exec(
@@ -715,8 +959,8 @@ int32_t elephc_pcre2_v1_exec(
 #endif
         match_options |= next_options;
     }
-    rc = pcre2_match(code, (PCRE2_SPTR)subject_z, subject_length, match_offset, match_options,
-                     match_data, NULL);
+    rc = elephc_pcre2_v1_run(code, (PCRE2_SPTR)subject_z, subject_length, match_offset, match_options,
+                             match_data, (eflags & ELEPHC_PCRE2_GLOBAL_NEXT) != 0);
     elephc_pcre2_v1_error = elephc_pcre2_v1_error_from_match(rc);
     if (rc == PCRE2_ERROR_NOMATCH) {
         return (int32_t)REG_NOMATCH;
