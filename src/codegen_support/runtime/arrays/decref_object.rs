@@ -46,11 +46,13 @@ pub fn emit_decref_object(emitter: &mut Emitter) {
     emitter.instruction("b.hs __rt_decref_object_skip");                        // non-heap pointers need no ownership update
 
     // -- debug mode: reject decref on freed storage --
-    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_debug_enabled", 0);           // load the heap-debug enabled flag
-    emitter.instruction("cbz x9, __rt_decref_object_checked");                  // skip debug validation when heap-debug mode is disabled
-    emitter.instruction("str x30, [sp, #-16]!");                                // preserve the caller return address before nested validation
-    emitter.instruction("bl __rt_heap_debug_check_live");                       // ensure the object block still has a live refcount
-    emitter.instruction("ldr x30, [sp], #16");                                  // restore the caller return address after validation
+    if emitter.heap_debug_checks {
+        crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_debug_enabled", 0);       // load the heap-debug enabled flag
+        emitter.instruction("cbz x9, __rt_decref_object_checked");              // skip debug validation when heap-debug mode is disabled
+        emitter.instruction("str x30, [sp, #-16]!");                            // preserve the caller return address before nested validation
+        emitter.instruction("bl __rt_heap_debug_check_live");                   // ensure the object block still has a live refcount
+        emitter.instruction("ldr x30, [sp], #16");                              // restore the caller return address after validation
+    }
     emitter.label("__rt_decref_object_checked");
 
     // -- decrement refcount and check for zero --

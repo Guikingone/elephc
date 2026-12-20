@@ -1091,6 +1091,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     );
     drop(codegen_phase);
     let mut runtime_features = ir_module.required_runtime_features;
+    runtime_features.heap_debug = heap_debug;
     if let Ok(output) = &generated_user_asm {
         runtime_features.handler_state |= output.handler_state;
         runtime_features.object_clone |= output.object_clone;
