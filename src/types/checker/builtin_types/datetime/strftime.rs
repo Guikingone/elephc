@@ -275,9 +275,11 @@ $__mt = explode(" ", $clock);
 $__us = intval(substr($__mt[0], 2, 6));
 $__b = intval($__mt[1]);
 $__r = 0;
+$__ts = 0;
 $__n = strtolower(trim($s));
 if ($__n === "now") {
     $__r = $__us;
+    $__ts = $__b;
 }
 if ($__n !== "now" && strpos($s, ":") === false && substr($s, 0, 1) !== "@") {
     $__saved = date_default_timezone_get();
@@ -287,12 +289,13 @@ if ($__n !== "now" && strpos($s, ":") === false && substr($s, 0, 1) !== "@") {
     $__t1 = strtotime($s, $__b);
     if ($__t1 !== false && strtotime($s, $__b + 1) === $__t1 + 1) {
         $__r = $__us;
+        $__ts = $__t1;
     }
     if ($tz !== "") {
         date_default_timezone_set($__saved);
     }
 }
-return $__r;
+return [$__r, $__ts];
 "#;
 
 /// Builds the internal static `DateTime::__elephc_now_micros(string $s, string $tz, string $clock): int`.
@@ -315,7 +318,7 @@ pub(super) fn datetime_now_micros() -> ClassMethod {
         variadic: None,
         variadic_by_ref: false,
         variadic_type: None,
-        return_type: Some(TypeExpr::Int),
+        return_type: Some(TypeExpr::Array(Box::new(TypeExpr::Int))),
         by_ref_return: false,
         body,
         span: dummy(),

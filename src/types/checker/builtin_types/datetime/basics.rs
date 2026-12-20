@@ -36,7 +36,11 @@ $this->timestamp = $state[0];
 $this->timezone_name = $state[1];
 $this->__elephc_fixed_zone = $state[3];
 if ($this->microsecond === 0) {
-    $this->microsecond = DateTime::__elephc_now_micros($datetime, $timezone !== null ? $timezone->getName() : "", $__clock);
+    $__nm = DateTime::__elephc_now_micros($datetime, $timezone !== null ? $timezone->getName() : "", $__clock);
+    $this->microsecond = $__nm[0];
+    if ($__nm[1] !== 0 && abs($__nm[1] - $this->timestamp) === 1) {
+        $this->timestamp = $__nm[1];
+    }
 }
 $this->__elephc_initialized = true;
 "#;

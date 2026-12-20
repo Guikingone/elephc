@@ -78,7 +78,18 @@ pub(super) fn construct() -> Vec<Stmt> {
         s_if(
             e_binop(e_this_prop("microsecond"), BinOp::StrictEq, e_int(0)),
             vec![
-                s_prop_assign(e_this(), "microsecond", e_static_call("DateTime", "__elephc_now_micros", vec![e_var("datetime"), e_ternary(e_binop(e_var("timezone"), BinOp::StrictNotEq, e_null()), e_method_call(e_var("timezone"), "getName", vec![]), e_str("")), e_var("__clock")])),
+                s_assign("__nm", e_static_call("DateTime", "__elephc_now_micros", vec![e_var("datetime"), e_ternary(e_binop(e_var("timezone"), BinOp::StrictNotEq, e_null()), e_method_call(e_var("timezone"), "getName", vec![]), e_str("")), e_var("__clock")])),
+                s_prop_assign(e_this(), "microsecond", e_index(e_var("__nm"), e_int(0))),
+                // One clock sample: when the second of the sample and the second `time()` gave
+                // the state differ by one, the sample's second is the instant.
+                s_if(
+                    e_binop(e_binop(e_index(e_var("__nm"), e_int(1)), BinOp::StrictNotEq, e_int(0)), BinOp::And, e_binop(e_call("abs", vec![e_binop(e_index(e_var("__nm"), e_int(1)), BinOp::Sub, e_this_prop("timestamp"))]), BinOp::StrictEq, e_int(1))),
+                    vec![
+                        s_prop_assign(e_this(), "timestamp", e_index(e_var("__nm"), e_int(1))),
+                    ],
+                    vec![],
+                    None,
+                ),
             ],
             vec![],
             None,
@@ -2519,11 +2530,13 @@ pub(super) fn now_micros() -> Vec<Stmt> {
         s_assign("__us", e_call("intval", vec![e_call("substr", vec![e_index(e_var("__mt"), e_int(0)), e_int(2), e_int(6)])])),
         s_assign("__b", e_call("intval", vec![e_index(e_var("__mt"), e_int(1))])),
         s_assign("__r", e_int(0)),
+        s_assign("__ts", e_int(0)),
         s_assign("__n", e_call("strtolower", vec![e_call("trim", vec![e_var("s")])])),
         s_if(
             e_binop(e_var("__n"), BinOp::StrictEq, e_str("now")),
             vec![
                 s_assign("__r", e_var("__us")),
+                s_assign("__ts", e_var("__b")),
             ],
             vec![],
             None,
@@ -2545,6 +2558,7 @@ pub(super) fn now_micros() -> Vec<Stmt> {
                     e_binop(e_binop(e_var("__t1"), BinOp::StrictNotEq, e_bool(false)), BinOp::And, e_binop(e_call("strtotime", vec![e_var("s"), e_binop(e_var("__b"), BinOp::Add, e_int(1))]), BinOp::StrictEq, e_binop(e_var("__t1"), BinOp::Add, e_int(1)))),
                     vec![
                         s_assign("__r", e_var("__us")),
+                        s_assign("__ts", e_var("__t1")),
                     ],
                     vec![],
                     None,
@@ -2561,7 +2575,7 @@ pub(super) fn now_micros() -> Vec<Stmt> {
             vec![],
             None,
         ),
-        s_return(e_var("__r")),
+        s_return(e_array(vec![e_var("__r"), e_var("__ts")])),
     ]
 }
 
