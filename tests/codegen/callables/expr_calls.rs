@@ -1259,6 +1259,7 @@ $touched = invoke_runtime_builtin("touch", "runtime-dir/source.txt");
 $chmod = invoke_runtime_builtin("chmod", "runtime-dir/source.txt", 0644);
 $renamed = invoke_runtime_builtin("rename", "runtime-dir/source.txt", "runtime-dir/renamed.txt");
 $handle = invoke_runtime_builtin("fopen", "runtime-dir/renamed.txt", "r");
+$opened = is_resource($handle);
 $closed = invoke_runtime_builtin("fclose", $handle);
 $unlinked = invoke_runtime_builtin("unlink", "runtime-dir/renamed.txt");
 $removed = invoke_runtime_builtin("rmdir", "runtime-dir");
@@ -1271,7 +1272,7 @@ echo $created
     && $touched
     && $chmod
     && $renamed
-    && is_resource($handle)
+    && $opened
     && $closed
     && $unlinked
     && $removed
