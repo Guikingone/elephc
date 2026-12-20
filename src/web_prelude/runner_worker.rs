@@ -20,11 +20,12 @@
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
-use crate::parser::ast::{ExprKind, Program, Stmt, StmtKind};
+use crate::parser::ast::{BinOp, ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    class, e_bool, e_call, e_int, e_method_call, e_new, e_static_call, e_this, e_this_prop, e_var,
-    function, internal_declarations, s_assign, method, s_expr, s_if, s_namespace, s_prop_assign, s_return,
-    s_try, t_bool, t_class,
+    class, e_array, e_binop, e_bool, e_call, e_int, e_method_call, e_new, e_not, e_static_call,
+    e_str, e_this, e_this_prop, e_var, function, internal_declarations, method, s_array_assign,
+    s_assign, s_expr, s_foreach, s_if, s_namespace, s_prop_assign, s_return, s_try, t_array,
+    t_bool, t_class,
 };
 
 /// Canonical (lower-case) name of symfony/runtime's runner interface.
@@ -107,16 +108,41 @@ fn application_class() -> Stmt {
         .final_()
         .implements("\\Elephc\\Web\\WorkerApplication")
         .private_prop("runner", t_class(RUNNER_INTERFACE_FQ), None)
+        .private_prop("bootServer", t_array(), Some(e_array(vec![])))
+        .private_prop("bootEnv", t_array(), Some(e_array(vec![])))
         .method(
+            // The boot-time `$_SERVER` (without HTTP_ keys) and `$_ENV`, which symfony/runtime's
+            // Dotenv loading wrote there, are kept for every request.
             method("__construct")
                 .param("runner", t_class(RUNNER_INTERFACE_FQ))
-                .body(vec![s_prop_assign(e_this(), "runner", e_var("runner"))]),
+                .body(vec![
+                    s_prop_assign(e_this(), "runner", e_var("runner")),
+                    s_assign("server", e_array(vec![])),
+                    s_foreach(
+                        e_var("_SERVER"),
+                        Some("key"),
+                        "value",
+                        vec![s_if(
+                            e_not(e_call("\\str_starts_with", vec![e_var("key"), e_str("HTTP_")])),
+                            vec![s_array_assign("server", e_var("key"), e_var("value"))],
+                            vec![],
+                            None,
+                        )],
+                    ),
+                    s_prop_assign(e_this(), "bootServer", e_var("server")),
+                    s_prop_assign(e_this(), "bootEnv", e_var("_ENV")),
+                ]),
         )
         .method(
             method("handle")
                 .param("request", t_class("\\Elephc\\Web\\Request"))
                 .returns(t_class("void"))
-                .body(vec![s_expr(e_method_call(e_this_prop("runner"), "run", vec![]))]),
+                .body(vec![
+                    // The rule symfony/runtime's own long-running runner applies per request.
+                    s_assign("_SERVER", e_binop(e_var("_SERVER"), BinOp::Add, e_this_prop("bootServer"))),
+                    s_assign("_ENV", e_binop(e_var("_ENV"), BinOp::Add, e_this_prop("bootEnv"))),
+                    s_expr(e_method_call(e_this_prop("runner"), "run", vec![])),
+                ]),
         )
         .method(method("shutdown").returns(t_class("void")).body(vec![]))
         .build()

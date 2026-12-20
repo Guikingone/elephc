@@ -24,6 +24,10 @@ namespace App {
         public function handle(): string {
             $this->served++;
             if (isset($_GET['fail'])) { throw new \RuntimeException('kernel failure'); }
+            if (isset($_GET['env'])) {
+                return 'x=' . ($_SERVER['APP_X'] ?? '-') . ' y=' . ($_ENV['APP_Y'] ?? '-')
+                    . ' foo=' . ($_SERVER['HTTP_X_FOO'] ?? '-');
+            }
             $body = file_get_contents('php://input');
             $answer = 'pid=' . getmypid() . ' served=' . $this->served . ' q=' . ($_GET['q'] ?? '-')
                 . ' body=' . strlen($body) . ' leak=' . ($_GET['leak'] ?? '-');
@@ -123,4 +127,18 @@ Elephc\Web\Worker::register(new App());
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server(&binary, &addr, "1");
     assert_eq!(body(&addr, "/"), "absent:7");
+}
+
+/// Values the entry wrote into `$_SERVER` and `$_ENV` before `exit($runner->run())` (what Dotenv
+/// loading does) stay visible in every request, while request headers stay per request.
+#[test]
+fn runner_requests_keep_boot_server_and_env_values() {
+    let fixture = Fixture(make_test_dir("web_application_runner_boot_env"));
+    let tail = "$_SERVER['APP_X'] = 'v'; $_ENV['APP_Y'] = 'w'; exit($runner->run());";
+    let binary = compile_front(&fixture, tail);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    let first = http_request(&addr, "GET", "/?env=1", &[("X-Foo", "bar")], "");
+    assert_eq!(raw_response_body(&first).trim(), "x=v y=w foo=bar", "{first}");
+    assert_eq!(body(&addr, "/?env=1"), "x=v y=w foo=-");
 }
