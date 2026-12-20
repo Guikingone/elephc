@@ -58,6 +58,8 @@ pub(crate) use strings::PROCESS_RESOURCE_KIND;
 pub(crate) mod reference_cells;
 /// PHP's `round($num, $precision, $mode)` runtime implementation (`__rt_round_mode`).
 mod round_mode;
+/// Shared binary search over class-id dispatch tables (`__rt_class_table_search`).
+mod class_table_search;
 /// Standard PHP library constants, functions, and classes.
 pub(crate) mod spl;
 /// The whole-runtime System V call-alignment audit (x86_64). Test-only: it walks the

@@ -275,3 +275,71 @@ fn test_untyped_receiver_method_call_inline_fallbacks() {
     assert_eq!(count_definitions(&off, "_eir_shared_mixed_method_call_"), 0);
     assert_eq!(count_calls(&off, "_eir_shared_mixed_method_call_"), 0);
 }
+
+/// Builds a program with `n` classes that all declare `m()` and `k()`, called through four untyped
+/// receiver sites (two helper keys) that cycle through every class.
+fn many_class_program(n: usize) -> String {
+    let mut src = String::from("<?php\n");
+    for i in 0..n {
+        src.push_str(&format!(
+            "class C{i} {{ public function m(string $a, int $x) {{ return $x + {i}; }} public function k(int $x) {{ return $x * {}; }} }}\n",
+            i % 7 + 1
+        ));
+    }
+    for s in 0..4 {
+        src.push_str(&format!("function s{s}($o, $x) {{ return $o->m('s{s}', $x) + $o->k($x); }}\n"));
+    }
+    src.push_str("class Bare {}\n$objs = [");
+    src.push_str(&(0..n).map(|i| format!("new C{i}")).collect::<Vec<_>>().join(","));
+    src.push_str("];\n$t = 0;\nforeach ($objs as $o) { $t += s0($o, 1) + s1($o, 2) + s2($o, 3) + s3($o, 4); }\necho $t, \"\\n\";\n");
+    src.push_str("try { s0(new Bare, 1); } catch (Error $e) { echo $e->getMessage(), \"\\n\"; }\n");
+    src
+}
+
+/// Counts the assembly lines between a shared method-call helper's entry label and the next
+/// non-local label, summed over every helper, ignoring comments and directives.
+fn helper_instruction_lines(asm: &str) -> usize {
+    let mut total = 0;
+    let mut inside = false;
+    for line in asm.lines() {
+        if line.starts_with("_eir_shared_mixed_method_call_") && line.ends_with(':') {
+            inside = true;
+            continue;
+        }
+        if inside && !line.starts_with(' ') && line.ends_with(':') && !line.starts_with("L") && !line.starts_with(".L") && !line.starts_with("_eir_") {
+            inside = false;
+        }
+        if inside && line.starts_with("    ") && !line.trim_start().starts_with(['.', '/']) {
+            total += 1;
+        }
+    }
+    total
+}
+
+/// With many classes a helper searches one class-id table instead of comparing against every
+/// class: the helper's instruction count must not depend on the number of classes, on both targets.
+#[test]
+fn test_many_class_method_call_helper_size_is_independent_of_class_count() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = helper_instruction_lines(&emit_asm_with_env("elephc_mc_table_48", &many_class_program(48), target, &[]));
+        let large = helper_instruction_lines(&emit_asm_with_env("elephc_mc_table_200", &many_class_program(200), target, &[]));
+        assert!(small > 0, "{target}: no helper found");
+        assert_eq!(small, large, "{target}: helper size grew with the class count ({small} vs {large})");
+    }
+}
+
+/// Dispatch through the table reaches the right class for every class and still reports a class
+/// without the method as PHP does; output equals `php -n`.
+#[test]
+fn test_many_class_method_call_table_dispatch_runs_every_class() {
+    let n = 40;
+    let out = compile_and_run(&many_class_program(n));
+    let mut total = 0i64;
+    for i in 0..n as i64 {
+        let k = i % 7 + 1;
+        for (x, _) in [(1, 0), (2, 1), (3, 2), (4, 3)] {
+            total += x + i + x * k;
+        }
+    }
+    assert_eq!(out, format!("{total}\nCall to undefined method Bare::m()\n"));
+}
