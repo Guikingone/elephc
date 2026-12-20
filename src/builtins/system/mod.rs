@@ -61,6 +61,7 @@ pub mod __elephc_nl_langinfo;
 pub mod __elephc_setlocale_query;
 pub mod __elephc_setlocale_set;
 pub mod __elephc_ini_set_include_path;
+pub mod __elephc_ini_pcre_sync;
 pub mod __elephc_assertions_enabled;
 pub mod __elephc_ini_assert_get;
 pub mod __elephc_ini_assert_set;

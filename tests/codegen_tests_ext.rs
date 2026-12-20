@@ -66,6 +66,7 @@ mod codegen {
     mod json;
     mod preg_errors_grep;
     mod preg_runtime_parity;
+    mod preg_jit_cache;
     mod filter;
     mod filter_phpt;
     mod filter_fast_path;

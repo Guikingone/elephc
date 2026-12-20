@@ -34,11 +34,11 @@ $named_subject = 'ab'; echo preg_match_all(matches: $named_subject, subject: $na
     let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     assert!(assembly.contains("__rt_preg_match_all_capture"));
     assert!(assembly.contains("__rt_decref_array"), "the replaced output owns its old captures");
-    assert!(assembly.contains("preg_match_all_count_invalid"),
+    assert!(assembly.contains("preg_match_all_flags_invalid"),
         "count-only calls validate flags before executing the count helper");
     let mask = match target.arch {
-        crate::codegen_support::platform::Arch::AArch64 => "bic x9, x5, x9",
-        crate::codegen_support::platform::Arch::X86_64 => "and r9, -772",
+        crate::codegen_support::platform::Arch::AArch64 => "and x9, x5, #0xff",
+        crate::codegen_support::platform::Arch::X86_64 => "and r11, 255",
     };
     assert!(assembly.contains(mask), "count-only validation rejects every unsupported flag bit");
 }

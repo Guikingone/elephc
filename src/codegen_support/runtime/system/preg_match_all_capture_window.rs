@@ -113,7 +113,7 @@ pub(super) fn emit_bad_offset_exit(emitter: &mut Emitter, s: &CaptureWindowSlots
             emitter.instruction(&format!("ldr x0, [sp, #{}]", s.handle_off));   // reload the compiled opaque handle
             emitter.bl_c("elephc_pcre2_v1_free");                               // release compiled regex resources
             emitter.instruction(&format!("ldr x0, [sp, #{}]", s.regmatches_ptr_off)); // reload the offset-pair buffer
-            emitter.bl_c("free");                                               // release the pair vector
+            emitter.bl_c("elephc_pcre2_v1_pairs_release");                      // return the pair vector to the per-thread slot (or free it)
             emitter.instruction("mov x0, #0");                                  // empty-array capacity
             emitter.instruction("mov x1, #8");                                  // Mixed slots store boxed pointers
             emitter.instruction("bl __rt_array_new");                           // allocate the empty $matches array
@@ -131,7 +131,7 @@ pub(super) fn emit_bad_offset_exit(emitter: &mut Emitter, s: &CaptureWindowSlots
             emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", s.handle_off)); // reload the compiled opaque handle
             emitter.bl_c("elephc_pcre2_v1_free");                               // release compiled regex resources
             emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", s.regmatches_ptr_off)); // reload the offset-pair buffer
-            emitter.bl_c("free");                                               // release the pair vector
+            emitter.bl_c("elephc_pcre2_v1_pairs_release");                      // return the pair vector to the per-thread slot (or free it)
             emitter.instruction("xor edi, edi");                                // empty-array capacity
             emitter.instruction("mov esi, 8");                                  // Mixed slots store boxed pointers
             emitter.instruction("call __rt_array_new");                         // allocate the empty $matches array

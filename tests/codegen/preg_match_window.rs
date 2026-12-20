@@ -257,6 +257,7 @@ restore_error_handler();
 /// `eval()`, sharing one compile. `SFX` keeps the bundled declarations unique.
 #[test]
 fn test_preg_match_window_bundle() {
+    let _eval = with_eval();
     let internal = "1:Internal error";
     let utf8 = "4:Malformed UTF-8 characters, possibly incorrectly encoded";
     let offset = "5:The offset did not correspond to the beginning of a valid UTF-8 code point";

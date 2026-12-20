@@ -521,6 +521,7 @@ pub enum RuntimeFnId {
     ElephcSetDisplayErrors,
     ElephcSetMemoryLimit,
     ElephcIniSetIncludePath,
+    ElephcIniPcreSync,
     ElephcIniTimeLimitGet,
     ElephcIniTimeLimitSet,
     ElephcAssertionsEnabled,
@@ -2141,6 +2142,12 @@ impl RuntimeFnId {
                     | crate::ir::Effects::WRITES_HEAP.bits()
                     | crate::ir::Effects::ALLOC_HEAP.bits()
                     | crate::ir::Effects::MAY_THROW.bits(),
+            ),
+            // The pcre directive mirror writes the shim's per-thread configuration.
+            RuntimeFnId::ElephcIniPcreSync => crate::ir::Effects::from_bits_retain(
+                crate::ir::Effects::READS_HEAP.bits()
+                    | crate::ir::Effects::WRITES_GLOBAL.bits()
+                    | crate::ir::Effects::WRITES_PROCESS.bits(),
             ),
             // The `max_execution_time` reader copies the runtime's text of the directive.
             RuntimeFnId::ElephcIniTimeLimitGet => crate::ir::Effects::from_bits_retain(
@@ -4160,6 +4167,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::PhpIniScannedFiles
                 | RuntimeFnId::SetIncludePath
                 | RuntimeFnId::ElephcIniSetIncludePath
+                | RuntimeFnId::ElephcIniPcreSync
                 // The `max_execution_time` accessors answer a copy of the runtime's text.
                 | RuntimeFnId::ElephcIniTimeLimitGet
                 | RuntimeFnId::ElephcIniTimeLimitSet
@@ -4786,6 +4794,7 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcSetDisplayErrors => "__elephc_set_display_errors",
             RuntimeFnId::ElephcSetMemoryLimit => "__elephc_set_memory_limit",
             RuntimeFnId::ElephcIniSetIncludePath => "__elephc_ini_set_include_path",
+            RuntimeFnId::ElephcIniPcreSync => "__elephc_ini_pcre_sync",
             RuntimeFnId::ElephcIniTimeLimitGet => "__elephc_ini_time_limit_get",
             RuntimeFnId::ElephcIniTimeLimitSet => "__elephc_ini_time_limit_set",
             RuntimeFnId::ElephcAssertionsEnabled => "__elephc_assertions_enabled",

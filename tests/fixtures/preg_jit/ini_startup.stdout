@@ -1,0 +1,12 @@
+string(1) "0"
+string(3) "100"
+string(4) "0x20"
+bool(false)
+string(25) "Backtrack limit exhausted"
+int(1)
+string(2) "42"
+bool(false)
+string(25) "Recursion limit exhausted"
+string(3) "100"
+bool(false)
+string(25) "Backtrack limit exhausted"

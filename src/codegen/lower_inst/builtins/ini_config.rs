@@ -174,3 +174,19 @@ pub(crate) fn lower_php_ini_loaded_file(ctx: &mut FunctionContext<'_>, inst: &In
 pub(crate) fn lower_php_ini_scanned_files(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     lower_no_ini_file(ctx, inst, "php_ini_scanned_files")
 }
+
+/// Lowers the internal `__elephc_ini_pcre_sync($assignment)`: hands the PCRE2 shim a changed
+/// `pcre.*` directive as "name=value". A program with no regex runtime has no shim to tell, so
+/// the call lowers to nothing (the Core store still holds the text `ini_get()` answers).
+pub(crate) fn lower_ini_pcre_sync(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    let name = "__elephc_ini_pcre_sync";
+    ensure_arg_count(inst, name, 1)?;
+    if !ctx.module.required_runtime_features.regex {
+        return Ok(());
+    }
+    let pointer = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    let length = abi::int_arg_reg_name(ctx.emitter.target, 1);
+    load_value_as_string_to_regs(ctx, expect_operand(inst, 0)?, name, pointer, length)?;
+    ctx.emitter.bl_c("elephc_pcre2_v1_ini_set"); // mirror the directive into the shim's per-thread configuration
+    Ok(())
+}

@@ -58,6 +58,7 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     abi::emit_call_label(emitter, "__rt_include_path_release");
     abi::emit_call_label(emitter, "__rt_time_limit_release");
     abi::emit_call_label(emitter, "__rt_assert_reset");
+    crate::codegen::pcre_ini::emit_reset(emitter, module);
     // -- restore scalar request controls without disturbing application ownership or active catches --
     for symbol in [
         "_json_active_flags", "_json_active_depth", "_json_indent_depth",
