@@ -1153,6 +1153,9 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_output_start_file", 8, target));
     out.push_str(&comm_directive("_output_start_file_len", 8, target));
     out.push_str(&comm_directive("_output_start_line", 8, target));
+    // The words below are read as aligned u64s (the sampler dereferences `_gc_allocs` through a
+    // pointer), so they start on an eight-byte boundary whatever byte data came before.
+    out.push_str(".p2align 3\n");
     // `_obj_handle_next` is the never-used PHP object-handle cursor. PHP's first
     // object is `#1`, so the pool starts at 1 and handle 0 is reserved to mean
     // "this block never acquired a handle".
