@@ -237,7 +237,7 @@ fn sqlite3_class() -> Stmt {
         .method(
             method("query")
                 .param("query", TypeExpr::Str)
-                .returns(t_union(vec![t_class("SQLite3Result"), TypeExpr::Bool]))
+                .returns(t_union(vec![t_class("SQLite3Result"), TypeExpr::False]))
                 .body(vec![
                     s_assign("s", e_method_call(pdo(), "query", vec![e_var("query")])),
                     s_if(
@@ -287,7 +287,7 @@ fn sqlite3_class() -> Stmt {
         .method(
             method("prepare")
                 .param("query", TypeExpr::Str)
-                .returns(t_union(vec![t_class("SQLite3Stmt"), TypeExpr::Bool]))
+                .returns(t_union(vec![t_class("SQLite3Stmt"), TypeExpr::False]))
                 .body(vec![
                     s_assign("s", e_method_call(pdo(), "prepare", vec![e_var("query")])),
                     s_if(
@@ -789,6 +789,20 @@ fn result_class() -> Stmt {
                     s_if(e_call("is_int", vec![e_var("v")]), vec![s_return(e_int(1))], vec![], None),
                     s_if(e_call("is_float", vec![e_var("v")]), vec![s_return(e_int(2))], vec![], None),
                     s_if(e_call("is_null", vec![e_var("v")]), vec![s_return(e_int(5))], vec![], None),
+                    // The driver hands blobs back as strings; its column metadata keeps the
+                    // storage class (`sqlite3_column_type()` == SQLITE_BLOB) as the `blob` flag.
+                    s_assign("meta", e_method_call(e_this_prop("__stmt"), "getColumnMeta", vec![e_var("column")])),
+                    s_if(
+                        e_call("is_array", vec![e_index(e_var("meta"), e_str("flags"))]),
+                        vec![s_if(
+                            e_call("in_array", vec![e_str("blob"), e_index(e_var("meta"), e_str("flags"))]),
+                            vec![s_return(e_int(4))],
+                            vec![],
+                            None,
+                        )],
+                        vec![],
+                        None,
+                    ),
                     s_return(e_int(3)),
                 ]),
         )

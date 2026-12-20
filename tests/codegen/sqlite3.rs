@@ -185,3 +185,45 @@ bool(false)
 "#
     );
 }
+
+/// `columnType()` reports `SQLITE3_BLOB` for blob storage (a bound blob, a blob literal and
+/// `zeroblob()`), `SQLITE3_TEXT` for text and `SQLITE3_INTEGER` for an integer.
+#[test]
+fn test_sqlite3_column_type_reports_blobs() {
+    let out = compile_and_run(
+        r#"<?php
+$db = new SQLite3(':memory:');
+$db->exec('CREATE TABLE t (a BLOB, b TEXT)');
+$st = $db->prepare('INSERT INTO t VALUES (?, ?)');
+$st->bindValue(1, "\x00\x01bin", SQLITE3_BLOB);
+$st->bindValue(2, "txt", SQLITE3_TEXT);
+$st->execute();
+$r = $db->query("SELECT a, b, x'41' AS c, zeroblob(2) AS d, 5 AS e FROM t");
+$r->fetchArray();
+for ($i = 0; $i < 5; $i++) var_dump($r->columnType($i));
+"#,
+    );
+    assert_eq!(out, "int(4)\nint(3)\nint(4)\nint(4)\nint(1)\n");
+}
+
+/// `bindParam()` through a `mixed` receiver (`PDOStatement` and `SQLite3Stmt` both declare it, with
+/// different trailing arity) binds by reference instead of passing the value, and the program
+/// exits cleanly.
+#[test]
+fn test_sqlite3_bind_param_through_mixed_receiver() {
+    let out = compile_and_run(
+        r#"<?php
+function id(mixed $v): mixed { return $v; }
+$db = new SQLite3(':memory:');
+$db->exec('CREATE TABLE t (a INTEGER)');
+$db->exec('INSERT INTO t VALUES (1), (2)');
+$s = id($db->prepare('SELECT a FROM t WHERE a = :x'));
+$x = 1;
+$s->bindParam(':x', $x, SQLITE3_INTEGER);
+$x = 2;
+var_dump($s->execute()->fetchArray(SQLITE3_NUM));
+echo "done\n";
+"#,
+    );
+    assert_eq!(out, "array(1) {\n  [0]=>\n  int(2)\n}\ndone\n");
+}

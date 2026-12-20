@@ -31,7 +31,5 @@ A failure without `enableExceptions(true)` raises a real `E_WARNING` with php's
 and prepare).
 
 Differences from php: user-defined functions, collations, blob streams, backup and `loadExtension`
-are not provided; `columnType` reports `SQLITE3_TEXT` for a blob (the driver returns blobs as
-strings); the open `$flags` and `$encryptionKey` arguments are accepted but not applied. Calling
-`bindParam()` through a receiver whose class the compiler cannot see (a `mixed` value) does not
-bind by reference; `SQLite3::prepare()` is typed `SQLite3Stmt|bool` so ordinary code is unaffected.
+are not provided, and the open `$flags` and `$encryptionKey` arguments are accepted but not
+applied.
