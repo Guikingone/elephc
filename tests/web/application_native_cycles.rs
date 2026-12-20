@@ -16,7 +16,8 @@ const OWNERS: &str = include_str!("../fixtures/native_object_cycles.php");
 #[test]
 fn web_application_incomplete_object_cycles_release_property_hashes() {
     let fixture = Fixture(make_test_dir("web_application_incomplete_cycles"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 class Plain {
     public static int $destroyed = 0;
     public static bool $fail = false;
@@ -30,6 +31,7 @@ class Application implements Elephc\Web\WorkerApplication {
     private int $requests = 0;
     private ?WeakReference $previous = null;
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $live = memory_get_usage();
         $dead = $this->previous === null || $this->previous->get() === null;
         Plain::$fail = $request->path === '/throw';
@@ -75,11 +77,13 @@ Elephc\Web\Worker::register(new Application());
 #[test]
 fn web_application_native_cycles_release_generator_and_spl_every_request() {
     let fixture = Fixture(make_test_dir("web_application_native_cycles"));
-    let source = format!(r#"{OWNERS}
+    let owners = OWNERS.replacen("<?php\n", "<?php\nextern function __elephc_web_gc_collect_at_request_end(): int;\n", 1);
+    let source = format!(r#"{owners}
 class Application implements Elephc\Web\WorkerApplication {{
     private int $requests = 0;
     private ?WeakReference $previous = null;
     public function handle(Elephc\Web\Request $request): void {{
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $live = memory_get_usage();
         $dead = $this->previous === null || $this->previous->get() === null;
         $owner = new NativeCycleOwner($request->path);
@@ -91,7 +95,7 @@ class Application implements Elephc\Web\WorkerApplication {{
 }}
 Elephc\Web\Worker::register(new Application());
 "#);
-    let binary = application(&fixture, &source);
+    let binary = application_with_externs(&fixture, &source);
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server(&binary, &addr, "1");
     let paths = ["/fresh", "/started", "/returned", "/closure", "/closure-started", "/fixed", "/stack", "/queue", "/list"];

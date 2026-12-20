@@ -14,7 +14,8 @@ use super::*;
 #[test]
 fn web_application_coroutine_cancellation_reclaims_request_frames_after_errors() {
     let fixture = Fixture(make_test_dir("web_application_coroutine_cancellation"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 class CoroutineValue {
     public static int $destroyed = 0;
     public static int $closed = 0;
@@ -50,6 +51,7 @@ class Application implements Elephc\Web\WorkerApplication {
     private int $requests = 0;
     private ?WeakReference $previous = null;
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $live = memory_get_usage();
         $destroyed = CoroutineValue::$destroyed;
         $closed = CoroutineValue::$closed;
@@ -96,7 +98,7 @@ Elephc\Web\Worker::register(new Application());
 #[test]
 fn web_application_coroutine_cancellation_preserves_retained_frames_until_drop() {
     let fixture = Fixture(make_test_dir("web_application_retained_frame"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
 class RetainedCoroutineValue {
     public static int $destroyed = 0;
     public static int $closed = 0;
@@ -139,7 +141,8 @@ Elephc\Web\Worker::register(new Application());
 fn web_application_coroutine_eval_cancellation_skips_catches_and_releases_temporaries() {
     let _eval = crate::with_eval();
     let fixture = Fixture(make_test_dir("web_application_coroutine_eval"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 class EvalBoundaryCount {
     public static int $closed = 0;
     public static int $caught = 0;
@@ -152,6 +155,7 @@ function evalApplicationPause(): void {
 class Application implements Elephc\Web\WorkerApplication {
     private int $requests = 0;
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $live = memory_get_usage();
         $fiber = new Fiber(static function(): void {
             eval('try { evalApplicationPause(); } catch (Throwable $error) { EvalBoundaryCount::$caught++; } finally { EvalBoundaryCount::$closed++; }');
@@ -182,7 +186,7 @@ Elephc\Web\Worker::register(new Application());
 #[test]
 fn web_application_coroutine_boundaries_reclaim_delegates_and_start_arguments() {
     let fixture = Fixture(make_test_dir("web_application_coroutine_boundaries"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
 class BoundaryCount { public static int $closed = 0; }
 function boundaryRows() {
     try { yield 1; yield 2; } finally { BoundaryCount::$closed++; }

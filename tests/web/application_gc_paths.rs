@@ -14,6 +14,7 @@ use super::*;
 fn assert_callable_service_capture(capture: &str) {
     let fixture = Fixture(make_test_dir("web_application_callable_service_proofs"));
     let source = r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 extern function __elephc_web_gc_visited(): int;
 class CapturedChainNode {
     public static int $destroyed = 0;
@@ -44,6 +45,7 @@ class Application implements Elephc\Web\WorkerApplication {
         $this->handler = static function() use (__CAPTURE__): int { $local = $service; return $local->hit(); };
     }
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $visited = __elephc_web_gc_visited();
         if ($request->path === '/drop') { $this->handler = static function(): int { return 0; }; }
         if ($request->path === '/replace') { $this->install(); }
@@ -93,6 +95,7 @@ fn web_application_gc_proves_services_retained_only_by_callable_captures_by_refe
 fn web_application_gc_memoizes_live_and_unproved_deep_paths() {
     let fixture = Fixture(make_test_dir("web_application_gc_deep_memo"));
     let binary = compile_web_with_flags(&fixture.0, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 extern function __elephc_web_gc_visited(): int;
 class PathNode {
     public static int $destroyed = 0;
@@ -115,6 +118,7 @@ class Application implements Elephc\Web\WorkerApplication {
         $this->weak = WeakReference::create($node);
     }
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $visited = __elephc_web_gc_visited();
         $limit = (int) substr($request->path, 1);
         $sum = 0;
@@ -161,6 +165,7 @@ Elephc\Web\Worker::register(new Application());
 fn web_application_gc_rebuild_cost_includes_scalar_hash_slots() {
     let fixture = Fixture(make_test_dir("web_application_gc_scalar_cost"));
     let binary = compile_web_with_flags(&fixture.0, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 extern function __elephc_web_gc_visited(): int;
 extern function __elephc_web_gc_rebuild_cost(): int;
 class SlotCycle {
@@ -179,6 +184,7 @@ class Application implements Elephc\Web\WorkerApplication {
         $this->strings = $strings;
     }
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $visited = __elephc_web_gc_visited();
         $this->last = $request;
         $this->requests++;
