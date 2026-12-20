@@ -1446,6 +1446,24 @@ fn emit_registry_builtin_deprecation(
     ) else {
         return;
     };
+    // A callable wrapper that silences the contract deprecation (the eval bridge, whose
+    // interpreter reports it before binding the arguments) lowers its inner call under
+    // this guard, so the call does not report a second time.
+    if super::constant_deprecations_suppressed() {
+        return;
+    }
+    // A call the compiler built (a callable wrapper's forwarding call) has no source line: its
+    // synthetic span would be published as `on line 1000000+`. php reports the line of the
+    // dynamic call that entered the wrapper, which is the caller's.
+    if !span.is_from_source() {
+        crate::ir_lower::initializer_evaluation::emit_deprecation_at(
+            ctx,
+            &message,
+            span,
+            crate::ir_lower::initializer_evaluation::LineSource::Caller,
+        );
+        return;
+    }
     super::emit_constant_deprecation(ctx, &message, span);
 }
 
