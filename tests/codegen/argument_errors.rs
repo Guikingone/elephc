@@ -1,0 +1,101 @@
+//! Purpose:
+//! Run-time argument errors of builtins whose wrong scalar, unknown named argument or missing
+//! function php reports when the call runs rather than when the file is compiled.
+//!
+//! Called from:
+//! - `cargo test` through Rust's test harness.
+//!
+//! Key details:
+//! - Expected output is `php -n`'s own `TypeError` / `Error` wording.
+
+use crate::support::*;
+
+/// Wrong scalars, unknown named arguments and undefined functions raise php's own errors.
+#[test]
+fn test_deferred_argument_errors_match_php() {
+    let out = compile_and_run(
+        r#"<?php
+$cases = [
+ fn() => ftp_connect([]),
+ fn() => ftp_login(false, user: 'u', password: 'p'),
+ fn() => readline_add_history([]),
+ fn() => readline_write_history([]),
+ fn() => readline(text: 'x'),
+ fn() => set_include_path([]),
+ fn() => get_cfg_var([]),
+ fn() => ini_parse_quantity([]),
+ fn() => set_include_path(path: "x"),
+ fn() => assert(true, message: 'x'),
+ fn() => set_time_limit(secs: 5),
+ fn() => ftp_nope(),
+ fn() => readline_nope(),
+];
+foreach ($cases as $f) {
+  try { $f(); echo "no error\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(out, "TypeError: ftp_connect(): Argument #1 ($hostname) must be of type string, array given\nError: Unknown named parameter $user\nTypeError: readline_add_history(): Argument #1 ($prompt) must be of type string, array given\nTypeError: readline_write_history(): Argument #1 ($filename) must be of type ?string, array given\nError: Unknown named parameter $text\nTypeError: set_include_path(): Argument #1 ($include_path) must be of type string, array given\nTypeError: get_cfg_var(): Argument #1 ($option) must be of type string, array given\nTypeError: ini_parse_quantity(): Argument #1 ($shorthand) must be of type string, array given\nError: Unknown named parameter $path\nError: Unknown named parameter $message\nError: Unknown named parameter $secs\nError: Call to undefined function ftp_nope()\nError: Call to undefined function readline_nope()\n");
+}
+
+/// Under `strict_types` a weak scalar for a typed parameter throws php's `TypeError`.
+#[test]
+fn test_deferred_strict_argument_errors_match_php() {
+    let out = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+$cases = [
+ fn() => ftp_connect(21),
+ fn() => ftp_connect('h', '21'),
+ fn() => readline(1),
+ fn() => readline_add_history(1),
+ fn() => readline_callback_handler_install(1, 'strlen'),
+];
+foreach ($cases as $f) {
+  try { $f(); echo "no error\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(out, "TypeError: ftp_connect(): Argument #1 ($hostname) must be of type string, int given\nTypeError: ftp_connect(): Argument #2 ($port) must be of type int, string given\nTypeError: readline(): Argument #1 ($prompt) must be of type ?string, int given\nTypeError: readline_add_history(): Argument #1 ($prompt) must be of type string, int given\nTypeError: readline_callback_handler_install(): Argument #1 ($prompt) must be of type string, int given\n");
+}
+
+/// A guard dropped by a later operand, a retyped local and a null-joined local keep php's
+/// run-time `TypeError` / return behavior instead of a compile-time refusal.
+#[test]
+fn test_narrowing_and_null_join_match_php() {
+    let out = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+function clobber(?string &$x): bool { $x = null; return true; }
+function g1(?string $x): string { if ($x === null || !clobber($x)) { return ''; } return $x; }
+function g2(?string $x): string { $alias = &$x; if ($x === null || !is_dir($x)) { return ''; } return $x; }
+function g4(?string $x): string { if ($x === null) { return ''; } return $x; }
+class Conn { public int $n = 0; }
+function h(bool $flag): int { $c = null; if ($flag) { $c = new Conn(); } return $c->n; }
+foreach ([fn() => g1("a"), fn() => g1(null), fn() => g2("/nonexistent-dir"), fn() => g4("k"), fn() => h(true)] as $call) {
+  try { var_dump($call()); } catch (Throwable $e) { echo get_class($e), ": ", explode(", called", $e->getMessage())[0], "\n"; }
+}
+"#,
+    );
+    assert_eq!(out, "TypeError: g1(): Return value must be of type string, null returned\nstring(0) \"\"\nstring(0) \"\"\nstring(1) \"k\"\nint(0)\n");
+}
+
+/// A store through a reference to a typed static property that does not fit throws php's
+/// `TypeError` when it runs.
+#[test]
+fn test_static_property_reference_stores_throw_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class P { public int $p = 1; public static int $st = 2; }
+function t(callable $f) { try { $f(); echo "ok\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+t(function () { $s = &P::$st; $s = null; });
+t(function () { $s = &P::$st; $s = "abc"; });
+echo P::$st, "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "TypeError: Cannot assign null to reference held by property P::$st of type int\n\
+         TypeError: Cannot assign string to reference held by property P::$st of type int\n2\n"
+    );
+}

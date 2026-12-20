@@ -3209,3 +3209,33 @@ foreach ([
         "{\"b\":\"brown\",\"c\":\"blue\",\"0\":\"red\"}\n{\"c\":\"blue\",\"0\":\"red\"}\n{\"c\":\"blue\"}\n{\"a\":\"green\",\"c\":\"blue\",\"0\":\"red\"}\n{\"a\":\"green\"}\n{\"a\":\"green\",\"b\":\"brown\"}\n{\"a\":\"green\",\"b\":\"brown\",\"0\":\"red\"}\n{\"b\":\"brown\"}\n{\"b\":\"brown\",\"c\":\"blue\",\"0\":\"red\"}\n[]\n{\"b\":\"brown\"}\n{\"c\":\"blue\",\"0\":\"red\"}\n{\"a\":\"green\"}\n[]\n[]\n[]\n[]\n[\"red\"]\n"
     );
 }
+
+/// Verifies `forward_static_call*()` refuses a named argument it has no parameter for at run time
+/// with php's own `ArgumentCountError` / `Error` wording, and a callback parameter type mismatch
+/// names `forward_static_call()` rather than `call_user_func()`. Expected output is `php -n`'s.
+#[test]
+fn test_forward_static_call_unknown_named_arguments_throw_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public static function who(...$a) { return static::class; } }
+class B extends A { public static function run($x) {
+  foreach ([
+    fn() => forward_static_call(['A', 'who'], 1, x: 2),
+    fn() => forward_static_call(callback: ['A', 'who'], x: 2),
+    fn() => forward_static_call('func_num_args', extra: 1),
+    fn() => forward_static_call_array('func_get_args', extra: 1),
+  ] as $call) {
+    try { $call(); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+  }
+}}
+B::run(1);
+"#,
+    );
+    assert_eq!(
+        out,
+        "ArgumentCountError: forward_static_call() does not accept unknown named parameters\n\
+         ArgumentCountError: forward_static_call() does not accept unknown named parameters\n\
+         ArgumentCountError: forward_static_call() does not accept unknown named parameters\n\
+         Error: Unknown named parameter $extra\n"
+    );
+}
