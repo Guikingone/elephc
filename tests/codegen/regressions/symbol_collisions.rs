@@ -386,6 +386,7 @@ namespace App {
 /// output is PHP 8.5's.
 #[test]
 fn test_user_function_named_main_called_from_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function main($n) { return $n * 21; }
