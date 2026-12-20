@@ -452,10 +452,7 @@ pub(super) fn lower_throwable_get_previous(
                 ctx.emitter.instruction("ldr x0, [sp], #16");                   // restore the stored value
                 ctx.emitter.instruction("cmp x11, #5");                         // kind 5 = boxed Mixed cell
                 ctx.emitter.instruction(&format!("b.eq {}", boxed_label));
-                abi::emit_call_label(ctx.emitter, "__rt_incref");               // raw object: caller owns it
-                if result_reg != "x0" {
-                    ctx.emitter.instruction(&format!("mov {}, x0", result_reg));
-                }
+                // raw object: the box below takes its own reference, which the caller owns
                 emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
                 ctx.emitter.instruction(&format!("b {}", done_label));
 
@@ -486,10 +483,7 @@ pub(super) fn lower_throwable_get_previous(
                 ctx.emitter.instruction("pop rax");                             // restore the stored value
                 ctx.emitter.instruction("cmp r11, 5");                          // kind 5 = boxed Mixed cell
                 ctx.emitter.instruction(&format!("je {}", boxed_label));
-                abi::emit_call_label(ctx.emitter, "__rt_incref");               // raw object: caller owns it
-                if result_reg != "rax" {
-                    ctx.emitter.instruction(&format!("mov {}, rax", result_reg));
-                }
+                // raw object: the box below takes its own reference, which the caller owns
                 emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
                 ctx.emitter.instruction(&format!("jmp {}", done_label));
 
