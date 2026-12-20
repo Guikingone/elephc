@@ -431,7 +431,7 @@ pub(super) fn lower_builtin_call_args(
     let lowering = def.map(|def| def.spec.semantics.argument_lowering);
     let mut operands = match lowering {
         Some(crate::builtins::semantics::BuiltinArgumentLowering::BareArrayValues { arg, sole }) => {
-            lower_bare_array_values_operand(ctx, sig, args, operands, arg, sole)
+            lower_bare_array_values_operand(ctx, &canonical, sig, args, operands, arg, sole)
         }
         Some(crate::builtins::semantics::BuiltinArgumentLowering::WeakStringUnion { arg }) => {
             lower_weak_string_union_operand(ctx, args, operands, arg)
@@ -686,6 +686,7 @@ fn builtin_string_callbacks_as_first_class(
 /// call owned, and the fresh list is rooted in its place.
 fn lower_bare_array_values_operand(
     ctx: &mut LoweringContext<'_, '_>,
+    builtin: &str,
     sig: Option<&FunctionSig>,
     args: &[Expr],
     mut operands: Vec<crate::ir::ValueId>,
@@ -721,6 +722,39 @@ fn lower_bare_array_values_operand(
     let source_ty = ctx.builder.value_php_type(source.value).clone();
     let values = if let Some(payload_ty) = nullable_concrete_container_payload(&source_ty) {
         coerce_container_to_mixed_payload(ctx, source, &source_ty.codegen_repr(), &payload_ty, Some(span))
+    } else if source.ir_type == IrType::Heap(crate::ir::IrHeapKind::Mixed)
+        && !source_ty.is_php_array()
+    {
+        // A boxed operand that is not an array raises php's `TypeError` naming the builtin and its
+        // parameter, not the `array_values()` the list extraction below would name.
+        let context = match elephc_builtin_contract::lookup(builtin)
+            .and_then(|contract| contract.params.get(arg))
+        {
+            Some(param) => format!("{builtin}(): Argument #{} (${})", arg + 1, param.name),
+            None => format!("{builtin}(): Argument #{}", arg + 1),
+        };
+        let context_data = ctx.intern_string(&context);
+        let hash = ctx.emit_owned_value(
+            crate::ir::Op::MixedToHash,
+            vec![source.value],
+            Some(crate::ir::Immediate::Data(context_data)),
+            PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) },
+            crate::ir::Op::MixedToHash.default_effects(),
+            Some(span),
+        );
+        let values = ctx.emit_owned_value(
+            crate::ir::Op::RuntimeCall,
+            vec![hash.value],
+            Some(crate::ir::Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::Function(
+                crate::ir::RuntimeFnId::ArrayValues,
+            ))),
+            PhpType::Array(Box::new(PhpType::Mixed)),
+            crate::ir_lower::effects_lookup::runtime_effects(),
+            Some(span),
+        );
+        release_coerced_source_if_owned(ctx, hash, Some(span));
+        release_coerced_source_if_owned(ctx, source, Some(span));
+        values
     } else {
         let values = ctx.emit_owned_value(
             crate::ir::Op::RuntimeCall,
