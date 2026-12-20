@@ -69,7 +69,7 @@ enum BuiltInRecipe {
 fn built_in_recipe(package: &str, revision: u32) -> Option<BuiltInRecipe> {
     match (package, revision) {
         ("oniguruma", 3) => Some(BuiltInRecipe::Oniguruma),
-        ("pcre2", 17) => Some(BuiltInRecipe::Pcre2),
+        ("pcre2", 18) => Some(BuiltInRecipe::Pcre2),
         ("zlib", 1) => Some(BuiltInRecipe::Zlib),
         ("openssl", 2) => Some(BuiltInRecipe::Openssl),
         ("openssl-crypto", 2) => Some(BuiltInRecipe::OpensslCrypto),
@@ -174,13 +174,15 @@ mod tests {
     /// Revision 17 builds PCRE2 with JIT (except on iOS), caches compiled patterns per thread
     /// keyed by locale with LRU eviction bounded by entries and bytes, and matches through
     /// php's limits and JIT stack.
+    /// Revision 18 adds the reusable match data, the strip memo and the pcre.* ini entry points
+    /// to the shim, and compiles it with -O2.
     #[test]
     fn previous_pcre2_recipe_revisions_are_not_dispatched() {
-        // Revision 17 adds JIT and the bounded per-thread pattern cache.
-        for revision in 1..=16 {
+        // Revision 18 adds the shim reuse, memo and ini entry points on top of revision 17.
+        for revision in 1..=17 {
             assert!(built_in_recipe("pcre2", revision).is_none(), "revision {revision}");
         }
-        assert!(matches!(built_in_recipe("pcre2", 17), Some(BuiltInRecipe::Pcre2)));
+        assert!(matches!(built_in_recipe("pcre2", 18), Some(BuiltInRecipe::Pcre2)));
     }
 
     /// Verifies the dispatcher recognizes curl and every library it links by exact catalog
