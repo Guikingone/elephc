@@ -14,7 +14,8 @@ use super::*;
 #[test]
 fn web_application_review_superglobals_are_valid_in_every_phase() {
     let fixture = Fixture(make_test_dir("web_application_review_globals"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 class EndValue {
     public static int $destroyed = 0;
     public ?EndValue $cycle = null;
@@ -36,6 +37,7 @@ class ShutdownValue {
 class Application implements Elephc\Web\WorkerApplication {
     public function __construct(public string $config) {}
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $sessionRef = &$_SESSION;
         $sessionRef['shared'] = 'yes';
         $cycle = new EndValue();
