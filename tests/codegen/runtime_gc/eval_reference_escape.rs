@@ -314,6 +314,24 @@ PHP);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
+/// A property bound to a by-reference parameter that names the caller's LOCAL keeps that local's
+/// value after the caller returned: the alias used to name the dead activation.
+#[test]
+fn test_eval_property_alias_of_a_by_reference_local_outlives_the_caller() {
+    let _eval = with_eval();
+    let source = r#"<?php
+eval(<<<'PHP'
+class Bag { public $a; public function init(array &$x): void { $this->a = &$x; } public function add($k, $v): void { $this->a[$k] = $v; } public function show(): void { echo json_encode($this->a), "\n"; } }
+function load(Bag $b) { $s = ["old" => 1]; $b->init($s); }
+$b = new Bag; load($b); $b->add("new", 2); $b->show();
+PHP);
+"#;
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "{\"old\":1,\"new\":2}\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
 /// A property passed by reference is a plain value again once the call returns: php keeps a
 /// property a reference only while another holder of the reference set exists, so a clone made
 /// after the call copies the value, and writing the clone leaves the original alone. A reference

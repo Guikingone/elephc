@@ -1426,9 +1426,22 @@ pub(super) fn eval_property_reference_target(
             }
         }
         if let Some(detached) = detach_inherited_element_target(&target, context, values)? {
-            return Ok(detached);
+            return Ok(anchor_global_alias_root(detached, context));
         }
-        return Ok(anchor_global_alias_root(target, context));
+        let anchored = anchor_global_alias_root(target, context);
+        // A by-reference parameter naming the caller's LOCAL (not a global) dies with that
+        // caller's activation, while the property alias outlives it: promote the local to a
+        // reference cell of its own, exactly as an unaliased local source is.
+        if let EvalReferenceTarget::Variable { scope: owner, .. } = &anchored {
+            let global = context.global_scope_ptr().and_then(|ptr| unsafe { ptr.as_mut() });
+            let is_global = global.is_some_and(|global| crate::scope::EvalScopeRef::new(global).id() == owner.id());
+            if !is_global {
+                if let Some(cell) = eval_persistent_variable_reference(source_name, context, scope, values)? {
+                    return Ok(EvalReferenceTarget::Cell { cell });
+                }
+            }
+        }
+        return Ok(anchored);
     }
     if context.current_function().is_some() {
         if !generic_local_contracts(scope, source_name, context).is_empty() {
@@ -1485,6 +1498,12 @@ fn anchor_global_alias_root(
             EvalReferenceTarget::NestedArrayElement {
                 array_target: Box::new(anchor_global_alias_root(*array_target, context)),
                 index,
+            }
+        }
+        EvalReferenceTarget::PersistentArrayElement { array_target, key } => {
+            EvalReferenceTarget::PersistentArrayElement {
+                array_target: Box::new(anchor_global_alias_root(*array_target, context)),
+                key,
             }
         }
         other => other,

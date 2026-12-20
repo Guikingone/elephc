@@ -9,7 +9,6 @@
 //! - Mutating arguments must preserve the current property value and COW aliases.
 //! - Every program also asserts a clean heap summary.
 
-use crate::support::with_eval;
 use crate::support::{compile_and_run_with_heap_debug, elephc_cli_command, make_cli_test_dir};
 
 /// Runs a PHP program under the heap debugger and asserts stdout plus a clean heap summary.
@@ -54,7 +53,6 @@ echo "end\n";
 /// Argument rebinding cannot redirect the outer mutation to the replacement object.
 #[test]
 fn test_property_receiver_keeps_identity_when_owner_is_rebound() {
-    let _eval = with_eval();
     assert_heap_clean_output(r#"<?php
 class Bag {
     public $items = [1, 2]; public $name = "old";

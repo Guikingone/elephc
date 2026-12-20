@@ -60,7 +60,6 @@ unset($fourth); echo 'retained|'; unset($inner); echo 'done4';
 /// Start boxes retire after callbacks acquire parameters, including resume and finally reads.
 #[test]
 fn test_gc_coroutine_boundary_releases_fresh_start_argument_boxes() {
-    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 for ($iteration = 0; $iteration < 8; $iteration++) {
     $normal = new Fiber(static function(string $value): void { echo strlen($value), '|'; });
@@ -82,6 +81,23 @@ unset($failing);
 "#);
     assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
     assert_eq!(out.stdout, "4096|4096|4096|".repeat(8), "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A rejected second start() on a mixed-typed Fiber receiver boxes and stores nothing.
+#[test]
+fn test_gc_coroutine_boundary_rejected_mixed_start_releases_argument_boxes() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function boundaryMake(): mixed { return new Fiber(static function(string $v): void { echo strlen($v), '|'; }); }
+for ($i = 0; $i < 3; $i++) {
+    $fiber = boundaryMake();
+    $fiber->start(str_repeat('a', 4096));
+    try { $fiber->start(str_repeat('b', 4096)); } catch (FiberError $error) { echo 'E|'; }
+    unset($fiber);
+}
+"#);
+    assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "4096|E|".repeat(3), "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 

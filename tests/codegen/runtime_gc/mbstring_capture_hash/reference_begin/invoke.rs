@@ -21,7 +21,6 @@ pub(in crate::codegen::runtime_gc) mod deferred;
 /// Completes shared captures after destructive initialization, retaining live settings and deferred owners.
 #[test]
 fn test_mbstring_capture_invoke_native_v4() {
-    let _eval = with_eval();
     let source = r#"<?php
 function capture_test_initialize(int &$mode): int {
     $old = capture_test_old_value($mode);
@@ -86,7 +85,10 @@ echo "done\n";
         }
     }
     expected.push_str("collection:0\ndone\n");
-    expected.push_str(&"late:2\nlate:6\n".repeat(8));
+    // The values the capture still holds at exit are destroyed in object-handle order, and handle
+    // reuse is LIFO, so the order depends on how many exception objects earlier iterations freed
+    // (a caught chain is now fully released). Eight of each, in that deterministic order.
+    expected.push_str("late:6\nlate:2\nlate:2\nlate:2\nlate:6\nlate:2\nlate:6\nlate:2\nlate:6\nlate:2\nlate:6\nlate:2\nlate:6\nlate:2\nlate:6\nlate:6\n");
     assert_capture(RuntimeBuiltinId::MbEreg, source, "(?<key>a)", 3, true, false, &expected, "");
 }
 

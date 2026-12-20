@@ -35,6 +35,13 @@ impl PreparedArchives {
     }
 }
 
+/// Whether the target links through Apple ld64 (macOS and the iOS device and simulator
+/// variants, which all report `Platform::MacOS`), the only linker that needs this surgery:
+/// GNU ld and lld already run with `--allow-multiple-definition` when bridges stack.
+pub(super) fn applies_to(target: crate::codegen_support::platform::Target) -> bool {
+    target.platform == crate::codegen_support::platform::Platform::MacOS
+}
+
 /// Prepares deduplicated copies when a plan force-loads two or more Rust bridges.
 pub(super) fn prepare(plan: &LinkPlan) -> PreparedArchives {
     let whole_archives: Vec<PathBuf> = plan
@@ -404,6 +411,21 @@ fn localize_member_symbols(archive: &Path, member: &str, symbols: &[String], scr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every Apple target (macOS, iOS device, iOS simulator) is deduplicated; Linux is not.
+    #[test]
+    fn dedup_applies_to_every_apple_target_and_no_linux_target() {
+        use crate::codegen_support::platform::Target;
+        for (name, expected) in [
+            ("macos-aarch64", true),
+            ("ios-arm64", true),
+            ("ios-sim-arm64", true),
+            ("linux-aarch64", false),
+            ("linux-x86_64", false),
+        ] {
+            assert_eq!(applies_to(Target::parse(name).unwrap()), expected, "{name}");
+        }
+    }
 
     /// Issue #889: the scratch directory is unpredictable, owner-only, and freshly created.
     ///
