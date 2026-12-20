@@ -117,3 +117,23 @@ fn mbstring_abi_regex_ascii_defaults_follow_request_state() {
     assert_eq!(elephc_mbstring_regex_ascii_defaults_v1(), 0);
     elephc_mbstring_reset_v1();
 }
+
+/// A request that only reads settings leaves the request state clean, so the next reset has
+/// nothing to rebuild; a write marks it dirty and the reset restores the startup value.
+#[test]
+fn mbstring_abi_reset_rebuilds_only_written_state() {
+    elephc_mbstring_reset_v1();
+    assert!(!REQUEST.with(|state| state.is_dirty()), "a reset leaves the state clean");
+    assert!(!REGEX.with(|regex| regex.is_dirty()), "a reset leaves the regex session clean");
+    // A shared borrow (what every read takes) never dirties the state.
+    REQUEST.with(|state| { let _ = state.borrow().illegal_chars(); });
+    assert!(!REQUEST.with(|state| state.is_dirty()), "a read leaves the state clean");
+    elephc_mbstring_reset_v1();
+    assert!(!REQUEST.with(|state| state.is_dirty()));
+    call(RuntimeBuiltinId::MbScrub, b"A\xff");
+    assert!(REQUEST.with(|state| state.is_dirty()), "a call that can write marks the state");
+    assert_eq!(REQUEST.with(|state| state.borrow().illegal_chars()), 1);
+    elephc_mbstring_reset_v1();
+    assert_eq!(REQUEST.with(|state| state.borrow().illegal_chars()), 0);
+    assert!(!REQUEST.with(|state| state.is_dirty()));
+}

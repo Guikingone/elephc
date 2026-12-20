@@ -9,7 +9,6 @@
 //! - PHP exceptions are returned as owned messages, never unwound through Rust.
 //! - Only this static library owns thread-local state; Magician does not embed it.
 
-use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use elephc_builtin_contract::mbstring_abi::*;
@@ -64,8 +63,9 @@ pub use ini::{elephc_mbstring_ini_v1, elephc_mbstring_configure_v1, elephc_mbstr
 #[cfg(test)]
 mod tests;
 use arguments::Arguments;
+use std::cell::RefCell;
 
-thread_local! { static REQUEST: RefCell<State> = RefCell::new(ini::initial_state()); }
+thread_local! { static REQUEST: crate::tracked::Tracked<State> = crate::tracked::Tracked::new(ini::initial_state()); }
 thread_local! { static REGEX: crate::regex::Session = regex::initial_session(); }
 
 /// Executes one operation over borrowed arguments and transfers result ownership to `out`.
@@ -105,10 +105,15 @@ pub unsafe extern "C" fn elephc_mbstring_release_v1(out: *mut MbResultV1) {
 #[no_mangle]
 pub extern "C" fn elephc_mbstring_reset_v1() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        REQUEST.with(|state| *state.borrow_mut() = ini::initial_state());
+        // A request that wrote neither the mbstring settings nor the mbregex session still holds
+        // the initial state: rebuilding both (a clone of the whole INI table) is the cost this skips.
+        let request_dirty = REQUEST.with(|state| state.take_dirty());
+        if request_dirty { REQUEST.with(|state| state.reset_to(ini::initial_state())); }
         REGEX.with(|regex| {
+            if !request_dirty && !regex.take_dirty() { return; }
             regex.configure_encoding(ini::initial_state().ini_regex_encoding());
             regex.reset_request();
+            regex.clear_dirty();
         });
     }));
 }
