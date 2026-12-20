@@ -423,6 +423,15 @@ fn emit_static_exception_at(
     // values below differ. They become one interned record and the site becomes its address plus
     // a call — `--counters` and `--instrument` keep the inlined form, and are what still tests it.
     if let Some(helper) = crate::codegen::shared_static_throw::shared_throw_label(ctx) {
+        // The file of the raising code, when it is not the entry script: php attributes the error
+        // to the file whose statement raised it, and a shared helper body takes the caller's.
+        let throw_file = if location.is_none() && crate::codegen::shared_static_throw::raises_on_calling_site(ctx) {
+            None
+        } else {
+            ctx.span_source_file(ctx.current_instruction_span())
+                .map(str::to_string)
+                .map(|path| ctx.data.add_string(path.as_bytes()))
+        };
         let record_line = if location.is_none()
             && crate::codegen::shared_static_throw::raises_on_calling_site(ctx)
         {
@@ -439,6 +448,7 @@ fn emit_static_exception_at(
             &fatal_label,
             fatal_len,
             crate::codegen::shared_static_throw::REPORT_UNCAUGHT,
+            throw_file.as_ref().map(|(label, len)| (label.as_str(), *len)),
         );
         abi::emit_symbol_address(ctx.emitter, abi::int_result_reg(ctx.emitter), &record);
         abi::emit_call_label(ctx.emitter, helper);
@@ -455,6 +465,16 @@ fn emit_static_exception_at(
     }
 
     emit_static_throwable_owner(ctx, class_id_symbol, message, creation_line);
+    if let Some(path) = ctx.span_source_file(ctx.current_instruction_span()).map(str::to_string) {
+        let (label, len) = ctx.data.add_string(path.as_bytes());
+        crate::codegen_support::throwable_layout::emit_store_static_file(
+            ctx.emitter,
+            abi::int_result_reg(ctx.emitter),
+            &label,
+            len,
+        );
+    }
+    super::objects::throwable_new::emit_throwable_zero_code_seed(ctx, abi::int_result_reg(ctx.emitter));
     abi::emit_store_reg_to_symbol(ctx.emitter, abi::int_result_reg(ctx.emitter), "_exc_value", 0);
     // This is an inline PHP-frame guard, so the runtime entry needs an ordinary call.
     // On x86_64 its prologue relies on the return address for SysV stack alignment.
@@ -655,6 +675,27 @@ fn emit_uncaught_exit(ctx: &mut FunctionContext<'_>) {
     abi::emit_exit(ctx.emitter, UNCAUGHT_EXIT_STATUS);
 }
 
+/// Stamps the file of the raising code and a real `int(0)` code on the Throwable in the result
+/// register, for a raise whose message is built at run time.
+///
+/// php names the file whose statement raised the error (`getFile()` of a missing class or an
+/// undefined method inside an included file is that file), and the allocation only stamped the
+/// entry script. A raise inside a shared helper body keeps the default: its file is the caller's.
+fn emit_throwable_file_and_code(ctx: &mut FunctionContext<'_>) {
+    if !crate::codegen::shared_static_throw::raises_on_calling_site(ctx) {
+        if let Some(path) = ctx.span_source_file(ctx.current_instruction_span()).map(str::to_string) {
+            let (label, len) = ctx.data.add_string(path.as_bytes());
+            crate::codegen_support::throwable_layout::emit_store_static_file(
+                ctx.emitter,
+                abi::int_result_reg(ctx.emitter),
+                &label,
+                len,
+            );
+        }
+    }
+    super::objects::throwable_new::emit_throwable_zero_code_seed(ctx, abi::int_result_reg(ctx.emitter));
+}
+
 /// Allocates a built-in throwable that owns the runtime message stored on the stack.
 ///
 /// `class_id_symbol` selects the built-in class the object reports (`_spl_error_class_id`,
@@ -689,6 +730,7 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
             }
             ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
+            emit_throwable_file_and_code(ctx);
             abi::emit_release_temporary_stack(ctx.emitter, 16);
             abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
             abi::emit_call_label(ctx.emitter, "__rt_throw_current");
@@ -719,6 +761,7 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
             }
             ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
+            emit_throwable_file_and_code(ctx);
             abi::emit_release_temporary_stack(ctx.emitter, 16);
             abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
             abi::emit_call_label(ctx.emitter, "__rt_throw_current");
