@@ -1115,3 +1115,20 @@ fn help_and_information_flags_win_in_any_position() {
     let report = success(&["--print-capabilities"]);
     assert_eq!(success(&["build", "--print-capabilities", "app.php"]), report);
 }
+
+/// A build the compiler refuses (here a computed include no analysis can bound, without the
+/// interpreter) exits non-zero and says why: the diagnostic reaches stdout (php CLI behaviour) and
+/// is never empty, so a harness that reads only stderr is the one that must read both.
+#[test]
+fn test_build_refusal_prints_a_non_empty_diagnostic() {
+    let dir = std::env::temp_dir().join(format!("elephc_cli_refusal_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let source = dir.join("main.php");
+    std::fs::write(&source, "<?php\nrequire $argv[1];\n").expect("write fixture");
+    let output = run(&["build", source.to_str().expect("utf-8 path")]);
+    assert!(!output.status.success(), "the build must be refused");
+    let text = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(text.contains("still needs the interpreter"), "diagnostic was: {text:?}");
+    assert!(text.contains("main.php"), "the diagnostic must name the site: {text:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
