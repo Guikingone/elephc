@@ -83,7 +83,7 @@ pub(crate) fn emit_preg_match(emitter: &mut Emitter) {
     // -- null-terminate subject --
     emitter.instruction(&format!("ldr x1, [sp, #{}]", subject_ptr_off));        // load subject ptr
     emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // load subject len
-    emitter.instruction("bl __rt_cstr2");                                       // → x0=subject C string
+    emitter.instruction("mov x0, x1");                                          // the subject is read in place: REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_cstr_off));       // save subject C string
 
     // -- normalize the PHP byte offset and seed REG_STARTEND bounds --
@@ -629,7 +629,7 @@ fn emit_preg_match_capture_arm64(emitter: &mut Emitter) {
     // -- null-terminate subject and run regex --
     emitter.instruction(&format!("ldr x1, [sp, #{}]", subject_ptr_off));        // reload subject ptr
     emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // reload subject len
-    emitter.instruction("bl __rt_cstr2");                                       // materialize null-terminated subject copy
+    emitter.instruction("mov x0, x1");                                          // the subject is read in place: REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_cstr_off));       // save subject C string
     emitter.instruction(&format!("ldr x9, [sp, #{}]", offset_off));             // load requested starting offset
     emitter.instruction("cmp x9, #0");                                          // negative offsets are relative to the subject end
@@ -955,7 +955,7 @@ fn emit_preg_match_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jnz __rt_preg_match_fail_linux_x86_64");               // failed regex compilation maps to PHP false
     emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", subject_ptr_off)); // reload the elephc subject pointer before null-terminating it in the secondary scratch buffer
     emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // reload the elephc subject length before null-terminating it in the secondary scratch buffer
-    emitter.instruction("call __rt_cstr2");                                     // materialize a null-terminated C version of the subject string for PCRE2 regex execution
+    // the subject is read in place (rax already holds it): REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_cstr_off)); // preserve the subject C string pointer for the regexec() call and later cleanup path
     emitter.instruction(&format!("mov r9, QWORD PTR [rsp + {}]", offset_off));  // load requested starting offset
     emitter.instruction("cmp r9, 0");                                           // negative offsets are relative to the subject end
@@ -1066,7 +1066,7 @@ fn emit_preg_match_capture_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", regmatches_ptr_off)); // save dynamic offset-pair buffer pointer
     emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", subject_ptr_off)); // reload subject pointer before C-string conversion
     emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // reload subject length before C-string conversion
-    emitter.instruction("call __rt_cstr2");                                     // materialize null-terminated subject for regexec
+    // the subject is read in place (rax already holds it): REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_cstr_off)); // save subject C string across regexec and pushes
     emitter.instruction(&format!("mov r9, QWORD PTR [rsp + {}]", offset_off));  // load requested starting offset
     emitter.instruction("cmp r9, 0");                                           // negative offsets are relative to the subject end

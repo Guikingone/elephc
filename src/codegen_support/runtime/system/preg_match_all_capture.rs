@@ -70,7 +70,8 @@ fn emit_preg_match_all_capture_arm64(emitter: &mut Emitter) {
     let start_offset_off = row_limit_off + 8;
     // PATTERN_ORDER `(*MARK)` names, keyed by match number, or 0 while no match set one.
     let marks_off = start_offset_off + 8;
-    let stack_size = (marks_off + 32 + 15) & !15;
+    let pattern_len_off = marks_off + 8; // the stripped pattern body length, compiled by length
+    let stack_size = (pattern_len_off + 32 + 15) & !15;
     let save_off = stack_size - 16;
     let window_slots = CaptureWindowSlots {
         handle_off,
@@ -107,14 +108,15 @@ fn emit_preg_match_all_capture_arm64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_preg_strip");                                  // strip delimiters and return regex flags in x3
     emitter.instruction("tbnz x3, #30, __rt_pma_cap_compile_fail");             // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("str x3, [sp, #{}]", regex_flags_off));        // save regex compilation flags
-    emitter.instruction("bl __rt_pcre_to_posix");                               // materialize PCRE pattern as a C string
-    emitter.instruction(&format!("str x0, [sp, #{}]", pattern_cstr_off));       // save null-terminated PCRE pattern
+    emitter.instruction(&format!("str x1, [sp, #{}]", pattern_cstr_off));       // save the stripped pattern body pointer
+    emitter.instruction(&format!("str x2, [sp, #{}]", pattern_len_off));        // save the stripped pattern body length
     super::emit_prepare_regex_locale(emitter);
     emitter.instruction(&format!("add x0, sp, #{}", handle_off));               // pass opaque-handle output storage
-    emitter.instruction(&format!("ldr x1, [sp, #{}]", pattern_cstr_off));       // pass null-terminated PCRE pattern
-    emitter.instruction(&format!("ldr x2, [sp, #{}]", regex_flags_off));        // pass PCRE2 POSIX compile flags from delimiter parsing
-    emitter.instruction(&format!("add x3, sp, #{}", nmatch_off));               // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction(&format!("ldr x1, [sp, #{}]", pattern_cstr_off));       // pass the pattern body pointer
+    emitter.instruction(&format!("ldr x2, [sp, #{}]", pattern_len_off));        // pass the authoritative pattern length
+    emitter.instruction(&format!("ldr x3, [sp, #{}]", regex_flags_off));        // pass PCRE2 POSIX compile flags from delimiter parsing
+    emitter.instruction(&format!("add x4, sp, #{}", nmatch_off));               // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved                                    // compile without exposing PCRE2-owned layouts
     emitter.instruction("cbnz x0, __rt_pma_cap_compile_fail");                  // compile failure returns PHP false and []
 
     emitter.instruction(&format!("ldr x9, [sp, #{}]", nmatch_off));             // load match-slot count returned by the shim
@@ -132,7 +134,7 @@ fn emit_preg_match_all_capture_arm64(emitter: &mut Emitter) {
 
     emitter.instruction(&format!("ldr x1, [sp, #{}]", subject_ptr_off));        // load elephc subject pointer
     emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // load elephc subject length
-    emitter.instruction("bl __rt_cstr2");                                       // materialize a null-terminated subject copy
+    emitter.instruction("mov x0, x1");                                          // the subject is read in place: REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_cstr_off));       // save subject C string
     emitter.instruction(&format!("str x0, [sp, #{}]", current_cstr_off));       // start the search cursor at the subject beginning
     super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
@@ -684,7 +686,8 @@ fn emit_preg_match_all_capture_linux_x86_64(emitter: &mut Emitter) {
     let start_offset_off = row_limit_off + 8;
     // PATTERN_ORDER `(*MARK)` names, keyed by match number, or 0 while no match set one.
     let marks_off = start_offset_off + 8;
-    let stack_size = (marks_off + 24 + 15) & !15;
+    let pattern_len_off = marks_off + 8; // the stripped pattern body length, compiled by length
+    let stack_size = (pattern_len_off + 24 + 15) & !15;
     let window_slots = CaptureWindowSlots {
         handle_off,
         regmatches_ptr_off,
@@ -721,14 +724,15 @@ fn emit_preg_match_all_capture_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("bt rcx, 30");                                          // did delimiter parsing reject the pattern?
     emitter.instruction("jc __rt_pma_cap_empty_linux_x86_64");                  // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rcx", regex_flags_off)); // save stripped regex flags
-    emitter.instruction("call __rt_pcre_to_posix");                             // materialize PCRE pattern as a C string
-    emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", pattern_cstr_off)); // save null-terminated PCRE pattern
+    emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", pattern_cstr_off)); // save the stripped pattern body pointer
+    emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rdx", pattern_len_off)); // save the stripped pattern body length
     super::emit_prepare_regex_locale(emitter);
     emitter.instruction(&format!("lea rdi, [rsp + {}]", handle_off));           // pass opaque-handle output storage
-    emitter.instruction(&format!("mov rsi, QWORD PTR [rsp + {}]", pattern_cstr_off)); // pass null-terminated PCRE pattern
-    emitter.instruction(&format!("mov edx, DWORD PTR [rsp + {}]", regex_flags_off)); // pass PCRE2 POSIX compile flags
-    emitter.instruction(&format!("lea rcx, [rsp + {}]", nmatch_off));           // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction(&format!("mov rsi, QWORD PTR [rsp + {}]", pattern_cstr_off)); // pass the pattern body pointer
+    emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", pattern_len_off)); // pass the authoritative pattern length
+    emitter.instruction(&format!("mov ecx, DWORD PTR [rsp + {}]", regex_flags_off)); // pass PCRE2 POSIX compile flags
+    emitter.instruction(&format!("lea r8, [rsp + {}]", nmatch_off));            // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved                                    // compile without exposing PCRE2-owned layouts
     emitter.instruction("test eax, eax");                                       // did regex compilation succeed?
     emitter.instruction("jnz __rt_pma_cap_empty_linux_x86_64");                 // compile failure returns PHP false and []
 
@@ -750,7 +754,7 @@ fn emit_preg_match_all_capture_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", subject_ptr_off)); // reload the elephc subject pointer
     emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // reload the elephc subject length
-    emitter.instruction("call __rt_cstr2");                                     // materialize a null-terminated subject copy
+    // the subject is read in place (rax already holds it): REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_cstr_off)); // save subject C string
     emitter.instruction(                                                        // start the search cursor at the subject beginning
         &format!("mov QWORD PTR [rsp + {}], rax", current_cstr_off)
