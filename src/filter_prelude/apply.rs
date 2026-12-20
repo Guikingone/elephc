@@ -102,18 +102,39 @@ fn bridge_plain(filter: Expr) -> Expr {
     )
 }
 
+/// Builds `kind = <entry>(...)` choosing the plain C-string entry `<entry>_raw` when the value
+/// holds no NUL byte (the extern ABI's C-string copy is then byte-exact) and the hex entry
+/// otherwise. Both entries share one Rust validator, so the choice only skips the hex
+/// round-trip.
+fn nul_free_switch(entry: &str, before: Vec<Expr>, after: Vec<Expr>) -> Stmt {
+    let mut raw_args = before.clone();
+    raw_args.push(e_var("value"));
+    raw_args.extend(after.clone());
+    let mut hex_args = before;
+    hex_args.push(e_call("bin2hex", vec![e_var("value")]));
+    hex_args.extend(after);
+    s_if(
+        e_binop(
+            e_call("strpos", vec![e_var("value"), e_str("\0")]),
+            BinOp::StrictEq,
+            e_bool(false),
+        ),
+        vec![s_assign("kind", e_call(&format!("{entry}_raw"), raw_args))],
+        vec![],
+        Some(vec![s_assign("kind", e_call(entry, hex_args))]),
+    )
+}
+
 /// Builds `__elephc_filter_bridge(...): mixed`, dispatching to the typed bridge entry point
 /// and decoding its outcome.
 fn bridge_decl(charset: &str) -> Stmt {
     let mut cases = Vec::new();
-    cases.push((vec![e_int(257)], vec![s_assign("kind", e_call(
+    cases.push((vec![e_int(257)], vec![nul_free_switch(
         "elephc_filter_apply_int",
-        vec![e_var("flags"), e_call("bin2hex", vec![e_var("value")]), e_var("int_min"), e_var("int_max"), e_var("range_flags")],
-    )), s_break(1)]));
-    cases.push((vec![e_int(258)], vec![s_assign("kind", e_call(
-        "elephc_filter_apply_bool",
-        vec![e_call("bin2hex", vec![e_var("value")])],
-    )), s_break(1)]));
+        vec![e_var("flags")],
+        vec![e_var("int_min"), e_var("int_max"), e_var("range_flags")],
+    ), s_break(1)]));
+    cases.push((vec![e_int(258)], vec![nul_free_switch("elephc_filter_apply_bool", vec![], vec![]), s_break(1)]));
     cases.push((vec![e_int(259)], vec![s_assign("kind", e_call(
         "elephc_filter_apply_float",
         vec![
@@ -122,14 +143,8 @@ fn bridge_decl(charset: &str) -> Stmt {
             e_var("range_flags"), e_var("float_min"), e_var("float_max"),
         ],
     )), s_break(1)]));
-    cases.push((vec![e_int(277)], vec![s_assign("kind", e_call(
-        "elephc_filter_apply_domain",
-        vec![e_var("flags"), e_call("bin2hex", vec![e_var("value")])],
-    )), s_break(1)]));
-    cases.push((vec![e_int(275)], vec![s_assign("kind", e_call(
-        "elephc_filter_apply_ip",
-        vec![e_var("flags"), e_call("bin2hex", vec![e_var("value")])],
-    )), s_break(1)]));
+    cases.push((vec![e_int(277)], vec![nul_free_switch("elephc_filter_apply_domain", vec![e_var("flags")], vec![]), s_break(1)]));
+    cases.push((vec![e_int(275)], vec![nul_free_switch("elephc_filter_apply_ip", vec![e_var("flags")], vec![]), s_break(1)]));
     cases.push((vec![e_int(276)], vec![s_assign("kind", e_call(
         "elephc_filter_apply_mac",
         vec![e_var("flags"), e_call("bin2hex", vec![e_var("value")]),

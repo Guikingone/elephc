@@ -32,6 +32,7 @@ fn stream_owner_assembly(assembly: &str) -> String {
 #[test]
 fn test_simplexml_stream_data_and_filters_bundle() {
     if skip_without_xml_native("test_simplexml_stream_data_and_filters_bundle") { return; }
+    let _eval = with_eval();
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(r###"<?php
 $uri = 'data://text/plain;base64,PHIvPg==';
 echo simplexml_load_file($uri)->getName(), ':', (new SimpleXMLElement($uri, 0, true))->getName(), '|';

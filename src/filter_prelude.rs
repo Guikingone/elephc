@@ -18,6 +18,7 @@ use crate::synthetic_class::internal_declarations;
 
 mod apply;
 mod externs;
+mod fast;
 mod input;
 mod options;
 mod public;
@@ -112,6 +113,7 @@ pub(crate) fn filter_declarations(
         let mut declarations = externs::declarations();
         declarations.extend(options::declarations());
         declarations.extend(apply::declarations(&config.charset));
+        declarations.extend(fast::declarations());
         declarations.extend(public::declarations());
         declarations.extend(surface::declarations());
         declarations.extend(input::declarations());

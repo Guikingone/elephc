@@ -68,7 +68,8 @@ mod codegen {
     mod preg_runtime_parity;
     mod filter;
     mod filter_phpt;
-    mod filter_var;
+    mod filter_fast_path;
+mod filter_var;
     mod uri_php_src;
     mod uri;
     mod preg_match_window;
