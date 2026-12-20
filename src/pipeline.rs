@@ -291,7 +291,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     ] {
         if !entry.is_virtual() && same_file(produced, Path::new(filename)) {
             eprintln!(
-                "error: the {label} output would overwrite the input {}; \
+                "error: the {label} output would overwrite the input source file {}; \
                  give the build its own directory with --output-dir DIR",
                 produced.display()
             );
