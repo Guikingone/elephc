@@ -52,6 +52,7 @@ unset($error, $child, $factory, $dynamic, $located, $explicit, $zero);
 /// Opaque eval reads the native construction line through the Throwable method bridge.
 #[test]
 fn test_core_review_error_exception_creation_line_eval_read() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $error = new ErrorException('native');
 $line = __LINE__ - 1;
@@ -164,6 +165,7 @@ unset($error);
 /// Opaque eval uses the same constructor location defaults and reinitialization rules.
 #[test]
 fn test_core_review_error_exception_constructor_location_defaults_eval() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $source = '$error = new ErrorException(filename: "eval.php");
 echo $error->getFile(), ":", $error->getLine(), ";";
@@ -196,6 +198,7 @@ echo $error->getCode(), ':', $error->getLine() === $line ? 'kept' : 'lost';
 /// Opaque eval property setters cannot clear a native ErrorException's dedicated location.
 #[test]
 fn test_core_review_error_exception_reflection_code_write_preserves_line() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $error = new ErrorException('native');
 $line = __LINE__ - 1;
@@ -212,6 +215,7 @@ unset($error);
 /// A throwing warning handler does not strand the already produced instance-method result.
 #[test]
 fn test_core_review_no_discard_throwing_warning() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $source = 'class EvalWarningResult {
     #[NoDiscard] public function result(): string { return str_repeat("v", 30); }
@@ -405,6 +409,7 @@ echo serialize([new SleepPacket(), $object, $object]);
 /// Instance and dynamic NoDiscard calls warn once without repeating receiver expressions.
 #[test]
 fn test_core_review_no_discard_instance_methods() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $source = 'class EvalDiscarded {
     #[NoDiscard] public function result(): string { return str_repeat("v", 30); }
@@ -429,6 +434,7 @@ eval($source);
 /// Legacy Serializable implementations may omit tentative returns with or without the marker.
 #[test]
 fn test_core_review_serializable_legacy_signatures() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 class LegacyPacket implements Serializable {
     public $data = "before";

@@ -135,6 +135,8 @@ pub(crate) fn emit_allocate(emitter: &mut Emitter, payload_size: usize) {
         }
     }
     emit_initial_file(emitter, result);
+    // -- a boxed `$code` slot reads int(0), not null, on a Throwable built without a code --
+    abi::emit_call_label(emitter, "__rt_throwable_seed_code");
 }
 
 /// Initializes the per-object source-file property with the known module path.
@@ -440,6 +442,32 @@ pub(crate) fn emit_load_boxed_code(
     abi::emit_load_int_immediate(emitter, result, 0);
     super::value_boxing::emit_box_current_value_as_mixed(emitter, &crate::types::PhpType::Int);
     emitter.label(done_label);
+}
+
+/// Seeds a boxed `int(0)` into the `$code` slot of a freshly built Throwable whose declaration is
+/// boxed `mixed` (`code_slot_is_boxed`), when the slot still holds the raw zero word.
+///
+/// `getCode()` already reads the zero word as `int(0)`, but every other reader of the property —
+/// a property read, `(array)`, `var_dump`, reflection — sees a `mixed` slot with no cell and
+/// answers `null`, where php answers `0`. `object` is preserved (it may be the integer result
+/// register); the result register is clobbered. `skip_label` is a unique label the caller
+/// allocates.
+pub(crate) fn emit_seed_boxed_zero_code(emitter: &mut Emitter, object: &str, skip_label: &str) {
+    let result = abi::int_result_reg(emitter);
+    abi::emit_push_reg(emitter, object);
+    abi::emit_load_from_address(emitter, result, object, CODE_OFFSET);
+    abi::emit_branch_if_int_result_nonzero(emitter, skip_label);
+    abi::emit_load_int_immediate(emitter, result, 0);
+    super::value_boxing::emit_box_current_value_as_mixed(emitter, &crate::types::PhpType::Int);
+    let holder = abi::secondary_scratch_reg(emitter);
+    abi::emit_pop_reg(emitter, holder);
+    abi::emit_store_to_address(emitter, result, holder, CODE_OFFSET);
+    abi::emit_reg_move(emitter, object, holder);
+    let done = format!("{skip_label}_done");
+    abi::emit_jump(emitter, &done);
+    emitter.label(skip_label);
+    abi::emit_pop_reg(emitter, object);
+    emitter.label(&done);
 }
 
 #[cfg(test)]

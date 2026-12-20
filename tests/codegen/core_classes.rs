@@ -30,12 +30,14 @@ unset($map, $key);
 
 mod review;
 mod throwable_message_slot;
+mod throwable_location_code;
 mod throwable_state;
 mod weak_map_places;
 
 /// Property markers accept inherited native and interpreted class and interface contracts.
 #[test]
 fn test_core_classes_property_override_in_opaque_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 class NativeOverrideParent { public int $value = 1; }
 interface NativeOverrideContract { public int $value { get; } }
@@ -112,6 +114,7 @@ unset($error, $first, $second); gc_collect_cycles();
 /// Delayed Core target errors surface when native and interpreted Reflection instantiate them.
 #[test]
 fn test_core_classes_delayed_attribute_validation() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 #[DelayedTargetValidation, SensitiveParameter] class DeferredCoreAttribute {}
 $attributes = (new ReflectionClass(DeferredCoreAttribute::class))->getAttributes(SensitiveParameter::class);
@@ -128,6 +131,7 @@ eval($source);
 /// Opaque eval emits NoDiscard warnings for ignored returns from interpreted functions.
 #[test]
 fn test_core_classes_no_discard_in_opaque_eval() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(r#"<?php
 $source = '#[NoDiscard] function eval_marked(): int { return 7; }
 eval_marked(); $_ = eval_marked(); echo $_;' . ' // ' . $argc;
@@ -244,6 +248,7 @@ tokens('first', 'second');
 /// Interpreted parameters retain SensitiveParameter metadata for backtrace redaction.
 #[test]
 fn test_core_classes_sensitive_backtrace_in_opaque_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $source = 'function eval_secret(#[SensitiveParameter] string $password): void {
     $frames = debug_backtrace(); $args = $frames[0]["args"];
@@ -259,6 +264,7 @@ eval($source);
 /// `f(Object(SensitiveParameterValue), 'visible')` and an object in `getTrace()[0]['args'][0]`).
 #[test]
 fn test_core_classes_sensitive_backtrace_in_print_and_throwable_trace() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $source = 'function f(#[SensitiveParameter] $secret, $plain) {
     debug_print_backtrace();
@@ -278,6 +284,7 @@ eval($source);
 /// (php -n: `#0 ...eval()'d code(1): f('v')`, `#1 ...: eval()`, `#2 {main}`), not "".
 #[test]
 fn test_core_classes_trace_as_string_from_eval_on_compiled_exception() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $source = 'function f($plain) { $e = new Exception("x"); echo $e->getTraceAsString(); } f("v");' . ' // ' . $argc;
 eval($source);
@@ -289,6 +296,7 @@ eval($source);
 /// `var_dump()` in interpreted code prints the dense php object handle, not the storage address.
 #[test]
 fn test_core_classes_var_dump_in_eval_prints_dense_object_handles() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 eval('$a = new stdClass; $b = new SensitiveParameterValue(1); var_dump($a, $b);' . ' // ' . $argc);
 "#);
@@ -340,6 +348,7 @@ echo count($map), ':', count($copy);
 /// Opaque eval uses the same native weak map state and lifetime callbacks.
 #[test]
 fn test_core_classes_weak_map_in_opaque_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $source = '$map = new WeakMap(); $key = new stdClass();
 $map[$key] = "eval"; echo $map[$key], ":", count($map), ":";
@@ -371,6 +380,7 @@ echo 'clean';
 /// Weak wrappers preserve cache identity without keeping their referents alive.
 #[test]
 fn test_core_classes_weak_reference_lifetime_and_identity() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 class WeakTarget { public int $value = 42; }
 $object = new WeakTarget();
@@ -417,6 +427,7 @@ unset($weak);
 /// ErrorException keeps its six-argument constructor state through widened Throwable access.
 #[test]
 fn test_core_classes_error_exception() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 function location(Exception $error): string { return $error->getFile() . ':' . $error->getLine(); }
 $previous = new Exception('previous');
@@ -433,6 +444,7 @@ eval($source);
 /// Core throwable additions preserve their parents, standard state, and eval constructors.
 #[test]
 fn test_core_classes_throwable_hierarchy_and_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $previous = new Exception('previous');
 $parse = new ParseError('syntax', 17, $previous);
@@ -472,6 +484,7 @@ echo count((new ReflectionClass('BackedEnum'))->getMethods());
 /// Predefined attribute objects expose typed constructor state and their own metadata.
 #[test]
 fn test_core_classes_attribute_objects() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $attribute = new Attribute();
 echo $attribute->flags, ':', Attribute::TARGET_ALL, ':', Attribute::TARGET_CONSTANT, ':', Attribute::IS_REPEATABLE, ':';
@@ -496,6 +509,7 @@ eval($source);
 /// Sensitive wrappers retain arbitrary values while excluding them from debug output.
 #[test]
 fn test_core_classes_sensitive_parameter_value() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $wrapped = new SensitiveParameterValue(['token' => 'secret']);
 $value = $wrapped->getValue();
@@ -555,6 +569,7 @@ print_r([1, 'x' => 2]);
 /// `WeakMap` key borrows it, and each of those kept one reference forever (php -n prints `d d d `).
 #[test]
 fn test_core_classes_closure_reads_from_boxed_locals_release_their_reference() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class D { function __destruct() { echo "d "; } }
 function take(mixed $x) { return 1; }
@@ -574,6 +589,7 @@ eval('echo "";' . ' // ' . $argc);
 /// Closures retain their callable identity through weak wrappers without becoming owned keys.
 #[test]
 fn test_core_classes_weak_closure_keys() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $captured = str_repeat('c', 30);
 $closure = fn(): string => $captured;
@@ -647,6 +663,7 @@ echo read_name(new NamedValue());
 /// inside it (php -n: `#0 g()`, `#1 eval()`, `#2 {main}`).
 #[test]
 fn test_core_classes_trace_lists_a_compiled_function_called_from_eval_once() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 function g() { return (new Exception("y"))->getTraceAsString(); }
 eval('echo g();' . ' // ' . $argc);

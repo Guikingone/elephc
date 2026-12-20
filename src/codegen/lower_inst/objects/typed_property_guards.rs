@@ -414,6 +414,7 @@ pub(super) fn emit_uninitialized_typed_property_fatal(
             &fatal_label,
             fatal_len,
             crate::codegen::shared_static_throw::REPORT_TYPED_PROPERTY,
+            None,
         );
         abi::emit_symbol_address(ctx.emitter, abi::int_result_reg(ctx.emitter), &record);
         abi::emit_call_label(ctx.emitter, helper);
@@ -471,6 +472,7 @@ pub(super) fn uninitialized_property_record(ctx: &mut FunctionContext<'_>, slot:
         &fatal_label,
         fatal_len,
         crate::codegen::shared_static_throw::REPORT_TYPED_PROPERTY,
+        None,
     ))
 }
 

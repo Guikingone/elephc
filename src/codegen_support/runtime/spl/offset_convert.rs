@@ -307,7 +307,6 @@ fn emit_throw_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x10, x11, [sp]");                                  // recover the persisted message pair
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x10");                                   // message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x11");                                  // message byte length
-    emitter.instruction("str xzr, [x0, #24]");                                  // code = 0
     emit_throwable_creation_line_unknown(emitter, "x0");
     // -- publish the error and unwind after retiring the construction frame --
     abi::emit_store_reg_to_symbol(emitter, "x0", "_exc_value", 0);              // publish the Throwable for the unwinder
@@ -542,7 +541,6 @@ fn emit_throw_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r11, QWORD PTR [rbp - 32]");                       // recover the message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r11");                       // message byte length
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // code = 0
     emit_throwable_creation_line_unknown(emitter, "rax");
     // -- publish the error and unwind after retiring the construction frame --
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);             // publish the Throwable for the unwinder

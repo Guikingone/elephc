@@ -366,6 +366,7 @@ pub(super) fn emit_throwable_creation_site(
             crate::codegen_support::sentinels::THROWABLE_CREATION_LINE_OFFSET as usize,
         );
         emit_throwable_trace_capture(ctx, object_reg);
+        emit_throwable_zero_code_seed(ctx, object_reg);
         return;
     }
     // `getFile()` names the file the `new` was written in: an included or autoloaded class file
@@ -384,6 +385,19 @@ pub(super) fn emit_throwable_creation_site(
         Arch::X86_64 => emit_throwable_creation_line_x86_64(ctx, object_reg, creation_line),
     }
     emit_throwable_trace_capture(ctx, object_reg);
+    emit_throwable_zero_code_seed(ctx, object_reg);
+}
+
+/// Gives a user-subclass Throwable built here (a generic object allocation, not the shared
+/// Throwable one that seeds through `__rt_throwable_seed_code`) a real `int(0)` in a boxed `$code`
+/// slot, so a property read or a dump answers `0` like php instead of `null`
+/// (`throwable_layout::emit_seed_boxed_zero_code`). A no-op for the raw-word slot.
+pub(in crate::codegen::lower_inst) fn emit_throwable_zero_code_seed(ctx: &mut FunctionContext<'_>, object_reg: &str) {
+    if !crate::codegen_support::throwable_layout::code_slot_is_boxed(&ctx.module.class_infos) {
+        return;
+    }
+    let skip = ctx.next_label("throwable_code_seeded");
+    crate::codegen_support::throwable_layout::emit_seed_boxed_zero_code(ctx.emitter, object_reg, &skip);
 }
 
 /// Writes the message pointer and length into the compact Throwable payload.

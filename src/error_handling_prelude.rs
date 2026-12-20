@@ -55,7 +55,7 @@ use crate::parser::ast::{BinOp, CastType, Program, Stmt, StmtKind, TypeExpr};
 use crate::prelude_prune::usage;
 use crate::synthetic_class::{
     e_array, e_array_assoc, e_binop, e_bool, e_call, e_cast, e_const, e_index, e_int, e_null,
-    e_str, e_var, function, php_semantics_declarations, s_array_push, s_assign, s_expr, s_if,
+    e_spread, e_str, e_var, function, php_semantics_declarations, s_array_push, s_assign, s_expr, s_if,
     s_return, s_static, s_while, t_array, t_class, t_mixed, t_nullable,
 };
 
@@ -348,14 +348,21 @@ fn decl_fn_elephc_shutdown_run() -> Stmt {
         .build()
 }
 
-/// `register_shutdown_function` — transcribed from the PHP form.
+/// `register_shutdown_function` — the callable-by-name form.
+///
+/// A direct call never reaches this function: EIR lowering turns it into the runtime queue
+/// operation. This declaration is what a string callable (`'register_shutdown_function'`,
+/// `call_user_func`, `$f = ...`) resolves to, so it forwards to that same operation. Pushing
+/// into the PHP-side registry instead would strand a callback registered while the runtime
+/// queue runs (Symfony's `register_shutdown_function('register_shutdown_function', fn)` exit
+/// idiom), because the PHP-side drain has already finished by then.
 fn decl_fn_register_shutdown_function() -> Stmt {
     function("register_shutdown_function")
         .param("callback", t_class("callable"))
         .variadic("args", Some(t_mixed()))
         .returns(TypeExpr::Void)
         .body(vec![
-            s_expr(e_call("__elephc_shutdown_function_state", vec![e_var("callback"), e_var("args"), e_int(1)])),
+            s_expr(e_call("register_shutdown_function", vec![e_var("callback"), e_spread(e_var("args"))])),
         ])
         .build()
 }

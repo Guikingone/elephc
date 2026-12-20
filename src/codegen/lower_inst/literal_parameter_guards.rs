@@ -449,7 +449,6 @@ pub(in crate::codegen) fn emit_throw_persisted_message(
             abi::emit_pop_reg_pair(emitter, ptr, len);
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x1"); // transfer the persisted diagnostic pointer
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x2"); // store the diagnostic byte length
-            emitter.instruction("str xzr, [x0, #24]");                          // initialize the exception code
             crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "x0");
             emitter.instruction(&format!(
                 "str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET
@@ -480,7 +479,6 @@ pub(in crate::codegen) fn emit_throw_persisted_message(
             abi::emit_pop_reg_pair(emitter, diagnostic_ptr, diagnostic_len);
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", diagnostic_ptr); // transfer the persisted diagnostic pointer
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", diagnostic_len); // store the diagnostic byte length
-            emitter.instruction("mov QWORD PTR [rax + 24], 0");                 // initialize the exception code
             crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "rax");
             emitter.instruction(&format!(
                 "mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET

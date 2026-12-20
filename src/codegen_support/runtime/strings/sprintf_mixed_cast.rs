@@ -783,7 +783,6 @@ fn emit_sprintf_string_error_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x9, [x0]");                                        // stamp the per-program Error class id
     emitter.instruction("ldp x10, x11, [sp, #16]");                             // recover the persisted message pair
     crate::codegen_support::throwable_layout::emit_throwable_message_pair_store(emitter, "x0", "x10", "x11");                              // store Error message pointer and length
-    emitter.instruction("str xzr, [x0, #24]");                                  // exception code defaults to zero
     emit_throwable_creation_line_from_call_site(emitter, "x0");
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous Throwable defaults to null
     abi::emit_store_reg_to_symbol(emitter, "x0", "_exc_value", 0);
@@ -849,7 +848,6 @@ fn emit_sprintf_string_error_linux_x86_64(emitter: &mut Emitter) {
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // store Error message pointer
     emitter.instruction("mov r10, QWORD PTR [rbp - 32]");                       // recover persisted message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // store Error message byte length
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // exception code defaults to zero
     emit_throwable_creation_line_from_call_site(emitter, "rax");
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous Throwable defaults to null
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);

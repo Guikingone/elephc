@@ -546,6 +546,7 @@ echo $reflection->name, ':', $reflection->getName();
 /// Verifies an eval-materialized ReflectionClass exposes the native public name property.
 #[test]
 fn test_eval_materialized_reflection_class_exposes_public_name() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class EvalReflectedRuntimeClassTarget {}

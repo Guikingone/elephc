@@ -62,7 +62,6 @@ fn aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x9, [x0]");                                        // initialize its class identity before exposing the object
     emitter.instruction("ldp x9, x10, [sp, #56]");                              // recover the native-owned binary message
     crate::codegen_support::throwable_layout::emit_throwable_message_pair_store(emitter, "x0", "x9", "x10");                               // transfer message pointer and length into the Throwable
-    emitter.instruction("str xzr, [x0, #24]");                                  // initialize the exception code to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "x0");
     emitter.instruction("ldr x9, [sp, #16]");                                   // consume the previously completed chain
     emitter.instruction(&format!("str x9, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                                   // make the earlier error the new Throwable's previous owner
@@ -132,7 +131,6 @@ fn x86_64(emitter: &mut Emitter) {
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10"); // transfer its pointer into the Throwable
     emitter.instruction("mov r10, QWORD PTR [rsp + 64]");                       // recover the exact message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // transfer complete binary message metadata
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // initialize the exception code to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "rax");
     emitter.instruction("mov r10, QWORD PTR [rsp + 16]");                       // consume the earlier completed chain's sole owner
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], r10", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                       // retain every earlier exception as previous
