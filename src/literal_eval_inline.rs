@@ -9,8 +9,9 @@
 //! Key details:
 //! - Only the statement shapes whose value has a home are inlined: `eval(...);`,
 //!   `$x = eval(...);`, `return eval(...);` and `echo eval(...);`. Any other position, a
-//!   non-literal source, a fragment that does not parse, and a fragment that opens a
-//!   namespace, imports names, includes a file or yields keep the runtime `eval`.
+//!   non-literal source, a fragment that does not parse, one that includes a file, yields or
+//!   holds an `eval` that stays dynamic, and every eval under `--strict-php` keep the runtime
+//!   `eval`.
 //! - The fragment runs as an included file would (`crate::resolver::inline_eval_fragment`): in a
 //!   global namespace block, a `return` leaves the fragment and yields the eval's value, and an
 //!   eval without one yields NULL.
@@ -31,7 +32,9 @@ static EVAL_TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// Inlines every literal `eval` of `program`, a file read from `path`, that can be compiled.
 pub fn apply(program: Program, path: &Path, source: &str) -> Program {
-    if !source.to_ascii_lowercase().contains("eval") {
+    // `--strict-php` hides the extension builtins from eval, so a fragment must reach the
+    // runtime visibility check instead of failing the build.
+    if crate::strict_php::is_enabled() || !source.to_ascii_lowercase().contains("eval") {
         return program;
     }
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -94,20 +97,29 @@ impl InlineEval {
     /// a runtime `eval`.
     fn fragment_body(&self, fragment: &str, call_span: Span) -> Option<Program> {
         let program = crate::eval_aot::parse_literal_fragment(fragment, crate::strict_php::is_enabled())?;
-        let mut scan = FragmentScan { blocked: Cell::new(false) };
-        walk_program(program.clone(), &mut scan);
-        if scan.blocked.get() {
-            return None;
-        }
         let file = format!("{}({}) : eval()'d code", self.file, call_span.line);
         let program = crate::magic_constants::substitute_literal_file_constants(
             program,
             file,
             self.dir.clone(),
         );
-        // Literal evals nested in the fragment compile the same way.
-        Some(walk_program(program, &mut InlineEval { file: self.file.clone(), dir: self.dir.clone() }))
+        // Literal evals nested in the fragment compile the same way; one that cannot keeps the
+        // whole fragment on the interpreter, which names nested evals its own way.
+        let program =
+            walk_program(program, &mut InlineEval { file: self.file.clone(), dir: self.dir.clone() });
+        let mut scan = FragmentScan { blocked: Cell::new(false) };
+        walk_program(program.clone(), &mut scan);
+        if scan.blocked.get() {
+            return None;
+        }
+        Some(program)
     }
+}
+
+/// Whether `expr` is a call to `eval`, whatever its argument.
+fn literal_or_dynamic_eval(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::FunctionCall { name, .. }
+        if name.as_str().trim_start_matches('\\').eq_ignore_ascii_case("eval"))
 }
 
 /// Where the value of the eval goes.
@@ -136,8 +148,8 @@ fn literal_eval_source(expr: &Expr) -> Option<&str> {
     }
 }
 
-/// Finds what keeps a fragment from being spliced: a namespace, a `use` import, an include or a
-/// generator construct.
+/// Finds what keeps a fragment from being spliced: an include, a generator construct or an `eval`
+/// that is still a runtime call.
 struct FragmentScan {
     /// Set once such a construct is seen.
     blocked: Cell<bool>,
@@ -151,13 +163,7 @@ impl Pass for FragmentScan {
 
     /// Flags statements that change the namespace or load files.
     fn transform_stmt(&self, stmt: Stmt) -> Stmt {
-        if matches!(
-            stmt.kind,
-            StmtKind::NamespaceDecl { .. }
-                | StmtKind::NamespaceBlock { .. }
-                | StmtKind::UseDecl { .. }
-                | StmtKind::Include { .. }
-        ) {
+        if matches!(stmt.kind, StmtKind::Include { .. }) {
             self.blocked.set(true);
         }
         stmt
@@ -168,7 +174,8 @@ impl Pass for FragmentScan {
         if matches!(
             expr.kind,
             ExprKind::IncludeValue { .. } | ExprKind::Yield { .. } | ExprKind::YieldFrom(_)
-        ) {
+        ) || literal_or_dynamic_eval(&expr)
+        {
             self.blocked.set(true);
         }
         expr
