@@ -172,6 +172,7 @@ echo implode(',', $s), '|', implode(',', $t), "\n";
 /// parameter to a boxed cell. Expected stdout is `php -n` output.
 #[test]
 fn test_widened_by_ref_string_write_reads_back_through_the_reference_and_balances() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function mutate(string &$text, mixed $replacement): void {
     $text = $replacement; $text[0] = 'Z'; unset($text);
@@ -199,6 +200,7 @@ $u = "a"; widen($u, "bcd"); echo $u, "\n";
 /// (`emit_string_ref_writeback`) or the direct cell paths. Expected stdout is `php -n` output.
 #[test]
 fn test_string_by_ref_writeback_covers_every_reference_shape_and_balances() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function mutate(string &$text, mixed $replacement): void {
     $text = $replacement; $text[0] = 'Z';

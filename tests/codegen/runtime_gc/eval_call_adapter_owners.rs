@@ -13,6 +13,7 @@ use crate::support::*;
 /// Native positional calls retire their boxed arguments after normal and throwing eval calls.
 #[test]
 fn test_eval_positional_call_adapter_owners_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 $adapterCode = $argc > 0 ? '
 function ownedAdapterFunction(string $text, int $number): int { echo $text, $number, "|"; return $number; }

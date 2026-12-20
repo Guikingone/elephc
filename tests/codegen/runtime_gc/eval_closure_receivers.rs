@@ -13,6 +13,7 @@ use crate::support::*;
 /// Captures belong to each Closure object, including bound copies, reference cells and cycles.
 #[test]
 fn test_core_eval_closure_capture_edges_release_bundle() {
+    let _eval = with_eval();
     let definitions = r#"class CapturedEvalOwner {
     public function __construct(public string $label, public bool $throws = false) {}
     public function __destruct() {
@@ -66,12 +67,14 @@ fn test_core_eval_closure_capture_edges_release_bundle() {
 /// Capture edges retain the same destruction order without EIR optimization.
 #[test]
 fn test_core_eval_closure_capture_edges_release_no_ir_opt_bundle() {
+    let _eval = with_eval();
     without_ir_opt(test_core_eval_closure_capture_edges_release_bundle);
 }
 
 /// Native receiver throws return through Rust edge cleanup before eval catches the complete chain.
 #[test]
 fn test_core_eval_closure_receiver_destructor_throws_finish_native_owner_cleanup() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class NativeThrowingClosureReceiver {
     public string $buffer;
@@ -105,6 +108,7 @@ unset($source);
 /// Native and eval method receivers survive variable removal and are freed with their closures.
 #[test]
 fn test_core_eval_closure_receivers_survive_collection_and_release() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeClosureReceiver {
     public function read(): string { return "native"; }
@@ -129,6 +133,7 @@ eval($source);
 /// An external closure root preserves its receiver cycle, which becomes collectible after unset.
 #[test]
 fn test_core_eval_closure_receiver_cycle_is_traced_and_collected() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'gc_disable();
 class EvalClosureCycle {
@@ -151,36 +156,42 @@ eval($source);
 /// Receiver leases do not accumulate when method callable objects are discarded.
 #[test]
 fn test_core_eval_closure_receiver_temporaries_release_all_owners() {
+    let _eval = with_eval();
     assert_receiver_cleanup("$object->read(...)");
 }
 
 /// Invokable first-class callables release their receiver leases when discarded.
 #[test]
 fn test_core_eval_closure_invokable_receiver_owners_release() {
+    let _eval = with_eval();
     assert_receiver_cleanup("$object(...)");
 }
 
 /// A temporary new-object expression transfers its receiver owner into the closure.
 #[test]
 fn test_core_eval_closure_new_receiver_owners_release() {
+    let _eval = with_eval();
     assert_receiver_cleanup("(new EvalTemporaryReceiver())->read(...)");
 }
 
 /// Array-form fromCallable receivers balance both normalization and closure owners.
 #[test]
 fn test_core_eval_closure_from_array_receiver_owners_release() {
+    let _eval = with_eval();
     assert_receiver_cleanup("Closure::fromCallable([$object, \"read\"])");
 }
 
 /// Object-form fromCallable receivers release the closure's retained owner.
 #[test]
 fn test_core_eval_closure_from_invokable_receiver_owners_release() {
+    let _eval = with_eval();
     assert_receiver_cleanup("Closure::fromCallable($object)");
 }
 
 /// Converting a temporary first-class callable does not leak either closure's receiver owner.
 #[test]
 fn test_core_eval_closure_from_temporary_receiver_owners_release() {
+    let _eval = with_eval();
     assert_receiver_cleanup("Closure::fromCallable((new EvalTemporaryReceiver())->read(...))");
 }
 
@@ -203,6 +214,7 @@ fn assert_receiver_cleanup(callable: &str) {
 /// retaining boxer and never dropped its construction reference, leaking descriptor and receiver.
 #[test]
 fn test_eval_bind_to_of_a_compiled_closure_releases_the_bound_receiver() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class BoundReceiver {
     public $n;
@@ -234,6 +246,7 @@ echo "end\n";
 /// converted descriptor with a bare store, so every reassignment leaked the previous one.
 #[test]
 fn test_eval_closure_property_reassignment_releases_the_previous_descriptor() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class ClosureHolder { public \Closure $h; }
 function setHolderThroughEval(ClosureHolder $o, string $code) { eval($code); }
@@ -256,6 +269,7 @@ echo "end\n";
 /// leaked one boxed value (object, string, array) until the entry owned it.
 #[test]
 fn test_eval_closure_by_reference_capture_assignment_releases_the_written_value() {
+    let _eval = with_eval();
     let source = r#"<?php
 class ByRefCaptureOwner {
     public function __construct(public string $label) {}
@@ -282,6 +296,7 @@ eval($source);
 /// (the foreign by-reference closure shape behind the SimpleXML reference-argument leaks).
 #[test]
 fn test_eval_closure_by_reference_argument_assignment_releases_the_written_value() {
+    let _eval = with_eval();
     let source = r#"<?php
 function viaMixed(mixed $callback, mixed $x): void { $callback($x); echo $x, "|"; }
 function viaInt(mixed $callback, int $x): void { $callback($x); }

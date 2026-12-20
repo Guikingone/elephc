@@ -224,6 +224,7 @@ echo ':', $GLOBALS['argc'], ':', $GLOBALS['argv'];
 /// "7:absent".
 #[test]
 fn test_eval_globals_explicit_barrier_roundtrips_scalar() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[("main.php", r#"<?php
 $GLOBALS['scalar'] = 3;
@@ -242,6 +243,7 @@ echo ':', isset($GLOBALS['scalar']) ? 'present' : 'absent';
 /// and the outer compiled code also sees 9. PHP outputs "native:7:eval:9:outer:9".
 #[test]
 fn test_eval_globals_nested_native_call_observes_each_boundary() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[("main.php", r#"<?php
 function nativeStep() {
@@ -264,6 +266,7 @@ echo 'outer:', $GLOBALS['counter'];
 /// compiled `unset()`. PHP outputs "1:seen:2".
 #[test]
 fn test_eval_bound_closure_global_once_guard_shares_compiled_storage() {
+    let _eval = with_eval();
     let out = run_once_guard(r#"<?php
 function makeUnitLoader() {
     return Closure::bind(static function ($key, $file) {
@@ -282,6 +285,7 @@ function makeUnitLoader() {
 /// so a failure in only one of the two isolates the access spelling. PHP outputs "1:seen:2".
 #[test]
 fn test_eval_bound_closure_global_keyword_control_shares_compiled_storage() {
+    let _eval = with_eval();
     let out = run_once_guard(r#"<?php
 function makeUnitLoader() {
     return Closure::bind(static function ($key, $file) {
@@ -328,6 +332,7 @@ echo ':', $GLOBALS['unit_runs'];
 /// exit even though `main` itself holds no eval context, so the heap stays clean.
 #[test]
 fn test_eval_function_declaration_in_helper_releases_retained_context_at_exit() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function declareInHelper(bool $run): void {
     $code = $run ? 'function retainedByEval($v) { return $v + 1; }' : '';

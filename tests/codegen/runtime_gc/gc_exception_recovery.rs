@@ -104,6 +104,7 @@ _fn_next:
 /// Failed and matched native catch predicates release the temporary boxes used to query eval.
 #[test]
 fn test_core_eval_catch_predicate_boxes_release_mismatched_and_unbound_throwables() {
+    let _eval = with_eval();
     let source = r#"<?php
 function inspectEvalCatchPredicateOwners(string $source): void {
     try { eval($source); }
@@ -128,6 +129,7 @@ unset($source);
 /// Post-eval metadata queries release adapter boxes without consuming the caller's object owner.
 #[test]
 fn test_core_eval_metadata_queries_balance_native_and_borrowed_object_inputs() {
+    let _eval = with_eval();
     let source = r#"<?php
 class MetadataOwnerBase { public int $value = 7; public function method(): void {} }
 class MetadataOwnerChild extends MetadataOwnerBase { public function __destruct() { echo "D|"; } }
@@ -163,6 +165,7 @@ unset($source);
 /// The first source assignment after optional eval retires any synchronized string owner.
 #[test]
 fn test_core_first_string_store_after_optional_eval_retires_synced_owner() {
+    let _eval = with_eval();
     let source = r#"<?php
 function assignStringAfterOptionalEval(string $source, bool $execute, string $text): string {
     if ($execute) {
@@ -188,6 +191,7 @@ unset($source);
 /// Focused eval callable and metadata results release temporary cells without consuming objects.
 #[test]
 fn test_core_eval_callable_and_nonempty_metadata_results_balance_owners() {
+    let _eval = with_eval();
     let source = r#"<?php
 interface FocusedMetadataInterface {}
 trait FocusedMetadataTrait {}
@@ -234,6 +238,7 @@ unset($source);
 /// A native exception thrown inside an eval catch must execute, and may be overridden by, finally.
 #[test]
 fn test_core_eval_finally_runs_after_native_throw_from_catch() {
+    let _eval = with_eval();
     let source = r#"<?php
 function throwFromEvalCatch(): void { throw new Exception("second"); }
 $source = 'try {
@@ -253,6 +258,7 @@ echo eval($override);
 /// Eval rethrows retain their exception while catch rebinding and finally remove the source owner.
 #[test]
 fn test_core_eval_rethrow_survives_same_binding_catch_and_finally_unset() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function catchEvalRethrowOwner(string $source): void {
     try { eval($source); }
@@ -303,6 +309,7 @@ echo $total;
 /// Eval inspects native compact exceptions through explicit getters and owns the returned previous.
 #[test]
 fn test_core_eval_native_throwable_getters_preserve_previous_after_outer_unset() {
+    let _eval = with_eval();
     let (out, asm) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 function throwNativeGetterChain(): void {
     throw new RuntimeException("outer", 23, new Exception("previous", 5));
@@ -328,6 +335,7 @@ unset($source);
 /// A native caller retains eval's boxed previous link after releasing the outer exception.
 #[test]
 fn test_core_eval_throwable_previous_survives_outer_release() {
+    let _eval = with_eval();
     let (out, asm) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 function checkEvalPreviousOwner(string $source): void {
     try { eval($source); }
@@ -356,6 +364,7 @@ unset($source);
 /// Native exceptions caught and rethrown by opaque eval balance both ownership transfers.
 #[test]
 fn test_core_throwable_native_eval_round_trip_releases_both_box_owners() {
+    let _eval = with_eval();
     let (out, asm) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 function throwNativePreviousOwner(): void { throw new RuntimeException("inner", 13); }
 function checkNativeEvalPreviousOwner(string $source): void {
@@ -382,6 +391,7 @@ unset($source);
 /// Catching a native exception entirely within eval must retire the exported box and raw object.
 #[test]
 fn test_core_native_throwable_caught_in_eval_releases_its_exported_owner() {
+    let _eval = with_eval();
     let (out, asm) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 function throwNativeCaughtOwner(): void { throw new RuntimeException("inner", 13); }
 function catchNativeOwnerInsideEval(string $source): void { eval($source); }
@@ -400,6 +410,7 @@ unset($source);
 /// Rethrowing the same native exception through eval must not leave the catch binding as an owner.
 #[test]
 fn test_core_native_throwable_rethrown_by_eval_releases_the_catch_binding() {
+    let _eval = with_eval();
     let (out, asm) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 function throwNativeRethrownOwner(): void { throw new RuntimeException("inner", 13); }
 function catchRethrownEvalOwner(string $source): void {
@@ -420,6 +431,7 @@ unset($source);
 /// Releasing an eval wrapper must retire its native previous exception without reading getPrevious.
 #[test]
 fn test_core_native_throwable_wrapped_by_eval_releases_unread_previous() {
+    let _eval = with_eval();
     let (out, asm) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 function throwNativeWrappedOwner(): void { throw new RuntimeException("inner", 13); }
 function catchWrappedEvalOwner(string $source): void {
@@ -484,6 +496,7 @@ fn test_core_gc_native_destructor_exception_allows_later_collection() {
 /// An eval-defined destructor's Throwable reaches its eval catch and is not silently discarded.
 #[test]
 fn test_core_gc_eval_destructor_exception_reaches_catch() {
+    let _eval = with_eval();
     assert_gc_exception_recovery(&format!(
         "<?php $source = '{DECLARATIONS} {COLLECTION}' . ' // ' . $argc; eval($source);",
     ));
@@ -492,6 +505,7 @@ fn test_core_gc_eval_destructor_exception_reaches_catch() {
 /// Eval catches a native destructor's Throwable without a longjmp bypassing Rust frames.
 #[test]
 fn test_core_gc_eval_collects_native_throwing_destructor() {
+    let _eval = with_eval();
     assert_gc_exception_recovery(&format!(
         "<?php {DECLARATIONS} $source = '{COLLECTION}' . ' // ' . $argc; eval($source);",
     ));

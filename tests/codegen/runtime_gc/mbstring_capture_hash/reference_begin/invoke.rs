@@ -21,6 +21,7 @@ pub(in crate::codegen::runtime_gc) mod deferred;
 /// Completes shared captures after destructive initialization, retaining live settings and deferred owners.
 #[test]
 fn test_mbstring_capture_invoke_native_v4() {
+    let _eval = with_eval();
     let source = r#"<?php
 function capture_test_initialize(int &$mode): int {
     $old = capture_test_old_value($mode);

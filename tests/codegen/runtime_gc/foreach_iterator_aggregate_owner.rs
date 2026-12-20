@@ -14,6 +14,7 @@
 //!   first iteration, as php's `FE_RESET` frees its operand; only a `rewind()` that throws
 //!   destroys the iterator first.
 
+use crate::support::with_eval;
 use crate::support::compile_and_run_with_heap_debug;
 
 /// Asserts the program printed `expected` and left a clean heap under heap debug.
@@ -29,6 +30,7 @@ fn assert_clean(out: crate::support::ProgramOutput, expected: &str) {
 /// Eval iterator_apply retires aggregate iterators and every method or callback result.
 #[test]
 fn test_iterator_apply_eval_aggregate_owners_bundle() {
+    let _eval = with_eval();
     let body = r#"
 $aggregate = new FreshAgg();
 $count = iterator_apply($aggregate, function(): bool { return true; });
@@ -84,6 +86,7 @@ class ExistingAgg implements IteratorAggregate {
 /// Eval owns fresh and stored iterator results through completion, break, return and throw.
 #[test]
 fn test_foreach_aggregate_eval_iterator_owners_bundle() {
+    let _eval = with_eval();
     let body = r#"
 $aggregate = new FreshAgg();
 foreach ($aggregate as $value) { echo $value; }
@@ -404,6 +407,7 @@ echo "\n";
 /// per static in the heap report, which is what a destructor's `self::$count++` produced.
 #[test]
 fn test_eval_declared_static_properties_are_released_at_cli_exit() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $code = $argc > 0 ? '
 class StaticCounted { public static int $made = 0; public static array $log = []; public function __construct() { self::$made++; self::$log[] = "x"; } }

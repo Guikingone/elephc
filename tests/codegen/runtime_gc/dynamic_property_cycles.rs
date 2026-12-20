@@ -14,6 +14,7 @@ use crate::support::*;
 /// Static property aliases keep a borrowed method argument alive until the final alias is replaced.
 #[test]
 fn test_core_eval_static_property_aliases_own_borrowed_values() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'class StaticCellRoot {
     public static $first = null;
@@ -73,6 +74,7 @@ echo gc_collect_cycles() === 0 ? "empty" : "bad";
 /// Eval destructor resurrection preserves object metadata and does not run the destructor twice.
 #[test]
 fn test_core_gc_eval_destructor_resurrection_preserves_metadata() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'class PinnedEvalRoot { public static $saved = null; }
 class PinnedEvalCycle {
@@ -99,6 +101,7 @@ eval($source);
 /// Destructor mutation of a cyclic graph must be recounted before the collector frees its nodes.
 #[test]
 fn test_core_gc_eval_destructor_can_detach_cyclic_edges() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'class PinnedEvalMutation {
     public function __construct($name) { $this->name = $name; }
@@ -122,6 +125,7 @@ eval($source);
 /// A live stdClass root protects a cyclic eval object until the root itself is released.
 #[test]
 fn test_core_gc_dynamic_property_hash_preserves_rooted_eval_cycles() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'class DynamicCycleChild {
     public function __destruct() { echo "drop:"; }
@@ -182,6 +186,7 @@ echo gc_collect_cycles() > 0 ? "collected" : "missed";
 /// Eval writes to AOT Mixed slots use the same boxed-cell graph as ordinary native writes.
 #[test]
 fn test_core_gc_boxed_property_collects_eval_written_native_cycle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class EvalWrittenBoxedCycle {
     public mixed $link = null;

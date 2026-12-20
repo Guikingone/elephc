@@ -9,11 +9,13 @@
 //! - The `[class, method]` target array yields an index and an element lease per read; the
 //!   success path, the object receiver path and the `ReflectionException` path must retire both.
 
+use crate::support::with_eval;
 use crate::support::compile_and_run_with_heap_debug_per_argv;
 
 /// Array-callable parameter targets retire their index and element leases on every exit.
 #[test]
 fn test_dynamic_eval_reflection_parameter_array_target_releases_owners() {
+    let _eval = with_eval();
     let program = r#"<?php
 class OwnerFixture {
     public function method(int $value = 1): string { return 'result'; }

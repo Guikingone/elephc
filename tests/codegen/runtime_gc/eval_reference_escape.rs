@@ -13,6 +13,7 @@ use crate::support::*;
 /// Native numeric and named variadic markers publish immediately into one eval reference.
 #[test]
 fn test_eval_native_mixed_variadic_markers_keep_shared_reference_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 function nativeMixedVariadicMarkers(callable $reader, &...$values): void {
     $values[0] = 'first';
@@ -39,6 +40,7 @@ unset($reader, $value);');
 /// Native reference returns can retain a Mixed argument staged from an existing eval PHPRef.
 #[test]
 fn test_eval_native_mixed_reference_return_owns_staging_cell() {
+    let _eval = with_eval();
     let source = r#"<?php
 function &nativeMixedStagingIdentity(mixed &$value): mixed { return $value; }
 eval('class NativeMixedStagingEvalMarker {}
@@ -63,6 +65,7 @@ unset($alias, $value, $fresh);');
 /// A native output builtin publishes before a reentrant eval reader observes the shared reference.
 #[test]
 fn test_eval_native_mixed_signal_output_keeps_reference_identity() {
+    let _eval = with_eval();
     let source = r#"<?php
 function nativeMixedSignalOutput(mixed &$output, callable $reader): void {
     pcntl_sigprocmask(SIG_BLOCK, [SIGKILL], $output);
@@ -88,6 +91,7 @@ unset($reader, $alias, $value);');
 /// Array-property writes separate orphan references while retaining genuinely shared elements.
 #[test]
 fn test_eval_property_array_clone_separates_orphan_references() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeOrphanArrayClone { public array $items = []; }
 $source = $argc > 0 ? '
@@ -125,6 +129,7 @@ eval($source); unset($source);
 /// Escaped property references outlive temporary receivers and retain caller alias identities.
 #[test]
 fn test_eval_property_reference_escape_owners_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = $argc > 0 ? '
 class EscBox { public $value = "old"; public $ref; }
@@ -180,6 +185,7 @@ eval($source); unset($source);
 /// left the name resolving to the global, so the local never saw `$o` and the global was written.
 #[test]
 fn test_eval_reference_loop_temporaries_and_global_rebind_are_heap_clean() {
+    let _eval = with_eval();
     let source = r#"<?php
 eval(<<<'PHP'
 foreach ([10, 20] as &$c) { $c++; }
@@ -212,6 +218,7 @@ PHP);
 /// owned cell gave the slot two references and the request-end release returned only one.
 #[test]
 fn test_eval_static_initializer_is_released_once_at_request_end() {
+    let _eval = with_eval();
     let source = r#"<?php
 eval(<<<'PHP'
 function a() { static $s = "abc"; $s .= "x"; return $s; }
@@ -233,6 +240,7 @@ PHP);
 /// it to the property storage (which retained its own) and never gave its own reference back.
 #[test]
 fn test_eval_property_reference_to_an_array_element_is_heap_clean() {
+    let _eval = with_eval();
     let source = r#"<?php
 eval(<<<'PHP'
 class Bag {
@@ -261,6 +269,7 @@ PHP);
 /// `$_SESSION` after the binding method returned, and releases everything it held.
 #[test]
 fn test_eval_reference_to_a_session_slot_is_heap_clean() {
+    let _eval = with_eval();
     let source = r#"<?php
 eval(<<<'PHP'
 class Bag {
@@ -311,6 +320,7 @@ PHP);
 /// that did escape (`return [&$v]`) stays shared.
 #[test]
 fn test_eval_by_reference_argument_property_is_plain_after_the_call_heap_clean() {
+    let _eval = with_eval();
     let source = r#"<?php
 eval(<<<'PHP'
 class Box { public $value = "old"; public $list = [1]; }
@@ -343,6 +353,7 @@ PHP);
 /// outer one into the nested call.
 #[test]
 fn test_eval_nested_by_reference_writeback_in_a_destructor_is_heap_clean() {
+    let _eval = with_eval();
     let source = r#"<?php
 eval(<<<'PHP'
 class Box { public $value = "old"; public $list = [1]; }
@@ -369,6 +380,7 @@ PHP);
 /// value: one boxed block leaked per bound name.
 #[test]
 fn test_reference_bind_after_an_eval_barrier_is_heap_clean() {
+    let _eval = with_eval();
     let source = r#"<?php
 class R { public mixed $value = [1]; }
 function run(): void {

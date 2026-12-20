@@ -13,6 +13,7 @@ use crate::support::*;
 /// Echo releases detached string reads from widened locals without consuming concrete borrows.
 #[test]
 fn test_core_echo_widened_class_names_preserves_borrowed_strings() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class EchoNameParent {}
 class EchoNameChild extends EchoNameParent {}
@@ -41,6 +42,7 @@ echo "done";
 /// AOT class-name reads retire eval bridge cells and preserve names after their objects die.
 #[test]
 fn test_core_eval_class_name_bridge_results_have_independent_owners() {
+    let _eval = with_eval();
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 class EvalNameBase {}
 class EvalNameChild extends EvalNameBase {}

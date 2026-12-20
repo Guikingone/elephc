@@ -8,11 +8,13 @@
 //! - Output rebinding, temporary signal normalization, and process-wide handler teardown
 //!   must release every retained heap owner.
 
+use crate::support::with_eval;
 use crate::support::compile_and_run_with_heap_debug;
 
 /// Output writers preserve native reference places after a body assignment boxes later reads.
 #[test]
 fn test_native_reference_output_snapshots_preserve_status_tag_and_aliases() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nativeOutputStatusAlias(int &$status): void { $status = 0; }
 function nativeOutputSnapshots(int &$status, string &$tag, array &$matches): void {

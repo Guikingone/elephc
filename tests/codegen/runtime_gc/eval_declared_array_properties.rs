@@ -13,6 +13,7 @@ use crate::support::*;
 /// Declared instance and static arrays preserve sparse keys across eval writes and native reads.
 #[test]
 fn test_core_eval_sparse_declared_array_properties_preserve_native_reads() {
+    let _eval = with_eval();
     let source = r#"<?php
 function describeSparseArray(array $items): string {
     return count($items) . ":" . implode(",", array_keys($items));
@@ -200,6 +201,7 @@ echo implode(",", $sparse), "|", $ints[0], "|", implode(",", array_values($owner
 /// Eval reports typed-property errors for non-array replacements and keeps both old values live.
 #[test]
 fn test_core_eval_declared_array_properties_reject_non_array_replacements() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeArrayPropertyTypeGuard {
     public array $items = ["instance" => 1];

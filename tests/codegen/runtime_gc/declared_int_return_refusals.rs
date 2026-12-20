@@ -112,6 +112,7 @@ for ($r = 0; $r < 3; $r++) {
 /// `string`/`float` guard alike.
 #[test]
 fn test_refused_scalar_return_of_an_eval_class_object_frees_its_class_name() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 eval('class EvalBox { public function __destruct() { echo "dtor\n"; } }');

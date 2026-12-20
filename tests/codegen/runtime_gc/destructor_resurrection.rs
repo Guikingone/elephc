@@ -177,6 +177,7 @@ echo "done\n";
 /// Verifies ordinary and throwing destructors preserve receivers retained in a static property.
 #[test]
 fn test_mbstring_destructor_resurrection_ordinary_and_throwing() {
+    let _eval = with_eval();
     let body = r#"
 class KeptValue {
     public function __construct(public string $text, public bool $fail) {}
@@ -207,6 +208,7 @@ for ($i = 0; $i < 4; $i++) { run(false); run(true); }
 /// root at `unset()` and prints `missing` for the rescued graph without it.
 #[test]
 fn test_mbstring_destructor_resurrection_cycles() {
+    let _eval = with_eval();
     let body = r#"
 class KeptCycle {
     public KeptCycle $link;

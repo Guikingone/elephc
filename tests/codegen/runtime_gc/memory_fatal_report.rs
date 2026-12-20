@@ -37,6 +37,7 @@ fn run_exhausting(prefix: &str, source: &str) -> (std::process::Output, std::pat
 /// failing statement in the script, closes the trace with `{main}`, and exits 255 on stdout.
 #[test]
 fn test_memory_exhausted_fatal_reports_location_and_trace_on_stdout() {
+    let _eval = with_eval();
     let (run, _) = run_exhausting(
         "elephc_memfatal_top",
         "<?php\necho \"before\\n\";\n$s = str_repeat(\"x\", 3 * 1024 * 1024);\necho \"after\\n\";\n",
@@ -122,6 +123,7 @@ $s = str_repeat("x", 3 * 1024 * 1024);
 /// blank line, the limit and exit status match.
 #[test]
 fn test_memory_exhausted_fatal_inside_eval_reports_the_same_way() {
+    let _eval = with_eval();
     let source = r#"<?php
 echo "before\n";
 $code = $argc > 0 ? '$s = str_repeat("x", 3 * 1024 * 1024); echo "after\n";' : '';

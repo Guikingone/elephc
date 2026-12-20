@@ -13,6 +13,7 @@ use crate::support::*;
 /// Persistent cells retire before context unregister, including when an eval destructor throws.
 #[test]
 fn test_eval_context_releases_persistent_cell_owners_bundle() {
+    let _eval = with_eval();
     let args: Vec<_> = (0..8).map(|count| vec!["x"; count]).collect();
     let argvs: Vec<_> = args.iter().map(Vec::as_slice).collect();
     let (runs, assembly) = compile_and_run_with_heap_debug_and_asm_per_argv(r#"<?php

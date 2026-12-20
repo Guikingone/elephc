@@ -14,6 +14,7 @@ use crate::support::*;
 /// Keeps changed and unchanged ASCII transforms balanced for large native and eval-owned strings.
 #[test]
 fn test_mbstring_ascii_case_origin_ownership() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let mut residual = Vec::new();
         for count in [1, 12] {
@@ -67,18 +68,21 @@ eval($source);
 /// Releases call-array reference owners after successful eval callbacks.
 #[test]
 fn test_mbstring_eval_call_array_reference_ownership_success() {
+    let _eval = with_eval();
     check_mbstring_eval_call_array_reference_ownership(false);
 }
 
 /// Releases call-array reference owners after throwing eval callbacks.
 #[test]
 fn test_mbstring_eval_call_array_reference_ownership_failure() {
+    let _eval = with_eval();
     check_mbstring_eval_call_array_reference_ownership(true);
 }
 
 /// Native typed callbacks write through persistent references and leave orphan array copies independent.
 #[test]
 fn test_mbstring_eval_call_array_reference_coercion() {
+    let _eval = with_eval();
     let source = r#"<?php
 function native_reference_coercion(int &$value): int { $value += 1; return $value; }
 $source = $argc > 0 ? '
@@ -99,6 +103,7 @@ eval($source);
 /// Reflection invocation and construction keep original references through typed writeback.
 #[test]
 fn test_mbstring_eval_reflection_array_references() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = $argc > 0 ? '
 function reflected_reference(int &$value): int { $value += 1; return $value; }
@@ -127,6 +132,7 @@ eval($source);
 /// Iterator callbacks share references across visits and release their owners when traversal ends.
 #[test]
 fn test_mbstring_eval_iterator_array_references() {
+    let _eval = with_eval();
     let source = r#"<?php
 class ReferenceRange implements Iterator {
     private int $position;
@@ -152,6 +158,7 @@ eval($source);
 /// Repeated by-value calls release parameter snapshots detached from persistent references.
 #[test]
 fn test_mbstring_eval_reference_parameter_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "read_arg($value);\n".repeat(count);
@@ -177,6 +184,7 @@ eval($source);
 /// Local array elements release their copied parameters after an ignored array return.
 #[test]
 fn test_mbstring_eval_reference_parameter_array_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "make_array($value);\n".repeat(count);
@@ -201,6 +209,7 @@ eval($source);
 /// A detached object parameter is destroyed at function exit after the caller reference is cleared.
 #[test]
 fn test_mbstring_eval_reference_parameter_destructor() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = $argc > 0 ? '
 class ScopeLife { public function __destruct() { echo "drop:"; } }
@@ -216,6 +225,7 @@ eval($source);
 /// Returned parameter values and by-reference writes survive releasing the function scope.
 #[test]
 fn test_mbstring_eval_reference_parameter_escape() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = $argc > 0 ? '
 class ScopeHolder { public static $saved; }
@@ -243,6 +253,7 @@ eval($source);
 /// Repeated reference replacement preserves a borrowed source and releases both replaced owners.
 #[test]
 fn test_mbstring_eval_reference_replacement_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "$value = $replacement;\n".repeat(count);
@@ -268,6 +279,7 @@ eval($source);
 /// Verifies repeated eval mb_strlen failures release owned messages, throwables, and casts.
 #[test]
 fn test_mb_strlen_eval_exception_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "mb_strlen($subject); try { mb_strlen($subject, $encoding); } catch (ValueError) {}\n".repeat(count);
@@ -320,6 +332,7 @@ echo "done";
 /// Verifies eval string boxing releases its intermediate native strings and argument casts.
 #[test]
 fn test_mbstring_eval_string_result_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "mb_strtoupper($subject); mb_strtolower($subject); mb_convert_case($subject, $mode); mb_ucfirst($subject); mb_lcfirst($subject); mb_strimwidth($subject, $start, $width, $marker);\n".repeat(count);
@@ -386,12 +399,14 @@ fn test_mbstring_scalar_result_ownership() {
 /// Eval scalar results and nullable arguments retain no additional owners.
 #[test]
 fn test_mbstring_scalar_result_ownership_eval() {
+    let _eval = with_eval();
     check_mbstring_scalar_result_ownership(true);
 }
 
 /// Verifies discarded and overwritten array results release each binary string and boxed owner.
 #[test]
 fn test_mbstring_array_result_ownership() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let mut residual = Vec::new();
         for count in [1, 24] {
@@ -422,6 +437,7 @@ fn test_mbstring_check_array_argument_ownership() {
 /// Checks eval array arguments independently of the native fixture's timeout.
 #[test]
 fn test_mbstring_check_array_argument_ownership_eval() {
+    let _eval = with_eval();
     check_mbstring_array_argument_ownership(true);
 }
 
@@ -445,6 +461,7 @@ fn check_mbstring_array_argument_ownership(eval: bool) {
 /// Releases mixed setting results and exception messages without retaining scalar argument casts.
 #[test]
 fn test_mbstring_substitution_result_ownership() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let mut residual = Vec::new();
         for count in [1, 24] {

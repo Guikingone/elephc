@@ -30,6 +30,7 @@ class NativeNestedDefaults {
 /// Opaque eval allocates native defaults, including inherited physical slots and nested hash values.
 #[test]
 fn test_core_native_nested_defaults_read_from_eval() {
+    let _eval = with_eval();
     let source = format!(r#"<?php
 {NATIVE_DEFAULTS}
 $source = 'class EvalNestedDefaults extends NativeNestedDefaults {{}}
@@ -114,6 +115,7 @@ echo gettype(StaticNestedDefaults::$list[2][0]), ":", StaticNestedDefaults::$has
 /// Every nested literal allocation is released when a directly native eval object is destroyed.
 #[test]
 fn test_core_native_nested_default_owners_release() {
+    let _eval = with_eval();
     super::core_builtins::assert_core_eval_collection_cleanup_with_native(
         NATIVE_DEFAULTS, "", "$object = new NativeNestedDefaults(); unset($object);",
     );
@@ -122,6 +124,7 @@ fn test_core_native_nested_default_owners_release() {
 /// Inherited native defaults transfer ownership into eval subclasses without retaining hidden owners.
 #[test]
 fn test_core_inherited_nested_default_owners_release() {
+    let _eval = with_eval();
     super::core_builtins::assert_core_eval_collection_cleanup_with_native(
         NATIVE_DEFAULTS, "class EvalNestedDefaults extends NativeNestedDefaults {}",
         "$object = new EvalNestedDefaults(); unset($object);",
@@ -131,6 +134,7 @@ fn test_core_inherited_nested_default_owners_release() {
 /// Repeated native nested mutations release the detached root, child zvals, and container owners.
 #[test]
 fn test_core_native_nested_write_owners_release() {
+    let _eval = with_eval();
     let native = format!(r#"{NATIVE_DEFAULTS}
 function mutate_native_nested_defaults(): void {{
     $object = new NativeNestedDefaults();

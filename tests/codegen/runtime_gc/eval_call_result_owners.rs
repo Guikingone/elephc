@@ -13,6 +13,7 @@ use crate::support::*;
 /// Every concrete eval result survives its box retirement and caught methods release their errors.
 #[test]
 fn test_escaped_eval_method_result_owners_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 interface OwnedEvalCallResults {
     public function sink(): void;

@@ -13,6 +13,7 @@ use crate::support::*;
 /// Balances literal, borrowed, named, omitted, and previous-Throwable constructor arguments in native eval.
 #[test]
 fn test_eval_constructor_temporary_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = r#"
@@ -40,6 +41,7 @@ eval($source);
 /// Balances an owned Mixed reference slot both when a native constructor replaces it and when it leaves it intact.
 #[test]
 fn test_eval_constructor_mixed_reference_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = r#"

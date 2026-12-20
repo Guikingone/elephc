@@ -165,6 +165,7 @@ mergeRepeatedPhpArray([4 => "first", "same" => "second"]);
 /// Opaque eval passes sparse hashes through native merge and exercises hash growth and overwrites.
 #[test]
 fn test_core_eval_sparse_native_php_array_merge_round_trip() {
+    let _eval = with_eval();
     let source = r#"<?php
 class EvalPhpArrayMerge {
     public function merge(array $left, array $right): array { return array_merge($left, $right); }

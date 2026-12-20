@@ -386,6 +386,7 @@ echo gc_collect_cycles() > 0 ? "collected" : "suppressed";
 /// Shutdown collects native and eval-created cycles even when automatic collection is disabled.
 #[test]
 fn test_shutdown_collects_cycles_after_php_roots_are_released() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r###"<?php
 class ShutdownCycleOwner {
     public mixed $next = null;

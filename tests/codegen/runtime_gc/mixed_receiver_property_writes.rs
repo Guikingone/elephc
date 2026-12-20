@@ -20,6 +20,7 @@ use crate::support::*;
 /// Erased writes reject null typed slots while preserving allowed arrays and object contents.
 #[test]
 fn test_erased_nullable_property_dimension_guards_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class ErasedNullableObject { public ?ArrayObject $items = null; }
 class ErasedNullableText { public ?string $items = null; }
@@ -360,6 +361,7 @@ hop_write(function () {});
 /// stays live, so a leaked value cell per write would show up as extra live blocks.
 #[test]
 fn test_mixed_receiver_write_refuses_an_enum_receiver() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 enum RefusedEnum { case One; }
