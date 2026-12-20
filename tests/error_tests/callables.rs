@@ -9,24 +9,26 @@
 
 use super::*;
 
-/// Verifies `forward_static_call()` refuses a named argument other than `callback:`, written or
-/// statically unpacked, as php-src does with `ArgumentCountError` (compiled code reports it at
-/// compile time, like other builtins); `call_user_func()` still passes names to its callback.
+/// `forward_static_call()` with a named argument other than `callback:` compiles when written, and raises
+/// php's `ArgumentCountError` when it runs (see the codegen test
+/// `test_forward_static_call_unknown_named_arguments_throw_at_run_time`); a statically unpacked
+/// one is refused with php's wording. `call_user_func()` still passes names to its callback.
 #[test]
-fn test_error_forward_static_call_refuses_unknown_named_arguments() {
+fn test_forward_static_call_unknown_named_arguments_compile() {
     let class = "class A { public static function who(...$a) { return static::class; } } \
                  class B extends A { public static function run() { ";
     for call in [
         "forward_static_call(['A', 'who'], 1, x: 2);",
         "forward_static_call(callback: ['A', 'who'], x: 2);",
-        "forward_static_call(['A', 'who'], ...['x' => 2]);",
+        "call_user_func(['A', 'who'], 1, x: 2);",
     ] {
-        expect_error(
-            &format!("<?php {class}{call} }} }} B::run();"),
-            "Builtin 'forward_static_call' has no parameter $x",
-        );
+        expect_no_error(&format!("<?php {class}{call} }} }} B::run();"));
     }
-    expect_no_error(&format!("<?php {class}call_user_func(['A', 'who'], 1, x: 2); }} }} B::run();"));
+    // A statically unpacked unknown name is refused with php's own wording.
+    expect_error(
+        &format!("<?php {class}forward_static_call(['A', 'who'], ...['x' => 2]); }} }} B::run();"),
+        "forward_static_call() does not accept unknown named parameters",
+    );
 }
 
 /// First-class `array_reverse(...)` and `constant(...)` accept non-literal arguments, as php does
@@ -246,13 +248,11 @@ fn test_error_forward_static_call_func_args_callback_arity() {
 fn test_error_forward_static_call_func_args_callback_keeps_wrapper_errors() {
     let in_class = |call: &str| format!("<?php class A {{ public static function run($x) {{ {call} }} }}");
     for (call, message) in [
-        ("forward_static_call('func_num_args', extra: 1);", "Builtin 'forward_static_call' has no parameter $extra"),
         ("forward_static_call('func_num_args', callback: 'strlen');", "Builtin 'forward_static_call' parameter $callback is already assigned"),
         ("forward_static_call(callback: 'func_num_args', 1);", "Builtin 'forward_static_call' cannot use positional arguments after named arguments"),
         ("forward_static_call('func_num_args', ...[1], 2);", "Builtin 'forward_static_call' cannot use positional arguments after spread arguments"),
         ("forward_static_call_array('func_get_args');", "forward_static_call_array() takes exactly 2 arguments"),
         ("forward_static_call_array('func_num_args', [], 9);", "forward_static_call_array() takes exactly 2 arguments"),
-        ("forward_static_call_array('func_get_args', extra: 1);", "Builtin 'forward_static_call_array' has no parameter $extra"),
         ("forward_static_call_array('func_get_args', 1);", "forward_static_call_array() second argument must be an array"),
         ("forward_static_call_array(callback: 'func_get_args', args: 1);", "forward_static_call_array() second argument must be an array"),
     ] {

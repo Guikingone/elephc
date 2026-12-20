@@ -2211,7 +2211,7 @@ fn check_call_user_func_callback(
             checker,
             &strict_sig,
             first_class_function_name(target),
-            "call_user_func() callback",
+            &callback_desc,
         );
         let ret_ty = checker.check_known_callable_call_by_value(
             strict_sig.as_ref().unwrap_or(&sig),
@@ -2260,7 +2260,7 @@ fn check_call_user_func_callback(
                 checker,
                 &strict_sig,
                 first_class_function_name(&target),
-                "call_user_func() callback",
+                &callback_desc,
             );
             let ret_ty = checker.check_known_callable_call_by_value(
                 strict_sig.as_ref().unwrap_or(&sig),
@@ -2337,7 +2337,7 @@ fn check_call_user_func_callback(
                     &args[1..],
                     span,
                     env,
-                    "call_user_func() callback",
+                    &callback_desc,
                 );
             }
             // A prelude function php implements internally (`setlocale()`) keeps its contract
@@ -2348,7 +2348,7 @@ fn check_call_user_func_callback(
                 checker,
                 &strict_sig,
                 Some(cb_name.as_str()),
-                "call_user_func() callback",
+                &callback_desc,
             );
             return checker.check_known_callable_call_by_value(
                 strict_sig.as_ref().unwrap_or(&sig),
@@ -2365,7 +2365,7 @@ fn check_call_user_func_callback(
                 checker,
                 &strict_sig,
                 Some(cb_name.as_str()),
-                "call_user_func() callback",
+                &callback_desc,
             );
             let ret_ty = checker.check_known_callable_call_by_value(
                 strict_sig.as_ref().unwrap_or(&sig),
