@@ -45,6 +45,12 @@ pub fn substitute_file_constants(stmts: Vec<Stmt>, file_path: &Path) -> Vec<Stmt
     file_pass::substitute_file_constants(stmts, file_path)
 }
 
+/// Replaces `__FILE__` and `__DIR__` with the given strings. A literal `eval` fragment names
+/// itself `<file>(<line>) : eval()'d code` and keeps the directory of the file that evals it.
+pub fn substitute_literal_file_constants(stmts: Vec<Stmt>, file: String, dir: String) -> Vec<Stmt> {
+    file_pass::substitute_literal_file_constants(stmts, file, dir)
+}
+
 /// Applies file-local and lexical-scope magic-constant lowering for one PHP
 /// source file. Resolver calls this before inlining included files so lexical
 /// scopes from one file cannot leak into another.

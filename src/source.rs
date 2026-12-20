@@ -229,6 +229,7 @@ pub fn finalize_physical_program(
     mode: SourceMode,
     defines: &HashSet<String>,
 ) -> Result<Program, CompileError> {
+    let program = crate::literal_eval_inline::apply(program, path, source);
     let program = crate::magic_constants::substitute_file_and_scope_constants(program, path);
     crate::strict_php::check_file_with_mode(&program, &path.display().to_string(), mode)?;
     // Generic doc-comment annotations are applied AFTER the strict audit, and that order is the

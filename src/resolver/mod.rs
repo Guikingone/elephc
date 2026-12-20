@@ -19,6 +19,7 @@ mod declarations;
 mod discovery;
 mod engine;
 mod engine_includes;
+pub(crate) use engine_includes::inline_eval_fragment;
 mod exprs;
 mod files;
 mod function_variants;
