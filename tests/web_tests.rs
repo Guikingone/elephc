@@ -103,8 +103,13 @@ fn compile_web_with_native(
     let output = crate::output_with_requested_eval(&mut cmd).expect("failed to spawn elephc");
     assert!(
         output.status.success(),
-        "elephc build --web failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
+        "elephc build --web failed:\n{}{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        match output.status.code() {
+            Some(code) => format!("(exit status {code})"),
+            None => "(terminated by a signal)".to_string(),
+        }
     );
     dir.join(stem)
 }
