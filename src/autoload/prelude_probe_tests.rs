@@ -452,7 +452,11 @@ fn probe_detects_per_function_ini_and_opcache_calls_in_autoloaded_classes() {
             let functions = functions_for(&project, "", &[("src/Probe.php", &source)]);
             let reported: Vec<&str> =
                 probed.iter().copied().filter(|n| functions.references(n)).collect();
-            assert_eq!(reported, [*name], "autoloaded {call}() call was not reported alone");
+            // The name resolver rewrites a PHP function alias to the function it names
+            // (`ini_alter()` is `ini_set()`), so the closure calls, and needs the prelude of, the
+            // canonical function.
+            let expected = crate::name_resolver::canonical_function_alias(name).unwrap_or(name);
+            assert_eq!(reported, [expected], "autoloaded {call}() call was not reported alone");
             assert!(!functions.declares(name), "a call to {name}() is not a declaration");
         }
     }

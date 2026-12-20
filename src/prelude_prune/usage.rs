@@ -1292,6 +1292,13 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             scan_expr(path, usage);
         }
         ExprKind::FunctionCall { name, args } => {
+            // An unqualified call in a namespace may resolve to the GLOBAL function when the
+            // namespace declares none (a prelude function the name resolver has not canonicalized
+            // yet): `parse_str()` in an autoloaded `App\Foo` class is `App\parse_str` with a
+            // recorded fallback, and the prelude it needs must be injected for it.
+            if let Some(global) = name.function_fallback() {
+                record_name(usage, global);
+            }
             let name = php_symbol_key(name.as_str().trim_start_matches('\\'));
             record_name(usage, &name);
             if matches!(name.as_str(), "password_hash" | "password_needs_rehash")
