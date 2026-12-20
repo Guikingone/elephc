@@ -1620,6 +1620,11 @@ fn rewrite_function_alias(
     if symbols.declares_function(alias) {
         return None;
     }
+    // An alias with its own registry home keeps its name: its diagnostics (`pos() expects ...`)
+    // and arity bounds are php's for the alias, which a rewrite to the target would replace.
+    if crate::builtins::registry::lookup(alias).is_some() {
+        return None;
+    }
     Some(ExprKind::FunctionCall {
         name: crate::names::Name::unqualified(canonical),
         args: args.to_vec(),
