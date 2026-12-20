@@ -35,29 +35,22 @@ terminatingSwitchCatch(1, new stdClass());
 restore_error_handler();
 "#;
 
-/// A catch replacement and a pre-arm nullable value cannot silently reach an int parameter.
+/// A catch replacement and a pre-arm nullable value cannot silently reach an int parameter: the
+/// hidden switch/`==` comparison warning is thrown by the error handler, the catch rebinds `$e`,
+/// and php (`php -n`) raises the `TypeError` at the `int` parameter when the call runs.
 #[test]
 fn test_loose_comparison_batch_checker_switch_warning_joins() {
-    let dir = make_cli_test_dir("elephc_switch_warning_checker_joins");
-    let result = std::panic::catch_unwind(|| {
-        let switched = "switch ($subject) { case 1: break; default: break; }";
-        for comparison in [switched, "if ($subject == 1) {}"] {
-            let source = format!(r#"<?php
-function needComparisonInt(int $e): void {{}}
-function checkCatch(int $e, object $subject): void {{
-    try {{ {comparison} }} catch (Exception $e) {{}}
+    let out = compile_and_run(r#"<?php
+set_error_handler(function(int $level, string $message): bool { throw new Exception($message); });
+function needComparisonInt(int $e): void {}
+function checkSwitch(int $e, object $subject): void {
+    try { switch ($subject) { case 1: break; default: break; } } catch (Exception $e) {}
     needComparisonInt($e);
-}}
-checkCatch(1, new stdClass());
-"#);
-            fs::write(dir.join("main.php"), source).unwrap();
-            let checked = elephc_cli_command(&dir).args(["--quiet", "--check", "main.php"]).output().unwrap();
-            let error = String::from_utf8_lossy(&checked.stderr);
-            assert!(!checked.status.success(), "unsafe catch binding was accepted: {comparison}");
-            assert!(error.contains("needComparisonInt") && error.contains("expects int"), "{error:.2000}");
-        }
-        fs::write(dir.join("main.php"), r#"<?php
-function needComparisonInt(int $value): void {}
+}
+function checkIf(int $e, object $subject): void {
+    try { if ($subject == 1) {} } catch (Exception $e) {}
+    needComparisonInt($e);
+}
 function beforeArms(?int $value, object $subject): void {
     try {
         switch ($subject) {
@@ -67,15 +60,16 @@ function beforeArms(?int $value, object $subject): void {
     } catch (Exception $caught) {}
     needComparisonInt($value);
 }
-beforeArms(null, new stdClass());
-"#).unwrap();
-        let checked = elephc_cli_command(&dir).args(["--quiet", "--check", "main.php"]).output().unwrap();
-        let error = String::from_utf8_lossy(&checked.stderr);
-        assert!(!checked.status.success(), "a warning before arm writes was treated as a post-arm throw");
-        assert!(error.contains("needComparisonInt") && error.contains("expects int"), "{error:.2000}");
-    });
-    fs::remove_dir_all(&dir).unwrap();
-    result.unwrap();
+foreach ([fn() => checkSwitch(1, new stdClass()), fn() => checkIf(1, new stdClass()), fn() => beforeArms(null, new stdClass())] as $call) {
+    try { $call(); echo "no error\n"; } catch (TypeError $e) { echo get_class($e), ": ", explode(', called in', $e->getMessage())[0], "\n"; }
+}
+"#);
+    assert_eq!(
+        out,
+        "TypeError: needComparisonInt(): Argument #1 ($e) must be of type int, Exception given\n\
+         TypeError: needComparisonInt(): Argument #1 ($e) must be of type int, Exception given\n\
+         TypeError: needComparisonInt(): Argument #1 ($e) must be of type int, null given\n"
+    );
 }
 
 /// Label assignments and terminating catches retain their precise continuing views and owners.
