@@ -148,7 +148,7 @@ fn test_error_call_user_func_wrong_args() {
     // requiring at least 1 argument.
     expect_error(
         r#"<?php call_user_func();"#,
-        "call_user_func() takes at least 1 argument",
+        "call_user_func() expects at least 1 argument, 0 given",
     );
 }
 
@@ -158,7 +158,7 @@ fn test_error_call_user_func_wrong_args() {
 fn test_error_forward_static_call_wrong_args() {
     expect_error(
         r#"<?php forward_static_call();"#,
-        "forward_static_call() takes at least 1 argument",
+        "forward_static_call() expects at least 1 argument, 0 given",
     );
     expect_error(
         r#"<?php forward_static_call_array("strlen");"#,

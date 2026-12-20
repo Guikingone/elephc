@@ -268,7 +268,7 @@ fn test_error_array_fill_wrong_args() {
 fn test_error_array_push_wrong_args() {
     expect_error(
         "<?php array_push();",
-        "array_push() takes at least 1 argument",
+        "array_push() expects at least 1 argument, 0 given",
     );
 }
 
@@ -420,7 +420,7 @@ fn test_error_array_shift_wrong_args() {
 fn test_error_array_unshift_wrong_args() {
     expect_error(
         "<?php array_unshift();",
-        "array_unshift() takes at least 1 argument",
+        "array_unshift() expects at least 1 argument, 0 given",
     );
 }
 
@@ -494,7 +494,7 @@ fn test_error_sizeof_wrong_args() {
 fn test_error_array_diff_wrong_args() {
     expect_error(
         "<?php array_diff();",
-        "array_diff() takes at least 1 argument",
+        "array_diff() expects at least 1 argument, 0 given",
     );
 }
 
@@ -503,7 +503,7 @@ fn test_error_array_diff_wrong_args() {
 fn test_error_array_intersect_wrong_args() {
     expect_error(
         "<?php array_intersect();",
-        "array_intersect() takes at least 1 argument",
+        "array_intersect() expects at least 1 argument, 0 given",
     );
 }
 
@@ -512,7 +512,7 @@ fn test_error_array_intersect_wrong_args() {
 fn test_error_array_diff_key_wrong_args() {
     expect_error(
         "<?php array_diff_key();",
-        "array_diff_key() takes at least 1 argument",
+        "array_diff_key() expects at least 1 argument, 0 given",
     );
 }
 
@@ -521,7 +521,7 @@ fn test_error_array_diff_key_wrong_args() {
 fn test_error_array_intersect_key_wrong_args() {
     expect_error(
         "<?php array_intersect_key();",
-        "array_intersect_key() takes at least 1 argument",
+        "array_intersect_key() expects at least 1 argument, 0 given",
     );
 }
 
@@ -642,7 +642,7 @@ fn test_array_column_rejects_literal_scalar_and_defers_mixed_receivers() {
 fn test_error_array_map_wrong_args() {
     expect_error(
         r#"<?php array_map("fn");"#,
-        "array_map() takes at least 2 arguments",
+        "array_map() expects at least 2 arguments, 1 given",
     );
 }
 
@@ -896,7 +896,7 @@ fn test_array_replace_recursive_accepts_single_argument() {
 fn test_error_array_diff_assoc_wrong_args() {
     expect_error(
         "<?php array_diff_assoc();",
-        "array_diff_assoc() takes at least 1 argument",
+        "array_diff_assoc() expects at least 1 argument, 0 given",
     );
     expect_php_accepts(
         "<?php $a = [\"k\" => 1]; array_diff_assoc($a);",
@@ -1001,7 +1001,7 @@ fn test_error_array_udiff_wrong_args() {
     expect_error(
         "<?php function c($a, $b) { return 0; } array_udiff([1], [2]);",
         // The contract is variadic (php takes any number of arrays before the comparator).
-        "array_udiff() takes at least 3 arguments",
+        "array_udiff(): Argument #2 must be a valid callback",
     );
 }
 
@@ -1010,7 +1010,7 @@ fn test_error_array_udiff_wrong_args() {
 fn test_error_array_uintersect_non_array() {
     expect_error(
         "<?php function c($a, $b) { return 0; } array_uintersect(5, [2], \"c\");",
-        "array_uintersect() argument #1 must be array",
+        "array_uintersect(): Argument #1 must be of type array, int given",
     );
 }
 
@@ -1021,7 +1021,7 @@ fn test_error_array_set_comparators_non_array_operand_positions() {
         for (arguments, position) in [("5, [2]", 1), ("[1], 5", 2)] {
             expect_error(
                 &format!("<?php function c($a, $b) {{ return 0; }} {builtin}({arguments}, \"c\");"),
-                &format!("{builtin}() argument #{position} must be array"),
+                &format!("{builtin}(): Argument #{position} must be of type array, int given"),
             );
         }
     }
@@ -1697,7 +1697,7 @@ reset($value);
 fn test_error_array_user_comparator_family_php_wording() {
     expect_error(
         "<?php array_udiff_assoc([1]);",
-        "array_udiff_assoc() takes at least 2 arguments",
+        "array_udiff_assoc() expects at least 2 arguments, 1 given",
     );
     expect_error(
         "<?php array_udiff_uassoc([1], [2], 'strcmp');",
