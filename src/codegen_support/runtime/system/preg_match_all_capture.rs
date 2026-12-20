@@ -128,7 +128,7 @@ fn emit_preg_match_all_capture_arm64(emitter: &mut Emitter) {
     emitter.instruction("lsr x10, x9, #60");                                    // reject slot counts whose 16-byte size would overflow
     emitter.instruction("cbnz x10, __rt_pma_cap_malloc_fail");                  // free the handle instead of allocating a wrapped size
     emitter.instruction("lsl x0, x9, #4");                                      // allocate one 16-byte signed-64-bit pair per slot
-    emitter.bl_c("malloc");                                                     // allocate the reusable offset-pair vector
+    emitter.bl_c("elephc_pcre2_v1_pairs_acquire");                              // borrow the per-thread offset-pair vector (malloc only when it is busy or too small)
     emitter.instruction("cbz x0, __rt_pma_cap_malloc_fail");                    // allocation failure frees the handle and returns []
     emitter.instruction(&format!("str x0, [sp, #{}]", regmatches_ptr_off));     // save dynamic offset-pair buffer pointer
 
@@ -218,7 +218,7 @@ fn emit_preg_match_all_capture_arm64(emitter: &mut Emitter) {
     emitter.instruction(&format!("ldr x0, [sp, #{}]", handle_off));             // reload compiled opaque handle
     emitter.bl_c("elephc_pcre2_v1_free");                                       // release compiled regex resources
     emitter.instruction(&format!("ldr x0, [sp, #{}]", regmatches_ptr_off));     // reload the offset-pair buffer
-    emitter.bl_c("free");                                                       // release the reusable pair vector
+    emitter.bl_c("elephc_pcre2_v1_pairs_release");                              // return the pair vector to the per-thread slot (or free it)
     emitter.instruction(&format!("ldr x0, [sp, #{}]", match_count_off));        // return the match count in x0
     emitter.instruction(&format!("ldr x1, [sp, #{}]", outer_off));              // return the matches array in x1
     emitter.instruction("b __rt_pma_cap_ret");                                  // share the common epilogue
@@ -228,7 +228,7 @@ fn emit_preg_match_all_capture_arm64(emitter: &mut Emitter) {
     emitter.bl_c("elephc_pcre2_v1_free");                                       // release compiled regex resources
     emitter.instruction(&format!("ldr x0, [sp, #{}]", regmatches_ptr_off));     // reload any allocated offset-pair buffer
     emitter.instruction("cbz x0, __rt_pma_cap_empty");                          // skip free when compile never allocated pairs
-    emitter.bl_c("free");                                                       // release the pair vector before returning []
+    emitter.bl_c("elephc_pcre2_v1_pairs_release");                              // return the pair vector to the per-thread slot (or free it)
 
     emitter.label("__rt_pma_cap_compile_fail");
     emitter.instruction("mov x0, #0");                                          // empty-array capacity
@@ -747,7 +747,7 @@ fn emit_preg_match_all_capture_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jnz __rt_pma_cap_malloc_fail_linux_x86_64");           // free the handle instead of allocating a wrapped size
     emitter.instruction("mov rdi, r9");                                         // load slot count for the pair-vector allocation
     emitter.instruction("shl rdi, 4");                                          // allocate one 16-byte signed-64-bit pair per slot
-    emitter.bl_c("malloc");                                                     // allocate the reusable offset-pair vector
+    emitter.bl_c("elephc_pcre2_v1_pairs_acquire");                              // borrow the per-thread offset-pair vector (malloc only when it is busy or too small)
     emitter.instruction("test rax, rax");                                       // did malloc return a pair buffer?
     emitter.instruction("jz __rt_pma_cap_malloc_fail_linux_x86_64");            // allocation failure frees the handle and returns []
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", regmatches_ptr_off)); // save dynamic offset-pair buffer pointer
@@ -847,7 +847,7 @@ fn emit_preg_match_all_capture_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", handle_off)); // reload compiled opaque handle
     emitter.bl_c("elephc_pcre2_v1_free");                                       // release compiled regex resources
     emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", regmatches_ptr_off)); // reload the offset-pair buffer
-    emitter.bl_c("free");                                                       // release the reusable pair vector
+    emitter.bl_c("elephc_pcre2_v1_pairs_release");                              // return the pair vector to the per-thread slot (or free it)
     emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", match_count_off)); // return the match count in rax
     emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", outer_off));  // return the matches array in rdx
     emitter.instruction("jmp __rt_pma_cap_ret_linux_x86_64");                   // share the common epilogue
@@ -858,7 +858,7 @@ fn emit_preg_match_all_capture_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", regmatches_ptr_off)); // reload any allocated offset-pair buffer
     emitter.instruction("test rdi, rdi");                                       // skip free when compile never allocated pairs
     emitter.instruction("jz __rt_pma_cap_empty_linux_x86_64");                  // share the empty-result path
-    emitter.bl_c("free");                                                       // release the pair vector before returning []
+    emitter.bl_c("elephc_pcre2_v1_pairs_release");                              // return the pair vector to the per-thread slot (or free it)
 
     emitter.label("__rt_pma_cap_empty_linux_x86_64");
     emitter.instruction("xor edi, edi");                                        // empty-array capacity

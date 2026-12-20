@@ -115,6 +115,8 @@ mod tests {
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_ini_set"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_ini_reset"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_locale_changed"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_pairs_acquire"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_pairs_release"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_lookup"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_store"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_mime_compile"));

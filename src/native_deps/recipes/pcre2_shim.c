@@ -181,8 +181,6 @@ typedef struct elephc_pcre2_v1_ini_values {
     int64_t recursion_limit;
 } elephc_pcre2_v1_ini_values;
 
-static ELEPHC_TLS elephc_pcre2_v1_ini_values elephc_pcre2_v1_ini_current = {1, 1000000, 100000};
-#define elephc_pcre2_v1_jit_enabled (elephc_pcre2_v1_ini_current.jit)
 
 typedef struct elephc_pcre2_v1_entry {
     struct elephc_pcre2_v1_entry *hash_next;
@@ -237,11 +235,76 @@ typedef struct elephc_pcre2_v1_cache {
     size_t count;
     size_t bytes;
 } elephc_pcre2_v1_cache;
+#define ELEPHC_PCRE2_STRIP_SLOTS 16U
+#define ELEPHC_PCRE2_STRIP_MAX 512U
 
-static ELEPHC_TLS elephc_pcre2_v1_cache elephc_pcre2_v1_cache_state;
-static ELEPHC_TLS pcre2_match_context *elephc_pcre2_v1_match_context = NULL;
-static ELEPHC_TLS int elephc_pcre2_v1_match_context_ready = 0;
-static ELEPHC_TLS pcre2_jit_stack *elephc_pcre2_v1_jit_stack = NULL;
+typedef struct elephc_pcre2_v1_strip_slot {
+    uint32_t length;       /* 0 = empty */
+    uint32_t body_offset;
+    uint32_t body_length;
+    uint64_t flags;
+    uint8_t raw[ELEPHC_PCRE2_STRIP_MAX];
+} elephc_pcre2_v1_strip_slot;
+
+/* Handles kept per thread for reuse. */
+#define ELEPHC_PCRE2_HANDLE_POOL 16
+
+/* Offset-pair slots a thread keeps ready for the capture runtime (16 bytes each). */
+#define ELEPHC_PCRE2_PAIRS_SLOTS 16U
+
+/* Every per-thread word of the shim lives in ONE thread-local struct. A thread-local access
+ * costs a `_tlv_get_addr` call on Darwin, so a call that touches a dozen variables paid a dozen
+ * of them; with one struct the compiler resolves the address once per function. */
+typedef struct elephc_pcre2_v1_tls_state {
+    int elephc_pcre2_v1_pairs_busy;
+    int64_t elephc_pcre2_v1_pairs_buf[ELEPHC_PCRE2_PAIRS_SLOTS * 2];
+    pcre2_match_context *elephc_pcre2_v1_match_context;
+    pcre2_jit_stack *elephc_pcre2_v1_jit_stack;
+    elephc_pcre2_v1_handle *elephc_pcre2_v1_handle_pool[ELEPHC_PCRE2_HANDLE_POOL];
+    elephc_pcre2_v1_ini_values elephc_pcre2_v1_ini_current;
+    elephc_pcre2_v1_cache elephc_pcre2_v1_cache_state;
+    int elephc_pcre2_v1_match_context_ready;
+    uint64_t elephc_pcre2_v1_locale_seen;
+    int elephc_pcre2_v1_locale_known;
+    char elephc_pcre2_v1_locale_name[256];
+    elephc_pcre2_v1_strip_slot elephc_pcre2_v1_strip_memo[ELEPHC_PCRE2_STRIP_SLOTS];
+    int32_t elephc_pcre2_v1_error;
+    int elephc_pcre2_v1_handle_pool_count;
+    int elephc_pcre2_v1_compile_failed;
+    int elephc_pcre2_v1_compile_errorcode;
+    PCRE2_SIZE elephc_pcre2_v1_compile_erroffset;
+    char elephc_pcre2_v1_warning[512];
+    int32_t elephc_pcre2_v1_pending_kind;
+    uint32_t elephc_pcre2_v1_pending_byte;
+    int32_t elephc_pcre2_v1_failure_kind;
+    uint32_t elephc_pcre2_v1_failure_byte;
+} elephc_pcre2_v1_tls_state;
+
+static ELEPHC_TLS elephc_pcre2_v1_tls_state elephc_pcre2_v1_tls = { .elephc_pcre2_v1_ini_current = {1, 1000000, 100000}, .elephc_pcre2_v1_locale_seen = UINT64_MAX };
+#define elephc_pcre2_v1_ini_current (elephc_pcre2_v1_tls.elephc_pcre2_v1_ini_current)
+#define elephc_pcre2_v1_cache_state (elephc_pcre2_v1_tls.elephc_pcre2_v1_cache_state)
+#define elephc_pcre2_v1_match_context_ready (elephc_pcre2_v1_tls.elephc_pcre2_v1_match_context_ready)
+#define elephc_pcre2_v1_locale_seen (elephc_pcre2_v1_tls.elephc_pcre2_v1_locale_seen)
+#define elephc_pcre2_v1_locale_known (elephc_pcre2_v1_tls.elephc_pcre2_v1_locale_known)
+#define elephc_pcre2_v1_locale_name (elephc_pcre2_v1_tls.elephc_pcre2_v1_locale_name)
+#define elephc_pcre2_v1_strip_memo (elephc_pcre2_v1_tls.elephc_pcre2_v1_strip_memo)
+#define elephc_pcre2_v1_error (elephc_pcre2_v1_tls.elephc_pcre2_v1_error)
+#define elephc_pcre2_v1_handle_pool_count (elephc_pcre2_v1_tls.elephc_pcre2_v1_handle_pool_count)
+#define elephc_pcre2_v1_compile_failed (elephc_pcre2_v1_tls.elephc_pcre2_v1_compile_failed)
+#define elephc_pcre2_v1_compile_errorcode (elephc_pcre2_v1_tls.elephc_pcre2_v1_compile_errorcode)
+#define elephc_pcre2_v1_compile_erroffset (elephc_pcre2_v1_tls.elephc_pcre2_v1_compile_erroffset)
+#define elephc_pcre2_v1_warning (elephc_pcre2_v1_tls.elephc_pcre2_v1_warning)
+#define elephc_pcre2_v1_pending_kind (elephc_pcre2_v1_tls.elephc_pcre2_v1_pending_kind)
+#define elephc_pcre2_v1_pending_byte (elephc_pcre2_v1_tls.elephc_pcre2_v1_pending_byte)
+#define elephc_pcre2_v1_failure_kind (elephc_pcre2_v1_tls.elephc_pcre2_v1_failure_kind)
+#define elephc_pcre2_v1_failure_byte (elephc_pcre2_v1_tls.elephc_pcre2_v1_failure_byte)
+#define elephc_pcre2_v1_match_context (elephc_pcre2_v1_tls.elephc_pcre2_v1_match_context)
+#define elephc_pcre2_v1_jit_stack (elephc_pcre2_v1_tls.elephc_pcre2_v1_jit_stack)
+#define elephc_pcre2_v1_handle_pool (elephc_pcre2_v1_tls.elephc_pcre2_v1_handle_pool)
+#define elephc_pcre2_v1_pairs_busy (elephc_pcre2_v1_tls.elephc_pcre2_v1_pairs_busy)
+#define elephc_pcre2_v1_pairs_buf (elephc_pcre2_v1_tls.elephc_pcre2_v1_pairs_buf)
+#define elephc_pcre2_v1_jit_enabled (elephc_pcre2_v1_ini_current.jit)
+
 static pthread_key_t elephc_pcre2_v1_exit_key;
 static pthread_once_t elephc_pcre2_v1_exit_once = PTHREAD_ONCE_INIT;
 
@@ -445,9 +508,6 @@ static elephc_pcre2_v1_entry *elephc_pcre2_v1_cache_insert(
  * lowering calls elephc_pcre2_v1_locale_changed); a thread re-reads the LC_CTYPE identity only
  * when its copy of the generation is stale. */
 static volatile uint64_t elephc_pcre2_v1_locale_generation = 0;
-static ELEPHC_TLS uint64_t elephc_pcre2_v1_locale_seen = UINT64_MAX;
-static ELEPHC_TLS int elephc_pcre2_v1_locale_known = 0;
-static ELEPHC_TLS char elephc_pcre2_v1_locale_name[256];
 
 /* Marks the process LC_CTYPE as possibly changed. */
 void elephc_pcre2_v1_locale_changed(void) {
@@ -644,18 +704,7 @@ static pcre2_match_context *elephc_pcre2_v1_context(void) {
  * mutated buffer can never serve a wrong result. Only successful strips are stored: a rejected
  * pattern records php's reason in the shim on every call and must keep doing so. Patterns longer
  * than ELEPHC_PCRE2_STRIP_MAX are not memoized. */
-#define ELEPHC_PCRE2_STRIP_SLOTS 16U
-#define ELEPHC_PCRE2_STRIP_MAX 512U
 
-typedef struct elephc_pcre2_v1_strip_slot {
-    uint32_t length;       /* 0 = empty */
-    uint32_t body_offset;
-    uint32_t body_length;
-    uint64_t flags;
-    uint8_t raw[ELEPHC_PCRE2_STRIP_MAX];
-} elephc_pcre2_v1_strip_slot;
-
-static ELEPHC_TLS elephc_pcre2_v1_strip_slot elephc_pcre2_v1_strip_memo[ELEPHC_PCRE2_STRIP_SLOTS];
 
 static inline size_t elephc_pcre2_v1_strip_index(const uint8_t *raw, size_t length) {
     uint64_t head = 0;
@@ -708,7 +757,6 @@ void elephc_pcre2_v1_strip_store(
    that is not valid UTF-8 under /u fails in PCRE2 itself; the runtime helpers read that as
    "no more matches" and returned the subject, while php returns null (preg_replace) or false
    (preg_match). Callers typed for the failure read this after the call. */
-static ELEPHC_TLS int32_t elephc_pcre2_v1_error = 0;
 
 static int32_t elephc_pcre2_v1_error_from_match(int rc) {
     if (rc >= 0 || rc == PCRE2_ERROR_NOMATCH) {
@@ -735,9 +783,6 @@ static int32_t elephc_pcre2_v1_error_from_match(int rc) {
 /* Idle handle structs, reused by the next compile on the thread (a handle is a few dozen bytes
    but one is built and freed per preg_* call). Bounded; handles freed on another thread are
    simply pushed onto that thread's list. */
-#define ELEPHC_PCRE2_HANDLE_POOL 16
-static ELEPHC_TLS elephc_pcre2_v1_handle *elephc_pcre2_v1_handle_pool[ELEPHC_PCRE2_HANDLE_POOL];
-static ELEPHC_TLS int elephc_pcre2_v1_handle_pool_count = 0;
 
 /* Takes a zeroed handle from the pool, or allocates one. */
 static elephc_pcre2_v1_handle *elephc_pcre2_v1_handle_new(void) {
@@ -824,10 +869,6 @@ void elephc_pcre2_v1_last_error_msg(const char **message_out, uint64_t *length_o
    php reports a pattern PCRE2 rejects as `<function>(): Compilation failed: <message> at offset
    <n>` and the call returns false or null; the runtime asks for that text right after the call,
    so one static record of the last failure is enough. */
-static ELEPHC_TLS int elephc_pcre2_v1_compile_failed = 0;
-static ELEPHC_TLS int elephc_pcre2_v1_compile_errorcode = 0;
-static ELEPHC_TLS PCRE2_SIZE elephc_pcre2_v1_compile_erroffset = 0;
-static ELEPHC_TLS char elephc_pcre2_v1_warning[512];
 
 /* Pattern errors php reports before PCRE2 ever sees the pattern. The runtime's delimiter
    stripper records one, and the compile that always follows it fails with that reason instead
@@ -838,10 +879,6 @@ static ELEPHC_TLS char elephc_pcre2_v1_warning[512];
 #define ELEPHC_PCRE2_PATTERN_MODIFIER 4
 #define ELEPHC_PCRE2_PATTERN_NO_END_MATCHING 5
 #define ELEPHC_PCRE2_PATTERN_NUL_MODIFIER 6
-static ELEPHC_TLS int32_t elephc_pcre2_v1_pending_kind = 0;
-static ELEPHC_TLS uint32_t elephc_pcre2_v1_pending_byte = 0;
-static ELEPHC_TLS int32_t elephc_pcre2_v1_failure_kind = 0;
-static ELEPHC_TLS uint32_t elephc_pcre2_v1_failure_byte = 0;
 
 /* Records a delimiter or modifier error for the next compile to report. */
 void elephc_pcre2_v1_record_pattern_error(int32_t kind, uint32_t byte) {
@@ -1497,4 +1534,25 @@ int32_t elephc_pcre2_v1_error_message(int32_t error, uint8_t *buffer, uint64_t c
         return PCRE2_ERROR_NOMEMORY;
     }
     return (int32_t)pcre2_get_error_message((int)error, buffer, (PCRE2_SIZE)capacity);
+}
+
+/* Lends the capture runtime an offset-pair vector of `bytes` bytes. A pattern with up to 16
+ * slots (nearly every pattern) uses the thread's own buffer, so a preg_match with captures no
+ * longer pays a malloc and a free; a nested call while the buffer is out (a callback running
+ * another preg_*), or a bigger pattern, gets a malloc'd block. Returns NULL when malloc fails. */
+void *elephc_pcre2_v1_pairs_acquire(uint64_t bytes) {
+    if (bytes <= sizeof(elephc_pcre2_v1_pairs_buf) && !elephc_pcre2_v1_pairs_busy) {
+        elephc_pcre2_v1_pairs_busy = 1;
+        return elephc_pcre2_v1_pairs_buf;
+    }
+    return malloc((size_t)bytes);
+}
+
+/* Takes back a vector from elephc_pcre2_v1_pairs_acquire (NULL is accepted). */
+void elephc_pcre2_v1_pairs_release(void *pairs) {
+    if (pairs == (void *)elephc_pcre2_v1_pairs_buf) {
+        elephc_pcre2_v1_pairs_busy = 0;
+    } else {
+        free(pairs);
+    }
 }
