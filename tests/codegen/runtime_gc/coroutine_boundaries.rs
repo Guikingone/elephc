@@ -60,7 +60,6 @@ unset($fourth); echo 'retained|'; unset($inner); echo 'done4';
 /// Start boxes retire after callbacks acquire parameters, including resume and finally reads.
 #[test]
 fn test_gc_coroutine_boundary_releases_fresh_start_argument_boxes() {
-    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 for ($iteration = 0; $iteration < 8; $iteration++) {
     $normal = new Fiber(static function(string $value): void { echo strlen($value), '|'; });

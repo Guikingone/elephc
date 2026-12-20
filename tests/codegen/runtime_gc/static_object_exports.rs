@@ -7,13 +7,11 @@
 //! Key details:
 //! - The persistent Mixed slot owns a box and a reference independent of its source.
 
-use crate::support::with_eval;
 use crate::support::{compile_and_run_with_heap_debug, skip_without_xml_native};
 
 /// Caught static-property and hook type failures release each rejected temporary value.
 #[test]
 fn test_rejected_static_and_hook_stores_release_temporary_boxes() {
-    let _eval = with_eval();
     if skip_without_xml_native("test_rejected_static_and_hook_stores_release_temporary_boxes") { return; }
     let output = compile_and_run_with_heap_debug(r#"<?php
 class RejectedStaticAndHookStores {

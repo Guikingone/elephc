@@ -358,7 +358,6 @@ echo $sum, "|", count($big), "|", $big[11999];
 /// the ordered free list still empty, the request must pop it, and the bump pointer must not move.
 #[test]
 fn test_gc_heap_parks_a_mid_sized_block_in_its_size_class() {
-    let _eval = with_eval();
     let harness = match target().arch {
         Arch::AArch64 => {
             r#"    adrp x9, _heap_off@PAGE
