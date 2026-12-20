@@ -1413,6 +1413,7 @@ echo (new ReflectionClass(UndocumentedAotClass::class))->getDocComment() === fal
 /// Verifies eval-backed reflection reads the doc comment of an AOT class through runtime metadata.
 #[test]
 fn test_eval_reflection_class_get_doc_comment_reads_aot_metadata() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 /**
@@ -2235,6 +2236,7 @@ echo $iterator->isInternal() ? "I" : "i"; echo $iterator->isUserDefined() ? "U" 
 /// the ReflectionClass method dispatch needed by ordinary AOT callers.
 #[test]
 fn test_reflection_class_runtime_target_returned_from_function_keeps_dispatch() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
 interface RuntimeReflectionTarget {}
