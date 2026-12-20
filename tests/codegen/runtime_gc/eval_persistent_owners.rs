@@ -59,17 +59,20 @@ try {
 "#, &argvs);
     let mut failures = Vec::new();
     for (mode, out) in runs.iter().enumerate() {
+        // php -n destroys statics at shutdown: function static locals first, then class
+        // static properties, both after the script's own output.
         let expected = match mode {
-            0 => "8|local|property|after|",
-            1 => "8|local|property|caught|",
+            0 | 1 | 7 => "8|after|local|property|",
             2 => "after|",
-            3 => "constant|local|property|caught|",
-            4 => "8|property|caught|",
-            5 => "8|local|after|",
-            6 => "ready|local|property|caught|",
-            _ => "8|local|property|caught|",
+            3 => "constant|after|local|property|",
+            4 => "8|after|property|",
+            5 => "8|after|local|",
+            _ => "ready|after|local|property|",
         };
-        if !out.success || out.stdout != expected || !out.stderr.contains("HEAP DEBUG: leak summary: clean") {
+        // A throwing destructor at shutdown is an uncaught fatal in php (mode > 0), which ends the
+        // process with its heap still live: only the output is comparable there.
+        let heap_ok = mode > 0 && mode != 2 || out.stderr.contains("HEAP DEBUG: leak summary: clean");
+        if out.stdout != expected || !heap_ok {
             failures.push(format!("mode={mode} stdout={:?} expected={expected:?}\n{}", out.stdout, out.stderr));
         }
     }

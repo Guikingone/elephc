@@ -1536,6 +1536,7 @@ var_dump(array_any([], fn () => true), array_all([], fn () => false));
 /// Laravel's interpreted `Arr::first()` calls array_find_key(), which eval did not know at all.
 #[test]
 fn test_array_find_and_find_key_compiled_and_interpreted() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $a = ['x' => 1, 'y' => 20, 'z' => 30];
@@ -3176,4 +3177,65 @@ echo implode(",", array_map(fn($item) => $item, failed()));
     };
     check();
     without_ir_opt(check);
+}
+
+/// Verifies the user-comparator set family takes php's variadic forms: two, three and four arrays
+/// before the value comparator, the key comparator, or both. Expected output is `php -n`'s.
+#[test]
+fn test_array_user_comparator_set_family_accepts_variadic_arrays() {
+    let out = compile_and_run(
+        r#"<?php
+$a = ['a'=>'green','b'=>'brown','c'=>'blue','red'];
+$b = ['a'=>'GREEN','B'=>'brown','yellow','red'];
+$c = ['a'=>'green','x'=>'blue'];
+$d = ['c'=>'BLUE','0'=>'RED'];
+$vc = fn($x,$y)=>strcasecmp($x,$y);
+$kc = fn($x,$y)=>strcasecmp((string)$x,(string)$y);
+foreach ([
+  array_udiff_assoc($a,$b,$vc), array_udiff_uassoc($a,$b,$vc,$kc),
+  array_diff_ukey($a,$b,$kc), array_diff_uassoc($a,$b,$kc),
+  array_uintersect_assoc($a,$b,$vc), array_uintersect_uassoc($a,$b,$vc,$kc),
+  array_intersect_ukey($a,$b,$kc), array_intersect_uassoc($a,$b,$kc),
+  array_udiff_assoc($a,$b,$c,$vc), array_udiff_uassoc($a,$b,$c,$d,$vc,$kc),
+  array_diff_ukey($a,$c,$d,$kc), array_diff_uassoc($a,$b,$c,$kc),
+  array_uintersect_assoc($a,$b,$c,$vc), array_uintersect_uassoc($a,$b,$d,$vc,$kc),
+  array_intersect_ukey($a,$b,$c,$d,$kc), array_intersect_uassoc($a,$b,$c,$kc),
+  array_udiff($a,$b,$c,$d,$vc), array_uintersect($a,$b,$d,$vc),
+] as $r) echo json_encode($r), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "{\"b\":\"brown\",\"c\":\"blue\",\"0\":\"red\"}\n{\"c\":\"blue\",\"0\":\"red\"}\n{\"c\":\"blue\"}\n{\"a\":\"green\",\"c\":\"blue\",\"0\":\"red\"}\n{\"a\":\"green\"}\n{\"a\":\"green\",\"b\":\"brown\"}\n{\"a\":\"green\",\"b\":\"brown\",\"0\":\"red\"}\n{\"b\":\"brown\"}\n{\"b\":\"brown\",\"c\":\"blue\",\"0\":\"red\"}\n[]\n{\"b\":\"brown\"}\n{\"c\":\"blue\",\"0\":\"red\"}\n{\"a\":\"green\"}\n[]\n[]\n[]\n[]\n[\"red\"]\n"
+    );
+}
+
+/// Verifies `forward_static_call*()` refuses a named argument it has no parameter for at run time
+/// with php's own `ArgumentCountError` / `Error` wording, and a callback parameter type mismatch
+/// names `forward_static_call()` rather than `call_user_func()`. Expected output is `php -n`'s.
+#[test]
+fn test_forward_static_call_unknown_named_arguments_throw_at_run_time() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public static function who(...$a) { return static::class; } }
+class B extends A { public static function run($x) {
+  foreach ([
+    fn() => forward_static_call(['A', 'who'], 1, x: 2),
+    fn() => forward_static_call(callback: ['A', 'who'], x: 2),
+    fn() => forward_static_call('func_num_args', extra: 1),
+    fn() => forward_static_call_array('func_get_args', extra: 1),
+  ] as $call) {
+    try { $call(); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+  }
+}}
+B::run(1);
+"#,
+    );
+    assert_eq!(
+        out,
+        "ArgumentCountError: forward_static_call() does not accept unknown named parameters\n\
+         ArgumentCountError: forward_static_call() does not accept unknown named parameters\n\
+         ArgumentCountError: forward_static_call() does not accept unknown named parameters\n\
+         Error: Unknown named parameter $extra\n"
+    );
 }

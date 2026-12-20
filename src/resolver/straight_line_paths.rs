@@ -1,0 +1,159 @@
+//! Purpose:
+//! Replaces the variable of an `include`/`require` with the static path a plain assignment bound
+//! earlier in the same statement list (`$path = __DIR__.'/x.php'; require $path;`), so the
+//! resolver reads the include as a literal-path one and compiles its target.
+//!
+//! Called from:
+//! - `crate::resolver` entry and `files::parse_file_with_source()`, before discovery and resolution
+//!   see a program, so both phases read the same include.
+//!
+//! Key details:
+//! - The binding holds only while every statement between the assignment and the include leaves
+//!   the variable alone: any statement that mentions its name ends the pin (a loop, a reference,
+//!   `global`, `unset`, a by-reference call, a list unpack or a nested include can write it).
+//! - Statement nesting is walked (branches, loops, `try`, `switch`, function and method bodies);
+//!   closure bodies inside expressions are left as written in every phase.
+//! - Only a value the compiler already treats as a static path is substituted, so the rewrite
+//!   never turns a run-time path into a compile-time one.
+
+use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
+
+use super::include_path::is_runtime_dynamic_include_path;
+
+/// Rewrites `include $var` to `include <static path>` in every statement list of `stmts`, where
+/// `$var` was bound by an earlier plain assignment of the same list and not touched since.
+pub(super) fn pin_straight_line_include_paths(stmts: &mut [Stmt]) {
+    pin_list(stmts);
+    for stmt in stmts.iter_mut() {
+        for body in nested_bodies(&mut stmt.kind) {
+            pin_straight_line_include_paths(body);
+        }
+    }
+}
+
+/// The statement lists a statement owns directly.
+fn nested_bodies(kind: &mut StmtKind) -> Vec<&mut [Stmt]> {
+    let mut out: Vec<&mut [Stmt]> = Vec::new();
+    match kind {
+        StmtKind::If { then_body, elseif_clauses, else_body, .. } => {
+            out.push(then_body);
+            for (_, body) in elseif_clauses {
+                out.push(body);
+            }
+            if let Some(body) = else_body {
+                out.push(body);
+            }
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::Foreach { body, .. }
+        | StmtKind::FunctionDecl { body, .. }
+        | StmtKind::NamespaceBlock { body, .. }
+        | StmtKind::IncludeOnceGuard { body, .. } => out.push(body),
+        StmtKind::Synthetic(body) => out.push(body),
+        StmtKind::Switch { cases, default, .. } => {
+            for (_, body) in cases {
+                out.push(body);
+            }
+            if let Some(body) = default {
+                out.push(body);
+            }
+        }
+        StmtKind::Try { try_body, catches, finally_body } => {
+            out.push(try_body);
+            for catch in catches {
+                out.push(&mut catch.body);
+            }
+            if let Some(body) = finally_body {
+                out.push(body);
+            }
+        }
+        StmtKind::ClassDecl { methods, .. }
+        | StmtKind::EnumDecl { methods, .. }
+        | StmtKind::InterfaceDecl { methods, .. }
+        | StmtKind::TraitDecl { methods, .. } => {
+            for method in methods {
+                out.push(&mut method.body);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Pins the includes of ONE statement list to the static path an earlier plain assignment of that
+/// list bound.
+fn pin_list(stmts: &mut [Stmt]) {
+    let mut bound: Vec<(String, Expr)> = Vec::new();
+    for stmt in stmts.iter_mut() {
+        if let StmtKind::Include { path, .. } = &mut stmt.kind {
+            if let ExprKind::Variable(name) = &path.kind {
+                if let Some((_, value)) = bound.iter().find(|(bound_name, _)| bound_name == name) {
+                    *path = value.clone();
+                }
+            }
+            continue;
+        }
+        if let StmtKind::Assign { name, value } = &stmt.kind {
+            bound.retain(|(bound_name, _)| bound_name != name);
+            if !is_runtime_dynamic_include_path(value) && is_path_shaped(value) {
+                bound.push((name.clone(), value.clone()));
+            }
+            continue;
+        }
+        let spelling = format!("{:?}", stmt);
+        bound.retain(|(name, _)| !spelling.contains(&format!("{name:?}")));
+    }
+}
+
+/// Whether an expression is a string literal, a magic constant or a `.`/`dirname()` chain over
+/// those, the shapes an include path is folded from.
+fn is_path_shaped(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::StringLiteral(_)
+            | ExprKind::BinaryOp { .. }
+            | ExprKind::FunctionCall { .. }
+            | ExprKind::MagicConstant(_)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pin_straight_line_include_paths;
+    use crate::parser::ast::{ExprKind, StmtKind};
+
+    /// Parses a fixture and returns whether its last include still names a variable after the pin.
+    fn include_stays_variable(source: &str) -> bool {
+        let tokens = crate::lexer::tokenize(source).expect("fixture must tokenize");
+        let mut program = crate::parser::parse_internal(&tokens).expect("fixture must parse");
+        pin_straight_line_include_paths(&mut program);
+        program
+            .iter()
+            .rev()
+            .find_map(|stmt| match &stmt.kind {
+                StmtKind::Include { path, .. } => Some(matches!(path.kind, ExprKind::Variable(_))),
+                _ => None,
+            })
+            .expect("fixture has an include")
+    }
+
+    /// A straight-line binding pins the include; a later write, a use that may write, a different
+    /// variable or a run-time value keeps the include dynamic.
+    #[test]
+    fn a_straight_line_binding_pins_the_include_until_the_variable_is_touched() {
+        assert!(!include_stays_variable("<?php\n$p = __DIR__ . '/x.php';\nrequire $p;\n"));
+        assert!(!include_stays_variable("<?php\n$p = '/a/x.php';\n$q = 1;\nrequire $p;\n"));
+        for source in [
+            "<?php\n$p = '/a/x.php';\n$p = $argv[1];\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\nfoo($p);\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\n[$p] = $argv;\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\nrequire $q;\n",
+            "<?php\n$p = $argv[1];\nrequire $p;\n",
+            "<?php\n$p = '/a/' . $argv[1];\nrequire $p;\n",
+        ] {
+            assert!(include_stays_variable(source), "{source}");
+        }
+    }
+}

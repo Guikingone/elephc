@@ -1,0 +1,46 @@
+/a+b/i 10011010
+#a/b# 01000000
+{a{2}} 00101000
+ ~a b~x 00011010
+/a+b/ 00011010
+/a+b/m 00011010
+/a
++b/s 00000100
+(a(b)) 00011010
+/^$/D 00000001
+/a+b/i 10011010
+#a/b# 01000000
+{a{2}} 00101000
+ ~a b~x 00011010
+/a+b/ 00011010
+/a+b/m 00011010
+/a
++b/s 00000100
+(a(b)) 00011010
+/^$/D 00000001
+/a+b/i 10011010
+#a/b# 01000000
+{a{2}} 00101000
+ ~a b~x 00011010
+/a+b/ 00011010
+/a+b/m 00011010
+/a
++b/s 00000100
+(a(b)) 00011010
+/^$/D 00000001
+bool(false)
+string(14) "Internal error"
+bool(false)
+bool(false)
+bool(false)
+string(14) "Internal error"
+bool(false)
+bool(false)
+bool(false)
+string(14) "Internal error"
+bool(false)
+bool(false)
+0111000000110100000001110000001101000000
+int(1)
+bool(false)
+int(1)

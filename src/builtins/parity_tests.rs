@@ -194,9 +194,7 @@ fn injected_prelude_programs() -> Vec<(&'static str, crate::parser::ast::Program
         ("dynamic_define_prelude", crate::dynamic_define_prelude::declarations()),
         ("preg_array_prelude", crate::preg_array_prelude::declarations()),
         ("parse_ini_prelude", crate::parse_ini_prelude::declarations()),
-        ("array_edge_prelude", crate::array_edge_prelude::declarations()),
         ("array_gradual_prelude", crate::array_gradual_prelude::declarations()),
-        ("array_ucompare_prelude", crate::array_ucompare_prelude::declarations()),
     ];
     // The mysqli prelude is a second bridge surface built as Rust AST like the others; the
     // gate must cover its `__elephc_*` internal-alias discipline too. The shared `elephc_pdo`
@@ -981,6 +979,7 @@ fn default_text(default: &DefaultSpec) -> String {
 #[test]
 fn catalog_hosted_preludes_declare_no_uncontracted_php_function() {
     let mut audited = 0usize;
+    let mut wrong_route: Vec<String> = Vec::new();
     for (prelude, source, published) in catalog_hosted_preludes() {
         if !published {
             continue;
@@ -1021,13 +1020,16 @@ fn catalog_hosted_preludes_declare_no_uncontracted_php_function() {
                 );
                 continue;
             }
-            assert_eq!(
-                aot_support(contract),
-                BackendSupport::Implemented(BackendImplementation::Prelude),
-                "{name} is declared by {prelude} but its contract claims another AOT route"
-            );
+            // Collected, not asserted in place, so one run names every stale declaration.
+            if aot_support(contract) != BackendSupport::Implemented(BackendImplementation::Prelude) {
+                wrong_route.push(format!(
+                    "{name} is declared by {prelude} but its contract claims another AOT route ({:?})",
+                    aot_support(contract)
+                ));
+            }
         }
     }
+    assert!(wrong_route.is_empty(), "{}", wrong_route.join("\n"));
     assert!(
         audited >= 12,
         "every injected prelude is catalog-hosted and audited, saw only {audited}"

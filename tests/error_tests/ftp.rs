@@ -39,33 +39,25 @@ fn test_ftp_arity_errors() {
     }
 }
 
-/// A scalar parameter rejects an array, an unknown named argument is refused, and the
-/// by-reference `$response` of `ftp_alloc()` needs a variable.
+/// The by-reference `$response` of `ftp_alloc()` needs a variable; a wrong scalar or an unknown
+/// named argument compiles, because php raises its `TypeError` / `Error` when the call runs
+/// (asserted by `codegen::argument_errors`).
 #[test]
 fn test_ftp_argument_errors() {
-    for (source, expected) in [
-        (
-            "<?php ftp_connect([]);",
-            "Function 'ftp_connect' parameter $hostname expects string",
-        ),
-        (
-            "<?php $c = ftp_connect('h'); ftp_chdir($c, []);",
-            "Function 'ftp_chdir' parameter $directory expects string",
-        ),
-        (
-            "<?php $c = ftp_connect('h'); ftp_login($c, user: 'u', password: 'p');",
-            "Function 'ftp_login' has no parameter $user",
-        ),
-        (
-            "<?php $c = ftp_connect('h'); ftp_alloc($c, 10, 5);",
-            "Function 'ftp_alloc' parameter $response must be passed a variable",
-        ),
+    expect_error(
+        "<?php $c = ftp_connect('h'); ftp_alloc($c, 10, 5);",
+        "Function 'ftp_alloc' parameter $response must be passed a variable",
+    );
+    for source in [
+        "<?php ftp_connect([]);",
+        "<?php $c = ftp_connect('h'); ftp_chdir($c, []);",
+        "<?php $c = ftp_connect('h'); ftp_login($c, user: 'u', password: 'p');",
     ] {
-        expect_error(source, expected);
+        expect_no_error(source);
     }
 }
 
-/// Under `strict_types` the declared scalar parameters accept no weak conversion.
+/// Under `strict_types` a weak scalar compiles: php's `TypeError` is raised when the call runs.
 #[test]
 fn test_ftp_strict_types_reject_weak_scalars() {
     for source in [
@@ -74,8 +66,7 @@ fn test_ftp_strict_types_reject_weak_scalars() {
         "<?php declare(strict_types=1); $c = ftp_connect('h'); ftp_chmod($c, '0644', 'f');",
         "<?php declare(strict_types=1); $c = ftp_connect('h'); ftp_pasv($c, 1);",
     ] {
-        let error = check_source(source).expect_err("strict ftp must reject a weak scalar");
-        assert!(error.contains("declare(strict_types=1)"), "{error}");
+        expect_no_error(source);
     }
 }
 
@@ -87,7 +78,8 @@ fn test_ftp_class_and_unknown_function_errors() {
         "<?php class Mine extends FTP\\Connection {}",
         "Class Mine cannot extend final class FTP\\Connection",
     );
-    expect_error("<?php ftp_connect('h'); ftp_nope();", "Undefined function: ftp_nope");
+    // An undefined function is php's run-time `Error: Call to undefined function ftp_nope()`.
+    expect_no_error("<?php ftp_connect('h'); ftp_nope();");
 }
 
 /// Direct source cannot name the prelude's session factory or native entry points.

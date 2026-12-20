@@ -12,7 +12,7 @@ mod managed;
 mod platform;
 
 use super::{
-    bcmath, callables, curl, diagnostics, exceptions, generators, numeric, round_mode,
+    bcmath, callables, curl, diagnostics, exceptions, generators, numeric, round_mode, class_table_search,
     strings, system,
 };
 use crate::codegen_support::emit::Emitter;
@@ -40,6 +40,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     numeric::emit_sqrt_add_int(emitter);
     numeric::emit_sqrt_sum_range(emitter);
     round_mode::emit_round_mode(emitter);
+    class_table_search::emit_class_table_search(emitter);
 
     // String runtime functions
     strings::emit_concat_scratch(emitter);

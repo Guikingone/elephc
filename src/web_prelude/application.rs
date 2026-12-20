@@ -10,8 +10,10 @@
 //! - Exception boundaries surround generated callbacks before they enter Rust.
 //! - Request environment population follows source/autoload demand; bootstrap keeps its full copy.
 
-use crate::parser::ast::{CType, Program, Stmt, StmtKind};
-use crate::synthetic_class::{e_bool, e_call, e_static_call, e_var, extern_fn, function, s_assign, s_expr};
+use crate::parser::ast::{CType, Expr, ExprKind, Program, Stmt, StmtKind};
+use crate::synthetic_class::{
+    e_bool, e_call, e_not, e_static_call, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
+};
 use super::PhpVersion;
 
 /// Names of the three generated no-argument C-compatible lifecycle callbacks.
@@ -114,8 +116,17 @@ fn inject_on_compiler_stack(
             continue;
         }
         if super::is_hoistable_decl(&statement.kind) { declarations_only.push(statement); }
+        else if let Some(last) = input_limit_call(&statement) {
+            // `max_input_vars` / `max_input_nesting_level` are php.ini-only (PHP_INI_PERDIR): no
+            // request can change them. Reading them through `ini_get()` and handing them to the
+            // bridge every request repeated a long directive dispatch for a constant, so the
+            // hand-off runs on the worker's first request only.
+            prepare.push(s_if(e_not(e_var(INPUT_LIMITS_READY)), vec![statement], vec![], None));
+            if last { prepare.push(s_if(e_not(e_var(INPUT_LIMITS_READY)), vec![s_assign(INPUT_LIMITS_READY, e_bool(true))], vec![], None)); }
+        }
         else { prepare.push(statement); }
     }
+    prepare.insert(0, s_static(INPUT_LIMITS_READY, e_bool(false)));
     inventory.record_program("web", &declarations_only);
     declarations_only.push(function("__elephc_web_prepare_request").body(prepare).build());
     declarations_only.extend(declarations());
@@ -149,6 +160,22 @@ fn inject_on_compiler_stack(
     declarations_only.push(extern_fn("elephc_web_application_commit_bootstrap", "elephc_web").returns(CType::Void).build());
     declarations_only.extend(program);
     declarations_only
+}
+
+/// Function-static flag: the input limits were already handed to the bridge by an earlier request.
+const INPUT_LIMITS_READY: &str = "__elephc_input_limits_ready";
+
+/// Returns `Some(is_last)` when `statement` is one of the two per-request input-limit hand-offs;
+/// `is_last` marks the nesting one, which runs after `max_input_vars`.
+fn input_limit_call(statement: &Stmt) -> Option<bool> {
+    let StmtKind::ExprStmt(Expr { kind: ExprKind::FunctionCall { name, .. }, .. }) = &statement.kind else {
+        return None;
+    };
+    match name.as_str().trim_start_matches('\\') {
+        "elephc_web_input_limits" => Some(false),
+        "elephc_web_input_nesting" => Some(true),
+        _ => None,
+    }
 }
 
 /// Returns whether the injected program declares the filter prelude's request initializer.

@@ -45,7 +45,7 @@ pub(super) fn decl_fn_ftp_ssl_connect() -> Stmt {
 /// Builds `ftp_login()`: sends `USER` and `PASS`, after `AUTH TLS` on an SSL connection.
 pub(super) fn decl_fn_ftp_login() -> Stmt {
     function("ftp_login")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("username", TypeExpr::Str)
         .param("password", TypeExpr::Str)
         .returns(TypeExpr::Bool)
@@ -59,7 +59,7 @@ pub(super) fn decl_fn_ftp_login() -> Stmt {
 /// Builds `ftp_pwd()`: returns the current directory (`PWD`).
 pub(super) fn decl_fn_ftp_pwd() -> Stmt {
     function("ftp_pwd")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .returns(t_union(vec![TypeExpr::Str, TypeExpr::False]))
         .body(vec![
             s_assign("_handle", e_call("__elephc_ftp_handle", vec![e_var("ftp"), e_str("ftp_pwd")])),
@@ -71,7 +71,7 @@ pub(super) fn decl_fn_ftp_pwd() -> Stmt {
 /// Builds `ftp_cdup()`: changes to the parent directory (`CDUP`).
 pub(super) fn decl_fn_ftp_cdup() -> Stmt {
     function("ftp_cdup")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .returns(TypeExpr::Bool)
         .body(vec![
             s_assign("_handle", e_call("__elephc_ftp_handle", vec![e_var("ftp"), e_str("ftp_cdup")])),
@@ -83,7 +83,7 @@ pub(super) fn decl_fn_ftp_cdup() -> Stmt {
 /// Builds `ftp_chdir()`: changes the current directory (`CWD`).
 pub(super) fn decl_fn_ftp_chdir() -> Stmt {
     function("ftp_chdir")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("directory", TypeExpr::Str)
         .returns(TypeExpr::Bool)
         .body(vec![
@@ -96,7 +96,7 @@ pub(super) fn decl_fn_ftp_chdir() -> Stmt {
 /// Builds `ftp_exec()`: runs a command on the server (`SITE EXEC`).
 pub(super) fn decl_fn_ftp_exec() -> Stmt {
     function("ftp_exec")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("command", TypeExpr::Str)
         .returns(TypeExpr::Bool)
         .body(vec![
@@ -109,7 +109,7 @@ pub(super) fn decl_fn_ftp_exec() -> Stmt {
 /// Builds `ftp_raw()`: sends an arbitrary command and returns the reply lines.
 pub(super) fn decl_fn_ftp_raw() -> Stmt {
     function("ftp_raw")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("command", TypeExpr::Str)
         .returns(t_nullable(t_array()))
         .body(vec![
@@ -133,7 +133,7 @@ pub(super) fn decl_fn_ftp_raw() -> Stmt {
 /// Builds `ftp_mkdir()`: creates a directory (`MKD`) and returns its name.
 pub(super) fn decl_fn_ftp_mkdir() -> Stmt {
     function("ftp_mkdir")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("directory", TypeExpr::Str)
         .returns(t_union(vec![TypeExpr::Str, TypeExpr::False]))
         .body(vec![
@@ -146,7 +146,7 @@ pub(super) fn decl_fn_ftp_mkdir() -> Stmt {
 /// Builds `ftp_rmdir()`: removes a directory (`RMD`).
 pub(super) fn decl_fn_ftp_rmdir() -> Stmt {
     function("ftp_rmdir")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("directory", TypeExpr::Str)
         .returns(TypeExpr::Bool)
         .body(vec![
@@ -159,7 +159,7 @@ pub(super) fn decl_fn_ftp_rmdir() -> Stmt {
 /// Builds `ftp_chmod()`: sets permissions (`SITE CHMOD`) and returns them.
 pub(super) fn decl_fn_ftp_chmod() -> Stmt {
     function("ftp_chmod")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("permissions", TypeExpr::Int)
         .param("filename", TypeExpr::Str)
         .returns(t_union(vec![TypeExpr::Int, TypeExpr::False]))
@@ -183,7 +183,7 @@ pub(super) fn decl_fn_ftp_chmod() -> Stmt {
 /// Builds `ftp_alloc()`: reserves space (`ALLO`) and reports the reply through `$response`.
 pub(super) fn decl_fn_ftp_alloc() -> Stmt {
     function("ftp_alloc")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("size", TypeExpr::Int)
         .param_by_ref_default("response", Some(t_mixed()), e_null())
         .returns(TypeExpr::Bool)
@@ -217,7 +217,7 @@ pub(super) fn decl_fn_ftp_alloc() -> Stmt {
 /// Builds `ftp_nlist()`: returns the names in a directory (`NLST`).
 pub(super) fn decl_fn_ftp_nlist() -> Stmt {
     function("ftp_nlist")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("directory", TypeExpr::Str)
         .returns(t_union(vec![t_array(), TypeExpr::False]))
         .body(vec![
@@ -243,7 +243,7 @@ pub(super) fn decl_fn_ftp_nlist() -> Stmt {
 /// Builds `ftp_rawlist()`: returns the raw listing of a directory (`LIST`, or `LIST -R`).
 pub(super) fn decl_fn_ftp_rawlist() -> Stmt {
     function("ftp_rawlist")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("directory", TypeExpr::Str)
         .param_default("recursive", TypeExpr::Bool, e_bool(false))
         .returns(t_union(vec![t_array(), TypeExpr::False]))
@@ -268,7 +268,7 @@ pub(super) fn decl_fn_ftp_rawlist() -> Stmt {
 /// Builds `ftp_mlsd()`: returns the parsed machine listing of a directory (`MLSD`).
 pub(super) fn decl_fn_ftp_mlsd() -> Stmt {
     function("ftp_mlsd")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("directory", TypeExpr::Str)
         .returns(t_union(vec![t_array(), TypeExpr::False]))
         .body(vec![
@@ -304,7 +304,7 @@ pub(super) fn decl_fn_ftp_mlsd() -> Stmt {
 /// Builds `ftp_systype()`: returns the system type (`SYST`).
 pub(super) fn decl_fn_ftp_systype() -> Stmt {
     function("ftp_systype")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .returns(t_union(vec![TypeExpr::Str, TypeExpr::False]))
         .body(vec![
             s_assign("_handle", e_call("__elephc_ftp_handle", vec![e_var("ftp"), e_str("ftp_systype")])),
@@ -316,7 +316,7 @@ pub(super) fn decl_fn_ftp_systype() -> Stmt {
 /// Builds `ftp_pasv()`: switches passive mode on or off.
 pub(super) fn decl_fn_ftp_pasv() -> Stmt {
     function("ftp_pasv")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("enable", TypeExpr::Bool)
         .returns(TypeExpr::Bool)
         .body(vec![
@@ -331,7 +331,7 @@ pub(super) fn decl_fn_ftp_pasv() -> Stmt {
 /// Builds `ftp_size()`: returns the size of a file (`SIZE`), or -1.
 pub(super) fn decl_fn_ftp_size() -> Stmt {
     function("ftp_size")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("filename", TypeExpr::Str)
         .returns(TypeExpr::Int)
         .body(vec![
@@ -348,7 +348,7 @@ pub(super) fn decl_fn_ftp_size() -> Stmt {
 /// Builds `ftp_mdtm()`: returns the modification time of a file (`MDTM`), or -1.
 pub(super) fn decl_fn_ftp_mdtm() -> Stmt {
     function("ftp_mdtm")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("filename", TypeExpr::Str)
         .returns(TypeExpr::Int)
         .body(vec![
@@ -365,7 +365,7 @@ pub(super) fn decl_fn_ftp_mdtm() -> Stmt {
 /// Builds `ftp_rename()`: renames a file (`RNFR` and `RNTO`).
 pub(super) fn decl_fn_ftp_rename() -> Stmt {
     function("ftp_rename")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("from", TypeExpr::Str)
         .param("to", TypeExpr::Str)
         .returns(TypeExpr::Bool)
@@ -379,7 +379,7 @@ pub(super) fn decl_fn_ftp_rename() -> Stmt {
 /// Builds `ftp_delete()`: deletes a file (`DELE`).
 pub(super) fn decl_fn_ftp_delete() -> Stmt {
     function("ftp_delete")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("filename", TypeExpr::Str)
         .returns(TypeExpr::Bool)
         .body(vec![
@@ -392,7 +392,7 @@ pub(super) fn decl_fn_ftp_delete() -> Stmt {
 /// Builds `ftp_site()`: sends a `SITE` command.
 pub(super) fn decl_fn_ftp_site() -> Stmt {
     function("ftp_site")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("command", TypeExpr::Str)
         .returns(TypeExpr::Bool)
         .body(vec![
@@ -405,7 +405,7 @@ pub(super) fn decl_fn_ftp_site() -> Stmt {
 /// Builds `ftp_close()`: closes the connection.
 pub(super) fn decl_fn_ftp_close() -> Stmt {
     function("ftp_close")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .returns(TypeExpr::Bool)
         .body(vec![
             s_return(e_call("__elephc_ftp_shutdown", vec![e_var("ftp"), e_str("ftp_close")])),
@@ -416,7 +416,7 @@ pub(super) fn decl_fn_ftp_close() -> Stmt {
 /// Builds `ftp_quit()`: closes the connection; an alias of `ftp_close()`.
 pub(super) fn decl_fn_ftp_quit() -> Stmt {
     function("ftp_quit")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .returns(TypeExpr::Bool)
         .body(vec![
             s_return(e_call("__elephc_ftp_shutdown", vec![e_var("ftp"), e_str("ftp_quit")])),
@@ -427,7 +427,7 @@ pub(super) fn decl_fn_ftp_quit() -> Stmt {
 /// Builds `ftp_set_option()`: sets `FTP_TIMEOUT_SEC`, `FTP_AUTOSEEK` or `FTP_USEPASVADDRESS`.
 pub(super) fn decl_fn_ftp_set_option() -> Stmt {
     function("ftp_set_option")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("option", TypeExpr::Int)
         .param_untyped("value")
         .returns(TypeExpr::Bool)
@@ -512,7 +512,7 @@ pub(super) fn decl_fn_ftp_set_option() -> Stmt {
 /// Builds `ftp_get_option()`: reads `FTP_TIMEOUT_SEC`, `FTP_AUTOSEEK` or `FTP_USEPASVADDRESS`.
 pub(super) fn decl_fn_ftp_get_option() -> Stmt {
     function("ftp_get_option")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("option", TypeExpr::Int)
         .returns(t_union(vec![TypeExpr::Int, TypeExpr::Bool]))
         .body(vec![

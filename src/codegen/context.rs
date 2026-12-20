@@ -229,6 +229,10 @@ pub(crate) struct FunctionContext<'a> {
     dyn_row_cell: Option<usize>,
     /// Set while a shared row body is emitted: its diagnostics come from the matched row.
     pub(super) row_mode: bool,
+    /// Set while the arms of a class-id table ladder are emitted: an arm's diagnostics must not
+    /// embed its class's name as a literal, so that arms of different classes stay identical text
+    /// and the arm deduper can merge them.
+    pub(super) shared_arm_mode: bool,
     return_owner_guard_offsets: HashMap<LocalSlotId, usize>,
     pub(super) return_cleanup_skip_offset: Option<usize>,
     pub(super) frame_size: usize,
@@ -486,6 +490,7 @@ impl<'a> FunctionContext<'a> {
             exception_guard_offsets: layout.exception_guard_offsets,
             dyn_row_cell: layout.dyn_row_cell,
             row_mode: false,
+            shared_arm_mode: false,
             return_owner_guard_offsets: layout.return_owner_guard_offsets,
             return_cleanup_skip_offset: layout.return_cleanup_skip_offset,
             frame_size: layout.frame_size,

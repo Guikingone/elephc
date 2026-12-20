@@ -333,6 +333,7 @@ array(1) {
 /// function a warning names.
 #[test]
 fn test_eval_preg_array_forms_match_compiled() {
+    let _eval = with_eval();
     let out = compile_and_run_capture_with_regex(
         r#"<?php
 preg_match('/warm/', 'warm');
@@ -412,6 +413,7 @@ array(2) {
 /// helper or the regex shim -- as php's `@` does.
 #[test]
 fn test_eval_error_suppression_silences_runtime_warnings() {
+    let _eval = with_eval();
     let out = compile_and_run_capture_with_regex(
         r#"<?php
 preg_match('/warm/', 'warm');
@@ -435,6 +437,7 @@ bool(false)
 /// pattern leaves it null rather than undefined.
 #[test]
 fn test_eval_rejected_pattern_still_defines_matches() {
+    let _eval = with_eval();
     let out = compile_and_run_capture_with_regex(
         r#"<?php
 preg_match('/warm/', 'warm');
@@ -465,6 +468,7 @@ array(1) {
 /// `PREG_BAD_UTF8_ERROR`, when the match fails. Output is php 8.5's.
 #[test]
 fn test_eval_preg_replace_callback_marks_and_match_errors_match_php() {
+    let _eval = with_eval();
     let out = compile_and_run_capture_with_regex(
         r#"<?php
 preg_match('/warm/', 'warm');
@@ -485,6 +489,7 @@ eval($code);
 /// Output is php 8.5's.
 #[test]
 fn test_preg_pattern_with_a_nul_byte_matches_php() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 var_dump(preg_replace("~[\\s\0]+~", "", " x\0y "));
 var_dump(preg_match("~a\0b~", "a\0b"));
@@ -505,6 +510,7 @@ echo json_encode(eval($code)), "\n";
 /// Output is php 8.5's.
 #[test]
 fn test_preg_match_all_set_order_drops_trailing_unmatched_groups() {
+    let _eval = with_eval();
     let out = compile_and_run(r##"<?php
 function probe() {
     preg_match_all("#([a-z]+)(?:=([0-9]+))?#", "ab, cd=5", $m, PREG_SET_ORDER);

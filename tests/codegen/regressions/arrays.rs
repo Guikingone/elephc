@@ -5690,6 +5690,29 @@ foreach (["x", 5, null, 1.5, true] as $bad) {
     );
 }
 
+/// The boxed-operand arm of `array_count_values` (a `Mixed` source) neither leaks nor double-frees:
+/// the converted hash and the boxed source are each released once, on the success path (an array
+/// held in a `mixed`) and on the TypeError path, repeated enough times that a per-call leak shows.
+#[test]
+fn test_array_count_values_on_a_boxed_operand_leaves_the_heap_clean() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function count_it(mixed $v) { return array_count_values($v); }
+$sum = 0;
+$errors = 0;
+for ($i = 0; $i < 200; $i++) {
+    $counts = count_it($i % 2 ? ["a", "b", "a", 1, 1] : ["x", "x"]);
+    $sum += count($counts);
+    try { count_it($i % 3 ? "str" : 5); } catch (TypeError $e) { $errors++; }
+}
+echo $sum, ":", $errors, "\n";
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "400:200\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
 /// Verifies a string builtin still works as a callback when the array's element type is only known
 /// at run time.
 ///

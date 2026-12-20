@@ -17,7 +17,6 @@ fn test_erased_property_append_storage_bundle() { verify(false); }
 /// XML runtime dispatch preserves the attached ordinary-property append path.
 #[test]
 fn test_erased_property_xml_append_storage_bundle() {
-    let _eval = with_eval();
     if skip_without_xml_native("test_erased_property_xml_append_storage_bundle") { return; }
     verify(true);
 }

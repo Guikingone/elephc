@@ -456,31 +456,11 @@ expect_builtin_strict_error!(
     "strtoupper(): Argument #1 ($string) must be of type string, array given"
 );
 
-/// Verifies `html_entity_decode()` refuses a doctype whose entity table is not implemented.
+/// `html_entity_decode()` takes every doctype flag and encoding php does (the entity tables are
+/// implemented), so none of these calls is refused at compile time.
 #[test]
-fn test_error_html_entity_decode_html5_doctype() {
-    expect_error(
-        "<?php echo html_entity_decode(\"&quot;x&quot;\", ENT_HTML5);",
-        "html_entity_decode() currently supports only the HTML 4.01 doctype flags \
-         (ENT_HTML401); HTML5/XML/XHTML entity tables are not implemented",
-    );
-}
-
-/// Verifies the XML/XHTML doctypes are refused for the same reason.
-#[test]
-fn test_error_html_entity_decode_xml_doctype() {
-    expect_error(
-        "<?php echo html_entity_decode(\"&quot;x&quot;\", ENT_XML1);",
-        "html_entity_decode() currently supports only the HTML 4.01 doctype flags \
-         (ENT_HTML401); HTML5/XML/XHTML entity tables are not implemented",
-    );
-}
-
-/// Verifies a non-UTF-8 encoding is refused rather than decoded with the wrong byte mapping.
-#[test]
-fn test_error_html_entity_decode_non_utf8_encoding() {
-    expect_error(
-        "<?php echo html_entity_decode(\"&quot;x&quot;\", ENT_QUOTES, \"ISO-8859-1\");",
-        "html_entity_decode() currently supports only the UTF-8 encoding",
-    );
+fn test_html_entity_decode_accepts_every_doctype_and_encoding() {
+    expect_no_error("<?php echo html_entity_decode(\"&quot;x&quot;\", ENT_HTML5);");
+    expect_no_error("<?php echo html_entity_decode(\"&quot;x&quot;\", ENT_XML1);");
+    expect_no_error("<?php echo html_entity_decode(\"&quot;x&quot;\", ENT_QUOTES, \"ISO-8859-1\");");
 }

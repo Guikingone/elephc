@@ -2097,7 +2097,6 @@ echo $acc;
 /// pre-existing unsupported shape, so the array escape is the coverable transfer path.
 #[test]
 fn test_regression_escaped_caught_exception_retained_once() {
-    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 $keep = [];
@@ -2114,11 +2113,11 @@ echo count($keep), "|", strlen($keep[4]->getMessage());
     // message payloads) live rather than deep-freeing array object elements. Catch
     // cleanup must not free them a second time — a double free would abort with a
     // bad-refcount fatal before this assertion — and must not add blocks beyond that
-    // baseline (20 = 5 exceptions, each with its message string, its trace array and the
-    // Mixed cell of its `previous` property, under the current allocator).
+    // baseline (15 = 5 exceptions, each with its message string and its trace array; the
+    // default `previous` property no longer owns a live Mixed cell of its own).
     assert!(
-        out.stderr.contains("HEAP DEBUG: leak summary: live_blocks=20"),
-        "expected the no-try escape baseline (20 live blocks), got: {}",
+        out.stderr.contains("HEAP DEBUG: leak summary: live_blocks=15"),
+        "expected the no-try escape baseline (15 live blocks), got: {}",
         out.stderr
     );
 }
@@ -2149,7 +2148,6 @@ echo $t;
 /// Callees that return or store the parameter must still see it alive.
 #[test]
 fn test_regression_owned_call_result_through_nullable_nominal_guard_is_released() {
-    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 class Keeper { public ?Throwable $p = null; function take(?Throwable $p): ?Throwable { $this->p = $p; return $p; } }

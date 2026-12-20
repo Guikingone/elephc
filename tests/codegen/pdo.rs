@@ -6546,3 +6546,24 @@ echo PDO::SQLITE_DETERMINISTIC, ",", \Pdo\Sqlite::SQLITE_OPEN_CREATE, ",", \Pdo\
         "[8192] Constant PDO::SQLITE_DETERMINISTIC is deprecated since 8.5, use Pdo\\Sqlite::DETERMINISTIC instead @6\n2048,[8192] Constant PDO::SQLITE_OPEN_CREATE is deprecated since 8.5, use Pdo\\Sqlite::OPEN_CREATE instead @6\n4,2048\n"
     );
 }
+
+/// A fresh SQLite connection starts with `PRAGMA foreign_keys = 0` like a stock php's
+/// pdo_sqlite (the bundled amalgamation defaults it to 1): deleting a parent row that a child
+/// row references succeeds, and the pragma reads back 0 until the program enables it.
+#[test]
+fn test_pdo_sqlite_foreign_keys_default_off() {
+    let out = compile_and_run(
+        r#"<?php
+$db = new PDO("sqlite::memory:");
+echo $db->query("PRAGMA foreign_keys")->fetchColumn(), "\n";
+$db->exec("CREATE TABLE p (id INTEGER PRIMARY KEY)");
+$db->exec("CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER REFERENCES p(id))");
+$db->exec("INSERT INTO p VALUES (1)");
+$db->exec("INSERT INTO c VALUES (1, 1)");
+echo $db->exec("DELETE FROM p WHERE id = 1"), "\n";
+$db->exec("PRAGMA foreign_keys = ON");
+echo $db->query("PRAGMA foreign_keys")->fetchColumn(), "\n";
+"#,
+    );
+    assert_eq!(out, "0\n1\n1\n");
+}

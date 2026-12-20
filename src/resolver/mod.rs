@@ -26,6 +26,7 @@ mod function_variants;
 mod include_path;
 pub(crate) mod path_eval;
 mod state;
+mod straight_line_paths;
 mod source_units;
 mod stmt_exprs;
 
@@ -243,6 +244,8 @@ fn resolve_collecting_includes_with_defines_and_sources_inner(
     base_dir: &Path,
     defines: &HashSet<String>,
 ) -> Result<(Program, Vec<PathBuf>, IncludedDeclarationSources), CompileError> {
+    let mut program = program;
+    straight_line_paths::pin_straight_line_include_paths(&mut program);
     if !has_includes(&program) {
         return Ok((program, Vec::new(), IncludedDeclarationSources::default()));
     }

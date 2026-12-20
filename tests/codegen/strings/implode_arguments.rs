@@ -112,6 +112,7 @@ echo "alive";
 /// Native joins honor eval overrides and retire iterator and exception temporaries.
 #[test]
 fn test_implode_argument_errors_eval_bundle() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function bridgeJoin(mixed $value): string { return join($value); }
 function bridgeJoinTwo(mixed $value): string { return join(",", $value); }

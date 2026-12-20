@@ -203,8 +203,8 @@ pub(crate) fn lower_preg_match_all(
 
 /// Raises PHP's `ValueError` when `preg_match_all()` receives a non-`PREG_*` flag set.
 ///
-/// php-src rejects unknown bits and the conflicting `PREG_PATTERN_ORDER | PREG_SET_ORDER`
-/// pair before running the regex. The lowering checks the materialized flags register
+/// php-src reads only the low byte of the flags as the order mode and rejects anything but 0, 1
+/// or 2 there (so `PREG_PATTERN_ORDER | PREG_SET_ORDER` and bit 4 fail); higher bits are ignored. The lowering checks the materialized flags register
 /// (`x5` / `r8`) in place, with scratch registers that leave the offset argument (`x6` / `r9`)
 /// and the string operands untouched.
 fn emit_preg_match_all_flag_guard(ctx: &mut FunctionContext<'_>) {
@@ -212,23 +212,19 @@ fn emit_preg_match_all_flag_guard(ctx: &mut FunctionContext<'_>) {
     let done = ctx.next_label("preg_match_all_flags_done");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
+            ctx.emitter.instruction("and x9, x5, #0xff");                       // php reads only the low byte as the order mode
+            ctx.emitter.instruction("cmp x9, #2");                              // 0 keeps the default, 1 and 2 are the order modes
+            ctx.emitter.instruction(&format!("b.hi {}", invalid));              // any other order byte is a ValueError
             abi::emit_load_int_immediate(ctx.emitter, "x10", PREG_MATCH_ALL_SUPPORTED_FLAGS);
-            ctx.emitter.instruction("bic x9, x5, x10");                         // isolate bits outside the PREG_* set
-            ctx.emitter.instruction(&format!("cbnz x9, {}", invalid));          // unknown bits are a ValueError
-            ctx.emitter.instruction("and x9, x5, #3");                          // isolate the two order-mode bits
-            ctx.emitter.instruction("cmp x9, #3");                              // both order modes together are invalid
-            ctx.emitter.instruction(&format!("b.eq {}", invalid));              // raise the same ValueError
+            ctx.emitter.instruction("and x5, x5, x10");                         // higher bits php ignores never reach the runtime
         }
         Arch::X86_64 => {
+            ctx.emitter.instruction("mov r11, r8");                             // copy the flags before isolating the order byte
+            ctx.emitter.instruction("and r11, 255");                            // php reads only the low byte as the order mode
+            ctx.emitter.instruction("cmp r11, 2");                              // 0 keeps the default, 1 and 2 are the order modes
+            ctx.emitter.instruction(&format!("ja {}", invalid));                // any other order byte is a ValueError
             abi::emit_load_int_immediate(ctx.emitter, "r10", PREG_MATCH_ALL_SUPPORTED_FLAGS);
-            ctx.emitter.instruction("not r10");                                 // invert the allowed mask
-            ctx.emitter.instruction("mov r11, r8");                             // copy the flags before masking
-            ctx.emitter.instruction("and r11, r10");                            // isolate bits outside the PREG_* set
-            ctx.emitter.instruction(&format!("jnz {}", invalid));               // unknown bits are a ValueError
-            ctx.emitter.instruction("mov r11, r8");                             // copy the flags before inspecting the order bits
-            ctx.emitter.instruction("and r11, 3");                              // isolate the two order-mode bits
-            ctx.emitter.instruction("cmp r11, 3");                              // both order modes together are invalid
-            ctx.emitter.instruction(&format!("je {}", invalid));                // raise the same ValueError
+            ctx.emitter.instruction("and r8, r10");                             // higher bits php ignores never reach the runtime
         }
     }
     abi::emit_jump(ctx.emitter, &done);

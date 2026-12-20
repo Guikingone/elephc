@@ -24,7 +24,6 @@ fn test_magic_property_dimension_xml_guards_bundle() {
 
 /// Runs one identical PHP body natively and through opaque eval without accessor output.
 fn verify(xml: bool) {
-    let _eval = with_eval();
     let source = r#"<?php
 class MagicFetchGet {
     private array $items;

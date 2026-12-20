@@ -348,6 +348,10 @@ pub(in crate::ir_lower) fn coerce_typed_assign_value(
             // Marking it `MaybeOwned` made every consumer add a second `Acquire` on top, which is
             // one leaked object per `static::$prop = $mixed` store.
             let effects = Op::mixed_unbox_effects(&target);
+            // The guarded unbox raises php's TypeError for a value of the wrong kind. The source
+            // box is an owning temporary nothing else publishes by now, so pin it over the
+            // throwing window: the unwinder releases it instead of leaking one box per rejection.
+            let pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[value.value], span);
             let extracted = ctx.emit_owned_value(
                 Op::MixedUnbox,
                 vec![value.value],
@@ -356,6 +360,7 @@ pub(in crate::ir_lower) fn coerce_typed_assign_value(
                 effects,
                 Some(span),
             );
+            crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
             // Extraction retains the payload independently of the temporary source cell.
             crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
             extracted

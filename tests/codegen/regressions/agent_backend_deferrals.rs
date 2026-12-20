@@ -1478,3 +1478,25 @@ for ($round = 0; $round < 2; $round++) {
     assert_eq!(out.stdout, "0: 0: Error: Named parameter $b overwrites previous argument\n1: 1: Error: Named parameter $a overwrites previous argument\n2: 2: Error: Named parameter $b overwrites previous argument\n3: 3: Error: Named parameter $b overwrites previous argument\n4: 1|2|9\n5: 5: Error: Named parameter $a overwrites previous argument\n6: 1|2|5\n7: 7: Error: Named parameter $b overwrites previous argument\n8: 8: Error: Named parameter $a overwrites previous argument\n9: 1|7|3\n0: 0: Error: Named parameter $b overwrites previous argument\n1: 1: Error: Named parameter $a overwrites previous argument\n2: 2: Error: Named parameter $b overwrites previous argument\n3: 3: Error: Named parameter $b overwrites previous argument\n4: 1|2|9\n5: 5: Error: Named parameter $a overwrites previous argument\n6: 1|2|5\n7: 7: Error: Named parameter $b overwrites previous argument\n8: 8: Error: Named parameter $a overwrites previous argument\n9: 1|7|3\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// `new DateTime()` takes its seconds and microseconds from ONE clock sample, as php does: the
+/// instant it reports always lies between the clock readings taken just before and after it, even
+/// when the construction straddles a second boundary (a separate `time()` read used to report
+/// `T.999998` as `(T+1).999998` or `T.000003`, almost a second off).
+#[test]
+fn test_new_datetime_reads_seconds_and_microseconds_from_one_clock_sample() {
+    let out = compile_and_run(
+        r#"<?php
+$bad = 0;
+for ($i = 0; $i < 3000; $i++) {
+    $a = microtime(true);
+    $d = new DateTime();
+    $b = microtime(true);
+    $t = (float) $d->format('U.u');
+    if ($t < $a - 0.000002 || $t > $b + 0.000002) { $bad++; }
+}
+echo $bad, "\n";
+"#,
+    );
+    assert_eq!(out, "0\n");
+}

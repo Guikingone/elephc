@@ -799,7 +799,7 @@ fn test_error_enum_review_method_without_body() {
 fn test_error_enum_cannot_explicitly_implement_unit_enum() {
     expect_error(
         "<?php enum State implements UnitEnum { case Ready; }",
-        "Enum State cannot explicitly implement interface UnitEnum",
+        "Enum State cannot implement previously implemented interface UnitEnum",
     );
 }
 

@@ -560,7 +560,12 @@ pub(super) fn lower_static_callable_call(
                     }
                 }
             }
-            let builtin_mismatch = if enforce_signature && statically_positional {
+            let builtin_mismatch = if enforce_signature
+                && statically_positional
+                // The `preg_replace*()` array forms are answered by their helper below; the
+                // narrowed `string` contract is not php's, so no TypeError here.
+                && preg_array_helper_for_callable(ctx, &function_name, callback_args).is_none()
+            {
                 sig.as_ref().and_then(|sig| {
                     let regular = crate::types::call_args::regular_param_count(sig);
                     callback_args.iter().enumerate().find_map(|(index, arg)| {

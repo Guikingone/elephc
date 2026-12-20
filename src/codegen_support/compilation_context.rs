@@ -462,6 +462,75 @@ pub(crate) fn startup_max_execution_time() -> String {
         .unwrap_or_else(|| "0".to_string())
 }
 
+/// Returns the `pcre.jit`, `pcre.backtrack_limit` and `pcre.recursion_limit` values a compiled
+/// program starts with: the last `--ini` / `elephc.toml` text of each, parsed as php-src does
+/// (`zend_ini_parse_bool`, `ZEND_STRTOL(value, NULL, 0)`), or php's defaults 1, 1000000 and 100000.
+pub(crate) fn startup_pcre_ini() -> (i32, i64, i64) {
+    let last = |name: &str| {
+        ini_overrides()
+            .into_iter()
+            .rev()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    };
+    let jit = last("pcre.jit").map_or(1, |value| i32::from(pcre_ini_bool(&value)));
+    let backtrack = last("pcre.backtrack_limit").map_or(1_000_000, |value| c_ini_quantity(&value));
+    let recursion = last("pcre.recursion_limit").map_or(100_000, |value| c_ini_quantity(&value));
+    (jit, backtrack, recursion)
+}
+
+/// Whether the program was compiled with any `pcre.*` startup override.
+pub(crate) fn has_pcre_ini_override() -> bool {
+    ini_overrides().iter().any(|(key, _)| {
+        ["pcre.jit", "pcre.backtrack_limit", "pcre.recursion_limit"].iter().any(|name| key.eq_ignore_ascii_case(name))
+    })
+}
+
+/// php's `zend_ini_parse_bool`: on/yes/true are true, anything else is its leading decimal
+/// integer tested against zero (the shim's `elephc_pcre2_v1_parse_bool` is the runtime twin).
+fn pcre_ini_bool(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    if matches!(lower.as_str(), "true" | "yes" | "on") {
+        return true;
+    }
+    let text = value.trim_start();
+    let digits: String = text.chars().take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '+').collect();
+    digits.parse::<i64>().is_ok_and(|number| number != 0)
+}
+
+/// php 8.5's `OnUpdateLong` over `zend_ini_parse_quantity`, minus its warnings: blanks trimmed, a
+/// sign, a `0x` / `0o` / `0b` prefix (a bare leading `0` is octal), digits, then an optional `K`,
+/// `M` or `G` multiplier. The shim's `elephc_pcre2_v1_parse_long` is the runtime twin.
+fn c_ini_quantity(value: &str) -> i64 {
+    let is_blank = |byte: &u8| matches!(byte, b' ' | 9..=13);
+    let mut bytes = value.as_bytes();
+    while bytes.first().is_some_and(is_blank) { bytes = &bytes[1..]; }
+    while bytes.last().is_some_and(is_blank) { bytes = &bytes[..bytes.len() - 1]; }
+    let Some(&first) = bytes.first() else { return 0 };
+    let negative = first == b'-';
+    let mut index = usize::from(matches!(first, b'-' | b'+'));
+    if !bytes.get(index).is_some_and(u8::is_ascii_digit) { return 0; }
+    let mut base = 10u32;
+    if bytes[index] == b'0' && index + 1 < bytes.len() {
+        match bytes[index + 1] {
+            b'x' | b'X' => { base = 16; index += 2; }
+            b'o' | b'O' => { base = 8; index += 2; }
+            b'b' | b'B' => { base = 2; index += 2; }
+            b'0'..=b'9' => base = 8,
+            b'k' | b'K' | b'm' | b'M' | b'g' | b'G' => {}
+            _ => return 0,
+        }
+    }
+    let mut result: u64 = 0;
+    while let Some(digit) = bytes.get(index).and_then(|byte| (*byte as char).to_digit(base)) {
+        result = result.wrapping_mul(u64::from(base)).wrapping_add(u64::from(digit));
+        index += 1;
+    }
+    let shift = match bytes.last() { Some(b'k' | b'K') => 10, Some(b'm' | b'M') => 20, Some(b'g' | b'G') => 30, _ => 0 };
+    if shift != 0 && index < bytes.len() { result = result.wrapping_shl(shift); }
+    if negative { (result as i64).wrapping_neg() } else { result as i64 }
+}
+
 /// Returns the seconds the startup `max_execution_time` arms, `0` for none.
 pub(crate) fn startup_time_limit_seconds() -> i64 {
     time_limit_seconds(&startup_max_execution_time())

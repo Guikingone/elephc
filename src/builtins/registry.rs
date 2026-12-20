@@ -676,8 +676,8 @@ pub(crate) static RUNTIME_ARITY_ROWS_EXAMINED: std::sync::atomic::AtomicUsize =
 /// - `min == max == 0`: `"<name>() takes no arguments"`
 /// - `min == max == 1`: `"<name>() takes exactly 1 argument"` (singular)
 /// - `min == max > 1`: `"<name>() takes exactly N arguments"` (plural)
-/// - `max == None` (variadic), `min == 1`: `"<name>() takes at least 1 argument"` (singular)
-/// - `max == None` (variadic), `min > 1`: `"<name>() takes at least N arguments"` (plural)
+/// - `max == None` (variadic), `min == 1`: `"<name>() expects at least 1 argument, M given"` (singular)
+/// - `max == None` (variadic), `min > 1`: `"<name>() expects at least N arguments, M given"` (plural)
 /// - `max == Some(M)`, `min == 0`, `M == 1`: `"<name>() takes at most 1 argument"` (singular)
 /// - `max == Some(M)`, `min == 0`, `M > 1`: `"<name>() takes at most M arguments"` (plural)
 /// - `max == Some(M)`, `min < M`, `M == min + 1`: `"<name>() takes N or M arguments"` (e.g., `"substr() takes 2 or 3 arguments"`)
@@ -731,8 +731,9 @@ pub fn check_arity(name: &str, arg_count: usize, span: Span) -> Result<(), Compi
         (n, Some(m)) if n == m => {
             format!("{}() takes exactly {} arguments", name, n)
         }
-        (n, None) if n == 1 => format!("{}() takes at least 1 argument", name),
-        (n, None) => format!("{}() takes at least {} arguments", name, n),
+        // php's ArgumentCountError for an internal variadic names the received count.
+        (n, None) if n == 1 => format!("{}() expects at least 1 argument, {} given", name, arg_count),
+        (n, None) => format!("{}() expects at least {} arguments, {} given", name, n, arg_count),
         (0, Some(1)) => format!("{}() takes at most 1 argument", name),
         (0, Some(m)) => format!("{}() takes at most {} arguments", name, m),
         // Consecutive two-value range: use "N or M" to match PHP's natural phrasing
@@ -1034,7 +1035,7 @@ mod tests {
         let err = check_arity("__registry_probe_raised_min", 1, crate::span::Span::dummy())
             .expect_err("1 arg must be below the raised min_args=2");
         assert!(
-            err.message.contains("__registry_probe_raised_min() takes at least 2 arguments"),
+            err.message.contains("__registry_probe_raised_min() expects at least 2 arguments"),
             "raised-min error mismatch: {}",
             err.message,
         );
@@ -1375,10 +1376,6 @@ mod tests {
         use crate::builtins::semantics::BuiltinArgumentLowering;
         for (name, expected) in [
             ("count", BuiltinArgumentLowering::Count),
-            (
-                "html_entity_decode",
-                BuiltinArgumentLowering::HtmlEntityDecode,
-            ),
             ("date", BuiltinArgumentLowering::Date),
             ("json_decode", BuiltinArgumentLowering::JsonSource),
             ("json_validate", BuiltinArgumentLowering::JsonSource),

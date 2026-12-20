@@ -982,7 +982,7 @@ pub(crate) fn link_with_plan_and_inputs(
         }
         _ => None,
     }).collect();
-    let prepared = (target.platform == Platform::MacOS)
+    let prepared = archive_dedup::applies_to(target)
         .then(|| archive_dedup::prepare(&resolved.plan));
     let render_plan = prepared
         .as_ref()

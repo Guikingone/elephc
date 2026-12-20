@@ -4613,6 +4613,22 @@ std::string preferred_grandfathered_locale(const std::string &locale) {
     return locale;
 }
 
+/// Records the thread's default locale; shared by the generic `locale_set_default` operation and
+/// the dedicated C-string entry below.
+///
+/// The default is thread-local: every omitted-locale object creation goes through
+/// `default_locale()`, so a worker never mutates ICU's process-global default. An empty string
+/// resets to the captured system default, not the first override. A value equal to the current
+/// one is not assigned again.
+void set_default_locale_text(const std::string &locale) {
+    if (!intl_system_initialized) {
+        // Capture ICU's real system default before the first fixture/INI override.
+        intl_system_locale = Locale::getDefault().getName();
+        intl_system_initialized = true;
+    }
+    if (intl_default_locale != locale) intl_default_locale = locale;
+}
+
 Value locale_operation(const std::string &operation, const std::vector<Value> &args) {
     UErrorCode status = U_ZERO_ERROR;
     set_global_error(U_ZERO_ERROR, "U_ZERO_ERROR");
@@ -4622,15 +4638,7 @@ Value locale_operation(const std::string &operation, const std::vector<Value> &a
     if (operation == "locale_set_default") {
         std::string locale;
         if (!argument_string(args, 0, locale)) return Value::boolean(false);
-        if (!intl_system_initialized) {
-            // Capture ICU's real system default before the first fixture/INI override.
-            intl_system_locale = Locale::getDefault().getName();
-            intl_system_initialized = true;
-        }
-        // The default is thread-local: every omitted-locale object creation goes through
-        // `default_locale()`, so a worker never mutates ICU's process-global default.
-        // An empty string resets to the captured system default, not the first override.
-        intl_default_locale = locale;
+        set_default_locale_text(locale);
         return Value::boolean(true);
     }
     if (operation == "locale_get_primary_language" || operation == "locale_get_script" ||
@@ -6560,6 +6568,21 @@ extern "C" void elephc_icu_intl_request_reset(void) {
     global_error_message = "U_ZERO_ERROR";
     global_error_context.clear();
     intl_pending_payload.clear();
+}
+
+// Dedicated entry for `locale_set_default()` / `Locale::setDefault()`: the locale arrives as a
+// C string, so the call skips the generic payload encode/decode.
+extern "C" void elephc_icu_intl_locale_set_default(const char *locale) {
+    set_global_error(U_ZERO_ERROR, "U_ZERO_ERROR");
+    set_default_locale_text(locale == nullptr ? std::string() : std::string(locale));
+}
+
+// Dedicated entry for `locale_get_default()` / `Locale::getDefault()`.
+extern "C" int32_t elephc_icu_intl_locale_get_default(char *buffer, uint64_t capacity,
+                                                      uint64_t *needed) {
+    set_global_error(U_ZERO_ERROR, "U_ZERO_ERROR");
+    std::string value = effective_locale();
+    return write_output(value, reinterpret_cast<uint8_t *>(buffer), capacity, needed);
 }
 
 extern "C" int64_t elephc_icu_intl_live_count(void) {

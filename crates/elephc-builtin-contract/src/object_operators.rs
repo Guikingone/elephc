@@ -352,6 +352,31 @@ pub static SIMPLEXML_OPERATORS: ClassOperators = ClassOperators {
     compare: Some("__elephc_compare"), boolean: Some("__elephc_bool"),
 };
 
+/// `DOMNodeList` reads items through php-src's dimension handlers without implementing
+/// `ArrayAccess`: the dimension syntax resolves to the class's own `offset*` methods (hidden from
+/// reflection by the catalog's `visible_methods`) while `$list instanceof ArrayAccess` stays
+/// false. Writes and unsets raise php's own `Error`.
+pub static DOM_NODE_LIST_OPERATORS: ClassOperators = ClassOperators {
+    properties: &[],
+    dimensions: &[(ObjectDimension::Get, "offsetGet"),
+        (ObjectDimension::Set, "offsetSet"),
+        (ObjectDimension::Isset, "offsetExists"),
+        (ObjectDimension::Unset, "offsetUnset")],
+    native_clone: None,
+    json: None,
+    native_casts: &[],
+    arithmetic: &[],
+    arithmetic_result: ObjectArithmeticResult::Object,
+    operand_dispatch: ObjectOperandDispatch::Handler,
+    bit_not: None,
+    bitwise: &[],
+    shift: &[],
+    compare: None,
+    boolean: None,
+    casts: None,
+    accepts_any_operands: false,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

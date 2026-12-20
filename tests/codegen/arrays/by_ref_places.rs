@@ -904,3 +904,28 @@ $o = new O; plain($o->items); echo json_encode($o->items), "\n";
     );
     assert_eq!(out, "[1,2]\n[7,3]\n7\n[1,4]\n[7]\n[1,9]\n");
 }
+
+/// A by-reference parameter reached through a `mixed` receiver binds the caller's variable when
+/// the same-named methods of different classes agree on the reference position but differ in
+/// trailing by-value arity (`PDOStatement::bindParam` vs `SQLite3Stmt::bindParam`); they used to
+/// count as disagreeing, the call passed the value, and the callee dereferenced it as a cell.
+#[test]
+fn test_mixed_receiver_by_ref_binds_across_classes_of_different_arity() {
+    let out = compile_and_run(
+        r#"<?php
+class Wide { function bind(int|string $k, mixed &$v, int $t = 2, int $len = 0, mixed $o = null): bool { $v = "wide:$k"; return true; } }
+class Narrow { private array $r = []; function bind($k, &$v, int $t = 3): bool { $this->r[$k] = &$v; return true; } function get($k) { return $this->r[$k]; } }
+function id(mixed $v): mixed { return $v; }
+$n = id(new Narrow);
+$x = 5;
+$n->bind(':x', $x, 1);
+$x = 6;
+echo $n->get(':x'), "\n";
+$w = id(new Wide);
+$y = 'unset';
+$w->bind('k', $y, 1, 0, null);
+echo $y, "\n";
+"#,
+    );
+    assert_eq!(out, "6\nwide:k\n");
+}

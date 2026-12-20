@@ -46,16 +46,11 @@ pub(in crate::optimize) fn function_call_effect(name: &str, args: &[Expr]) -> Ef
                     .fold(Effect::PURE, |effect, callback| effect.combine(callback));
                 let mut intrinsic = Effect::from_eir(intrinsic_effects);
                 // `array_map()` throws only when a source array arrives boxed (`mixed`/union)
-                // and the lowering's array guard rejects it. Literal sources cannot reach that
-                // arm, so keep the throw bit only when a source is not statically an array.
-                if def.name.eq_ignore_ascii_case("array_map")
-                    && args.get(1).is_some_and(|arg| {
-                        matches!(arg.kind, ExprKind::ArrayLiteral(_) | ExprKind::ArrayLiteralAssoc(_))
-                    })
-                    && args.iter().skip(2).all(|arg| {
-                        matches!(arg.kind, ExprKind::ArrayLiteral(_) | ExprKind::ArrayLiteralAssoc(_))
-                    })
-                {
+                // and the lowering's array guard rejects it. The checker records exactly those
+                // operands in `CheckResult::binding_type_error_sites`, which the optimizer's
+                // exception flow reads, so the call itself carries no throw bit: a typed array
+                // operand keeps the call and its `try` elidable, a boxed one keeps its `catch`.
+                if def.name.eq_ignore_ascii_case("array_map") {
                     intrinsic = intrinsic.without_may_throw();
                 }
                 return intrinsic.combine(callback_effect);

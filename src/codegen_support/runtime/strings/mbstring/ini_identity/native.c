@@ -161,6 +161,16 @@ static struct result import(const unsigned char *bytes, uint64_t length) {
     return result;
 }
 
+/* Wakes the registry: resolving a string records an origin, and the reset hook only runs once
+ * INI input or a binding made the registry active, so bind a throwaway string and retire it. */
+static void activate(void) {
+    struct result result = import((const unsigned char *)"ASCII", 5);
+    void *anchor = mb_test_persist("ASCII", 5);
+    mb_test_bind(anchor, 5, (uint64_t)result.value);
+    ((result_free_fn)functions[1])(&result);
+    mb_test_free(anchor);
+}
+
 /* Runs real assembly persistence, last-owner retirement, address reuse, and dormant request reset. */
 int mb_test_native(void *const *callbacks) {
     functions = callbacks;
@@ -209,6 +219,8 @@ int mb_test_native(void *const *callbacks) {
     mb_test_free(source);
     CHECK(frees == calls && live == 0 && offset == 0);
     CHECK(((one_fn)functions[3])(identity) == 0 && ((one_fn)functions[2])(identity) == 1);
+    activate();
+    CHECK(active == 1 && live == 0 && offset == 0);
     static const char literal[] = "ASCII";
     mb_test_literal(literal, 5);
     source = mb_test_persist(literal, 5);
@@ -222,6 +234,7 @@ int mb_test_native(void *const *callbacks) {
     mb_test_reset();
     CHECK(live == 0 && offset == 0 && ((one_fn)functions[2])(identity) == 1);
     CHECK(((one_fn)functions[2])(other) == 1);
+    activate();
     char input[] = "ASCII";
     struct cell *first = __elephc_eval_value_string_literal(input, 5);
     struct cell *second = __elephc_eval_value_string_literal(input, 5);
@@ -238,8 +251,11 @@ int mb_test_native(void *const *callbacks) {
     mb_test_free(source);
     CHECK(live == 0);
     CHECK(offset == 0);
+    /* An unflagged resolved string keeps its origin until the request resets. */
+    mb_test_reset();
     CHECK(((one_fn)functions[2])(identity) == 1);
     CHECK(((one_fn)functions[2])(other) == 1);
+    activate();
     source = mb_test_allocate(5);
     memcpy(source, "ASCII", 5);
 #if defined(__x86_64__)
@@ -252,7 +268,9 @@ int mb_test_native(void *const *callbacks) {
     identity = resolve((void *)source, 5);
     CHECK(identity != 0);
     mb_test_free(source);
+    mb_test_reset();
     CHECK(live == 0 && offset == 0 && ((one_fn)functions[2])(identity) == 1);
+    activate();
     source = mb_test_persist("ASCII", 5);
     identity = resolve((void *)source, 5);
     void *unchanged = mb_test_upper(source, 5);
@@ -271,15 +289,19 @@ int mb_test_native(void *const *callbacks) {
     mb_test_free(unchanged);
     mb_test_free(source);
     CHECK(live == 0 && offset == 0);
+    mb_test_reset();
     CHECK(((one_fn)functions[2])(identity) == 1 && ((one_fn)functions[2])(converted_identity) == 1);
     CHECK(((one_fn)functions[2])(roundtrip_identity) == 1);
+    activate();
     source = mb_test_persist("", 0);
     identity = resolve((void *)source, 0);
     unchanged = mb_test_lower(source, 0);
     CHECK(identity != 0 && unchanged != source && resolve((void *)unchanged, 0) == identity);
     mb_test_free(unchanged);
     mb_test_free(source);
+    mb_test_reset();
     CHECK(live == 0 && offset == 0 && ((one_fn)functions[2])(identity) == 1);
+    activate();
     source = mb_test_persist("ASCII", 5);
     early = mb_test_persist(source, 5);
     CHECK(((lookup_fn)functions[6])((uintptr_t)early, 5) == 0);

@@ -13,10 +13,10 @@ use super::catalog::Directive;
 /// Stable indices in sorted Core directive storage.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
-pub enum Key { Separators, DisplayErrors, FilterDefault, FilterFlags, MaxNesting, MaxVariables, OpenBaseDir, OutputBuffering }
+pub enum Key { Separators, DisplayErrors, FilterDefault, FilterFlags, MaxNesting, MaxVariables, OpenBaseDir, OutputBuffering, PcreBacktrackLimit, PcreJit, PcreRecursionLimit }
 
 /// Core declarations needed by the query parser and its diagnostic policy.
-pub const DIRECTIVES: [Directive; 8] = [
+pub const DIRECTIVES: [Directive; 11] = [
     Directive { name: "arg_separator.input", default: Some("&"), access: 6 },
     Directive { name: "display_errors", default: Some("1"), access: 7 },
     Directive { name: "filter.default", default: Some("unsafe_raw"), access: 6 },
@@ -29,10 +29,16 @@ pub const DIRECTIVES: [Directive; 8] = [
     // indexed by `Key as usize`.
     Directive { name: "open_basedir", default: Some(""), access: 7 },
     Directive { name: "output_buffering", default: Some("0"), access: 6 },
+    // php-src's ext/pcre registers these three PHP_INI_ALL directives; elephc keeps them in the
+    // Core store (the one raw-string store `ini_get()`/`ini_set()`/`ini_restore()` share) and
+    // mirrors every change into the PCRE2 shim (`__elephc_pcre_ini_sync`).
+    Directive { name: "pcre.backtrack_limit", default: Some("1000000"), access: 7 },
+    Directive { name: "pcre.jit", default: Some("1"), access: 7 },
+    Directive { name: "pcre.recursion_limit", default: Some("100000"), access: 7 },
 ];
 
 /// Core startup handler order, before extension INI registration.
-pub const REGISTRATION_ORDER: [Key; 8] = [Key::DisplayErrors, Key::Separators, Key::FilterDefault, Key::FilterFlags, Key::MaxNesting, Key::MaxVariables, Key::OpenBaseDir, Key::OutputBuffering];
+pub const REGISTRATION_ORDER: [Key; 11] = [Key::DisplayErrors, Key::Separators, Key::FilterDefault, Key::FilterFlags, Key::MaxNesting, Key::MaxVariables, Key::OpenBaseDir, Key::OutputBuffering, Key::PcreBacktrackLimit, Key::PcreJit, Key::PcreRecursionLimit];
 
 /// Parses the Core `display_errors` directive into php's display mode.
 ///

@@ -975,6 +975,8 @@ class RootBox {
 /// Verifies a dynamic include preserves the lexical class scope for a private method bridge.
 #[test]
 fn test_dynamic_include_preserves_private_method_scope() {
+    // The include path is a property read at run time: only the interpreter can run it.
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             (
@@ -1165,6 +1167,8 @@ class ParameterCarrier extends ParameterBase {
 /// and read the inherited boolean without routing the raw scalar through `__rt_mixed_cast_bool`.
 #[test]
 fn test_dynamic_include_preserves_inherited_bool_this_property_truthiness() {
+    // The include path goes through `str_replace()`: only the interpreter can run it.
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             (

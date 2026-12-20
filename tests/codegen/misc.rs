@@ -2015,3 +2015,35 @@ restore_error_handler();
         assert!(!out.stderr.contains("Warning:"), "{}", out.stderr);
     }
 }
+
+/// A namespaced class that imports `use function assert` and passes a Throwable description
+/// (Doctrine's `FileClassLocator` shape) runs the native `assert()`: it passes for a matching
+/// value and throws the description's exception otherwise (console parity, elephc-dyrz.2.3).
+#[test]
+fn test_namespaced_imported_assert_with_throwable_description() {
+    let out = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+namespace Foo\Bar;
+use InvalidArgumentException;
+use SplFileInfo;
+use function assert;
+use function get_debug_type;
+use function sprintf;
+final class L {
+    public function __construct(private readonly iterable $files) {}
+    public function f(): array {
+        $o = [];
+        foreach ($this->files as $file) {
+            assert($file instanceof SplFileInfo, new InvalidArgumentException(sprintf('Expected %s', get_debug_type($file))));
+            $o[] = $file->getPathname();
+        }
+        return $o;
+    }
+}
+echo implode(',', (new L([new SplFileInfo('/tmp')]))->f()), "\n";
+try { (new L([1]))->f(); } catch (\Throwable $e) { echo get_class($e), ':', $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "/tmp\nInvalidArgumentException:Expected int\n");
+}

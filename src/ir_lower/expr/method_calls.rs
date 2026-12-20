@@ -1422,8 +1422,13 @@ pub(super) fn mixed_receiver_by_ref_signature(
             continue;
         }
         match found {
-            Some(previous) if previous.ref_params != sig.ref_params => return None,
-            Some(_) => {}
+            Some(previous) if !crate::types::signatures::same_ref_positions(&previous.ref_params, &sig.ref_params) => return None,
+            // The widest agreeing candidate: the call may pass any of its optional parameters.
+            Some(previous) => {
+                if sig.params.len() > previous.params.len() {
+                    found = Some(sig);
+                }
+            }
             None => found = Some(sig),
         }
     }

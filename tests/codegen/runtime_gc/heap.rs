@@ -354,11 +354,10 @@ echo $sum, "|", count($big), "|", $big[11999];
 
 /// Verifies a freed block above the old 64-byte bins is parked in its exact size class.
 /// Inline assembly harness: allocates two 512-byte blocks, frees the first (not the bump tail),
-/// then requests 500 bytes. The freed block must sit at the head of class 31 (payload 512) with
+/// then requests 512 bytes again. The freed block must sit at the head of the 512-byte class (bin head at offset 504) with
 /// the ordered free list still empty, the request must pop it, and the bump pointer must not move.
 #[test]
 fn test_gc_heap_parks_a_mid_sized_block_in_its_size_class() {
-    let _eval = with_eval();
     let harness = match target().arch {
         Arch::AArch64 => {
             r#"    adrp x9, _heap_off@PAGE
@@ -382,7 +381,7 @@ fn test_gc_heap_parks_a_mid_sized_block_in_its_size_class() {
     cset x13, eq
     adrp x9, _heap_small_bins@PAGE
     add x9, x9, _heap_small_bins@PAGEOFF
-    ldr x9, [x9, #248]
+    ldr x9, [x9, #504]
     ldr x10, [sp, #16]
     sub x10, x10, #16
     cmp x9, x10
@@ -392,7 +391,7 @@ fn test_gc_heap_parks_a_mid_sized_block_in_its_size_class() {
     add x9, x9, _heap_off@PAGEOFF
     ldr x10, [x9]
     stp x10, x13, [sp, #-16]!
-    mov x0, #500
+    mov x0, #512
     bl __rt_heap_alloc
     ldr x9, [sp, #32]
     cmp x0, x9
@@ -428,7 +427,7 @@ fn test_gc_heap_parks_a_mid_sized_block_in_its_size_class() {
     test r9, r9
     sete r13b
     lea r9, [rip + _heap_small_bins]
-    mov r9, QWORD PTR [r9 + 248]
+    mov r9, QWORD PTR [r9 + 504]
     mov r10, QWORD PTR [rsp + 8]
     sub r10, 16
     cmp r9, r10
@@ -438,7 +437,7 @@ fn test_gc_heap_parks_a_mid_sized_block_in_its_size_class() {
     mov r10, QWORD PTR [r9]
     push r10
     push r13
-    mov eax, 500
+    mov eax, 512
     call __rt_heap_alloc
     mov r9, QWORD PTR [rsp + 24]
     cmp rax, r9

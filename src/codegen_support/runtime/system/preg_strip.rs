@@ -22,6 +22,9 @@
 //! - The helper keeps its register contract (aarch64: only x9, x10, x12 and the outputs are
 //!   clobbered; x86_64: only r8 and r9) even on the error path, which saves what the C call of
 //!   the recording would clobber.
+//! - A successful strip is memoized per thread by the shim (`elephc_pcre2_v1_strip_lookup` at entry,
+//!   `elephc_pcre2_v1_strip_store` at the success exit); the memo is verified byte for byte and a
+//!   rejected pattern is never stored, so it still records php's reason on every call.
 //! - `x`, `A`, `D`, `n`, `J` and `r` map to private compile bits the PCRE2 shim
 //!   (`src/native_deps/recipes/pcre2_shim.c`) turns into PCRE2 compile options. `S`, `X`,
 //!   space, LF and CR are accepted and ignored, as in PHP 8.
@@ -81,6 +84,37 @@ pub(crate) fn emit_preg_strip(emitter: &mut Emitter) {
     emitter.instruction("sub sp, sp, #32");                                     // reserve spill slots for x11, x13, x14 and x15
     emitter.instruction("stp x11, x13, [sp]");                                  // preserve the caller's x11 and x13
     emitter.instruction("stp x14, x15, [sp, #16]");                             // preserve the caller's x14 and x15
+    // -- a pattern stripped before comes straight from the shim's memo (verified byte for byte) --
+    emitter.instruction("sub sp, sp, #112");                                    // spill frame for the caller registers a C call clobbers and the memo outputs
+    emitter.instruction("stp x0, x1, [sp]");                                    // keep x0 and the raw pattern pointer
+    emitter.instruction("stp x2, x4, [sp, #16]");                               // keep the raw pattern length and x4
+    emitter.instruction("stp x5, x6, [sp, #32]");                               // keep x5 and x6
+    emitter.instruction("stp x7, x8, [sp, #48]");                               // keep x7 and x8
+    emitter.instruction("str x30, [sp, #64]");                                  // keep the return address
+    emitter.instruction("mov x0, x1");                                          // memo lookup: raw pattern pointer
+    emitter.instruction("mov x1, x2");                                          // memo lookup: raw pattern length
+    emitter.instruction("add x2, sp, #72");                                     // memo lookup: {offset, length, flags} output buffer
+    emitter.bl_c("elephc_pcre2_v1_strip_lookup");
+    emitter.instruction("cbz w0, __rt_preg_strip_memo_miss");                   // not memoized: scan the pattern
+    emitter.instruction("ldr x1, [sp, #8]");                                    // reload the raw pattern pointer
+    emitter.instruction("ldr x9, [sp, #72]");                                   // memoized body offset
+    emitter.instruction("add x1, x1, x9");                                      // body pointer = pattern + body offset
+    emitter.instruction("ldr x2, [sp, #80]");                                   // memoized body length
+    emitter.instruction("ldr x3, [sp, #88]");                                   // memoized compile flags
+    emitter.instruction("ldr x0, [sp]");                                        // restore x0
+    emitter.instruction("ldp x4, x5, [sp, #24]");                               // restore x4 and x5 (x4 sits at +24, x5 at +32)
+    emitter.instruction("ldp x6, x7, [sp, #40]");                               // restore x6 and x7
+    emitter.instruction("ldr x8, [sp, #56]");                                   // restore x8
+    emitter.instruction("ldr x30, [sp, #64]");                                  // restore the return address
+    emitter.instruction("add sp, sp, #112");                                    // release the memo frame
+    emitter.instruction("b __rt_preg_strip_ret");                               // restore the scratch registers and return
+    emitter.label("__rt_preg_strip_memo_miss");
+    emitter.instruction("ldp x0, x1, [sp]");                                    // restore x0 and the raw pattern pointer
+    emitter.instruction("ldp x2, x4, [sp, #16]");                               // restore the raw pattern length and x4
+    emitter.instruction("ldp x5, x6, [sp, #32]");                               // restore x5 and x6
+    emitter.instruction("ldp x7, x8, [sp, #48]");                               // restore x7 and x8
+    emitter.instruction("ldr x30, [sp, #64]");                                  // restore the return address
+    emitter.instruction("add sp, sp, #112");                                    // release the memo frame
     emitter.instruction("mov x3, #0");                                          // no compile flags yet
     emitter.instruction("mov x10, #0");                                         // scan from the first pattern byte
 
@@ -172,6 +206,26 @@ pub(crate) fn emit_preg_strip(emitter: &mut Emitter) {
     emitter.instruction("b __rt_preg_strip_err_modifier");                      // PHP rejects an unknown modifier (and the removed /e)
 
     emitter.label("__rt_preg_strip_ok");
+    emitter.instruction("sub sp, sp, #96");                                     // spill frame for the registers the memo store call clobbers
+    emitter.instruction("stp x0, x1, [sp]");                                    // keep x0 and the raw pattern pointer
+    emitter.instruction("stp x2, x3, [sp, #16]");                               // keep the raw pattern length and the flags
+    emitter.instruction("stp x4, x5, [sp, #32]");                               // keep x4 and x5
+    emitter.instruction("stp x6, x7, [sp, #48]");                               // keep x6 and x7
+    emitter.instruction("stp x8, x30, [sp, #64]");                              // keep x8 and the return address
+    emitter.instruction("stp x14, x15, [sp, #80]");                             // keep the body end and start indexes
+    emitter.instruction("mov x4, x3");                                          // memo store: compile flags
+    emitter.instruction("mov x0, x1");                                          // memo store: raw pattern pointer
+    emitter.instruction("mov x1, x2");                                          // memo store: raw pattern length
+    emitter.instruction("mov x2, x15");                                         // memo store: body offset
+    emitter.instruction("sub x3, x14, x15");                                    // memo store: body length
+    emitter.bl_c("elephc_pcre2_v1_strip_store");                                // remember this strip for the next call with the same pattern
+    emitter.instruction("ldp x14, x15, [sp, #80]");                             // restore the body end and start indexes
+    emitter.instruction("ldp x8, x30, [sp, #64]");                              // restore x8 and the return address
+    emitter.instruction("ldp x6, x7, [sp, #48]");                               // restore x6 and x7
+    emitter.instruction("ldp x4, x5, [sp, #32]");                               // restore x4 and x5
+    emitter.instruction("ldp x2, x3, [sp, #16]");                               // restore the raw pattern length and the flags
+    emitter.instruction("ldp x0, x1, [sp]");                                    // restore x0 and the raw pattern pointer
+    emitter.instruction("add sp, sp, #96");                                     // release the memo store frame
     emitter.instruction("sub x2, x14, x15");                                    // body length = closing index - body start
     emitter.instruction("add x1, x1, x15");                                     // body pointer = pattern + body start
     emitter.instruction("b __rt_preg_strip_ret");                               // restore the scratch registers
@@ -236,6 +290,32 @@ fn emit_preg_strip_linux_x86_64(emitter: &mut Emitter) {
     for reg in ["r10", "r11", "r12", "r13", "r14"] {
         emitter.instruction(&format!("push {}", reg));                          // preserve a caller register the scan uses
     }
+    // -- a pattern stripped before comes straight from the shim's memo (verified byte for byte) --
+    emitter.instruction("sub rsp, 64");                                         // spill frame (keeps the call 16-byte aligned) for the registers the C call clobbers and the memo outputs
+    emitter.instruction("mov QWORD PTR [rsp], rax");                            // keep the raw pattern pointer
+    emitter.instruction("mov QWORD PTR [rsp + 8], rdx");                        // keep the raw pattern length
+    emitter.instruction("mov QWORD PTR [rsp + 16], rdi");                       // keep rdi
+    emitter.instruction("mov QWORD PTR [rsp + 24], rsi");                       // keep rsi
+    emitter.instruction("mov rdi, rax");                                        // memo lookup: raw pattern pointer
+    emitter.instruction("mov rsi, rdx");                                        // memo lookup: raw pattern length
+    emitter.instruction("lea rdx, [rsp + 32]");                                 // memo lookup: {offset, length, flags} output buffer
+    emitter.bl_c("elephc_pcre2_v1_strip_lookup");
+    emitter.instruction("test eax, eax");                                       // did the memo hold this pattern?
+    emitter.instruction("jz __rt_preg_strip_memo_miss_linux_x86_64");           // not memoized: scan the pattern
+    emitter.instruction("mov rax, QWORD PTR [rsp]");                            // reload the raw pattern pointer
+    emitter.instruction("add rax, QWORD PTR [rsp + 32]");                       // body pointer = pattern + body offset
+    emitter.instruction("mov rdx, QWORD PTR [rsp + 40]");                       // memoized body length
+    emitter.instruction("mov rcx, QWORD PTR [rsp + 48]");                       // memoized compile flags
+    emitter.instruction("mov rdi, QWORD PTR [rsp + 16]");                       // restore rdi
+    emitter.instruction("mov rsi, QWORD PTR [rsp + 24]");                       // restore rsi
+    emitter.instruction("add rsp, 64");                                         // release the memo frame
+    emitter.instruction("jmp __rt_preg_strip_ret_linux_x86_64");                // restore the scratch registers and return
+    emitter.label("__rt_preg_strip_memo_miss_linux_x86_64");
+    emitter.instruction("mov rax, QWORD PTR [rsp]");                            // restore the raw pattern pointer
+    emitter.instruction("mov rdx, QWORD PTR [rsp + 8]");                        // restore the raw pattern length
+    emitter.instruction("mov rdi, QWORD PTR [rsp + 16]");                       // restore rdi
+    emitter.instruction("mov rsi, QWORD PTR [rsp + 24]");                       // restore rsi
+    emitter.instruction("add rsp, 64");                                         // release the memo frame
     emitter.instruction("xor ecx, ecx");                                        // no compile flags yet
     emitter.instruction("xor r9d, r9d");                                        // scan from the first pattern byte
 
@@ -327,6 +407,25 @@ fn emit_preg_strip_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_preg_strip_err_modifier_linux_x86_64");       // PHP rejects an unknown modifier (and the removed /e)
 
     emitter.label("__rt_preg_strip_ok_linux_x86_64");
+    emitter.instruction("sub rsp, 48");                                         // spill frame (keeps the call 16-byte aligned) for the registers the memo store clobbers
+    emitter.instruction("mov QWORD PTR [rsp], rax");                            // keep the raw pattern pointer
+    emitter.instruction("mov QWORD PTR [rsp + 8], rdx");                        // keep the raw pattern length
+    emitter.instruction("mov QWORD PTR [rsp + 16], rcx");                       // keep the compile flags
+    emitter.instruction("mov QWORD PTR [rsp + 24], rdi");                       // keep rdi
+    emitter.instruction("mov QWORD PTR [rsp + 32], rsi");                       // keep rsi
+    emitter.instruction("mov r8, rcx");                                         // memo store: compile flags
+    emitter.instruction("mov rdi, rax");                                        // memo store: raw pattern pointer
+    emitter.instruction("mov rsi, rdx");                                        // memo store: raw pattern length
+    emitter.instruction("mov rdx, r13");                                        // memo store: body offset
+    emitter.instruction("mov rcx, r12");                                        // memo store: closing index
+    emitter.instruction("sub rcx, r13");                                        // memo store: body length
+    emitter.bl_c("elephc_pcre2_v1_strip_store");                                // remember this strip for the next call with the same pattern
+    emitter.instruction("mov rax, QWORD PTR [rsp]");                            // restore the raw pattern pointer
+    emitter.instruction("mov rdx, QWORD PTR [rsp + 8]");                        // restore the raw pattern length
+    emitter.instruction("mov rcx, QWORD PTR [rsp + 16]");                       // restore the compile flags
+    emitter.instruction("mov rdi, QWORD PTR [rsp + 24]");                       // restore rdi
+    emitter.instruction("mov rsi, QWORD PTR [rsp + 32]");                       // restore rsi
+    emitter.instruction("add rsp, 48");                                         // release the memo store frame
     emitter.instruction("mov rdx, r12");                                        // body length starts from the closing index
     emitter.instruction("sub rdx, r13");                                        // body length = closing index - body start
     emitter.instruction("add rax, r13");                                        // body pointer = pattern + body start

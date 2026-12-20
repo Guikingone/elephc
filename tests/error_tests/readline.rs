@@ -33,25 +33,20 @@ fn test_readline_arity_errors() {
     }
 }
 
-/// A string parameter rejects an array, and an unknown named argument is refused.
+/// A wrong scalar or an unknown named argument compiles: php raises its `TypeError` / `Error`
+/// when the call runs (asserted by `codegen::argument_errors`).
 #[test]
 fn test_readline_argument_errors() {
-    for (source, expected) in [
-        (
-            "<?php readline_add_history([]);",
-            "Function 'readline_add_history' parameter $prompt expects string",
-        ),
-        (
-            "<?php readline_write_history([]);",
-            "Function 'readline_write_history' parameter $filename expects",
-        ),
-        ("<?php readline(text: 'x');", "Function 'readline' has no parameter $text"),
+    for source in [
+        "<?php readline_add_history([]);",
+        "<?php readline_write_history([]);",
+        "<?php readline(text: 'x');",
     ] {
-        expect_error(source, expected);
+        expect_no_error(source);
     }
 }
 
-/// Under `strict_types` the declared string parameters accept no weak conversion.
+/// Under `strict_types` a weak scalar compiles: php's `TypeError` is raised when the call runs.
 #[test]
 fn test_readline_strict_types_reject_weak_scalars() {
     for source in [
@@ -59,8 +54,7 @@ fn test_readline_strict_types_reject_weak_scalars() {
         "<?php declare(strict_types=1); readline_add_history(1);",
         "<?php declare(strict_types=1); readline_callback_handler_install(1, 'strlen');",
     ] {
-        let error = check_source(source).expect_err("strict readline must reject a weak scalar");
-        assert!(error.contains("declare(strict_types=1)"), "{error}");
+        expect_no_error(source);
     }
 }
 
@@ -68,7 +62,8 @@ fn test_readline_strict_types_reject_weak_scalars() {
 /// prefix.
 #[test]
 fn test_readline_unknown_function_is_undefined() {
-    expect_error("<?php readline(); readline_nope();", "Undefined function: readline_nope");
+    // php's run-time `Error: Call to undefined function readline_nope()`.
+    expect_no_error("<?php readline(); readline_nope();");
 }
 
 /// Valid programs type-check: defaults, named arguments, `null` prompts, untyped

@@ -22,7 +22,7 @@
 
 use crate::parser::ast::{BinOp, CastType, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
-    e_binop, e_bool, e_call, e_cast, e_concat, e_index, e_int, e_not, e_null, e_str, e_ternary,
+    e_array, e_binop, e_bool, e_call, e_cast, e_concat, e_index, e_int, e_not, e_null, e_str, e_ternary,
     e_var, function, php_semantics_declarations, s_assign, s_foreach, s_if, s_return, s_while,
 };
 
@@ -335,6 +335,14 @@ fn decl_fn_fgetcsv_full() -> Stmt {
                     e_binop(ends_with("\n"), BinOp::Or, ends_with("\r")),
                     vec![s_assign("line", e_call("substr", vec![e_var("line"), e_int(0), e_int(-1)]))],
                 )],
+                None,
+            ),
+            // php answers a blank record with `[null]`; the native parser's `array<string>`
+            // result cannot hold the null, so the blank record is answered here.
+            s_if(
+                e_binop(e_var("line"), BinOp::StrictEq, e_str("")),
+                vec![s_return(e_array(vec![e_null()]))],
+                vec![],
                 None,
             ),
             s_return(e_call(

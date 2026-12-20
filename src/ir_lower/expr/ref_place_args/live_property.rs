@@ -43,8 +43,19 @@ pub(in crate::ir_lower::expr) fn lower_unshift_property_reference(
     let place = super::ref_param_place(sig, 0, original)?;
     match &place.kind {
         ExprKind::PropertyAccess { object, property } => {
-            // A receiver whose class is only known at run time keeps the snapshot lowering.
-            let class = super::place_object_class_name(ctx, object)?;
+            // A `mixed` local receiver (a variable some call took by reference) binds the
+            // property cell through the dynamic reference path: the object may be rebound by a
+            // later argument while the cell stays bound first, as in PHP. Any other receiver
+            // whose class is only known at run time keeps the snapshot lowering.
+            let Some(class) = super::place_object_class_name(ctx, object) else {
+                if matches!(object.kind, ExprKind::Variable(_))
+                    && super::static_place_type(ctx, object)
+                        .is_some_and(|ty| ty.codegen_repr() == PhpType::Mixed)
+                {
+                    return Some(bind_alias_and_call(ctx, name, args, expr, place));
+                }
+                return None;
+            };
             let info = ctx.classes.get(class.as_str())?;
             if info.readonly_properties.contains(property) {
                 let owner = info.property_declaring_classes.get(property)
@@ -90,7 +101,9 @@ fn bind_alias_and_call(
     if matches!(place.kind, ExprKind::StaticPropertyAccess { .. }) {
         super::super::property_access::lower_ref_assign_static_property(ctx, &alias, place, place.span);
     } else {
+        let previous = std::mem::replace(&mut ctx.own_dynamic_property_cell, true);
         super::super::property_access::lower_ref_assign_property(ctx, &alias, place, place.span);
+        ctx.own_dynamic_property_cell = previous;
     }
     let variable = Expr::new(ExprKind::Variable(alias.clone()), place.span);
     let mut arguments = args.to_vec();

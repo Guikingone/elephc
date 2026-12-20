@@ -258,7 +258,12 @@ fn bind_property_reference_cell(
                             && info.visible_property(property).is_none()))
             }
         }
-        _ => false,
+        // An `array_unshift` receiver known only at run time, when the property is one every candidate class
+        // promotes to a heap reference cell, hands out a cell the alias must own: the object may
+        // die (`$object = new Other` inside a later argument) while the reference lives on.
+        _ => dynamic_receiver
+            && ctx.own_dynamic_property_cell
+            && owns_dynamic_receiver_cell(ctx, property),
     };
     // An alias of a declared typed property's own cell: later stores of another static type are
     // judged by the cell's typed-reference guard (php's `ZEND_REF_HAS_TYPE_SOURCES`).
@@ -348,6 +353,22 @@ fn bind_property_reference_cell(
         );
     }
     ctx.mark_property_cell_local(target);
+}
+
+/// Reports whether every class that declares `$property` stores it as a heap reference cell the
+/// object owns, so a run-time-selected receiver always yields a cell the alias can retain.
+fn owns_dynamic_receiver_cell(ctx: &LoweringContext<'_, '_>, property: &str) -> bool {
+    let mut declared = false;
+    for info in ctx.classes.values() {
+        if info.visible_property_index(property).is_none() {
+            continue;
+        }
+        if !info.reference_properties.contains(property) {
+            return false;
+        }
+        declared = true;
+    }
+    declared
 }
 
 /// Returns the payload type every class's reference cell for `$property` stores, when they agree.

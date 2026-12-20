@@ -357,11 +357,10 @@ hop_write(function () {});
     );
 }
 
-/// An enum refuses literal and runtime-name writes. The enum case singleton is the one block that
-/// stays live, so a leaked value cell per write would show up as extra live blocks.
+/// An enum refuses literal and runtime-name writes. The enum case singleton is released at exit,
+/// so a leaked value cell per write would show up as live blocks.
 #[test]
 fn test_mixed_receiver_write_refuses_an_enum_receiver() {
-    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 enum RefusedEnum { case One; }
@@ -391,8 +390,8 @@ for ($i = 0; $i < 20; $i++) {
                  Cannot create dynamic property RefusedEnum::$pb\n";
     assert_eq!(out.stdout, round.repeat(20), "stderr: {}", out.stderr);
     assert!(
-        out.stderr.contains("HEAP DEBUG: leak summary: live_blocks=1 "),
-        "expected only the enum singleton to stay live, got: {}",
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected a clean heap after the refused enum writes, got: {}",
         out.stderr
     );
 }

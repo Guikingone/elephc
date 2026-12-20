@@ -2,7 +2,7 @@
 //! Builds static PCRE2 10.47 libraries and the Elephc-owned opaque ABI shim.
 //!
 //! Called from:
-//! - `crate::native_deps::recipe::CuratedRecipes` for PCRE2 recipe revision 16.
+//! - `crate::native_deps::recipe::CuratedRecipes` for PCRE2 recipe revision 18.
 //!
 //! Key details:
 //! - Uses explicit static/PIC/8-bit/Unicode flags and only the two required Make targets.
@@ -39,8 +39,10 @@ pub fn build(request: &RecipeRequest<'_>) -> Result<(), NativeError> {
         "--disable-pcre2-16",
         "--disable-pcre2-32",
         "--enable-unicode",
-        "--disable-jit",
     ]);
+    // JIT is php's default (`pcre.jit=1`). iOS forbids generating code at runtime, so those
+    // targets build the interpreter alone and the shim never asks for JIT there.
+    command.arg(if request.target.is_ios() { "--disable-jit" } else { "--enable-jit" });
     if request.target != Target::detect_host() {
         // `abi`, not `target_tuple`: autoconf feeds --host through config.sub,
         // which rejects the clang triple an Apple cross compiler reports
@@ -77,7 +79,7 @@ fn build_shim(request: &RecipeRequest<'_>, include: &Path, library: &Path) -> Re
     let archive = library.join("libelephc_pcre2_shim.a");
     fs::write(&source, SHIM_SOURCE).map_err(|error| NativeError::io("write embedded PCRE2 shim", &source, error))?;
     let mut compile = request.toolchain.command(&request.toolchain.cc);
-    compile.args(["-fPIC", "-DPCRE2_STATIC", "-I"]).arg(include).arg("-c").arg(&source).arg("-o").arg(&object);
+    compile.args(["-O2", "-fPIC", "-DPCRE2_STATIC", "-I"]).arg(include).arg("-c").arg(&source).arg("-o").arg(&object);
     run_checked(&mut compile, "compile Elephc PCRE2 shim")?;
     let mut archive_command = request.toolchain.command(&request.toolchain.ar);
     archive_command.arg("crs").arg(&archive).arg(&object);
@@ -110,6 +112,13 @@ mod tests {
         assert!(SHIM_SOURCE.contains("PCRE2_EXTENDED"));
         assert!(!SHIM_SOURCE.contains("(?x)"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_free"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_ini_set"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_ini_reset"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_locale_changed"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_pairs_acquire"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_pairs_release"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_lookup"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_store"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_mime_compile"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_mime_match"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_mime_free"));

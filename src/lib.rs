@@ -41,9 +41,7 @@ pub mod throwable_string_prelude;
 /// PHP's builtin `ErrorException`, declared as an AST-built class.
 pub mod parse_ini_prelude;
 pub mod password_prelude;
-pub mod array_edge_prelude;
 pub mod array_gradual_prelude;
-pub mod array_ucompare_prelude;
 pub mod sodium_prelude;
 pub mod teardown;
 pub mod attribute_prelude;
@@ -219,6 +217,7 @@ pub mod php_version;
 pub mod pdo_prelude;
 /// mysqli (MySQL / MariaDB over the elephc_pdo bridge) prelude injection.
 pub mod mysqli_prelude;
+pub mod sqlite3_prelude;
 
 /// Hosting support for real PHP extensions (surface derivation from stubs).
 pub mod php_ext;
