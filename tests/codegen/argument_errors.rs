@@ -144,6 +144,31 @@ t(fn() => ftp_pwd(null));
     );
 }
 
+/// A float stored through a reference to a typed int property reports php's precision-loss
+/// deprecation (instance and static slots alike); an integral float is silent and NaN throws.
+#[test]
+fn test_float_store_through_typed_reference_reports_precision_loss() {
+    let out = compile_and_run(
+        r#"<?php
+set_error_handler(function ($n, $s) { echo "[$n] $s\n"; return true; });
+class P { public int $p = 1; public static int $st = 2; }
+function t(callable $f) { try { $f(); echo "ok\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+t(function () { $s = &P::$st; $s = 2.5; });
+echo P::$st, "\n";
+t(function () { $s = &P::$st; $s = 4.0; });
+echo P::$st, "\n";
+t(function () { $o = new P; $s = &$o->p; $s = -7.9; echo $o->p, "\n"; });
+t(function () { $s = &P::$st; $s = NAN; });
+"#,
+    );
+    assert_eq!(
+        out,
+        "[8192] Implicit conversion from float 2.5 to int loses precision\nok\n2\nok\n4\n\
+         [8192] Implicit conversion from float -7.9 to int loses precision\n-7\nok\n\
+         TypeError: Cannot assign float to reference held by property P::$st of type int\n"
+    );
+}
+
 /// php binds a parameter in the method that runs: an override widening `array` to `mixed`
 /// (instance, `static::` and interface dispatch) accepts the value its ancestor would refuse.
 #[test]
