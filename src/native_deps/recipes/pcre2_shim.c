@@ -192,6 +192,7 @@ typedef struct elephc_pcre2_v1_entry {
     uint32_t capture_count;
     size_t bytes;
     int refs;              /* the cache's own reference plus one per live handle (atomic) */
+    pcre2_match_data *spare; /* one idle match-data block, lent to the next handle (atomic swap) */
 } elephc_pcre2_v1_entry;
 
 typedef struct elephc_pcre2_v1_handle {
@@ -242,6 +243,9 @@ static pthread_once_t elephc_pcre2_v1_exit_once = PTHREAD_ONCE_INIT;
 /* Drops one reference; the last one frees the compiled code and the key. */
 static void elephc_pcre2_v1_entry_unref(elephc_pcre2_v1_entry *entry) {
     if (__atomic_sub_fetch(&entry->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        if (entry->spare != NULL) {
+            pcre2_match_data_free(entry->spare);
+        }
         pcre2_code_free(entry->code);
         free(entry->pattern);
         free(entry->locale);
@@ -249,22 +253,35 @@ static void elephc_pcre2_v1_entry_unref(elephc_pcre2_v1_entry *entry) {
     }
 }
 
-/* FNV-1a over the pattern bytes, the flags and the locale identity. */
-static uint64_t elephc_pcre2_v1_cache_hash(const char *pattern, size_t length, uint32_t cflags, const char *locale) {
-    uint64_t hash = 0xcbf29ce484222325ULL;
-    size_t index;
+/* Mixes one 64-bit word into a running hash (a multiply and an xor-shift: full avalanche on the
+ * high bits is not needed, the table masks the low ones after a final fold). */
+static inline uint64_t elephc_pcre2_v1_mix(uint64_t hash, uint64_t word) {
+    hash = (hash ^ word) * 0x9e3779b97f4a7c15ULL;
+    return hash ^ (hash >> 29);
+}
 
-    for (index = 0; index < length; ++index) {
-        hash = (hash ^ (unsigned char)pattern[index]) * 0x100000001b3ULL;
+/* Hash of the pattern bytes, the flags and the locale identity. It reads the pattern a word at a
+ * time and covers every byte, so patterns differing anywhere land in different chains. */
+static uint64_t elephc_pcre2_v1_cache_hash(const char *pattern, size_t length, uint32_t cflags, const char *locale) {
+    uint64_t hash = 0xcbf29ce484222325ULL ^ ((uint64_t)length << 32) ^ cflags;
+    size_t index = 0;
+
+    for (; index + 8U <= length; index += 8U) {
+        uint64_t word;
+        memcpy(&word, pattern + index, 8U);
+        hash = elephc_pcre2_v1_mix(hash, word);
     }
-    hash = (hash ^ cflags) * 0x100000001b3ULL;
+    if (index < length) {
+        uint64_t word = 0;
+        memcpy(&word, pattern + index, length - index);
+        hash = elephc_pcre2_v1_mix(hash, word);
+    }
     if (locale != NULL) {
         for (index = 0; locale[index] != '\0'; ++index) {
-            hash = (hash ^ (unsigned char)locale[index]) * 0x100000001b3ULL;
+            hash = elephc_pcre2_v1_mix(hash, (unsigned char)locale[index]);
         }
-        hash = (hash ^ 0xffU) * 0x100000001b3ULL;
     }
-    return hash;
+    return hash ^ (hash >> 32);
 }
 
 /* Detaches an entry from its bucket chain and the LRU list and drops the cache's reference. */
@@ -499,19 +516,57 @@ static int32_t elephc_pcre2_v1_error_from_match(int rc) {
     return 1;
 }
 
+/* Idle handle structs, reused by the next compile on the thread (a handle is a few dozen bytes
+   but one is built and freed per preg_* call). Bounded; handles freed on another thread are
+   simply pushed onto that thread's list. */
+#define ELEPHC_PCRE2_HANDLE_POOL 16
+static ELEPHC_TLS elephc_pcre2_v1_handle *elephc_pcre2_v1_handle_pool[ELEPHC_PCRE2_HANDLE_POOL];
+static ELEPHC_TLS int elephc_pcre2_v1_handle_pool_count = 0;
+
+/* Takes a zeroed handle from the pool, or allocates one. */
+static elephc_pcre2_v1_handle *elephc_pcre2_v1_handle_new(void) {
+    if (elephc_pcre2_v1_handle_pool_count > 0) {
+        elephc_pcre2_v1_handle *handle = elephc_pcre2_v1_handle_pool[--elephc_pcre2_v1_handle_pool_count];
+        memset(handle, 0, sizeof(*handle));
+        return handle;
+    }
+    return (elephc_pcre2_v1_handle *)calloc(1, sizeof(elephc_pcre2_v1_handle));
+}
+
+/* Returns a handle struct to the pool, or frees it when the pool is full. */
+static void elephc_pcre2_v1_handle_drop(elephc_pcre2_v1_handle *handle) {
+    if (elephc_pcre2_v1_handle_pool_count < ELEPHC_PCRE2_HANDLE_POOL) {
+        elephc_pcre2_v1_handle_pool[elephc_pcre2_v1_handle_pool_count++] = handle;
+    } else {
+        free(handle);
+    }
+}
+
 /* Frees a handle and its match data, and its compiled pattern unless a cache entry holds it
-   (the entry's reference is dropped instead). */
+   (the entry's reference is dropped instead). The match data goes back to the entry's spare slot
+   when that is empty, so the next preg_* call on the pattern allocates nothing. */
 static void elephc_pcre2_v1_release(elephc_pcre2_v1_handle *handle) {
+    pcre2_match_data *match_data = (pcre2_match_data *)handle->regex.re_match_data;
+
     if (handle->owns_code) {
-        pcre2_match_data_free((pcre2_match_data *)handle->regex.re_match_data);
+        pcre2_match_data_free(match_data);
         pcre2_code_free((pcre2_code *)handle->regex.re_pcre2_code);
     } else {
-        pcre2_match_data_free((pcre2_match_data *)handle->regex.re_match_data);
+        pcre2_match_data *expected = NULL;
+
+        if (handle->entry != NULL
+            && __atomic_compare_exchange_n(&handle->entry->spare, &expected, match_data, 0,
+                                           __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            match_data = NULL;
+        }
+        if (match_data != NULL) {
+            pcre2_match_data_free(match_data);
+        }
         if (handle->entry != NULL) {
             elephc_pcre2_v1_entry_unref(handle->entry);
         }
     }
-    free(handle);
+    elephc_pcre2_v1_handle_drop(handle);
 }
 
 int32_t elephc_pcre2_v1_last_error(void) {
@@ -680,7 +735,7 @@ static int32_t elephc_pcre2_v1_build(
     int errorcode = 0;
     PCRE2_SIZE erroffset = 0;
 
-    handle = (elephc_pcre2_v1_handle *)calloc(1, sizeof(*handle));
+    handle = elephc_pcre2_v1_handle_new();
     if (handle == NULL) {
         return (int32_t)REG_ESPACE;
     }
@@ -699,7 +754,6 @@ static int32_t elephc_pcre2_v1_build(
        pcre2_regfree() already expect keeps every previously-supported
        modifier's target PCRE2_* option identical to what pcre2_regcomp() set,
        while adding the four PHP modifiers Symfony's compiled routes need. */
-    native_options = elephc_pcre2_native_options(cflags, &extra_options);
     locale = elephc_pcre2_v1_locale_identity();
     entry = elephc_pcre2_v1_cache_find((const char *)pattern, length, cflags, locale);
     if (entry != NULL) {
@@ -707,9 +761,10 @@ static int32_t elephc_pcre2_v1_build(
         capture_count = entry->capture_count;
         handle->entry = entry;
     } else {
+        native_options = elephc_pcre2_native_options(cflags, &extra_options);
         code = elephc_pcre2_compile_locale(pattern, (PCRE2_SIZE)length, native_options, extra_options, &errorcode, &erroffset);
         if (code == NULL) {
-            free(handle);
+            elephc_pcre2_v1_handle_drop(handle);
             elephc_pcre2_v1_error = 1;
             elephc_pcre2_v1_compile_failed = 1;
             elephc_pcre2_v1_failure_kind = 0;
@@ -720,7 +775,7 @@ static int32_t elephc_pcre2_v1_build(
         if (pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &capture_count) != 0
             || capture_count == UINT32_MAX) {
             pcre2_code_free(code);
-            free(handle);
+            elephc_pcre2_v1_handle_drop(handle);
             return (int32_t)REG_ESPACE;
         }
         elephc_pcre2_v1_jit_compile(code);
@@ -731,14 +786,21 @@ static int32_t elephc_pcre2_v1_build(
             handle->owns_code = 1;
         }
     }
-    match_data = pcre2_match_data_create_from_pattern(code, NULL);
+    match_data = NULL;
+    if (handle->entry != NULL) {
+        /* Borrow the idle match data the last handle on this pattern left behind. */
+        match_data = __atomic_exchange_n(&handle->entry->spare, NULL, __ATOMIC_ACQ_REL);
+    }
+    if (match_data == NULL) {
+        match_data = pcre2_match_data_create_from_pattern(code, NULL);
+    }
     if (match_data == NULL) {
         if (handle->owns_code) {
             pcre2_code_free(code);
         } else if (handle->entry != NULL) {
             elephc_pcre2_v1_entry_unref(handle->entry);
         }
-        free(handle);
+        elephc_pcre2_v1_handle_drop(handle);
         return (int32_t)REG_ESPACE;
     }
 
