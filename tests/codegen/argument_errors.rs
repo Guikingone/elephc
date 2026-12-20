@@ -121,6 +121,29 @@ try { $g(); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[
     );
 }
 
+/// ftp functions check `$ftp` before their other arguments, left to right like php.
+#[test]
+fn test_ftp_argument_type_errors_are_checked_left_to_right() {
+    let out = compile_and_run(
+        r#"<?php
+function t(callable $c) { try { $c(); echo "ok\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+t(fn() => ftp_chdir(false, []));
+t(fn() => ftp_chmod(false, '0644', 'f'));
+t(fn() => ftp_login(false, [], 1));
+t(fn() => ftp_rename(1, [], []));
+t(fn() => ftp_pwd(null));
+"#,
+    );
+    assert_eq!(
+        out,
+        "TypeError: ftp_chdir(): Argument #1 ($ftp) must be of type FTP\\Connection, false given\n\
+         TypeError: ftp_chmod(): Argument #1 ($ftp) must be of type FTP\\Connection, false given\n\
+         TypeError: ftp_login(): Argument #1 ($ftp) must be of type FTP\\Connection, false given\n\
+         TypeError: ftp_rename(): Argument #1 ($ftp) must be of type FTP\\Connection, int given\n\
+         TypeError: ftp_pwd(): Argument #1 ($ftp) must be of type FTP\\Connection, null given\n"
+    );
+}
+
 /// php binds a parameter in the method that runs: an override widening `array` to `mixed`
 /// (instance, `static::` and interface dispatch) accepts the value its ancestor would refuse.
 #[test]
