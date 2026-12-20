@@ -72,7 +72,7 @@ pub(super) fn lower_definite_argument_mismatch(
     // php binds the parameter inside the callee, so the error carries the callee's frame.
     if let (Some(decl), ExprKind::FunctionCall { .. }) = (callee_decl, &expr.kind) {
         if let Some(thrown) = lower_through_callee_frame(ctx, expr, args, &message, decl) {
-            return Some(thrown);
+            return Some(object_result_placeholder(ctx, expr, thrown));
         }
     }
     if let Some(receiver) = receiver {
@@ -100,28 +100,43 @@ pub(super) fn lower_definite_argument_mismatch(
         &message,
         expr.span,
     );
-    // A `new` expression is consumed as an object of its class (returned, stored, passed on), and
-    // the consumers convert from the value's declared type; a void placeholder has no such
-    // conversion. The null pointer is never reached -- the throw above leaves first.
-    if let ExprKind::NewObject { class_name, .. } = &expr.kind {
-        let object_type = PhpType::Object(class_name.as_str().trim_start_matches('\\').to_string());
-        let ir_type = IrType::from_php(&object_type);
-        let placeholder = ctx
-            .builder
-            .emit_with_effects(
-                Op::ConstNull,
-                Vec::new(),
-                None,
-                ir_type,
-                object_type,
-                Ownership::Borrowed,
-                Op::ConstNull.default_effects(),
-                Some(expr.span),
-            )
-            .expect("const_null produces a value");
-        return Some(LoweredValue { value: placeholder, ir_type });
-    }
-    Some(thrown)
+    Some(object_result_placeholder(ctx, expr, thrown))
+}
+
+/// A `new` expression or a function returning an object is consumed as that object (returned,
+/// stored, passed on), and the consumers convert from the value's declared type; a void
+/// placeholder has no such conversion. Returns a typed null placeholder for those calls and
+/// `thrown` for the rest; the placeholder is never reached -- the throw before it leaves first.
+fn object_result_placeholder(ctx: &mut LoweringContext<'_, '_>, expr: &Expr, thrown: LoweredValue) -> LoweredValue {
+    let placeholder_class = match &expr.kind {
+        ExprKind::NewObject { class_name, .. } => Some(class_name.as_str().trim_start_matches('\\').to_string()),
+        ExprKind::FunctionCall { name, .. } => {
+            match super::call_return_types::call_return_type(ctx, name.as_str().trim_start_matches('\\'), &[]) {
+                PhpType::Object(class) => Some(class),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let Some(class_name) = placeholder_class else {
+        return thrown;
+    };
+    let object_type = PhpType::Object(class_name);
+    let ir_type = IrType::from_php(&object_type);
+    let placeholder = ctx
+        .builder
+        .emit_with_effects(
+            Op::ConstNull,
+            Vec::new(),
+            None,
+            ir_type,
+            object_type,
+            Ownership::Borrowed,
+            Op::ConstNull.default_effects(),
+            Some(expr.span),
+        )
+        .expect("const_null produces a value");
+    LoweredValue { value: placeholder, ir_type }
 }
 
 /// Names the file the call was written in: the entry script's path for the root source, or the

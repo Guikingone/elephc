@@ -100,6 +100,27 @@ echo P::$st, "\n";
     );
 }
 
+/// A call whose argument can never bind still yields the declared object type, so an arrow
+/// function (or closure) returning it compiles and the callee's `TypeError` surfaces when it runs.
+#[test]
+fn test_definite_mismatch_in_object_returning_call_inside_a_closure() {
+    let out = compile_and_run(
+        r#"<?php
+class Foo { public function __construct(public int $x = 1) {} }
+function mk(int $x): Foo { return new Foo($x); }
+$f = fn() => mk([]);
+try { $f(); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
+$g = function (): Foo { return mk("abc"); };
+try { $g(); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "mk(): Argument #1 ($x) must be of type int, array given\n\
+         mk(): Argument #1 ($x) must be of type int, string given\n"
+    );
+}
+
 /// php binds a parameter in the method that runs: an override widening `array` to `mixed`
 /// (instance, `static::` and interface dispatch) accepts the value its ancestor would refuse.
 #[test]
