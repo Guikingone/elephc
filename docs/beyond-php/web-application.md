@@ -190,6 +190,24 @@ Retaining an ever-growing request history consumes memory intentionally;
 bounded caches should replace or remove old values. Raw pointers and
 extern-owned storage keep their existing explicit ownership requirements.
 
+## Symfony applications (`symfony/runtime`)
+
+An unmodified Symfony front controller needs no `Elephc\Web\Worker::register()` call. Its
+`vendor/autoload_runtime.php` ends with `exit($runtime->getRunner($app)->run())`. Under
+`--web --web-lifecycle=application`, when the program declares or names
+`Symfony\Component\Runtime\RunnerInterface`, elephc rewrites the `run()` method of every class
+implementing that interface:
+
+- During the bootstrap, `run()` does not execute. The runner is registered as the worker's
+  application, the bootstrap commits at that point, and `run()` returns `0`, so the `exit(0)`
+  that follows leaves a committed worker instead of a failed bootstrap.
+- For each request the worker calls the retained runner's `run()` (for `HttpKernelRunner`:
+  `Request::createFromGlobals()`, `handle()`, `send()`, `terminate()`) on a kernel that stays
+  booted. Superglobals, output buffers and headers are fresh per request, an escaping exception
+  answers 500 and the next request is served normally.
+- `Worker::register()` keeps working; a runner never replaces an application that already
+  registered. Programs without `RunnerInterface`, and the request lifecycle, get no extra code.
+
 ## Failure, shutdown, and recycling
 
 - An uncaught PHP `Throwable` produces a 500 before response commitment, or

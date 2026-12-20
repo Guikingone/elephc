@@ -1032,6 +1032,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             },
         )
     };
+    // A symfony/runtime runner in an application worker becomes the request handler; gated on
+    // `RunnerInterface` being declared, named, or reached through the autoloader.
+    let ast = if web_application
+        && (autoloaded("runner_interface")
+            || web_prelude::runner_worker::program_uses_runner_interface(&ast))
+    {
+        web_prelude::runner_worker::inject(ast)
+    } else {
+        ast
+    };
     timings.record_since("web-prelude", phase_started);
     // The web bootstrap calls `parse_str()` for `$_GET` and `$_POST`; the early injection ran
     // before that call existed.
@@ -1629,6 +1639,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     decl_trace("after manifest-bake", &ast);
 
     let ast = if web_application {
+        let ast = web_prelude::runner_worker::intercept_runs(ast);
         web_prelude::application::wrap_bootstrap(ast)
     } else { ast };
 

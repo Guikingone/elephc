@@ -174,12 +174,17 @@ pub fn wrap_bootstrap(program: Program) -> Program {
     }
     executable.insert(0, s_expr(e_static_call("Elephc\\Web\\Worker", "beginBootstrap", vec![])));
     executable.insert(0, s_expr(e_call("__elephc_web_application_bootstrap_prepare", vec![])));
-    executable.push(s_expr(e_call("elephc_web_application_commit_bootstrap", vec![])));
-    executable.push(s_expr(e_static_call("Elephc\\Web\\Worker", "completeBootstrap", vec![])));
-    executable.push(s_expr(e_call("elephc_web_application_cache_roots", vec![])));
-    // Capture the boot-time `$_ENV` (entry `putenv()` calls included) as the shared
-    // per-request template, so `__elephc_web_prepare_request` restores it copy-on-write.
-    executable.push(s_expr(e_call("elephc_web_env_capture", vec![])));
+    if super::runner_worker::is_injected(&declarations) {
+        // A runner may already have committed (its `exit` skips this tail): the function is idempotent.
+        executable.push(s_expr(e_call(super::runner_worker::COMMIT, vec![])));
+    } else {
+        executable.push(s_expr(e_call("elephc_web_application_commit_bootstrap", vec![])));
+        executable.push(s_expr(e_static_call("Elephc\\Web\\Worker", "completeBootstrap", vec![])));
+        executable.push(s_expr(e_call("elephc_web_application_cache_roots", vec![])));
+        // Capture the boot-time `$_ENV` (entry `putenv()` calls included) as the shared
+        // per-request template, so `__elephc_web_prepare_request` restores it copy-on-write.
+        executable.push(s_expr(e_call("elephc_web_env_capture", vec![])));
+    }
     let mut wrapper: Stmt = crate::name_resolver::resolve(vec![super::web_wrap_stmt()])
         .expect("global application exception boundary").remove(0);
     let StmtKind::Try { try_body, catches, .. } = &mut wrapper.kind else { unreachable!() };

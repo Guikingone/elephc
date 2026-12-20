@@ -37,6 +37,9 @@ mod coroutines;
 #[path = "application_extern_callbacks.rs"]
 mod extern_callbacks;
 
+#[path = "application_runner.rs"]
+mod runner;
+
 /// Removes only this test's fixture tree after the server guard has stopped.
 struct Fixture(PathBuf);
 

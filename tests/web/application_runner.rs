@@ -1,0 +1,126 @@
+//! Purpose:
+//! End-to-end tests for serving a symfony/runtime `RunnerInterface` runner as the application
+//! worker's request handler under `--web-lifecycle=application`.
+//!
+//! Called from:
+//! - `tests/web/application.rs` through the web integration harness.
+//!
+//! Key details:
+//! - The fixture mirrors the tail of symfony/runtime's `autoload_runtime.php`:
+//!   `exit($runtime->getRunner($app)->run())`, over a stand-in `RunnerInterface` and runner.
+//! - One compile serves every scenario by path.
+
+use super::*;
+
+/// Stand-ins for the runner interface, a kernel and an `HttpKernelRunner`-shaped runner.
+const FAKES: &str = r#"<?php
+namespace Symfony\Component\Runtime {
+    interface RunnerInterface { public function run(): int; }
+}
+namespace App {
+    final class Kernel {
+        public int $served = 0;
+        public function __construct() { file_put_contents('__LOG__', 'boot:' . getmypid() . "\n", FILE_APPEND); }
+        public function handle(): string {
+            $this->served++;
+            if (isset($_GET['fail'])) { throw new \RuntimeException('kernel failure'); }
+            $body = file_get_contents('php://input');
+            $answer = 'pid=' . getmypid() . ' served=' . $this->served . ' q=' . ($_GET['q'] ?? '-')
+                . ' body=' . strlen($body) . ' leak=' . ($_GET['leak'] ?? '-');
+            $_GET['leak'] = 'stale';
+            return $answer;
+        }
+        public function shutdown(): void { file_put_contents('__LOG__', "shutdown\n", FILE_APPEND); }
+    }
+    final class KernelRunner implements \Symfony\Component\Runtime\RunnerInterface {
+        public function __construct(private Kernel $kernel) {}
+        public function run(): int {
+            file_put_contents('__LOG__', "run\n", FILE_APPEND);
+            echo $this->kernel->handle();
+            return 0;
+        }
+    }
+}
+"#;
+
+/// The front controller tail, with `__TAIL__` standing for what follows the `run()` call.
+const FRONT: &str = r#"<?php
+require __DIR__ . '/fakes.php';
+$kernel = new \App\Kernel();
+$runner = new \App\KernelRunner($kernel);
+__TAIL__
+"#;
+
+/// Compiles the fixture with the given tail statement.
+fn compile_front(fixture: &Fixture, tail: &str) -> PathBuf {
+    let log = fixture.0.join("lifecycle.log").to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
+    fs::write(fixture.0.join("fakes.php"), FAKES.replace("__LOG__", &log)).unwrap();
+    application(fixture, &FRONT.replace("__TAIL__", tail))
+}
+
+/// Reads the fixture's lifecycle log lines.
+fn log_lines(fixture: &Fixture) -> Vec<String> {
+    fs::read_to_string(fixture.0.join("lifecycle.log")).unwrap().lines().map(str::to_string).collect()
+}
+
+/// The runner is retained at bootstrap, serves every request with persistent state and fresh
+/// superglobals, an escaping exception answers 500 without ending the worker, and the entry's
+/// trailing `exit` commits the bootstrap instead of killing the worker.
+#[test]
+fn runner_serves_requests_after_exit_in_bootstrap() {
+    let fixture = Fixture(make_test_dir("web_application_runner"));
+    let binary = compile_front(&fixture, "exit($runner->run());");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let mut server = spawn_server(&binary, &addr, "1");
+    let first = body(&addr, "/?q=one");
+    let (pid, rest) = first.split_once(" served=").expect("first response");
+    assert_eq!(rest, "1 q=one body=0 leak=-", "the bootstrap must not have served a request");
+    assert_eq!(body(&addr, "/?q=two"), format!("{pid} served=2 q=two body=0 leak=-"));
+    let posted = http_request(&addr, "POST", "/?q=post", &[("Content-Type", "text/plain")], "twelve-bytes");
+    assert!(posted.starts_with("HTTP/1.1 200"), "{posted}");
+    assert_eq!(raw_response_body(&posted).trim(), format!("{pid} served=3 q=post body=12 leak=-"));
+    let failed = http_get(&addr, "/?fail=1");
+    assert!(failed.starts_with("HTTP/1.1 500"), "{failed}");
+    assert_eq!(body(&addr, "/?q=after"), format!("{pid} served=5 q=after body=0 leak=-"));
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let log = log_lines(&fixture);
+    assert_eq!(log.iter().filter(|line| line.starts_with("boot:")).count(), 1, "{log:?}");
+    assert_eq!(log.iter().filter(|line| *line == "run").count(), 5, "{log:?}");
+}
+
+/// Code after `run()` still executes in the bootstrap, and the commit happens exactly once.
+#[test]
+fn runner_registration_without_exit_still_commits_once() {
+    let fixture = Fixture(make_test_dir("web_application_runner_no_exit"));
+    let tail = "$code = $runner->run(); file_put_contents(__DIR__ . '/lifecycle.log', 'after:' . $code . \"\\n\", FILE_APPEND);";
+    let binary = compile_front(&fixture, tail);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let mut server = spawn_server(&binary, &addr, "1");
+    assert!(body(&addr, "/?q=x").contains(" served=1 q=x "));
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let log = log_lines(&fixture);
+    assert!(log.contains(&"after:0".to_string()), "{log:?}");
+    assert_eq!(log.iter().filter(|line| *line == "run").count(), 1, "{log:?}");
+}
+
+/// A program without a runner interface gets no interception declaration.
+#[test]
+fn program_without_runner_interface_gets_no_interception() {
+    let fixture = Fixture(make_test_dir("web_application_no_runner"));
+    let source = r#"<?php
+class App implements Elephc\Web\WorkerApplication {
+    public function run(): int { return 7; }
+    public function handle(Elephc\Web\Request $request): void {
+        echo class_exists('Elephc\\Web\\RunnerApplication', false) ? 'present' : 'absent', ':', $this->run();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new App());
+"#;
+    let binary = application(&fixture, source);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert_eq!(body(&addr, "/"), "absent:7");
+}
