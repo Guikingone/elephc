@@ -487,6 +487,73 @@ static pcre2_match_context *elephc_pcre2_v1_context(void) {
     return elephc_pcre2_v1_match_context;
 }
 
+/* Memo of delimiter-stripped patterns, so the runtime's byte-by-byte delimiter and modifier scan
+ * (`__rt_preg_strip`) runs once per distinct pattern string instead of once per preg_* call.
+ *
+ * Per thread, direct-mapped by a cheap hash of the length and the first and last eight bytes,
+ * and every hit is verified against a stored copy of the whole pattern, so a stale pointer or a
+ * mutated buffer can never serve a wrong result. Only successful strips are stored: a rejected
+ * pattern records php's reason in the shim on every call and must keep doing so. Patterns longer
+ * than ELEPHC_PCRE2_STRIP_MAX are not memoized. */
+#define ELEPHC_PCRE2_STRIP_SLOTS 16U
+#define ELEPHC_PCRE2_STRIP_MAX 512U
+
+typedef struct elephc_pcre2_v1_strip_slot {
+    uint32_t length;       /* 0 = empty */
+    uint32_t body_offset;
+    uint32_t body_length;
+    uint64_t flags;
+    uint8_t raw[ELEPHC_PCRE2_STRIP_MAX];
+} elephc_pcre2_v1_strip_slot;
+
+static ELEPHC_TLS elephc_pcre2_v1_strip_slot elephc_pcre2_v1_strip_memo[ELEPHC_PCRE2_STRIP_SLOTS];
+
+static inline size_t elephc_pcre2_v1_strip_index(const uint8_t *raw, size_t length) {
+    uint64_t head = 0;
+    uint64_t tail = 0;
+    uint64_t hash;
+
+    memcpy(&head, raw, length < 8U ? length : 8U);
+    memcpy(&tail, raw + (length < 8U ? 0U : length - 8U), length < 8U ? length : 8U);
+    hash = elephc_pcre2_v1_mix(elephc_pcre2_v1_mix((uint64_t)length, head), tail);
+    return (size_t)((hash >> 32) & (ELEPHC_PCRE2_STRIP_SLOTS - 1U));
+}
+
+/* Looks a raw pattern up. On a hit writes {body offset, body length, compile flags} to `out` and
+ * returns 1; returns 0 on a miss. */
+int32_t elephc_pcre2_v1_strip_lookup(const uint8_t *raw, uint64_t length, uint64_t *out) {
+    const elephc_pcre2_v1_strip_slot *slot;
+
+    if (raw == NULL || length == 0U || length > ELEPHC_PCRE2_STRIP_MAX) {
+        return 0;
+    }
+    slot = &elephc_pcre2_v1_strip_memo[elephc_pcre2_v1_strip_index(raw, (size_t)length)];
+    if (slot->length != (uint32_t)length || memcmp(slot->raw, raw, (size_t)length) != 0) {
+        return 0;
+    }
+    out[0] = slot->body_offset;
+    out[1] = slot->body_length;
+    out[2] = slot->flags;
+    return 1;
+}
+
+/* Remembers the strip of one raw pattern (offset and length of the body inside it, and flags). */
+void elephc_pcre2_v1_strip_store(
+    const uint8_t *raw, uint64_t length, uint64_t body_offset, uint64_t body_length, uint64_t flags
+) {
+    elephc_pcre2_v1_strip_slot *slot;
+
+    if (raw == NULL || length == 0U || length > ELEPHC_PCRE2_STRIP_MAX) {
+        return;
+    }
+    slot = &elephc_pcre2_v1_strip_memo[elephc_pcre2_v1_strip_index(raw, (size_t)length)];
+    memcpy(slot->raw, raw, (size_t)length);
+    slot->length = (uint32_t)length;
+    slot->body_offset = (uint32_t)body_offset;
+    slot->body_length = (uint32_t)body_length;
+    slot->flags = flags;
+}
+
 /* php's preg_last_error() code for the most recent compile or match: 0 none, 1 internal,
    2 backtrack limit, 3 recursion limit, 4 bad UTF-8, 5 bad UTF-8 offset. A match on a subject
    that is not valid UTF-8 under /u fails in PCRE2 itself; the runtime helpers read that as

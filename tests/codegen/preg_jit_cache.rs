@@ -30,3 +30,10 @@ fn test_preg_cache_key_includes_the_ctype_locale() {
     }
     assert_eq!(out, include_str!("../fixtures/preg_jit/locale_key.stdout"));
 }
+
+/// The delimiter-strip memo serves only identical patterns and never memoizes a rejected one.
+#[test]
+fn test_preg_strip_memo_matches_php() {
+    let out = compile_and_run(include_str!("../fixtures/preg_jit/strip_memo.php"));
+    assert_eq!(out, include_str!("../fixtures/preg_jit/strip_memo.stdout"));
+}
