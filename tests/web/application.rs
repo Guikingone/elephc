@@ -13,6 +13,9 @@ use super::*;
 #[path = "application_review.rs"]
 mod review;
 
+#[path = "application_prepare_reset.rs"]
+mod prepare_reset;
+
 #[path = "application_gc.rs"]
 mod gc;
 

@@ -90,6 +90,10 @@ extern "C" {
     fn elephc_icu_intl_data_version(buffer: *mut c_char, capacity: u64, needed: *mut u64) -> i32;
     /// Clears the calling thread's per-request shim state (default locale, last error text).
     fn elephc_icu_intl_request_reset();
+    /// Sets the calling thread's default locale from a NUL-terminated string.
+    fn elephc_icu_intl_locale_set_default(locale: *const c_char);
+    /// Copies the calling thread's effective default locale into `buffer`.
+    fn elephc_icu_intl_locale_get_default(buffer: *mut c_char, capacity: u64, needed: *mut u64) -> i32;
 }
 
 /// Converts one shim result, fetching the cached full payload when the fixed buffer overflowed.
@@ -405,6 +409,29 @@ pub extern "C" fn elephc_intl_request_reset() {
     reset_static_error();
     // SAFETY: the shim call takes no arguments and only touches the calling thread's state.
     unsafe { elephc_icu_intl_request_reset() };
+}
+
+/// `locale_set_default()` / `Locale::setDefault()` without the generic hex payload round trip.
+///
+/// # Safety
+/// `locale` must be a NUL-terminated string supplied by generated code (the caller rejects a
+/// PHP string holding a NUL byte before it gets here, as php's ValueError does).
+#[no_mangle]
+pub unsafe extern "C" fn elephc_intl_locale_set_default(locale: *const c_char) -> i64 {
+    reset_static_error();
+    // SAFETY: the shim copies the string before returning.
+    unsafe { elephc_icu_intl_locale_set_default(locale) };
+    1
+}
+
+/// `locale_get_default()` / `Locale::getDefault()` without the generic hex payload round trip.
+#[no_mangle]
+pub extern "C" fn elephc_intl_locale_get_default() -> *const c_char {
+    reset_static_error();
+    stash(copy_string(|buffer, capacity, needed| {
+        // SAFETY: buffer/capacity/needed obey the shim's output contract.
+        unsafe { elephc_icu_intl_locale_get_default(buffer, capacity, needed) }
+    }))
 }
 
 /// Returns the number of live Intl handles.

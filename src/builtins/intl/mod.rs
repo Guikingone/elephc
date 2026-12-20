@@ -19,7 +19,6 @@ use crate::builtins::semantics::{
 };
 use crate::ir::{Effects, Immediate, Op};
 use crate::errors::CompileError;
-use crate::parser::ast::ExprKind;
 use crate::builtins::spec::BuiltinCheckCtx;
 use crate::types::PhpType;
 
@@ -76,31 +75,9 @@ mod normalizer_normalize;
 mod resourcebundle_locales;
 mod transliterator_list_ids;
 
-/// Rejects a literal NUL byte in a `locale_*` string argument, matching PHP's ValueError.
+/// Types an Intl call from its declared signature. A NUL byte in a `locale_*` string argument
+/// is a runtime `ValueError` (as in PHP), raised by the lowered helper, not a compile error.
 fn intl_check(cx: &mut BuiltinCheckCtx<'_>) -> Result<PhpType, CompileError> {
-    if cx.name.starts_with("locale_") {
-        for (index, arg) in cx.args.iter().enumerate() {
-            let ExprKind::StringLiteral(value) = &arg.kind else {
-                continue;
-            };
-            if !value.contains('\0') {
-                continue;
-            }
-            let parameter = elephc_builtin_contract::lookup(cx.name)
-                .and_then(|contract| contract.params.get(index))
-                .map(|param| param.name)
-                .unwrap_or("locale");
-            return Err(CompileError::new(
-                arg.span,
-                &format!(
-                    "{}(): Argument #{} (${}) must not contain any null bytes",
-                    cx.name,
-                    index + 1,
-                    parameter,
-                ),
-            ));
-        }
-    }
     Ok(crate::types::signatures::builtin_call_sig(cx.name)
         .map(|signature| signature.return_type)
         .unwrap_or(PhpType::Mixed))
@@ -137,6 +114,15 @@ fn lower_intl_builtin(
     ctx: &mut dyn BuiltinLoweringContext,
     call: &NormalizedBuiltinCall<'_>,
 ) -> Result<LoweredBuiltinValue, BuiltinLoweringError> {
+    // The default-locale pair has a dedicated C-string bridge entry (no payload encoding).
+    if matches!(call.name, "locale_set_default" | "locale_get_default") {
+        let (helper, result_type) = if call.name == "locale_set_default" {
+            ("__elephc_intl_locale_set_default", PhpType::Bool)
+        } else {
+            ("__elephc_intl_locale_get_default", PhpType::Str)
+        };
+        return Ok(ctx.emit_user_call(helper, call.operands.to_vec(), result_type, Some(call.span)));
+    }
     let (family, helper, result_type) = intl_family_and_helper(call.name, call.result_type);
     let family = ctx.intern_string(family);
     let family = ctx.emit_value(
