@@ -60,7 +60,10 @@ impl IrPass for BorrowedReceiverRoots {
             let Some(value) = function.value(rooted) else { continue; };
             let ValueDef::Instruction { inst: acquire_id, .. } = value.def else { continue; };
             let Some(acquire) = function.instruction(acquire_id) else { continue; };
-            if acquire.op != Op::Acquire || acquire.immediate.is_some()
+            // The lifetime-pin marker (`Bool(true)`) only guards a may-alias STRING view of the
+            // lease; an object receiver, used solely as a method receiver, has no such view.
+            if acquire.op != Op::Acquire
+                || !matches!(acquire.immediate, None | Some(Immediate::Bool(true)))
                 || !matches!(value.php_type, PhpType::Object(_))
             { continue; }
             let Some(&source) = acquire.operands.first() else { continue; };
