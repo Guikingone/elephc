@@ -104,6 +104,8 @@ mod nullable_array_read_owners;
 mod nominal_return;
 #[path = "runtime_gc/throwable_layout.rs"]
 mod throwable_layout;
+#[path = "runtime_gc/cleanup_idle_hooks.rs"]
+mod cleanup_idle_hooks;
 #[path = "runtime_gc/eval_assignment.rs"]
 mod eval_assignment;
 #[path = "runtime_gc/eval_globals.rs"]
