@@ -106,9 +106,10 @@ pub(crate) fn release_request_statics_at_exit() {
     let old = REQUEST_STATICS
         .with(|statics| std::mem::replace(&mut *statics.borrow_mut(), RequestStatics::new()));
     let RequestStatics { scope, properties, .. } = old;
-    let _ = crate::runtime_hooks::release::release_native_cells(properties.into_values(), None);
+    // php destroys function static locals before class static properties at shutdown.
     // SAFETY: the box came from `RequestStatics::new` and nothing else holds its pointer now.
     let _ = unsafe { crate::ffi::scope::__elephc_eval_scope_free(Box::into_raw(scope)) };
+    let _ = crate::runtime_hooks::release::release_native_cells(properties.into_values(), None);
     // The program's globals die with the request too, while their objects can still be forgotten.
     crate::ffi::context::release_retained_global_scopes_at_exit();
 }
