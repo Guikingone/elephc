@@ -112,7 +112,8 @@ mod tests {
         assert!(SHIM_SOURCE.contains("PCRE2_EXTENDED"));
         assert!(!SHIM_SOURCE.contains("(?x)"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_free"));
-        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_set_jit"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_ini_set"));
+        assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_ini_reset"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_lookup"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_store"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_mime_compile"));

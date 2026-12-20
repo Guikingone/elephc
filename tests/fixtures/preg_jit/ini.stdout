@@ -1,0 +1,52 @@
+string(1) "1"
+string(7) "1000000"
+string(6) "100000"
+false Backtrack limit exhausted
+string(7) "1000000"
+string(3) "100"
+false Backtrack limit exhausted
+int(1)
+string(3) "100"
+false Backtrack limit exhausted
+string(7) "1000000"
+string(4) "0x10"
+false Backtrack limit exhausted
+string(7) "1000000"
+false Backtrack limit exhausted
+string(7) "1000000"
+string(2) "1k"
+false Backtrack limit exhausted
+string(1) "1"
+string(1) "0"
+int(1)
+array(3) {
+  [0]=>
+  string(5) "12-ab"
+  [1]=>
+  string(2) "12"
+  [2]=>
+  string(2) "ab"
+}
+int(6)
+string(1) "0"
+string(2) "on"
+int(1)
+array(3) {
+  [0]=>
+  string(5) "12-ab"
+  [1]=>
+  string(2) "12"
+  [2]=>
+  string(2) "ab"
+}
+string(2) "on"
+string(3) "off"
+string(5) "a b c"
+string(6) "100000"
+string(2) "50"
+bool(false)
+string(1) "1"
+string(6) "100000"
+string(1) "1"
+string(7) "1000000"
+string(6) "100000"

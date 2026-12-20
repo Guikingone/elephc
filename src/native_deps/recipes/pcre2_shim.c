@@ -167,17 +167,22 @@ static uint32_t elephc_pcre2_native_options(uint32_t cflags, uint32_t *extra_opt
 #define ELEPHC_PCRE2_JIT_ALLOWED 1
 #endif
 
-/* php's own limits: pcre.backtrack_limit and pcre.recursion_limit defaults, and the JIT stack
- * php-src allocates (PCRE_JIT_STACK_MIN_SIZE / PCRE_JIT_STACK_MAX_SIZE). */
-#define ELEPHC_PCRE2_MATCH_LIMIT 1000000U
-#define ELEPHC_PCRE2_DEPTH_LIMIT_DEFAULT 100000U
+/* The JIT stack php-src allocates (PCRE_JIT_STACK_MIN_SIZE / PCRE_JIT_STACK_MAX_SIZE). */
 #define ELEPHC_PCRE2_JIT_STACK_MIN (32U * 1024U)
 #define ELEPHC_PCRE2_JIT_STACK_MAX (192U * 1024U)
 /* Private exec status for PCRE2_ERROR_JIT_STACKLIMIT; preg_last_error() reports 6. */
 #define ELEPHC_PCRE2_JIT_STACK_LIMIT_ERROR 6
 
-/* pcre.jit: on by default, as php. Per thread, as php's ini is per request. */
-static ELEPHC_TLS int elephc_pcre2_v1_jit_enabled = 1;
+/* php's pcre.jit, pcre.backtrack_limit and pcre.recursion_limit for the calling thread, as php
+ * keeps them per request: what ini_set() moved them to, starting from php's defaults. */
+typedef struct elephc_pcre2_v1_ini_values {
+    int32_t jit;
+    int64_t backtrack_limit;
+    int64_t recursion_limit;
+} elephc_pcre2_v1_ini_values;
+
+static ELEPHC_TLS elephc_pcre2_v1_ini_values elephc_pcre2_v1_ini_current = {1, 1000000, 100000};
+#define elephc_pcre2_v1_jit_enabled (elephc_pcre2_v1_ini_current.jit)
 
 typedef struct elephc_pcre2_v1_entry {
     struct elephc_pcre2_v1_entry *hash_next;
@@ -454,9 +459,121 @@ static void elephc_pcre2_v1_jit_compile(pcre2_code *code) {
 #endif
 }
 
-/* Sets php's pcre.jit for the calling thread: nonzero enables JIT compilation and matching. */
-void elephc_pcre2_v1_set_jit(int32_t enabled) {
-    elephc_pcre2_v1_jit_enabled = enabled != 0;
+/* php's boolean ini parse (zend_ini_parse_bool): on/yes/true (any case) are true, anything else
+ * is its integer value tested against zero. */
+static int32_t elephc_pcre2_v1_parse_bool(const uint8_t *value, size_t length) {
+    char text[16];
+    size_t index;
+
+    if (length == 4U || length == 3U || length == 2U) {
+        for (index = 0; index < length; ++index) {
+            text[index] = (char)((value[index] >= 'A' && value[index] <= 'Z') ? value[index] + 32 : value[index]);
+        }
+        text[length] = '\0';
+        if (strcmp(text, "true") == 0 || strcmp(text, "yes") == 0 || strcmp(text, "on") == 0) {
+            return 1;
+        }
+    }
+    {
+        char number[32];
+        size_t copy = length < sizeof(number) - 1U ? length : sizeof(number) - 1U;
+
+        memcpy(number, value, copy);
+        number[copy] = '\0';
+        return strtol(number, NULL, 10) != 0;
+    }
+}
+
+/* php 8.5's OnUpdateLong over zend_ini_parse_quantity: surrounding blanks are ignored, then an
+ * optional sign, an optional 0x / 0o / 0b prefix (a bare leading 0 is octal), digits, and an
+ * optional K, M or G multiplier. Text php rejects with a warning ("Invalid quantity ...")
+ * keeps the value of its valid leading part, as php does; the warning itself is not raised. The
+ * Rust twin for compiled `--ini` values is `c_ini_quantity` in compilation_context.rs. */
+static int64_t elephc_pcre2_v1_parse_long(const uint8_t *value, size_t length) {
+    size_t start = 0;
+    size_t end = length;
+    uint64_t result = 0;
+    unsigned base = 10;
+    int negative = 0;
+    unsigned shift = 0;
+
+    while (start < end && (value[start] == ' ' || (value[start] >= 9 && value[start] <= 13))) start++;
+    while (end > start && (value[end - 1] == ' ' || (value[end - 1] >= 9 && value[end - 1] <= 13))) end--;
+    if (start == end) return 0;
+    if (value[start] == '-' || value[start] == '+') {
+        negative = value[start] == '-';
+        start++;
+    }
+    if (start == end || value[start] < '0' || value[start] > '9') return 0;
+    if (value[start] == '0' && start + 1 < end) {
+        uint8_t next = value[start + 1];
+        if (next == 'x' || next == 'X') { base = 16; start += 2; }
+        else if (next == 'o' || next == 'O') { base = 8; start += 2; }
+        else if (next == 'b' || next == 'B') { base = 2; start += 2; }
+        else if (next >= '0' && next <= '9') { base = 8; }
+        else if (next != 'k' && next != 'K' && next != 'm' && next != 'M' && next != 'g' && next != 'G') return 0;
+    }
+    for (; start < end; ++start) {
+        unsigned digit;
+        if (value[start] >= '0' && value[start] <= '9') digit = (unsigned)(value[start] - '0');
+        else if (value[start] >= 'a' && value[start] <= 'f') digit = (unsigned)(value[start] - 'a') + 10U;
+        else if (value[start] >= 'A' && value[start] <= 'F') digit = (unsigned)(value[start] - 'A') + 10U;
+        else break;
+        if (digit >= base) break;
+        result = result * base + digit;
+    }
+    if (end > 0) {
+        switch (value[end - 1]) {
+            case 'k': case 'K': shift = 10; break;
+            case 'm': case 'M': shift = 20; break;
+            case 'g': case 'G': shift = 30; break;
+            default: break;
+        }
+    }
+    if (shift != 0 && start < end) result <<= shift;
+    return negative ? -(int64_t)result : (int64_t)result;
+}
+
+/* Applies one changed directive given as "name=value" (an explicit-length byte string): the
+ * runtime half of ini_set() and ini_restore() for pcre.jit, pcre.backtrack_limit and
+ * pcre.recursion_limit. Returns 1 when the name is one of them. */
+int32_t elephc_pcre2_v1_ini_set(const uint8_t *assignment, uint64_t length) {
+    const uint8_t *value;
+    size_t name_length;
+    size_t value_length;
+
+    if (assignment == NULL) {
+        return 0;
+    }
+    value = memchr(assignment, '=', (size_t)length);
+    if (value == NULL) {
+        return 0;
+    }
+    name_length = (size_t)(value - assignment);
+    value += 1;
+    value_length = (size_t)length - name_length - 1U;
+    if (name_length == 8U && memcmp(assignment, "pcre.jit", 8U) == 0) {
+        elephc_pcre2_v1_ini_current.jit = elephc_pcre2_v1_parse_bool(value, value_length);
+        return 1;
+    }
+    if (name_length == 20U && memcmp(assignment, "pcre.backtrack_limit", 20U) == 0) {
+        elephc_pcre2_v1_ini_current.backtrack_limit = elephc_pcre2_v1_parse_long(value, value_length);
+        return 1;
+    }
+    if (name_length == 20U && memcmp(assignment, "pcre.recursion_limit", 20U) == 0) {
+        elephc_pcre2_v1_ini_current.recursion_limit = elephc_pcre2_v1_parse_long(value, value_length);
+        return 1;
+    }
+    return 0;
+}
+
+/* Puts the directives back to the values a request starts with: the program's compiled
+ * `--ini pcre.*` startup values (php's defaults when there are none). Called at program start
+ * when startup overrides exist, and at the end of every web request. */
+void elephc_pcre2_v1_ini_reset(int32_t jit, int64_t backtrack_limit, int64_t recursion_limit) {
+    elephc_pcre2_v1_ini_current.jit = jit != 0;
+    elephc_pcre2_v1_ini_current.backtrack_limit = backtrack_limit;
+    elephc_pcre2_v1_ini_current.recursion_limit = recursion_limit;
 }
 
 /* The thread's match context: php's backtrack and recursion limits and a 32K-192K JIT stack.
@@ -467,8 +584,6 @@ static pcre2_match_context *elephc_pcre2_v1_context(void) {
 
         elephc_pcre2_v1_match_context_ready = 1;
         if (context != NULL) {
-            pcre2_set_match_limit(context, ELEPHC_PCRE2_MATCH_LIMIT);
-            pcre2_set_depth_limit(context, ELEPHC_PCRE2_DEPTH_LIMIT_DEFAULT);
 #if ELEPHC_PCRE2_JIT_ALLOWED
             {
                 pcre2_jit_stack *stack = pcre2_jit_stack_create(
@@ -966,6 +1081,11 @@ static int elephc_pcre2_v1_run(
     int continuation
 ) {
     pcre2_match_context *context = elephc_pcre2_v1_context();
+    if (context != NULL) {
+        /* php-src applies pcre.backtrack_limit / pcre.recursion_limit to every match. */
+        pcre2_set_match_limit(context, (uint32_t)elephc_pcre2_v1_ini_current.backtrack_limit);
+        pcre2_set_depth_limit(context, (uint32_t)elephc_pcre2_v1_ini_current.recursion_limit);
+    }
 #if ELEPHC_PCRE2_JIT_ALLOWED
     size_t jit_size = 0;
 

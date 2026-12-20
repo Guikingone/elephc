@@ -115,9 +115,10 @@ pub(crate) fn directive(operation: u32) -> Stmt {
             // when `open_basedir_sync_arm` reads it back for the zip global.
             s_assign("__elephc_shared_ini_previous", call),
             open_basedir_sync_arm(),
+            pcre_sync_arm(),
             s_return(e_var("__elephc_shared_ini_previous")),
         ],
-        INI_RESTORE => vec![s_expr(call), open_basedir_sync_arm(), s_return_void()],
+        INI_RESTORE => vec![s_expr(call), open_basedir_sync_arm(), pcre_sync_arm(), s_return_void()],
         _ => unreachable!("single-directive INI operation"),
     };
     s_if(
@@ -336,6 +337,32 @@ fn open_basedir_sync_arm() -> Stmt {
                 ),
             ),
         ],
+        vec![],
+        None,
+    )
+}
+
+/// Mirrors a changed `pcre.*` directive from the shared store into the PCRE2 shim.
+///
+/// `ini_set()` and `ini_restore()` move the raw text in the Core store; the matcher reads
+/// php's three parsed values from the shim, so the new text is handed over as "name=value"
+/// after the store moved (reading it back also covers the startup text `ini_restore()` restores).
+fn pcre_sync_arm() -> Stmt {
+    let condition = ["pcre.jit", "pcre.backtrack_limit", "pcre.recursion_limit"]
+        .into_iter()
+        .map(|name| e_binop(e_var("option"), BinOp::StrictEq, e_str(name)))
+        .reduce(|left, right| e_binop(left, BinOp::Or, right))
+        .expect("pcre directives");
+    let current = e_cast(CastType::String, e_call(
+        "__elephc_shared_ini",
+        vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+    ));
+    s_if(
+        condition,
+        vec![s_expr(e_call(
+            "__elephc_ini_pcre_sync",
+            vec![e_binop(e_binop(e_var("option"), BinOp::Concat, e_str("=")), BinOp::Concat, current)],
+        ))],
         vec![],
         None,
     )

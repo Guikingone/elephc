@@ -45,6 +45,8 @@ impl CoreIni {
             let accepted = match key {
                 Key::Separators => !value.is_empty(),
                 Key::FilterDefault | Key::FilterFlags | Key::OutputBuffering => true,
+                // php-src's OnUpdateLong/OnUpdateJit accept any text; the shim parses the raw value.
+                Key::PcreBacktrackLimit | Key::PcreJit | Key::PcreRecursionLimit => true,
                 Key::DisplayErrors => { state.display_errors = numeric::display_errors(value); true },
                 // `open_basedir`: any string is a legal value (php validates the paths only
                 // against real file access); empty means "no restriction" and stays valid.

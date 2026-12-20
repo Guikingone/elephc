@@ -37,3 +37,22 @@ fn test_preg_strip_memo_matches_php() {
     let out = compile_and_run(include_str!("../fixtures/preg_jit/strip_memo.php"));
     assert_eq!(out, include_str!("../fixtures/preg_jit/strip_memo.stdout"));
 }
+
+/// `pcre.jit`, `pcre.backtrack_limit` and `pcre.recursion_limit` follow php's ini semantics and
+/// reach the matcher: `ini_get`/`ini_set`/`ini_restore`, the backtrack-limit error, hex and
+/// multiplier values, the JIT switch and `ini_get_all`.
+#[test]
+fn test_preg_ini_directives_match_php() {
+    let out = compile_and_run(include_str!("../fixtures/preg_jit/ini.php"));
+    assert_eq!(out, include_str!("../fixtures/preg_jit/ini.stdout"));
+}
+
+/// Compiled `--ini pcre.*` overrides are the startup values: `ini_get()` answers them, the
+/// matcher honours them, and `ini_restore()` returns to them.
+#[test]
+fn test_preg_ini_startup_overrides_match_php() {
+    let ini = [("pcre.backtrack_limit", "100"), ("pcre.jit", "0"), ("pcre.recursion_limit", "0x20")]
+        .map(|(name, value)| (name.to_string(), value.to_string()));
+    let out = compile_and_run_capture_with_ini(include_str!("../fixtures/preg_jit/ini_startup.php"), &ini).stdout;
+    assert_eq!(out, include_str!("../fixtures/preg_jit/ini_startup.stdout"));
+}

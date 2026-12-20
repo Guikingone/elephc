@@ -57,6 +57,11 @@ generation; there matching uses the interpreter. Matches run under php's default
 (`pcre.backtrack_limit` 1000000, `pcre.recursion_limit` 100000) with a 32-192 KiB JIT stack, and
 `preg_last_error()` reports `PREG_JIT_STACKLIMIT_ERROR` when that stack runs out.
 
+`pcre.jit`, `pcre.backtrack_limit` and `pcre.recursion_limit` are ordinary directives: `ini_get()`,
+`ini_set()` and `ini_restore()` read and move them with php's semantics, `--ini pcre.*=...` (or
+`elephc.toml`) sets the values a program starts with, and a `--web` request ends back at those
+values. `ini_get_all('pcre')` does not list them (they appear in the null-extension listing).
+
 ## Compiling a regex program
 
 ```php

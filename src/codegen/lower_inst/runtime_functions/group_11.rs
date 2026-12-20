@@ -94,6 +94,9 @@ pub(super) fn lower(
         RuntimeFnId::ElephcIniSetIncludePath => Some({
             crate::codegen::lower_inst::builtins::ini_config::lower_ini_set_include_path(ctx, inst)
         }),
+        RuntimeFnId::ElephcIniPcreSync => Some({
+            crate::codegen::lower_inst::builtins::ini_config::lower_ini_pcre_sync(ctx, inst)
+        }),
         RuntimeFnId::SetIncludePath => Some({
             crate::codegen::lower_inst::builtins::ini_config::lower_set_include_path(ctx, inst)
         }),

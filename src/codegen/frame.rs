@@ -634,6 +634,7 @@ pub(super) fn emit_main_prologue(ctx: &mut FunctionContext<'_>) {
     emit_time_limit_configuration(ctx);
     // The assertion directives start at the program's startup values (`--ini`, `elephc.toml`).
     abi::emit_call_label(ctx.emitter, "__rt_assert_reset");
+    super::pcre_ini::emit_startup(ctx.emitter, ctx.module);
     emit_opcache_configuration(ctx);
     if ctx.heap_debug {
         ctx.emitter.comment("enable heap debug flag");
@@ -1945,6 +1946,7 @@ pub(super) fn emit_web_handler_epilogue(ctx: &mut FunctionContext<'_>) {
         abi::emit_call_label(ctx.emitter, "__rt_time_limit_release");
         // RSHUTDOWN drops the assertion callback and the request's directive changes.
         abi::emit_call_label(ctx.emitter, "__rt_assert_reset");
+        super::pcre_ini::emit_reset(ctx.emitter, ctx.module);
     }
     // The Intl bridge keeps a default locale and a last-error text per worker thread; clear
     // them so `Locale::setDefault()` or an Intl error of this request cannot reach the next.
