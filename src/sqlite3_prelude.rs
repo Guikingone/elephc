@@ -47,7 +47,11 @@ const CONSTANTS: &[(&str, i64)] = &[
 pub fn program_uses_sqlite3(program: &Program) -> bool {
     crate::compiler_stack::with_compiler_stack(|| {
         let usage = crate::prelude_prune::usage::collect_shared(program);
-        SURFACE_NAMES.iter().any(|name| usage.references(name))
+        SURFACE_NAMES.iter().any(|name| usage.classes.contains(*name))
+            || usage
+                .constants
+                .iter()
+                .any(|name| name.to_ascii_uppercase().starts_with("SQLITE3_"))
             || usage.literals.contains("sqlite3")
     })
 }
@@ -179,16 +183,34 @@ fn sqlite3_class() -> Stmt {
                     ),
                     s_prop_assign(e_this(), "__code", e_var("code")),
                     s_prop_assign(e_this(), "__msg", e_var("msg")),
+                    // php words a failed prepare (query, querySingle, prepare) differently from a
+                    // failed step.
+                    s_assign(
+                        "detail",
+                        e_ternary(
+                            e_call("in_array", vec![e_var("method"), e_array(vec![e_str("query"), e_str("querySingle"), e_str("prepare")])]),
+                            e_concat(e_str("Unable to prepare statement: "), e_var("msg")),
+                            e_var("msg"),
+                        ),
+                    ),
                     s_if(
                         e_this_prop("__exceptions"),
-                        vec![s_throw(e_new("SQLite3Exception", vec![e_var("msg"), e_var("code")]))],
+                        vec![s_throw(e_new("SQLite3Exception", vec![e_var("detail"), e_var("code")]))],
                         vec![],
                         Some(vec![s_expr(e_call(
-                            "trigger_error",
-                            vec![
-                                e_concat_all(vec![e_str("SQLite3::"), e_var("method"), e_str("(): "), e_var("msg")]),
-                                e_const("E_USER_WARNING"),
-                            ],
+                            "__elephc_internal_warning",
+                            vec![e_concat_all(vec![
+                                e_str("Warning: "),
+                                e_ternary(
+                                    e_binop(e_var("method"), BinOp::StrictEq, e_str("execute")),
+                                    e_str("SQLite3Stmt::"),
+                                    e_str("SQLite3::"),
+                                ),
+                                e_var("method"),
+                                e_str("(): "),
+                                e_var("detail"),
+                                e_str("\n"),
+                            ])],
                         ))]),
                     ),
                 ]),
@@ -215,7 +237,7 @@ fn sqlite3_class() -> Stmt {
         .method(
             method("query")
                 .param("query", TypeExpr::Str)
-                .returns(t_mixed())
+                .returns(t_union(vec![t_class("SQLite3Result"), TypeExpr::Bool]))
                 .body(vec![
                     s_assign("s", e_method_call(pdo(), "query", vec![e_var("query")])),
                     s_if(
@@ -265,7 +287,7 @@ fn sqlite3_class() -> Stmt {
         .method(
             method("prepare")
                 .param("query", TypeExpr::Str)
-                .returns(t_mixed())
+                .returns(t_union(vec![t_class("SQLite3Stmt"), TypeExpr::Bool]))
                 .body(vec![
                     s_assign("s", e_method_call(pdo(), "prepare", vec![e_var("query")])),
                     s_if(
@@ -400,6 +422,7 @@ fn stmt_class() -> Stmt {
         .private_untyped_prop("__stmt", Some(e_null()))
         .private_prop("__sql", TypeExpr::Str, Some(e_str("")))
         .private_prop("__bound", t_array(), Some(e_array(vec![])))
+        .private_prop("__refs", t_array(), Some(e_array(vec![])))
         .method(
             method("__construct")
                 .param("sqlite3", t_class("SQLite3"))
@@ -429,26 +452,43 @@ fn stmt_class() -> Stmt {
                         vec![],
                         None,
                     ),
-                    s_prop_array_assign(e_this(), "__bound", e_var("param"), e_array(vec![e_var("value"), e_var("type")])),
+                    s_prop_array_assign(e_this(), "__bound", e_var("param"), e_array(vec![e_var("value"), e_var("type"), e_bool(false)])),
                     s_return(e_bool(true)),
                 ]),
         )
         .method(
             method("bindParam")
                 .param_untyped("param")
-                .param_untyped("value")
+                .param_by_ref("value", None)
                 .param_default("type", TypeExpr::Int, e_int(3))
                 .returns(TypeExpr::Bool)
-                .body(vec![s_return(e_method_call(
-                    e_this(),
-                    "bindValue",
-                    vec![e_var("param"), e_var("value"), e_var("type")],
-                ))]),
+                .body(vec![
+                    s_if(
+                        e_call("is_string", vec![e_var("param")]),
+                        vec![s_if(
+                            e_binop(e_call("substr", vec![e_var("param"), e_int(0), e_int(1)]), BinOp::StrictNotEq, e_str(":")),
+                            vec![s_assign("param", e_concat(e_str(":"), e_var("param")))],
+                            vec![],
+                            None,
+                        )],
+                        vec![],
+                        None,
+                    ),
+                    // `__refs` holds a reference to the caller's variable (execute() reads it then);
+                    // the `__bound` pair only records the type and that the value lives there.
+                    s_prop_array_assign(e_this(), "__refs", e_var("param"), e_ref(e_var("value"))),
+                    s_prop_array_assign(e_this(), "__bound", e_var("param"), e_array(vec![e_null(), e_var("type"), e_bool(true)])),
+                    s_return(e_bool(true)),
+                ]),
         )
         .method(
             method("clear")
                 .returns(TypeExpr::Bool)
-                .body(vec![s_prop_assign(e_this(), "__bound", e_array(vec![])), s_return(e_bool(true))]),
+                .body(vec![
+                    s_prop_assign(e_this(), "__bound", e_array(vec![])),
+                    s_prop_assign(e_this(), "__refs", e_array(vec![])),
+                    s_return(e_bool(true)),
+                ]),
         )
         .method(
             method("reset")
@@ -459,6 +499,11 @@ fn stmt_class() -> Stmt {
             method("close")
                 .returns(TypeExpr::Bool)
                 .body(vec![s_return(e_bool(true))]),
+        )
+        .method(
+            method("paramCount")
+                .returns(TypeExpr::Int)
+                .body(param_count_body()),
         )
         .method(
             method("getSQL")
@@ -508,7 +553,15 @@ fn stmt_class() -> Stmt {
                                 Some(vec![s_expr(e_method_call(
                                     e_var("stmt"),
                                     "bindValue",
-                                    vec![e_var("k"), e_index(e_var("pair"), e_int(0)), e_var("pdoType")],
+                                    vec![
+                                        e_var("k"),
+                                        e_ternary(
+                                            e_index(e_var("pair"), e_int(2)),
+                                            e_index(e_this_prop("__refs"), e_var("k")),
+                                            e_index(e_var("pair"), e_int(0)),
+                                        ),
+                                        e_var("pdoType"),
+                                    ],
                                 ))]),
                             ),
                         ],
@@ -537,12 +590,155 @@ fn stmt_class() -> Stmt {
         .build()
 }
 
+/// Body of `SQLite3Stmt::paramCount()`: scans the SQL like sqlite's tokenizer does for
+/// placeholders and returns the largest parameter index (`?`, `?N`, and each distinct `:a`,
+/// `@a`, `$a` take the next index), skipping quoted text and comments.
+fn param_count_body() -> Vec<Stmt> {
+    let sql_at = |i: &str| e_index(e_var("sql"), e_var(i));
+    let adv = |name: &str, by: Expr| s_assign(name, e_binop(e_var(name), BinOp::Add, by));
+    let skip_to = |needle: Expr, past: i64| {
+        vec![
+            s_assign("j", e_call("strpos", vec![e_var("sql"), needle, e_binop(e_var("i"), BinOp::Add, e_int(1))])),
+            s_if(e_binop(e_var("j"), BinOp::StrictEq, e_bool(false)), vec![s_break(1)], vec![], None),
+            s_assign("i", e_binop(e_var("j"), BinOp::Add, e_int(past))),
+            s_continue(1),
+        ]
+    };
+    let ident_char = |idx: Expr| {
+        e_binop(
+            e_call("ctype_alnum", vec![idx.clone()]),
+            BinOp::Or,
+            e_binop(idx, BinOp::StrictEq, e_str("_")),
+        )
+    };
+    vec![
+        s_assign("sql", e_this_prop("__sql")),
+        s_assign("n", e_call("strlen", vec![e_var("sql")])),
+        s_assign("i", e_int(0)),
+        s_assign("max", e_int(0)),
+        s_assign("names", e_array(vec![])),
+        s_while(
+            e_binop(e_var("i"), BinOp::Lt, e_var("n")),
+            vec![
+                s_assign("c", sql_at("i")),
+                s_if(
+                    e_binop(
+                        e_binop(e_binop(e_var("c"), BinOp::StrictEq, e_str("'")), BinOp::Or, e_binop(e_var("c"), BinOp::StrictEq, e_str("\""))),
+                        BinOp::Or,
+                        e_binop(e_var("c"), BinOp::StrictEq, e_str("`")),
+                    ),
+                    skip_to(e_var("c"), 1),
+                    vec![],
+                    None,
+                ),
+                s_if(
+                    e_binop(
+                        e_binop(e_var("c"), BinOp::StrictEq, e_str("-")),
+                        BinOp::And,
+                        e_binop(e_call("substr", vec![e_var("sql"), e_var("i"), e_int(2)]), BinOp::StrictEq, e_str("--")),
+                    ),
+                    skip_to(e_str("\n"), 1),
+                    vec![],
+                    None,
+                ),
+                s_if(
+                    e_binop(
+                        e_binop(e_var("c"), BinOp::StrictEq, e_str("/")),
+                        BinOp::And,
+                        e_binop(e_call("substr", vec![e_var("sql"), e_var("i"), e_int(2)]), BinOp::StrictEq, e_str("/*")),
+                    ),
+                    skip_to(e_str("*/"), 2),
+                    vec![],
+                    None,
+                ),
+                s_if(
+                    e_binop(e_var("c"), BinOp::StrictEq, e_str("?")),
+                    vec![
+                        s_assign("j", e_binop(e_var("i"), BinOp::Add, e_int(1))),
+                        s_while(
+                            e_binop(
+                                e_binop(e_var("j"), BinOp::Lt, e_var("n")),
+                                BinOp::And,
+                                e_call("ctype_digit", vec![sql_at("j")]),
+                            ),
+                            vec![adv("j", e_int(1))],
+                        ),
+                        s_assign("idx", e_binop(e_var("max"), BinOp::Add, e_int(1))),
+                        s_if(
+                            e_binop(e_var("j"), BinOp::Gt, e_binop(e_var("i"), BinOp::Add, e_int(1))),
+                            vec![s_assign(
+                                "idx",
+                                e_cast(
+                                    CastType::Int,
+                                    e_call(
+                                        "substr",
+                                        vec![
+                                            e_var("sql"),
+                                            e_binop(e_var("i"), BinOp::Add, e_int(1)),
+                                            e_binop(e_binop(e_var("j"), BinOp::Sub, e_var("i")), BinOp::Sub, e_int(1)),
+                                        ],
+                                    ),
+                                ),
+                            )],
+                            vec![],
+                            None,
+                        ),
+                        s_if(e_binop(e_var("idx"), BinOp::Gt, e_var("max")), vec![s_assign("max", e_var("idx"))], vec![], None),
+                        s_assign("i", e_var("j")),
+                        s_continue(1),
+                    ],
+                    vec![],
+                    None,
+                ),
+                s_if(
+                    e_binop(
+                        e_binop(e_binop(e_var("c"), BinOp::StrictEq, e_str(":")), BinOp::Or, e_binop(e_var("c"), BinOp::StrictEq, e_str("@"))),
+                        BinOp::Or,
+                        e_binop(e_var("c"), BinOp::StrictEq, e_str("$")),
+                    ),
+                    vec![
+                        s_assign("j", e_binop(e_var("i"), BinOp::Add, e_int(1))),
+                        s_while(
+                            e_binop(e_binop(e_var("j"), BinOp::Lt, e_var("n")), BinOp::And, ident_char(sql_at("j"))),
+                            vec![adv("j", e_int(1))],
+                        ),
+                        s_if(
+                            e_binop(e_var("j"), BinOp::Gt, e_binop(e_var("i"), BinOp::Add, e_int(1))),
+                            vec![
+                                s_assign("name", e_call("substr", vec![e_var("sql"), e_var("i"), e_binop(e_var("j"), BinOp::Sub, e_var("i"))])),
+                                s_if(
+                                    e_not(e_call("array_key_exists", vec![e_var("name"), e_var("names")])),
+                                    vec![
+                                        adv("max", e_int(1)),
+                                        s_array_assign("names", e_var("name"), e_var("max")),
+                                    ],
+                                    vec![],
+                                    None,
+                                ),
+                            ],
+                            vec![],
+                            None,
+                        ),
+                        s_assign("i", e_var("j")),
+                        s_continue(1),
+                    ],
+                    vec![],
+                    None,
+                ),
+                adv("i", e_int(1)),
+            ],
+        ),
+        s_return(e_var("max")),
+    ]
+}
+
 /// `SQLite3Result`.
 fn result_class() -> Stmt {
     class("SQLite3Result")
         .private_untyped_prop("__stmt", Some(e_null()))
         .private_prop("__names", t_array(), Some(e_array(vec![])))
         .private_prop("__done", TypeExpr::Bool, Some(e_bool(false)))
+        .private_untyped_prop("__row", Some(e_bool(false)))
         .method(
             method("__construct")
                 .param_untyped("stmt")
@@ -573,6 +769,30 @@ fn result_class() -> Stmt {
                 ]),
         )
         .method(
+            method("columnType")
+                .param("column", TypeExpr::Int)
+                .returns(t_mixed())
+                .body(vec![
+                    s_if(
+                        e_not(e_call("is_array", vec![e_this_prop("__row")])),
+                        vec![s_return(e_bool(false))],
+                        vec![],
+                        None,
+                    ),
+                    s_if(
+                        e_not(e_call("array_key_exists", vec![e_var("column"), e_this_prop("__row")])),
+                        vec![s_return(e_bool(false))],
+                        vec![],
+                        None,
+                    ),
+                    s_assign("v", e_index(e_this_prop("__row"), e_var("column"))),
+                    s_if(e_call("is_int", vec![e_var("v")]), vec![s_return(e_int(1))], vec![], None),
+                    s_if(e_call("is_float", vec![e_var("v")]), vec![s_return(e_int(2))], vec![], None),
+                    s_if(e_call("is_null", vec![e_var("v")]), vec![s_return(e_int(5))], vec![], None),
+                    s_return(e_int(3)),
+                ]),
+        )
+        .method(
             method("fetchArray")
                 .param_default("mode", TypeExpr::Int, e_int(3))
                 .returns(t_mixed())
@@ -588,6 +808,7 @@ fn result_class() -> Stmt {
                         None,
                     ),
                     s_assign("row", e_method_call(e_this_prop("__stmt"), "fetch", vec![e_class_const("PDO", "FETCH_NUM")])),
+                    s_prop_assign(e_this(), "__row", e_var("row")),
                     s_if(
                         e_binop(e_var("row"), BinOp::StrictEq, e_bool(false)),
                         vec![s_prop_assign(e_this(), "__done", e_bool(true)), s_return(e_bool(false))],
@@ -629,7 +850,11 @@ fn result_class() -> Stmt {
         .method(
             method("reset")
                 .returns(TypeExpr::Bool)
-                .body(vec![s_return(e_method_call(e_this_prop("__stmt"), "execute", vec![]))]),
+                .body(vec![
+                    s_prop_assign(e_this(), "__row", e_bool(false)),
+                    s_prop_assign(e_this(), "__done", e_bool(false)),
+                    s_return(e_method_call(e_this_prop("__stmt"), "execute", vec![])),
+                ]),
         )
         .method(
             method("finalize")

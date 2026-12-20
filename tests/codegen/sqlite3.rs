@@ -116,3 +116,72 @@ echo SQLITE3_ASSOC, SQLITE3_NUM, SQLITE3_BOTH, SQLITE3_INTEGER, SQLITE3_FLOAT, S
     );
     assert_eq!(out, "bool(true)\nbool(true)\n12312345124\n");
 }
+
+/// `bindParam()` binds by reference (read at `execute()`), `columnType()` follows the last fetched
+/// row, `paramCount()` is sqlite's largest parameter index, and a failure raises a real `E_WARNING`
+/// (handler level 2) with php's per-method wording.
+#[test]
+fn test_sqlite3_bind_param_reference_column_type_param_count_and_warnings() {
+    let out = compile_and_run(
+        r#"<?php
+$db = new SQLite3(':memory:');
+$db->exec('CREATE TABLE t (a INTEGER, b TEXT, c REAL, d)');
+$db->exec("INSERT INTO t VALUES (1,'x',2.5,NULL)");
+$r = $db->query('SELECT * FROM t');
+var_dump($r->columnType(0));
+$r->fetchArray();
+for ($i=0;$i<4;$i++) var_dump($r->columnType($i));
+var_dump($r->fetchArray());
+var_dump($r->columnType(0));
+$s = $db->prepare('SELECT ? , :a, :a, @b, $c, ?3');
+var_dump($s->paramCount());
+$s = $db->prepare("SELECT '?' , 1");
+var_dump($s->paramCount());
+$s = $db->prepare('SELECT * FROM t WHERE a = :x AND b = :y');
+$x = 1; $y = 'x';
+$s->bindParam(':x', $x, SQLITE3_INTEGER);
+$s->bindParam(':y', $y);
+$x = 2;
+var_dump($s->execute()->fetchArray(SQLITE3_NUM));
+$x = 1;
+var_dump($s->execute()->fetchArray(SQLITE3_NUM));
+set_error_handler(function($no,$str){ echo "H$no: $str\n"; return true; });
+var_dump($db->exec('SELEC'));
+var_dump($db->query('SELECT * FROM nope'));
+var_dump($db->prepare('SELECT * FROM nope'));
+var_dump($db->querySingle('SELEC'));
+"#,
+    );
+    assert_eq!(
+        out,
+        r#"bool(false)
+int(1)
+int(3)
+int(2)
+int(5)
+bool(false)
+bool(false)
+int(4)
+int(0)
+bool(false)
+array(4) {
+  [0]=>
+  int(1)
+  [1]=>
+  string(1) "x"
+  [2]=>
+  float(2.5)
+  [3]=>
+  NULL
+}
+H2: SQLite3::exec(): near "SELEC": syntax error
+bool(false)
+H2: SQLite3::query(): Unable to prepare statement: no such table: nope
+bool(false)
+H2: SQLite3::prepare(): Unable to prepare statement: no such table: nope
+bool(false)
+H2: SQLite3::querySingle(): Unable to prepare statement: near "SELEC": syntax error
+bool(false)
+"#
+    );
+}

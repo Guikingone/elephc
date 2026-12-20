@@ -22,11 +22,16 @@ while ($row = $result->fetchArray(SQLITE3_ASSOC)) { print_r($row); }
 
 Supported: `open`, `close`, `exec`, `query`, `querySingle`, `prepare`, `lastInsertRowID`, `changes`,
 `lastErrorCode`, `lastErrorMsg`, `busyTimeout`, `enableExceptions`, `escapeString`, `version`;
-`SQLite3Stmt::bindValue`, `bindParam` (by value), `clear`, `reset`, `execute`, `getSQL`;
-`SQLite3Result::fetchArray`, `numColumns`, `columnName`, `reset`, `finalize`.
+`SQLite3Stmt::bindValue`, `bindParam` (by reference, read at `execute()`), `clear`, `reset`,
+`execute`, `getSQL`, `paramCount`; `SQLite3Result::fetchArray`, `numColumns`, `columnName`,
+`columnType`, `reset`, `finalize`.
 
-Differences from php: a failure without `enableExceptions(true)` raises an `E_USER_WARNING`
-(php raises `E_WARNING`) with php's `SQLite3::method(): message` text; user-defined functions,
-collations, blobs streams, backup and `loadExtension` are not provided; `SQLite3Stmt::bindParam`
-binds the value at call time; `columnType`, `paramCount` are absent and the open `$flags` and
-`$encryptionKey` arguments are accepted but not applied.
+A failure without `enableExceptions(true)` raises a real `E_WARNING` with php's
+`SQLite3::method(): message` wording (`Unable to prepare statement: ...` for query, querySingle
+and prepare).
+
+Differences from php: user-defined functions, collations, blob streams, backup and `loadExtension`
+are not provided; `columnType` reports `SQLITE3_TEXT` for a blob (the driver returns blobs as
+strings); the open `$flags` and `$encryptionKey` arguments are accepted but not applied. Calling
+`bindParam()` through a receiver whose class the compiler cannot see (a `mixed` value) does not
+bind by reference; `SQLite3::prepare()` is typed `SQLite3Stmt|bool` so ordinary code is unaffected.
