@@ -154,17 +154,27 @@ fn emit_native_instanceof(
             emit_callable_object_capture_or_null(ctx, value)?;
             emit_match_call(ctx, target_id, target_kind, "__rt_exception_matches");
         }
-        // `Iterable` joins `Object`, not `Mixed`: an `iterable` slot holds the UNBOXED payload
-        // (coercing a gradual value to `iterable` emits `Op::MixedUnbox`, see
-        // src/ir_lower/gradual_coercions.rs:104), so the raw pointer is already what the object
-        // matcher wants -- routing it to `__rt_mixed_instanceof` double-unboxes and answers
-        // false. Its array half stays safe because the matcher range-checks the class id against
-        // the emitted table; empty, list, assoc and nested arrays all answer false, matching
-        // php -n 8.5.10. Omitting `Iterable` made every `instanceof` on an `iterable` operand a
-        // hardcoded false -- a WRONG answer, not a conservative one, which is what sent Symfony's
+        // `Iterable` is matched like `Object`, not `Mixed`: an `iterable` slot holds the UNBOXED
+        // payload (coercing a gradual value to `iterable` emits `Op::MixedUnbox`, see
+        // src/ir_lower/gradual_coercions.rs:104), so routing it to `__rt_mixed_instanceof`
+        // double-unboxes and answers false. Omitting `Iterable` made every `instanceof` on an
+        // `iterable` operand a hardcoded false, which sent Symfony's
         // `ResourceCheckerConfigCache::isFresh()` past its `iterator_to_array()` conversion.
-        PhpType::Object(_) | PhpType::Iterable => {
+        // The payload may be an array, though, and an array's first word is its element count:
+        // the matcher would walk the parent-id table from that "class id" and could reach the
+        // "metadata never emitted" sentinel, so only an object payload (heap kind 6) reaches it.
+        PhpType::Object(_) => {
             ctx.load_value_to_reg(value, abi::int_arg_reg_name(ctx.emitter.target, 0))?;
+            emit_match_call(ctx, target_id, target_kind, "__rt_exception_matches");
+        }
+        PhpType::Iterable => {
+            // The payload may be an array, whose first word is an element count, not a class id.
+            ctx.load_value_to_reg(value, abi::int_result_reg(ctx.emitter))?;
+            super::instanceof_helpers::emit_iterable_object_or_null(ctx);
+            if abi::int_result_reg(ctx.emitter) != abi::int_arg_reg_name(ctx.emitter.target, 0) {
+                let (arg, result) = (abi::int_arg_reg_name(ctx.emitter.target, 0), abi::int_result_reg(ctx.emitter));
+                ctx.emitter.instruction(&format!("mov {arg}, {result}"));       // pass the narrowed object to the matcher
+            }
             emit_match_call(ctx, target_id, target_kind, "__rt_exception_matches");
         }
         PhpType::Mixed | PhpType::Union(_) => {
