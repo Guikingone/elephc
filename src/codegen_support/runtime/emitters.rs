@@ -321,6 +321,8 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     system::emit_stack_overflow(emitter);
     // Reflection shell methods always reference the shared sorted-name search.
     system::emit_rt_sorted_name_search(emitter);
+    // `get_defined_constants()` fills its hash from a static row table through this loop.
+    system::emit_rt_constants_fill(emitter);
     if features.const_introspection {
         system::emit_rt_defined(emitter);
         system::emit_rt_enum_exists(emitter);

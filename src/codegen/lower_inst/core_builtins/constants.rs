@@ -162,12 +162,22 @@ fn box_owned_mixed_hash(ctx: &mut FunctionContext<'_>) {
 }
 
 /// Builds one string-keyed Mixed hash from static constant values.
+///
+/// A run of consecutive scalar constants becomes one static row table walked by
+/// `__rt_constants_fill`; arrays and `PHP_BINARY` keep their per-entry code. Entries are
+/// inserted in the given order either way, so the result's key order is unchanged.
 fn emit_constant_hash(
     ctx: &mut FunctionContext<'_>,
     entries: &[(String, ExprKind, PhpType)],
 ) -> Result<()> {
     allocate_mixed_hash(ctx, entries.len().saturating_mul(2).max(16));
+    let mut run: Vec<ConstantRow> = Vec::new();
     for (name, value, ty) in entries {
+        if let Some(row) = scalar_constant_row(name, value, ty) {
+            run.push(row);
+            continue;
+        }
+        flush_constant_rows(ctx, &mut run);
         abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
         if name == "PHP_BINARY" {
             abi::emit_call_label(ctx.emitter, "__rt_php_binary");
@@ -177,7 +187,97 @@ fn emit_constant_hash(
         }
         insert_boxed_hash_value(ctx, name);
     }
+    flush_constant_rows(ctx, &mut run);
     Ok(())
+}
+
+/// One scalar constant of the static row table: name, runtime tag, payload words.
+struct ConstantRow {
+    name: String,
+    tag: u64,
+    low: ConstantWord,
+    high: u64,
+}
+
+/// A row payload word: plain bits, or the address of a data string.
+enum ConstantWord {
+    Bits(u64),
+    Text(Vec<u8>),
+}
+
+/// Describes `value` as a table row when it is a plain scalar literal.
+fn scalar_constant_row(name: &str, value: &ExprKind, declared: &PhpType) -> Option<ConstantRow> {
+    use crate::codegen::runtime_value_tag;
+    if name == "PHP_BINARY" {
+        return None;
+    }
+    // The per-entry path boxes by the DECLARED type; only a literal whose representation is the
+    // declared one is a plain row, anything else keeps that path.
+    let representation = declared.codegen_repr();
+    let matches_declared = match value {
+        ExprKind::IntLiteral(_) => representation == PhpType::Int,
+        ExprKind::BoolLiteral(_) => representation == PhpType::Bool,
+        ExprKind::FloatLiteral(_) => representation == PhpType::Float,
+        ExprKind::StringLiteral(_) => representation == PhpType::Str,
+        ExprKind::Null => true,
+        _ => false,
+    };
+    if !matches_declared {
+        return None;
+    }
+    let (tag, low) = match value {
+        ExprKind::IntLiteral(value) => (runtime_value_tag(declared), ConstantWord::Bits(*value as u64)),
+        ExprKind::BoolLiteral(value) => (runtime_value_tag(&PhpType::Bool), ConstantWord::Bits(u64::from(*value))),
+        ExprKind::FloatLiteral(value) => (2, ConstantWord::Bits(value.to_bits())),
+        ExprKind::StringLiteral(value) => (
+            1,
+            ConstantWord::Text(elephc_builtin_contract::string_literal::literal_bytes(value).to_vec()),
+        ),
+        ExprKind::Null => (runtime_value_tag(&PhpType::Void), ConstantWord::Bits(0x7fff_ffff_ffff_fffe)),
+        _ => return None,
+    };
+    Some(ConstantRow { name: name.to_string(), tag: u64::from(tag), low, high: 0 })
+}
+
+/// Emits the pending rows as one table and one `__rt_constants_fill` call on the hash that the
+/// stack top does not hold: the hash is in the result register, as between per-entry inserts.
+fn flush_constant_rows(ctx: &mut FunctionContext<'_>, run: &mut Vec<ConstantRow>) {
+    use crate::codegen_support::data_section::DataWord;
+    if run.is_empty() {
+        return;
+    }
+    let mut words = Vec::with_capacity(run.len() * 5);
+    for row in run.iter() {
+        let (name_label, name_len) = ctx.data.add_string(row.name.as_bytes());
+        words.push(DataWord::Symbol(name_label));
+        words.push(DataWord::U64(name_len as u64));
+        words.push(DataWord::U64(row.tag));
+        let mut high = row.high;
+        match &row.low {
+            ConstantWord::Bits(bits) => words.push(DataWord::U64(*bits)),
+            ConstantWord::Text(bytes) => {
+                let (label, len) = ctx.data.add_string(bytes);
+                words.push(DataWord::Symbol(label));
+                high = len as u64;
+            }
+        }
+        words.push(DataWord::U64(high));
+    }
+    let table = ctx.data.add_words(words);
+    let count = run.len() as i64;
+    run.clear();
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            abi::emit_symbol_address(ctx.emitter, "x1", &table);
+            abi::emit_load_int_immediate(ctx.emitter, "x2", count);
+        }
+        Arch::X86_64 => {
+            abi::emit_symbol_address(ctx.emitter, "rsi", &table);
+            abi::emit_load_int_immediate(ctx.emitter, "rdx", count);
+            ctx.emitter.instruction("mov rdi, rax");                            // the hash under construction is the first argument
+        }
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_constants_fill");
 }
 
 /// Allocates a string-keyed hash whose entries are owned boxed Mixed cells.
