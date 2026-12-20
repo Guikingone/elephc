@@ -544,6 +544,15 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // injects when `force || detect(...)`, so `force = pdo_used` reproduces the
     // exact decision without a second AST walk (the injected PDO prelude would
     // otherwise be re-scanned by the mysqli detection below too).
+    // The sqlite3 surface wraps PDO's SQLite driver, so using it forces the PDO prelude.
+    // Injected BEFORE the PDO decision so the ordinary usage scan sees its `new PDO(...)` and
+    // the driver set stays the usage-detected one, not the forced every-driver surface.
+    let sqlite3_used = crate::sqlite3_prelude::program_uses_sqlite3(&ast);
+    let ast = if sqlite3_used {
+        crate::sqlite3_prelude::inject(ast, &mut prelude_inventory)
+    } else {
+        ast
+    };
     let pdo_used = pdo_force || autoloaded("pdo") || pdo_prelude::program_uses_pdo(&ast);
     let ast = if php_version == crate::web_prelude::PhpVersion::default() {
         pdo_prelude::inject_if_used(ast, pdo_used, &mut prelude_inventory)
@@ -575,6 +584,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         mysqli_prelude::inject_if_used(ast, mysqli_used, php_version, &mut prelude_inventory);
     if mysqli_used {
         linked_php_surfaces.push("mysqli".to_string());
+    }
+    if sqlite3_used {
+        linked_php_surfaces.push("sqlite3".to_string());
     }
     timings.record_since("mysqli-prelude", phase_started);
 
@@ -1340,9 +1352,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // gates saw only the entry program, and symfony/demo's `PDO::connect()` became a static call
     // to a class the build without the interpreter does not define. Both preludes carry `namespace`/`use`
     // statements, and name resolution already ran: they are built alone and resolved first.
-    let late_pdo = !pdo_used && pdo_prelude::program_uses_pdo(&ast);
+    let late_sqlite3 = !sqlite3_used && crate::sqlite3_prelude::program_uses_sqlite3(&ast);
+    let late_pdo = !pdo_used && (late_sqlite3 || pdo_prelude::program_uses_pdo(&ast));
     let late_mysqli = !mysqli_used && mysqli_prelude::program_uses_mysqli(&ast);
-    let ast = if late_pdo || late_mysqli {
+    let ast = if late_pdo || late_mysqli || late_sqlite3 {
         let mut prelude = Vec::new();
         if late_pdo {
             linked_php_surfaces.push("PDO".to_string());
@@ -1354,6 +1367,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             linked_php_surfaces.push("mysqli".to_string());
             prelude =
                 mysqli_prelude::inject_if_used(prelude, true, php_version, &mut prelude_inventory);
+        }
+        if late_sqlite3 {
+            linked_php_surfaces.push("sqlite3".to_string());
+            prelude = crate::sqlite3_prelude::inject(prelude, &mut prelude_inventory);
         }
         let prelude = match name_resolver::resolve(prelude) {
             Ok(resolved) => resolved,

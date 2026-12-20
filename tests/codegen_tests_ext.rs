@@ -33,6 +33,7 @@ mod codegen {
     mod mysqli;
     mod mysqli_mysql;
     mod pdo;
+    mod sqlite3;
     #[cfg(feature = "pdo-dblib")]
     mod pdo_dblib;
     #[cfg(feature = "pdo-firebird")]

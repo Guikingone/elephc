@@ -542,6 +542,17 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // `extension_loaded('PDO'/'mysqli')` agrees between `compile_and_run` and
     // the CLI. mysqli injects after PDO so the shared `elephc_pdo` externs
     // (merged in idempotently by either) are declared exactly once.
+    // pgsql usage is read from the program as written (the pipeline decides it before any
+    // prelude exists); the PDO prelude names `pgsql` in its own literals.
+    let resolved = elephc::pgsql_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`: the sqlite3 surface is injected before the PDO decision so
+    // its `new PDO(...)` is detected like user code.
+    let sqlite3_used = elephc::sqlite3_prelude::program_uses_sqlite3(&resolved);
+    let resolved = if sqlite3_used {
+        elephc::sqlite3_prelude::inject(resolved, &mut prelude_inventory)
+    } else {
+        resolved
+    };
     let pdo_used = elephc::pdo_prelude::program_uses_pdo(&resolved);
     let resolved = elephc::pdo_prelude::inject_if_used_for_version(
         resolved,
@@ -562,6 +573,9 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     }
     if mysqli_used {
         linked_php_surfaces.push("mysqli".to_string());
+    }
+    if sqlite3_used {
+        linked_php_surfaces.push("sqlite3".to_string());
     }
     elephc::codegen::set_linked_extensions(linked_php_surfaces.clone());
     let resolved = elephc::tz_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
@@ -648,7 +662,6 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         tidy_clean_output,
         &mut prelude_inventory,
     );
-    let resolved = elephc::pgsql_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::zip_prelude::inject_if_used(resolved, false, false, &mut prelude_inventory);
     let resolved = elephc::sysv_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::fileinfo_prelude::inject_if_used_for_version(

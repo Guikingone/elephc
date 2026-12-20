@@ -217,6 +217,7 @@ pub mod php_version;
 pub mod pdo_prelude;
 /// mysqli (MySQL / MariaDB over the elephc_pdo bridge) prelude injection.
 pub mod mysqli_prelude;
+pub mod sqlite3_prelude;
 
 /// Hosting support for real PHP extensions (surface derivation from stubs).
 pub mod php_ext;
