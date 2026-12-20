@@ -1465,26 +1465,38 @@ pub(super) fn lower_variadic_array_replace(
             | "array_diff_assoc"
             | "array_udiff"
             | "array_uintersect"
+            | "array_udiff_assoc"
+            | "array_udiff_uassoc"
+            | "array_diff_ukey"
+            | "array_diff_uassoc"
+            | "array_uintersect_assoc"
+            | "array_uintersect_uassoc"
+            | "array_intersect_ukey"
+            | "array_intersect_uassoc"
     ) {
         return None;
     }
     if args.iter().any(is_spread_arg) || crate::types::call_args::has_named_args(args) {
         return None;
     }
-    // `array_udiff($a, $b, $c, $cmp)`: the comparator trails the arrays and joins every step.
-    if matches!(key.as_str(), "array_udiff" | "array_uintersect") {
-        if args.len() <= 3 {
+    // `array_udiff($a, $b, $c, $cmp)`: the comparator(s) trail the arrays and join every step.
+    if !matches!(
+        key.as_str(),
+        "array_replace" | "array_replace_recursive" | "array_intersect" | "array_intersect_key"
+            | "array_intersect_assoc" | "array_diff" | "array_diff_key" | "array_diff_assoc"
+    ) {
+        let (comparators, _, _) = crate::builtins::array::comparator_shape(&key);
+        if args.len() <= 2 + comparators {
             return None;
         }
         let callee = crate::names::Name::unqualified(name.trim_start_matches('\\'));
-        let comparator = &args[args.len() - 1];
+        let split = args.len() - comparators;
         let mut folded = args[0].clone();
-        for next in &args[1..args.len() - 1] {
+        for next in &args[1..split] {
+            let mut step = vec![folded, next.clone()];
+            step.extend(args[split..].iter().cloned());
             folded = Expr::new(
-                ExprKind::FunctionCall {
-                    name: callee.clone(),
-                    args: vec![folded, next.clone(), comparator.clone()],
-                },
+                ExprKind::FunctionCall { name: callee.clone(), args: step },
                 expr.span,
             );
         }

@@ -1690,3 +1690,21 @@ reset($value);
         "reset() argument must be array",
     );
 }
+
+/// The user-comparator set family rejects a short call and reports php's wording for a non-array
+/// operand, whatever the number of arrays before the comparator.
+#[test]
+fn test_error_array_user_comparator_family_php_wording() {
+    expect_error(
+        "<?php array_udiff_assoc([1]);",
+        "array_udiff_assoc() takes at least 2 arguments",
+    );
+    expect_error(
+        "<?php array_udiff_uassoc([1], [2], 'strcmp');",
+        "array_udiff_uassoc(): Argument #2 must be a valid callback",
+    );
+    expect_error(
+        "<?php array_diff_ukey([1], 5, [3], 'strcmp');",
+        "array_diff_ukey(): Argument #2 must be of type array, int given",
+    );
+}

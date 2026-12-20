@@ -42,7 +42,6 @@ pub mod throwable_string_prelude;
 pub mod parse_ini_prelude;
 pub mod password_prelude;
 pub mod array_gradual_prelude;
-pub mod array_ucompare_prelude;
 pub mod sodium_prelude;
 pub mod teardown;
 pub mod attribute_prelude;

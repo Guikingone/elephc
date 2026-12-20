@@ -18,7 +18,7 @@ pub mod registry;
 pub mod docs;
 pub(crate) mod convert;
 mod requirements;
-mod array;
+pub(crate) mod array;
 mod callables;
 mod curl;
 mod intl;

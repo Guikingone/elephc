@@ -379,7 +379,6 @@ fn try_lower_source_at_for_target_with_reachability(
     let ast = crate::testing_prelude::inject_if_used(ast, false, &mut prelude_inventory);
     // The array compatibility preludes `pipeline::compile` injects at the same point.
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::curl_prelude::inject_if_used(ast, false, &mut prelude_inventory);
     // The curl prelude's OpenBaseDir guard reads ini_get; the ini surface ships with the
     // injection the production pipeline adds for a program that references it.
@@ -447,7 +446,6 @@ fn try_lower_source_at_for_target_with_reachability(
     // `min`/`max`, `filter_var` and friends to these helpers, so a fixture lowered without them
     // takes the bare native path and no longer matches what a real build emits.
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_merge_prelude::inject_if_used(ast, &mut prelude_inventory);
     let mut ast = ast;
     crate::globals_dynamic::lower(&mut ast).expect("computed GLOBALS key lowering failed");

@@ -639,7 +639,6 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved =
         elephc::dom_modern_prelude::inject_if_used(resolved, php_version, false, &mut prelude_inventory);
-    let resolved = elephc::array_ucompare_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::curl_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let ini_overrides = elephc::codegen_support::ini_overrides();
     let tidy_value = |name: &str| {
@@ -780,7 +779,6 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     {
         linked_php_surfaces.push("dom".to_string());
     }
-    let resolved = elephc::array_ucompare_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::attribute_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_merge_prelude::inject_if_used(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: the error-handling surface (`trigger_error()`,

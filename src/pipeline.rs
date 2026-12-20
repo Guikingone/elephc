@@ -812,7 +812,6 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     );
     let ast = crate::parse_ini_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     // Inject the DOM HTML subset (`DOMDocument` family, built as AST so it participates in name
     // resolution, type checking, EIR lowering and no-interpreter pruning like user classes) only
     // when the program names a DOM class. Runs after Core so the weak-cache dependency
@@ -1424,7 +1423,6 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // `--web` build) is likewise only visible here.
     let ast = crate::random_prelude::inject_late_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     // Discover DOM use inside newly loaded classes, resolving only injected declarations (an
     // autoloaded vendor class such as Symfony's `XmlDescriptor` or Termwind's `HtmlRenderer` is
     // usually the first to name them).

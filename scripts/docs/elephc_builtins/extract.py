@@ -628,13 +628,6 @@ PRELUDE_SOURCES: dict[str, tuple[tuple[tuple[str, ...], ...], str]] = {
     # Prelude-provided contracts seeded from the built prelude declarations live under
     # catalog_data/ (resolved per contract by ``contract_catalog_file``); each area maps
     # to the prelude (or preludes) declaring it.
-    # The user-comparator set family (`array_udiff_assoc` and its siblings).
-    "array": (
-        (
-            ("array_ucompare_prelude.rs", "array-ucompare"),
-        ),
-        "crates/elephc-builtin-contract/src/catalog_data.rs",
-    ),
     "image": (
         (("image_prelude.rs", "image"),),
         "crates/elephc-builtin-contract/src/catalog_data.rs",
@@ -889,9 +882,9 @@ def find_prelude_declaration(source: str, canonical: str):
       prelude's embedded source. ``curl_prelude.rs`` is the last one shaped this way
       (see its injector for why, and the ROADMAP entry for the conversion).
 
-    A prelude that builds a FAMILY from a table (``array_ucompare_prelude.rs``: one
-    ``("array_diff_uassoc", ...)`` row per function, each fed to ``function(name)``) is
-    anchored on the function's table row, the one line that names it.
+    A prelude that builds a FAMILY from a table (one ``("name", ...)`` row per function, each
+    fed to ``function(name)``) is anchored on the function's table row, the one line that
+    names it.
 
     Both patterns reject a longer identifier ending in the name, so
     ``__elephc_curl_easy_body`` cannot answer for ``curl_easy_body``. Returns the match, or
