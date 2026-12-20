@@ -16,19 +16,33 @@
 //! - Only a value the compiler already treats as a static path is substituted, so the rewrite
 //!   never turns a run-time path into a compile-time one.
 
+use std::path::Path;
+
 use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
 
-use super::include_path::is_runtime_dynamic_include_path;
+use super::files::resolve_path;
+use super::include_path::{fold_include_path, is_runtime_dynamic_include_path};
+use super::state::ResolveState;
 
 /// Rewrites `include $var` to `include <static path>` in every statement list of `stmts`, where
 /// `$var` was bound by an earlier plain assignment of the same list and not touched since.
-pub(super) fn pin_straight_line_include_paths(stmts: &mut [Stmt]) {
-    pin_list(stmts);
+///
+/// A path that names no file under `base_dir` is NOT pinned: `include $path` of a missing file is
+/// a run-time warning (`require`: a run-time fatal) in php, where the literal form is refused at
+/// build time, so the include stays dynamic and fails at run time like php.
+pub(super) fn pin_straight_line_include_paths(stmts: &mut [Stmt], base_dir: &Path) {
+    pin_list(stmts, base_dir);
     for stmt in stmts.iter_mut() {
         for body in nested_bodies(&mut stmt.kind) {
-            pin_straight_line_include_paths(body);
+            pin_straight_line_include_paths(body, base_dir);
         }
     }
+}
+
+/// Whether the static path `value` folds to a file that exists under `base_dir`.
+fn names_an_existing_file(value: &Expr, base_dir: &Path) -> bool {
+    fold_include_path(value, &ResolveState::default())
+        .is_ok_and(|path| resolve_path(&path, base_dir).exists())
 }
 
 /// The statement lists a statement owns directly.
@@ -84,13 +98,15 @@ fn nested_bodies(kind: &mut StmtKind) -> Vec<&mut [Stmt]> {
 
 /// Pins the includes of ONE statement list to the static path an earlier plain assignment of that
 /// list bound.
-fn pin_list(stmts: &mut [Stmt]) {
+fn pin_list(stmts: &mut [Stmt], base_dir: &Path) {
     let mut bound: Vec<(String, Expr)> = Vec::new();
     for stmt in stmts.iter_mut() {
         if let StmtKind::Include { path, .. } = &mut stmt.kind {
             if let ExprKind::Variable(name) = &path.kind {
                 if let Some((_, value)) = bound.iter().find(|(bound_name, _)| bound_name == name) {
-                    *path = value.clone();
+                    if names_an_existing_file(value, base_dir) {
+                        *path = value.clone();
+                    }
                 }
             }
             continue;
@@ -124,11 +140,21 @@ mod tests {
     use super::pin_straight_line_include_paths;
     use crate::parser::ast::{ExprKind, StmtKind};
 
+    /// A directory holding an existing `x.php`, the only kind of path the pin substitutes.
+    fn fixture_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join("elephc_straight_line_paths_fixture");
+        std::fs::create_dir_all(&dir).expect("fixture directory");
+        std::fs::write(dir.join("x.php"), "<?php\n").expect("fixture file");
+        dir
+    }
+
     /// Parses a fixture and returns whether its last include still names a variable after the pin.
     fn include_stays_variable(source: &str) -> bool {
-        let tokens = crate::lexer::tokenize(source).expect("fixture must tokenize");
+        let dir = fixture_dir();
+        let source = source.replace("/a/", &format!("{}/", dir.display()));
+        let tokens = crate::lexer::tokenize(&source).expect("fixture must tokenize");
         let mut program = crate::parser::parse_internal(&tokens).expect("fixture must parse");
-        pin_straight_line_include_paths(&mut program);
+        pin_straight_line_include_paths(&mut program, &dir);
         program
             .iter()
             .rev()
@@ -143,7 +169,7 @@ mod tests {
     /// variable or a run-time value keeps the include dynamic.
     #[test]
     fn a_straight_line_binding_pins_the_include_until_the_variable_is_touched() {
-        assert!(!include_stays_variable("<?php\n$p = __DIR__ . '/x.php';\nrequire $p;\n"));
+        assert!(!include_stays_variable("<?php\n$p = '/a/' . 'x.php';\nrequire $p;\n"));
         assert!(!include_stays_variable("<?php\n$p = '/a/x.php';\n$q = 1;\nrequire $p;\n"));
         for source in [
             "<?php\n$p = '/a/x.php';\n$p = $argv[1];\nrequire $p;\n",
@@ -155,5 +181,13 @@ mod tests {
         ] {
             assert!(include_stays_variable(source), "{source}");
         }
+    }
+
+    /// A path naming no file stays a variable include: php fails it at run time, not at build
+    /// time.
+    #[test]
+    fn a_missing_file_keeps_the_include_dynamic() {
+        assert!(include_stays_variable("<?php\n$p = '/a/missing.php';\nrequire $p;\n"));
+        assert!(include_stays_variable("<?php\n$path = 'x';\nrequire $path;\n"));
     }
 }
