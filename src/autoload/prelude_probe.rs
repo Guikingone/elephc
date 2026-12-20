@@ -86,9 +86,6 @@ const PROBED_GROUPS: &[(&str, fn(&[Stmt]) -> bool)] = &[
     ("filter", crate::filter_prelude::program_uses_surface),
     ("pack", crate::pack_prelude::program_uses_pack),
     ("session", crate::session_prelude::program_uses_session_surface),
-    // A symfony/runtime runner reached only through the autoloader: the application lifecycle
-    // serves its requests through the runner.
-    ("runner_interface", crate::web_prelude::runner_worker::program_uses_runner_interface),
 ];
 
 /// Every prelude function decided per name (the OPcache/INI and version preludes' own lists).

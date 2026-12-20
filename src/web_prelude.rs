@@ -364,8 +364,8 @@ pub const PRELOAD_STARTUP_FN: &str = "__elephc_opcache_run_preload";
 /// Optional post-fork application bootstrap and typed request dispatch.
 pub mod application;
 
-/// Hands a symfony/runtime `RunnerInterface::run()` to the application worker as its handler.
-pub(crate) mod runner_worker;
+/// Hands a declared `Class::method` handler to the application worker as its per-request entry.
+pub(crate) mod handler_worker;
 
 /// Moves `opcache.preload`'s inlined body out of the per-request handler.
 ///

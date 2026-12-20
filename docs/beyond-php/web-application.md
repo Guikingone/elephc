@@ -190,23 +190,29 @@ Retaining an ever-growing request history consumes memory intentionally;
 bounded caches should replace or remove old values. Raw pointers and
 extern-owned storage keep their existing explicit ownership requirements.
 
-## Symfony applications (`symfony/runtime`)
+## Declared handler
 
-An unmodified Symfony front controller needs no `Elephc\Web\Worker::register()` call. Its
-`vendor/autoload_runtime.php` ends with `exit($runtime->getRunner($app)->run())`. Under
-`--web --web-lifecycle=application`, when the program declares or names
-`Symfony\Component\Runtime\RunnerInterface`, elephc rewrites the `run()` method of every class
-implementing that interface:
+A front controller that never calls `Elephc\Web\Worker::register()` can still serve through an
+application worker when the build names the method that handles one request. Under
+`--web --web-lifecycle=application`, the build config carries `Class::method`, either as
+`--web-handler Class::method` or as the project's `elephc.toml`:
 
-- During the bootstrap, `run()` does not execute. The runner is registered as the worker's
-  application, the bootstrap commits at that point, and `run()` returns `0`, so the `exit(0)`
-  that follows leaves a committed worker instead of a failed bootstrap.
-- For each request the worker calls the retained runner's `run()` (for `HttpKernelRunner`:
-  `Request::createFromGlobals()`, `handle()`, `send()`, `terminate()`) on a kernel that stays
-  booted. Superglobals, output buffers and headers are fresh per request, an escaping exception
-  answers 500 and the next request is served normally.
-- `Worker::register()` keeps working; a runner never replaces an application that already
-  registered. Programs without `RunnerInterface`, and the request lifecycle, get no extra code.
+```toml
+[web]
+handler = "Vendor\\Runtime\\RunnerInterface::run"
+```
+
+`Class` may be a class or an interface. elephc rewrites that method in the class and in every
+class that extends or implements it:
+
+- During the bootstrap, a call to the method does not execute. The receiver is registered as the
+  worker's application, the bootstrap commits at that point, and the call returns `0`, so an
+  `exit(0)` that follows it leaves a committed worker instead of a failed bootstrap.
+- For each request the worker calls the method again on the retained receiver. Superglobals,
+  output buffers and headers are fresh per request, an escaping exception answers 500 and the
+  next request is served normally.
+- `Worker::register()` keeps working; a declared handler never replaces an application that
+  already registered. Without a declared handler, nothing is added to the program.
 
 ## Failure, shutdown, and recycling
 

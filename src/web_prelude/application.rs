@@ -201,9 +201,9 @@ pub fn wrap_bootstrap(program: Program) -> Program {
     }
     executable.insert(0, s_expr(e_static_call("Elephc\\Web\\Worker", "beginBootstrap", vec![])));
     executable.insert(0, s_expr(e_call("__elephc_web_application_bootstrap_prepare", vec![])));
-    if super::runner_worker::is_injected(&declarations) {
+    if super::handler_worker::is_injected(&declarations) {
         // A runner may already have committed (its `exit` skips this tail): the function is idempotent.
-        executable.push(s_expr(e_call(super::runner_worker::COMMIT, vec![])));
+        executable.push(s_expr(e_call(super::handler_worker::COMMIT, vec![])));
     } else {
         executable.push(s_expr(e_call("elephc_web_application_commit_bootstrap", vec![])));
         executable.push(s_expr(e_static_call("Elephc\\Web\\Worker", "completeBootstrap", vec![])));
