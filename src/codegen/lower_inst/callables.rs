@@ -836,7 +836,24 @@ fn emit_callable_conversion_error(ctx: &mut FunctionContext<'_>, error: Callable
     match error {
         // A builtin's callback TypeError carries php's reason when the site recorded its callable.
         CallableConversionError::Type(message) => emit_callback_type_error(ctx, message),
-        CallableConversionError::Error(message) => super::exceptions::emit_error(ctx, message),
+        CallableConversionError::Error(message) => {
+            // A plain `$o->m(...)` conversion fails like the call would: the helper words the
+            // refusal as a direct call (`Call to private method C::m() from global scope`).
+            let recorded = INVALID_CALLBACK_SITE.with(|site| {
+                let mut site = site.borrow_mut();
+                match site.as_mut() {
+                    Some((function, _, prefix)) if *function == ctx.function.name => {
+                        *prefix = InvalidCallbackPrefix::Static(String::new());
+                        true
+                    }
+                    _ => false,
+                }
+            });
+            if recorded {
+                emit_invalid_callback_throw(ctx);
+            }
+            super::exceptions::emit_error(ctx, message)
+        }
     }
 }
 
@@ -847,8 +864,14 @@ pub(super) fn emit_factory_callable_descriptor(
     let error = if dynamic { CallableConversionError::Error("Value is not callable") }
         else { CallableConversionError::Type("Failed to create closure from callable") };
     let scoped = ctx.lexical_class().is_some();
-    emit_runtime_mixed_callable_descriptor_value_impl(ctx, callable, "callable_factory", true,
-        crate::strict_php::is_enabled(), Some(error), Some(error), None, None, scoped, true)
+    // A shared selector body words a refusal from the global scope; a direct conversion inside a class
+    // names that class (`from scope S`), so its site expands inline.
+    let saved_inline = ctx.inline_callable_selectors;
+    ctx.inline_callable_selectors |= dynamic && scoped;
+    let lowered = emit_runtime_mixed_callable_descriptor_value_impl(ctx, callable, "callable_factory", true,
+        crate::strict_php::is_enabled(), Some(error), Some(error), None, None, scoped, true);
+    ctx.inline_callable_selectors = saved_inline;
+    lowered
 }
 
 /// Replaces the persistent descriptor in the result register with a new `Closure` copy.
@@ -2584,7 +2607,8 @@ fn emit_inaccessible_method_throw(ctx: &mut FunctionContext<'_>, error: &Inacces
     match error {
         InaccessibleMethodError::InvalidCallback(prefix) => {
             super::runtime_class_messages::emit_concat_static_suffix(ctx, "()");
-            super::runtime_class_messages::emit_concat_static_prefix(ctx, ", cannot access ");
+            let separator = if prefix == crate::invalid_callback_prelude::FROM_CALLABLE_PREFIX { ": cannot access " } else { ", cannot access " };
+            super::runtime_class_messages::emit_concat_static_prefix(ctx, separator);
             super::runtime_class_messages::emit_concat_static_prefix(ctx, prefix);
             abi::emit_call_label(ctx.emitter, "__rt_str_persist");
             super::exceptions::emit_type_error_from_string_result(ctx);

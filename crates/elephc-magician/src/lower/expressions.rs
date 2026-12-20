@@ -11,7 +11,7 @@ use elephc_chopper::syntax::{
     names::NameKind,
     parser::ast::{
         ArrayEntry, BinOp, CallableTarget, CastType, Expr, ExprKind, InstanceOfTarget,
-        MagicConstant, DYNAMIC_CALLABLE_FACTORY,
+        MagicConstant, is_dynamic_callable_factory,
     },
 };
 
@@ -113,7 +113,7 @@ pub(super) fn lower_expression(scope: &Scope<'_>, expr: Expr) -> Option<EvalExpr
             class_name: classes::lower_receiver(scope, receiver)?,
             property,
         },
-        ExprKind::StaticMethodCall { method, args, .. } if method == DYNAMIC_CALLABLE_FACTORY => {
+        ExprKind::StaticMethodCall { method, args, .. } if is_dynamic_callable_factory(&method) => {
             let callee = lower_expression(scope, args.into_iter().next()?)?;
             EvalExpr::InvokableCallable { object: Box::new(callee) }
         }

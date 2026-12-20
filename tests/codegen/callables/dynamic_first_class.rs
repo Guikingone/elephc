@@ -347,3 +347,36 @@ $f = function () {}; $g = $f; var_dump($f == $g, $f == function () {});
 "#);
     assert_eq!(out, "bool(true)\nbool(false)\nbool(true)\nbool(false)\nbool(true)\nbool(true)\nbool(true)\nbool(true)\nbool(false)\n");
 }
+
+/// A refused `$o->$m(...)` / `Closure::fromCallable()` raises php's own wording at creation.
+#[test]
+fn test_dynamic_method_first_class_callable_uses_php_error_wording() {
+    let out = compile_and_run(r#"<?php
+class C { public function pub() {} private function priv() {} }
+class M { public function __call($n, $a) { return $n; } }
+class S { function t($o, $m) { try { $o->$m(...); } catch (Error $e) { echo "S:", $e->getMessage(), "\n"; } } }
+function t($f) { try { $f(); echo "ok\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+$c = new C; $m = 'priv';
+t(fn() => $c->$m(...));
+$m = 'zzz'; t(fn() => $c->$m(...));
+$n = null; $m = 'x'; t(fn() => $n->$m(...));
+$s = 'str'; t(fn() => $s->$m(...));
+$k = 5; t(fn() => $c->$k(...));
+$mo = new M; t(fn() => $mo->$k(...));
+$m = 'priv'; (new S)->t($c, $m);
+t(fn() => Closure::fromCallable([$c, 'priv']));
+t(fn() => Closure::fromCallable([$c, 'zzz']));
+t(fn() => [$c, 'priv'](...));
+"#);
+    assert_eq!(out, "Error: Call to private method C::priv() from global scope
+Error: Call to undefined method C::zzz()
+Error: Call to a member function x() on null
+Error: Call to a member function x() on string
+Error: Method name must be a string
+Error: Method name must be a string
+S:Call to private method C::priv() from scope S
+TypeError: Failed to create closure from callable: cannot access private method C::priv()
+TypeError: Failed to create closure from callable: class C does not have a method \"zzz\"
+Error: Call to private method C::priv() from global scope
+");
+}

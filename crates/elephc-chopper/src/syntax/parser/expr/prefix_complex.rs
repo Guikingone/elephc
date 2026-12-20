@@ -453,6 +453,13 @@ pub(super) fn parse_arrow_closure(
 /// rebuilds named closures exactly this way (`$obj->$name(...)`, `$obj::$name(...)`).
 pub(super) fn dynamic_member_closure(receiver: Expr, member: Expr, span: Span) -> Expr {
     let pair = Expr::new(ExprKind::ArrayLiteral(vec![receiver, member]), span);
+    super::calls::dynamic_member_first_class_callable(pair, span)
+}
+
+/// Builds the Closure `$receiver::$name(...)` stands for: the plain factory conversion of the
+/// `[$receiver, $name]` pair, refused with the wording of a callable array.
+pub(super) fn dynamic_static_member_closure(receiver: Expr, member: Expr, span: Span) -> Expr {
+    let pair = Expr::new(ExprKind::ArrayLiteral(vec![receiver, member]), span);
     super::calls::dynamic_first_class_callable(pair, span)
 }
 

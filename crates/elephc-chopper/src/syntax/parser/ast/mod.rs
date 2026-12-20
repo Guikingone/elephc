@@ -86,3 +86,13 @@ pub const INCLUDE_RETURN_BREAK_ATTRIBUTE: &str = "__elephc_include_return";
 
 /// Internal method marker for dynamic callable syntax, distinct from the PHP factory.
 pub const DYNAMIC_CALLABLE_FACTORY: &str = "\0dynamic_callable_factory";
+
+/// Internal method marker for `$object->$name(...)` / `$object::$name(...)`: the same Closure
+/// conversion of the `[$object, $name]` pair as [`DYNAMIC_CALLABLE_FACTORY`], whose refusals are
+/// worded as a method call (`Call to a member function m() on null`) instead of a callable array.
+pub const DYNAMIC_MEMBER_CALLABLE_FACTORY: &str = "\0dynamic_member_callable_factory";
+
+/// Whether `method` is one of the two internal dynamic-callable factory markers.
+pub fn is_dynamic_callable_factory(method: &str) -> bool {
+    method == DYNAMIC_CALLABLE_FACTORY || method == DYNAMIC_MEMBER_CALLABLE_FACTORY
+}

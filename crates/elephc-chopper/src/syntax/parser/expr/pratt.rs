@@ -510,7 +510,7 @@ fn parse_expr_bp_inner(
                     *pos += 1; // consume '('
                     if parse_first_class_callable_parens(tokens, pos)? {
                         let span = crate::syntax::parser::expr::span_through_prev_token(tokens, *pos, span);
-                        lhs = super::prefix_complex::dynamic_member_closure(lhs, member, span);
+                        lhs = super::prefix_complex::dynamic_static_member_closure(lhs, member, span);
                         continue;
                     }
                     let dynamic_args = crate::syntax::parser::expr::parse_args(tokens, pos, span)?;
