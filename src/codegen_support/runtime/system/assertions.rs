@@ -36,7 +36,7 @@
 //!   unwinder releases it.
 
 use crate::codegen_support::data_section::comm_directive;
-use crate::codegen_support::runtime::exceptions::emit_protected;
+use crate::codegen_support::runtime::exceptions::{emit_protected, PROTECTED_INPUT_OFFSET};
 use crate::codegen_support::runtime::portable::{Asm, Cond};
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch, ASSERT_DIRECTIVES};
 
@@ -643,7 +643,7 @@ fn wait_thrown(a: &mut Asm<'_>, skip: &str) {
 /// destructor that releasing the `Mixed` cell runs throws.
 fn release_body(emitter: &mut Emitter) {
     let ret = abi::int_result_reg(emitter);
-    abi::emit_load_temporary_stack_slot(emitter, ret, 224);
+    abi::emit_load_temporary_stack_slot(emitter, ret, PROTECTED_INPUT_OFFSET);
     abi::emit_call_label(emitter, "__rt_decref_mixed");
 }
 
@@ -675,7 +675,7 @@ fn deprecate_body(emitter: &mut Emitter) {
     let mut a = Asm::new(emitter, "__rt_ini_assert_deprecate");
     let [t0, ..] = a.t;
     send_symbol(&mut a, "_rt_deprecated_prefix", "Deprecated: ".len());
-    abi::emit_load_temporary_stack_slot(a.e, t0, 240);
+    abi::emit_load_temporary_stack_slot(a.e, t0, PROTECTED_INPUT_OFFSET + 16);
     a.bri(Cond::Eq, t0, MODE_RESTORE, "restore");
     send_symbol(&mut a, "_assert_ini_set", text_len("_assert_ini_set"));
     a.jmp("name");
@@ -683,8 +683,8 @@ fn deprecate_body(emitter: &mut Emitter) {
     send_symbol(&mut a, "_assert_ini_restore", text_len("_assert_ini_restore"));
     a.label("name");
     let [pointer, length] = a.message;
-    abi::emit_load_temporary_stack_slot(a.e, pointer, 224);
-    abi::emit_load_temporary_stack_slot(a.e, length, 232);
+    abi::emit_load_temporary_stack_slot(a.e, pointer, PROTECTED_INPUT_OFFSET);
+    abi::emit_load_temporary_stack_slot(a.e, length, PROTECTED_INPUT_OFFSET + 8);
     a.call("__rt_diag_warning_fragment");
     raise_with(&mut a, "_assert_deprecated");
 }
