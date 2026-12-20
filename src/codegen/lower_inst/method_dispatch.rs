@@ -1456,10 +1456,11 @@ pub(super) fn emit_mixed_method_object_payload_or_fatal(
 }
 
 /// Fewest candidate classes for which a ladder searches a class-id table instead of comparing
-/// the receiver's class id against every class in turn. Measured break-even on aarch64 is near
-/// thirty classes in retired instructions (12 classes: +19 per call; 48: -4; 200: -220), and the
-/// table also removes the per-class code, so the switch is set where the code size starts to matter.
-const TABLE_DISPATCH_MIN_ARMS: usize = 16;
+/// the receiver's class id against every class in turn. Measured on aarch64 in retired
+/// instructions per call against the inline chain (uniform class mix): 16 classes +17, 24 +10,
+/// 32 +0.8, 40 -6, 48 -4, 200 -220. The table is never slower from about 34 classes on, so no
+/// ladder pays a per-call regression for the size win.
+pub(in crate::codegen::lower_inst) const TABLE_DISPATCH_MIN_ARMS: usize = 36;
 
 /// Looks the receiver's class id up in the sorted `table` (see `emit_class_table`) through the
 /// shared `__rt_class_table_search` and jumps to the arm it names, or to `no_match_label` when the
@@ -1490,6 +1491,19 @@ fn emit_mixed_method_table_dispatch(
             ctx.emitter.instruction("jmp r10");                                 // jump to the arm the table names for this class
         }
     }
+}
+
+/// `emit_class_table` for a ladder whose code can fall through to the place the table goes: a jump
+/// over the table keeps the fall-through path unchanged.
+pub(in crate::codegen::lower_inst) fn emit_class_table_guarded(
+    ctx: &mut FunctionContext<'_>,
+    table: &str,
+    targets: Vec<(u32, String)>,
+) {
+    let after = ctx.next_label("class_table_end");
+    abi::emit_jump(ctx.emitter, &after);
+    emit_class_table(ctx, table, targets);
+    ctx.emitter.label(&after);
 }
 
 /// Emits the class-id table behind the arms: eight bytes per class, sorted by class id, holding

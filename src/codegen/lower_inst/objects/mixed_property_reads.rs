@@ -478,92 +478,50 @@ pub(super) fn lower_declared_mixed_prop_get(
         abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
         emit_mixed_object_payload_or_null(ctx, &null_label);
     }
-    emit_mixed_property_class_dispatch(
-        ctx,
-        &dispatch,
-        &match_labels,
-        &stdclass_label,
-        &miss_label,
-    );
+    // Many classes: one shared table search instead of a compare per class range, and arms that
+    // came out identical are emitted once (the table names the canonical arm for every class).
+    let table_label = (class_id_range_tests(&dispatch, &match_labels).len()
+        >= crate::codegen::lower_inst::TABLE_DISPATCH_MIN_ARMS)
+        .then(|| ctx.next_label("mixed_prop_table"));
+    let mut arm_dedup = crate::codegen::lower_inst::arm_dedup::ArmDeduper::default();
+    let mut resolved: crate::fast_hash::FastMap<String, String> = Default::default();
+    match &table_label {
+        Some(table) => {
+            let mut unique_ids = dispatch.clone();
+            unique_ids.sort_unstable();
+            unique_ids.dedup();
+            emit_mixed_property_table_dispatch(ctx, unique_ids.len(), table, &stdclass_label, &miss_label);
+        }
+        None => emit_mixed_property_class_dispatch(
+            ctx,
+            &dispatch,
+            &match_labels,
+            &stdclass_label,
+            &miss_label,
+        ),
+    }
 
     for (index, (candidate, label)) in candidates.iter().zip(match_labels.iter()).enumerate() {
         if arm_owner[index] != index {
             continue;
         }
+        let label_start = ctx.emitter.checkpoint();
         ctx.emitter.label(label);
-        // Only `Slot` touches storage. php refuses the read from this scope, or answers an
-        // accessor this compiler cannot dispatch for a runtime name yet; either way the private
-        // slot stays unread. Only a value read raises: the probes answer null in silence.
-        match &candidate.kind {
-            MixedPropertyReadKind::Refuse(message) => {
-                let base_reg = abi::int_result_reg(ctx.emitter);
-                emit_refused_read_or_eval_child_property(
-                    ctx, &candidate.candidate.slot, message, base_reg, mode, &done_label,
-                )?;
-                continue;
-            }
-            // php makes this name invisible on this class, so it answers from the per-instance
-            // hash and a value read that finds nothing warns `Undefined property`. Answering a
-            // flat null here instead made a Mixed receiver unable to read back what a Mixed
-            // receiver had just written under the same name.
-            MixedPropertyReadKind::ScopeDynamic => {
-                // The arm already matched the receiver's runtime class id, so this class IS the
-                // runtime class and its own hash offset and name are the exact ones php uses.
-                let class_name = candidate.candidate.slot.class_name.clone();
-                let property = candidate.candidate.slot.property.clone();
-                let base_reg = abi::int_result_reg(ctx.emitter);
-                // The arm matched a class that resolves the name to a strict ancestor's private
-                // slot. An absent entry can still reach this runtime class's magic accessor.
-                let warn_on_miss = mode.is_read();
-                match dynamic_property_hash_offset_for_class(ctx, &class_name, &property)? {
-                    Some(hash_offset) => emit_hash_property_read(
-                        ctx, &class_name, &property, base_reg, hash_offset, mode, &done_label,
-                    )?,
-                    None => {
-                        if warn_on_miss {
-                            emit_undefined_property_warning(ctx, &class_name, &property);
-                        }
-                        emit_boxed_null(ctx);
-                    }
-                }
-                abi::emit_jump(ctx.emitter, &done_label);
-                continue;
-            }
-            // The class declares an accessor php consults before it reports anything, and the
-            // declared slot is not this scope's to read. A value read and `??` ask `__get`;
-            // `isset()` would ask `__isset`, which still answers null here.
-            MixedPropertyReadKind::MagicDeferred => {
-                let class_name = class_name_for_id(ctx, candidate.candidate.class_id);
-                emit_mixed_magic_get_arm(ctx, class_name.as_deref(), property, mode, &done_label)?;
-                continue;
-            }
-            MixedPropertyReadKind::Slot => {}
+        let body_start = ctx.emitter.checkpoint();
+        emit_declared_read_arm(ctx, candidate, property, mode, &done_label)?;
+        if table_label.is_some() {
+            let target = arm_dedup.finish_arm_for_table(ctx.emitter, label_start, body_start, label);
+            resolved.insert(label.clone(), target);
         }
-        // The arm may serve a whole subtree, so it names the declaring class, as php does.
-        let mut shared_slot = candidate.candidate.slot.clone();
-        shared_slot.class_name = super::runtime_property_writes::message_class_for_slot(ctx, &shared_slot);
-        let slot = &shared_slot;
-        let base_reg = abi::int_result_reg(ctx.emitter);
-        let read_done = emit_property_read_state_guard(
-            ctx,
-            slot,
-            base_reg,
-            mode,
-            PropertyReadMissingResult::Boxed,
-        )?;
-        emit_property_load(ctx, slot, base_reg)?;
-        box_mixed_property_candidate_result(ctx, &slot.php_type);
-        if let Some(read_done) = read_done {
-            ctx.emitter.label(&read_done);
-        }
-        abi::emit_jump(ctx.emitter, &done_label);
     }
 
     // The class-only hash arms, in the same order their labels were appended above. Each answers
     // from THIS class's hash at THIS class's offset. A missing entry uses that class's magic
     // accessors before falling back to an undefined-property warning or a quiet probe.
     for (arm, label) in hash_arms.iter().zip(match_labels.iter().skip(candidates.len())) {
+        let label_start = ctx.emitter.checkpoint();
         ctx.emitter.label(label);
+        let body_start = ctx.emitter.checkpoint();
         let base_reg = abi::int_result_reg(ctx.emitter);
         emit_hash_property_read(
             ctx,
@@ -575,10 +533,16 @@ pub(super) fn lower_declared_mixed_prop_get(
             &done_label,
         )?;
         abi::emit_jump(ctx.emitter, &done_label);
+        if table_label.is_some() {
+            let target = arm_dedup.finish_arm_for_table(ctx.emitter, label_start, body_start, label);
+            resolved.insert(label.clone(), target);
+        }
     }
 
     for (group, label) in magic_groups.iter().zip(magic_labels.iter()) {
+        let label_start = ctx.emitter.checkpoint();
         ctx.emitter.label(label);
+        let body_start = ctx.emitter.checkpoint();
         // php reads the object's dynamic-property table first and asks `__get` only on a miss
         // (`__get` itself usually stores the answer there: `$this->$name = ...`). The row lookup
         // answers every class of the group from its own hash offset; a class without an
@@ -589,6 +553,22 @@ pub(super) fn lower_declared_mixed_prop_get(
             emit_table_dynamic_hash_read(ctx, property, &[], &done_label);
         }
         emit_mixed_magic_get_arm(ctx, Some(&group.class_name), property, mode, &done_label)?;
+        if table_label.is_some() {
+            let target = arm_dedup.finish_arm_for_table(ctx.emitter, label_start, body_start, label);
+            resolved.insert(label.clone(), target);
+        }
+    }
+
+    if let Some(table) = &table_label {
+        let mut targets: Vec<(u32, String)> = Vec::new();
+        for (class_id, label) in dispatch.iter().zip(match_labels.iter()) {
+            // An id listed twice keeps its first label, as the compare ladder would.
+            if targets.iter().all(|(id, _)| *id != *class_id as u32) {
+                let target = resolved.get(label).cloned().unwrap_or_else(|| label.clone());
+                targets.push((*class_id as u32, target));
+            }
+        }
+        crate::codegen::lower_inst::emit_class_table_guarded(ctx, table, targets);
     }
 
     ctx.emitter.label(&stdclass_label);
@@ -651,6 +631,85 @@ pub(super) fn lower_declared_mixed_prop_get(
     ctx.emitter.label(&done_label);
     cast_loaded_mixed_pointer_to_result(ctx, &inst.result_php_type.codegen_repr())?;
     store_if_result(ctx, inst)
+}
+
+/// Emits the body of one declared-slot read arm of a `Mixed`-receiver property read: the refusal,
+/// the scope-dynamic and magic fallbacks, or the plain slot load, each ending in a jump to
+/// `done_label`. The arm's own label is emitted by the caller.
+fn emit_declared_read_arm(
+    ctx: &mut FunctionContext<'_>,
+    candidate: &MixedPropertyReadCandidate,
+    property: &str,
+    mode: PropertyFetchMode,
+    done_label: &str,
+) -> Result<()> {
+    // Only `Slot` touches storage. php refuses the read from this scope, or answers an
+    // accessor this compiler cannot dispatch for a runtime name yet; either way the private
+    // slot stays unread. Only a value read raises: the probes answer null in silence.
+    match &candidate.kind {
+        MixedPropertyReadKind::Refuse(message) => {
+            let base_reg = abi::int_result_reg(ctx.emitter);
+            emit_refused_read_or_eval_child_property(
+                ctx, &candidate.candidate.slot, message, base_reg, mode, done_label,
+            )?;
+            return Ok(());
+        }
+        // php makes this name invisible on this class, so it answers from the per-instance
+        // hash and a value read that finds nothing warns `Undefined property`. Answering a
+        // flat null here instead made a Mixed receiver unable to read back what a Mixed
+        // receiver had just written under the same name.
+        MixedPropertyReadKind::ScopeDynamic => {
+            // The arm already matched the receiver's runtime class id, so this class IS the
+            // runtime class and its own hash offset and name are the exact ones php uses.
+            let class_name = candidate.candidate.slot.class_name.clone();
+            let property = candidate.candidate.slot.property.clone();
+            let base_reg = abi::int_result_reg(ctx.emitter);
+            // The arm matched a class that resolves the name to a strict ancestor's private
+            // slot. An absent entry can still reach this runtime class's magic accessor.
+            let warn_on_miss = mode.is_read();
+            match dynamic_property_hash_offset_for_class(ctx, &class_name, &property)? {
+                Some(hash_offset) => emit_hash_property_read(
+                    ctx, &class_name, &property, base_reg, hash_offset, mode, done_label,
+                )?,
+                None => {
+                    if warn_on_miss {
+                        emit_undefined_property_warning(ctx, &class_name, &property);
+                    }
+                    emit_boxed_null(ctx);
+                }
+            }
+            abi::emit_jump(ctx.emitter, done_label);
+            return Ok(());
+        }
+        // The class declares an accessor php consults before it reports anything, and the
+        // declared slot is not this scope's to read. A value read and `??` ask `__get`;
+        // `isset()` would ask `__isset`, which still answers null here.
+        MixedPropertyReadKind::MagicDeferred => {
+            let class_name = class_name_for_id(ctx, candidate.candidate.class_id);
+            emit_mixed_magic_get_arm(ctx, class_name.as_deref(), property, mode, done_label)?;
+            return Ok(());
+        }
+        MixedPropertyReadKind::Slot => {}
+    }
+    // The arm may serve a whole subtree, so it names the declaring class, as php does.
+    let mut shared_slot = candidate.candidate.slot.clone();
+    shared_slot.class_name = super::runtime_property_writes::message_class_for_slot(ctx, &shared_slot);
+    let slot = &shared_slot;
+    let base_reg = abi::int_result_reg(ctx.emitter);
+    let read_done = emit_property_read_state_guard(
+        ctx,
+        slot,
+        base_reg,
+        mode,
+        PropertyReadMissingResult::Boxed,
+    )?;
+    emit_property_load(ctx, slot, base_reg)?;
+    box_mixed_property_candidate_result(ctx, &slot.php_type);
+    if let Some(read_done) = read_done {
+        ctx.emitter.label(&read_done);
+    }
+    abi::emit_jump(ctx.emitter, done_label);
+    Ok(())
 }
 
 /// Emits php's `Attempt to read property "p" on <type>` for a `Mixed` receiver that holds no
@@ -2117,6 +2176,47 @@ pub(super) fn emit_mixed_property_class_dispatch(
         ctx.emitter.instruction(&format!("{} {}", branch_not_above, label));    // read the declared property when the class id lies in the range
         ctx.emitter.label(&next);
     }
+    emit_branch_to_stdclass_candidate(ctx, class_id_reg, scratch_reg, stdclass_label);
+    abi::emit_jump(ctx.emitter, miss_label);
+}
+
+/// Table form of `emit_mixed_property_class_dispatch`: one shared search over the sorted class-id
+/// table placed behind the arms. A class the table does not list takes the same stdClass/miss
+/// routes as the compare ladder's fall-through.
+fn emit_mixed_property_table_dispatch(
+    ctx: &mut FunctionContext<'_>,
+    entries: usize,
+    table: &str,
+    stdclass_label: &str,
+    miss_label: &str,
+) {
+    let (class_id_reg, scratch_reg) = match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("ldr x9, [x0]");                            // load the receiver class id for Mixed property dispatch
+            ctx.emitter.instruction(&format!("adr x10, {}", table));            // address the sorted class-id table placed after the arms
+            abi::emit_load_int_immediate(ctx.emitter, "x11", entries as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_class_table_search");
+            let found = ctx.next_label("mixed_prop_table_miss");
+            ctx.emitter.instruction(&format!("cbz x9, {}", found));             // a class the table does not list falls through to the stdClass test
+            ctx.emitter.instruction("br x9");                                   // jump to the arm the table names for this class
+            ctx.emitter.label(&found);
+            ctx.emitter.instruction("ldr x9, [x0]");                            // reload the receiver class id the search replaced
+            ("x9", "x10")
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("mov r11, QWORD PTR [rax]");                // load the receiver class id for Mixed property dispatch
+            ctx.emitter.instruction(&format!("lea r10, [rip + {}]", table));    // address the sorted class-id table placed after the arms
+            abi::emit_load_int_immediate(ctx.emitter, "r8", entries as i64);
+            abi::emit_call_label(ctx.emitter, "__rt_class_table_search");
+            let found = ctx.next_label("mixed_prop_table_miss");
+            ctx.emitter.instruction("test r10, r10");                           // did the search find an arm for this class?
+            ctx.emitter.instruction(&format!("jz {}", found));                  // a class the table does not list falls through to the stdClass test
+            ctx.emitter.instruction("jmp r10");                                 // jump to the arm the table names for this class
+            ctx.emitter.label(&found);
+            ctx.emitter.instruction("mov r11, QWORD PTR [rax]");                // reload the receiver class id the search replaced
+            ("r11", "r10")
+        }
+    };
     emit_branch_to_stdclass_candidate(ctx, class_id_reg, scratch_reg, stdclass_label);
     abi::emit_jump(ctx.emitter, miss_label);
 }

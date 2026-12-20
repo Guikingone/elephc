@@ -343,3 +343,74 @@ fn test_many_class_method_call_table_dispatch_runs_every_class() {
     }
     assert_eq!(out, format!("{total}\nCall to undefined method Bare::m()\n"));
 }
+
+/// Below the measured break-even (about 34 classes) the inline compare chain is cheaper per call
+/// than the table search, so a 24-class ladder must not call `__rt_class_table_search`; a 48-class
+/// one must.
+#[test]
+fn test_method_call_table_dispatch_threshold_follows_the_measured_break_even() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let below = emit_asm_with_env("elephc_mc_thr_24", &many_class_program(24), target, &[]);
+        let above = emit_asm_with_env("elephc_mc_thr_48b", &many_class_program(48), target, &[]);
+        assert_eq!(count_calls(&below, "__rt_class_table_search"), 0, "{target}: 24 classes must stay inline");
+        assert!(count_calls(&above, "__rt_class_table_search") > 0, "{target}: 48 classes must use the table");
+    }
+}
+
+/// `n` classes that each declare public `$p` and `$q`, read and written through untyped receivers,
+/// plus a `stdClass` and a class without the properties (the dispatch's fall-through routes).
+fn many_class_property_program(n: usize) -> String {
+    let mut src = String::from("<?php\n");
+    for i in 0..n {
+        src.push_str(&format!("class P{i} {{ public $p = {i}; public $q = 'x'; }}\n"));
+    }
+    src.push_str("class NoProps {}\n");
+    src.push_str("function g0($o) { return $o->p; }\nfunction g1($o) { return $o->p + 1; }\n");
+    src.push_str("function w0($o, $v) { $o->p = $v; }\nfunction w1($o, $v) { $o->q = $v; }\n");
+    src.push_str("$objs = [");
+    src.push_str(&(0..n).map(|i| format!("new P{i}")).collect::<Vec<_>>().join(","));
+    src.push_str("];\n$t = 0;\nforeach ($objs as $o) { $t += g0($o) + g1($o); w0($o, 3); w1($o, 'z'); $t += g0($o); }\necho $t, \"\\n\";\n");
+    src.push_str("$s = new stdClass; $s->p = 5; echo g0($s), \"\\n\";\n");
+    src.push_str("echo @g0(new NoProps) === null ? \"null\" : \"set\", \"\\n\";\n");
+    src
+}
+
+/// Counts the assembly lines inside every `_eir_shared_named_prop_get_*` helper.
+fn named_get_helper_lines(asm: &str) -> usize {
+    let mut total = 0;
+    let mut inside = false;
+    for line in asm.lines() {
+        if line.starts_with("_eir_shared_named_prop_get_") && line.ends_with(':') {
+            inside = true;
+            continue;
+        }
+        if inside && line.starts_with('_') && line.ends_with(':') {
+            inside = false;
+        }
+        if inside && line.starts_with("    ") {
+            total += 1;
+        }
+    }
+    total
+}
+
+/// A named property read over many classes costs one table line per class, not one ladder entry
+/// plus one arm: 152 more classes add far fewer lines than the 9 per class the ladder needed.
+#[test]
+fn test_many_class_named_property_read_grows_one_table_line_per_class() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = named_get_helper_lines(&emit_asm_with_env("elephc_pg_48", &many_class_property_program(48), target, &[]));
+        let large = named_get_helper_lines(&emit_asm_with_env("elephc_pg_200", &many_class_property_program(200), target, &[]));
+        assert!(small > 0, "{target}: no named-read helper found");
+        assert!(large - small <= 152 * 2, "{target}: helper grew by {} lines for 152 classes", large - small);
+    }
+}
+
+/// Reads and writes through the table reach every class, the stdClass hash and the miss route.
+#[test]
+fn test_many_class_named_property_read_runs_every_class() {
+    let n = 40;
+    let out = compile_and_run(&many_class_property_program(n));
+    let total: i64 = (0..n as i64).map(|i| i + (i + 1) + 3).sum();
+    assert_eq!(out, format!("{total}\n5\nnull\n"));
+}
