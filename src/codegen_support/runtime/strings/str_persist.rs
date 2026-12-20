@@ -295,18 +295,33 @@ pub fn emit_str_persist(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("sub x4, x4, #8");                                      // eight fewer bytes remain
     emitter.raw(".p2align 6");
     emitter.label("__rt_str_persist_copy");
+    emitter.instruction("cmp x4, #4");                                          // at least four tail bytes left?
+    emitter.instruction("b.lo __rt_str_persist_copy2");                         // no — try a two-byte tail
+    emitter.instruction("ldr w5, [x1], #4");                                    // copy four tail bytes at once
+    emitter.instruction("str w5, [x3], #4");                                    // store the four-byte tail
+    emitter.instruction("sub x4, x4, #4");                                      // four fewer bytes remain
+    emitter.label("__rt_str_persist_copy2");
+    emitter.instruction("cmp x4, #2");                                          // at least two tail bytes left?
+    emitter.instruction("b.lo __rt_str_persist_copy1");                         // no — finish with zero or one byte
+    emitter.instruction("ldrh w5, [x1], #2");                                   // copy two tail bytes at once
+    emitter.instruction("strh w5, [x3], #2");                                   // store the two-byte tail
+    emitter.instruction("sub x4, x4, #2");                                      // two fewer bytes remain
+    emitter.label("__rt_str_persist_copy1");
     emitter.instruction("cbz x4, __rt_str_persist_ret");                        // all bytes copied
-    emitter.instruction("ldrb w5, [x1], #1");                                   // load byte from source, advance
-    emitter.instruction("strb w5, [x3], #1");                                   // store byte to heap, advance
-    emitter.instruction("sub x4, x4, #1");                                      // decrement remaining count
-    emitter.instruction("b __rt_str_persist_copy");                             // continue copying
+    emitter.instruction("ldrb w5, [x1]");                                       // load the final tail byte
+    emitter.instruction("strb w5, [x3]");                                       // store the final tail byte
 
     // -- return heap pointer and original length --
     emitter.label("__rt_str_persist_ret");
     if mbstring {
+        let entries = emitter.target.extern_symbol("ELEPHC_MBSTRING_NATIVE_ENTRIES");
+        crate::codegen_support::abi::emit_extern_symbol_address(emitter, "x16", &entries); // resolve the live identity registry count
+        emitter.instruction("ldr x16, [x16]");                                  // read how many tracked string identities exist
+        emitter.instruction("cbz x16, __rt_str_persist_mbstring_done");         // skip the bridge call when no tracked identity exists
         emitter.instruction("ldr x1, [sp]");                                    // recover the original source allocation for identity-preserving copies
         emitter.instruction("ldr x2, [sp, #8]");                                // preserve identity only for a complete source byte range
         emitter.instruction("bl __rt_mbstring_ini_persist");                    // share a complete known origin or create a fresh logical destination
+        emitter.label("__rt_str_persist_mbstring_done");
     }
     emitter.instruction("mov x1, x0");                                          // x1 = heap pointer (new string location)
     emitter.instruction("ldr x2, [sp, #8]");                                    // x2 = original length (unchanged)
@@ -396,27 +411,45 @@ fn emit_str_persist_linux_x86_64(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("add r8, 8");                                           // advance the destination cursor past the copied chunk
     emitter.instruction("sub rcx, 8");                                          // eight fewer bytes remain
     emitter.instruction("jmp __rt_str_persist_copy8");                          // continue with the next chunk
-    // -- copy the source bytes into the owned heap allocation --
+    // -- copy the remaining 0..7 tail bytes without a byte-at-a-time loop --
     emitter.raw(".p2align 6");
     emitter.label("__rt_str_persist_copy");
+    emitter.instruction("cmp rcx, 4");                                          // at least four tail bytes left?
+    emitter.instruction("jb __rt_str_persist_copy2");                           // no — try a two-byte tail
+    emitter.instruction("mov r10d, DWORD PTR [r9]");                            // copy four tail bytes at once
+    emitter.instruction("mov DWORD PTR [r8], r10d");                            // store the four-byte tail
+    emitter.instruction("add r9, 4");                                           // advance the source cursor
+    emitter.instruction("add r8, 4");                                           // advance the destination cursor
+    emitter.instruction("sub rcx, 4");                                          // four fewer bytes remain
+    emitter.label("__rt_str_persist_copy2");
+    emitter.instruction("cmp rcx, 2");                                          // at least two tail bytes left?
+    emitter.instruction("jb __rt_str_persist_copy1");                           // no — finish with zero or one byte
+    emitter.instruction("movzx r10d, WORD PTR [r9]");                           // copy two tail bytes at once
+    emitter.instruction("mov WORD PTR [r8], r10w");                             // store the two-byte tail
+    emitter.instruction("add r9, 2");                                           // advance the source cursor
+    emitter.instruction("add r8, 2");                                           // advance the destination cursor
+    emitter.instruction("sub rcx, 2");                                          // two fewer bytes remain
+    emitter.label("__rt_str_persist_copy1");
     emitter.instruction("test rcx, rcx");                                       // stop copying once every source byte has been moved into owned storage
     emitter.instruction("jz __rt_str_persist_ret");                             // the destination payload is fully initialized once no bytes remain
-    emitter.instruction("mov r10b, BYTE PTR [r9]");                             // load the next source byte from the original transient string payload
-    emitter.instruction("mov BYTE PTR [r8], r10b");                             // store the copied byte into the owned destination payload
-    emitter.instruction("add r9, 1");                                           // advance the source cursor after copying one byte
-    emitter.instruction("add r8, 1");                                           // advance the destination cursor after copying one byte
-    emitter.instruction("sub rcx, 1");                                          // decrement the number of remaining bytes left to duplicate
-    emitter.instruction("jmp __rt_str_persist_copy");                           // continue the byte-copy loop until the entire payload is duplicated
+    emitter.instruction("mov r10b, BYTE PTR [r9]");                             // load the final source byte
+    emitter.instruction("mov BYTE PTR [r8], r10b");                             // store the final owned byte
+    emitter.instruction("add r8, 1");                                           // advance the destination cursor so the base recovery below stays exact
 
     emitter.label("__rt_str_persist_ret");
     emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // restore the original string length for the x86_64 string result pair
     emitter.instruction("sub r8, rdx");                                         // recover the base pointer of the owned payload after the post-increment copy loop
     emitter.instruction("mov rax, r8");                                         // return the owned string pointer in the x86_64 string result register
     if mbstring {
+        let entries = emitter.target.extern_symbol("ELEPHC_MBSTRING_NATIVE_ENTRIES");
+        crate::codegen_support::abi::emit_extern_symbol_address(emitter, "r10", &entries); // resolve the live identity registry count
+        emitter.instruction("cmp QWORD PTR [r10], 0");                          // does any tracked string identity exist?
+        emitter.instruction("jz __rt_str_persist_mbstring_done");               // skip the bridge call when no tracked identity exists
         emitter.instruction("mov rcx, rdx");                                    // pass the complete byte count to the metadata copy hook
         emitter.instruction("mov rdx, QWORD PTR [rbp - 8]");                    // recover the original source allocation before replacing the result pair
         emitter.instruction("call __rt_mbstring_ini_persist");                  // share the complete known origin or create a fresh logical destination
         emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                   // restore the ordinary native pointer and length return convention
+        emitter.label("__rt_str_persist_mbstring_done");
     }
     emitter.instruction("add rsp, 16");                                         // release the temporary spill slots used by the persist helper
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer before returning
@@ -442,6 +475,24 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The x86_64 persist recovers the owned base as `cursor - length` after the copy, so the
+    /// single odd tail byte must advance the destination cursor like every wider chunk does;
+    /// otherwise an odd-length string came back one byte past its allocation.
+    #[test]
+    fn x86_64_persist_odd_tail_byte_advances_the_destination_cursor() {
+        let mut emitter = Emitter::new(Target::parse("linux-x86_64").unwrap());
+        emit_str_persist(&mut emitter, false);
+        let asm = emitter.output();
+        let tail = asm
+            .find("__rt_str_persist_copy1:\n")
+            .map(|start| &asm[start..])
+            .expect("x86_64 persist emits the one-byte tail label");
+        let store = tail.find("mov BYTE PTR [r8], r10b").expect("final byte store");
+        let ret = tail.find("__rt_str_persist_ret:\n").expect("return label");
+        let advance = tail.find("add r8, 1").expect("cursor advance after the final byte");
+        assert!(store < advance && advance < ret, "{tail}");
     }
 
     /// Every target emits the non-copying claim helper next to persist: it requires an exact

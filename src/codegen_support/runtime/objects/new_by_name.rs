@@ -626,3 +626,207 @@ fn emit_runtime_managed_match_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_spl_fixed_new");                             // allocate the runtime-managed fixed-array object layout
     emitter.instruction("jmp __rt_nbn_return_allocated_x86");                   // return the initialized runtime-managed object
 }
+
+/// Emits `__rt_hidden_private_property_inits(object, class_id)`: runs every ancestor class's
+/// private property-default thunk when `class_id` hides a private ancestor slot.
+///
+/// Called after the class's own property-default thunk by dynamic-new table tails, mirroring
+/// `__rt_new_by_name`. Inputs: AArch64 x0 = object, x1 = class id; x86_64 rdi = object,
+/// rsi = class id. Output: the object pointer in the integer result register.
+pub fn emit_hidden_private_property_inits(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: hidden_private_property_inits ---");
+    emitter.label_global("__rt_hidden_private_property_inits");
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("sub sp, sp, #32");                            // reserve object and ancestor slots
+            emitter.instruction("stp x29, x30, [sp, #16]");                    // save frame pointer and return address
+            emitter.instruction("add x29, sp, #16");                           // establish the helper frame
+            emitter.instruction("str x0, [sp, #0]");                           // keep the allocated object pointer
+            emitter.instruction("str x1, [sp, #8]");                           // keep the class id
+            abi::emit_symbol_address(emitter, "x9", "_class_hidden_private_slot_flags");
+            emitter.instruction("ldr x10, [x9, x1, lsl #3]");                  // does this class hide a private ancestor slot?
+            emitter.instruction("cbz x10, __rt_hidden_private_property_inits_done"); // no hidden defaults to run
+            abi::emit_symbol_address(emitter, "x9", "_class_parent_ids");
+            emitter.instruction("ldr x10, [x9, x1, lsl #3]");                  // start at the parent class id
+            emitter.instruction("str x10, [sp, #8]");                          // save the ancestor cursor
+            emitter.label("__rt_hidden_private_property_inits_loop");
+            emitter.instruction("ldr x11, [sp, #8]");                          // load the ancestor class id
+            emitter.instruction("cmp x11, #0");                                // walked past the root class?
+            emitter.instruction("b.lt __rt_hidden_private_property_inits_done"); // every ancestor has had its turn
+            abi::emit_symbol_address(emitter, "x9", "_class_propinit_private_ptrs");
+            emitter.instruction("ldr x10, [x9, x11, lsl #3]");                 // ancestor private-default thunk (0 = none)
+            emitter.instruction("cbz x10, __rt_hidden_private_property_inits_next"); // this ancestor declares no hidden slot
+            emitter.instruction("ldr x0, [sp, #0]");                           // this = the allocated object
+            emitter.instruction("blr x10");                                    // run the ancestor private-default thunk
+            emitter.label("__rt_hidden_private_property_inits_next");
+            emitter.instruction("ldr x11, [sp, #8]");                          // reload the ancestor class id
+            abi::emit_symbol_address(emitter, "x9", "_class_parent_ids");
+            emitter.instruction("ldr x10, [x9, x11, lsl #3]");                 // advance to that ancestor's parent
+            emitter.instruction("str x10, [sp, #8]");                          // save the next ancestor id
+            emitter.instruction("b __rt_hidden_private_property_inits_loop");  // continue up the chain
+            emitter.label("__rt_hidden_private_property_inits_done");
+            emitter.instruction("ldr x0, [sp, #0]");                           // restore the object pointer
+            emitter.instruction("ldp x29, x30, [sp, #16]");                    // restore frame pointer and return address
+            emitter.instruction("add sp, sp, #32");                            // release the helper frame
+            emitter.instruction("ret");                                        // return the object pointer
+        }
+        Arch::X86_64 => {
+            emitter.instruction("push rbp");                                    // save the caller frame pointer
+            emitter.instruction("mov rbp, rsp");                               // establish the helper frame pointer
+            emitter.instruction("sub rsp, 16");                                // reserve object and ancestor slots
+            emitter.instruction("mov QWORD PTR [rbp - 8], rdi");               // keep the allocated object pointer
+            emitter.instruction("mov QWORD PTR [rbp - 16], rsi");              // keep the class id
+            abi::emit_symbol_address(emitter, "rax", "_class_hidden_private_slot_flags");
+            emitter.instruction("mov r10, QWORD PTR [rax + rsi*8]");           // does this class hide a private ancestor slot?
+            emitter.instruction("test r10, r10");                              // no hidden defaults to run
+            emitter.instruction("jz __rt_hidden_private_property_inits_done_x");
+            abi::emit_symbol_address(emitter, "rax", "_class_parent_ids");
+            emitter.instruction("mov rax, QWORD PTR [rax + rsi*8]");           // start at the parent class id
+            emitter.instruction("mov QWORD PTR [rbp - 16], rax");              // save the ancestor cursor
+            emitter.label("__rt_hidden_private_property_inits_loop_x");
+            emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");              // load the ancestor class id
+            emitter.instruction("test rsi, rsi");                              // walked past the root class?
+            emitter.instruction("js __rt_hidden_private_property_inits_done_x"); // every ancestor has had its turn
+            abi::emit_symbol_address(emitter, "rax", "_class_propinit_private_ptrs");
+            emitter.instruction("mov r10, QWORD PTR [rax + rsi*8]");           // ancestor private-default thunk (0 = none)
+            emitter.instruction("test r10, r10");                              // this ancestor declares no hidden slot
+            emitter.instruction("jz __rt_hidden_private_property_inits_next_x");
+            emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");               // this = the allocated object
+            emitter.instruction("call r10");                                   // run the ancestor private-default thunk
+            emitter.label("__rt_hidden_private_property_inits_next_x");
+            emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");              // reload the ancestor class id
+            abi::emit_symbol_address(emitter, "rax", "_class_parent_ids");
+            emitter.instruction("mov rax, QWORD PTR [rax + rsi*8]");           // advance to that ancestor's parent
+            emitter.instruction("mov QWORD PTR [rbp - 16], rax");              // save the next ancestor id
+            emitter.instruction("jmp __rt_hidden_private_property_inits_loop_x"); // continue up the chain
+            emitter.label("__rt_hidden_private_property_inits_done_x");
+            emitter.instruction("mov rax, QWORD PTR [rbp - 8]");               // restore the object pointer
+            emitter.instruction("leave");                                      // release the helper frame
+            emitter.instruction("ret");                                        // return the object pointer
+        }
+    }
+}
+
+/// Emits `__rt_object_init_reference_cells(object, class_id)`: allocates and stores one managed
+/// reference cell in every object-owned reference property slot of the class layout.
+///
+/// Used by the dynamic-new table tail for classes whose layout carries owned reference slots,
+/// reproducing the direct allocator's cell setup from the runtime class id. Inputs: AArch64
+/// x0 = object, x1 = class id; x86_64 rdi = object, rsi = class id. Output: the object pointer in
+/// the integer result register.
+pub fn emit_object_init_reference_cells(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: object_init_reference_cells ---");
+    emitter.label_global("__rt_object_init_reference_cells");
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("sub sp, sp, #48");                            // reserve object, row table, count and cursor slots
+            emitter.instruction("stp x29, x30, [sp, #32]");                    // save frame pointer and return address
+            emitter.instruction("add x29, sp, #32");                           // establish the helper frame
+            emitter.instruction("str x0, [sp, #0]");                           // keep the allocated object pointer
+            abi::emit_symbol_address(emitter, "x9", "_class_ref_prop_counts");
+            emitter.instruction("ldr x10, [x9, x1, lsl #3]");                  // number of object-owned reference slots
+            emitter.instruction("cbz x10, __rt_object_init_reference_cells_done"); // none: nothing to allocate
+            emitter.instruction("str x10, [sp, #16]");                         // save the reference-slot count
+            abi::emit_symbol_address(emitter, "x9", "_class_ref_prop_offset_ptrs");
+            emitter.instruction("ldr x9, [x9, x1, lsl #3]");                   // the class's six-word row table
+            emitter.instruction("str x9, [sp, #8]");                           // save the row table pointer
+            emitter.instruction("str xzr, [sp, #24]");                         // start at the first reference slot
+            emitter.label("__rt_object_init_reference_cells_loop");
+            emitter.instruction("ldr x11, [sp, #24]");                         // load the reference-slot index
+            emitter.instruction("ldr x10, [sp, #16]");                         // load the reference-slot count
+            emitter.instruction("cmp x11, x10");                               // has every reference slot received a cell?
+            emitter.instruction("b.ge __rt_object_init_reference_cells_done"); // no slot left to initialize
+            emitter.instruction("ldr x9, [sp, #8]");                           // reload the row table pointer
+            emitter.instruction("mov x12, #48");                               // six-word row stride in bytes
+            emitter.instruction("madd x9, x11, x12, x9");                      // x9 = this reference property's row
+            emitter.instruction("ldr x0, [x9, #8]");                           // argument 0 = payload descriptor tag
+            emitter.instruction("ldr x3, [x9, #40]");                          // typed-reference acceptance code (0 = plain)
+            emitter.instruction("cbz x3, __rt_object_init_reference_cells_plain"); // an untyped slot keeps the ordinary cell
+            emitter.instruction("ldr x1, [x9, #24]");                          // diagnostic suffix pointer
+            emitter.instruction("ldr x2, [x9, #32]");                          // diagnostic suffix length
+            abi::emit_call_label(emitter, "__rt_property_reference_cell_new");
+            emitter.instruction("b __rt_object_init_reference_cells_built");   // join the ordinary cell path
+            emitter.label("__rt_object_init_reference_cells_plain");
+            abi::emit_call_label(emitter, "__rt_reference_cell_new");
+            emitter.label("__rt_object_init_reference_cells_built");
+            emitter.instruction("ldr x9, [sp, #8]");                           // reload the row table pointer
+            emitter.instruction("ldr x11, [sp, #24]");                         // reload the reference-slot index
+            emitter.instruction("mov x12, #48");                               // six-word row stride in bytes
+            emitter.instruction("madd x9, x11, x12, x9");                      // x9 = this reference property's row
+            emitter.instruction("ldr x14, [x9]");                              // load the slot offset
+            emitter.instruction("ldr x15, [x9, #16]");                         // does the cell start typed-uninitialized?
+            emitter.instruction("cbz x15, __rt_object_init_reference_cells_ready"); // initialized cells stay zero-filled
+            emitter.instruction("movz x15, #0xfffd");                          // materialize the typed-uninitialized sentinel low bits
+            emitter.instruction("movk x15, #0xffff, lsl #16");                 // sentinel bits 16..31
+            emitter.instruction("movk x15, #0xffff, lsl #32");                 // sentinel bits 32..47
+            emitter.instruction("movk x15, #0x7fff, lsl #48");                 // sentinel high bits
+            emitter.instruction("str x15, [x0]");                              // mark the owned reference payload uninitialized
+            emitter.label("__rt_object_init_reference_cells_ready");
+            emitter.instruction("ldr x13, [sp, #0]");                          // reload the object pointer
+            emitter.instruction("str x0, [x13, x14]");                         // store the cell pointer in the property slot
+            emitter.instruction("add x11, x11, #1");                           // advance to the next reference slot
+            emitter.instruction("str x11, [sp, #24]");                         // save the reference-slot index
+            emitter.instruction("b __rt_object_init_reference_cells_loop");    // allocate the next slot's cell
+            emitter.label("__rt_object_init_reference_cells_done");
+            emitter.instruction("ldr x0, [sp, #0]");                           // restore the object pointer
+            emitter.instruction("ldp x29, x30, [sp, #32]");                    // restore frame pointer and return address
+            emitter.instruction("add sp, sp, #48");                            // release the helper frame
+            emitter.instruction("ret");                                        // return the object pointer
+        }
+        Arch::X86_64 => {
+            emitter.instruction("push rbp");                                    // save the caller frame pointer
+            emitter.instruction("mov rbp, rsp");                               // establish the helper frame pointer
+            emitter.instruction("sub rsp, 48");                                // reserve object, row table, count and cursor slots
+            emitter.instruction("mov QWORD PTR [rbp - 8], rdi");               // keep the allocated object pointer
+            abi::emit_symbol_address(emitter, "r8", "_class_ref_prop_counts");
+            emitter.instruction("mov r9, QWORD PTR [r8 + rsi*8]");             // number of object-owned reference slots
+            emitter.instruction("test r9, r9");                                // none: nothing to allocate
+            emitter.instruction("jz __rt_object_init_reference_cells_done_x");
+            emitter.instruction("mov QWORD PTR [rbp - 16], r9");               // save the reference-slot count
+            abi::emit_symbol_address(emitter, "r8", "_class_ref_prop_offset_ptrs");
+            emitter.instruction("mov r8, QWORD PTR [r8 + rsi*8]");             // the class's six-word row table
+            emitter.instruction("mov QWORD PTR [rbp - 24], r8");               // save the row table pointer
+            emitter.instruction("mov QWORD PTR [rbp - 32], 0");                // start at the first reference slot
+            emitter.label("__rt_object_init_reference_cells_loop_x");
+            emitter.instruction("mov r10, QWORD PTR [rbp - 32]");              // load the reference-slot index
+            emitter.instruction("cmp r10, QWORD PTR [rbp - 16]");              // has every reference slot received a cell?
+            emitter.instruction("jge __rt_object_init_reference_cells_done_x"); // no slot left to initialize
+            emitter.instruction("mov r8, QWORD PTR [rbp - 24]");               // reload the row table pointer
+            emitter.instruction("lea r11, [r10 + r10*2]");                     // three times the row index
+            emitter.instruction("add r11, r11");                               // word index of this reference property's row
+            emitter.instruction("mov rdi, QWORD PTR [r8 + r11*8 + 8]");        // argument 0 = payload descriptor tag
+            emitter.instruction("mov rcx, QWORD PTR [r8 + r11*8 + 40]");       // typed-reference acceptance code (0 = plain)
+            emitter.instruction("test rcx, rcx");                              // an untyped slot keeps the ordinary cell
+            emitter.instruction("jz __rt_object_init_reference_cells_plain_x");
+            emitter.instruction("mov rsi, QWORD PTR [r8 + r11*8 + 24]");       // diagnostic suffix pointer
+            emitter.instruction("mov rdx, QWORD PTR [r8 + r11*8 + 32]");       // diagnostic suffix length
+            abi::emit_call_label(emitter, "__rt_property_reference_cell_new");
+            emitter.instruction("jmp __rt_object_init_reference_cells_built_x"); // join the ordinary cell path
+            emitter.label("__rt_object_init_reference_cells_plain_x");
+            abi::emit_call_label(emitter, "__rt_reference_cell_new");
+            emitter.label("__rt_object_init_reference_cells_built_x");
+            emitter.instruction("mov r8, QWORD PTR [rbp - 24]");               // reload the row table pointer
+            emitter.instruction("mov r10, QWORD PTR [rbp - 32]");              // reload the reference-slot index
+            emitter.instruction("lea r11, [r10 + r10*2]");                     // three times the row index
+            emitter.instruction("add r11, r11");                               // word index of this reference property's row
+            emitter.instruction("mov rdx, QWORD PTR [r8 + r11*8]");            // load the slot offset
+            emitter.instruction("mov rsi, QWORD PTR [r8 + r11*8 + 16]");       // does the cell start typed-uninitialized?
+            emitter.instruction("test rsi, rsi");                              // initialized cells stay zero-filled
+            emitter.instruction("jz __rt_object_init_reference_cells_ready_x");
+            emitter.instruction("movabs r9, 0x7ffffffffffffffd");              // the typed-uninitialized sentinel
+            emitter.instruction("mov QWORD PTR [rax], r9");                    // mark the owned reference payload uninitialized
+            emitter.label("__rt_object_init_reference_cells_ready_x");
+            emitter.instruction("mov rcx, QWORD PTR [rbp - 8]");               // reload the object pointer
+            emitter.instruction("mov QWORD PTR [rcx + rdx], rax");             // store the cell pointer in the property slot
+            emitter.instruction("add r10, 1");                                 // advance to the next reference slot
+            emitter.instruction("mov QWORD PTR [rbp - 32], r10");              // save the reference-slot index
+            emitter.instruction("jmp __rt_object_init_reference_cells_loop_x"); // allocate the next slot's cell
+            emitter.label("__rt_object_init_reference_cells_done_x");
+            emitter.instruction("mov rax, QWORD PTR [rbp - 8]");               // restore the object pointer
+            emitter.instruction("leave");                                      // release the helper frame
+            emitter.instruction("ret");                                        // return the object pointer
+        }
+    }
+}

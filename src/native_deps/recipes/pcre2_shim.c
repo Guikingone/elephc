@@ -531,7 +531,9 @@ int32_t elephc_pcre2_v1_compile(
 }
 
 /* Compiles one pattern body with an authoritative byte length. Embedded NUL bytes are part
- * of the pattern, so this path never falls back to strlen. It does not use the pattern cache. */
+ * of the pattern, so this path never falls back to strlen; the cache keys on the explicit
+ * length and compares the full byte range, so embedded-NUL patterns share successful cache
+ * entries while failures still recompile and report their warning on every call. */
 int32_t elephc_pcre2_v1_compile_len(
     void **handle_out,
     const uint8_t *pattern,
@@ -540,11 +542,14 @@ int32_t elephc_pcre2_v1_compile_len(
     uint64_t *match_slot_count_out
 ) {
     elephc_pcre2_v1_handle *handle;
+    elephc_pcre2_v1_cached *cached = NULL;
+    const uint8_t *pattern_bytes;
     pcre2_code *code;
     pcre2_match_data *match_data;
     uint32_t native_options;
     uint32_t extra_options;
     uint32_t capture_count = 0;
+    int cached_hit = 0;
     int errorcode = 0;
     PCRE2_SIZE erroffset = 0;
 
@@ -573,33 +578,55 @@ int32_t elephc_pcre2_v1_compile_len(
     }
 
     native_options = elephc_pcre2_native_options(cflags, &extra_options);
-    code = elephc_pcre2_compile_locale(pattern == NULL ? (const uint8_t *)"" : pattern,
-        (PCRE2_SIZE)length, native_options, extra_options, &errorcode, &erroffset);
-    if (code == NULL) {
-        elephc_pcre2_v1_error = 1;
-        elephc_pcre2_v1_compile_failed = 1;
-        elephc_pcre2_v1_failure_kind = 0;
-        elephc_pcre2_v1_compile_errorcode = errorcode;
-        elephc_pcre2_v1_compile_erroffset = erroffset;
-        return (int32_t)REG_BADPAT;
-    }
-    if (pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &capture_count) != 0
-        || capture_count == UINT32_MAX) {
-        pcre2_code_free(code);
-        return (int32_t)REG_ESPACE;
+    pattern_bytes = pattern == NULL ? (const uint8_t *)"" : pattern;
+    cached = elephc_pcre2_v1_cache_slot((const char *)pattern_bytes, (size_t)length, cflags);
+    if (cached != NULL && cached->code != NULL) {
+        code = cached->code;
+        capture_count = cached->capture_count;
+        cached_hit = 1;
+    } else {
+        code = elephc_pcre2_compile_locale(pattern_bytes,
+            (PCRE2_SIZE)length, native_options, extra_options, &errorcode, &erroffset);
+        if (code == NULL) {
+            elephc_pcre2_v1_error = 1;
+            elephc_pcre2_v1_compile_failed = 1;
+            elephc_pcre2_v1_failure_kind = 0;
+            elephc_pcre2_v1_compile_errorcode = errorcode;
+            elephc_pcre2_v1_compile_erroffset = erroffset;
+            return (int32_t)REG_BADPAT;
+        }
+        if (pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &capture_count) != 0
+            || capture_count == UINT32_MAX) {
+            pcre2_code_free(code);
+            return (int32_t)REG_ESPACE;
+        }
     }
     handle = (elephc_pcre2_v1_handle *)calloc(1, sizeof(*handle));
     if (handle == NULL) {
-        pcre2_code_free(code);
+        if (!cached_hit) pcre2_code_free(code);
         return (int32_t)REG_ESPACE;
     }
     match_data = pcre2_match_data_create(capture_count + 1, NULL);
     if (match_data == NULL) {
-        pcre2_code_free(code);
+        if (!cached_hit) pcre2_code_free(code);
         free(handle);
         return (int32_t)REG_ESPACE;
     }
-    handle->owns_code = 1;
+    handle->owns_code = cached_hit ? 0 : 1;
+    if (!cached_hit && cached != NULL && elephc_pcre2_v1_cache_count < ELEPHC_PCRE2_CACHE_LIMIT) {
+        char *key = (char *)malloc((size_t)length + 1U);
+        if (key != NULL) {
+            memcpy(key, pattern_bytes, (size_t)length);
+            key[length] = '\0';
+            cached->pattern = key;
+            cached->length = (size_t)length;
+            cached->cflags = cflags;
+            cached->code = code;
+            cached->capture_count = capture_count;
+            elephc_pcre2_v1_cache_count += 1U;
+            handle->owns_code = 0;
+        }
+    }
     handle->anchored = (cflags & ELEPHC_PCRE2_ANCHORED) != 0;
     handle->regex.re_pcre2_code = (void *)code;
     handle->regex.re_match_data = (void *)match_data;

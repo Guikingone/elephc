@@ -142,100 +142,102 @@ pub fn emit_release_slot_table_preserving(emitter: &mut Emitter) {
 /// The walker behind both entries; `preserving` routes each release through the exception-
 /// preserving cleanup call.
 fn emit_release_slot_table_variant(emitter: &mut Emitter, entry: &str, preserving: bool) {
-    const FRAME: usize = 32;
-    const CURSOR: usize = 8;
     let loop_label = format!("{entry}_loop");
     let done_label = format!("{entry}_done");
     emitter.blank();
     emitter.label_global(entry);
-    abi::emit_frame_prologue(emitter, FRAME);
-    let is_arm = emitter.target.arch == crate::codegen_support::platform::Arch::AArch64;
-    // The cursor and the caller's frame pointer stay in registers across empty slots, which is
-    // nearly every slot of a hot call; only a release (a call) spills the cursor and reloads.
-    let reload_label = format!("{entry}_reload");
-    if is_arm {
-        emitter.instruction("mov x9, x0");                                      // the table cursor
-        emitter.instruction("ldr x14, [x29]");                                  // the caller's frame pointer
-        emitter.label(&loop_label);
-        emitter.instruction("ldr x10, [x9], #8");                               // the next table word, cursor advanced
-        emitter.instruction(&format!("cbz x10, {done_label}"));                 // the table ends with a zero word
-        emitter.instruction("and x11, x10, #0xffffffff");                       // the slot's distance below it
-        emitter.instruction("sub x13, x14, x11");                               // the slot address
-        emitter.instruction("ldr x0, [x13]");                                   // the slot's owned value, or 0
-        emitter.instruction(&format!("cbz x0, {loop_label}"));                  // an empty slot owns nothing
-        emitter.instruction("lsr x12, x10, #32");                               // the release kind
-        emitter.instruction("str xzr, [x13]");                                  // clear the owner before its release can re-enter
-        abi::store_at_offset(emitter, "x9", CURSOR);
-        for (index, helper) in RELEASE_SLOT_KINDS.iter().enumerate() {
-            let last = index + 1 == RELEASE_SLOT_KINDS.len();
-            let next = format!("{entry}_kind_{}", index + 1);
-            if !last {
-                emitter.instruction(&format!("cmp x12, #{}", index));           // is this the kind?
-                emitter.instruction(&format!("b.ne {}", next));
+    match emitter.target.arch {
+        crate::codegen_support::platform::Arch::AArch64 => {
+            emitter.instruction("sub sp, sp, #48");                                // reserve callee-saved cursor/frame slots and linkage
+            emitter.instruction("stp x19, x20, [sp, #0]");                         // preserve the cursor and caller frame pointer across release calls
+            emitter.instruction("stp x29, x30, [sp, #32]");                        // preserve caller frame pointer and return address
+            emitter.instruction("add x29, sp, #32");                               // establish the helper frame pointer
+            emitter.instruction("mov x19, x0");                                    // the table cursor
+            emitter.instruction("ldr x20, [x29]");                                 // the caller's frame pointer
+            emitter.label(&loop_label);
+            emitter.instruction("ldr x10, [x19], #8");                             // the next table word, cursor advanced
+            emitter.instruction(&format!("cbz x10, {done_label}"));                // the table ends with a zero word
+            emitter.instruction("and x11, x10, #0xffffffff");                      // the slot's distance below it
+            emitter.instruction("sub x13, x20, x11");                              // the slot address
+            emitter.instruction("ldr x0, [x13]");                                  // the slot's owned value, or 0
+            emitter.instruction(&format!("cbz x0, {loop_label}"));                 // an empty slot owns nothing
+            emitter.instruction("lsr x12, x10, #32");                              // the release kind
+            emitter.instruction("str xzr, [x13]");                                 // clear the owner before its release can re-enter
+            // Mixed and string slots dominate PHP frames, so test them before rarer containers.
+            let order = [1usize, 0, 2, 3, 4, 5, 6];
+            for (position, index) in order.iter().enumerate() {
+                let helper = RELEASE_SLOT_KINDS[*index];
+                let last = position + 1 == order.len();
+                let next = format!("{entry}_kind_{}", index + 1);
+                if !last {
+                    emitter.instruction(&format!("cmp x12, #{index}"));            // is this the release kind?
+                    emitter.instruction(&format!("b.ne {next}"));
+                }
+                if preserving {
+                    emitter.instruction("mov x1, x0");                             // the owned value is the release payload
+                    abi::emit_symbol_address(emitter, "x0", helper);               // the slot type's release entry
+                    emitter.instruction("bl __rt_cleanup_preserve_exception");     // release, keeping the unwound exception
+                } else {
+                    emitter.instruction(&format!("bl {helper}"));                  // release through the slot type's helper
+                }
+                emitter.instruction(&format!("b {loop_label}"));                    // next slot
+                if !last {
+                    emitter.label(&next);
+                }
             }
-            if preserving {
-                emitter.instruction("mov x1, x0");                              // the owned value is the release payload
-                abi::emit_symbol_address(emitter, "x0", helper);                // the slot type's release entry
-                emitter.instruction("bl __rt_cleanup_preserve_exception");      // release, keeping the unwound exception
-            } else {
-                emitter.instruction(&format!("bl {}", helper));                 // release through the slot type's helper
-            }
-            emitter.instruction(&format!("b {reload_label}"));                  // next slot, state reloaded
-            if !last {
-                emitter.label(&next);
-            }
+            emitter.label(&done_label);
+            emitter.instruction("ldp x29, x30, [sp, #32]");                        // restore frame pointer and return address
+            emitter.instruction("ldp x19, x20, [sp], #48");                        // restore cursor/frame slots and release the frame
+            emitter.instruction("ret");
         }
-    } else {
-        emitter.instruction("mov r9, rdi");                                     // the table cursor
-        emitter.instruction("mov r8, QWORD PTR [rbp]");                         // the caller's frame pointer
-        emitter.label(&loop_label);
-        emitter.instruction("mov r10, QWORD PTR [r9]");                         // the next table word
-        emitter.instruction("add r9, 8");                                       // advance the cursor
-        emitter.instruction("test r10, r10");                                   // the table ends with a zero word
-        emitter.instruction(&format!("jz {done_label}"));
-        emitter.instruction("mov eax, r10d");                                   // the slot's distance below it
-        emitter.instruction("mov r11, r8");
-        emitter.instruction("sub r11, rax");                                    // the slot address
-        emitter.instruction("mov rax, QWORD PTR [r11]");                        // the slot's owned value, or 0
-        emitter.instruction("test rax, rax");                                   // an empty slot owns nothing
-        emitter.instruction(&format!("jz {loop_label}"));
-        emitter.instruction("shr r10, 32");                                     // the release kind
-        emitter.instruction("mov QWORD PTR [r11], 0");                          // clear the owner before its release can re-enter
-        abi::store_at_offset(emitter, "r9", CURSOR);
-        for (index, helper) in RELEASE_SLOT_KINDS.iter().enumerate() {
-            let last = index + 1 == RELEASE_SLOT_KINDS.len();
-            let next = format!("{entry}_kind_{}", index + 1);
-            if !last {
-                emitter.instruction(&format!("cmp r10, {}", index));            // is this the kind?
-                emitter.instruction(&format!("jne {}", next));
+        crate::codegen_support::platform::Arch::X86_64 => {
+            emitter.instruction("push r12");                                       // preserve the table cursor across release calls
+            emitter.instruction("push r13");                                       // preserve the caller frame pointer across release calls
+            emitter.instruction("push rbp");                                       // preserve the caller frame pointer and align the stack
+            emitter.instruction("mov rbp, rsp");                                   // establish the helper frame pointer
+            emitter.instruction("mov r12, rdi");                                   // the table cursor
+            emitter.instruction("mov r13, QWORD PTR [rbp]");                       // the caller's frame pointer
+            emitter.label(&loop_label);
+            emitter.instruction("mov r10, QWORD PTR [r12]");                       // the next table word
+            emitter.instruction("add r12, 8");                                     // advance the cursor
+            emitter.instruction("test r10, r10");                                  // the table ends with a zero word
+            emitter.instruction(&format!("jz {done_label}"));
+            emitter.instruction("mov eax, r10d");                                  // the slot's distance below it
+            emitter.instruction("mov r11, r13");                                   // start from the caller's frame pointer
+            emitter.instruction("sub r11, rax");                                   // the slot address
+            emitter.instruction("mov rax, QWORD PTR [r11]");                       // the slot's owned value, or 0
+            emitter.instruction("test rax, rax");                                  // an empty slot owns nothing
+            emitter.instruction(&format!("jz {loop_label}"));
+            emitter.instruction("shr r10, 32");                                    // the release kind
+            emitter.instruction("mov QWORD PTR [r11], 0");                         // clear the owner before its release can re-enter
+            let order = [1usize, 0, 2, 3, 4, 5, 6];
+            for (position, index) in order.iter().enumerate() {
+                let helper = RELEASE_SLOT_KINDS[*index];
+                let last = position + 1 == order.len();
+                let next = format!("{entry}_kind_{}", index + 1);
+                if !last {
+                    emitter.instruction(&format!("cmp r10, {}", index));           // is this the release kind?
+                    emitter.instruction(&format!("jne {next}"));
+                }
+                if preserving {
+                    emitter.instruction("mov rsi, rax");                           // the owned value is the release payload
+                    abi::emit_symbol_address(emitter, "rdi", helper);              // the slot type's release entry
+                    emitter.instruction("call __rt_cleanup_preserve_exception");   // release, keeping the unwound exception
+                } else {
+                    emitter.instruction(&format!("call {helper}"));                // release through the slot type's helper
+                }
+                emitter.instruction(&format!("jmp {loop_label}"));                 // next slot
+                if !last {
+                    emitter.label(&next);
+                }
             }
-            if preserving {
-                emitter.instruction("mov rsi, rax");                            // the owned value is the release payload
-                abi::emit_symbol_address(emitter, "rdi", helper);               // the slot type's release entry
-                emitter.instruction("call __rt_cleanup_preserve_exception");    // release, keeping the unwound exception
-            } else {
-                emitter.instruction(&format!("call {}", helper));               // release through the slot type's helper
-            }
-            emitter.instruction(&format!("jmp {reload_label}"));                // next slot, state reloaded
-            if !last {
-                emitter.label(&next);
-            }
+            emitter.label(&done_label);
+            emitter.instruction("pop rbp");                                        // restore the caller frame pointer
+            emitter.instruction("pop r13");                                        // restore the caller's saved frame pointer
+            emitter.instruction("pop r12");                                        // restore the caller's table cursor
+            emitter.instruction("ret");
         }
     }
-    // After a release the registers are gone: restore the cursor and the caller's frame pointer.
-    emitter.label(&reload_label);
-    if is_arm {
-        abi::load_at_offset(emitter, "x9", CURSOR);
-        emitter.instruction("ldr x14, [x29]");                                  // the caller's frame pointer
-        emitter.instruction(&format!("b {loop_label}"));
-    } else {
-        abi::load_at_offset(emitter, "r9", CURSOR);
-        emitter.instruction("mov r8, QWORD PTR [rbp]");                         // the caller's frame pointer
-        emitter.instruction(&format!("jmp {loop_label}"));
-    }
-    emitter.label(&done_label);
-    abi::emit_frame_restore(emitter, FRAME);
-    abi::emit_return(emitter);
 }
 
 /// Emits `__rt_retire_slot` and `__rt_retire_mixed_slot`: clear one frame slot and release the

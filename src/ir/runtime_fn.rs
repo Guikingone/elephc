@@ -4359,6 +4359,10 @@ impl RuntimeFnId {
                 // but scratch-backed results still need ordinary string persistence.
                 | RuntimeFnId::StrReplace
                 | RuntimeFnId::StrIreplace
+                // `substr_replace()` reserves and writes its result into its own storage, so
+                // its string arguments can be released once the call returns instead of being
+                // kept alive by a presumed alias (one leaked subject/replacement block per call).
+                | RuntimeFnId::SubstrReplace
                 // Repetition uses separate concat storage and cannot alias its subject.
                 | RuntimeFnId::StrRepeat
                 // The stepped or shuffled copy is written into its own concat reservation.

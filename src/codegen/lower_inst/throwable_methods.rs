@@ -452,11 +452,10 @@ pub(super) fn lower_throwable_get_previous(
                 ctx.emitter.instruction("ldr x0, [sp], #16");                   // restore the stored value
                 ctx.emitter.instruction("cmp x11, #5");                         // kind 5 = boxed Mixed cell
                 ctx.emitter.instruction(&format!("b.eq {}", boxed_label));
-                abi::emit_call_label(ctx.emitter, "__rt_incref");               // raw object: caller owns it
                 if result_reg != "x0" {
-                    ctx.emitter.instruction(&format!("mov {}, x0", result_reg));
+                    ctx.emitter.instruction(&format!("mov x0, {}", result_reg));
                 }
-                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
+                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);       // retain the raw previous object once through boxing
                 ctx.emitter.instruction(&format!("b {}", done_label));
 
                 ctx.emitter.label(&boxed_label);
@@ -486,11 +485,10 @@ pub(super) fn lower_throwable_get_previous(
                 ctx.emitter.instruction("pop rax");                             // restore the stored value
                 ctx.emitter.instruction("cmp r11, 5");                          // kind 5 = boxed Mixed cell
                 ctx.emitter.instruction(&format!("je {}", boxed_label));
-                abi::emit_call_label(ctx.emitter, "__rt_incref");               // raw object: caller owns it
                 if result_reg != "rax" {
-                    ctx.emitter.instruction(&format!("mov {}, rax", result_reg));
+                    ctx.emitter.instruction(&format!("mov rax, {}", result_reg));
                 }
-                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
+                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);       // retain the raw previous object once through boxing
                 ctx.emitter.instruction(&format!("jmp {}", done_label));
 
                 ctx.emitter.label(&boxed_label);
@@ -522,20 +520,10 @@ pub(super) fn lower_throwable_get_previous(
                 ctx.emitter
                     .instruction(&format!("mov {}, x0", result_reg)); // restore result register
             }
-            if result_is_mixed {
-                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
-            } else {
-                abi::emit_incref_if_refcounted(ctx.emitter, &object_ty);
-            }
             ctx.emitter
                 .instruction(&format!("b {}", done_label)); // skip null materialization
             ctx.emitter.label(&null_label);
-            if result_is_mixed {
-                abi::emit_load_int_immediate(ctx.emitter, result_reg, 0);
-                emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Void);
-            } else {
-                abi::emit_load_int_immediate(ctx.emitter, result_reg, 0x7fff_ffff_ffff_fffe);
-            }
+            abi::emit_load_int_immediate(ctx.emitter, result_reg, 0x7fff_ffff_ffff_fffe);
             ctx.emitter.label(&done_label);
         }
         Arch::X86_64 => {
@@ -553,28 +541,14 @@ pub(super) fn lower_throwable_get_previous(
                 ctx.emitter
                     .instruction(&format!("mov {}, rax", result_reg)); // restore result register
             }
-            if result_is_mixed {
-                emit_box_current_value_as_mixed(ctx.emitter, &object_ty);
-            } else {
-                abi::emit_incref_if_refcounted(ctx.emitter, &object_ty);
-            }
             ctx.emitter
                 .instruction(&format!("jmp {}", done_label)); // skip null materialization
             ctx.emitter.label(&null_label);
-            if result_is_mixed {
-                abi::emit_load_int_immediate(ctx.emitter, result_reg, 0);
-                emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Void);
-            } else {
-                abi::emit_load_int_immediate(ctx.emitter, result_reg, 0x7fff_ffff_ffff_fffe);
-            }
+            abi::emit_load_int_immediate(ctx.emitter, result_reg, 0x7fff_ffff_ffff_fffe);
             ctx.emitter.label(&done_label);
         }
     }
-    if result_is_mixed {
-        Ok(PhpType::Mixed)
-    } else {
-        Ok(object_ty)
-    }
+    Ok(object_ty)
 }
 
 #[cfg(test)]

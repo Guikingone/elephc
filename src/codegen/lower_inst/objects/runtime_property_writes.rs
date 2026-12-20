@@ -411,7 +411,7 @@ pub(super) fn lower_runtime_object_prop_set(
             },
             |ctx, arm| match &arm.action {
                 PropertyRuntimeAction::DynamicHash { hash_offset, .. } => {
-                    emit_dynamic_property_creation_deprecation(
+                    super::named_property_writes::emit_dynamic_property_creation_deprecation_for_arm(
                         ctx, Some(value),
                         &arm.class_name,
                         *hash_offset,
@@ -1785,7 +1785,7 @@ fn emit_runtime_magic_set_call(
         super::super::exceptions::emit_error(ctx, message);
     } else {
         if let Some(hash_offset) = hash_offset {
-            emit_dynamic_property_creation_deprecation(
+            super::named_property_writes::emit_dynamic_property_creation_deprecation_for_arm(
                 ctx, Some(value),
                 class_name,
                 hash_offset,

@@ -19,11 +19,12 @@ use std::ffi::{c_char, CStr, CString};
 /// Maximum encoded payload accepted from generated PHP code (64 MiB).
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 
-/// Result buffer used for the single (non-sizing) bridge invocation.
+/// Initial capacity of the reusable per-thread bridge result buffer.
 ///
-/// A sizing call would execute a mutating ICU method twice; 1 MiB is far larger than any
-/// encoded Intl result (the full locale/zone/transliterator enumerations are tens of KiB).
-const CALL_RESULT_CAPACITY: usize = 1024 * 1024;
+/// A sizing call would execute a mutating ICU method twice, so one buffer is reused across
+/// calls and the shim caches any payload larger than it for `finish_result` to fetch. 64 KiB
+/// covers ordinary Intl results without allocating and zeroing a MiB on every call.
+const CALL_RESULT_CAPACITY: usize = 64 * 1024;
 
 /// ICU's `U_BUFFER_OVERFLOW_ERROR`: the shim cached the full payload for a fetch.
 const U_BUFFER_OVERFLOW_ERROR: i32 = 15;
@@ -120,6 +121,9 @@ unsafe fn finish_result(status: i32, written: u64, payload: &[u8]) -> String {
 thread_local! {
     /// Last value returned through a string-returning C ABI call on this thread.
     static RETURNED: RefCell<CString> = RefCell::new(CString::default());
+    /// Output buffer reused by bridge calls on this thread; the shim writes the prefix it
+    /// returns and never requires it to be zeroed.
+    static CALL_RESULT: RefCell<Vec<u8>> = RefCell::new(vec![0u8; CALL_RESULT_CAPACITY]);
 }
 
 /// Thread-local last error for class-level (static) Intl operations.
@@ -287,22 +291,28 @@ pub unsafe extern "C" fn elephc_intl_call(
     };
     let method = CString::new(argument(method)).unwrap_or_default();
     // ONE call only: ICU methods mutate the calendar/formatter, so a sizing query would run
-    // `add`, `roll`, `set`, and every other mutator twice. The buffer is sized generously
-    // instead; an oversized result fails closed rather than replaying the mutation.
-    let mut payload = vec![0u8; CALL_RESULT_CAPACITY];
-    let mut written: u64 = 0;
-    let mut error = 0i32;
-    let status = elephc_icu_intl_call(
-        handle,
-        method.as_ptr(),
-        args.as_ptr(),
-        args.len() as u64,
-        payload.as_mut_ptr(),
-        payload.len() as u64,
-        &mut written,
-        &mut error,
-    );
-    stash(finish_result(status, written, &payload))
+    // `add`, `roll`, `set`, and every other mutator twice. The thread-local buffer is reused;
+    // an oversized result was cached by the shim and is fetched without replaying the call.
+    let result = CALL_RESULT.with(|cell| {
+        let mut payload = cell.borrow_mut();
+        let mut written: u64 = 0;
+        let mut error = 0i32;
+        let status = unsafe {
+            elephc_icu_intl_call(
+                handle,
+                method.as_ptr(),
+                args.as_ptr(),
+                args.len() as u64,
+                payload.as_mut_ptr(),
+                payload.len() as u64,
+                &mut written,
+                &mut error,
+            )
+        };
+        // SAFETY: the shim cached any payload that overflowed this thread's buffer.
+        unsafe { finish_result(status, written, &payload) }
+    });
+    stash(result)
 }
 
 /// Runs one class-level Intl operation and returns the hexadecimal result.
@@ -323,21 +333,28 @@ pub unsafe extern "C" fn elephc_intl_static(
     let method = CString::new(argument(method)).unwrap_or_default();
     // Static operations can also allocate handles (`collator_create`) or mutate process state
     // (`locale_set_default`), so they must run once for the same reason as instance calls.
-    let mut payload = vec![0u8; CALL_RESULT_CAPACITY];
-    let mut written: u64 = 0;
-    let mut error = 0i32;
-    let status = elephc_icu_intl_static(
-        kind.as_ptr(),
-        method.as_ptr(),
-        args.as_ptr(),
-        args.len() as u64,
-        payload.as_mut_ptr(),
-        payload.len() as u64,
-        &mut written,
-        &mut error,
-    );
+    let (status, error, result) = CALL_RESULT.with(|cell| {
+        let mut payload = cell.borrow_mut();
+        let mut written: u64 = 0;
+        let mut error = 0i32;
+        let status = unsafe {
+            elephc_icu_intl_static(
+                kind.as_ptr(),
+                method.as_ptr(),
+                args.as_ptr(),
+                args.len() as u64,
+                payload.as_mut_ptr(),
+                payload.len() as u64,
+                &mut written,
+                &mut error,
+            )
+        };
+        // SAFETY: the shim cached any payload that overflowed this thread's buffer.
+        let result = unsafe { finish_result(status, written, &payload) };
+        (status, error, result)
+    });
     record_static_error(if status == 0 { error } else { status });
-    stash(finish_result(status, written, &payload))
+    stash(result)
 }
 
 /// Returns one handle's last ICU error code.

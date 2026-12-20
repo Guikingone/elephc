@@ -72,7 +72,9 @@ pub(crate) use object_not_array::{
 pub(crate) use mixed_array_set::emit_mixed_array_set;
 pub(crate) use mixed_buffer_access::emit_mixed_buffer_access;
 pub(crate) use mixed_cell_autovivify::emit_mixed_cell_autovivify_array;
-pub(crate) use new_by_name::emit_new_by_name;
+pub(crate) use new_by_name::{
+    emit_hidden_private_property_inits, emit_new_by_name, emit_object_init_reference_cells,
+};
 pub(crate) use class_id_by_name::emit_class_id_by_name;
 pub(crate) use prop_scope_denied::emit_prop_scope_denied;
 pub(crate) use object_to_array::emit_object_to_array;

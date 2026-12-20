@@ -703,6 +703,47 @@ pub(crate) fn emit_runtime_data_user(
         }
     }
 
+    // Per-class flag: can an instance of this class own outgoing graph children (an array,
+    // hash, object, callable descriptor, owned reference cell, or a dynamic-property hash)?
+    // `__rt_gc_note_candidate` skips leaf-only objects so they never enter a collection scan.
+    // Internal classes stay conservative because native layouts may hold references outside the
+    // declared property table.
+    out.push_str(".globl _class_gc_graph_flags\n_class_gc_graph_flags:\n");
+    if let Some(max_class_id) = max_class_id {
+        for class_id in 0..=max_class_id {
+            let flag = match (class_info_by_id.get(&class_id), class_name_by_id.get(&class_id)) {
+                (Some(class_info), Some(class_name)) => {
+                    let graph_property = class_info.properties.iter().enumerate().any(|(index, (name, ty))| {
+                        if class_info.property_slot_is_reference(index, name) {
+                            return class_info.property_slot_owns_reference(index);
+                        }
+                        if ty.codegen_repr() == PhpType::TaggedScalar || crate::types::is_nullable_pointer_type(ty) {
+                            return false;
+                        }
+                        matches!(
+                            ty,
+                            PhpType::Array(_)
+                                | PhpType::AssocArray { .. }
+                                | PhpType::Object(_)
+                                | PhpType::Mixed
+                                | PhpType::DeclaredCallable
+                                | PhpType::Union(_)
+                                | PhpType::Iterable
+                                | PhpType::Callable
+                        )
+                    });
+                    u8::from(
+                        class_info.is_internal
+                            || class_uses_dynamic_property_tail(class_name, class_info)
+                            || graph_property,
+                    )
+                }
+                _ => 0,
+            };
+            out.push_str(&format!("    .quad {}\n", flag));
+        }
+    }
+
     out.push_str(".globl _class_vtable_ptrs\n_class_vtable_ptrs:\n");
     if let Some(max_class_id) = max_class_id {
         for class_id in 0..=max_class_id {
