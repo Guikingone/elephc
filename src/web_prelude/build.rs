@@ -1142,16 +1142,41 @@ fn decl_stmt_bootstrap_21() -> Stmt {
     )
 }
 
-/// `bootstrap input limits` — hands php's `max_input_vars` ini value to the bridge, which
+/// Returns the compile-time startup text of a Core INI directive that only php.ini may set.
+///
+/// `max_input_vars` and `max_input_nesting_level` are PHP_INI_PERDIR|PHP_INI_SYSTEM: `ini_set()`
+/// refuses them at runtime, so their effective request value is the last supplied startup
+/// override or the catalog default. Passing it straight to the web bridge avoids calling the
+/// full `ini_get()` chain on every request for a value that cannot change.
+fn startup_core_ini(ini_overrides: &[(String, String)], name: &str, fallback: &str) -> String {
+    ini_overrides
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map_or_else(
+            || {
+                elephc_builtin_contract::mbstring_abi::ini::core::lookup(name.as_bytes())
+                    .and_then(|key| {
+                        elephc_builtin_contract::mbstring_abi::ini::core::DIRECTIVES[key as usize]
+                            .default
+                    })
+                    .unwrap_or(fallback)
+                    .to_owned()
+            },
+            |(_, value)| value.clone(),
+        )
+}
+
+/// `bootstrap input limits` — hands php's `max_input_vars` value to the bridge, which
 /// bounds the multipart part count and the `$_COOKIE` scan with it, before any input is read.
-fn decl_stmt_input_limits() -> Stmt {
-    s_expr(e_call("elephc_web_input_limits", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("max_input_vars")]))]))
+fn decl_stmt_input_limits(max_input_vars: &str) -> Stmt {
+    s_expr(e_call("elephc_web_input_limits", vec![e_str(max_input_vars)]))
 }
 
 /// `bootstrap input nesting` — hands php's `max_input_nesting_level` to the bridge, which
 /// applies it when it registers the `$_FILES` names.
-fn decl_stmt_input_nesting() -> Stmt {
-    s_expr(e_call("elephc_web_input_nesting", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("max_input_nesting_level")]))]))
+fn decl_stmt_input_nesting(max_input_nesting: &str) -> Stmt {
+    s_expr(e_call("elephc_web_input_nesting", vec![e_str(max_input_nesting)]))
 }
 
 /// `bootstrap 22` — transcribed from the PHP form.
@@ -6104,8 +6129,12 @@ pub(crate) fn web_declarations_with_environment(
             decl_stmt_bootstrap_17(),
             decl_stmt_bootstrap_18(),
             decl_stmt_bootstrap_45(),
-            decl_stmt_input_limits(),
-            decl_stmt_input_nesting(),
+            decl_stmt_input_limits(&startup_core_ini(ini_overrides, "max_input_vars", "1000")),
+            decl_stmt_input_nesting(&startup_core_ini(
+                ini_overrides,
+                "max_input_nesting_level",
+                "64",
+            )),
             decl_stmt_bootstrap_19(),
             decl_stmt_bootstrap_20(),
             decl_stmt_bootstrap_21(),

@@ -2299,7 +2299,12 @@ fn fold_existence_conditions_in(body: Program, decide: &dyn Fn(&Expr) -> Option<
                     stmt
                 };
                 match decided_branch(condition, then_body, elseif_clauses, else_body, span, decide) {
-                    Ok(taken) if !walk::collect_declared_fqns(&taken).is_empty() => {
+                    Ok(taken)
+                        if !walk::collect_declared_fqns(&taken).is_empty()
+                            || !taken.iter().any(|stmt| matches!(stmt.kind, StmtKind::Throw(_))) =>
+                    {
+                        // Only a taken branch that is a bare throw must stay conditional; any other
+                        // branch (a `class_alias()` bridge, plain statements) is spliced as before.
                         folded.extend(fold_existence_conditions_in(taken, decide));
                     }
                     Ok(_) | Err(_) => folded.push(original),

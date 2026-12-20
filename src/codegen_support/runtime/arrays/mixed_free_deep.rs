@@ -64,6 +64,14 @@ pub fn emit_mixed_free_deep(emitter: &mut Emitter, features: RuntimeFeatures) {
     emitter.label_global("__rt_mixed_free_deep");
 
     emitter.instruction("cbz x0, __rt_mixed_free_deep_done");                   // skip null mixed cells immediately
+    // -- scalar and string boxes release without a cleanup frame --
+    emitter.instruction("ldr x9, [x0]");                                        // load the boxed runtime value_tag before framing
+    emitter.instruction("cmp x9, #1");                                          // is the boxed payload a string?
+    emitter.instruction("b.eq __rt_mixed_free_deep_fast_string");               // a string box frees its child then its own storage
+    emitter.instruction("cmp x9, #4");                                          // int, float and bool tags own no nested child
+    emitter.instruction("b.lo __rt_mixed_free_deep_fast_scalar");               // free the box storage directly
+    emitter.instruction("cmp x9, #8");                                          // canonical boxed null owns no nested child
+    emitter.instruction("b.eq __rt_mixed_free_deep_fast_scalar");               // free the box storage directly
 
     crate::codegen_support::abi::emit_frame_prologue(emitter, 64);
     emitter.instruction("str x0, [sp, #0]");                                    // save the mixed pointer across child release
@@ -356,6 +364,15 @@ pub fn emit_mixed_free_deep(emitter: &mut Emitter, features: RuntimeFeatures) {
     emitter.label("__rt_mixed_free_deep_done");
     emitter.instruction("ret");                                                 // return to caller
 
+    emitter.label("__rt_mixed_free_deep_fast_scalar");
+    emitter.instruction("b __rt_heap_free");                                    // free scalar box storage without a cleanup frame
+
+    emitter.label("__rt_mixed_free_deep_fast_string");
+    emitter.instruction("stp x0, x30, [sp, #-16]!");                            // preserve the box pointer and caller return address
+    emitter.instruction("ldr x0, [x0, #8]");                                    // load the boxed string pointer
+    emitter.instruction("bl __rt_heap_free_safe");                              // release the boxed string payload
+    emitter.instruction("ldp x0, x30, [sp], #16");                              // restore the box pointer and caller return address
+    emitter.instruction("b __rt_heap_free");                                    // free the mixed box storage itself
 }
 
 /// Emits the x86_64 Linux variant of `__rt_mixed_free_deep`.
@@ -370,6 +387,14 @@ fn emit_mixed_free_deep_linux_x86_64(emitter: &mut Emitter, features: RuntimeFea
     emitter.instruction("test rax, rax");                                       // skip null mixed cells immediately because they do not own heap storage
 
     emitter.instruction("jz __rt_mixed_free_deep_done");                        // null mixed values need no release work
+    // -- scalar and string boxes release without a cleanup frame --
+    emitter.instruction("mov r10, QWORD PTR [rax]");                            // load the boxed runtime value_tag before framing
+    emitter.instruction("cmp r10, 1");                                          // is the boxed payload a string?
+    emitter.instruction("je __rt_mixed_free_deep_fast_string");                 // a string box frees its child then its own storage
+    emitter.instruction("cmp r10, 4");                                          // int, float and bool tags own no nested child
+    emitter.instruction("jl __rt_mixed_free_deep_fast_scalar");                 // free the box storage directly
+    emitter.instruction("cmp r10, 8");                                          // canonical boxed null owns no nested child
+    emitter.instruction("je __rt_mixed_free_deep_fast_scalar");                 // free the box storage directly
 
     crate::codegen_support::abi::emit_frame_prologue(emitter, 64);
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // save the mixed pointer across any nested child release helper call
@@ -664,6 +689,15 @@ fn emit_mixed_free_deep_linux_x86_64(emitter: &mut Emitter, features: RuntimeFea
     emitter.label("__rt_mixed_free_deep_done");
     emitter.instruction("ret");                                                 // return to the caller after releasing the mixed box and its optional string child
 
+    emitter.label("__rt_mixed_free_deep_fast_scalar");
+    emitter.instruction("jmp __rt_heap_free");                                  // free scalar box storage without a cleanup frame
+
+    emitter.label("__rt_mixed_free_deep_fast_string");
+    emitter.instruction("push rax");                                            // preserve the box pointer and align the stack for the call
+    emitter.instruction("mov rax, QWORD PTR [rax + 8]");                        // load the boxed string pointer
+    emitter.instruction("call __rt_heap_free_safe");                            // release the boxed string payload
+    emitter.instruction("pop rax");                                             // restore the box pointer
+    emitter.instruction("jmp __rt_heap_free");                                  // free the mixed box storage itself
 }
 
 #[cfg(test)]

@@ -395,6 +395,15 @@ pub trait BuiltinLoweringContext {
     /// Returns the PHP type metadata attached to an existing SSA operand.
     fn value_php_type(&self, value: ValueId) -> PhpType;
 
+    /// Boxes one builtin operand as an owned Mixed cell. An operand that is already boxed is
+    /// cloned into a distinct owner, and an owning temporary source is released after boxing.
+    fn box_operand_as_mixed(
+        &mut self,
+        value: ValueId,
+        php_type: PhpType,
+        span: Option<Span>,
+    ) -> LoweredBuiltinValue;
+
     /// Returns a compile-time integer operand, when the callee's lowering can use it.
     fn constant_i64(&self, _value: ValueId) -> Option<i64> {
         None

@@ -993,7 +993,10 @@ pub(super) fn emit_property_assign_on_null_fatal(ctx: &mut FunctionContext<'_>, 
 /// `lower_runtime_allow_dynamic_prop_set` afterwards, so an error handler that THROWS out of the
 /// deprecation unwinds with no boxed cell and no half-written hash entry to leak, and the clone
 /// itself is released by the applicator's ordinary throwing path.
-pub(super) fn emit_dynamic_property_creation_deprecation(
+///
+/// The class is statically known at an arm of a class ladder, so the notice embeds its prefix
+/// directly; a shared body serving several classes calls the runtime-class variant instead.
+pub(super) fn emit_dynamic_property_creation_deprecation_for_arm(
     ctx: &mut FunctionContext<'_>,
     value: Option<ValueId>,
     class_name: &str,
@@ -1002,8 +1005,7 @@ pub(super) fn emit_dynamic_property_creation_deprecation(
     name_offset: usize,
     line: u32,
 ) -> Result<()> {
-    let deprecated = class_dynamic_property_creation_is_deprecated(ctx, class_name);
-    if !deprecated {
+    if !class_dynamic_property_creation_is_deprecated(ctx, class_name) {
         return Ok(());
     }
     emit_dynamic_property_creation_deprecation_text(
@@ -1017,9 +1019,8 @@ pub(super) fn emit_dynamic_property_creation_deprecation(
     )
 }
 
-/// The notice of [`emit_dynamic_property_creation_deprecation`] for a class the caller already
-/// knows deprecates the creation, naming the RECEIVER's class from its runtime class id: one body
-/// then serves every class of a table row.
+/// The notice naming the receiver's class from its runtime class id: one body then serves every
+/// class of a table row.
 pub(super) fn emit_dynamic_property_creation_deprecation_of_runtime_class(
     ctx: &mut FunctionContext<'_>,
     hash_offset: usize,

@@ -113,12 +113,13 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     }
 
     // -- debug mode: validate the free list before mutating it --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x16", "_heap_debug_enabled");
-    emitter.instruction("ldr x16, [x16]");                                      // load the heap-debug enabled flag
-    emitter.instruction("cbz x16, __rt_heap_free_debug_checked");               // skip validation when heap-debug mode is disabled
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x17", "_heap_debug_enabled");
+    emitter.instruction("ldr x17, [x17]");                                      // load the heap-debug enabled flag once for both debug checks
+    emitter.instruction("cbz x17, __rt_heap_free_debug_checked");               // skip validation when heap-debug mode is disabled
     emitter.instruction("stp x0, x30, [sp, #-16]!");                            // preserve the freed pointer and caller return address before nested validation
     emitter.instruction("bl __rt_heap_debug_validate_free_list");               // verify the ordered free list before inserting into it
     emitter.instruction("ldp x0, x30, [sp], #16");                              // restore the freed pointer and caller return address after validation
+    emitter.instruction("mov x17, #1");                                         // restore the enabled flag value after the helper call
     emitter.label("__rt_heap_free_debug_checked");
 
     crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x11", "_web_heap_guard_enabled", 0);
@@ -132,8 +133,6 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     // Nothing else reads the refcount here: free clears it and moves on, so releasing a block
     // another value still holds is silent, and the block comes back out of the free list to a
     // second owner. Reading it first names the caller that got it wrong.
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x17", "_heap_debug_enabled");
-    emitter.instruction("ldr x17, [x17]");                                      // load the heap-debug enabled flag once for owner checks, poisoning and bin marks
     emitter.instruction("cbz x17, __rt_heap_free_poison_done");                 // skip both debug checks when heap-debug mode is disabled
     emitter.instruction("ldr w16, [x9, #4]");                                   // load the refcount the caller is freeing through
     emitter.instruction("and w16, w16, #0x7fffffff");                           // drop the destruction-in-progress flag a destructor leaves set

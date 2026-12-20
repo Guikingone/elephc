@@ -6621,6 +6621,9 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         if self.write_operand_is_borrowed {
             return false;
         }
+        if self.value_is_normalized_owned_block_param(value.value) {
+            return true;
+        }
         let php_type = self.builder.value_php_type(value.value);
         if !value.ir_type.is_refcounted_storage()
             && !Ownership::php_type_needs_lifetime_tracking(&php_type)
@@ -7448,12 +7451,32 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.value_needs_release_after_use(value)
     }
 
-    /// Includes local-load conversions without claiming their ownership can move.
+    /// Returns whether `value` is a non-entry block parameter whose runtime owner is created
+    /// by codegen's branch-edge normalization.
     ///
-    /// A later store or eval barrier can widen a local to Mixed after a consumer is lowered.
-    /// Reading it then allocates a detached string or retains its callable payload. Conversely,
-    /// a concrete slot read as Mixed allocates a fresh box. Emit provisional cleanup and let
-    /// finalization prune it when the final storage instead lends the value.
+    /// EIR block parameters default to `MaybeOwned`, while codegen's
+    /// `normalize_loaded_block_argument` gives every incoming edge of a lifetime-tracked
+    /// parameter one owning reference (persisting a copied string or retaining the heap
+    /// value). Consumers that copy a value instead of taking ownership over — such as the
+    /// retaining `MixedBox` of a ternary branch — must release that normalized owner or it
+    /// leaks once per execution of the block.
+    fn value_is_normalized_owned_block_param(&self, value: ValueId) -> bool {
+        let Some(metadata) = self.builder.function().value(value) else {
+            return false;
+        };
+        let crate::ir::ValueDef::BlockParam { block, .. } = metadata.def else {
+            return false;
+        };
+        if block == self.builder.function().entry || metadata.ownership != Ownership::MaybeOwned {
+            return false;
+        }
+        let ty = metadata.php_type.codegen_repr();
+        (matches!(ty, PhpType::Str | PhpType::Callable) || ty.is_refcounted())
+            && Ownership::php_type_needs_lifetime_tracking(&ty)
+    }
+
+    /// Returns whether a previously evaluated value owns a heap reference that this path must
+    /// release after retaining or copying it.
     pub(crate) fn value_needs_release_after_use(&self, value: LoweredValue) -> bool {
         if self.write_operand_is_borrowed {
             return false;
@@ -8944,6 +8967,23 @@ impl crate::builtins::semantics::BuiltinLoweringContext for LoweringContext<'_, 
     /// Returns PHP metadata already attached to an EIR operand.
     fn value_php_type(&self, value: ValueId) -> PhpType {
         self.builder.value_php_type(value)
+    }
+
+    /// Boxes an operand through the shared value-preserving Mixed boxing path.
+    fn box_operand_as_mixed(
+        &mut self,
+        value: ValueId,
+        php_type: PhpType,
+        span: Option<Span>,
+    ) -> crate::builtins::semantics::LoweredBuiltinValue {
+        let ir_type = self.builder.value_type(value);
+        let boxed = LoweringContext::box_value_as_mixed(
+            self,
+            LoweredValue { value, ir_type },
+            php_type,
+            span,
+        );
+        crate::builtins::semantics::LoweredBuiltinValue { value: boxed.value }
     }
 
     /// Reads a constant integer operand so builtins can select a compile-time shape.

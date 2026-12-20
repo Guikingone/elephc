@@ -20,8 +20,8 @@
 //!   one, runs the property-init thunk for the allocating defaults, and then constructs through the
 //!   generic uniform invoker with the site's argument container, exactly as the per-class arm did
 //!   with its own descriptor.
-//! - Classes this cannot describe stay explicit arms: object-owned reference cells, hidden
-//!   ancestor slots, `stdClass` and the SPL storage classes. Throwable subclasses ARE records: the
+//! - Only `stdClass` stays an explicit arm. Hidden private ancestor slots run their thunks in
+//!   the tail and object-owned reference slots get their cells through a runtime helper. Throwable subclasses ARE records: the
 //!   tail is emitted at the site, so it knows the line and file of the `new` and writes them when
 //!   the record's Throwable flag is set (the constructorless form never recorded a creation site
 //!   and still does not).
@@ -42,26 +42,18 @@ fn disabled() -> bool {
 }
 
 /// Whether one candidate can be described by a table record.
-fn eligible(ctx: &FunctionContext<'_>, candidate: &DynamicNewCandidate, _container_form: bool) -> bool {
-    if !candidate.owned_reference_property_offsets.is_empty() || candidate.class_name == "stdClass" {
+fn eligible(_ctx: &FunctionContext<'_>, candidate: &DynamicNewCandidate, _container_form: bool) -> bool {
+    if candidate.class_name == "stdClass" {
         return false;
     }
-    // A record describes literal defaults only; a class whose defaults need its EIR initializer
-    // thunk keeps its explicit arm, which runs the thunk.
-    if candidate.property_initialization.uses_thunk() {
-        return false;
-    }
+    // A class whose defaults need its EIR initializer thunk runs that thunk from the tail's
+    // allocating-defaults flag, just as its explicit arm does.
     // A Throwable records the file and line of the `new` that built it, which the tail knows (it
     // is emitted at the site): the record's Throwable flag makes the constructor form write them.
     // The constructorless form never recorded a creation site and still does not.
     // The SPL storage classes take the ordinary allocation in both forms (the container form
     // routes them through the generic arm, and the constructorless arm treats them like any class).
-    let hidden = ctx
-        .module
-        .class_infos
-        .get(&candidate.class_name)
-        .is_some_and(|info| (0..info.properties.len()).any(|index| info.property_slot_is_hidden(index)));
-    !hidden
+    true
 }
 
 /// Splits the candidates into the table-described ones and the explicit arms.
@@ -97,6 +89,7 @@ pub(super) fn build_table(
     let mut words = Vec::with_capacity(table_candidates.len() * 8);
     for candidate in table_candidates {
         let (folded, rest) = partition_template_defaults(ctx, &candidate.property_initialization.inline_defaults());
+        let needs_thunk = candidate.property_initialization.uses_thunk() || !rest.is_empty();
         let template = object_template_label(
             ctx,
             candidate.class_id,
@@ -117,6 +110,12 @@ pub(super) fn build_table(
         } else {
             0
         };
+        let hidden_private = ctx
+            .module
+            .class_infos
+            .get(&candidate.class_name)
+            .is_some_and(|info| (0..info.properties.len()).any(|index| info.property_slot_is_hidden(index)));
+        let owned_reference = !candidate.owned_reference_property_offsets.is_empty();
         words.extend([
             DataWord::Symbol(name_label),
             DataWord::U64(name_len as u64),
@@ -125,7 +124,7 @@ pub(super) fn build_table(
             DataWord::U64(candidate.class_id),
             DataWord::U64(hash_offset),
             DataWord::U64(
-                u64::from(!rest.is_empty())
+                u64::from(needs_thunk)
                     | (u64::from(
                         ctx.module
                             .class_infos
@@ -133,7 +132,9 @@ pub(super) fn build_table(
                             .is_some_and(|info| info.is_abstract && !allow_abstract),
                     ) << 1)
                     | (u64::from(ctx.module.enum_infos.contains_key(&candidate.class_name)) << 2)
-                    | (u64::from(super::super::is_throwable_like_class(ctx, &candidate.class_name)) << 3),
+                    | (u64::from(super::super::is_throwable_like_class(ctx, &candidate.class_name)) << 3)
+                    | (u64::from(hidden_private) << 4)
+                    | (u64::from(owned_reference) << 5),
             ),
             DataWord::U64(constructor_arity_word(ctx, &candidate.class_name)),
         ]);
@@ -462,6 +463,39 @@ pub(super) fn emit_table_tail(
     }
     ctx.emitter.label(&no_hash);
 
+    // -- object-owned reference property slots get their managed cells --
+    let no_owned_reference = ctx.next_label("dynamic_new_table_no_owned_reference");
+    match target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("ldr x9, [sp, #16]");                       // the record
+            ctx.emitter.instruction("ldr x10, [x9, #48]");                      // flags
+            ctx.emitter.instruction(&format!("tbz x10, #5, {no_owned_reference}")); // no owned reference slots
+            ctx.emitter.instruction("ldr x9, [sp, #16]");                       // the record
+            ctx.emitter.instruction("ldr x1, [x9, #32]");                       // class id
+            ctx.emitter.instruction("ldr x0, [sp]");                            // the allocated object
+            abi::emit_call_label(ctx.emitter, "__rt_object_init_reference_cells");
+            if ctx.module.required_runtime_features.native_reference_validation {
+                ctx.emitter.instruction("ldr x0, [sp]");                        // pass the allocated object to native reference binding
+                abi::emit_call_label(ctx.emitter, "__rt_reference_sources_bind_object");
+            }
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("mov r9, QWORD PTR [rsp + 16]");            // the record
+            ctx.emitter.instruction("mov r10, QWORD PTR [r9 + 48]");            // flags
+            ctx.emitter.instruction("test r10, 32");                            // owned reference slots?
+            ctx.emitter.instruction(&format!("jz {no_owned_reference}"));       // no owned reference slots
+            ctx.emitter.instruction("mov r9, QWORD PTR [rsp + 16]");            // the record
+            ctx.emitter.instruction("mov rsi, QWORD PTR [r9 + 32]");            // class id
+            ctx.emitter.instruction("mov rdi, QWORD PTR [rsp]");                // the allocated object
+            abi::emit_call_label(ctx.emitter, "__rt_object_init_reference_cells");
+            if ctx.module.required_runtime_features.native_reference_validation {
+                ctx.emitter.instruction("mov rdi, QWORD PTR [rsp]");            // pass the allocated object to native reference binding
+                abi::emit_call_label(ctx.emitter, "__rt_reference_sources_bind_object");
+            }
+        }
+    }
+    ctx.emitter.label(&no_owned_reference);
+
     // -- allocating defaults through the property-init thunk --
     let no_thunk = ctx.next_label("dynamic_new_table_no_thunk");
     match target.arch {
@@ -491,6 +525,31 @@ pub(super) fn emit_table_tail(
         }
     }
     ctx.emitter.label(&no_thunk);
+
+    // -- hidden private ancestor slots keep their own default thunks --
+    let no_hidden_private = ctx.next_label("dynamic_new_table_no_hidden_private");
+    match target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("ldr x9, [sp, #16]");                       // the record
+            ctx.emitter.instruction("ldr x10, [x9, #48]");                      // flags
+            ctx.emitter.instruction(&format!("tbz x10, #4, {no_hidden_private}")); // no hidden ancestor slots
+            ctx.emitter.instruction("ldr x9, [sp, #16]");                       // the record
+            ctx.emitter.instruction("ldr x1, [x9, #32]");                       // class id
+            ctx.emitter.instruction("ldr x0, [sp]");                            // the allocated object
+            abi::emit_call_label(ctx.emitter, "__rt_hidden_private_property_inits");
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("mov r9, QWORD PTR [rsp + 16]");            // the record
+            ctx.emitter.instruction("mov r10, QWORD PTR [r9 + 48]");            // flags
+            ctx.emitter.instruction("test r10, 16");                            // hidden ancestor slots?
+            ctx.emitter.instruction(&format!("jz {no_hidden_private}"));        // no hidden ancestor slots
+            ctx.emitter.instruction("mov r9, QWORD PTR [rsp + 16]");            // the record
+            ctx.emitter.instruction("mov rsi, QWORD PTR [r9 + 32]");            // class id
+            ctx.emitter.instruction("mov rdi, QWORD PTR [rsp]");                // the allocated object
+            abi::emit_call_label(ctx.emitter, "__rt_hidden_private_property_inits");
+        }
+    }
+    ctx.emitter.label(&no_hidden_private);
 
     // -- a Throwable records the file and line of this `new` --
     if constructor_arg_container.is_some() {

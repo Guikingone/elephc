@@ -164,20 +164,23 @@ fn lower_intl_builtin(
         Op::ArrayNew.default_effects(),
         Some(call.span),
     );
+    let mut owned_arrays = vec![array.value];
     for operand in call.operands {
-        let boxed = ctx.emit_value(
-            Op::MixedBox,
-            vec![*operand],
-            None,
-            PhpType::Mixed,
-            Op::MixedBox.default_effects(),
-            Some(call.span),
-        );
+        let boxed = ctx.box_operand_as_mixed(*operand, PhpType::Mixed, Some(call.span));
         ctx.emit_void(
             Op::ArrayPush,
             vec![array.value, boxed.value],
             None,
             Op::ArrayPush.default_effects(),
+            Some(call.span),
+        );
+        // `array_push()` retains the boxed value; release the lowering's own reference now
+        // so the array is the only owner while the helper runs.
+        ctx.emit_void(
+            Op::Release,
+            vec![boxed.value],
+            None,
+            Op::Release.default_effects(),
             Some(call.span),
         );
     }
@@ -215,11 +218,15 @@ fn lower_intl_builtin(
                 Some(call.span),
             );
         }
+        owned_arrays.push(names.value);
         arguments.push(names.value);
     }
-    Ok(ctx.emit_user_call(
+    // Both operand arrays are lowering-owned temporaries: pin them across the helper call so
+    // a caught exception releases them, then drop them after the normal return.
+    Ok(ctx.emit_user_call_owning(
         helper,
         arguments,
+        &owned_arrays,
         result_type,
         Some(call.span),
     ))

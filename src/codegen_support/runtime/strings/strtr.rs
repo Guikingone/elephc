@@ -30,7 +30,7 @@
 //!   zero-length key. elephc skips the key with the same observable result but does not
 //!   emit that warning.
 
-use crate::codegen_support::emit::Emitter;
+use crate::codegen_support::{abi, emit::Emitter};
 use crate::codegen_support::platform::Arch;
 
 /// Emits every `strtr()` runtime helper for the active target.
@@ -168,14 +168,17 @@ fn emit_strtr_pairwise_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x1, [sp, #256]");                                  // save the subject pointer across the reservation call
     emitter.instruction("str x2, [sp, #264]");                                  // save the subject length across the reservation call
 
-    // -- seed the translation table with the identity mapping --
+    // -- seed the translation table with the identity mapping, eight bytes per store --
     emitter.instruction("mov x10, sp");                                         // x10 = translation table base
-    emitter.instruction("mov x9, #0");                                          // start at byte value zero
+    abi::emit_load_int_immediate(emitter, "x11", 0x0706050403020100);           // bytes 0..7 in little-endian order
+    abi::emit_load_int_immediate(emitter, "x12", 0x0808080808080808);           // add eight to each byte per iteration
+    emitter.instruction("mov x9, #32");                                         // 32 stores cover the 256-byte table
     emitter.label("__rt_strtr_pairwise_identity");
-    emitter.instruction("strb w9, [x10, x9]");                                  // an unmapped byte translates to itself
-    emitter.instruction("add x9, x9, #1");                                      // advance to the next byte value
-    emitter.instruction("cmp x9, #256");                                        // is the identity table complete?
-    emitter.instruction("b.lo __rt_strtr_pairwise_identity");                   // keep seeding the identity mapping
+    emitter.instruction("str x11, [x10], #8");                                  // write the next eight identity bytes
+    emitter.instruction("add x11, x11, x12");                                   // advance every lane by eight
+    emitter.instruction("subs x9, x9, #1");                                     // one store fewer remains
+    emitter.instruction("b.ne __rt_strtr_pairwise_identity");                   // seed every translation slot
+    emitter.instruction("mov x10, sp");                                         // restore the table base before applying mappings
 
     // -- overwrite the mapped bytes; php-src truncates to the shorter of the two lists --
     emitter.instruction("cmp x4, x6");                                          // which of $from and $to is shorter?
@@ -563,13 +566,16 @@ fn emit_strtr_pairwise_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // save the subject pointer across the reservation call
     emitter.instruction("mov QWORD PTR [rbp - 40], rdx");                       // save the subject length across the reservation call
 
-    // -- seed the translation table with the identity mapping --
-    emitter.instruction("xor r9d, r9d");                                        // start at byte value zero
+    // -- seed the translation table with the identity mapping, eight bytes per store --
+    emitter.instruction("mov r10, 0x0706050403020100");                         // bytes 0..7 in little-endian order
+    emitter.instruction("mov r11, 0x0808080808080808");                         // add eight to each byte per iteration
+    emitter.instruction("xor r9d, r9d");                                        // table offset starts at zero
     emitter.label("__rt_strtr_pairwise_identity_x86");
-    emitter.instruction("mov BYTE PTR [rbp + r9 - 320], r9b");                  // an unmapped byte translates to itself
-    emitter.instruction("add r9, 1");                                           // advance to the next byte value
+    emitter.instruction("mov QWORD PTR [rbp + r9 - 320], r10");                 // write the next eight identity bytes
+    emitter.instruction("add r10, r11");                                        // advance every lane by eight
+    emitter.instruction("add r9, 8");                                           // advance the table offset
     emitter.instruction("cmp r9, 256");                                         // is the identity table complete?
-    emitter.instruction("jb __rt_strtr_pairwise_identity_x86");                 // keep seeding the identity mapping
+    emitter.instruction("jb __rt_strtr_pairwise_identity_x86");                 // seed every translation slot
 
     // -- overwrite the mapped bytes; php-src truncates to the shorter of the two lists --
     emitter.instruction("mov r10, rsi");                                        // start from the $from byte count

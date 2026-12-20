@@ -172,13 +172,45 @@ fn emit_note(e: &mut Emitter) {
             e.instruction("cmp w10, #5");                                        // boxed values end the ordinary container range
             e.instruction("b.ls __rt_gc_note_candidate_container");              // hashes, objects, boxes and arrays share the container check
             e.instruction("cmp w10, #8");                                        // managed reference cells own graph children
-            e.instruction("b.eq __rt_gc_note_candidate_kind_ok");                // accept reference cells
+            e.instruction("b.eq __rt_gc_note_candidate_ref_cell");               // validate the reference cell's payload shape
             e.instruction("cmp w10, #9");                                        // callable descriptors own capture graphs
             e.instruction("b.eq __rt_gc_note_candidate_kind_ok");                // accept callable descriptors
             e.instruction("b __rt_gc_note_candidate_return");                    // unsupported allocation shapes stay unqueued
+            e.label("__rt_gc_note_candidate_ref_cell");
+            e.instruction("ubfx w11, w9, #8, #7");                               // isolate the reference cell's payload descriptor
+            e.instruction("cmp w11, #4");                                        // scalar and string reference payloads own no graph children
+            e.instruction("b.lo __rt_gc_note_candidate_return");                 // skip scalar cells that cannot participate in cycles
+            e.instruction("cmp w11, #10");                                       // callable cells own descriptor nodes
+            e.instruction("b.eq __rt_gc_note_candidate_kind_ok");                // accept callable reference cells
+            e.instruction("cmp w11, #7");                                        // bound supported graph-bearing reference descriptors
+            e.instruction("b.hi __rt_gc_note_candidate_return");                 // exclude unknown reference payloads
+            e.instruction("b __rt_gc_note_candidate_kind_ok");                   // accept array, hash, object and Mixed reference cells
             e.label("__rt_gc_note_candidate_container");
             e.instruction("cmp w10, #2");                                        // does this container need its element descriptor checked?
-            e.instruction("b.ne __rt_gc_note_candidate_kind_ok");                // hashes, objects and boxes are accepted directly
+            e.instruction("b.eq __rt_gc_note_candidate_array");                  // indexed arrays carry a packed element descriptor
+            e.instruction("cmp w10, #5");                                        // boxed Mixed cells can wrap a child-bearing payload
+            e.instruction("b.eq __rt_gc_note_candidate_box");                    // inspect the boxed runtime tag before queueing
+            e.instruction("cmp w10, #4");                                        // object instances may have only leaf properties
+            e.instruction("b.ne __rt_gc_note_candidate_kind_ok");                // hashes are accepted directly
+            e.instruction("ldr x11, [x0]");                                      // the object's class id
+            abi::emit_symbol_address(e, "x12", "_class_gc_desc_count");          // dense class-id table extent
+            e.instruction("ldr x12, [x12]");                                     // load the number of emitted class ids
+            e.instruction("cmp x11, x12");                                       // is this a known emitted class id?
+            e.instruction("b.hs __rt_gc_note_candidate_kind_ok");                // unknown internal layouts stay conservative
+            abi::emit_symbol_address(e, "x12", "_class_gc_graph_flags");         // dense per-class graph-child flag table
+            e.instruction("ldr x11, [x12, x11, lsl #3]");                        // does any fixed property own a graph child?
+            e.instruction("cbz x11, __rt_gc_note_candidate_return");             // leaf-only objects cannot participate in cycles
+            e.instruction("b __rt_gc_note_candidate_kind_ok");                   // class objects with graph children are queued
+            e.label("__rt_gc_note_candidate_box");
+            e.instruction("ldr w11, [x0]");                                      // inspect the boxed Mixed cell's runtime payload tag
+            e.instruction("cmp w11, #4");                                        // scalar and string boxes own no graph children
+            e.instruction("b.lo __rt_gc_note_candidate_return");                 // skip scalar boxes that cannot participate in cycles
+            e.instruction("cmp w11, #7");                                        // arrays, hashes, objects and nested Mixed cells occupy tags 4..7
+            e.instruction("b.ls __rt_gc_note_candidate_kind_ok");                // accept graph-bearing boxed payloads
+            e.instruction("cmp w11, #10");                                       // callable descriptors own managed capture graphs
+            e.instruction("b.eq __rt_gc_note_candidate_kind_ok");                // accept callable boxes
+            e.instruction("b __rt_gc_note_candidate_return");                    // null, resource and marker boxes cannot own PHP graph children
+            e.label("__rt_gc_note_candidate_array");
             e.instruction("ubfx w10, w9, #8, #7");                               // isolate the array's packed element descriptor
             e.instruction("cmp w10, #4");                                        // scalar and string arrays cannot own graph children
             e.instruction("b.lo __rt_gc_note_candidate_return");                 // skip arrays that cannot participate in cycles
@@ -218,13 +250,48 @@ fn emit_note(e: &mut Emitter) {
             e.instruction("cmp r11d, 5");                                        // boxed values end the ordinary container range
             e.instruction("jbe __rt_gc_note_candidate_container");               // hashes, objects, boxes and arrays share the container check
             e.instruction("cmp r11d, 8");                                        // managed reference cells own graph children
-            e.instruction("je __rt_gc_note_candidate_kind_ok");                  // accept reference cells
+            e.instruction("je __rt_gc_note_candidate_ref_cell");                 // validate the reference cell's payload shape
             e.instruction("cmp r11d, 9");                                        // callable descriptors own capture graphs
             e.instruction("je __rt_gc_note_candidate_kind_ok");                  // accept callable descriptors
             e.instruction("jmp __rt_gc_note_candidate_return");                  // unsupported allocation shapes stay unqueued
+            e.label("__rt_gc_note_candidate_ref_cell");
+            e.instruction("mov r11d, r10d");                                     // preserve the kind word before reading its descriptor
+            e.instruction("shr r11d, 8");                                        // move the reference payload descriptor into the low bits
+            e.instruction("and r11d, 0x7f");                                     // drop flags from the reference payload descriptor
+            e.instruction("cmp r11d, 4");                                        // scalar and string reference payloads own no graph children
+            e.instruction("jb __rt_gc_note_candidate_return");                   // skip scalar cells that cannot participate in cycles
+            e.instruction("cmp r11d, 10");                                       // callable cells own descriptor nodes
+            e.instruction("je __rt_gc_note_candidate_kind_ok");                  // accept callable reference cells
+            e.instruction("cmp r11d, 7");                                        // bound supported graph-bearing reference descriptors
+            e.instruction("ja __rt_gc_note_candidate_return");                   // exclude unknown reference payloads
+            e.instruction("jmp __rt_gc_note_candidate_kind_ok");                 // accept array, hash, object and Mixed reference cells
             e.label("__rt_gc_note_candidate_container");
             e.instruction("cmp r11d, 2");                                        // does this container need its element descriptor checked?
-            e.instruction("jne __rt_gc_note_candidate_kind_ok");                 // hashes, objects and boxes are accepted directly
+            e.instruction("je __rt_gc_note_candidate_array");                    // indexed arrays carry a packed element descriptor
+            e.instruction("cmp r11d, 5");                                        // boxed Mixed cells can wrap a child-bearing payload
+            e.instruction("je __rt_gc_note_candidate_box");                      // inspect the boxed runtime tag before queueing
+            e.instruction("cmp r11d, 4");                                        // object instances may have only leaf properties
+            e.instruction("jne __rt_gc_note_candidate_kind_ok");                 // hashes are accepted directly
+            e.instruction("mov r11, QWORD PTR [rax]");                           // the object's class id
+            abi::emit_symbol_address(e, "r10", "_class_gc_desc_count");          // dense class-id table extent
+            e.instruction("mov r10, QWORD PTR [r10]");                           // load the number of emitted class ids
+            e.instruction("cmp r11, r10");                                       // is this a known emitted class id?
+            e.instruction("jae __rt_gc_note_candidate_kind_ok");                 // unknown internal layouts stay conservative
+            abi::emit_symbol_address(e, "r10", "_class_gc_graph_flags");         // dense per-class graph-child flag table
+            e.instruction("mov r10, QWORD PTR [r10 + r11 * 8]");                 // does any fixed property own a graph child?
+            e.instruction("test r10, r10");                                      // a zero flag marks a leaf-only object
+            e.instruction("jz __rt_gc_note_candidate_return");                   // leaf-only objects cannot participate in cycles
+            e.instruction("jmp __rt_gc_note_candidate_kind_ok");                 // class objects with graph children are queued
+            e.label("__rt_gc_note_candidate_box");
+            e.instruction("mov r11d, DWORD PTR [rax]");                          // inspect the boxed Mixed cell's runtime payload tag
+            e.instruction("cmp r11d, 4");                                        // scalar and string boxes own no graph children
+            e.instruction("jb __rt_gc_note_candidate_return");                   // skip scalar boxes that cannot participate in cycles
+            e.instruction("cmp r11d, 7");                                        // arrays, hashes, objects and nested Mixed cells occupy tags 4..7
+            e.instruction("jbe __rt_gc_note_candidate_kind_ok");                 // accept graph-bearing boxed payloads
+            e.instruction("cmp r11d, 10");                                       // callable descriptors own managed capture graphs
+            e.instruction("je __rt_gc_note_candidate_kind_ok");                  // accept callable boxes
+            e.instruction("jmp __rt_gc_note_candidate_return");                  // null, resource and marker boxes cannot own PHP graph children
+            e.label("__rt_gc_note_candidate_array");
             e.instruction("mov r11d, r10d");                                     // preserve the kind word before reading its descriptor
             e.instruction("shr r11d, 8");                                        // move the packed element descriptor into the low bits
             e.instruction("and r11d, 0x7f");                                     // drop array flags from the element descriptor

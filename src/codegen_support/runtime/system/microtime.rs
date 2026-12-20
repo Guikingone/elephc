@@ -9,7 +9,7 @@
 //! - System helpers must preserve PHP-visible behavior while crossing libc, syscall, JSON, regex, and date formatter boundaries.
 
 use crate::codegen_support::emit::Emitter;
-use crate::codegen_support::platform::Arch;
+use crate::codegen_support::platform::{Arch, Platform};
 
 /// __rt_microtime: get current time as float seconds via gettimeofday syscall.
 /// Output: d0 = seconds.microseconds as float
@@ -28,15 +28,19 @@ pub(crate) fn emit_microtime(emitter: &mut Emitter) {
     emitter.instruction("stp x29, x30, [sp, #32]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #32");                                    // set new frame pointer
 
-    // -- call gettimeofday syscall --
+    // -- read the wall clock --
     emitter.instruction("add x0, sp, #0");                                      // x0 = pointer to timeval struct on stack
     emitter.instruction("mov x1, #0");                                          // x1 = NULL (timezone not needed)
-    emitter.instruction("mov x2, #0");                                          // x2 = NULL (Darwin mach_absolute_time output not requested)
-    emitter.syscall(116);
+    if emitter.platform == Platform::MacOS {
+        emitter.bl_c("gettimeofday");                                           // Darwin libc reads the commpage clock without a syscall
+    } else {
+        emitter.instruction("mov x2, #0");                                      // x2 = NULL on the raw Linux syscall path
+        emitter.syscall(116);
+    }
 
     // -- extract tv_sec and tv_usec --
     emitter.instruction("ldr x0, [sp, #0]");                                    // x0 = tv_sec (seconds)
-    emitter.instruction("ldr x1, [sp, #8]");                                    // x1 = tv_usec (microseconds)
+    emitter.instruction("ldr w1, [sp, #8]");                                    // w1 = tv_usec; libc writes a 32-bit suseconds_t and leaves the padding word undefined
 
     // -- convert to float: d0 = tv_sec + tv_usec / 1000000.0 --
     emitter.instruction("scvtf d0, x0");                                        // d0 = (double)tv_sec
@@ -100,11 +104,15 @@ pub(crate) fn emit_microtime_build_into(emitter: &mut Emitter) {
     emitter.instruction("add x29, sp, #32");                                    // set the new frame pointer
     emitter.instruction("str x0, [sp, #16]");                                   // save the destination buffer pointer across the syscall
 
-    // -- call gettimeofday --
+    // -- read the wall clock --
     emitter.instruction("add x0, sp, #0");                                      // x0 = pointer to the timeval struct on the stack
     emitter.instruction("mov x1, #0");                                          // x1 = NULL (timezone not needed)
-    emitter.instruction("mov x2, #0");                                          // x2 = NULL (Darwin mach_absolute_time output not requested)
-    emitter.syscall(116);
+    if emitter.platform == Platform::MacOS {
+        emitter.bl_c("gettimeofday");                                           // Darwin libc reads the commpage clock without a syscall
+    } else {
+        emitter.instruction("mov x2, #0");                                      // x2 = NULL on the raw Linux syscall path
+        emitter.syscall(116);
+    }
 
     // -- reload the buffer and write the "0." prefix --
     emitter.instruction("ldr x9, [sp, #16]");                                   // x9 = destination buffer (reloaded after the syscall)
@@ -114,7 +122,7 @@ pub(crate) fn emit_microtime_build_into(emitter: &mut Emitter) {
     emitter.instruction("strb w10, [x9, #1]");                                  // write the decimal point
 
     // -- write 8 zero-padded digits of usec*100, most-significant first --
-    emitter.instruction("ldr x1, [sp, #8]");                                    // x1 = tv_usec (microseconds)
+    emitter.instruction("ldr w1, [sp, #8]");                                    // w1 = tv_usec; libc writes a 32-bit suseconds_t and leaves the padding word undefined
     emitter.instruction("mov x11, #100");                                       // scale microseconds by 100 into 8 fractional digits
     emitter.instruction("mul x1, x1, x11");                                     // x1 = usec * 100 (0 ..= 99999900, fits 8 digits)
     emitter.instruction("mov x11, #10");                                        // x11 = decimal divisor for digit extraction
@@ -412,9 +420,11 @@ mod tests {
     use super::*;
     use crate::codegen_support::platform::{AppleVariant, Platform, Target};
 
-    /// Verifies every AArch64 gettimeofday call clears Darwin's optional third output pointer.
+    /// Verifies the AArch64 wall-clock reads: the raw Linux syscall clears Darwin's optional third
+    /// output pointer slot, while Apple targets call libc `gettimeofday` with only its two real
+    /// arguments (no `x2` clear, no raw syscall).
     #[test]
-    fn aarch64_gettimeofday_calls_clear_mach_time_output_pointer() {
+    fn aarch64_gettimeofday_calls_use_the_platform_clock_entry() {
         for target in [
             Target::new(Platform::MacOS, Arch::AArch64),
             Target::new_apple(Arch::AArch64, AppleVariant::IOS),
@@ -425,11 +435,18 @@ mod tests {
             emit_microtime(&mut emitter);
             emit_microtime_build_into(&mut emitter);
             let asm = emitter.output();
-            assert_eq!(
-                asm.matches("mov x2, #0\n").count(),
-                2,
-                "every gettimeofday call must clear x2 on {target:?}\n{asm}"
-            );
+            if target.platform == Platform::Linux {
+                assert_eq!(
+                    asm.matches("mov x2, #0\n").count(),
+                    2,
+                    "every raw gettimeofday syscall must clear x2 on {target:?}\n{asm}"
+                );
+            } else {
+                assert_eq!(asm.matches("bl _gettimeofday\n").count(), 2, "{target:?}\n{asm}");
+                assert!(!asm.contains("mov x2, #0\n"), "{target:?}\n{asm}");
+                assert!(!asm.contains("svc"), "{target:?}\n{asm}");
+            }
+            assert_eq!(asm.matches("ldr w1, [sp, #8]\n").count(), 2, "tv_usec is a 32-bit read on {target:?}\n{asm}");
         }
     }
 }

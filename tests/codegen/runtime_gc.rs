@@ -180,6 +180,14 @@ mod property_source_destructor_owners;
 mod object_supertype_rebind;
 #[path = "runtime_gc/boxed_property_defaults.rs"]
 mod boxed_property_defaults;
+#[path = "runtime_gc/boxed_declared_property_stores.rs"]
+mod boxed_declared_property_stores;
+#[path = "runtime_gc/merged_block_string_owners.rs"]
+mod merged_block_string_owners;
+#[path = "runtime_gc/throwable_previous_reads.rs"]
+mod throwable_previous_reads;
+#[path = "runtime_gc/boxed_param_property_receiver.rs"]
+mod boxed_param_property_receiver;
 #[path = "runtime_gc/by_ref_place_args.rs"]
 mod by_ref_place_args;
 #[path = "runtime_gc/nullable_ref_writeback.rs"]

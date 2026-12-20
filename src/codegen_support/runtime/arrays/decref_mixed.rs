@@ -40,13 +40,11 @@ pub fn emit_decref_mixed(emitter: &mut Emitter) {
 
     emitter.instruction("cbz x0, __rt_decref_mixed_skip");                      // skip null mixed pointers immediately
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
-    emitter.instruction("cmp x0, x9");                                          // is pointer below heap start?
-    emitter.instruction("b.lo __rt_decref_mixed_skip");                         // non-heap pointers need no mixed decref
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_heap_off");
-    emitter.instruction("ldr x10, [x10]");                                      // x10 = current heap offset
-    emitter.instruction("add x10, x9, x10");                                    // compute the current heap end
-    emitter.instruction("cmp x0, x10");                                         // is pointer at or beyond heap end?
-    emitter.instruction("b.hs __rt_decref_mixed_skip");                         // invalid heap pointers must be ignored here
+    emitter.instruction("sub x10, x0, x9");                                     // unsigned offset; below-base values wrap above the extent
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_off");
+    emitter.instruction("ldr x9, [x9]");                                        // load the current live arena extent
+    emitter.instruction("cmp x10, x9");                                         // is the pointer outside the live heap window?
+    emitter.instruction("b.hs __rt_decref_mixed_skip");                         // non-heap pointers need no ownership update
 
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_debug_enabled");
     emitter.instruction("ldr x9, [x9]");                                        // load the heap-debug enabled flag
@@ -60,8 +58,19 @@ pub fn emit_decref_mixed(emitter: &mut Emitter) {
     emitter.instruction("subs w9, w9, #1");                                     // decrement the mixed cell refcount and set flags
     emitter.instruction("str w9, [x0, #-12]");                                  // store the decremented mixed cell refcount
     emitter.instruction("b.eq __rt_decref_mixed_free");                         // zero refcount means the boxed payload can be released now
-
-    emitter.instruction("b __rt_gc_note_candidate");                            // non-zero refcount stays alive until an explicit GC safe point
+    // Scalar, string and null Mixed cells own no graph children, so they can never belong
+    // to a reference cycle; queue only cells whose payload tag can own a graph edge.
+    emitter.instruction("ldr w9, [x0]");                                        // the boxed Mixed cell's runtime payload tag
+    emitter.instruction("cmp w9, #4");                                          // scalar tags 0..3 own no children
+    emitter.instruction("b.lo __rt_decref_mixed_skip");                         // a scalar box cannot form a cycle
+    emitter.instruction("cmp w9, #7");                                          // arrays, hashes, objects and nested Mixed cells occupy tags 4..7
+    emitter.instruction("b.ls __rt_decref_mixed_queue");                        // graph-bearing tags stay alive until an explicit GC safe point
+    emitter.instruction("cmp w9, #10");                                         // callable descriptors own managed capture graphs
+    emitter.instruction("b.ne __rt_decref_mixed_skip");                         // null (8), resource (9) and marker tags cannot own PHP graph children
+    emitter.label("__rt_decref_mixed_queue");
+    emitter.instruction("ldr x10, [x0, #-8]");                                  // inspect queue membership before calling the full filter
+    emitter.instruction("tbnz x10, #31, __rt_decref_mixed_skip");               // an already pending identity needs no second queue slot
+    emitter.instruction("b __rt_gc_note_candidate");                            // queue graph-bearing boxes for cycle discovery
 
     emitter.label("__rt_decref_mixed_free");
     super::deferred_free::emit_release_or_defer(emitter, "__rt_mixed_free_deep");
@@ -92,15 +101,13 @@ fn emit_decref_mixed_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("test rax, rax");                                       // skip null mixed pointers immediately because they do not own heap storage
     emitter.instruction("jz __rt_decref_mixed_skip");                           // null mixed values need no release work
     crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
-    emitter.instruction("lea r10, [r10 + 16]");                                 // first valid user payload begins after the initial heap header
-    emitter.instruction("cmp rax, r10");                                        // reject null sentinels, scalar values, and static pointers before reading a heap header
-    emitter.instruction("jb __rt_decref_mixed_skip");                           // non-heap values below the managed heap do not own mixed-box storage
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_off");
-    emitter.instruction("mov r11, QWORD PTR [r11]");                            // load the current x86_64 heap bump extent before deriving the live heap end
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
-    emitter.instruction("add r11, r10");                                        // compute the managed heap end address from the base and live offset
-    emitter.instruction("cmp rax, r11");                                        // is the candidate mixed pointer outside the live heap window?
-    emitter.instruction("jae __rt_decref_mixed_skip");                          // pointers above the live heap end are not refcounted mixed boxes
+    emitter.instruction("mov r11, rax");                                        // preserve the payload while computing its heap-relative offset
+    emitter.instruction("sub r11, r10");                                        // derive the unsigned offset; below-base values wrap huge
+    emitter.instruction("cmp r11, 16");                                         // reject addresses below the first managed payload
+    emitter.instruction("jb __rt_decref_mixed_skip");                           // non-heap values below the managed heap are ignored
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_off");
+    emitter.instruction("cmp r11, QWORD PTR [r10]");                            // is the offset at or beyond the live heap extent?
+    emitter.instruction("jae __rt_decref_mixed_skip");                          // pointers outside the live heap window are ignored
     emitter.instruction("mov r10, QWORD PTR [rax - 8]");                        // load the stamped x86_64 heap kind word from the uniform header
     emitter.instruction("shr r10, 32");                                         // isolate the high-word heap marker used by the x86_64 heap wrapper
     emitter.instruction(&format!("cmp r10d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // ignore foreign pointers that do not carry the elephc x86_64 heap marker
@@ -109,7 +116,20 @@ fn emit_decref_mixed_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("sub r10d, 1");                                         // decrement the mixed-box refcount for the releasing x86_64 owner
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // store the decremented mixed-box refcount back into the uniform heap header
     emitter.instruction("jz __rt_decref_mixed_free");                           // zero refcount means the boxed payload can be released now
-    emitter.instruction("jmp __rt_gc_note_candidate");                          // non-zero refcount stays alive until an explicit GC safe point
+    // Scalar, string and null Mixed cells own no graph children, so they can never belong
+    // to a reference cycle; queue only cells whose payload tag can own a graph edge.
+    emitter.instruction("mov r10d, DWORD PTR [rax]");                           // the boxed Mixed cell's runtime payload tag
+    emitter.instruction("cmp r10d, 4");                                         // scalar tags 0..3 own no children
+    emitter.instruction("jb __rt_decref_mixed_skip");                           // a scalar box cannot form a cycle
+    emitter.instruction("cmp r10d, 7");                                         // arrays, hashes, objects and nested Mixed cells occupy tags 4..7
+    emitter.instruction("jbe __rt_decref_mixed_queue");                         // graph-bearing tags stay alive until an explicit GC safe point
+    emitter.instruction("cmp r10d, 10");                                        // callable descriptors own managed capture graphs
+    emitter.instruction("jne __rt_decref_mixed_skip");                          // null (8), resource (9) and marker tags cannot own PHP graph children
+    emitter.label("__rt_decref_mixed_queue");
+    emitter.instruction("mov r10, QWORD PTR [rax - 8]");                        // inspect queue membership before calling the full filter
+    emitter.instruction("test r10d, 0x80000000");                               // is this identity already in the pending-root queue?
+    emitter.instruction("jnz __rt_decref_mixed_skip");                          // an already pending identity needs no second queue slot
+    emitter.instruction("jmp __rt_gc_note_candidate");                          // queue graph-bearing boxes for cycle discovery
     emitter.label("__rt_decref_mixed_skip");
     emitter.instruction("ret");                                                 // nothing else needs to happen for non-zero refcounts or foreign pointers
 

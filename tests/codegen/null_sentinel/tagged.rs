@@ -254,7 +254,8 @@ fn test_tagged_plain_int_emits_no_sentinel_check() {
     let main_section = &user_asm[main_start..main_end];
     let lower = main_section.to_lowercase();
     assert!(
-        !lower.contains("0xfffe") && !main_section.contains("9223372036854775806"),
+        !lower.contains("0xfffe") && !lower.contains("7ffffffffffffffe")
+            && !main_section.contains("9223372036854775806"),
         "plain-int echo/var_dump must not materialize the null sentinel under Tagged:\n{}",
         main_section
     );
@@ -283,7 +284,8 @@ fn test_sentinel_plain_int_still_emits_sentinel_check() {
     let main_section = &user_asm[main_start..main_end];
     let lower = main_section.to_lowercase();
     assert!(
-        lower.contains("0xfffe") || main_section.contains("9223372036854775806"),
+        lower.contains("0xfffe") || lower.contains("7ffffffffffffffe")
+            || main_section.contains("9223372036854775806"),
         "sentinel-mode echo/var_dump should still materialize the null sentinel:\n{}",
         main_section
     );

@@ -1063,6 +1063,30 @@ pub(super) fn lower_new_dynamic_generic(
     args: &[Expr],
     expr: &Expr,
 ) -> LoweredValue {
+    lower_new_dynamic_generic_mode(ctx, name_value, args, expr, false)
+}
+
+/// Lowers generic dynamic construction through the runtime argument container even when the
+/// call shape is positional. Callers use this only after proving no candidate constructor binds
+/// a positional lvalue by reference or needs an explicit Throwable construction site.
+pub(super) fn lower_new_dynamic_generic_with_container(
+    ctx: &mut LoweringContext<'_, '_>,
+    name_value: LoweredValue,
+    args: &[Expr],
+    expr: &Expr,
+) -> LoweredValue {
+    lower_new_dynamic_generic_mode(ctx, name_value, args, expr, true)
+}
+
+/// Shared body of the generic dynamic-new lowerers; `force_container` selects the runtime
+/// argument container for positional calls as well.
+fn lower_new_dynamic_generic_mode(
+    ctx: &mut LoweringContext<'_, '_>,
+    name_value: LoweredValue,
+    args: &[Expr],
+    expr: &Expr,
+    force_container: bool,
+) -> LoweredValue {
     if ctx.web && !crate::no_interpreter::is_enabled() {
         ctx.declare_eval_context_local();
     }
@@ -1079,18 +1103,19 @@ pub(super) fn lower_new_dynamic_generic(
     // constructor reads its arguments leaks a string on this path (bead elephc-4cs6), which the
     // positional form does not; on the Symfony demo the switch saves 25 MB and no build time.
     let positional_container = !spread_or_named
-        && std::env::var_os("ELEPHC_DYNAMIC_NEW_CONTAINER").is_some()
-        && !args.iter().any(|arg| {
-            matches!(
-                arg.kind,
-                ExprKind::ArrayAccess { .. }
-                    | ExprKind::PropertyAccess { .. }
-                    | ExprKind::DynamicPropertyAccess { .. }
-                    | ExprKind::NullsafePropertyAccess { .. }
-                    | ExprKind::StaticPropertyAccess { .. }
-                    | ExprKind::DynamicStaticPropertyAccess { .. }
-            )
-        });
+        && (force_container
+            || (std::env::var_os("ELEPHC_DYNAMIC_NEW_CONTAINER").is_some()
+                && !args.iter().any(|arg| {
+                    matches!(
+                        arg.kind,
+                        ExprKind::ArrayAccess { .. }
+                            | ExprKind::PropertyAccess { .. }
+                            | ExprKind::DynamicPropertyAccess { .. }
+                            | ExprKind::NullsafePropertyAccess { .. }
+                            | ExprKind::StaticPropertyAccess { .. }
+                            | ExprKind::DynamicStaticPropertyAccess { .. }
+                    )
+                })));
     let uses_runtime_arg_container = spread_or_named || positional_container;
     let result_staging = if uses_runtime_arg_container { None } else {
         prepublish_call_result(ctx, &PhpType::Mixed, expr.span)
@@ -1212,7 +1237,7 @@ pub(super) fn lower_planned_collector_new(
         candidates.retain(|class| is_same_or_descendant_class(ctx, class, parent));
     }
     if candidates.is_empty() { return None; }
-    let mixed = lower_new_dynamic_planned_value(ctx, class_name, &candidates, args, expr);
+    let mixed = lower_new_dynamic_planned_value(ctx, class_name, &candidates, args, expr, false);
     let ty = PhpType::Object(fallback.to_string());
     let object = ctx.emit_owned_value(Op::MixedUnbox, vec![mixed.value], None, ty.clone(),
         Op::mixed_unbox_effects(&ty), Some(expr.span));

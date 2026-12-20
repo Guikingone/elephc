@@ -28,13 +28,23 @@ pub(super) fn wrapper_class_is_emitted(ctx: &FunctionContext<'_>) -> bool {
 
 /// Wraps a borrowed boxed argument, returning an owned boxed SensitiveParameterValue.
 pub(super) fn wrap(ctx: &mut FunctionContext<'_>) -> Result<()> {
-    let class_id = ctx.module.class_infos.get("SensitiveParameterValue")
-        .ok_or_else(|| crate::codegen::CodegenIrError::invalid_module("missing SensitiveParameterValue metadata"))?
-        .class_id;
+    let (class_id, property_count, allow_dynamic_properties) = ctx
+        .module
+        .class_infos
+        .get("SensitiveParameterValue")
+        .map(|info| (info.class_id, info.properties.len(), info.has_property_hash_storage()))
+        .ok_or_else(|| crate::codegen::CodegenIrError::invalid_module("missing SensitiveParameterValue metadata"))?;
     abi::emit_call_label(ctx.emitter, "__rt_mixed_clone");
     let result = abi::int_result_reg(ctx.emitter);
     abi::emit_push_reg(ctx.emitter, result);
-    super::super::objects::emit_object_allocation(ctx, class_id, 1, false, &[], &[])?;
+    super::super::objects::emit_object_allocation(
+        ctx,
+        class_id,
+        property_count,
+        allow_dynamic_properties,
+        &[],
+        &[],
+    )?;
     let cell = abi::secondary_scratch_reg(ctx.emitter);
     abi::emit_pop_reg(ctx.emitter, cell);
     abi::emit_store_to_address(ctx.emitter, cell, result, 8);

@@ -383,13 +383,41 @@ pub(super) fn emit_scope_extras(
         let static_origin = (policy.retain_existing_descriptor && !policy.fresh_closure)
             .then_some(callable_descriptor::CALLABLE_DESC_ORIGIN_ARRAY);
         emit_object_receiver_static_selection(ctx, &static_cases, static_origin, &static_selected_label)?;
-        for case in static_cases.iter() {
-            let next_label = ctx.next_label("scope_callable_array_static_next");
-            emit_branch_if_mixed_static_case_mismatch(ctx, case, &next_label);
-            // An owned result selects the static descriptor variant that records the array.
-            emit_descriptor_address_with_origin(ctx, &case.case.descriptor_label, static_origin);
+        if static_cases.len() > INLINE_LOOKUP_LIMIT {
+            let static_miss = ctx.next_label("scope_callable_array_static_miss");
+            emit_branch_if_stack_tag_mismatch(
+                ctx, MIXED_RECEIVER_TAG_OFFSET, MIXED_TAG_STRING, &static_miss,
+            );
+            emit_branch_if_stack_tag_mismatch(
+                ctx, MIXED_METHOD_TAG_OFFSET, MIXED_TAG_STRING, &static_miss,
+            );
+            emit_runtime_static_lookup_table(
+                ctx,
+                &static_cases,
+                MIXED_RECEIVER_PAYLOAD_OFFSET,
+                MIXED_RECEIVER_PAYLOAD_OFFSET + 8,
+                MIXED_METHOD_PAYLOAD_OFFSET,
+                MIXED_METHOD_PAYLOAD_OFFSET + 8,
+            )?;
+            emit_branch_if_lookup_missed(ctx, &static_miss);
+            if let Some(origin) = static_origin {
+                selector_tables::emit_runtime_origin_copy_unless_marked(
+                    ctx,
+                    origin,
+                    &static_selected_label,
+                );
+            }
             abi::emit_jump(ctx.emitter, &static_selected_label);
-            ctx.emitter.label(&next_label);
+            ctx.emitter.label(&static_miss);
+        } else {
+            for case in static_cases.iter() {
+                let next_label = ctx.next_label("scope_callable_array_static_next");
+                emit_branch_if_mixed_static_case_mismatch(ctx, case, &next_label);
+                // An owned result selects the static descriptor variant that records the array.
+                emit_descriptor_address_with_origin(ctx, &case.case.descriptor_label, static_origin);
+                abi::emit_jump(ctx.emitter, &static_selected_label);
+                ctx.emitter.label(&next_label);
+            }
         }
         abi::emit_release_temporary_stack(ctx.emitter, MIXED_SELECTOR_BYTES);
         abi::emit_jump(ctx.emitter, &public_label);

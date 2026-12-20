@@ -12,7 +12,7 @@
 //!   invalidated. Answers are exactly the ones the walks gave.
 
 use crate::fast_hash::{FastMap, FastSet};
-use crate::ir::{Function, Immediate, LocalSlotId, Op, ValueId};
+use crate::ir::{Function, Immediate, Instruction, LocalSlotId, Op, ValueId};
 
 /// Positions of the ownership-relevant instructions of one body, by value and by slot.
 #[derive(Default)]
@@ -54,12 +54,7 @@ impl ValueUseIndex {
             }
         }
         for (position, inst) in function.instructions.iter().enumerate() {
-            if op_takes_over_operands(inst.op) {
-                index.consumed.extend(inst.operands.iter().copied());
-                if inst.op != Op::MixedBox {
-                    index.consumed_beyond_box.extend(inst.operands.iter().copied());
-                }
-            }
+            mark_taken_over_operands(&mut index, inst);
             match inst.op {
                 Op::RuntimeCall => index.runtime_call_operands.extend(inst.operands.iter().copied()),
                 Op::Release => {}
@@ -186,30 +181,66 @@ fn fresh_literal_pushes(function: &Function) -> FastSet<u32> {
     fresh
 }
 
-/// Instructions that keep (store, append, box) an operand rather than only reading it.
-fn op_takes_over_operands(op: Op) -> bool {
-    matches!(
-        op,
+/// Records operands a storing/absorbing instruction takes over.
+///
+/// Receivers, reflected names, parked/borrowed operands and an eval scope handle are operands of
+/// these instructions too, but the instruction only reads them: marking every operand consumed
+/// made a boxed-object parameter read used as a `PropSet` receiver take an extra owning unbox
+/// reference no EIR release ever balanced (`$stub->attr += …` leaked each stub). Container
+/// mutations (`ArraySet`, `HashSet`, descriptor/append writes) still mark their full operand
+/// list: their lowering consumes the receiver's unboxed owner (`prepare_mutated_source_local_owner`
+/// / `prepare_consuming_storeback`), so the load must stay on the owning path.
+fn mark_taken_over_operands(index: &mut ValueUseIndex, inst: &Instruction) {
+    let indices: &[usize] = match inst.op {
         Op::StoreLocal
-            | Op::StoreRefCell
-            | Op::StoreGlobal
-            | Op::StoreStaticLocal
-            | Op::StoreStaticProperty
-            | Op::StoreDynamicStaticProperty
-            | Op::StoreReflectionStaticProperty
-            | Op::MixedBox
-            | Op::ArraySet
-            | Op::HashSet
-            | Op::DescriptorArgSet
-            | Op::ArrayPush
-            | Op::MixedArrayAppend
-            | Op::HashAppend
-            | Op::PropSet
-            | Op::DynamicPropSet
-            | Op::EvalScopeSet
-            | Op::PackedFieldSet
-            | Op::EnsureOwned
-    )
+        | Op::StoreRefCell
+        | Op::StoreGlobal
+        | Op::StoreStaticLocal
+        | Op::StoreStaticProperty
+        | Op::StoreReflectionStaticProperty
+        | Op::EnsureOwned => &[0],
+        // `PropSet` is [object, value]; `EvalScopeSet` is [scope, value].
+        Op::PropSet | Op::EvalScopeSet => &[1],
+        // `StoreDynamicStaticProperty` is [name, value].
+        Op::StoreDynamicStaticProperty => &[1],
+        // `DynamicPropSet` is [object, name, value].
+        Op::DynamicPropSet => &[2],
+        Op::ArrayPush
+        | Op::MixedArrayAppend
+        | Op::HashAppend
+        | Op::ArraySet
+        | Op::HashSet
+        | Op::HashSetValue
+        | Op::DescriptorArgSet => {
+            // These instructions take over both the receiver owner and the stored value.
+            for value in inst.operands.iter().copied() {
+                index.consumed.insert(value);
+                index.consumed_beyond_box.insert(value);
+            }
+            return;
+        }
+        Op::MixedBox => {
+            if let Some(value) = inst.operands.first().copied() {
+                index.consumed.insert(value);
+            }
+            return;
+        }
+        // Retained legacy layout with no lowering arm: keep its complete operand list covered.
+        Op::PackedFieldSet => {
+            for value in inst.operands.iter().copied() {
+                index.consumed.insert(value);
+                index.consumed_beyond_box.insert(value);
+            }
+            return;
+        }
+        _ => return,
+    };
+    for &position in indices {
+        if let Some(value) = inst.operands.get(position).copied() {
+            index.consumed.insert(value);
+            index.consumed_beyond_box.insert(value);
+        }
+    }
 }
 
 /// Lists every value a terminator reads: its condition, branch arguments, returned or thrown value.

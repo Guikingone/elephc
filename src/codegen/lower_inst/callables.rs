@@ -1446,15 +1446,45 @@ fn emit_inline_mixed_callable_descriptor_value(
                 .then_some(callable_descriptor::CALLABLE_DESC_ORIGIN_ARRAY),
             &static_selected_label,
         )?;
-        for case in static_cases.iter() {
-            let next_label = ctx.next_label("mixed_callable_value_array_static_next");
-            emit_branch_if_mixed_static_case_mismatch(ctx, case, &next_label);
-            // An owned result selects the static descriptor variant that records the array.
+        if static_cases.len() > INLINE_LOOKUP_LIMIT {
+            let after_static = ctx.next_label("mixed_callable_value_array_static_after");
+            emit_branch_if_stack_tag_mismatch(
+                ctx, MIXED_RECEIVER_TAG_OFFSET, MIXED_TAG_STRING, &after_static,
+            );
+            emit_branch_if_stack_tag_mismatch(
+                ctx, MIXED_METHOD_TAG_OFFSET, MIXED_TAG_STRING, &after_static,
+            );
+            emit_runtime_static_lookup_table(
+                ctx,
+                &static_cases,
+                MIXED_RECEIVER_PAYLOAD_OFFSET,
+                MIXED_RECEIVER_PAYLOAD_OFFSET + 8,
+                MIXED_METHOD_PAYLOAD_OFFSET,
+                MIXED_METHOD_PAYLOAD_OFFSET + 8,
+            )?;
+            emit_branch_if_lookup_missed(ctx, &after_static);
             let origin = (retain_existing_descriptor && !fresh_closure)
                 .then_some(callable_descriptor::CALLABLE_DESC_ORIGIN_ARRAY);
-            emit_descriptor_address_with_origin(ctx, &case.case.descriptor_label, origin);
+            if let Some(origin) = origin {
+                selector_tables::emit_runtime_origin_copy_unless_marked(
+                    ctx,
+                    origin,
+                    &static_selected_label,
+                );
+            }
             abi::emit_jump(ctx.emitter, &static_selected_label);
-            ctx.emitter.label(&next_label);
+            ctx.emitter.label(&after_static);
+        } else {
+            for case in static_cases.iter() {
+                let next_label = ctx.next_label("mixed_callable_value_array_static_next");
+                emit_branch_if_mixed_static_case_mismatch(ctx, case, &next_label);
+                // An owned result selects the static descriptor variant that records the array.
+                let origin = (retain_existing_descriptor && !fresh_closure)
+                    .then_some(callable_descriptor::CALLABLE_DESC_ORIGIN_ARRAY);
+                emit_descriptor_address_with_origin(ctx, &case.case.descriptor_label, origin);
+                abi::emit_jump(ctx.emitter, &static_selected_label);
+                ctx.emitter.label(&next_label);
+            }
         }
         // A class with `__call()` takes the pair php cannot reach as a method of its own.
         emit_magic_call_forwarder(ctx, &selected_label)?;
@@ -4380,13 +4410,31 @@ fn lower_runtime_string_callable_array_descriptor_invoke(
     let done_label = ctx.next_label("callable_array_runtime_done");
     let miss_label = ctx.next_label(&format!("{}_callable_array_missing", op_name));
     let selected_label = ctx.next_label("callable_array_static_selected");
-    for case in static_cases.iter() {
-        let next_label = ctx.next_label("callable_array_static_next");
-        emit_branch_if_string_static_case_mismatch(ctx, case, &next_label);
-        abi::emit_symbol_address(ctx.emitter, abi::nested_call_reg(ctx.emitter),
-            &case.case.descriptor_label);
+    if static_cases.len() > INLINE_LOOKUP_LIMIT {
+        emit_runtime_static_lookup_table(
+            ctx,
+            &static_cases,
+            STRING_CLASS_OFFSET,
+            STRING_CLASS_OFFSET + 8,
+            STRING_METHOD_OFFSET,
+            STRING_METHOD_OFFSET + 8,
+        )?;
+        emit_branch_if_lookup_missed(ctx, &miss_label);
+        abi::emit_reg_move(
+            ctx.emitter,
+            abi::nested_call_reg(ctx.emitter),
+            abi::int_result_reg(ctx.emitter),
+        );
         abi::emit_jump(ctx.emitter, &selected_label);
-        ctx.emitter.label(&next_label);
+    } else {
+        for case in static_cases.iter() {
+            let next_label = ctx.next_label("callable_array_static_next");
+            emit_branch_if_string_static_case_mismatch(ctx, case, &next_label);
+            abi::emit_symbol_address(ctx.emitter, abi::nested_call_reg(ctx.emitter),
+                &case.case.descriptor_label);
+            abi::emit_jump(ctx.emitter, &selected_label);
+            ctx.emitter.label(&next_label);
+        }
     }
     abi::emit_jump(ctx.emitter, &miss_label);
 
@@ -4534,12 +4582,44 @@ pub(super) fn emit_runtime_mixed_instance_callable_array_descriptor_value(
     emit_mixed_callable_array_selector_slots(ctx, &CallableArraySource::RawArray(callable))?;
     let done_label = ctx.next_label("callable_array_instance_descriptor_done");
     let miss_label = ctx.next_label(&format!("{}_callable_array_instance_missing", op_name));
-    for target in targets.iter() {
-        let next_label = ctx.next_label("callable_array_instance_next");
-        emit_branch_if_runtime_array_instance_mismatch(ctx, target, &next_label);
-        emit_runtime_array_instance_descriptor_value(ctx, target, false)?;
+    if targets.len() > INLINE_LOOKUP_LIMIT {
+        emit_branch_if_stack_tag_mismatch(ctx, MIXED_METHOD_TAG_OFFSET, MIXED_TAG_STRING, &miss_label);
+        let tag_reg = match ctx.emitter.target.arch {
+            Arch::AArch64 => "x9",
+            Arch::X86_64 => "r10",
+        };
+        abi::emit_load_temporary_stack_slot(ctx.emitter, tag_reg, MIXED_RECEIVER_TAG_OFFSET);
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("cmp {}, #{}", tag_reg, MIXED_TAG_OBJECT)); // classify an object receiver before the instance lookup
+                ctx.emitter.instruction(&format!("b.ne {}", miss_label));         // a non-object receiver resolves no instance target
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("cmp {}, {}", tag_reg, MIXED_TAG_OBJECT)); // classify an object receiver before the instance lookup
+                ctx.emitter.instruction(&format!("jne {}", miss_label));          // a non-object receiver resolves no instance target
+            }
+        }
+        emit_runtime_instance_lookup_table(
+            ctx,
+            &targets,
+            MIXED_RECEIVER_PAYLOAD_OFFSET,
+            MIXED_METHOD_PAYLOAD_OFFSET,
+            MIXED_METHOD_PAYLOAD_OFFSET + 8,
+            &miss_label,
+        )?;
+        let table_miss = ctx.next_label("callable_array_instance_table_miss");
+        emit_branch_if_lookup_missed(ctx, &table_miss);
+        emit_selected_template_with_saved_receiver_capture(ctx, MIXED_RECEIVER_PAYLOAD_OFFSET);
         abi::emit_jump(ctx.emitter, &done_label);
-        ctx.emitter.label(&next_label);
+        ctx.emitter.label(&table_miss);
+    } else {
+        for target in targets.iter() {
+            let next_label = ctx.next_label("callable_array_instance_next");
+            emit_branch_if_runtime_array_instance_mismatch(ctx, target, &next_label);
+            emit_runtime_array_instance_descriptor_value(ctx, target, false)?;
+            abi::emit_jump(ctx.emitter, &done_label);
+            ctx.emitter.label(&next_label);
+        }
     }
     abi::emit_jump(ctx.emitter, &miss_label);
 
@@ -4580,25 +4660,36 @@ fn emit_mixed_callable_array_descriptor_value(
     let done_label = ctx.next_label("callable_array_descriptor_done");
     let miss_label = ctx.next_label(&format!("{}_callable_array_missing", op_name));
     let exit_label = ctx.next_label("callable_array_descriptor_exit");
-    for target in instance_targets.iter() {
-        let next_label = ctx.next_label("callable_array_instance_next");
-        emit_branch_if_runtime_array_instance_mismatch(ctx, target, &next_label);
-        emit_runtime_array_instance_descriptor_value(ctx, target, false)?;
+    if instance_targets.len() + static_cases.len() > INLINE_LOOKUP_LIMIT {
+        emit_mixed_callable_array_descriptor_lookup(
+            ctx,
+            &instance_targets,
+            &static_cases,
+            &miss_label,
+            &InaccessibleMethodError::Ignore,
+        )?;
         abi::emit_jump(ctx.emitter, &done_label);
-        ctx.emitter.label(&next_label);
+    } else {
+        for target in instance_targets.iter() {
+            let next_label = ctx.next_label("callable_array_instance_next");
+            emit_branch_if_runtime_array_instance_mismatch(ctx, target, &next_label);
+            emit_runtime_array_instance_descriptor_value(ctx, target, false)?;
+            abi::emit_jump(ctx.emitter, &done_label);
+            ctx.emitter.label(&next_label);
+        }
+        for case in static_cases.iter() {
+            let next_label = ctx.next_label("callable_array_static_next");
+            emit_branch_if_mixed_static_case_mismatch(ctx, case, &next_label);
+            abi::emit_symbol_address(
+                ctx.emitter,
+                abi::int_result_reg(ctx.emitter),
+                &case.case.descriptor_label,
+            );
+            abi::emit_jump(ctx.emitter, &done_label);
+            ctx.emitter.label(&next_label);
+        }
+        abi::emit_jump(ctx.emitter, &miss_label);
     }
-    for case in static_cases.iter() {
-        let next_label = ctx.next_label("callable_array_static_next");
-        emit_branch_if_mixed_static_case_mismatch(ctx, case, &next_label);
-        abi::emit_symbol_address(
-            ctx.emitter,
-            abi::int_result_reg(ctx.emitter),
-            &case.case.descriptor_label,
-        );
-        abi::emit_jump(ctx.emitter, &done_label);
-        ctx.emitter.label(&next_label);
-    }
-    abi::emit_jump(ctx.emitter, &miss_label);
 
     ctx.emitter.label(&miss_label);
     emit_callable_array_descriptor_miss(ctx, callable, MIXED_SELECTOR_BYTES, &exit_label)?;
