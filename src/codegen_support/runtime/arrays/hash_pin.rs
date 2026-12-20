@@ -22,6 +22,7 @@ pub fn emit_hash_pin(emitter: &mut Emitter) {
     if emitter.target.arch == Arch::X86_64 {
         emitter.instruction("mov rax, rdi");                                    // retain and return the C ABI hash argument
         emitter.instruction("add DWORD PTR [rax - 12], 1");                     // keep the header and its graph reachable during callbacks
+        emitter.instruction("sbb DWORD PTR [rax - 12], 0");                     // a wrap to zero set carry: step back so the count saturates at 0xFFFFFFFF
         emitter.instruction(&format!("add QWORD PTR [rax + {PINS_OFFSET}], 1")); // exclude this root from logical PHP ownership
         emitter.instruction("ret");                                             // return the pinned stable header
         emitter.label_global("__rt_hash_unpin");
@@ -30,7 +31,8 @@ pub fn emit_hash_pin(emitter: &mut Emitter) {
         emitter.instruction("jmp __rt_decref_hash");                            // release the physical root through ordinary hash cleanup
     } else {
         emitter.instruction("ldr w9, [x0, #-12]");                              // read the current physical reference count
-        emitter.instruction("add w9, w9, #1");                                  // keep the header and its graph reachable during callbacks
+        emitter.instruction("adds w9, w9, #1");                                 // keep the header and its graph reachable; carry set on a 32-bit wrap
+        emitter.instruction("csinv w9, w9, wzr, cc");                           // saturate at 0xFFFFFFFF instead of wrapping to zero
         emitter.instruction("str w9, [x0, #-12]");                              // publish the retained physical root
         emitter.instruction(&format!("ldr x9, [x0, #{PINS_OFFSET}]"));          // read the existing number of internal roots
         emitter.instruction("add x9, x9, #1");                                  // exclude this root from logical PHP ownership
