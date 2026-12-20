@@ -104,6 +104,16 @@ pub(crate) struct Usage {
     /// something different for the rest of its life. Nothing approximates that, so it disables
     /// pruning outright.
     pub(crate) introspects: bool,
+    /// Introspection that can reach PHP's `FFI` class surface.
+    ///
+    /// Only dynamic class construction can reach FFI without naming it:
+    /// `new $class` may hold the string `FFI`. Every other opaque route — a computed
+    /// function probe, a computed class probe, symbol-table enumeration, opaque eval, and a
+    /// runtime include — does not opt in. FFI code that only exists behind one of those
+    /// needs `--with-ffi`, which keeps the FFI prelude out of ordinary programs. The FFI
+    /// surface is optional exactly like the PDO, curl, and XML preludes, so its classes are
+    /// listed by `get_declared_classes()` only when the program actually links it.
+    pub(crate) ffi_introspects: bool,
     /// Walk state, not a finding: true while the parsed source of a literal `eval` is being
     /// scanned, where an `include` resolves at runtime and names nothing this walk can read.
     pub(crate) scanning_eval_fragment: bool,
@@ -604,6 +614,9 @@ fn scan_literal_eval_fragment(source: Option<&Expr>, usage: &mut Usage) -> bool 
     // whole surface stays registered, exactly as it did when every eval was opaque.
     if usage.dynamic_function_call || usage.constructs_dynamic_class {
         usage.introspects = true;
+    }
+    if usage.constructs_dynamic_class {
+        usage.ffi_introspects = true;
     }
     usage.dynamic_function_call |= dynamic_call_before;
     usage.constructs_dynamic_class |= dynamic_class_before;
@@ -1637,6 +1650,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         }
         ExprKind::NewDynamic { name_expr, args } => {
             usage.constructs_dynamic_class = true;
+            usage.ffi_introspects = true;
             usage.callable_names.unknown_call();
             scan_expr(name_expr, usage);
             for arg in args {
@@ -1647,6 +1661,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             class_name, args, ..
         } => {
             usage.constructs_dynamic_class = true;
+            usage.ffi_introspects = true;
             usage.callable_names.unknown_call();
             scan_expr(class_name, usage);
             for arg in args {

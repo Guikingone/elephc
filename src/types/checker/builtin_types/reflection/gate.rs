@@ -88,16 +88,13 @@ pub(crate) fn program_may_reference_reflection(program: &[Stmt]) -> bool {
     {
         return true;
     }
-    // `new $c` does NOT widen this gate. It used to, because the dispatch can reach
-    // `ReflectionClass`, `ReflectionMethod` and `ReflectionProperty`, and a name computed from
-    // data then found no class. But the widening registered the whole Reflection prelude (about
-    // 70 000 asm lines, plus the per-arity `new $x(...)` helpers its own bodies bring, each
-    // holding the full candidate ladder) in EVERY program that constructs a class from a
-    // variable, which is every dependency-injection container. A Reflection class the program
-    // spells anywhere (a `new`, a type, a `::class`, a string literal such as
-    // `$c = 'ReflectionClass'`) is still registered by the name scan below; one that exists only
-    // inside runtime data is reported at run time as php reports an unknown class
-    // (`Class "ReflectionClass" not found`), like any other class the binary does not carry.
+    // Same hole as the SPL gate: `new $c` carries its class name in a VALUE, so nothing is
+    // spelled, nothing is reported, and the program dies at runtime with
+    // `Class "ReflectionClass" not found`. `ReflectionClass`, `ReflectionMethod` and
+    // `ReflectionProperty` are all in `dynamic_new::supported_dynamic_new_builtin_class_names`.
+    if usage.constructs_dynamic_class {
+        return true;
+    }
     REFLECTION_CLASS_NAMES.iter().any(|name| {
         let key = php_symbol_key(name);
         usage.classes.contains(&key) || usage.literals.contains(&key)
@@ -128,16 +125,21 @@ mod tests {
         crate::parser::parse(&tokens).expect("parse")
     }
 
-    /// `new $c` alone does not register the Reflection surface: a program that builds classes
-    /// from a variable (a container) must not pay for fourteen classes it never names. A literal
-    /// that names one does register it, however the name reaches the `new`.
+    /// Same hole as the SPL gate, and the same fix: `new $c` spells no Reflection name.
+    ///
+    /// `ReflectionClass`, `ReflectionMethod` and `ReflectionProperty` are all in
+    /// `dynamic_new::supported_dynamic_new_builtin_class_names`, so the dispatch reaches them
+    /// while the name scan sees nothing, and the program died at run time with
+    /// `Class "ReflectionClass" not found`.
+    ///
+    /// The second assertion proves the first is not passing on a literal the walk saw anyway.
     #[test]
-    fn a_dynamic_new_alone_does_not_register_the_reflection_surface() {
-        assert!(!program_may_reference_reflection(&parse(
-            "<?php $parts = ['Some', 'Class']; $c = $parts[0] . $parts[1]; new $c('X');"
-        )));
+    fn a_dynamic_new_registers_the_reflection_surface_with_no_name_spelled() {
         assert!(program_may_reference_reflection(&parse(
-            "<?php $c = 'ReflectionClass'; new $c('X');"
+            "<?php $parts = ['Reflection', 'Class']; $c = $parts[0] . $parts[1]; new $c('X');"
+        )));
+        assert!(!program_may_reference_reflection(&parse(
+            "<?php $parts = ['Reflection', 'Class']; echo $parts[0] . $parts[1];"
         )));
     }
 
