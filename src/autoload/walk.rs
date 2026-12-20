@@ -1774,6 +1774,12 @@ fn collect_refs_expr(expr: &Expr, out: &mut ReferenceSet) {
             }
         }
         ExprKind::YieldFrom(inner) => collect_refs_expr(inner, out),
+        // `'Fqcn::method'` is a callable string: calling it loads the class.
+        ExprKind::StringLiteral(text) => {
+            if let Some((class_name, _)) = split_static_callable_string(text) {
+                push_literal_callable_class(class_name, out);
+            }
+        }
         _ => {}
     }
 }
@@ -1913,15 +1919,51 @@ fn push_callable_array_class(items: &[Expr], out: &mut ReferenceSet) {
     let [class_const, method] = items else {
         return;
     };
-    if !matches!(method.kind, ExprKind::StringLiteral(_)) {
+    let ExprKind::StringLiteral(method_name) = &method.kind else {
         return;
+    };
+    match &class_const.kind {
+        ExprKind::ClassConstant {
+            receiver: StaticReceiver::Named(name),
+        } => push_name(name, out),
+        // `['Vendor\\Caster', 'cast']` is built to be called just like `[Caster::class, 'cast']`
+        // (Symfony's `AbstractCloner::$defaultCasters`), and calling it runs the autoloader.
+        ExprKind::StringLiteral(class_name) if is_identifier(method_name) => {
+            push_literal_callable_class(class_name, out);
+        }
+        _ => {}
     }
-    if let ExprKind::ClassConstant {
-        receiver: StaticReceiver::Named(name),
-    } = &class_const.kind
+}
+
+/// Records the class of a literal callable (`'Fqcn'` of `['Fqcn', 'm']`, `'Fqcn::m'`) when the text
+/// is shaped like a class name; names the autoloader cannot resolve are ignored later, so only the
+/// shape is checked here and no other string is read as a class.
+fn push_literal_callable_class(class_name: &str, out: &mut ReferenceSet) {
+    let cleaned = class_name.trim_start_matches('\\');
+    if is_qualified_identifier(cleaned)
+        && !matches!(cleaned.to_ascii_lowercase().as_str(), "self" | "static" | "parent")
     {
-        push_name(name, out);
+        out.insert(cleaned.to_string());
     }
+}
+
+/// Whether `text` is a PHP identifier (`[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*`).
+fn is_identifier(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    matches!(bytes.next(), Some(b) if b == b'_' || b.is_ascii_alphabetic() || b >= 0x80)
+        && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric() || b >= 0x80)
+}
+
+/// Whether `text` is a namespaced name: identifiers joined by single backslashes.
+fn is_qualified_identifier(text: &str) -> bool {
+    !text.is_empty() && text.split('\\').all(is_identifier)
+}
+
+/// Splits a `'Fqcn::method'` callable string into its class and method parts.
+fn split_static_callable_string(text: &str) -> Option<(&str, &str)> {
+    let (class_name, method) = text.split_once("::")?;
+    (is_identifier(method) && is_qualified_identifier(class_name.trim_start_matches('\\')))
+        .then_some((class_name, method))
 }
 
 /// Collect a class reference from a static receiver (::scope).

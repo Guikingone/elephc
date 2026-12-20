@@ -46,6 +46,8 @@ mod codegen {
     mod reflection_enum_declaring_class;
     mod reflection_object_named_argument;
     mod weak_map_autoload;
+    mod callable_string_autoload;
+    mod closure_private_this_call;
     mod uncaught_locations;
     mod optional_argument_counts;
     mod override_widening_counts;

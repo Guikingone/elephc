@@ -894,6 +894,11 @@ fn lower_method_call_with_binding(
     ctx.call_description = previous_description;
     ctx.call_site_span = previous_call_site;
     let mut arg_values = arg_values;
+    if op == Op::MethodCall && sig.is_none() && direct_class.is_none() {
+        super::method_calls::box_scalars_the_candidates_bind_differently(
+            ctx, dispatch_method, &mut arg_values, expr.span,
+        );
+    }
     let evaluation_intermediates = finish_call_argument_evaluation(ctx, &mut arg_values);
     let roots = root_user_call_operands(
         ctx,

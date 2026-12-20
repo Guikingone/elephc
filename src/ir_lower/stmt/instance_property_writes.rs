@@ -174,6 +174,44 @@ fn lower_reference_property_bind(
     crate::ir_lower::expr::lower_ref_assign_property(ctx, source, &target, span);
 }
 
+/// Converts a `Stringable` object written to a Throwable's `$message` into its string.
+///
+/// php's `AutowiringFailedException` hands `$this->message` to an anonymous class that stores the
+/// reference and builds the text lazily; the native message slot cannot be a reference cell, so
+/// that object would stay in the slot and run its `__toString()` on every `getMessage()` (the
+/// second call failed once its callback was spent). The text is built at the assignment instead:
+/// the callback runs once and every read sees the string. Only `$this->message = new Class(...)`
+/// of a `Stringable` class inside a Throwable subclass is rewritten, and only in a program whose
+/// message slot is boxed (the only one that can store an object there).
+fn stringable_throwable_message_value(
+    ctx: &LoweringContext<'_, '_>,
+    object: &Expr,
+    property: &str,
+    value: &Expr,
+) -> Option<Expr> {
+    if property != "message"
+        || !matches!(object.kind, ExprKind::This)
+        || !crate::codegen_support::throwable_layout::message_slot_is_boxed()
+    {
+        return None;
+    }
+    let ExprKind::NewObject { class_name, .. } = &value.kind else {
+        return None;
+    };
+    let current = ctx.current_class.as_deref()?;
+    use crate::ir_lower::expr::array_access_types::object_name_satisfies_interface_for_ir as satisfies;
+    if !satisfies(ctx, current, "Throwable") || !satisfies(ctx, class_name.as_str(), "Stringable") {
+        return None;
+    }
+    Some(Expr::new(
+        ExprKind::Cast {
+            target: crate::parser::ast::CastType::String,
+            expr: Box::new(value.clone()),
+        },
+        value.span,
+    ))
+}
+
 /// Lowers an object property write.
 pub(super) fn lower_property_assign(
     ctx: &mut LoweringContext<'_, '_>,
@@ -194,6 +232,8 @@ pub(super) fn lower_property_assign(
     // A marked `$o->p++` statement: one read, then php's incdec step, then the ordinary write.
     let stepped = crate::ir_lower::expr::marked_incdec_step(value);
     let value = stepped.as_ref().unwrap_or(value);
+    let stringified = stringable_throwable_message_value(ctx, object, property, value);
+    let value = stringified.as_ref().unwrap_or(value);
     // Readonly errors depend on runtime initialization, after receiver and RHS effects.
     let readonly_write = ctx.throw_access_site(span).and_then(|info| {
         if let ThrowAccessKind::ReadonlyProperty { class_name, property, initialization_error } = &info.kind {
