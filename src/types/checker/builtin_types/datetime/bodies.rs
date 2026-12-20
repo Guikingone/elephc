@@ -936,49 +936,74 @@ pub(super) fn abbr_offset() -> Vec<Stmt> {
 /// Resolves a `timezone_type` 3 identifier case-insensitively against the full
 /// `ALL_WITH_BC` database and returns the canonical IANA name used for libc display
 /// (`Europe/Kiev` -> `Europe/Kyiv`, `US/Eastern` -> `America/New_York`), or `false`
-/// when the name is unknown. The comparisons are baked at compile time, so a call
-/// builds no lookup array and leaves no per-call or static heap state behind.
+/// when the name is unknown.
+///
+/// The table is ONE string literal of `\nkey=Canonical` records (a few KB of read-only data)
+/// searched with `strpos`, instead of a 598-leaf comparison chain compiled to ~60 000
+/// assembly lines in every program that carries `DateTime`. A name holding the record
+/// separators cannot be an identifier and is refused before the search, so a crafted name
+/// cannot match across two records. The lookup allocates only the probe and the result.
 pub(super) fn tz_identifier() -> Vec<Stmt> {
+    let mut blob = String::from("\n");
+    for (key, canonical) in super::timezone_ids::TIMEZONE_CANONICAL_NAMES {
+        blob.push_str(key);
+        blob.push('=');
+        blob.push_str(canonical);
+        blob.push('\n');
+    }
+    let refuse = |separator: &str| {
+        s_if(
+            e_binop(
+                e_call("strpos", vec![e_var("key"), e_str(separator)]),
+                BinOp::StrictNotEq,
+                e_bool(false),
+            ),
+            vec![s_return(e_bool(false))],
+            Vec::new(),
+            None,
+        )
+    };
     vec![
         s_assign("key", e_call("strtolower", vec![e_var("name")])),
-        canonical_identifier_lookup(super::timezone_ids::TIMEZONE_CANONICAL_NAMES),
-    ]
-}
-
-/// Builds the compile-time binary search over the sorted canonical identifier table.
-///
-/// Each level compares the lower-cased input with `strcmp`, so a call performs
-/// `log2(598)` comparisons and allocates nothing. The generated branches return the
-/// canonical zone name, or `false` when no key matches.
-fn canonical_identifier_lookup(pairs: &[(&str, &str)]) -> Stmt {
-    if pairs.is_empty() {
-        return s_return(e_bool(false));
-    }
-    if pairs.len() == 1 {
-        return s_if(
-            e_binop(e_var("key"), BinOp::StrictEq, e_str(pairs[0].0)),
-            vec![s_return(e_str(pairs[0].1))],
-            Vec::new(),
-            Some(vec![s_return(e_bool(false))]),
-        );
-    }
-    let mid = pairs.len() / 2;
-    let (mid_key, mid_name) = pairs[mid];
-    s_if(
-        e_binop(
-            e_call("strcmp", vec![e_var("key"), e_str(mid_key)]),
-            BinOp::Lt,
-            e_int(0),
+        refuse("\n"),
+        refuse("="),
+        s_assign(
+            "at",
+            e_call(
+                "strpos",
+                vec![
+                    e_str(&blob),
+                    e_binop(e_binop(e_str("\n"), BinOp::Concat, e_var("key")), BinOp::Concat, e_str("=")),
+                ],
+            ),
         ),
-        vec![canonical_identifier_lookup(&pairs[..mid])],
-        Vec::new(),
-        Some(vec![s_if(
-            e_binop(e_var("key"), BinOp::StrictEq, e_str(mid_key)),
-            vec![s_return(e_str(mid_name))],
+        s_if(
+            e_binop(e_var("at"), BinOp::StrictEq, e_bool(false)),
+            vec![s_return(e_bool(false))],
             Vec::new(),
-            Some(vec![canonical_identifier_lookup(&pairs[mid + 1..])]),
-        )]),
-    )
+            None,
+        ),
+        s_assign(
+            "from",
+            e_binop(
+                e_binop(e_var("at"), BinOp::Add, e_call("strlen", vec![e_var("key")])),
+                BinOp::Add,
+                e_int(2),
+            ),
+        ),
+        s_return(e_call(
+            "substr",
+            vec![
+                e_str(&blob),
+                e_var("from"),
+                e_binop(
+                    e_call("strpos", vec![e_str(&blob), e_str("\n"), e_var("from")]),
+                    BinOp::Sub,
+                    e_var("from"),
+                ),
+            ],
+        )),
+    ]
 }
 
 /// Reproduces `DateTime::__elephc_offset_zone($offset)`.
@@ -5288,7 +5313,7 @@ pub(super) fn list_identifiers(identifiers: &[&str]) -> Vec<Stmt> {
 /// The synthetic body is only reached through reflection; user calls are desugared to
 /// the `__elephc_list_identifiers()` prelude. Returning the full 598-entry list when
 /// the caller asks for `ALL_WITH_BC` (bit 2048) keeps the reflection answer coherent
-/// with the identifier set `__elephc_tz_identifier()` bakes into its comparison chain.
+/// with the identifier set `__elephc_tz_identifier()` searches.
 pub(super) fn list_identifiers_grouped(default: &[&str], with_bc: &[&str]) -> Vec<Stmt> {
     let build = |identifiers: &[&str]| {
         e_array(identifiers.iter().map(|id| e_str(id)).collect())
