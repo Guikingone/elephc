@@ -320,6 +320,92 @@ fn descendant_hidden_method(
     })
 }
 
+/// Boxes a raw int/float/bool (or nullable one) argument of a call whose candidates declare no common signature.
+///
+/// Without one, the operand reaches every arm of the runtime class ladder in its own
+/// representation, and an arm whose parameter is a `string` read the scalar's register as a
+/// pointer and length: `$node->setAttribute('priority', 5)` on a `DOMNode|null` wrote the
+/// attribute NAME as its value (Symfony's XML descriptors). A boxed `mixed` operand goes through
+/// each arm's own coercion, as an `$argc + 6` result already did. Only a position where some
+/// candidate declares another type pays the box.
+pub(super) fn box_scalars_the_candidates_bind_differently(
+    ctx: &mut LoweringContext<'_, '_>,
+    method: &str,
+    arg_values: &mut [crate::ir::ValueId],
+    span: Span,
+) {
+    let key = php_symbol_key(method);
+    let candidates: Vec<String> = super::method_metadata::classes_with_method(ctx, &key)
+        .into_iter()
+        .cloned()
+        .collect();
+    for (index, argument) in arg_values.iter_mut().enumerate() {
+        let ty = ctx.builder.value_php_type(*argument).codegen_repr();
+        // `?int` travels as an inline `{payload, tag}` pair, which no string arm reads either.
+        let raw_scalar = matches!(
+            ty,
+            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::TaggedScalar
+        );
+        if !raw_scalar {
+            continue;
+        }
+        let differs = candidates.iter().any(|class_name| {
+            ctx.classes
+                .get(class_name)
+                .and_then(|info| info.methods.get(&key))
+                .is_some_and(|sig| {
+                    sig.params.get(index).is_some_and(|(_, param)| {
+                        let param = param.codegen_repr();
+                        param != ty && param != PhpType::Mixed
+                    })
+                })
+        });
+        if !differs {
+            continue;
+        }
+        let value = lowered_value_from_id(ctx, *argument);
+        let boxed = coerce_value_for_temp(ctx, value, &PhpType::Mixed, span);
+        *argument = root_evaluated_call_argument(ctx, boxed, span).value;
+    }
+}
+
+/// Gives `$this` its lexical class when a closure calls one of that class's PRIVATE methods.
+///
+/// A closure receives `$this` boxed as `mixed`, so `$this->doAsk()` went through run-time dispatch
+/// on the object's own class. php resolves a private method in the calling scope instead, and a
+/// subclass instance (`SymfonyQuestionHelper` running `QuestionHelper::ask()`'s
+/// `fn () => $this->doAsk(...)`) has no such method in its own table: the call died with "Call to
+/// undefined method". Typing the receiver as the lexical class resolves it statically, exactly
+/// like the same call outside a closure.
+fn lexical_private_this_receiver(
+    ctx: &mut LoweringContext<'_, '_>,
+    object_expr: &Expr,
+    object: LoweredValue,
+    method: &str,
+    span: Span,
+) -> LoweredValue {
+    if !matches!(object_expr.kind, ExprKind::This)
+        || ctx.builder.value_php_type(object.value).codegen_repr() != PhpType::Mixed
+    {
+        return object;
+    }
+    let Some(class) = ctx.current_class.clone() else {
+        return object;
+    };
+    let key = crate::names::php_symbol_key(method);
+    let declares_private = ctx.classes.get(class.trim_start_matches('\\')).is_some_and(|info| {
+        info.methods.contains_key(&key)
+            && matches!(
+                info.method_visibilities.get(&key),
+                Some(crate::parser::ast::Visibility::Private)
+            )
+    });
+    if !declares_private {
+        return object;
+    }
+    super::merge_temps::coerce_value_for_temp(ctx, object, &PhpType::Object(class), span)
+}
+
 /// Maps `$ffi->new()`, `$ffi->type()`, and `$ffi->cast()` to their context-aware helpers.
 ///
 /// The static `FFI::*` signatures cannot see the receiver's cdef context. Ordinary and
@@ -433,6 +519,9 @@ fn lower_method_call_native(
     let unrecorded_scalar_guards = std::mem::take(&mut ctx.scalar_guards_unrecorded);
     let object_expr = object;
     let mut object = lower_member_receiver(ctx, object_expr, expr);
+    if op == Op::MethodCall {
+        object = lexical_private_this_receiver(ctx, object_expr, object, method, expr.span);
+    }
     // `$ffi->new(...)` selects the type in the receiver's own cdef context, which the
     // static `FFI::new` signature cannot express; the prelude exposes that form as an
     // instance helper with the same signature. Resolve it before magic-method dispatch so
@@ -874,6 +963,9 @@ fn lower_method_call_native(
             let boxed = coerce_value_for_temp(ctx, value, &PhpType::Mixed, expr.span);
             *argument = root_evaluated_call_argument(ctx, boxed, expr.span).value;
         }
+    }
+    if op == Op::MethodCall && method_signature(ctx, object.value, dispatch_method).is_none() {
+        box_scalars_the_candidates_bind_differently(ctx, dispatch_method, &mut arg_values, expr.span);
     }
     let evaluation_intermediates = finish_call_argument_evaluation(ctx, &mut arg_values);
     let roots = root_user_call_operands(
