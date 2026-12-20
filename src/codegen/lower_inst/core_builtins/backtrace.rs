@@ -273,33 +273,6 @@ fn publish_call_site(
     Ok(())
 }
 
-/// Publishes the file and line of `span` as the current diagnostic site.
-///
-/// The span knows which physical file its coordinates belong to, including a file reached
-/// through `include`/`require`, so the diagnostic names that file instead of the program entry.
-fn publish_span_site(ctx: &mut FunctionContext<'_>, span: Option<crate::span::Span>) {
-    let scratch = abi::int_result_reg(ctx.emitter);
-    let span_file = span.and_then(|span| ctx.module.source_paths.get(&span.source_id()).cloned());
-    // The entry file already has a canonical data symbol; reuse it instead of adding a
-    // second copy of the same path (and keep it out of the per-site data block).
-    if let Some(file) = span_file.filter(|file| {
-        ctx.module.source_path.as_deref() != Some(file.as_str())
-    }) {
-        let (label, len) = ctx.data.add_string(file.as_bytes());
-        abi::emit_symbol_address(ctx.emitter, scratch, &label);
-        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_php_diagnostic_file", 0);
-        abi::emit_load_int_immediate(ctx.emitter, scratch, len as i64);
-        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_php_diagnostic_file_len", 0);
-    } else {
-        abi::emit_symbol_address(ctx.emitter, scratch, "_script_source_file");
-        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_php_diagnostic_file", 0);
-        abi::emit_load_symbol_to_reg(ctx.emitter, scratch, "_script_source_file_len", 0);
-        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_php_diagnostic_file_len", 0);
-    }
-    abi::emit_load_int_immediate(ctx.emitter, scratch, i64::from(span.map_or(0, |span| span.line)));
-    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_php_diagnostic_line", 0);
-}
-
 /// Returns whether an instruction can grow the heap or the concat buffer without being a call.
 ///
 /// A concatenation, an interpolation, a scalar-to-string conversion or an array append is not a
@@ -343,10 +316,12 @@ fn preserves_published_site(inst: &Instruction) -> bool {
 
 /// Publishes the site of an allocating non-call instruction, once per line within a basic block.
 ///
-/// A module whose spans all belong to the entry file (no `include`, no eval bridge that writes
-/// the file slot) stores the line alone: the file slot already names the entry file, or is empty
-/// and read as the entry file. Other modules publish file and line together, like a call site.
-/// An instruction without a source line publishes nothing rather than claiming line 0.
+/// The site is the same one-pointer `{file descriptor, line}` record a call publishes in
+/// `_php_site`, so the memory-exhausted fatal (which expands it with `__rt_diag_resolve_site`)
+/// sees the freshest of call and allocation sites. Storing the line alone in
+/// `_php_diagnostic_line` left a runtime call that allocates (`str_repeat`) behind the older
+/// allocation line, or with no location at all. An instruction without a source line publishes
+/// nothing rather than claiming line 0.
 fn publish_allocation_site(ctx: &mut FunctionContext<'_>, inst: &Instruction) {
     let Some(line) = inst.span.map(|span| span.line).filter(|line| *line > 0) else {
         return;
@@ -354,15 +329,13 @@ fn publish_allocation_site(ctx: &mut FunctionContext<'_>, inst: &Instruction) {
     if ctx.alloc_site_line == Some(line) {
         return;
     }
-    let single_file = ctx.module.source_paths.len() <= 1
-        && !ctx.module.required_runtime_features.eval_bridge;
-    if single_file {
-        let scratch = abi::int_result_reg(ctx.emitter);
-        abi::emit_load_int_immediate(ctx.emitter, scratch, i64::from(line));
-        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_php_diagnostic_line", 0);
-    } else {
-        publish_span_site(ctx, inst.span);
-    }
+    let Some(record) = span_site_record_label(ctx, inst.span) else {
+        return;
+    };
+    let scratch = abi::int_result_reg(ctx.emitter);
+    abi::emit_symbol_address(ctx.emitter, scratch, &record);
+    let site = abi::php_site_symbol(&ctx.emitter.target);
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, &site, 0);
     ctx.alloc_site_line = Some(line);
 }
 
