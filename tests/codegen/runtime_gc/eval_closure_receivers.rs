@@ -67,7 +67,6 @@ fn test_core_eval_closure_capture_edges_release_bundle() {
 /// Capture edges retain the same destruction order without EIR optimization.
 #[test]
 fn test_core_eval_closure_capture_edges_release_no_ir_opt_bundle() {
-    let _eval = with_eval();
     without_ir_opt(test_core_eval_closure_capture_edges_release_bundle);
 }
 

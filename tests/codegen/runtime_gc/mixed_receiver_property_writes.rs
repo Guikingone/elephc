@@ -361,7 +361,6 @@ hop_write(function () {});
 /// so a leaked value cell per write would show up as live blocks.
 #[test]
 fn test_mixed_receiver_write_refuses_an_enum_receiver() {
-    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 enum RefusedEnum { case One; }
