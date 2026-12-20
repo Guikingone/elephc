@@ -1059,6 +1059,7 @@ foreach ($resolved as $class => $envs) {
 /// native calls; the second call must still receive the live promoted map.
 #[test]
 fn test_repeated_by_ref_method_calls_preserve_promoted_associative_map() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             (

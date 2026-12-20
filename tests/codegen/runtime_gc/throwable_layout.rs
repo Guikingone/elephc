@@ -148,6 +148,7 @@ echo 'ok';
 /// file's `__FILE__` and `__LINE__`. PHP outputs "file:line".
 #[test]
 fn test_throwable_layout_runtime_include_records_creation_site() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             ("main.php", "<?php $file = 'runtime'; include __DIR__.'/'.$file.'.php';"),
