@@ -112,14 +112,13 @@ pub(crate) fn program_may_reference_spl(program: &[crate::parser::ast::Stmt]) ->
     if usage.references("unserialize") {
         return true;
     }
-    // `new $c` names its class in a VALUE, so there is no reference site for the walk below to
-    // find and no `Unknown type` for the checker to report: the program compiles and dies at
-    // runtime with `Class "ArrayObject" not found`, where php constructs the object. Eleven of
-    // these classes are in `dynamic_new::supported_dynamic_new_builtin_class_names`, so the
-    // dispatch can reach them and the gate has to widen exactly as the throwable one does.
-    if usage.constructs_dynamic_class {
-        return true;
-    }
+    // `new $c` alone does NOT register the family. It used to, because the dispatch can reach
+    // eleven of these classes, but that put every SPL container and iterator (tens of
+    // thousands of asm lines) into every program that builds a class from a variable, which is
+    // every dependency-injection container. A class the program names anywhere (a `new`, a
+    // type, a `::class`, a string literal such as `$c = 'ArrayObject'`) is still registered by
+    // the name scan below; one that exists only inside runtime data is reported at run time as
+    // php reports an unknown class.
     SPL_CLASS_NAMES
         .iter()
         .chain(PHAR_CLASS_NAMES.iter())
@@ -202,26 +201,16 @@ mod tests {
         )));
     }
 
-    /// A `new $c` reaches these classes with NOTHING spelled, so the gate widens on the DISPATCH.
-    ///
-    /// Eleven SPL classes sit in `dynamic_new::supported_dynamic_new_builtin_class_names`, so
-    /// `new $c` can construct `ArrayObject`. The gate used to ask only whether some NAME in the
-    /// program referenced one of them. A dynamic new spells nothing, so nothing registered, and
-    /// the program compiled and then died at run time with `Class "ArrayObject" not found` where
-    /// php builds the object — the gate's "the failure mode is LOUD, the checker reports
-    /// `Unknown type` at the reference site" reasoning does not hold when there IS no reference
-    /// site.
-    ///
-    /// THE SECOND ASSERTION IS WHAT KEEPS THIS HONEST. The same fragments without a dynamic new
-    /// must still register nothing, so a passing first assertion cannot be explained by a literal
-    /// the walk happened to see.
+    /// A `new $c` alone does not register the SPL surface: a program that builds classes from a
+    /// variable (a container) must not pay for every SPL container and iterator. A literal that
+    /// names a class does register it, however the name reaches the `new`.
     #[test]
-    fn a_dynamic_new_registers_the_spl_surface_with_no_name_spelled() {
-        assert!(program_may_reference_spl(&parse(
-            "<?php $parts = ['Array', 'Object']; $c = $parts[0] . $parts[1]; new $c();"
-        )));
+    fn a_dynamic_new_alone_does_not_register_the_spl_surface() {
         assert!(!program_may_reference_spl(&parse(
-            "<?php $parts = ['Array', 'Object']; echo $parts[0] . $parts[1];"
+            "<?php $parts = ['Some', 'Class']; $c = $parts[0] . $parts[1]; new $c();"
+        )));
+        assert!(program_may_reference_spl(&parse(
+            "<?php $c = 'ArrayObject'; new $c();"
         )));
     }
 

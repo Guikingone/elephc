@@ -321,7 +321,7 @@ mod tests {
         assert!(!detect::program_uses_ffi(&user));
 
         // A dynamic function call can only name a free function, so it does not opt into
-        // FFI; dynamic class construction and computed class probes do.
+        // FFI; neither does dynamic class construction or a computed class probe.
         assert!(!detect::program_uses_ffi(&parse("<?php $callback();")));
         assert!(!detect::program_uses_ffi(&parse("<?php eval('$x = 1;');")));
         assert!(detect::program_uses_ffi(&parse(
@@ -337,7 +337,8 @@ mod tests {
         assert!(!detect::program_uses_ffi(&parse("<?php method_exists($object, $method);")));
         assert!(!detect::program_uses_ffi(&parse("<?php function_exists($name);")));
         assert!(!detect::program_uses_ffi(&parse("<?php is_callable($value);")));
-        assert!(detect::program_uses_ffi(&parse("<?php $name = 'X'; new $name();")));
+        assert!(!detect::program_uses_ffi(&parse("<?php $name = 'X'; new $name();")));
+        assert!(detect::program_uses_ffi(&parse("<?php $name = 'FFI'; new $name();")));
     }
 
     /// The prelude gives `FFI::new` the concrete `FFI\CData` result PHP declares.

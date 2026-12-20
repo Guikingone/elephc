@@ -9,10 +9,11 @@
 //! - Both type positions (`FFI::`, `new FFI`, hints, `instanceof`, `catch`, `extends`) and
 //!   string literals (`class_exists('FFI')`) count, because the class can be reached
 //!   dynamically.
-//! - Only computed class construction (`new $class`) opts in without naming FFI, because the
-//!   variable may hold the string `FFI`. Symbol-table enumeration, computed class/function
-//!   probes, opaque eval, and unreadable runtime includes do not; like every other optional
-//!   prelude, FFI is present only when the program names it or opts in with `--with-ffi`.
+//! - Nothing opts in without naming FFI: computed class construction (`new $class`),
+//!   symbol-table enumeration, computed class/function probes, opaque eval, and unreadable
+//!   runtime includes do not. Like every other optional prelude, FFI is present only when the
+//!   program names it (a class position or a string literal) or opts in with `--with-ffi`; a
+//!   dependency-injection container's `new $class` must not pull the whole FFI surface in.
 
 use crate::parser::ast::Stmt;
 
@@ -28,9 +29,6 @@ pub(crate) fn program_uses_ffi(program: &[Stmt]) -> bool {
         .cloned()
         .collect::<Vec<_>>();
     let usage = crate::prelude_prune::usage::collect(&user_program);
-    if usage.ffi_introspects {
-        return true;
-    }
     usage
         .classes
         .iter()

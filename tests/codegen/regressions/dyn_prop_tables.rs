@@ -2085,3 +2085,25 @@ fn test_typed_receiver_dynamic_property_write_through_the_tail_matches_php() {
     let out = compile_and_run(&object_tail_program());
     assert_eq!(out, "float(1.5)\n");
 }
+
+/// A program that builds classes from a variable (the shape of every dependency-injection
+/// container) carries neither the Reflection, FFI, SPL nor WeakMap surfaces: `new $c(...)` alone
+/// names none of them, and registering them took a five-line program from 19k to 1.7M asm lines.
+/// A class the program does spell (here through a string literal) is still registered, so
+/// `$c = 'ArrayObject'; new $c(...)` keeps working.
+#[test]
+fn test_dynamic_new_alone_does_not_pull_the_optional_builtin_surfaces() {
+    let program = "<?php\nclass K1 { public function __construct(public string $s = 'k1') {} }\nfunction build($c, $a) { return new $c($a); }\n$o = build('K1', 'x');\necho get_class($o), $o->s, \"\\n\";\n";
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let asm = emit_asm_with_env("elephc_dyn_new_lean", program, target, &[]);
+        for surface in ["ReflectionParameter", "FFI__CData", "ArrayObject", "WeakMap"] {
+            let body = format!("_method_{surface}_");
+            assert!(!asm.contains(&body), "{target}: `new $c` pulled the {surface} methods");
+        }
+        assert!(asm.lines().count() < 150_000, "{target}: {} asm lines", asm.lines().count());
+    }
+    let out = compile_and_run(
+        "<?php\n$c = 'ArrayObject'; $o = new $c([1, 2]); echo count($o), \"\\n\";\n$d = 'WeakMap'; $m = new $d(); echo count($m), \"\\n\";\n",
+    );
+    assert_eq!(out, "2\n0\n");
+}

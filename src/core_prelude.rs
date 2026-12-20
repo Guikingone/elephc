@@ -210,12 +210,11 @@ pub fn ensure_weak_reference(
 ///
 /// Run by `crate::autoload::prelude_probe` over the autoload closure: a Composer class file
 /// that types a property `\WeakMap` is only loaded after this prelude's injection decision.
-/// Introspection on a computed name (`class_exists($name)`) or a dynamic `new $class` keeps the
-/// class too, as [`inject_if_used`] does for the entry program.
+/// Introspection on a computed name (`class_exists($name)`) keeps the class too, as
+/// [`inject_if_used`] does for the entry program; a dynamic `new $class` alone does not.
 pub fn program_uses_weak_map(program: &[Stmt]) -> bool {
     let usage = crate::prelude_prune::usage::collect(program);
     usage.introspects
-        || usage.constructs_dynamic_class
         || usage.classes.contains("weakmap")
         || usage.literals.contains("weakmap")
 }
@@ -224,7 +223,6 @@ pub fn program_uses_weak_map(program: &[Stmt]) -> bool {
 pub fn program_uses_weak_reference(program: &[Stmt]) -> bool {
     let usage = crate::prelude_prune::usage::collect(program);
     usage.introspects
-        || usage.constructs_dynamic_class
         || usage.classes.contains("weakreference")
         || usage.literals.contains("weakreference")
 }
@@ -243,7 +241,7 @@ pub fn inject_if_used(
     crate::compiler_stack::with_compiler_stack(|| {
         let usage = crate::prelude_prune::usage::collect(&program);
         let mut declarations = core_declarations();
-        let dynamic = usage.introspects || usage.constructs_dynamic_class;
+        let dynamic = usage.introspects;
         let weak_map = autoloaded_weak_map
             || dynamic
             || usage.classes.contains("weakmap")
