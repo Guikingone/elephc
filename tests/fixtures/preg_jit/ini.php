@@ -40,3 +40,8 @@ ini_restore('pcre.jit');
 var_dump(ini_get('pcre.jit'), ini_get('pcre.recursion_limit'));
 $all = ini_get_all(null, false);
 var_dump($all['pcre.jit'], $all['pcre.backtrack_limit'], $all['pcre.recursion_limit']);
+var_dump(ini_get_all('pcre'));
+var_dump(ini_get_all('pcre', false));
+ini_set('pcre.jit', '0');
+var_dump(ini_get_all('pcre')['pcre.jit']);
+var_dump(array_key_exists('pcre.jit', ini_get_all('core', false)));

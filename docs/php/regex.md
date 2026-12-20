@@ -60,7 +60,7 @@ generation; there matching uses the interpreter. Matches run under php's default
 `pcre.jit`, `pcre.backtrack_limit` and `pcre.recursion_limit` are ordinary directives: `ini_get()`,
 `ini_set()` and `ini_restore()` read and move them with php's semantics, `--ini pcre.*=...` (or
 `elephc.toml`) sets the values a program starts with, and a `--web` request ends back at those
-values. `ini_get_all('pcre')` does not list them (they appear in the null-extension listing).
+values. `ini_get_all('pcre')` lists exactly them, and the null and `core` listings include them as php's do.
 
 ## Compiling a regex program
 
