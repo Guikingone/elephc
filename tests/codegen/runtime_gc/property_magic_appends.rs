@@ -25,6 +25,7 @@ fn test_magic_property_xml_append_fetch_bundle() {
 
 /// Shares the same getter/setter bodies between compiled PHP and opaque eval.
 fn verify(xml: bool) {
+    let _eval = with_eval();
     let source = r#"<?php
 set_error_handler(function(int $level, string $message): bool { echo $level, ':', $message, '|'; return true; });
 interface AppendMagicMarker {}
