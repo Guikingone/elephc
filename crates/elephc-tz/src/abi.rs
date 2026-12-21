@@ -175,6 +175,72 @@ pub extern "C" fn elephc_tz_abbreviations() -> *const c_char {
     stash(abbreviations_cell(), serialize_abbreviations())
 }
 
+/// Returns the calling thread's buffer cell for `strtotime` diagnostics.
+fn strtotime_error_cell() -> &'static LocalKey<RefCell<CString>> {
+    thread_local! {
+        static CELL: RefCell<CString> = RefCell::new(CString::default());
+    }
+    &CELL
+}
+
+/// C ABI: php's `strtotime($input, $base)` over the process default zone.
+///
+/// Returns `1` and stores the timestamp in `*out` on success, `0` when php would return `false`
+/// (parse error, empty input, or a panic caught at the boundary). `has_base == 0` uses the
+/// current time as the base.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes (or be null with `len == 0`) and `out` must be a
+/// valid `i64` slot.
+#[no_mangle]
+pub unsafe extern "C" fn elephc_strtotime(
+    ptr: *const u8,
+    len: usize,
+    base: i64,
+    has_base: i32,
+    out: *mut i64,
+) -> i32 {
+    let input: &[u8] = if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(ptr, len)
+    };
+    let base = if has_base != 0 { Some(base) } else { None };
+    match std::panic::catch_unwind(|| crate::strtotime(input, base)) {
+        Ok(Some(ts)) => {
+            *out = ts;
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// C ABI: php's `DateTime::__construct` diagnostic for `input`
+/// (`Failed to parse time string (...) at position N (c): message`), or an empty string when the
+/// string parses. The pointer is owned by a per-thread cell and valid until the next call on that
+/// thread.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes (or be null with `len == 0`).
+#[no_mangle]
+pub unsafe extern "C" fn elephc_strtotime_error(ptr: *const u8, len: usize) -> *const c_char {
+    let input: &[u8] = if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(ptr, len)
+    };
+    let msg = std::panic::catch_unwind(|| crate::failed_to_parse_message(input))
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let value = CString::new(msg).unwrap_or_default();
+    strtotime_error_cell().with(|slot| {
+        let mut slot = slot.borrow_mut();
+        *slot = value;
+        slot.as_ptr()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     //! Purpose:
