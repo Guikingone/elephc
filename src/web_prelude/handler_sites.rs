@@ -28,7 +28,7 @@ use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
 use crate::parser::ast::{BinOp, ClassProperty, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr, Visibility};
 use crate::synthetic_class::{
-    class, closure, e_array, e_binop, e_this, s_prop_assign, s_static, e_array_assoc, e_call, e_closure_call, e_expr_call, e_instance_of, e_int, e_new_fq,
+    class, closure, e_array, e_binop, e_concat, e_concat_all, e_method_call, e_not, e_null_coalesce, e_static_call, e_prop, e_this, s_prop_assign, s_static, e_array_assoc, e_call, e_closure_call, e_expr_call, e_instance_of, e_int, e_new_fq,
     e_null, e_spread, e_static_prop, e_str, e_var, function, s_array_assign, s_assign, s_expr, s_foreach, s_if,
     s_return, s_static_prop_assign, s_throw, t_array, t_class, t_nullable,
 };
@@ -408,6 +408,9 @@ fn rewrite_scope(
     });
 }
 
+/// Local holding `$this` while the factory removes slots.
+const SELF_LOCAL: &str = "__elephc_web_self";
+
 /// Statements resetting, before the dependent arguments are re-evaluated, the application-scoped
 /// slots `writes` found: each property of `$this` (declared in the site's class chain) and each
 /// static property goes back to its declared default (null when it has none and may hold it).
@@ -429,14 +432,27 @@ fn request_state_resets(writes: &StateWrites, owner: Option<&Owner>, index: &Dep
         !property.readonly && !(matches!(property.visibility, Visibility::Private) && declaring != site_key)
     };
     if owner.has_this {
+        // A closure's `$this` is a boxed `mixed`: removing a slot needs the class, so the removals
+        // run against a local the `instanceof` narrows to the site's class.
+        let mut removals: Vec<Stmt> = Vec::new();
         for name in &writes.props {
             let Some((declaring, property)) = index.find_property(site_class, name) else { continue };
-            if property.is_static || !allowed(&declaring, property) {
+            if property.is_static || (matches!(property.visibility, Visibility::Private) && declaring != site_key) {
                 continue;
             }
-            if let Some(default) = default_of(property) {
-                resets.push(s_prop_assign(e_this(), name, default));
+            match (&property.default, &property.type_expr, property.readonly) {
+                // A typed property with no default starts uninitialized, and a readonly one cannot
+                // be assigned twice: `unset` is the only way back to that state.
+                (None, Some(_), _) | (_, _, true) => {
+                    removals.push(s_expr(e_call("unset", vec![e_prop(e_var(SELF_LOCAL), name)])));
+                }
+                (Some(default), _, false) => resets.push(s_prop_assign(e_this(), name, default.clone())),
+                (None, None, false) => resets.push(s_prop_assign(e_this(), name, e_null())),
             }
+        }
+        if !removals.is_empty() {
+            resets.push(s_assign(SELF_LOCAL, e_this()));
+            resets.push(s_if(e_instance_of(e_var(SELF_LOCAL), &format!("\\{}", site_class.trim_start_matches('\\'))), removals, vec![], None));
         }
     }
     for (receiver, name) in &writes.statics {
@@ -476,7 +492,8 @@ fn collect_free_variables(expr: &Expr, names: &mut Vec<String>) {
 pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<Stmt>) {
     let mut sites_class = class("Elephc\\Web\\HandlerSites")
         .final_()
-        .static_prop("generation", crate::synthetic_class::t_int(), Some(e_int(0)));
+        .static_prop("generation", crate::synthetic_class::t_int(), Some(e_int(0)))
+        .static_prop("seen", t_array(), Some(e_array(vec![])));
     let mut declarations = Vec::new();
     // A new request: `static` variables guarded by `guard_static_variables` re-initialize.
     let mut rebuild_body: Vec<Stmt> = vec![s_static_prop_assign(
@@ -503,7 +520,10 @@ pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<St
                         e_closure_call("factory", vec![]),
                         Some("position"),
                         "value",
-                        vec![s_array_assign("args", e_var("position"), e_var("value"))],
+                        freshness_checked(
+                            &site.class_fq,
+                            vec![s_array_assign("args", e_var("position"), e_var("value"))],
+                        ),
                     ),
                     s_expr(e_call("\\ksort", vec![e_var("args")])),
                     s_return(e_var("args")),
@@ -521,31 +541,15 @@ pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<St
                     s_assign("args", e_static_prop(SITES_CLASS, &kept)),
                     s_assign("fresh", e_expr_call(e_static_prop(SITES_CLASS, &factory), vec![])),
                 ];
-                if cfg!(debug_assertions) {
-                    // Safety net of the compiler's debug and test builds: the request-dependent
-                    // arguments evaluated twice in one request must agree. A difference is a
-                    // value that changes under the handler's feet (a counter, a clock, a stream
-                    // read once); it is a diagnostic, not a build failure, so the request fails.
-                    branch.push(s_assign("probe", e_expr_call(e_static_prop(SITES_CLASS, &factory), vec![])));
-                    branch.push(s_if(
-                        e_binop(e_var("probe"), BinOp::NotEq, e_var("fresh")),
-                        vec![s_throw(e_new_fq(
-                            "\\LogicException",
-                            vec![e_str(&format!(
-                                "web handler: the request-dependent arguments of `{}` differ between two evaluations within one request",
-                                site.class_fq.trim_start_matches('\\')
-                            ))],
-                        ))],
-                        vec![],
-                        None,
-                    ));
-                }
                 branch.extend(vec![
                 s_foreach(
                     e_var("fresh"),
                     Some("position"),
                     "value",
-                    vec![s_array_assign("args", e_var("position"), e_var("value"))],
+                    freshness_checked(
+                        &site.class_fq,
+                        vec![s_array_assign("args", e_var("position"), e_var("value"))],
+                    ),
                 ),
                 s_expr(e_call("\\ksort", vec![e_var("args")])),
                 s_assign("built", e_new_fq(&site.class_fq, vec![e_spread(e_var("args"))])),
@@ -564,6 +568,74 @@ pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<St
     }
     rebuild_body.push(s_return(e_null()));
     let mut all = vec![sites_class.build()];
+    if cfg!(debug_assertions) {
+        all.push(freshness_check_function());
+    }
     all.extend(declarations);
     (all, rebuild_body)
+}
+
+/// Global function the debug and test builds call for every request-dependent argument.
+const FRESHNESS_CHECK: &str = "__elephc_web_site_fresh";
+
+/// Wraps `body` (the statements consuming one dependent argument in `$position`/`$value`) with the
+/// freshness check; in a release compiler the body is returned unchanged.
+fn freshness_checked(class_fq: &str, mut body: Vec<Stmt>) -> Vec<Stmt> {
+    if cfg!(debug_assertions) {
+        body.insert(
+            0,
+            s_expr(e_call(
+                &format!("\\{FRESHNESS_CHECK}"),
+                vec![e_str(class_fq.trim_start_matches('\\')), e_var("position"), e_var("value")],
+            )),
+        );
+    }
+    body
+}
+
+/// Builds `__elephc_web_site_fresh(string $class, int $position, mixed $value): void`, the safety
+/// net of the compiler's debug and test builds: a request-derived object must be a new one for
+/// every request, so a dependent argument that is the very object an earlier request (or the
+/// bootstrap) was handed means the value is cached somewhere the per-request reset does not
+/// reach. Objects are remembered through `WeakReference`, which neither keeps them alive nor
+/// confuses a recycled object id with the earlier object.
+fn freshness_check_function() -> Stmt {
+    let seen = || e_static_prop(SITES_CLASS, "seen");
+    let key = e_concat(e_concat(e_var("class"), e_str("#")), e_var("position"));
+    let message = e_concat_all(vec![
+        e_str("web handler: argument #"),
+        e_binop(e_var("position"), BinOp::Add, e_int(1)),
+        e_str(" of `"),
+        e_var("class"),
+        e_str("` is the very object an earlier request was served: the request-derived value is cached where the per-request reset does not reach"),
+    ]);
+    function(FRESHNESS_CHECK)
+        .param("class", TypeExpr::Str)
+        .param("position", crate::synthetic_class::t_int())
+        .param("value", crate::synthetic_class::t_mixed())
+        .returns(TypeExpr::Void)
+        .body(vec![
+            s_if(
+                e_not(e_call("\\is_object", vec![e_var("value")])),
+                vec![crate::synthetic_class::s_return_void()],
+                vec![],
+                None,
+            ),
+            s_assign("key", key),
+            s_assign("seen", seen()),
+            s_assign("previous", e_null_coalesce(crate::synthetic_class::e_index(e_var("seen"), e_var("key")), e_null())),
+            s_if(
+                e_binop(
+                    e_binop(e_var("previous"), BinOp::StrictNotEq, e_null()),
+                    BinOp::And,
+                    e_binop(e_method_call(e_var("previous"), "get", vec![]), BinOp::StrictEq, e_var("value")),
+                ),
+                vec![s_throw(e_new_fq("\\LogicException", vec![message]))],
+                vec![],
+                None,
+            ),
+            s_array_assign("seen", e_var("key"), e_static_call("\\WeakReference", "create", vec![e_var("value")])),
+            s_static_prop_assign(SITES_CLASS, "seen", e_var("seen")),
+        ])
+        .build()
 }

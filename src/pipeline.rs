@@ -1046,7 +1046,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // are recorded during the bootstrap and replayed per request. Nothing is added without one.
     let web_handler_spec = web_handler.as_deref().filter(|_| web_application).map(web_prelude::handler_worker::HandlerSpec::parse);
     let ast = match &web_handler_spec {
-        Some(spec) => web_prelude::handler_worker::inject(ast, spec),
+        Some(spec) => {
+            let ast = web_prelude::handler_worker::inject(ast, spec);
+            // The freshness check the debug and test builds add to the rebuilt handler's
+            // arguments remembers objects through `WeakReference`.
+            if cfg!(debug_assertions) {
+                crate::core_prelude::ensure_weak_reference(ast, &mut prelude_inventory)
+            } else {
+                ast
+            }
+        }
         None => ast,
     };
     timings.record_since("web-prelude", phase_started);

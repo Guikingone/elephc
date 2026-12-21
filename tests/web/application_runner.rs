@@ -410,3 +410,74 @@ fn request_cached_in_a_static_property_is_reset_per_request() {
     assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
     assert_eq!(body(&addr, "/?q=b"), "q=b hits=0");
 }
+
+/// Prelude of the reset fixtures below: a runner printing the request and a state note.
+const PROBE_RUNNER: &str = "final class ProbeRunner implements Runner {\n    public function __construct(private Req $request) {}\n    public function run(): int { echo 'q=', $this->request->query['q'] ?? '-', ' ', $this->request->query['state'] ?? '?', ' destroyed=', Dtor::$destroyed; return 0; }\n}\nfinal class Dtor { public static int $destroyed = 0; public function __construct(public string $tag = '') {} public function __destruct() { self::$destroyed++; } }\n";
+
+/// The Symfony shape: a `readonly` typed property with no default caching the request. It cannot
+/// be assigned twice, so the reset must return it to the uninitialized state.
+#[test]
+fn request_cached_in_a_readonly_property_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_readonly",
+        &format!("{PROBE_RUNNER}class Runtime {{\n    private readonly Req $request;\n    protected function resolve(): Req {{ return $this->request ??= Req::fromGlobals(); }}\n    public function runner(): Runner {{ return new ProbeRunner($this->resolve()); }}\n}}\nexit((new Runtime())->runner()->run());\n"),
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert!(body(&addr, "/?q=a").starts_with("q=a "));
+    assert!(body(&addr, "/?q=b").starts_with("q=b "));
+    assert!(body(&addr, "/?q=c").starts_with("q=c "));
+}
+
+/// A typed, non-readonly property with no default reads as uninitialized at the start of each
+/// request (`isset` is false), and `??=` refills it.
+#[test]
+fn typed_property_without_default_is_uninitialized_again_each_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_typed_property",
+        &format!("{PROBE_RUNNER}class Runtime {{\n    private Req $request;\n    protected function resolve(): Req {{\n        $was = isset($this->request) ? 'cached' : 'fresh';\n        $request = $this->request ??= Req::fromGlobals();\n        return new Req($request->query + ['state' => $was]);\n    }}\n    public function runner(): Runner {{ return new ProbeRunner($this->resolve()); }}\n}}\nexit((new Runtime())->runner()->run());\n"),
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert!(body(&addr, "/?q=a").starts_with("q=a fresh"));
+    assert!(body(&addr, "/?q=b").starts_with("q=b fresh"));
+}
+
+/// A readonly property holding an object with a destructor: the reset releases it through the
+/// ordinary path, so each earlier request's object is destroyed exactly once.
+#[test]
+fn reset_readonly_property_destroys_the_previous_object_once() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_destructor",
+        &format!("{PROBE_RUNNER}class Runtime {{\n    private readonly Dtor $held;\n    protected function resolve(): Req {{\n        $held = $this->held ??= new Dtor($_GET['q'] ?? '-');\n        return new Req(['q' => $held->tag]);\n    }}\n    public function runner(): Runner {{ return new ProbeRunner($this->resolve()); }}\n}}\nexit((new Runtime())->runner()->run());\n"),
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    // Request k finds the objects of the bootstrap and of requests 1..k-1 destroyed, each once.
+    assert_eq!(body(&addr, "/?q=a"), "q=a ? destroyed=1");
+    assert_eq!(body(&addr, "/?q=b"), "q=b ? destroyed=2");
+    assert_eq!(body(&addr, "/?q=c"), "q=c ? destroyed=3");
+}
+
+/// The debug-build safety net: a cache the reset does not reach (here a static written by a
+/// method reached only through `call_user_func`) hands a later request the object an earlier one
+/// already got, which fails that request instead of serving stale data.
+#[test]
+fn debug_net_fails_a_request_served_a_cached_object() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_untraced_cache",
+        "class Runtime {\n    private static ?Req $cache = null;\n    public function fill(array $query): Req { return self::$cache ??= new Req($query); }\n    protected function resolve(): Req { return call_user_func([$this, 'fill'], $_GET); }\n    public function runner(): Runner { return new CtorRunner($this->resolve()); }\n}\nexit((new Runtime())->runner()->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    let response = http_get(&addr, "/?q=a");
+    assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+    assert!(!response.contains("q=a"), "{response}");
+}
