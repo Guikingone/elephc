@@ -283,6 +283,18 @@ fn lower_new_object_resolved(
         expr.span,
     );
     let reference_property_guard_mark = ctx.reference_property_guards.len();
+    // A boxed (`Mixed`) caller local bound to a declared by-reference constructor parameter of a
+    // concrete type goes through a typed hidden temporary that is written back after the call,
+    // as a function call does: handing the constructor the box's own slot address let it store a
+    // raw value into the box (a later promotion of the local then read the raw word as a cell).
+    let adapter_description = ctx.call_description.replace(
+        super::scalar_param_guards::method_guard_description(ctx, class_name.as_str(), "__construct", false),
+    );
+    let local_ref_adapter = sig
+        .as_ref()
+        .filter(|_| !args.iter().any(is_spread_arg))
+        .and_then(|signature| super::ref_place_args::prepare_ref_place_args(ctx, signature, args));
+    ctx.call_description = adapter_description;
     begin_call_argument_evaluation(ctx);
     ctx.call_argument_evaluation_scopes
         .last_mut()
@@ -299,7 +311,9 @@ fn lower_new_object_resolved(
     });
     let call_args = ref_place_rewrite
         .as_ref()
-        .map_or(args, |rewrite| rewrite.args.as_slice());
+        .map(|rewrite| rewrite.args.as_slice())
+        .or_else(|| local_ref_adapter.as_ref().map(|(adapted, _)| adapted.as_slice()))
+        .unwrap_or(args);
     let mut operands = lower_user_args_with_signature(ctx, sig.as_ref(), call_args);
     ctx.call_description = previous_description;
     ctx.call_site_span = previous_call_site;
@@ -371,6 +385,9 @@ fn lower_new_object_resolved(
     retire_call_argument_intermediates(ctx, &evaluation_intermediates);
     if let Some(rewrite) = ref_place_rewrite {
         super::ref_place_args::finish_ref_place_rewrite(ctx, rewrite, expr.span);
+    }
+    if let Some((_, plans)) = local_ref_adapter {
+        super::ref_place_args::write_back_ref_place_args(ctx, plans);
     }
     take_prepublished_call_result(ctx, result_staging, object, expr.span)
 }

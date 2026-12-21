@@ -2338,3 +2338,27 @@ echo "\n";
     assert_eq!(out.stdout, "ex-2 ex-1 ok0 dok1 dok2 \nd");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A local that a callable of unknown signature binds by reference is boxed `Mixed` storage. A
+/// static `new P($w)` whose constructor takes `int &$x` must reach it through a typed temporary
+/// that is written back (php-visible: the write lands in `$w`), not through the box's own slot
+/// address: the constructor stored a raw int there and the later promotion of `$w` into a
+/// reference cell read it as a box pointer (elephc-xuty: SIGSEGV or "caller storage does not
+/// match the selected parameter layout"). The `new` is nested in a call argument so `pick`
+/// receives two kinds of values and `$f` stays untyped.
+#[test]
+fn test_static_new_binds_a_boxed_local_by_reference_like_a_call() {
+    let out = compile_and_run(
+        r#"<?php
+class P { public function __construct(int &$x = 1) { $x = 6; } function m(int &$x = 1) { $x = 7; } }
+function pick($c) { return $c; }
+$w = 1; $f = pick(function (int &$x = 1) { $x = 9; });
+$f($w); echo $w, ":";
+$o = pick(new P($w)); echo $w, ":";
+$m = pick([$o, 'm']); $w = 1; $m($w); echo $w, "\n";
+class Q { public function __construct(int &$r) { $r = 5; } }
+$z = 2; $g = pick(function (int &$x) { $x = 8; }); $q = pick(new Q($z)); echo $z, ":"; $g($z); echo $z, "\n";
+"#,
+    );
+    assert_eq!(out, "9:6:7\n5:8\n");
+}
