@@ -9,7 +9,6 @@ sidebar:
 
 | Function | Signature | Returns | AOT | eval() |
 |---|---|---|:-:|:-:|
-| [`error_log()`](./web/error_log.md) | `(string $message, int $message_type = 0, ?string $destination = null, ?string $additional_headers = null): bool` | `bool` | ✓ | - |
 | [`get_cfg_var()`](./web/get_cfg_var.md) | `(string $option): string|array|false` | `string|array|false` | ✓ | ✓ |
 | [`get_include_path()`](./web/get_include_path.md) | `(): string|false` | `string|false` | ✓ | ✓ |
 | [`ini_alter()`](./web/ini_alter.md) | `(string $option, string|int|float|bool|null $value): string|false` | `string|false` | ✓ | - |
