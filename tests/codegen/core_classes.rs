@@ -689,3 +689,18 @@ eval('echo g();' . ' // ' . $argc);
     assert_eq!(out.matches("g()").count(), 1, "{out}");
     assert!(out.contains("#2 {main}") && !out.contains("#3"), "{out}");
 }
+
+/// An enum method that ADDS a reference to its interface's by-value return compiles when the
+/// program also uses `debug_print_backtrace()` (every frame then carries the argument collector),
+/// and the call through the interface yields the value, as in php.
+#[test]
+fn test_enum_added_reference_return_with_frame_collector() {
+    let out = compile_and_run(r#"<?php
+interface AC { public function data(): array; }
+enum AV implements AC { case A; public function &data(int $extra = 1): array { $value = [1 + $extra]; return $value; } }
+function rd(AC $e): int { $v = $e->data(); return $v[0]; }
+echo rd(AV::A);
+if ($argc > 5) { debug_print_backtrace(); }
+"#);
+    assert_eq!(out, "2");
+}
