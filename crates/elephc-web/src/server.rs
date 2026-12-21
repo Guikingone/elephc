@@ -253,6 +253,19 @@ fn spawn_worker(
     }
 }
 
+/// Kills every worker whose published request deadline has passed; the normal death path then
+/// reaps and respawns it. The worker publishes the deadline with a plain store per request, so
+/// the request path itself makes no syscall for the `--max-execution-time` watchdog.
+fn enforce_execution_deadlines(children: &[(libc::pid_t, Instant, usize)]) {
+    let now = crate::worker_ready::monotonic_ms();
+    for &(pid, _, index) in children {
+        if crate::worker_ready::take_expired(index, now) {
+            eprintln!("elephc-web: worker {pid} exceeded --max-execution-time; recycling worker");
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
 /// Returns true when a reaped worker's `waitpid` status is a planned
 /// `--max-requests` recycle: a normal exit with `worker::RECYCLE_EXIT_CODE`.
 /// Signal deaths and every other exit code are real crashes and keep feeding
@@ -531,6 +544,7 @@ fn run_server(
             if pid != 0 {
                 break pid;
             }
+            enforce_execution_deadlines(&children);
             std::thread::sleep(Duration::from_millis(10));
         };
         if SHUTDOWN.load(Ordering::SeqCst) {

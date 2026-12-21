@@ -9,13 +9,18 @@
 //! Key details:
 //! - The table is one anonymous `MAP_SHARED` page mapped before any fork, so a store in a
 //!   worker is visible to the master; slots are plain atomics, no lock is shared.
+//! - A second table holds each worker's request deadline (monotonic ms, 0 = none): the
+//!   execution-time watchdog is a plain store per request and a master-side scan, so the
+//!   request path makes no syscall.
 //! - The supervisor uses it to tell a startup failure (died before readiness) from a crash
 //!   of a healthy worker (a PHP fatal in one request), which must be respawned, not fatal.
 
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// Base of the shared slot array (null until `init`).
 static SLOTS: AtomicPtr<AtomicU32> = AtomicPtr::new(std::ptr::null_mut());
+/// Base of the shared per-worker deadline array (null until `init`).
+static DEADLINES: AtomicPtr<AtomicU64> = AtomicPtr::new(std::ptr::null_mut());
 /// Number of slots mapped.
 static LEN: AtomicUsize = AtomicUsize::new(0);
 /// Slot index of the current process when it is a worker (`usize::MAX` in the master).
@@ -40,6 +45,57 @@ pub(crate) fn init(count: usize) {
     }
     LEN.store(count, Ordering::Relaxed);
     SLOTS.store(ptr as *mut AtomicU32, Ordering::Release);
+    let dl = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            count.max(1) * std::mem::size_of::<AtomicU64>(),
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED | libc::MAP_ANON,
+            -1,
+            0,
+        )
+    };
+    if dl != libc::MAP_FAILED {
+        DEADLINES.store(dl as *mut AtomicU64, Ordering::Release);
+    }
+}
+
+/// Returns the deadline cell for `index` when the table is mapped and in range.
+fn deadline_cell(index: usize) -> Option<&'static AtomicU64> {
+    let base = DEADLINES.load(Ordering::Acquire);
+    if base.is_null() || index >= LEN.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(unsafe { &*base.add(index) })
+}
+
+/// Monotonic milliseconds since an arbitrary origin, never 0. `clock_gettime` reads the
+/// commpage / vDSO on the supported targets, so this is not a syscall on the request path.
+pub(crate) fn monotonic_ms() -> u64 {
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    (ts.tv_sec as u64) * 1000 + (ts.tv_nsec as u64) / 1_000_000 + 1
+}
+
+/// Publishes the calling worker's request deadline (`secs` from now); a plain store.
+pub(crate) fn arm_deadline(secs: u32) {
+    if let Some(cell) = deadline_cell(SELF_INDEX.load(Ordering::Relaxed)) {
+        cell.store(monotonic_ms() + u64::from(secs) * 1000, Ordering::Release);
+    }
+}
+
+/// Clears the calling worker's request deadline at the end of a request.
+pub(crate) fn clear_deadline() {
+    if let Some(cell) = deadline_cell(SELF_INDEX.load(Ordering::Relaxed)) {
+        cell.store(0, Ordering::Release);
+    }
+}
+
+/// Master side: true (once) when worker `index` has a deadline at or before `now_ms`.
+pub(crate) fn take_expired(index: usize, now_ms: u64) -> bool {
+    let Some(cell) = deadline_cell(index) else { return false };
+    let d = cell.load(Ordering::Acquire);
+    d != 0 && d <= now_ms && cell.compare_exchange(d, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok()
 }
 
 /// Returns the slot for `index` when the table is mapped and in range.
@@ -55,6 +111,9 @@ fn slot(index: usize) -> Option<&'static AtomicU32> {
 pub(crate) fn reset(index: usize) {
     if let Some(slot) = slot(index) {
         slot.store(0, Ordering::Release);
+    }
+    if let Some(cell) = deadline_cell(index) {
+        cell.store(0, Ordering::Release);
     }
 }
 
@@ -89,6 +148,23 @@ mod tests {
         assert!(!take_ready(0));
         assert!(take_ready(1));
         assert!(!take_ready(1));
+        set_self(usize::MAX);
+    }
+
+    /// A published deadline expires once for the master scan, and clearing it disarms the worker.
+    #[test]
+    fn deadline_expires_once_and_clears() {
+        init(3);
+        reset(2);
+        set_self(2);
+        arm_deadline(1);
+        let now = monotonic_ms();
+        assert!(!take_expired(2, now), "not expired yet");
+        assert!(take_expired(2, now + 2000));
+        assert!(!take_expired(2, now + 2000), "taken only once");
+        arm_deadline(1);
+        clear_deadline();
+        assert!(!take_expired(2, now + 5000));
         set_self(usize::MAX);
     }
 }

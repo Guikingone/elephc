@@ -116,30 +116,8 @@ fn record_completed_request(max_requests: usize, recycle: &watch::Sender<bool>) 
 pub(crate) const RECYCLE_EXIT_CODE: i32 = 86;
 
 /// Per-request handler time limit in seconds (`0` = none), read by `run_handler`
-/// to arm a `SIGALRM` watchdog around the blocking `handler()` call.
+/// to publish a request deadline that the master's watchdog scan enforces (SIGKILL).
 static MAX_EXEC_SECS: AtomicU32 = AtomicU32::new(0);
-
-/// `SIGALRM` handler: a handler that ran past `--max-execution-time` is killed so
-/// the master respawns the worker (a runaway handler would otherwise pin the
-/// single worker thread forever). Async-signal-safe: only `write` + `_exit`.
-extern "C" fn handle_exec_timeout(_sig: libc::c_int) {
-    const MSG: &[u8] = b"elephc-web: handler exceeded --max-execution-time; recycling worker\n";
-    unsafe {
-        libc::write(2, MSG.as_ptr() as *const libc::c_void, MSG.len());
-        libc::_exit(1);
-    }
-}
-
-/// Installs the `SIGALRM` execution-timeout handler in this worker.
-fn install_exec_timeout_handler() {
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = handle_exec_timeout as extern "C" fn(libc::c_int) as libc::sighandler_t;
-        libc::sigemptyset(&mut sa.sa_mask);
-        sa.sa_flags = 0;
-        libc::sigaction(libc::SIGALRM, &sa, std::ptr::null_mut());
-    }
-}
 
 /// Per-worker serving configuration. It is cloned into each connection task
 /// because the trusted-proxy allowlist owns a shared allocation.
@@ -206,7 +184,6 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
     } = cfg;
     if max_exec_secs > 0 {
         MAX_EXEC_SECS.store(max_exec_secs, Ordering::Relaxed);
-        install_exec_timeout_handler();
     }
     if !APPLICATION {
         install_worker_shutdown();
@@ -783,12 +760,12 @@ fn run_handler(handler: extern "C" fn()) -> Vec<u8> {
     // Arm the execution-timeout watchdog around the blocking handler, if enabled.
     let secs = MAX_EXEC_SECS.load(Ordering::Relaxed);
     if secs > 0 {
-        unsafe { libc::alarm(secs); }
+        crate::worker_ready::arm_deadline(secs);
     }
     crate::request_env::capture_baseline();
     handler();
     if secs > 0 {
-        unsafe { libc::alarm(0); }
+        crate::worker_ready::clear_deadline();
     }
     // Every way out of the handler (normal end, `exit`, an uncaught exception) lands
     // here, so the request's spooled upload files are removed exactly once.
