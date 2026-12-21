@@ -223,8 +223,7 @@ worker**: values set with `ini_set()`, `error_reporting()`, `set_error_handler()
 `set_exception_handler()`, `date_default_timezone_set()`, `umask()` and `chdir()`, and
 constants created at request time with `define()` (a later request that defines the same name
 sees the first value). php-fpm resets all of these per request, so an application must not
-change them from request code (set them once in the bootstrap) until the per-request restore
-described in the review notes of this release is implemented.
+change them from request code; set them once in the bootstrap.
 
 A worker that dies after it started serving (a PHP fatal in one request) is respawned by the
 supervisor after a short backoff and re-runs the bootstrap; only a worker that dies before it
