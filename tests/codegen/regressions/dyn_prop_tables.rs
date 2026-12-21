@@ -1222,8 +1222,8 @@ fn open_callback_program(methods: usize) -> String {
 fn test_open_callable_dispatch_stays_shared_in_parallel_codegen_workers() {
     for target in ["macos-aarch64", "linux-x86_64"] {
         let mut sizes = Vec::new();
-        for jobs in ["1", "4"] {
-            let env = [("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), ("ELEPHC_CODEGEN_JOBS", jobs)];
+        for jobs in ["serial", "4"] {
+            let env = [("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), if jobs == "serial" { ("ELEPHC_CODEGEN_SERIAL", "1") } else { ("ELEPHC_CODEGEN_JOBS", jobs) }];
             let large = emit_asm_with_env("elephc_open_cb_large", &open_callback_program(40), target, &env);
             let calls = large
                 .lines()

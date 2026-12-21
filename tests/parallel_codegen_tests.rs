@@ -100,15 +100,16 @@ fn main_reaching_a_helper_a_worker_emitted_still_assembles() {
 fn parallel_output_does_not_depend_on_the_thread_count() {
     let dir = fixture_dir("jobs", SHARED_INVOKER_SOURCE);
     let mut outputs = Vec::new();
-    for jobs in [2, 5] {
+    for jobs in [1, 2, 5] {
         compile_parallel(&dir, jobs, &["--emit-asm"]);
         outputs.push(fs::read_to_string(dir.join("main.s")).expect("failed to read main.s"));
     }
     let _ = fs::remove_dir_all(&dir);
     assert!(
         outputs[0] == outputs[1],
-        "2 and 5 codegen threads emitted different assembly ({} vs {} lines)",
+        "1 and 2 codegen threads emitted different assembly ({} vs {} lines)",
         outputs[0].lines().count(),
         outputs[1].lines().count()
     );
+    assert!(outputs[1] == outputs[2], "2 and 5 codegen threads emitted different assembly");
 }

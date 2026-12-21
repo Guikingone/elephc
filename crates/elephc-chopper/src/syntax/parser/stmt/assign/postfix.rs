@@ -1770,7 +1770,14 @@ pub fn lower_postfix_incdec_assignment(
     // Internal preludes are written with the compound shape their builders emit.
     let internal_source =
         crate::syntax::source::current_parse_mode() == crate::syntax::source::SourceMode::Internal;
-    let op = if delayed_static_property || internal_source {
+    // A named or static property keeps the compound form with the marked step literal below: the
+    // lowering reads the place once and runs php's incdec kernel, including the integer-typed
+    // property's "past its maximal value" TypeError, which the element capture shape never reaches.
+    let ordinary_property = matches!(
+        &lhs_expr.kind,
+        ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. }
+    );
+    let op = if delayed_static_property || internal_source || ordinary_property {
         if is_increment {
             AssignmentOperator::Compound(BinOp::Add)
         } else {

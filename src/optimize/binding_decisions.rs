@@ -166,6 +166,19 @@ pub fn install_scalar_guard_arg_sites(sites: HashSet<Span>) -> ScalarGuardArgSit
     }
 }
 
+/// The runtime-guarded argument spans installed right now.
+pub(crate) fn installed_scalar_guard_arg_sites() -> HashSet<Span> {
+    ACTIVE_SCALAR_GUARD_ARG_SITES.with(|slot| slot.borrow().clone())
+}
+
+/// Replaces the installed spans in place, leaving the enclosing scope's restore point alone.
+///
+/// The checker's warm restart grows the seed in the middle of a pass; the scope that installed
+/// the first seed still restores whatever was active before it.
+pub(crate) fn replace_installed_scalar_guard_arg_sites(sites: HashSet<Span>) {
+    ACTIVE_SCALAR_GUARD_ARG_SITES.with(|slot| slot.replace(sites));
+}
+
 /// Runs `f` with `sites` installed, or with whatever set is already installed when `None`.
 pub(crate) fn with_scalar_guard_arg_sites<R>(sites: Option<&HashSet<Span>>, f: impl FnOnce() -> R) -> R {
     let _scope = sites.map(|sites| install_scalar_guard_arg_sites(sites.clone()));
