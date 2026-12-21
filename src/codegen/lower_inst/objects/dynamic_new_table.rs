@@ -15,7 +15,9 @@
 //!   descriptor (0 without a constructor), class id, property-hash offset (0 for none), flags
 //!   (bit 0: allocating defaults left to the property-init thunk; bit 1: abstract; bit 2: enum;
 //!   bit 3: Throwable, whose creation site the tail writes for THIS `new`), padding.
-//! - `__rt_dynamic_new_lookup` finds the record by case-insensitive name. The tail allocates
+//! - `__rt_dynamic_new_lookup` finds the record by case-insensitive name through an open-addressed
+//!   index of FNV hashes that precedes the records in the table (the first record of a name that
+//!   repeats wins, as the linear scan answered). The tail allocates
 //!   from the template (`__rt_object_new_template`), creates the property hash when the class has
 //!   one, runs the property-init thunk for the allocating defaults, and then constructs through the
 //!   generic uniform invoker with the site's argument container, exactly as the per-class arm did
@@ -139,7 +141,15 @@ pub(super) fn build_table(
             DataWord::U64(constructor_arity_word(ctx, &candidate.class_name)),
         ]);
     }
-    Ok(ctx.data.add_words(words))
+    // The index precedes the records: `__rt_dynamic_new_lookup` hashes the name instead of
+    // scanning every record (a Symfony app has ~2 200 of them).
+    let names: Vec<&str> = table_candidates.iter().map(|candidate| candidate.class_name.as_str()).collect();
+    let mut table = crate::codegen_support::object_template::dynamic_new_index_words(&names)
+        .into_iter()
+        .map(DataWord::U64)
+        .collect::<Vec<_>>();
+    table.extend(words);
+    Ok(ctx.data.add_words(table))
 }
 
 /// The record's last word, what a site that knows its argument count checks before constructing:
@@ -360,7 +370,8 @@ pub(super) fn emit_table_lookup(
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(target, 0), 0);
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(target, 1), 8);
     abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(target, 2), table_label);
-    abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 3), count as i64);
+    let mask = crate::codegen_support::object_template::dynamic_new_index_slots(count) - 1;
+    abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 3), mask as i64);
     abi::emit_call_label(ctx.emitter, "__rt_dynamic_new_lookup");
     let miss = ctx.next_label("dynamic_new_table_miss");
     abi::emit_branch_if_int_result_zero(ctx.emitter, &miss);
