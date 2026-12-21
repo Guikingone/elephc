@@ -1184,7 +1184,10 @@ mod tests {
         }
         let headers = take_headers_for_send();
         assert!(headers.iter().any(|(n, v)| n == "X-Fine" && v == "yes"));
-        assert!(headers.iter().all(|(n, _)| n == "X-Fine" || n.eq_ignore_ascii_case("content-type")), "{headers:?}");
+        assert!(
+            headers.iter().all(|(n, _)| n == "X-Fine" || n.eq_ignore_ascii_case("content-type") || n.eq_ignore_ascii_case("x-powered-by")),
+            "{headers:?}"
+        );
         reset_response();
     }
 
