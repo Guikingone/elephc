@@ -213,6 +213,10 @@ impl Checker {
             exception_analysis: None,
             exception_registered_parents: Vec::new(),
             function_probes: Default::default(),
+            last_function_walk_params: Default::default(),
+            function_walked_early: Default::default(),
+            early_classes: None,
+            methods_started: false,
             top_level_probes: Default::default(),
             pending_class_parents: HashMap::default(),
             declared_class_ancestry: HashMap::default(),
@@ -345,6 +349,7 @@ impl Checker {
             scalar_guard_arg_sites: HashSet::default(),
             summary_scalar_guard_arg_sites: HashSet::default(),
             entered_exception_region: false,
+            warm_seed_restart: false,
         }
     }
 }

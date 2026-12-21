@@ -61,6 +61,7 @@ mod functions;
 mod init;
 mod redeclarations;
 mod top_level;
+mod warm_restart;
 
 use declaration_metadata::{
     collect_declared_trait_constants, collect_declared_trait_methods,
@@ -76,12 +77,19 @@ use declaration_metadata::{
 pub(super) enum RestartStrategy {
     /// Discards the pass and checks the whole program again under the new seed.
     FullRestart,
+    /// Grows the seed inside the pass and re-walks only the bodies it can change
+    /// (`warm_restart`); the full restart remains the fallback and the reference.
+    WarmRestart,
 }
 
 impl RestartStrategy {
     /// The strategy a normal compile uses.
     pub(super) fn active() -> Self {
-        Self::FullRestart
+        if std::env::var_os("ELEPHC_FULL_RESTART").is_some() {
+            Self::FullRestart
+        } else {
+            Self::WarmRestart
+        }
     }
 }
 
@@ -112,6 +120,13 @@ impl RestartStrategy {
 /// recorded set only grows, so this terminates. A program without such arguments, or without
 /// any `try`, is checked once: a top-level guarded call is in no callee summary, and a `try`
 /// sees its own guarded calls through the sites recorded so far in the same pass.
+///
+/// [`RestartStrategy::WarmRestart`] (the default; `ELEPHC_FULL_RESTART=1` selects the full one)
+/// does not discard the pass: it installs the new seed in place, rebuilds the summaries and
+/// walks again only the bodies whose recorded probes depend on the change (`warm_restart`). A
+/// function the first walks reached before the methods settled is walked against the class table
+/// those walks saw. Debug builds run the full restart next to it and compare the complete
+/// `CheckResult` (`identity_gate`, `ELEPHC_CHECK_GATE=0` turns that off).
 pub(super) fn check_types_impl(
     program: &Program,
     target: Target,
@@ -127,6 +142,7 @@ pub(super) fn check_types_impl(
         // evaluates directly invoked closure bodies through it while it walks a `try`.
         let _installed = crate::optimize::install_scalar_guard_arg_sites(seed.clone());
         let mut checker = Checker::new(target);
+        checker.warm_seed_restart = strategy == RestartStrategy::WarmRestart;
         crate::optimize::reset_body_probes();
         // The query log only feeds the restart diagnostic, so it costs nothing unless asked for.
         if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() {
@@ -134,6 +150,9 @@ pub(super) fn check_types_impl(
         }
         let result = check_types_pass(&mut checker, program, options, generics);
         let queried = crate::optimize::take_guard_query_log();
+        // The warm restart grows the installed seed inside the pass; the comparison below must
+        // start from what is installed now.
+        seed = crate::optimize::installed_scalar_guard_arg_sites();
         if checker.entered_exception_region
             && !checker.summary_scalar_guard_arg_sites.is_subset(&seed)
         {
@@ -159,7 +178,9 @@ pub(super) fn check_types_impl(
             }
             if std::env::var_os("ELEPHC_TYPECHECK_TIMES").is_some() { previous = Some(checker); }
             match strategy {
-                RestartStrategy::FullRestart => continue,
+                // The warm pass already converged what it could; what is left (a site recorded
+                // after that point, an error) takes the full restart.
+                RestartStrategy::FullRestart | RestartStrategy::WarmRestart => continue,
             }
         }
         if let Some(old) = previous.take() {
@@ -868,30 +889,9 @@ fn check_bodies(
     // A map walk may visit every caller before its callee, so each round advances only one
     // forwarding edge. Allow the full declaration chain instead of leaving longer chains on
     // their scalar seeds after three rounds. Stable programs still exit as soon as nothing moves.
-    let return_round_limit = checker.fn_decls.len().saturating_add(1).max(3);
-    for _ in 0..return_round_limit {
-        let returns_before: HashMap<String, crate::types::PhpType> = checker
-            .functions
-            .iter()
-            .map(|(name, sig)| (name.clone(), sig.return_type.clone()))
-            .collect();
-        if !checker.reinfer_undeclared_function_returns() {
-            break;
-        }
-        // Re-resolving narrows a return back to what its call-site parameter types imply, which
-        // undid the dynamic-only widening above: `function opt($b = null) { return $b; }` called
-        // as `opt()` and through `call_user_func('opt', "probe")` returned `Str`, and `opt()`
-        // printed `""` instead of `NULL`. Re-apply it before the methods see the new returns.
-        checker.widen_dynamic_only_passthrough_returns();
-        let moved: Vec<String> = checker
-            .functions
-            .iter()
-            .filter(|(name, sig)| returns_before.get(*name) != Some(&sig.return_type))
-            .map(|(name, _)| name.clone())
-            .collect();
-        checker.method_worklist.functions_moved(moved.iter().map(String::as_str));
-        checker.type_check_methods_until_stable(&methods_to_check, &mut errors)?;
-    }
+    checker.settle_function_returns(&methods_to_check, &mut errors)?;
+    // The guard seed the bodies recorded is installed now, and only the bodies it reaches walk again.
+    checker.converge_guard_seed(program, &methods_to_check, &mut errors)?;
     checker.recheck_foreach_warning_functions(&mut errors);
     lap("methods_until_stable", &mut mark);
     checker.publish_unspecialized_method_param_seeds();
