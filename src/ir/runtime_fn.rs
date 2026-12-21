@@ -414,6 +414,12 @@ pub enum RuntimeFnId {
     /// `debug_zval_dump()`: the var_dump renderer with reference-count annotations.
     DebugZvalDump,
     Vfprintf,
+    /// Internal `sprintf(...$values)` over an array: `vsprintf()`'s lowering with `sprintf()`'s errors.
+    SprintfValues,
+    /// Internal `printf(...$values)` over an array: `vprintf()`'s lowering with `printf()`'s errors.
+    PrintfValues,
+    /// Internal `fprintf($stream, ...$values)` over an array: `vfprintf()`'s lowering with `fprintf()`'s errors.
+    FprintfValues,
     Abs,
     /// Raw integer absolute value observed only through an `(int)` cast.
     AbsInt,
@@ -2477,7 +2483,10 @@ impl RuntimeFnId {
             | RuntimeFnId::Sprintf
             | RuntimeFnId::Vfprintf
             | RuntimeFnId::Vprintf
-            | RuntimeFnId::Vsprintf => {
+            | RuntimeFnId::Vsprintf
+            | RuntimeFnId::SprintfValues
+            | RuntimeFnId::PrintfValues
+            | RuntimeFnId::FprintfValues => {
                 crate::ir::Effects::from_bits_retain(
                     crate::ir::Effects::READS_HEAP.bits()
                         | crate::ir::Effects::WRITES_HEAP.bits()
@@ -3718,7 +3727,7 @@ impl RuntimeFnId {
         // block, never handing an argument back, so the `(string)` copy cast from a Mixed
         // format was kept alive by a presumed alias: one leaked block per call, and Symfony's
         // `resolveEnvPlaceholders()` formats one per configuration value.
-        if matches!(self, RuntimeFnId::Sprintf | RuntimeFnId::Vsprintf) {
+        if matches!(self, RuntimeFnId::Sprintf | RuntimeFnId::Vsprintf | RuntimeFnId::SprintfValues) {
             return BuiltinResultOwnership::Independent;
         }
         // `get_class_methods()` builds a fresh array of static names; nothing in it is the argument.
@@ -4692,6 +4701,9 @@ impl RuntimeFnId {
             RuntimeFnId::VarDump => "var_dump",
             RuntimeFnId::DebugZvalDump => "debug_zval_dump",
             RuntimeFnId::Vfprintf => "vfprintf",
+            RuntimeFnId::SprintfValues => "__elephc_sprintf_values",
+            RuntimeFnId::PrintfValues => "__elephc_printf_values",
+            RuntimeFnId::FprintfValues => "__elephc_fprintf_values",
             RuntimeFnId::Abs => "abs",
             RuntimeFnId::AbsInt => "abs_int",
             RuntimeFnId::Base64EncodedLen => "base64_encoded_len",
