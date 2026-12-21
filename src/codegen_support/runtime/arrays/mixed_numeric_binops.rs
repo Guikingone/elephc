@@ -110,6 +110,9 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("cmp x0, #6");                                          // tags 4 and 5 are the indexed and associative arrays
     emitter.instruction("b.hs __rt_mixed_numeric_right_classified");            // keep the other runtime tags unchanged
     emitter.label("__rt_mixed_numeric_right_array");
+    emitter.instruction("ldp x9, x10, [sp, #48]");                              // the boxes pinned across the warning
+    abi::emit_symbol_address(emitter, "x11", "_numeric_throw_pins");
+    emitter.instruction("stp x9, x10, [x11]");                                  // hand the pins to the throw helper, which releases them once the message is built
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
@@ -139,6 +142,9 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_arith_scan_warn");                             // report php's `A non-numeric value encountered`, keeping x0 and x2
     emitter.instruction("b __rt_mixed_numeric_right_warn_skip");                // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_right_nonnumeric");
+    emitter.instruction("ldp x9, x10, [sp, #48]");                              // the boxes pinned across the warning
+    abi::emit_symbol_address(emitter, "x11", "_numeric_throw_pins");
+    emitter.instruction("stp x9, x10, [x11]");                                  // hand the pins to the throw helper, which releases them once the message is built
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
@@ -491,6 +497,11 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp rax, 6");                                          // tags 4 and 5 are the indexed and associative arrays
     emitter.instruction("jae __rt_mixed_numeric_right_classified_linux_x86_64"); // keep the other runtime tags unchanged
     emitter.label("__rt_mixed_numeric_right_array_linux_x86_64");
+    emitter.instruction("mov r10, QWORD PTR [rbp - 64]");                       // the left box pinned across the warning
+    abi::emit_symbol_address(emitter, "r11", "_numeric_throw_pins");
+    emitter.instruction("mov QWORD PTR [r11], r10");                            // hand the left pin to the throw helper, which releases it once the message is built
+    emitter.instruction("mov r10, QWORD PTR [rbp - 72]");                       // the right box pinned across the warning
+    emitter.instruction("mov QWORD PTR [r11 + 8], r10");                        // and the right pin
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)
@@ -523,6 +534,11 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_arith_scan_warn");                           // report php's `A non-numeric value encountered`, keeping rax and rdi
     emitter.instruction("jmp __rt_mixed_numeric_right_warn_skip_linux_x86_64"); // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_right_nonnumeric_linux_x86_64");
+    emitter.instruction("mov r10, QWORD PTR [rbp - 64]");                       // the left box pinned across the warning
+    abi::emit_symbol_address(emitter, "r11", "_numeric_throw_pins");
+    emitter.instruction("mov QWORD PTR [r11], r10");                            // hand the left pin to the throw helper, which releases it once the message is built
+    emitter.instruction("mov r10, QWORD PTR [rbp - 72]");                       // the right box pinned across the warning
+    emitter.instruction("mov QWORD PTR [r11 + 8], r10");                        // and the right pin
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)

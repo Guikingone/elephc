@@ -233,6 +233,24 @@ fn emit_throw(emitter: &mut Emitter) {
         emitter.instruction("mov rdi, QWORD PTR [rbp - 56]");                   // the right type name
         emitter.instruction("mov rsi, QWORD PTR [rbp - 64]");                   // and its length
         emitter.instruction("call __rt_concat");                                // the complete message
+        emitter.instruction("mov QWORD PTR [rbp - 8], rax");                            // keep the message while the numeric helper's pins are released
+        emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                           // and its length
+        abi::emit_symbol_address(emitter, "r11", "_numeric_throw_pins");
+        emitter.instruction("mov rax, QWORD PTR [r11]");                                // the left pin a numeric helper handed over (0 when none)
+        emitter.instruction("mov QWORD PTR [r11], 0");                                  // consume it
+        emitter.instruction("test rax, rax");                                           // pinned?
+        emitter.instruction("jz __rt_throw_unsupported_left_unpinned");                 // none
+        emitter.instruction("call __rt_decref_mixed");                                  // release the left pin
+        emitter.label("__rt_throw_unsupported_left_unpinned");
+        abi::emit_symbol_address(emitter, "r11", "_numeric_throw_pins");
+        emitter.instruction("mov rax, QWORD PTR [r11 + 8]");                            // the right pin
+        emitter.instruction("mov QWORD PTR [r11 + 8], 0");                              // consume it
+        emitter.instruction("test rax, rax");                                           // pinned?
+        emitter.instruction("jz __rt_throw_unsupported_right_unpinned");                // none
+        emitter.instruction("call __rt_decref_mixed");                                  // release the right pin
+        emitter.label("__rt_throw_unsupported_right_unpinned");
+        emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                            // the message
+        emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                           // and its length
         emitter.instruction("leave");                                           // drop the helper frame
         emitter.instruction("jmp __rt_throw_type_error_message");               // throw the catchable TypeError
         return;
@@ -262,6 +280,20 @@ fn emit_throw(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_concat");                                      // ` `
     emitter.instruction("ldp x3, x4, [sp, #48]");                               // the right type name
     emitter.instruction("bl __rt_concat");                                      // the complete message
+    emitter.instruction("stp x1, x2, [sp]");                                    // keep the message while the numeric helper's pins are released
+    abi::emit_symbol_address(emitter, "x9", "_numeric_throw_pins");
+    emitter.instruction("ldr x0, [x9]");                                        // the left pin a numeric helper handed over (0 when none)
+    emitter.instruction("str xzr, [x9]");                                       // consume it
+    emitter.instruction("cbz x0, __rt_throw_unsupported_left_unpinned");        // none
+    emitter.instruction("bl __rt_decref_mixed");                                // release the left pin
+    emitter.label("__rt_throw_unsupported_left_unpinned");
+    abi::emit_symbol_address(emitter, "x9", "_numeric_throw_pins");
+    emitter.instruction("ldr x0, [x9, #8]");                                    // the right pin
+    emitter.instruction("str xzr, [x9, #8]");                                   // consume it
+    emitter.instruction("cbz x0, __rt_throw_unsupported_right_unpinned");       // none
+    emitter.instruction("bl __rt_decref_mixed");                                // release the right pin
+    emitter.label("__rt_throw_unsupported_right_unpinned");
+    emitter.instruction("ldp x1, x2, [sp]");                                    // the message
     emitter.instruction("ldp x29, x30, [sp, #80]");                             // drop the helper frame
     emitter.instruction("add sp, sp, #96");                                     // release it
     emitter.instruction("b __rt_throw_type_error_message");                     // throw the catchable TypeError

@@ -120,6 +120,8 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_mbstring_deferred_capture_tail", 8, target));
     out.push_str(&comm_directive("_mbstring_deferred_capture_draining", 8, target));
     out.push_str(&comm_directive("_mbstring_ini_native_active", 8, target));
+    // the left/right operand pins a mixed numeric helper hands to its TypeError helper
+    out.push_str(&comm_directive("_numeric_throw_pins", 16, target));
     out.push_str(&format!(
         ".globl _serialize_return_array_msg\n_serialize_return_array_msg:\n    .ascii \"{}\"\n",
         super::SERIALIZE_RETURN_ARRAY_MSG,

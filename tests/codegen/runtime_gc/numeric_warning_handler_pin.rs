@@ -49,3 +49,22 @@ restore_error_handler();
     assert_eq!(out.stdout, "int(12)\nint(12)\nint(25)\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A left operand that warned and a right operand that then throws the TypeError releases the
+/// pins it took for the handler: the exceptional path leaks nothing and matches `php -n`.
+#[test]
+fn test_numeric_string_warning_then_type_error_releases_the_pins() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function mk(int $i): mixed { return $i % 2 ? "5abc" . $i : "abc" . $i; }
+$w = 0;
+set_error_handler(function () use (&$w) { $w++; return true; });
+$a = mk(1); $b = mk(2);
+try { var_dump($a + $b); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+try { var_dump($b + $a); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+echo $w, "\n";
+restore_error_handler();
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "TypeError: Unsupported operand types: string + string\nTypeError: Unsupported operand types: string + string\n1\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
