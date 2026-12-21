@@ -97,11 +97,19 @@ pub(super) fn lower(
     let before_switch = ctx.initialized_slots_snapshot();
     let mut arms: std::collections::HashMap<String, BlockId> = Default::default();
     let mut after_switch = None;
+    let mut emitted_arms: std::collections::HashSet<BlockId> = Default::default();
     if let Some(class_id) = class_id {
-        let cases: Vec<crate::ir::SwitchCase> = classes.iter()
+        // Classes whose arm is the same code share ONE block: Symfony has ~2 200 classes in ~40
+        // dynamic-hash layouts, and an arm per class repeated the fetch 2 200 times per site.
+        let keyed: Vec<(String, String)> = classes.iter()
             .filter(|(_, kind)| flavor_of(*kind).is_none())
-            .map(|(class, _)| {
-                let target = ctx.builder.create_named_block("property.index.special", vec![]);
+            .map(|(class, kind)| (class.clone(), arm_key(ctx, class, *kind, property)))
+            .collect();
+        let mut shared: std::collections::HashMap<String, BlockId> = Default::default();
+        let cases: Vec<crate::ir::SwitchCase> = keyed.into_iter()
+            .map(|(class, key)| {
+                let target = *shared.entry(key).or_insert_with(||
+                    ctx.builder.create_named_block("property.index.special", vec![]));
                 arms.insert(class.clone(), target);
                 crate::ir::SwitchCase {
                     value: ctx.classes.get(class.trim_start_matches('\\')).map_or(0, |info| info.class_id) as i64,
@@ -123,6 +131,10 @@ pub(super) fn lower(
             continue;
         }
         let by_switch = arms.get(&class).copied();
+        // A class sharing the arm of an earlier one of the same layout adds nothing to emit.
+        if let Some(target) = by_switch {
+            if !emitted_arms.insert(target) { continue; }
+        }
         let matched = by_switch.unwrap_or_else(|| ctx.builder.create_named_block("property.index.special", vec![]));
         let next = match (by_switch, after_switch) {
             (Some(_), Some(after)) => after,
@@ -268,6 +280,26 @@ pub(super) fn lower(
     if !by_id { crate::ir_lower::expr::retire_owned_call_operand(ctx, name_slot, span); }
     retire_property_write_roots(ctx, roots, span);
     true
+}
+
+/// What an arm that writes a class's dynamic property hash depends on: the hash cell's offset (the
+/// class's property count), whether creating the property is reported, whether the name is
+/// overloaded, and a readonly-hydrating class refusing the creation under its own name. Classes
+/// that agree on all of these run the same arm.
+fn arm_key(ctx: &LoweringContext<'_, '_>, class: &str, kind: Kind, property: &str) -> String {
+    let Some(info) = ctx.classes.get(class.trim_start_matches('\\')) else {
+        return format!("class|{class}");
+    };
+    // A name an ancestor keeps as a private slot resolves per class, as a readonly-hydrating class
+    // refuses its creation under its own name.
+    let shadows_private = info.property_visibilities.get(property) == Some(&crate::parser::ast::Visibility::Private)
+        && info.property_declaring_classes.get(property).is_some_and(|declaring| declaring != class);
+    if info.readonly_hydration_storage() || shadows_private { return format!("class|{class}"); }
+    let slots = if crate::types::checker::builtin_stdclass::is_stdclass(class) { 0 } else { info.properties.len() };
+    let reported = info.dynamic_property_creation_is_deprecated()
+        || elephc_builtin_contract::lookup_class(class).is_some_and(|contract| contract.dynamic_properties_deprecated);
+    let overloaded = matches!(kind, Kind::Magic { hash: true });
+    format!("hash|{slots}|{reported}|{overloaded}")
 }
 
 /// Number of shared tails: one per kind of receiver read through the runtime property dispatcher.

@@ -1133,9 +1133,8 @@ fn positional_dynamic_new_program(classes: usize) -> String {
 /// A plain positional `new $c($a)` constructs through the record table like the argument-container
 /// form: ten times the classes adds no instruction to the site or the shared dynamic-new code, on
 /// both targets. The positional form kept one compare-and-construct arm per class in a helper per
-/// arity, ~2.4 M instructions and 39 MB of the Symfony demo. The switch is opt-in
-/// (`ELEPHC_DYNAMIC_NEW_CONTAINER=1`) until bead elephc-4cs6's leak is fixed; without it the
-/// positional form grows, which shows the measure sees the ladder.
+/// arity, ~2.4 M instructions and 39 MB of the Symfony demo. The per-class arms (`ELEPHC_NO_DYNAMIC_NEW_TABLE=1`)
+/// grow with the class count, which shows the measure sees them.
 #[test]
 fn test_positional_dynamic_new_does_not_grow_with_the_class_count() {
     let site = |asm: &str| {
@@ -1146,7 +1145,7 @@ fn test_positional_dynamic_new_does_not_grow_with_the_class_count() {
             + instructions_in_functions(asm, "_fn_build")
     };
     for target in ["macos-aarch64", "linux-x86_64"] {
-        let on = [("ELEPHC_DYNAMIC_NEW_CONTAINER", "1")];
+        let on: [(&str, &str); 0] = [];
         let small = emit_asm_with_env("elephc_pdn_small", &positional_dynamic_new_program(10), target, &on);
         let large = emit_asm_with_env("elephc_pdn_large", &positional_dynamic_new_program(100), target, &on);
         assert_eq!(site(&small), site(&large), "{target}: positional dynamic new grew with the class count");
@@ -1154,13 +1153,13 @@ fn test_positional_dynamic_new_does_not_grow_with_the_class_count() {
             "elephc_pdn_old_small",
             &positional_dynamic_new_program(10),
             target,
-            &[],
+            &[("ELEPHC_NO_DYNAMIC_NEW_TABLE", "1")],
         );
         let old_large = emit_asm_with_env(
             "elephc_pdn_old_large",
             &positional_dynamic_new_program(100),
             target,
-            &[],
+            &[("ELEPHC_NO_DYNAMIC_NEW_TABLE", "1")],
         );
         assert!(site(&old_large) > site(&old_small), "{target}: the measure does not see the ladder");
     }
@@ -1638,7 +1637,7 @@ echo implode(',', $out), "\n";
 "#;
     for target in ["macos-aarch64", "linux-x86_64"] {
         let asm = emit_asm_with_env("elephc_dn_shapes", source, target, &[]);
-        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_ctor_").len();
+        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_args_").len();
         // One helper per arity (one and two arguments), not one per argument-type shape.
         assert_eq!(helpers, 2, "{target}: constructor helpers");
     }
@@ -1773,7 +1772,7 @@ echo mixedArg(1.5), ',', nullableArg(null), ',', nullableArg(new Box()), ',', un
 "#;
     for target in ["macos-aarch64", "linux-x86_64"] {
         let asm = emit_asm_with_env("elephc_dn_boxed", source, target, &[]);
-        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_ctor_").len();
+        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_args_").len();
         assert_eq!(helpers, 1, "{target}: constructor helpers");
     }
     let out = compile_and_run_with_heap_debug(source);
@@ -1811,8 +1810,8 @@ fn test_dynamic_new_arms_do_not_grow_with_the_candidate_properties() {
     for target in ["macos-aarch64", "linux-x86_64"] {
         let small = emit_asm_with_env("elephc_dnp_small", &dynamic_new_property_program(4, 1), target, &[]);
         let large = emit_asm_with_env("elephc_dnp_large", &dynamic_new_property_program(4, 12), target, &[]);
-        let before = instructions_in_functions(&small, "_eir_shared_dyn_new_ctor_");
-        let after = instructions_in_functions(&large, "_eir_shared_dyn_new_ctor_");
+        let before = instructions_in_functions(&small, "_eir_shared_dyn_new_args_");
+        let after = instructions_in_functions(&large, "_eir_shared_dyn_new_args_");
         assert!(before > 0, "{target}: found no dynamic-new helper");
         assert_eq!(before, after, "{target}: the dynamic-new helper grew with the candidate properties");
     }
@@ -2246,4 +2245,77 @@ foreach ([$a, $b, $c, $s] as $o) { add($o, 1); add($o, 2); echo get_class($o), c
 "#,
     );
     assert_eq!(out, "A2\nB2\nC2\nstdClass2\n");
+}
+
+/// Classes that write a keyed entry of a dynamic array property through an erased receiver
+/// (`$m->table[$k] = $v`).
+fn dynamic_keyed_write_program(classes: usize) -> String {
+    let mut source = String::from("<?php\n");
+    for index in 0..classes {
+        source.push_str(&format!("class K{index} {{ public $a = {index}; }}\n"));
+    }
+    source.push_str("function put(mixed $m, $k, $v) { $m->table[$k] = $v; }\n");
+    for index in 0..classes {
+        source.push_str(&format!("$k{index} = new K{index}; $k{index}->zz = 1;\n"));
+    }
+    source.push_str("$objs = [");
+    for index in 0..classes {
+        source.push_str(&format!("$k{index}, "));
+    }
+    source.push_str("];\nforeach ($objs as $ix => $o) { put($o, 'a', $ix); put($o, 'b', 7); echo get_class($o), count($o->table), \"\\n\"; }\n");
+    source
+}
+
+/// A keyed write to a dynamic array property through an erased receiver costs one fetch per hash
+/// layout, not one per class: Doctrine's `XmlDriver::loadMetadataForClass` writes
+/// `$metadata->table[...]` at nine sites, and an arm per class repeated each fetch ~2 200 times.
+#[test]
+fn test_dynamic_property_keyed_write_fetch_does_not_grow_with_the_class_count() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = emit_asm_with_env("elephc_keyed_small", &dynamic_keyed_write_program(20), target, &[]);
+        let large = emit_asm_with_env("elephc_keyed_large", &dynamic_keyed_write_program(120), target, &[]);
+        let prefix = "_fn__u__u_eir_u_erased_u_write";
+        let before = instructions_in_functions(&small, prefix);
+        let after = instructions_in_functions(&large, prefix);
+        assert!(before > 0, "{target}: no erased-write helper in the 20-class program");
+        assert!(
+            after <= before + 600,
+            "{target}: the keyed dynamic-property write grew with the class count ({before} -> {after})"
+        );
+    }
+}
+
+/// The merged keyed-write arms still behave like php: every class gets its own array property.
+#[test]
+fn test_dynamic_property_keyed_write_through_an_erased_receiver_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+class A { public $a = 1; }
+class B { public $x; public $y; }
+#[AllowDynamicProperties] class C { public $a = 1; }
+function put(mixed $m, $k, $v) { $m->table[$k] = $v; }
+$a = new A; $a->zz = 1; $b = new B; $b->zz = 1; $c = new C; $c->zz = 1; $s = new stdClass; $s->zz = 1;
+foreach ([$a, $b, $c, $s] as $o) { put($o, 'p', 1); put($o, 'q', 2); echo get_class($o), count($o->table), $o->table['q'], "\n"; }
+"#,
+    );
+    assert_eq!(out, "A22\nB22\nC22\nstdClass22\n");
+}
+
+/// An append through an erased receiver to a name no class ever wrote creates the property, as php
+/// does (bead elephc-sx8s: the write was dropped on a class that never had a property hash).
+#[test]
+fn test_erased_receiver_append_creates_the_property_on_every_class() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+class A { public $x = 1; }
+class B { public $y = 2; }
+function app($o, $v) { $o->table[] = $v; $o->table[] = $v + 1; $o->keyed['k'] = $v; }
+$a = new A; $b = new B;
+app($a, 10); app($b, 20);
+echo json_encode($a->table), json_encode($b->table), json_encode($a->keyed), json_encode($b->keyed), "\n";
+"#,
+    );
+    assert_eq!(out, "[10,11][20,21]{\"k\":10}{\"k\":20}\n");
 }
