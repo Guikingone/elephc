@@ -80,89 +80,13 @@ class ParentDependency extends Exception {
     }
 }
 
-/// Fixed and dynamic ordinary Throwable allocation retain the new-expression line on every target.
-#[test]
-fn ordinary_throwable_creation_lines_are_stamped_on_all_targets() {
-    let source = "<?php\nfunction fixedLocation(): ErrorException {\nreturn new ErrorException('fixed');\n}\nfunction dynamicLocation(string $class): mixed {\nreturn new $class('dynamic');\n}\nclass StaticLocation extends ErrorException {\npublic static function make(): static {\nreturn new static('factory');\n}\n}\necho fixedLocation()->getLine(), dynamicLocation(ErrorException::class)->getLine(), StaticLocation::make()->getLine();";
-    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
-        let target = Target::parse(name).unwrap();
-        let module = lower_source_at_for_target(source, Path::new("main.php"), Path::new("."), target);
-        let offset = crate::codegen_support::throwable_layout::ordinary_creation_line_offset(
-            "ErrorException", &module.class_infos,
-        ).unwrap();
-        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        for (function, line) in [("fixedLocation", 3), ("dynamicLocation", 6), ("StaticLocation::make", 10)] {
-            let start = format!("@fn name={function} symbol=");
-            let end = format!("@endfn name={function}");
-            let body = assembly.split_once(&start).unwrap().1.split_once(&end).unwrap().0;
-            let stamp = match target.arch {
-                crate::codegen::platform::Arch::AArch64 => format!("mov x9, #{line}\n    str x9, [x0, #{offset}]"),
-                crate::codegen::platform::Arch::X86_64 => format!("mov QWORD PTR [rax + {offset}], {line}"),
-            };
-            assert!(body.contains(&stamp), "{name}: {function} lacks construction line {line}\n{body}");
-        }
-    }
-}
-
-/// A boxed `$previous` operand is unboxed before the compact payload stores it on every target.
-#[test]
-fn compact_throwable_new_unboxes_a_boxed_previous_on_all_targets() {
-    let source = r#"<?php
-function boxedPrevious(?Throwable $previous): Exception { return new Exception('m', 1, $previous); }
-function rawPrevious(LogicException $previous): Exception { return new Exception('m', 1, $previous); }
-"#;
-    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
-        let target = Target::parse(name).unwrap();
-        let module = lower_source_at_for_target(source, Path::new("main.php"), Path::new("."), target);
-        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        let body = |function: &str| {
-            let start = format!("@fn name={function} symbol=");
-            let end = format!("@endfn name={function}");
-            assembly.split_once(&start).unwrap().1.split_once(&end).unwrap().0.to_string()
-        };
-        let (object_tag, payload_move) = match target.arch {
-            crate::codegen::platform::Arch::AArch64 => ("cmp x0, #6", "mov x0, x1"),
-            crate::codegen::platform::Arch::X86_64 => ("cmp rax, 6", "mov rax, rdi"),
-        };
-        let boxed = body("boxedPrevious");
-        let unbox = boxed.find("__rt_mixed_unbox").unwrap_or_else(|| panic!("{name}: no unbox\n{boxed}"));
-        let tail = &boxed[unbox..];
-        let tag = tail.find(object_tag).unwrap_or_else(|| panic!("{name}: no object tag test\n{boxed}"));
-        let payload = tail.find(payload_move).unwrap_or_else(|| panic!("{name}: no payload move\n{boxed}"));
-        let retain = tail.find("__rt_incref").unwrap_or_else(|| panic!("{name}: no retain\n{boxed}"));
-        assert!(tag < payload && payload < retain, "{name}: unbox must precede the retain\n{boxed}");
-        assert!(!body("rawPrevious").contains("__rt_mixed_unbox"), "{name}: raw object previous needs no unbox");
-    }
-}
-
-/// A boxed `$code` operand (an `int` local widened by `$x++`) is narrowed to its PHP int before
-/// the compact payload stores it on every target; a raw `int` operand is stored as it is.
-#[test]
-fn compact_throwable_new_narrows_a_boxed_code_on_all_targets() {
-    let source = r#"<?php
-function boxedCode(int $x): Exception { try { return new Exception('m', $x); } finally { $x++; } }
-function rawCode(int $x): Exception { return new Exception('m', $x); }
-"#;
-    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
-        let target = Target::parse(name).unwrap();
-        let module = lower_source_at_for_target(source, Path::new("main.php"), Path::new("."), target);
-        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        let body = |function: &str| {
-            let start = format!("@fn name={function} symbol=");
-            let end = format!("@endfn name={function}");
-            assembly.split_once(&start).unwrap().1.split_once(&end).unwrap().0.to_string()
-        };
-        let store = match target.arch {
-            crate::codegen::platform::Arch::AArch64 => "str x1, [x9, #24]",
-            crate::codegen::platform::Arch::X86_64 => "mov QWORD PTR [r11 + 24], rax",
-        };
-        let boxed = body("boxedCode");
-        let cast = boxed.find("__rt_mixed_cast_int").unwrap_or_else(|| panic!("{name}: no cast\n{boxed}"));
-        let stored = boxed[cast..].find(store).unwrap_or_else(|| panic!("{name}: no code store\n{boxed}"));
-        assert!(stored > 0, "{name}: the cast must precede the code store\n{boxed}");
-        assert!(!body("rawCode").contains("__rt_mixed_cast_int"), "{name}: a raw int code needs no cast");
-    }
-}
+// The construction-line stamp, the boxed `$code` narrowing and the boxed `$previous` unbox of a
+// compact Throwable are now checked by behaviour, not by instruction text: the construction line
+// is published through the frame's backtrace reader and the payload conversions went through
+// shared runtime helpers, so the old register-level patterns no longer exist. The end-to-end
+// test `test_throwable_construction_line_boxed_code_and_previous_match_php`
+// (tests/codegen/exceptions.rs) compares the three lines, the code and both previous objects
+// against php -n and requires a clean heap.
 
 /// Parent calls release their ABI-created nullable argument after return on every supported target.
 #[test]

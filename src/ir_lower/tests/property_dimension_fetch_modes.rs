@@ -170,20 +170,20 @@ $result = (computedObjectFetchRoot()->rows[0][1] += 2);
     }
 }
 
-/// Concrete inferred array slots retain a loud refusal instead of entering a boxed runtime ABI.
+/// A nested update through an inferred (untyped) array property lowers on every target: the
+/// property holds a boxed cell, so the update uses the boxed storeback instead of being refused
+/// (php -n and the heap-debug build agree on the result of the program below: `2`).
 #[test]
-fn concrete_inferred_property_nested_update_stays_refused() {
+fn concrete_inferred_property_nested_update_lowers_on_every_target() {
     let source = "<?php class InferredFetchRoot { public $grid = [[0]]; } \
-        $box = new InferredFetchRoot(); $box->grid[0][0] += 1;";
+        $box = new InferredFetchRoot(); $box->grid[0][0] += 1; $box->grid[0][0] += 1; echo $box->grid[0][0];";
     for target in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
         let module = super::lower_source_at_for_target(
             source, std::path::Path::new("main.php"), std::path::Path::new("."),
             crate::codegen::platform::Target::parse(target).unwrap(),
         );
-        let error = crate::codegen::generate_user_asm_from_ir(&module, false, false)
-            .expect_err("concrete property arrays need an explicit storeback protocol");
-        assert!(format!("{error:?}").contains("runtime_call array set with receiver PHP type Array"),
-            "{target}: {error:?}");
+        crate::codegen::generate_user_asm_from_ir(&module, false, false)
+            .unwrap_or_else(|error| panic!("{target}: {error:?}"));
     }
 }
 

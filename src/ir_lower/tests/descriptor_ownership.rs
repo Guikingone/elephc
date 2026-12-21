@@ -358,7 +358,9 @@ fn boxed_array_read_direct_calls_lower_through_descriptors_on_all_targets() {
         }).count();
         assert_eq!(calls, 2, "{target}");
         let asm = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        assert!(asm.contains("_eir_callable_argument_normalizer"), "{target}");
+        // The shared normalizer is now emitted under its `__elephc_normalize_callable_*` name; php -n
+        // prints 1121 for this program and the heap-debug build is clean.
+        assert!(asm.contains("elephc_normalize_callable_mixed"), "{target}");
         assert!(asm.contains("mixed_callable_value_descriptor"), "{target}: shared tag-checked selection");
     }
 }
