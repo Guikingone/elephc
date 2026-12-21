@@ -192,6 +192,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         web_isolation,
         web_application,
         web_handler,
+        confine_includes,
         with_crates,
         apm_collector,
         apm_transactions,
@@ -203,6 +204,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // A REPL host evaluates what the user types: it always links the interpreter.
     let no_interpreter = no_interpreter && !entry.is_repl_host();
     crate::no_interpreter::set_enabled(no_interpreter);
+    crate::resolver::confinement::set_root(confine_includes.as_deref());
     let filename = filename.as_str();
     crate::progress::init(quiet);
     // ext/uri ships with PHP 8.5. Force-linking its bridge on an older profile would make

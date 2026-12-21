@@ -23,7 +23,7 @@ pub const PREG_RECURSION_LIMIT_ERROR: i64 = 3;
 pub const PREG_BAD_UTF8_ERROR: i64 = 4;
 /// `PREG_BAD_UTF8_OFFSET_ERROR`: a start offset inside a UTF-8 code point.
 pub const PREG_BAD_UTF8_OFFSET_ERROR: i64 = 5;
-/// `PREG_JIT_STACKLIMIT_ERROR`. The managed PCRE2 build has no JIT, so it never occurs.
+/// `PREG_JIT_STACKLIMIT_ERROR`: the JIT stack (php's 32K-192K) ran out.
 pub const PREG_JIT_STACKLIMIT_ERROR: i64 = 6;
 
 /// PHP 8.5's `preg_last_error_msg()` strings, indexed by `PREG_*_ERROR` code.
@@ -48,13 +48,17 @@ pub const PCRE2_SHIM_DEPTH_LIMIT: i32 = 0x103;
 /// Shim exec status for a start offset inside a code point (`ELEPHC_PCRE2_BAD_UTF_OFFSET`).
 pub const PCRE2_SHIM_BAD_UTF_OFFSET: i32 = 0x105;
 
+/// Shim exec status for PCRE2's JIT stack limit (`ELEPHC_PCRE2_JIT_STACK_LIMIT`).
+pub const PCRE2_SHIM_JIT_STACK_LIMIT: i32 = 0x106;
+
 /// Each shim failure status with a dedicated `PREG_*_ERROR` code; any other non-zero,
 /// non-`REG_NOMATCH` status is `PREG_INTERNAL_ERROR`.
-pub const PCRE2_SHIM_STATUS_ERRORS: [(i32, i64); 4] = [
+pub const PCRE2_SHIM_STATUS_ERRORS: [(i32, i64); 5] = [
     (PCRE2_SHIM_MATCH_LIMIT, PREG_BACKTRACK_LIMIT_ERROR),
     (PCRE2_SHIM_DEPTH_LIMIT, PREG_RECURSION_LIMIT_ERROR),
     (PCRE2_SHIM_BAD_UTF8, PREG_BAD_UTF8_ERROR),
     (PCRE2_SHIM_BAD_UTF_OFFSET, PREG_BAD_UTF8_OFFSET_ERROR),
+    (PCRE2_SHIM_JIT_STACK_LIMIT, PREG_JIT_STACKLIMIT_ERROR),
 ];
 
 /// Returns the `PREG_*_ERROR` code for a shim exec status (`0` for a match or no match).
@@ -94,6 +98,7 @@ mod tests {
         assert_eq!(preg_error_for_exec_status(0x103), PREG_RECURSION_LIMIT_ERROR);
         assert_eq!(preg_error_for_exec_status(16), PREG_BAD_UTF8_ERROR);
         assert_eq!(preg_error_for_exec_status(0x105), PREG_BAD_UTF8_OFFSET_ERROR);
+        assert_eq!(preg_error_for_exec_status(0x106), PREG_JIT_STACKLIMIT_ERROR);
         assert_eq!(preg_error_for_exec_status(1), PREG_INTERNAL_ERROR);
         assert_eq!(preg_error_message(PREG_RECURSION_LIMIT_ERROR), "Recursion limit exhausted");
         assert_eq!(preg_error_message(99), "No error");

@@ -95,38 +95,6 @@ pub fn hmac_digest_size(algo: &str) -> Option<usize> {
     hmac::hmac(&algo.to_ascii_lowercase(), b"", b"").map(|digest| digest.len())
 }
 
-/// PBKDF2 (RFC 8018) over HMAC, as php's `hash_pbkdf2()` derives it: `length`
-/// raw bytes of key, or the digest size when `length` is 0. Returns None for an
-/// unknown algorithm or a non-crypto checksum; `iterations` must be positive.
-pub fn pbkdf2(
-    algo: &str,
-    password: &[u8],
-    salt: &[u8],
-    iterations: u64,
-    length: usize,
-) -> Option<Vec<u8>> {
-    let algo = algo.to_ascii_lowercase();
-    let digest_size = hmac_digest_size(&algo)?;
-    let length = if length == 0 { digest_size } else { length };
-    let blocks = length.div_ceil(digest_size);
-    let mut derived = Vec::with_capacity(blocks * digest_size);
-    for block in 1..=blocks {
-        let mut first = salt.to_vec();
-        first.extend_from_slice(&(block as u32).to_be_bytes());
-        let mut round = hmac::hmac(&algo, password, &first)?;
-        let mut sum = round.clone();
-        for _ in 1..iterations {
-            round = hmac::hmac(&algo, password, &round)?;
-            for (acc, byte) in sum.iter_mut().zip(&round) {
-                *acc ^= byte;
-            }
-        }
-        derived.extend_from_slice(&sum);
-    }
-    derived.truncate(length);
-    Some(derived)
-}
-
 /// Computes a one-shot raw HMAC of `data` keyed by `key` under `name`, writing
 /// the digest to `out` (64-byte buffer). Returns the digest length, or -1 for an
 /// unknown algorithm or a non-crypto checksum (which PHP rejects for HMAC).
