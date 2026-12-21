@@ -189,6 +189,7 @@ impl<'a> Lines<'a> {
     }
 
     /// Lines in order.
+    #[cfg(test)]
     fn iter(&self) -> impl Iterator<Item = &'a str> + '_ {
         (0..self.len()).map(move |index| self.get(index))
     }
