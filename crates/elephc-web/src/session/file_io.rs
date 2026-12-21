@@ -32,7 +32,7 @@
 
 use super::id::{read_random, validate_session_id};
 use super::state::{
-    cstr_to_string, input_bytes, opt_ptr, publish_bytes, set_cstr, GC_DIVISOR, GC_PROBABILITY,
+    cstr_to_string, input_bytes, opt_ptr, publish_bytes, set_cstr, tls_ptr, GC_DIVISOR, GC_PROBABILITY,
     RET_STRING, SESSION_FD, SESSION_ID, SESSION_SNAPSHOT,
 };
 use std::ffi::c_char;
@@ -219,8 +219,8 @@ pub unsafe extern "C" fn elephc_web_session_read_bytes(
     }
 
     // Store the snapshot for session_reset/session_abort.
-    (*core::ptr::addr_of_mut!(SESSION_SNAPSHOT)).clear();
-    (*core::ptr::addr_of_mut!(SESSION_SNAPSHOT)).extend_from_slice(&data);
+    (*tls_ptr(&SESSION_SNAPSHOT)).clear();
+    (*tls_ptr(&SESSION_SNAPSHOT)).extend_from_slice(&data);
     core::ptr::write(core::ptr::addr_of_mut!(LAST_READ_OK), 1);
 
     publish_bytes(&data)
@@ -242,12 +242,12 @@ pub unsafe extern "C" fn elephc_web_session_read(
     read_and_close: i64,
 ) -> *const c_char {
     let _ = elephc_web_session_read_bytes(id_ptr, save_path_ptr, read_and_close);
-    let bytes = (*core::ptr::addr_of!(super::state::DATA_BUFFER)).clone();
+    let bytes = (*tls_ptr(&super::state::DATA_BUFFER)).clone();
     set_cstr(
-        core::ptr::addr_of_mut!(RET_STRING),
+        tls_ptr(&RET_STRING),
         &String::from_utf8_lossy(&bytes),
     );
-    opt_ptr(core::ptr::addr_of!(RET_STRING))
+    opt_ptr(tls_ptr(&RET_STRING))
 }
 
 /// Writes `data` to the session file for `id` under `save_path`, then
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn elephc_web_session_abort(
 /// valid until the next session C-ABI call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_snapshot_bytes() -> i64 {
-    let snapshot = (*core::ptr::addr_of!(SESSION_SNAPSHOT)).clone();
+    let snapshot = (*tls_ptr(&SESSION_SNAPSHOT)).clone();
     publish_bytes(&snapshot)
 }
 
@@ -421,12 +421,12 @@ pub unsafe extern "C" fn elephc_web_session_snapshot_bytes() -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_snapshot() -> *const c_char {
     let _ = elephc_web_session_snapshot_bytes();
-    let bytes = (*core::ptr::addr_of!(super::state::DATA_BUFFER)).clone();
+    let bytes = (*tls_ptr(&super::state::DATA_BUFFER)).clone();
     set_cstr(
-        core::ptr::addr_of_mut!(RET_STRING),
+        tls_ptr(&RET_STRING),
         &String::from_utf8_lossy(&bytes),
     );
-    opt_ptr(core::ptr::addr_of!(RET_STRING))
+    opt_ptr(tls_ptr(&RET_STRING))
 }
 
 /// §2.2 `session.use_strict_mode`: returns 1 if the session file for `id`
@@ -517,7 +517,7 @@ pub unsafe extern "C" fn elephc_web_session_gc(
         .unwrap_or(0);
     let cutoff = now - maxlifetime;
     // The active session's filename, if any, is never a GC candidate.
-    let active_id = cstr_to_string(opt_ptr(core::ptr::addr_of!(SESSION_ID)));
+    let active_id = cstr_to_string(opt_ptr(tls_ptr(&SESSION_ID)));
     let active_file_name = if active_id.is_empty() {
         None
     } else {

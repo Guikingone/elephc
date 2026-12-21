@@ -32,11 +32,35 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Justified exceptions, as (`path suffix`, `static name`, reason). Empty today:
-/// the R7 sweep converted every instance. An addition needs a reason that
+/// Justified exceptions, as (`path suffix`, `static name`, reason). Only the per-request web
+/// state remains (see `REQUEST_STATE_REASON`); the R7 sweep converted every other instance. An addition needs a reason that
 /// explains why the handed-out bytes cannot outlive their validity — not merely
 /// that the cell is convenient.
-const ALLOWED: &[(&str, &str, &str)] = &[];
+const ALLOWED: &[(&str, &str, &str)] = &[
+    ("elephc-web/src/request_state.rs", "RESPONSE_BODY", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "OUTPUT_ORIGIN", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "RESPONSE_HEADERS", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_METHOD", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_URI", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_PATH", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_QUERY", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_HEADERS", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_BODY", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_REMOTE_ADDR", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_SERVER_ADDR", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_PROTOCOL", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "REQ_REQUEST_SCHEME", REQUEST_STATE_REASON),
+    ("elephc-web/src/request_state.rs", "ENV_CACHE", REQUEST_STATE_REASON),
+    ("elephc-web/src/input.rs", "COOKIE_QUERY", REQUEST_STATE_REASON),
+];
+
+/// Why the per-request web state may stay `static mut` for now: the server fills it and the one
+/// request thread of a prefork worker process reads it, so a pointer handed out of it is never
+/// invalidated by another thread. The session buffers (`session/state.rs`), which only compiled
+/// code touches, were converted to `thread_local!`; this state is written by the server side and
+/// read by the handler, so moving it needs the threaded server's hand-off design first (bead
+/// elephc-9w1p). Remove an entry when its static is converted.
+const REQUEST_STATE_REASON: &str = "single request thread per prefork worker; server and handler share the thread";
 
 /// A `static` item whose type spells a lock around a bare buffer type. Matches
 /// through wrappers (`Lazy<Mutex<CString>>`, `OnceLock<RwLock<Vec<u8>>>`) because
@@ -69,6 +93,28 @@ fn is_suspect(static_type: &str) -> bool {
     false
 }
 
+/// A `static mut` item whose type holds a returnable buffer (`CString`, `String`, `Vec<u8>` or `Box<[u8]>`).
+/// There is no lock to look for: an unlocked `static mut` buffer is the same use-after-free as the
+/// locked shape, plus a data race, and only a single-threaded process hides it. `thread_local!`
+/// cells (no `static mut`) are the accepted form.
+fn is_suspect_static_mut(static_type: &str) -> bool {
+    let compact: String = static_type.chars().filter(|c| !c.is_whitespace()).collect();
+    ["CString", "String", "Vec<u8>", "Box<[u8]>"].iter().any(|buffer| compact.contains(buffer))
+}
+
+/// Strips a leading `pub`, `pub(crate)`, `pub(super)` or `pub(in path)` qualifier and a following
+/// space, returning the rest of the line.
+fn strip_visibility(line: &str) -> &str {
+    let Some(rest) = line.strip_prefix("pub") else {
+        return line;
+    };
+    let rest = rest.trim_start();
+    if let Some(inner) = rest.strip_prefix('(') {
+        return inner.split_once(')').map_or(line, |(_, after)| after.trim_start());
+    }
+    rest
+}
+
 /// Records process-global mutable string buffers declared by one Rust source file.
 fn scan_file(path: &Path, findings: &mut Vec<String>) {
     let Ok(source) = fs::read_to_string(path) else {
@@ -79,17 +125,16 @@ fn scan_file(path: &Path, findings: &mut Vec<String>) {
         // `static NAME: <type> = ...;` — the type text between ':' and '=' (or
         // line end) is what the shape check inspects. One line is enough: every
         // real instance declared the full type on the `static`'s own line.
-        let Some(rest) = trimmed.strip_prefix("static ").or_else(|| {
-            trimmed.strip_prefix("pub static ").or_else(|| trimmed.strip_prefix("pub(crate) static "))
-        }) else {
+        let Some(rest) = strip_visibility(trimmed).strip_prefix("static ") else {
             continue;
         };
+        let is_mut = rest.starts_with("mut ");
         let Some((name_part, type_part)) = rest.split_once(':') else {
             continue;
         };
         let static_name = name_part.trim().trim_start_matches("mut ").trim();
         let static_type = type_part.split('=').next().unwrap_or(type_part);
-        if !is_suspect(static_type) {
+        if !(is_suspect(static_type) || (is_mut && is_suspect_static_mut(static_type))) {
             continue;
         }
         let allowed = ALLOWED.iter().any(|(suffix, name, _)| {
@@ -161,4 +206,26 @@ fn ffi_buffer_allowlist_entries_still_exist() {
         }
         assert!(hit, "stale ALLOWED entry ({suffix}, {name}): the static no longer exists — remove it");
     }
+}
+
+/// The gate flags an unlocked `static mut` buffer in any visibility, and accepts a `thread_local!`
+/// cell and a scalar `static mut`.
+#[test]
+fn the_gate_flags_static_mut_buffers() {
+    let flagged = |line: &str| {
+        let dir = std::env::temp_dir().join(format!("elephc_ffi_gate_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("probe.rs");
+        fs::write(&file, line).unwrap();
+        let mut findings = Vec::new();
+        scan_file(&file, &mut findings);
+        let _ = fs::remove_dir_all(&dir);
+        !findings.is_empty()
+    };
+    assert!(flagged("pub(super) static mut RET: Option<CString> = None;"));
+    assert!(flagged("static mut DATA: Vec<u8> = Vec::new();"));
+    assert!(flagged("pub(crate) static mut KEEP: Vec<Box<[u8]>> = Vec::new();"));
+    assert!(flagged("pub static mut NAME: String = String::new();"));
+    assert!(!flagged("pub(super) static mut COUNT: i64 = 0;"));
+    assert!(!flagged("static NAME: &str = \"x\";"));
 }
