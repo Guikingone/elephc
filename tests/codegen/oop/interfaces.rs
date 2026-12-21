@@ -1365,3 +1365,35 @@ var_dump(isset($a->d));
 "#);
     assert_eq!(out, "bool(true)\nisset d\nbool(true)\nbool(true)\n");
 }
+
+/// php 8.5 reports `X implements the Serializable interface, which is deprecated` when the class
+/// statement runs, once per concrete class lacking `__serialize()`/`__unserialize()` (inherited
+/// ones included), and stays silent for an abstract class or a class that has both (`V` has only `__serialize()`, so it reports). The classes
+/// are instantiated: a class nothing references is pruned before lowering and reports nothing.
+#[test]
+fn test_serializable_without_serialize_pair_is_deprecated_at_class_statement() {
+    let out = compile_and_run_capture(r#"<?php
+echo "start\n";
+abstract class A1 implements Serializable {}
+interface I1 extends Serializable {}
+class S extends A1 { function serialize() { return ""; } function unserialize($d) {} }
+class S2 extends S {}
+class W implements I1 { function serialize() { return ""; } function unserialize($d) {} }
+class V implements Serializable { function serialize() { return ""; } function unserialize($d) {} function __serialize(): array { return []; } }
+trait Tr { function __serialize(): array { return []; } function __unserialize(array $d): void {} }
+class X implements Serializable { use Tr; function serialize() { return ""; } function unserialize($d) {} }
+if (true) { class U implements Serializable { function serialize() { return ""; } function unserialize($d) {} } }
+new S; new S2; new W; new V; new X; new U;
+echo "end\n";
+"#);
+    let all = format!("{}{}", out.stdout, out.stderr);
+    let tail = "implements the Serializable interface, which is deprecated. Implement __serialize() \
+                and __unserialize() instead (or in addition, if support for old PHP versions is \
+                necessary) in ";
+    assert_eq!(all.matches(tail).count(), 5, "{all}");
+    for (name, line) in [("S", 5), ("S2", 6), ("W", 7), ("V", 8), ("U", 11)] {
+        let at = all.find(&format!("Deprecated: {name} {tail}")).unwrap_or_else(|| panic!("{name}: {all}"));
+        assert!(all[at..].lines().next().unwrap().ends_with(&format!(" on line {line}")), "{name}: {all}");
+    }
+    assert!(out.stdout.starts_with("start\n") && out.stdout.ends_with("end\n"), "{}", out.stdout);
+}
