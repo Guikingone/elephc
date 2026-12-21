@@ -543,6 +543,7 @@ fn run_server(
                 continue;
             };
             trace_worker_exit(pid, status);
+            crate::uploads::sweep_spool_of(pid);
             // Whatever the worker was serving when it ended is a failed
             // request; --apm counts it (a no-op otherwise).
             crate::probe_route::note_dead_worker(pid);
