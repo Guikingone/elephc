@@ -22,15 +22,15 @@
 //!   closure; `__elephc_web_site_rebuild($class)` builds a fresh `C` from them for every request.
 //! - Nothing here names a framework: the rule is derived from the parsed program alone.
 
-use super::request_dependence::DependenceIndex;
+use super::request_dependence::{DependenceIndex, StateWrites};
 use crate::errors::CompileError;
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
-use crate::parser::ast::{Expr, ExprKind, Program, Stmt, StmtKind};
+use crate::parser::ast::{BinOp, ClassProperty, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr, Visibility};
 use crate::synthetic_class::{
-    class, closure, e_array, e_array_assoc, e_call, e_closure_call, e_expr_call, e_instance_of, e_int, e_new_fq,
+    class, closure, e_array, e_binop, e_this, s_prop_assign, s_static, e_array_assoc, e_call, e_closure_call, e_expr_call, e_instance_of, e_int, e_new_fq,
     e_null, e_spread, e_static_prop, e_str, e_var, function, s_array_assign, s_assign, s_expr, s_foreach, s_if,
-    s_return, s_static_prop_assign, t_array, t_class, t_nullable,
+    s_return, s_static_prop_assign, s_throw, t_array, t_class, t_nullable,
 };
 
 /// Global function a site calls to record its values and obtain the constructor arguments.
@@ -59,6 +59,10 @@ struct Owner {
     key: String,
     /// Parameter names in declaration order.
     params: Vec<String>,
+    /// The class whose method this is, as spelled (`None` for a function or the top level).
+    class_name: Option<String>,
+    /// Whether `$this` is bound in the scope (an instance method).
+    has_this: bool,
 }
 
 /// Rewrites every eligible construction site of `program` and returns the declarations that
@@ -71,6 +75,7 @@ pub(crate) fn rewrite(program: &mut Program, members: &HashSet<String>) -> Resul
     let index = DependenceIndex::new(&snapshot);
     let mut sites: Vec<Site> = Vec::new();
     let mut failure: Option<CompileError> = None;
+    let mut static_vars: Vec<(String, String)> = Vec::new();
     walk_nodes_mut(program, &mut |node| {
         let NodeMut::Stmt(stmt) = node else { return };
         match &mut stmt.kind {
@@ -78,8 +83,10 @@ pub(crate) fn rewrite(program: &mut Program, members: &HashSet<String>) -> Resul
                 let owner = Owner {
                     key: format!("f:{}", name.trim_start_matches('\\').to_ascii_lowercase()),
                     params: params.iter().map(|param| param.0.clone()).collect(),
+                    class_name: None,
+                    has_this: false,
                 };
-                let mut cx = Cx { members, index: &index, snapshot: &snapshot, sites: &mut sites, failure: &mut failure };
+                let mut cx = Cx { members, index: &index, snapshot: &snapshot, sites: &mut sites, failure: &mut failure, static_vars: &mut static_vars };
                 let assignments = scope_assignments(body);
                 rewrite_scope(body.as_mut_slice(), Some(&owner), &assignments, &mut cx);
             }
@@ -90,8 +97,13 @@ pub(crate) fn rewrite(program: &mut Program, members: &HashSet<String>) -> Resul
                     } else {
                         format!("m:{}", method.name.to_ascii_lowercase())
                     };
-                    let owner = Owner { key, params: method.params.iter().map(|param| param.0.clone()).collect() };
-                    let mut cx = Cx { members, index: &index, snapshot: &snapshot, sites: &mut sites, failure: &mut failure };
+                    let owner = Owner {
+                        key,
+                        params: method.params.iter().map(|param| param.0.clone()).collect(),
+                        class_name: Some(name.trim_start_matches('\\').to_string()),
+                        has_this: !method.is_static,
+                    };
+                    let mut cx = Cx { members, index: &index, snapshot: &snapshot, sites: &mut sites, failure: &mut failure, static_vars: &mut static_vars };
                     let assignments = scope_assignments(&method.body);
                     rewrite_scope(method.body.as_mut_slice(), Some(&owner), &assignments, &mut cx);
                 }
@@ -106,12 +118,76 @@ pub(crate) fn rewrite(program: &mut Program, members: &HashSet<String>) -> Resul
         if is_declaration(stmt) {
             continue;
         }
-        let mut cx = Cx { members, index: &index, snapshot: &snapshot, sites: &mut sites, failure: &mut failure };
+        let mut cx = Cx { members, index: &index, snapshot: &snapshot, sites: &mut sites, failure: &mut failure, static_vars: &mut static_vars };
         rewrite_scope(std::slice::from_mut(stmt), None, &assignments, &mut cx);
     }
+    guard_static_variables(program, &static_vars);
     match failure {
         Some(error) => Err(error),
         None => Ok(sites),
+    }
+}
+
+/// Makes every `static` variable in `static_vars` (callee key, variable) request-scoped: right
+/// after its declaration a generation check re-initializes it whenever a new request began (the
+/// rebuild function bumps `HandlerSites::$generation` per request). Only a declaration at the top
+/// level of the body is handled; a nested one is left to the debug-build double evaluation.
+fn guard_static_variables(program: &mut Program, static_vars: &[(String, String)]) {
+    if static_vars.is_empty() {
+        return;
+    }
+    let tainted = |key: &str, name: &str| static_vars.iter().any(|(k, v)| k == key && v == name);
+    walk_nodes_mut(program, &mut |node| {
+        let NodeMut::Stmt(stmt) = node else { return };
+        match &mut stmt.kind {
+            StmtKind::FunctionDecl { name, body, .. } => {
+                let key = format!("f:{}", name.trim_start_matches('\\').to_ascii_lowercase());
+                guard_body(body, |var| tainted(&key, var));
+            }
+            StmtKind::ClassDecl { methods, name, .. } => {
+                for method in methods.iter_mut() {
+                    let key = if method.name.eq_ignore_ascii_case("__construct") {
+                        format!("c:{}", name.trim_start_matches('\\').to_ascii_lowercase())
+                    } else {
+                        format!("m:{}", method.name.to_ascii_lowercase())
+                    };
+                    guard_body(&mut method.body, |var| tainted(&key, var));
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Inserts the generation check after each top-level `static` declaration `wanted` accepts.
+fn guard_body(body: &mut Vec<Stmt>, wanted: impl Fn(&str) -> bool) {
+    let mut index = 0;
+    while index < body.len() {
+        let StmtKind::StaticVar { name, init } = &body[index].kind else {
+            index += 1;
+            continue;
+        };
+        if !wanted(name) {
+            index += 1;
+            continue;
+        }
+        let (var, init) = (name.clone(), init.clone());
+        let marker = format!("__elephc_web_generation_{var}");
+        let generation = || e_static_prop(SITES_CLASS, "generation");
+        let guard = vec![
+            s_static(&marker, e_int(-1)),
+            s_if(
+                e_binop(e_var(&marker), BinOp::StrictNotEq, generation()),
+                vec![s_assign(&marker, generation()), s_assign(&var, init)],
+                vec![],
+                None,
+            ),
+        ];
+        let added = guard.len();
+        for (offset, stmt) in guard.into_iter().enumerate() {
+            body.insert(index + 1 + offset, stmt);
+        }
+        index += 1 + added;
     }
 }
 
@@ -127,6 +203,8 @@ struct Cx<'a, 'p> {
     sites: &'a mut Vec<Site>,
     /// The first build error found.
     failure: &'a mut Option<CompileError>,
+    /// `static` variables written from request input on a rebuild path: (callee key, variable).
+    static_vars: &'a mut Vec<(String, String)>,
 }
 
 /// Whether `stmt` declares a function or a type (its body is its own scope).
@@ -316,13 +394,68 @@ fn rewrite_scope(
         for name in &captured {
             closure_builder = closure_builder.captures(name);
         }
-        let factory = closure_builder.body(vec![s_return(e_array_assoc(dependent))]).build();
+        let values: Vec<&Expr> = dependent.iter().map(|(_, value)| value).collect();
+        let writes = cx.index.state_writes(&values);
+        let mut body = request_state_resets(&writes, owner, cx.index);
+        cx.static_vars.extend(writes.static_vars.iter().cloned());
+        body.push(s_return(e_array_assoc(dependent)));
+        let factory = closure_builder.body(body).build();
         let kept_array = if kept.is_empty() { e_array(vec![]) } else { e_array_assoc(kept) };
         let call = e_call(&format!("\\{}", site_function(number)), vec![kept_array, factory]);
         let class_fq = format!("\\{}", class_name.as_str().trim_start_matches('\\'));
         *args = vec![e_spread(call)];
         cx.sites.push(Site { class_key, class_fq });
     });
+}
+
+/// Statements resetting, before the dependent arguments are re-evaluated, the application-scoped
+/// slots `writes` found: each property of `$this` (declared in the site's class chain) and each
+/// static property goes back to its declared default (null when it has none and may hold it).
+/// A slot that cannot be reset from here (readonly, a private slot of another class, a typed
+/// property with no default that cannot be null) is left alone.
+fn request_state_resets(writes: &StateWrites, owner: Option<&Owner>, index: &DependenceIndex<'_>) -> Vec<Stmt> {
+    let mut resets = Vec::new();
+    let Some(owner) = owner else { return resets };
+    let Some(site_class) = owner.class_name.as_deref() else { return resets };
+    let site_key = site_class.to_ascii_lowercase();
+    let default_of = |property: &ClassProperty| -> Option<Expr> {
+        match (&property.default, &property.type_expr) {
+            (Some(default), _) => Some(default.clone()),
+            (None, None) | (None, Some(TypeExpr::Nullable(_))) => Some(e_null()),
+            _ => None,
+        }
+    };
+    let allowed = |declaring: &str, property: &ClassProperty| {
+        !property.readonly && !(matches!(property.visibility, Visibility::Private) && declaring != site_key)
+    };
+    if owner.has_this {
+        for name in &writes.props {
+            let Some((declaring, property)) = index.find_property(site_class, name) else { continue };
+            if property.is_static || !allowed(&declaring, property) {
+                continue;
+            }
+            if let Some(default) = default_of(property) {
+                resets.push(s_prop_assign(e_this(), name, default));
+            }
+        }
+    }
+    for (receiver, name) in &writes.statics {
+        // `self::` and `static::` name the class of the method that wrote the slot, which is not
+        // tracked here: every class declaring a static property of that name is reset.
+        let candidates: Vec<(String, &ClassProperty)> = match receiver {
+            Some(class) => index.find_property(class, name).into_iter().collect(),
+            None => index.static_property_owners(name),
+        };
+        for (declaring, property) in candidates {
+            if !property.is_static || !allowed(&declaring, property) {
+                continue;
+            }
+            if let Some(default) = default_of(property) {
+                resets.push(s_static_prop_assign(&format!("\\{}", index.spelled(&declaring)), name, default));
+            }
+        }
+    }
+    resets
 }
 
 /// Appends to `names` every local variable `expr` reads (never `$this` or a superglobal).
@@ -341,9 +474,16 @@ fn collect_free_variables(expr: &Expr, names: &mut Vec<String>) {
 
 /// Builds the support declarations for `sites` and the body of the rebuild function.
 pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<Stmt>) {
-    let mut sites_class = class("Elephc\\Web\\HandlerSites").final_();
+    let mut sites_class = class("Elephc\\Web\\HandlerSites")
+        .final_()
+        .static_prop("generation", crate::synthetic_class::t_int(), Some(e_int(0)));
     let mut declarations = Vec::new();
-    let mut rebuild_body: Vec<Stmt> = Vec::new();
+    // A new request: `static` variables guarded by `guard_static_variables` re-initialize.
+    let mut rebuild_body: Vec<Stmt> = vec![s_static_prop_assign(
+        SITES_CLASS,
+        "generation",
+        e_binop(e_static_prop(SITES_CLASS, "generation"), BinOp::Add, e_int(1)),
+    )];
     for (number, site) in sites.iter().enumerate() {
         let kept = format!("kept{number}");
         let factory = format!("factory{number}");
@@ -376,10 +516,33 @@ pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<St
                 crate::parser::ast::BinOp::StrictEq,
                 e_str(&site.class_key),
             ),
-            vec![
-                s_assign("args", e_static_prop(SITES_CLASS, &kept)),
+            {
+                let mut branch = vec![
+                    s_assign("args", e_static_prop(SITES_CLASS, &kept)),
+                    s_assign("fresh", e_expr_call(e_static_prop(SITES_CLASS, &factory), vec![])),
+                ];
+                if cfg!(debug_assertions) {
+                    // Safety net of the compiler's debug and test builds: the request-dependent
+                    // arguments evaluated twice in one request must agree. A difference is a
+                    // value that changes under the handler's feet (a counter, a clock, a stream
+                    // read once); it is a diagnostic, not a build failure, so the request fails.
+                    branch.push(s_assign("probe", e_expr_call(e_static_prop(SITES_CLASS, &factory), vec![])));
+                    branch.push(s_if(
+                        e_binop(e_var("probe"), BinOp::NotEq, e_var("fresh")),
+                        vec![s_throw(e_new_fq(
+                            "\\LogicException",
+                            vec![e_str(&format!(
+                                "web handler: the request-dependent arguments of `{}` differ between two evaluations within one request",
+                                site.class_fq.trim_start_matches('\\')
+                            ))],
+                        ))],
+                        vec![],
+                        None,
+                    ));
+                }
+                branch.extend(vec![
                 s_foreach(
-                    e_expr_call(e_static_prop(SITES_CLASS, &factory), vec![]),
+                    e_var("fresh"),
                     Some("position"),
                     "value",
                     vec![s_array_assign("args", e_var("position"), e_var("value"))],
@@ -392,7 +555,9 @@ pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<St
                     vec![],
                     None,
                 ),
-            ],
+                ]);
+                branch
+            },
             vec![],
             None,
         ));

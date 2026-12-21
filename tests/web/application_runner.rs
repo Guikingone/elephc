@@ -365,3 +365,48 @@ fn bootstrap_sees_the_entry_script_like_php_cli() {
     let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
     assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
 }
+
+/// A runtime object built once at bootstrap resolves the request through a cached property
+/// (`$this->request ??= ...`), as a framework runtime does: every request must still be served
+/// its own request, because the slot is reset before the handler is rebuilt.
+#[test]
+fn request_cached_in_a_runtime_property_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_property",
+        "class Runtime {\n    private ?Req $request = null;\n    private int $built = 0;\n    protected function resolve(): Req { return $this->request ??= Req::fromGlobals(); }\n    public function runner(): Runner { return new CtorRunner($this->resolve(), new Heavy()); }\n}\nexit((new Runtime())->runner()->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=1");
+    // The request follows the request; the request-independent `Heavy` stays application-scoped.
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=2");
+}
+
+/// The same cache held in a `static` variable of a function is re-initialized for each request.
+#[test]
+fn request_cached_in_a_static_variable_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_static_var",
+        "function resolveRequest(): Req { static $cached = null; if ($cached === null) { $cached = Req::fromGlobals(); } return $cached; }\nexit((new CtorRunner(resolveRequest()))->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=0");
+}
+
+/// The same cache held in a static property is reset for each request.
+#[test]
+fn request_cached_in_a_static_property_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_static_prop",
+        "class Holder {\n    public static ?Req $request = null;\n    public static function get(): Req { return self::$request ??= Req::fromGlobals(); }\n}\nclass Maker {\n    public function make(): Runner { return new CtorRunner(Holder::get()); }\n}\nexit((new Maker())->make()->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=0");
+}

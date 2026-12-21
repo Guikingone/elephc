@@ -21,7 +21,7 @@
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, Node};
-use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
+use crate::parser::ast::{ClassProperty, Expr, ExprKind, Stmt, StmtKind, StaticReceiver};
 
 /// Superglobals whose content is the current request (or its session).
 const REQUEST_SUPERGLOBALS: &[&str] = &["_GET", "_POST", "_COOKIE", "_FILES", "_REQUEST", "_SESSION", "GLOBALS"];
@@ -53,6 +53,22 @@ pub(crate) struct DependenceIndex<'a> {
     methods: HashMap<String, Vec<&'a [Stmt]>>,
     /// Per lower-cased class: its parent and its own constructor bodies.
     classes: HashMap<String, (Option<String>, Vec<&'a [Stmt]>)>,
+    /// Per lower-cased class: its declared properties.
+    properties: HashMap<String, Vec<&'a ClassProperty>>,
+    /// Lower-cased class key to the class name as declared.
+    spelled: HashMap<String, String>,
+}
+
+/// Application-scoped storage written from request-dependent values on the rebuild path: it keeps
+/// the previous request's value unless it is reset before the arguments are re-evaluated.
+#[derive(Default)]
+pub(crate) struct StateWrites {
+    /// Properties of `$this` (`=`, `??=`, `[]=`, `[] =`).
+    pub props: Vec<String>,
+    /// Static properties: the receiver as spelled (`None` for `self`/`static`) and the name.
+    pub statics: Vec<(Option<String>, String)>,
+    /// `static` variables: the key of the function or method holding them, and the variable.
+    pub static_vars: Vec<(String, String)>,
 }
 
 /// What one scan of a body found: a direct request read, and the callees to follow.
@@ -71,6 +87,8 @@ impl<'a> DependenceIndex<'a> {
             functions: HashMap::default(),
             methods: HashMap::default(),
             classes: HashMap::default(),
+            properties: HashMap::default(),
+            spelled: HashMap::default(),
         };
         walk_nodes(program, &mut |node| {
             let Node::Stmt(stmt) = node else { return };
@@ -78,7 +96,7 @@ impl<'a> DependenceIndex<'a> {
                 StmtKind::FunctionDecl { name, body, .. } => {
                     index.functions.insert(key(name), body.as_slice());
                 }
-                StmtKind::ClassDecl { name, extends, methods, .. } => {
+                StmtKind::ClassDecl { name, extends, methods, properties, .. } => {
                     let mut constructors = Vec::new();
                     for method in methods {
                         index.methods.entry(key(&method.name)).or_default().push(method.body.as_slice());
@@ -86,6 +104,8 @@ impl<'a> DependenceIndex<'a> {
                             constructors.push(method.body.as_slice());
                         }
                     }
+                    index.spelled.insert(key(name), name.trim_start_matches('\\').to_string());
+                    index.properties.insert(key(name), properties.iter().collect());
                     index.classes.insert(key(name), (extends.as_ref().map(|parent| key(parent.as_str())), constructors));
                 }
                 _ => {}
@@ -136,6 +156,135 @@ impl<'a> DependenceIndex<'a> {
             let scan = scan(body, strict);
             scan.direct || scan.calls.iter().any(|next| self.call_depends(next, seen, strict))
         })
+    }
+
+    /// The declaration of `property` on `class` or the nearest ancestor declaring it, with the
+    /// lower-cased name of the declaring class.
+    pub(crate) fn find_property(&self, class: &str, property: &str) -> Option<(String, &'a ClassProperty)> {
+        let mut current = Some(key(class));
+        let mut guard = 0;
+        while let Some(name) = current {
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+            if let Some(found) = self.properties.get(&name).and_then(|all| all.iter().find(|p| p.name == property)) {
+                return Some((name, *found));
+            }
+            current = self.classes.get(&name).and_then(|(parent, _)| parent.clone());
+        }
+        None
+    }
+
+    /// The declared spelling of a lower-cased class key (the key itself when unknown).
+    pub(crate) fn spelled(&self, class_key: &str) -> String {
+        self.spelled.get(class_key).cloned().unwrap_or_else(|| class_key.to_string())
+    }
+
+    /// Every class declaring a static property called `property`, as (lower-cased class, declaration).
+    pub(crate) fn static_property_owners(&self, property: &str) -> Vec<(String, &'a ClassProperty)> {
+        let mut owners: Vec<(String, &'a ClassProperty)> = self
+            .properties
+            .iter()
+            .flat_map(|(class, all)| {
+                all.iter().filter(|p| p.is_static && p.name == property).map(move |p| (class.clone(), *p))
+            })
+            .collect();
+        owners.sort_by(|a, b| a.0.cmp(&b.0));
+        owners
+    }
+
+    /// Finds the application-scoped slots written from request-dependent values by `exprs` and by
+    /// every function, method and constructor they reach (the strict call-graph walk).
+    pub(crate) fn state_writes(&self, exprs: &[&Expr]) -> StateWrites {
+        let mut out = StateWrites::default();
+        let statements: Vec<Stmt> =
+            exprs.iter().map(|expr| Stmt::new(StmtKind::ExprStmt((*expr).clone()), expr.span)).collect();
+        self.scan_writes(&statements, None, &mut out);
+        let mut pending: Vec<String> = scan(&statements, true).calls;
+        let mut seen: HashSet<String> = HashSet::default();
+        while let Some(call) = pending.pop() {
+            if !seen.insert(call.clone()) {
+                continue;
+            }
+            for body in self.bodies_of(&call) {
+                self.scan_writes(body, Some(&call), &mut out);
+                pending.extend(scan(body, true).calls);
+            }
+        }
+        out.props.sort();
+        out.props.dedup();
+        out.statics.sort();
+        out.statics.dedup();
+        out.static_vars.sort();
+        out.static_vars.dedup();
+        out
+    }
+
+    /// Records into `out` the stores of `stmts` whose value is request-dependent and whose target
+    /// outlives the call: a property of `$this`, a static property, or a `static` variable.
+    fn scan_writes(&self, stmts: &[Stmt], owner: Option<&str>, out: &mut StateWrites) {
+        let mut static_names: HashSet<String> = HashSet::default();
+        walk_nodes(stmts, &mut |node| {
+            if let Node::Stmt(stmt) = node {
+                if let StmtKind::StaticVar { name, .. } = &stmt.kind {
+                    static_names.insert(name.clone());
+                }
+            }
+        });
+        let record_static = |receiver: &StaticReceiver, property: &str, out: &mut StateWrites| match receiver {
+            StaticReceiver::Named(name) => {
+                out.statics.push((Some(name.as_str().trim_start_matches('\\').to_string()), property.to_string()))
+            }
+            StaticReceiver::Self_ | StaticReceiver::Static => out.statics.push((None, property.to_string())),
+            _ => {}
+        };
+        walk_nodes(stmts, &mut |node| match node {
+            Node::Stmt(stmt) => match &stmt.kind {
+                StmtKind::PropertyAssign { object, property, value }
+                | StmtKind::PropertyArrayAssign { object, property, value, .. }
+                | StmtKind::PropertyArrayPush { object, property, value } => {
+                    if matches!(object.kind, ExprKind::This) && self.expr_depends(value) {
+                        out.props.push(property.clone());
+                    }
+                }
+                StmtKind::StaticPropertyAssign { receiver, property, value }
+                | StmtKind::StaticPropertyArrayPush { receiver, property, value }
+                | StmtKind::StaticPropertyArrayAssign { receiver, property, value, .. } => {
+                    if self.expr_depends(value) {
+                        record_static(receiver, property, out);
+                    }
+                }
+                StmtKind::Assign { name, value }
+                | StmtKind::ArrayAssign { array: name, value, .. }
+                | StmtKind::ArrayPush { array: name, value } => {
+                    if let (Some(owner), true) = (owner, static_names.contains(name)) {
+                        if self.expr_depends(value) {
+                            out.static_vars.push((owner.to_string(), name.clone()));
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Node::Expr(expr) => {
+                let ExprKind::Assignment { target, value, .. } = &expr.kind else { return };
+                if !self.expr_depends(value) {
+                    return;
+                }
+                match &target.kind {
+                    ExprKind::PropertyAccess { object, property } if matches!(object.kind, ExprKind::This) => {
+                        out.props.push(property.clone());
+                    }
+                    ExprKind::StaticPropertyAccess { receiver, property } => record_static(receiver, property, out),
+                    ExprKind::Variable(name) => {
+                        if let (Some(owner), true) = (owner, static_names.contains(name)) {
+                            out.static_vars.push((owner.to_string(), name.clone()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
     }
 
     /// The bodies a callee key (`f:`, `m:` or `c:`) may run.
