@@ -195,6 +195,28 @@ mod tests {
         assert!(pbkdf2("sha1", b"p", b"s", 0, 0, false).is_none());
     }
 
+    /// RFC 6070's HMAC-SHA1 vectors (moved here from the removed duplicate `pbkdf2`).
+    #[test]
+    fn pbkdf2_matches_rfc6070() {
+        let raw = |iterations, length| hex_string(&pbkdf2("sha1", b"password", b"salt", iterations, length, true).unwrap());
+        assert_eq!(raw(1, 20), "0c60c80f961f0e71f3a9b524af6012062fe037a6");
+        assert_eq!(raw(2, 20), "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957");
+        assert_eq!(
+            hex_string(
+                &pbkdf2(
+                    "sha1",
+                    b"passwordPASSWORDpassword",
+                    b"saltSALTsaltSALTsaltSALTsaltSALTsalt",
+                    4096,
+                    25,
+                    true
+                )
+                .unwrap()
+            ),
+            "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038"
+        );
+    }
+
     /// The algorithm name is case-insensitive, like every other entry point.
     #[test]
     fn pbkdf2_accepts_an_uppercase_algorithm() {
