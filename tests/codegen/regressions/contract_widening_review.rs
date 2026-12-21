@@ -171,3 +171,24 @@ eval('$s = @stream_socket_server("tcp://203.0.113.1:80", $code, $message); echo 
     );
     assert_eq!(out, "r|0||f|e|plain");
 }
+
+/// A keyed array literal returned by a closure may hold `$this->method()` whose declared return
+/// is a class: the closure's `$this` is a boxed `mixed` slot, so the value is a boxed `mixed`
+/// and the literal's storage must be too (it was stamped with the class and the store failed
+/// with "hash_set_value value PHP type Mixed").
+#[test]
+fn test_closure_returning_a_keyed_literal_of_a_this_method_call_compiles() {
+    let out = compile_and_run(
+        r#"<?php
+final class Req { public function __construct(public array $q = []) {} }
+class Rt {
+    public function resolve(string $t): Req { return new Req(['t' => $t]); }
+    public function arrow(): array { $c = fn() => [1 => $this->resolve('a')]; return $c(); }
+    public function plain(): array { $c = function () { return ['k' => $this->resolve('b')]; }; return $c(); }
+}
+$rt = new Rt();
+echo $rt->arrow()[1]->q['t'], $rt->plain()['k']->q['t'];
+"#,
+    );
+    assert_eq!(out, "ab");
+}
