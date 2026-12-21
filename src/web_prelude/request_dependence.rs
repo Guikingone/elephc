@@ -15,7 +15,7 @@
 //!   over every class, since receivers are not typed here).
 //! - `$_SERVER['LITERAL']` is request input only for the keys a web server fills per request
 //!   (`HTTP_*`, `REQUEST_*`, `QUERY_STRING`, `REMOTE_*`, ...); a boot-time key such as an
-//!   environment-style name is not, and neither is `$_ENV`. Any other use of `$_SERVER`
+//!   environment-style name or the entry script's own path (`SCRIPT_FILENAME`) is not, and neither is `$_ENV`. Any other use of `$_SERVER`
 //!   (passing it whole, a computed key) is request-dependent.
 //! - No class, function or interface of any framework is named here.
 
@@ -42,7 +42,7 @@ const REQUEST_BUILTINS: &[&str] = &[
 const REQUEST_SERVER_KEYS: &[&str] = &[
     "HTTP_", "REQUEST_", "REMOTE_", "CONTENT_", "PHP_AUTH_", "REDIRECT_", "QUERY_STRING", "PATH_INFO",
     "ORIG_PATH_INFO", "PATH_TRANSLATED", "SERVER_PROTOCOL", "SERVER_NAME", "SERVER_PORT", "HTTPS",
-    "AUTH_TYPE", "SCRIPT_NAME", "SCRIPT_FILENAME", "PHP_SELF", "DOCUMENT_URI", "DOCUMENT_ROOT",
+    "AUTH_TYPE", "DOCUMENT_URI",
 ];
 
 /// Declarations of a program indexed for the transitive request-dependence walk.
@@ -99,12 +99,20 @@ impl<'a> DependenceIndex<'a> {
         self.expr_depends_with(expr, true)
     }
 
-    /// Like `expr_depends`, but a call whose callee cannot be named does not count as a request
-    /// read. Used for the values callers pass through a parameter, where every dynamic call
-    /// (a container resolving the application, say) would otherwise taint the application
-    /// itself; direct reads and reads reached through named calls still count.
+    /// A shallow variant: the expression itself and the bodies of the functions, methods and
+    /// constructors it calls directly are searched for request reads, but not what those call in
+    /// turn, and a call whose callee cannot be named does not count. Used for the values callers
+    /// pass through a parameter, where following the whole call graph (a runtime resolving its
+    /// arguments through a context built from `$_SERVER`, say) would taint the application itself.
     pub(crate) fn expr_depends_relaxed(&self, expr: &Expr) -> bool {
-        self.expr_depends_with(expr, false)
+        let statement = Stmt::new(StmtKind::ExprStmt(expr.clone()), expr.span);
+        let top = scan(std::slice::from_ref(&statement), false);
+        if top.direct {
+            return true;
+        }
+        top.calls.iter().any(|call| {
+            self.bodies_of(call).into_iter().any(|body| scan(body, false).direct)
+        })
     }
 
     /// Shared body of the two entry points; `strict` makes unnamed callees request-dependent.
@@ -123,7 +131,16 @@ impl<'a> DependenceIndex<'a> {
         if !seen.insert(call.to_string()) {
             return false;
         }
-        let bodies: Vec<&[Stmt]> = if let Some(name) = call.strip_prefix("f:") {
+        let bodies = self.bodies_of(call);
+        bodies.into_iter().any(|body| {
+            let scan = scan(body, strict);
+            scan.direct || scan.calls.iter().any(|next| self.call_depends(next, seen, strict))
+        })
+    }
+
+    /// The bodies a callee key (`f:`, `m:` or `c:`) may run.
+    fn bodies_of(&self, call: &str) -> Vec<&'a [Stmt]> {
+        if let Some(name) = call.strip_prefix("f:") {
             self.functions.get(name).map(|body| vec![*body]).unwrap_or_default()
         } else if let Some(name) = call.strip_prefix("m:") {
             self.methods.get(name).cloned().unwrap_or_default()
@@ -131,11 +148,7 @@ impl<'a> DependenceIndex<'a> {
             self.constructor_chain(class)
         } else {
             Vec::new()
-        };
-        bodies.into_iter().any(|body| {
-            let scan = scan(body, strict);
-            scan.direct || scan.calls.iter().any(|next| self.call_depends(next, seen, strict))
-        })
+        }
     }
 
     /// The constructor bodies of `class` and of its ancestors.
