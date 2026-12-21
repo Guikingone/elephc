@@ -204,6 +204,7 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
     // program, so the runtime cache (keyed on the generated assembly hash) keeps the
     // web and non-web runtime objects distinct automatically.
     runtime_features.web = web;
+    runtime_features.heap_debug = heap_debug;
 
     let runtime_link_requirements =
         codegen::link_requirements_for_runtime_features(runtime_features);
@@ -538,6 +539,11 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
         // managed-native archives alongside this library.
         linker::archive(&output_paths.bin, &output_paths.obj, &runtime_object.path);
     } else {
+        if keep_symbols {
+            // `--keep-symbols` is for profilers, which also need the local (non-exported) names that
+            // the linker drops by default; the linker reads this variable when it renders `ld -x`.
+            std::env::set_var("ELEPHC_KEEP_SYMBOLS", "1");
+        }
         let linked = linker::link_with_plan_and_inputs(
             target,
             emit,

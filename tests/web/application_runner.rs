@@ -166,3 +166,318 @@ fn runner_requests_keep_boot_server_and_env_values() {
     assert_eq!(raw_response_body(&first).trim(), "x=v y=w foo=bar", "{first}");
     assert_eq!(body(&addr, "/?env=1"), "x=v y=w foo=-");
 }
+
+/// A runner built the way `HttpKernelRunner` is: the request is captured from the superglobals
+/// in the CONSTRUCTOR (`Request::createFromGlobals()` at bootstrap), and `run()` only answers
+/// that captured request. Two requests with different URLs and queries must each get their own
+/// answer, as php gives when it runs the front controller once per request.
+#[test]
+fn handler_built_from_the_request_serves_each_request_its_own() {
+    let fixture = Fixture(make_test_dir("web_application_runner_ctor_request"));
+    let source = r#"<?php
+interface Runner { public function run(): int; }
+final class Req {
+    public function __construct(public string $uri, public array $query, public string $method) {}
+    public static function fromGlobals(): self {
+        return new self($_SERVER['REQUEST_URI'] ?? '-', $_GET, $_SERVER['REQUEST_METHOD'] ?? '-');
+    }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private Req $request) {}
+    public function run(): int {
+        echo $this->request->method, ' ', $this->request->uri, ' q=', $this->request->query['q'] ?? '-';
+        return 0;
+    }
+}
+$runner = new CtorRunner(Req::fromGlobals());
+exit($runner->run());
+"#;
+    let binary = compile_web_with_flags(
+        &fixture.0,
+        source,
+        "app",
+        &["--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"],
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert_eq!(body(&addr, "/one?q=a"), "GET /one?q=a q=a");
+    assert_eq!(body(&addr, "/two?q=b"), "GET /two?q=b q=b");
+}
+
+/// A request-independent constructor argument (an expensive object) is built once at the
+/// bootstrap and shared by every request, while the request-dependent one is rebuilt: the
+/// heavy object's construction counter stays at one, its hit counter climbs, and each answer
+/// carries its own query.
+#[test]
+fn independent_arguments_are_not_rebuilt_per_request() {
+    let fixture = Fixture(make_test_dir("web_application_runner_independent_args"));
+    let log = fixture.0.join("built.log").to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
+    let source = r#"<?php
+interface Runner { public function run(): int; }
+final class Heavy {
+    public int $hits = 0;
+    public function __construct() { file_put_contents('__LOG__', "heavy\n", FILE_APPEND); }
+}
+final class Req {
+    public function __construct(public array $query) {}
+    public static function fromGlobals(): self { return new self($_GET); }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private Heavy $heavy, private Req $request) {}
+    public function run(): int {
+        echo 'q=', $this->request->query['q'] ?? '-', ' hits=', ++$this->heavy->hits;
+        return 0;
+    }
+}
+$heavy = new Heavy();
+$runner = new CtorRunner($heavy, Req::fromGlobals());
+exit($runner->run());
+"#
+    .replace("__LOG__", &log);
+    let binary = compile_web_with_flags(
+        &fixture.0,
+        &source,
+        "app",
+        &["--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"],
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=1");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=2");
+    assert_eq!(body(&addr, "/"), "q=- hits=3");
+    let built = fs::read_to_string(fixture.0.join("built.log")).unwrap();
+    assert_eq!(built.lines().count(), 1, "the heavy object is built once: {built:?}");
+}
+
+/// A constructor argument that reaches the request only through another function's body (a
+/// factory reading `$_GET`) is request-dependent too.
+#[test]
+fn indirect_request_reads_are_rebuilt_per_request() {
+    let fixture = Fixture(make_test_dir("web_application_runner_indirect_args"));
+    let source = r#"<?php
+interface Runner { public function run(): int; }
+final class Factory {
+    public static function make(): array { return ['who' => $_GET['who'] ?? 'nobody']; }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private array $context) {}
+    public function run(): int { echo 'hello ', $this->context['who']; return 0; }
+}
+exit((new CtorRunner(Factory::make()))->run());
+"#;
+    let binary = compile_web_with_flags(
+        &fixture.0,
+        source,
+        "app",
+        &["--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"],
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert_eq!(body(&addr, "/?who=ann"), "hello ann");
+    assert_eq!(body(&addr, "/?who=bob"), "hello bob");
+    assert_eq!(body(&addr, "/"), "hello nobody");
+}
+
+/// Prelude of the fixtures below: a request value object and a runner built from it.
+const REQUEST_RUNNER: &str = r#"<?php
+interface Runner { public function run(): int; }
+final class Heavy { public int $hits = 0; }
+final class Req {
+    public function __construct(public array $query) {}
+    public static function fromGlobals(): self { return new self($_GET); }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private Req $request, private ?Heavy $heavy = null) {}
+    public function run(): int {
+        echo 'q=', $this->request->query['q'] ?? '-', ' hits=', $this->heavy === null ? 0 : ++$this->heavy->hits;
+        return 0;
+    }
+}
+"#;
+
+/// Builds `REQUEST_RUNNER` plus `tail` as an application worker declaring `Runner::run`, and
+/// returns the compiler's raw output (stdout, stderr, status) without asserting success.
+fn build_request_runner(name: &str, tail: &str) -> (Fixture, std::process::Output) {
+    let fixture = Fixture(make_test_dir(name));
+    let php = fixture.0.join("app.php");
+    fs::write(&php, format!("{REQUEST_RUNNER}{tail}")).unwrap();
+    let mut command = Command::new(elephc_bin());
+    command.arg("build").env("XDG_CACHE_HOME", fixture.0.join("cache-root"));
+    command.env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir());
+    command.current_dir(&fixture.0);
+    command.args(["--web", "--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"]).arg(&php);
+    let output = crate::output_with_requested_eval(&mut command).expect("failed to spawn elephc");
+    (fixture, output)
+}
+
+/// A request value that reaches the handler's constructor through a function parameter, filled
+/// by a caller from the request, cannot be rebuilt per request: the build fails and names it.
+#[test]
+fn request_input_reaching_the_handler_through_a_parameter_fails_the_build() {
+    let (_fixture, output) = build_request_runner(
+        "web_application_runner_param_request",
+        "function makeRunner(Req $r): Runner { return new CtorRunner($r); }\nexit(makeRunner(Req::fromGlobals())->run());\n",
+    );
+    let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("web handler:") && said.contains("parameter $r"), "{said}");
+}
+
+/// A variable assigned several times, one assignment computed from the request, fails the build.
+#[test]
+fn reassigned_request_variable_fails_the_build() {
+    let (_fixture, output) = build_request_runner(
+        "web_application_runner_reassigned_request",
+        "$r = new Req([]);\nif ($argc > 5) { $r = Req::fromGlobals(); }\nexit((new CtorRunner($r))->run());\n",
+    );
+    let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("assigned several times"), "{said}");
+}
+
+/// A parameter whose callers pass request-independent values (the application) stays
+/// application-scoped while the inline request argument is rebuilt, as for a real runtime
+/// factory taking the kernel as a parameter.
+#[test]
+fn independent_parameter_stays_application_scoped() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_param_kernel",
+        "function makeRunner(Heavy $h): Runner { return new CtorRunner(Req::fromGlobals(), $h); }\nexit(makeRunner(new Heavy())->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=1");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=2");
+}
+
+/// A bootstrap that keys on `$_SERVER['SCRIPT_FILENAME']` (a runtime loader returns at once
+/// when it is empty) sees the entry script, as under php-cli, so the runner is registered and
+/// the worker serves.
+#[test]
+fn bootstrap_sees_the_entry_script_like_php_cli() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_script_filename",
+        "if (empty($_SERVER['SCRIPT_FILENAME']) || !str_ends_with($_SERVER['SCRIPT_FILENAME'], 'app.php') || $_SERVER['PHP_SELF'] !== $_SERVER['SCRIPT_FILENAME']) { return; }\nexit((new CtorRunner(Req::fromGlobals()))->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
+}
+
+/// A runtime object built once at bootstrap resolves the request through a cached property
+/// (`$this->request ??= ...`), as a framework runtime does: every request must still be served
+/// its own request, because the slot is reset before the handler is rebuilt.
+#[test]
+fn request_cached_in_a_runtime_property_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_property",
+        "class Runtime {\n    private ?Req $request = null;\n    private int $built = 0;\n    protected function resolve(): Req { return $this->request ??= Req::fromGlobals(); }\n    public function runner(): Runner { return new CtorRunner($this->resolve(), new Heavy()); }\n}\nexit((new Runtime())->runner()->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=1");
+    // The request follows the request; the request-independent `Heavy` stays application-scoped.
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=2");
+}
+
+/// The same cache held in a `static` variable of a function is re-initialized for each request.
+#[test]
+fn request_cached_in_a_static_variable_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_static_var",
+        "function resolveRequest(): Req { static $cached = null; if ($cached === null) { $cached = Req::fromGlobals(); } return $cached; }\nexit((new CtorRunner(resolveRequest()))->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=0");
+}
+
+/// The same cache held in a static property is reset for each request.
+#[test]
+fn request_cached_in_a_static_property_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_static_prop",
+        "class Holder {\n    public static ?Req $request = null;\n    public static function get(): Req { return self::$request ??= Req::fromGlobals(); }\n}\nclass Maker {\n    public function make(): Runner { return new CtorRunner(Holder::get()); }\n}\nexit((new Maker())->make()->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=0");
+}
+
+/// Prelude of the reset fixtures below: a runner printing the request and a state note.
+const PROBE_RUNNER: &str = "final class ProbeRunner implements Runner {\n    public function __construct(private Req $request) {}\n    public function run(): int { echo 'q=', $this->request->query['q'] ?? '-', ' ', $this->request->query['state'] ?? '?', ' destroyed=', Dtor::$destroyed; return 0; }\n}\nfinal class Dtor { public static int $destroyed = 0; public function __construct(public string $tag = '') {} public function __destruct() { self::$destroyed++; } }\n";
+
+/// The Symfony shape: a `readonly` typed property with no default caching the request. It cannot
+/// be assigned twice, so the reset must return it to the uninitialized state.
+#[test]
+fn request_cached_in_a_readonly_property_is_reset_per_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_readonly",
+        &format!("{PROBE_RUNNER}class Runtime {{\n    private readonly Req $request;\n    protected function resolve(): Req {{ return $this->request ??= Req::fromGlobals(); }}\n    public function runner(): Runner {{ return new ProbeRunner($this->resolve()); }}\n}}\nexit((new Runtime())->runner()->run());\n"),
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert!(body(&addr, "/?q=a").starts_with("q=a "));
+    assert!(body(&addr, "/?q=b").starts_with("q=b "));
+    assert!(body(&addr, "/?q=c").starts_with("q=c "));
+}
+
+/// A typed, non-readonly property with no default reads as uninitialized at the start of each
+/// request (`isset` is false), and `??=` refills it.
+#[test]
+fn typed_property_without_default_is_uninitialized_again_each_request() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_typed_property",
+        &format!("{PROBE_RUNNER}class Runtime {{\n    private Req $request;\n    protected function resolve(): Req {{\n        $was = isset($this->request) ? 'cached' : 'fresh';\n        $request = $this->request ??= Req::fromGlobals();\n        return new Req($request->query + ['state' => $was]);\n    }}\n    public function runner(): Runner {{ return new ProbeRunner($this->resolve()); }}\n}}\nexit((new Runtime())->runner()->run());\n"),
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert!(body(&addr, "/?q=a").starts_with("q=a fresh"));
+    assert!(body(&addr, "/?q=b").starts_with("q=b fresh"));
+}
+
+/// A readonly property holding an object with a destructor: the reset releases it through the
+/// ordinary path, so each earlier request's object is destroyed exactly once.
+#[test]
+fn reset_readonly_property_destroys_the_previous_object_once() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_cached_destructor",
+        &format!("{PROBE_RUNNER}class Runtime {{\n    private readonly Dtor $held;\n    protected function resolve(): Req {{\n        $held = $this->held ??= new Dtor($_GET['q'] ?? '-');\n        return new Req(['q' => $held->tag]);\n    }}\n    public function runner(): Runner {{ return new ProbeRunner($this->resolve()); }}\n}}\nexit((new Runtime())->runner()->run());\n"),
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    // Request k finds the objects of the bootstrap and of requests 1..k-1 destroyed, each once.
+    assert_eq!(body(&addr, "/?q=a"), "q=a ? destroyed=1");
+    assert_eq!(body(&addr, "/?q=b"), "q=b ? destroyed=2");
+    assert_eq!(body(&addr, "/?q=c"), "q=c ? destroyed=3");
+}
+
+/// The debug-build safety net: a cache the reset does not reach (here a static written by a
+/// method reached only through `call_user_func`) hands a later request the object an earlier one
+/// already got, which fails that request instead of serving stale data.
+#[test]
+fn debug_net_fails_a_request_served_a_cached_object() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_untraced_cache",
+        "class Runtime {\n    private static ?Req $cache = null;\n    public function fill(array $query): Req { return self::$cache ??= new Req($query); }\n    protected function resolve(): Req { return call_user_func([$this, 'fill'], $_GET); }\n    public function runner(): Runner { return new CtorRunner($this->resolve()); }\n}\nexit((new Runtime())->runner()->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    let response = http_get(&addr, "/?q=a");
+    assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+    assert!(!response.contains("q=a"), "{response}");
+}

@@ -396,6 +396,9 @@ pub(in crate::codegen::lower_inst) fn emit_find_regs_in_packed_name_list(
     list: &[u8],
 ) {
     let (list_label, list_len) = ctx.data.add_string(list);
+    // A long list is probed through a hash table built here at compile time, so the cost of the
+    // lookup does not grow with the number of classes the program declares.
+    let table = name_list_hash_table(list).map(|bytes| ctx.data.add_string(&bytes).0);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             if ptr_reg != "x1" {
@@ -405,16 +408,73 @@ pub(in crate::codegen::lower_inst) fn emit_find_regs_in_packed_name_list(
                 ctx.emitter.instruction(&format!("mov x2, {}", len_reg));       // name length operand
             }
             abi::emit_symbol_address(ctx.emitter, "x3", &list_label);
-            abi::emit_load_int_immediate(ctx.emitter, "x4", list_len as i64);
+            match &table {
+                Some(label) => abi::emit_symbol_address(ctx.emitter, "x4", label),
+                None => abi::emit_load_int_immediate(ctx.emitter, "x4", list_len as i64),
+            }
         }
         Arch::X86_64 => {
             ctx.emitter.instruction(&format!("mov rsi, {}", len_reg));          // name length operand
             ctx.emitter.instruction(&format!("mov rdi, {}", ptr_reg));          // name pointer operand
             abi::emit_symbol_address(ctx.emitter, "rdx", &list_label);
-            abi::emit_load_int_immediate(ctx.emitter, "rcx", list_len as i64);
+            match &table {
+                Some(label) => abi::emit_symbol_address(ctx.emitter, "rcx", label),
+                None => abi::emit_load_int_immediate(ctx.emitter, "rcx", list_len as i64),
+            }
         }
     }
-    abi::emit_call_label(ctx.emitter, "__rt_name_list_find_ci");
+    abi::emit_call_label(ctx.emitter, if table.is_some() { "__rt_name_list_find_hashed" } else { "__rt_name_list_find_ci" });
+}
+
+/// Fewest entries for which a packed name list gets a hash table: below it the linear walk is as cheap.
+const NAME_LIST_HASH_MIN_ENTRIES: usize = 12;
+
+/// 32-bit FNV-1a over `name` with ASCII letters folded to lower case: the hash
+/// `__rt_name_list_find_hashed` computes for the runtime name.
+pub(crate) fn name_list_hash(name: &[u8]) -> u32 {
+    name.iter().fold(2166136261u32, |hash, byte| (hash ^ u32::from(byte.to_ascii_lowercase())).wrapping_mul(16777619))
+}
+
+/// Builds the open-addressing table `__rt_name_list_find_hashed` probes for a packed name list, or
+/// `None` for a short list. Layout: `[u32 slot count (a power of two)][u32 0]` then one `u64` per
+/// slot, `0` when empty, else `(entry index << 32) | (byte offset of the entry's length field + 1)`.
+/// A name repeated under another case keeps its first (lowest) index, as the linear walk does.
+pub(crate) fn name_list_hash_table(list: &[u8]) -> Option<Vec<u8>> {
+    let mut entries = Vec::new();
+    let mut offset = 0usize;
+    while offset + 2 <= list.len() {
+        let len = usize::from(u16::from_le_bytes([list[offset], list[offset + 1]]));
+        entries.push((offset, &list[offset + 2..offset + 2 + len]));
+        offset += 2 + len;
+    }
+    if entries.len() < NAME_LIST_HASH_MIN_ENTRIES {
+        return None;
+    }
+    let slots = (entries.len() * 2).next_power_of_two();
+    let mut table = vec![0u64; slots];
+    for (index, (offset, name)) in entries.iter().enumerate() {
+        let mut slot = name_list_hash(name) as usize & (slots - 1);
+        loop {
+            let held = table[slot];
+            if held == 0 {
+                table[slot] = ((index as u64) << 32) | (*offset as u64 + 1);
+                break;
+            }
+            let held_offset = (held & 0xffff_ffff) as usize - 1;
+            let held_len = usize::from(u16::from_le_bytes([list[held_offset], list[held_offset + 1]]));
+            if list[held_offset + 2..held_offset + 2 + held_len].eq_ignore_ascii_case(name) {
+                break;
+            }
+            slot = (slot + 1) & (slots - 1);
+        }
+    }
+    let mut bytes = Vec::with_capacity(8 + slots * 8);
+    bytes.extend_from_slice(&(slots as u32).to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    for slot in table {
+        bytes.extend_from_slice(&slot.to_le_bytes());
+    }
+    Some(bytes)
 }
 
 /// Loads entry `index` (in the integer result register, from a successful
@@ -1185,4 +1245,90 @@ fn const_bool_operand(ctx: &FunctionContext<'_>, value: ValueId) -> Result<Optio
 pub(super) fn closure_declares_method(method: &str) -> bool {
     ["__invoke", "bind", "bindto", "call", "fromcallable"]
         .contains(&method.to_ascii_lowercase().as_str())
+}
+
+#[cfg(test)]
+mod name_list_hash_tests {
+    use super::*;
+
+    /// Probes `table` for `name` as `__rt_name_list_find_hashed` does and returns the entry index.
+    fn probe(list: &[u8], table: &[u8], name: &str) -> i64 {
+        let name = name.trim_start_matches('\\').as_bytes();
+        let slots = u32::from_le_bytes(table[0..4].try_into().unwrap()) as usize;
+        let mut slot = name_list_hash(name) as usize & (slots - 1);
+        loop {
+            let held = u64::from_le_bytes(table[8 + slot * 8..16 + slot * 8].try_into().unwrap());
+            if held == 0 {
+                return -1;
+            }
+            let offset = (held & 0xffff_ffff) as usize - 1;
+            let len = usize::from(u16::from_le_bytes([list[offset], list[offset + 1]]));
+            if list[offset + 2..offset + 2 + len].eq_ignore_ascii_case(name) {
+                return (held >> 32) as i64;
+            }
+            slot = (slot + 1) & (slots - 1);
+        }
+    }
+
+    /// A long list answers every name (any case, leading `\`) with its first index and a miss
+    /// with -1, whatever the class count; a short list gets no table.
+    #[test]
+    fn hash_table_matches_the_linear_walk() {
+        let names: Vec<String> = (0..300).map(|i| format!("App\\Ns{}\\K{i}", i % 7)).chain(["Shape".into(), "shape".into()]).collect();
+        let list = packed_name_list(&names);
+        let table = name_list_hash_table(&list).expect("a long list is hashed");
+        for (index, name) in names.iter().enumerate().take(300) {
+            assert_eq!(probe(&list, &table, name), index as i64, "{name}");
+            assert_eq!(probe(&list, &table, &format!("\\{}", name.to_uppercase())), index as i64, "{name} folded");
+        }
+        assert_eq!(probe(&list, &table, "SHAPE"), 300, "a case-folded duplicate keeps its first index");
+        assert_eq!(probe(&list, &table, "App\\Ns1\\K1X"), -1);
+        assert_eq!(probe(&list, &table, ""), -1);
+        assert!(name_list_hash_table(&packed_name_list(&names[..NAME_LIST_HASH_MIN_ENTRIES - 1])).is_none());
+    }
+
+    /// Counts the slots `__rt_name_list_find_hashed` inspects for `name` (hits and misses).
+    fn probes(table: &[u8], list: &[u8], name: &str) -> usize {
+        let slots = u32::from_le_bytes(table[0..4].try_into().unwrap()) as usize;
+        let mut slot = name_list_hash(name.as_bytes()) as usize & (slots - 1);
+        let mut count = 1;
+        loop {
+            let held = u64::from_le_bytes(table[8 + slot * 8..16 + slot * 8].try_into().unwrap());
+            if held == 0 {
+                return count;
+            }
+            let offset = (held & 0xffff_ffff) as usize - 1;
+            let len = usize::from(u16::from_le_bytes([list[offset], list[offset + 1]]));
+            if list[offset + 2..offset + 2 + len].eq_ignore_ascii_case(name.as_bytes()) {
+                return count;
+            }
+            slot = (slot + 1) & (slots - 1);
+            count += 1;
+        }
+    }
+
+    /// The lookup cost does not grow with the class count: the mean number of slots inspected
+    /// per lookup (every name, plus misses) stays under 3.5 from 64 to 8192 classes, where the
+    /// linear walk it replaced inspected half the list on average.
+    #[test]
+    fn lookup_cost_stays_flat_as_the_class_count_grows() {
+        let mut means = Vec::new();
+        for count in [64usize, 256, 1024, 4096, 8192] {
+            let names: Vec<String> = (0..count).map(|i| format!("Vendor\\Package{}\\Sub\\Class{i}", i % 13)).collect();
+            let list = packed_name_list(&names);
+            let table = name_list_hash_table(&list).expect("hashed");
+            let mut total = 0usize;
+            let mut lookups = 0usize;
+            for name in &names {
+                total += probes(&table, &list, name);
+                total += probes(&table, &list, &format!("{name}Missing"));
+                lookups += 2;
+            }
+            let mean = total as f64 / lookups as f64;
+            assert!(mean < 3.5, "{count} classes: {mean} probes per lookup");
+            means.push(mean);
+        }
+        let spread = means.iter().cloned().fold(f64::MIN, f64::max) - means.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(spread < 1.0, "probe cost drifts with the class count: {means:?}");
+    }
 }

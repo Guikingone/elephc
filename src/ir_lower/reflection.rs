@@ -162,12 +162,17 @@ fn insert_bridge_reachable_reflection_methods(
         let Some(class_info) = module.class_infos.get(*class_name) else {
             continue;
         };
-        let entry = methods.entry((*class_name).to_string()).or_default();
-        for method_key in class_info.methods.keys() {
-            entry.insert(method_key.clone());
-        }
-        for method_key in class_info.static_methods.keys() {
-            entry.insert(method_key.clone());
+        // Resolved through the implementation map: a subclass that inherits a body (ReflectionObject,
+        // ReflectionEnum) keeps the ancestor's lowering alive instead of a copy of its own.
+        let keys: Vec<String> = class_info
+            .methods
+            .keys()
+            .chain(class_info.static_methods.keys())
+            .cloned()
+            .collect();
+        methods.entry((*class_name).to_string()).or_default();
+        for method_key in keys {
+            insert_builtin_reflection_method(module, class_name, &method_key, methods);
         }
     }
     // A fragment whose source is only known at run time can name any class, so every member is
@@ -597,12 +602,24 @@ fn insert_builtin_reflection_method(
         return;
     };
     let method_key = php_method_key(method_name);
-    let implementation = class_info
+    let recorded = class_info
         .method_impl_classes
         .get(&method_key)
         .or_else(|| class_info.static_method_impl_classes.get(&method_key))
-        .map(String::as_str)
-        .unwrap_or(canonical);
+        .map(String::as_str);
+    if recorded.is_none() {
+        // A private method of a builtin ancestor is not in the subclass's implementation map,
+        // yet the inherited public bodies call it on `$this`: keep the ancestors' declarations.
+        let mut ancestor = class_info.parent.as_deref();
+        for _ in 0..8 {
+            let Some(name) = ancestor else { break };
+            if let Some(owner) = canonical_builtin_reflection_class_name(name) {
+                methods.entry(owner.to_string()).or_default().insert(method_key.clone());
+            }
+            ancestor = module.class_infos.get(name.trim_start_matches('\\')).and_then(|info| info.parent.as_deref());
+        }
+    }
+    let implementation = recorded.unwrap_or(canonical);
     let Some(owner) = canonical_builtin_reflection_class_name(implementation) else {
         return;
     };

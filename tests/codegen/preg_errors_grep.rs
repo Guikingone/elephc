@@ -24,6 +24,22 @@ echo PCRE_VERSION, '|', PCRE_VERSION_MAJOR, '.', PCRE_VERSION_MINOR, "\n";
     assert_eq!(out, "01234561\n10.47 2025-10-21|10.47\n");
 }
 
+/// A JIT stack overflow on a deeply nested subject is `PREG_JIT_STACKLIMIT_ERROR` (6) on every
+/// helper, as php records it (`php -n`: false and 6), not the internal error 1.
+#[test]
+fn test_preg_jit_stack_limit_is_error_six() {
+    let out = compile_and_run_with_regex(r#"<?php
+$subject = str_repeat('ab', 200000);
+var_dump(preg_match('/^(a|b)*$/', $subject), preg_last_error());
+var_dump(preg_match_all('/^(a|b)*$/', $subject), preg_last_error(), preg_last_error_msg());
+var_dump(preg_match('/^ab$/', 'ab'), preg_last_error());
+"#);
+    assert_eq!(
+        out,
+        "bool(false)\nint(6)\nbool(false)\nint(6)\nstring(25) \"JIT stack limit exhausted\"\nint(1)\nint(0)\n"
+    );
+}
+
 /// Every call resets the error state; invalid patterns and malformed UTF-8 set it.
 #[test]
 fn test_preg_last_error_tracks_each_call() {

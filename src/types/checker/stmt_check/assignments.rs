@@ -231,6 +231,7 @@ impl Checker {
             }
             StmtKind::ArrayPush { array, value } => {
                 let before = env.get(array).cloned();
+                self.record_array_push_flow(array, stmt.span, before.as_ref());
                 arrays::check_array_push(self, array, value, stmt.span, env)?;
                 self.widen_cell_after_element_write(array, before, env);
                 Ok(())

@@ -307,6 +307,7 @@ fn emit_uncaught_exception_handler_aarch64(emitter: &mut Emitter) {
     // php-src keeps calling the shutdown functions after the handler, even when the exception
     // escaped one of them: force the run in progress to drain the rest.
     abi::emit_shutdown_functions_call(emitter, true);
+    emitter.instruction("bl __rt_shutdown_call_destructors");                   // php destructs every live object once the terminal handler returned
     emitter.instruction("bl __rt_ob_flush_all");                                // flush output produced by the terminal handler
     abi::emit_exit(emitter, 0);
 }
@@ -364,6 +365,7 @@ fn emit_uncaught_exception_handler_x86_64(emitter: &mut Emitter) {
     // php-src keeps calling the shutdown functions after the handler, even when the exception
     // escaped one of them: force the run in progress to drain the rest.
     abi::emit_shutdown_functions_call(emitter, true);
+    emitter.instruction("call __rt_shutdown_call_destructors");                 // php destructs every live object once the terminal handler returned
     emitter.instruction("call __rt_ob_flush_all");                              // flush output produced by the terminal handler
     abi::emit_exit(emitter, 0);
 }

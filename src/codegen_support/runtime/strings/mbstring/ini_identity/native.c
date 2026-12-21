@@ -232,7 +232,9 @@ int mb_test_native(void *const *callbacks) {
     mb_test_free(early);
     mb_test_free(source);
     mb_test_reset();
-    CHECK(live == 0 && offset == 0 && ((one_fn)functions[2])(identity) == 1);
+    CHECK(live == 0);
+    CHECK(offset == 0);
+    CHECK(((one_fn)functions[2])(identity) == 1);
     CHECK(((one_fn)functions[2])(other) == 1);
     activate();
     char input[] = "ASCII";

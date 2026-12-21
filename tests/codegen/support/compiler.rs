@@ -838,11 +838,24 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // reachable template has become an ordinary monomorphic declaration before lowering. A
     // plain `check_with_target` here would leave templates in the program and hand the backend
     // a call to a function that does not exist.
-    let (resolved, mut check_result) =
-        elephc::generics::monomorphize(resolved, |program, bounds| {
+    // Mirrors `pipeline::compile`: a diagnostic of an inlined literal eval fragment is compiled as
+    // the throw php performs when that statement runs, and the program is checked again.
+    let mut resolved = resolved;
+    let (resolved, mut check_result) = loop {
+        match elephc::generics::monomorphize_recovering(resolved, |program, bounds| {
             elephc::types::check_with_target_and_bounds(program, target(), bounds)
-        })
-        .expect("type check failed");
+        }) {
+            Ok(checked) => break checked,
+            Err((Some(mut refused), error)) => {
+                if elephc::literal_eval_inline::contain_in_program(&mut refused, &error) {
+                    resolved = refused;
+                    continue;
+                }
+                panic!("type check failed: {error:?}");
+            }
+            Err((None, error)) => panic!("type check failed: {error:?}"),
+        }
+    };
     // Mirrors `pipeline::compile`: the URI prelude keeps a wider internal `mixed` contract
     // for nullable/runtime-checked parameters, while reflection reports php-src's declared
     // `?Uri\...` types.
@@ -1091,6 +1104,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     );
     drop(codegen_phase);
     let mut runtime_features = ir_module.required_runtime_features;
+    runtime_features.heap_debug = heap_debug;
     if let Ok(output) = &generated_user_asm {
         runtime_features.handler_state |= output.handler_state;
         runtime_features.object_clone |= output.object_clone;

@@ -64,6 +64,10 @@ pub struct RuntimeFeatures {
     /// tail-call `elephc_web_write` (a symbol only linked into `--web` binaries).
     /// Non-web runtimes must leave this false so they never reference that symbol.
     pub web: bool,
+    /// True when the program is built with `--heap-debug`: only then do the refcount helpers
+    /// carry their live-block validation. Driven by the CLI, like `web`, so the runtime cache
+    /// keeps debug and non-debug runtime objects distinct.
+    pub heap_debug: bool,
     /// True when non-literal constant or enum queries need no-interpreter tables.
     pub const_introspection: bool,
     /// True when non-literal class/interface/trait queries need no-interpreter tables.
@@ -222,13 +226,14 @@ impl RuntimeFeatures {
             | ((self.pgsql_legacy_resources as u64) << 27)
             | ((self.ffi as u64) << 28)
             | ((self.mb_case as u64) << 29)
+            | ((self.heap_debug as u64) << 30)
     }
 
     /// Number of feature bits `cache_key_bits` packs, which is also the number of fields.
     ///
     /// `runtime_cache::identity` puts the relocation and library-boundary modes in bits 62/63,
     /// so appending features here stays free until bit 62.
-    pub const CACHE_KEY_BIT_COUNT: u32 = 30;
+    pub const CACHE_KEY_BIT_COUNT: u32 = 31;
 
     /// Returns one variant per field, each with exactly that field set and every other clear.
     ///
@@ -279,6 +284,7 @@ impl RuntimeFeatures {
             ("pgsql_legacy_resources", Self { pgsql_legacy_resources: true, ..Self::none() }),
             ("ffi", Self { ffi: true, ..Self::none() }),
             ("mb_case", Self { mb_case: true, ..Self::none() }),
+            ("heap_debug", Self { heap_debug: true, ..Self::none() }),
         ]
     }
 
@@ -295,6 +301,7 @@ impl RuntimeFeatures {
             eval_bridge: false,
             eval_scope: false,
             web: false,
+            heap_debug: false,
             const_introspection: false,
             class_introspection: false,
             class_relation_introspection: false,
@@ -332,6 +339,7 @@ impl RuntimeFeatures {
             eval_bridge: true,
             eval_scope: true,
             web: true,
+            heap_debug: true,
             const_introspection: true,
             class_introspection: true,
             class_relation_introspection: true,
@@ -1834,6 +1842,7 @@ mod tests {
                 LinkRequirement::SystemLibrary("bz2".to_string()),
                 LinkRequirement::Bridge("elephc_magician"),
                 LinkRequirement::Bridge("elephc_bcmath"),
+                LinkRequirement::Bridge("elephc_random"),
                 LinkRequirement::Bridge("elephc_mbstring")
             ]
         );

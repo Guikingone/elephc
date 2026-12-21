@@ -305,6 +305,14 @@ pub(crate) fn lower_fprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction) -
         Arch::X86_64 => 1,
     };
     super::super::strings::load_optional_sprintf_eval_context(ctx, context_arg)?;
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("mov x4, #2");                              // mode 2: fprintf() counts the stream among the leading parameters
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("mov ecx, 2");                              // mode 2: fprintf() counts the stream among the leading parameters
+        }
+    }
     abi::emit_call_label(ctx.emitter, "__rt_sprintf");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {

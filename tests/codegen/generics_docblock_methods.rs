@@ -357,7 +357,8 @@ fn assert_bound_docblock_unread(doc: &str) {
 #[test]
 fn test_docblock_method_templates_example_runs_in_both_modes() {
     let source = include_str!("../../examples/generics-docblock/main.php");
-    let expected = "42|hi|ok\n7|ab\n42|21\n10|x\n7|seven\n8|EIGHT\ndefault|Box|Box|Pair|same\n";
+    // `php -n examples/generics-docblock/main.php` prints exactly this, line for line.
+    let expected = "42|hi|ok\n7|ab\n42|21\n10|x\n8|EIGHT\n3|2\n7|seven|ok\n3|a\n8|eight\nIdentity|true\ndefault|Box|Box|Pair|same\n";
     for flags in [&[][..], &["--strict-php"][..]] {
         assert_eq!(compile_cli_file_and_run_with_flags(source, flags), expected, "{flags:?}");
     }

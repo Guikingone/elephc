@@ -98,6 +98,9 @@ pub(super) struct MethodWorklist {
     /// Hashes of the names the last pass moved, or `None` to walk everything.
     moved: Option<HashSet<u64>>,
     kept_any: bool,
+    /// Bodies the next pass must walk although no member they name moved: the ones a larger
+    /// guard seed or new exception summaries can change. Each leaves the set when walked.
+    forced: HashSet<Unit>,
 }
 
 impl MethodWorklist {
@@ -105,6 +108,9 @@ impl MethodWorklist {
     pub(super) fn kept_result(&mut self, unit: Unit, method_key: &str) -> Option<&MethodResult> {
         let moved = self.moved.as_ref()?;
         let result = self.results.get(&unit)?;
+        if self.forced.contains(&unit) {
+            return None;
+        }
         if moved.contains(&token_hash(method_key)) || !moved.is_disjoint(&result.tokens) {
             return None;
         }
@@ -122,6 +128,7 @@ impl MethodWorklist {
         tolerated: Vec<CompileError>,
         probes: crate::optimize::BodyProbes,
     ) {
+        self.forced.remove(&unit);
         let tokens = match self.results.remove(&unit) {
             Some(previous) => previous.tokens,
             None => {
@@ -194,6 +201,19 @@ impl MethodWorklist {
             .filter(|(_, result)| result.probes.depends_on(added, summaries_moved))
             .map(|(unit, _)| *unit)
             .collect()
+    }
+
+    /// Makes the next pass walk exactly `units` and keep every other body that nothing moved.
+    ///
+    /// `moved` becomes the empty set (a pass that keeps bodies), so a worklist that has no
+    /// result yet, or that was told to walk everything, still walks everything.
+    pub(super) fn force_only(&mut self, units: HashSet<Unit>) {
+        if self.results.is_empty() {
+            return;
+        }
+        self.moved = Some(HashSet::default());
+        self.kept_any = false;
+        self.forced = units;
     }
 
     /// How many bodies the worklist holds a result for.

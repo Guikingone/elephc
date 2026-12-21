@@ -224,7 +224,25 @@ fn dispatch(
             let dynamic = dynamic_slot(info, &class, property);
             if append_value.is_some() && (dynamic || hashed) {
                 special.insert(class.clone(), !dynamic);
-                Some(format!("class|{class}"))
+                // The arm's code depends on the hash cell's offset (the class's property count),
+                // on whether creation is reported at all, and on a readonly-hydrating class
+                // refusing the creation under its own name. The notice of a reporting class
+                // names the receiver's runtime class, so classes that agree on those facts run
+                // ONE arm: Symfony has ~2 200 classes and ~40 layouts, and an arm per class
+                // repeated the 112-line fetch 2 200 times per site.
+                let slots = if crate::types::checker::builtin_stdclass::is_stdclass(&class) {
+                    0
+                } else {
+                    info.properties.len()
+                };
+                let reported = info.dynamic_property_creation_is_deprecated()
+                    || elephc_builtin_contract::lookup_class(&class)
+                        .is_some_and(|contract| contract.dynamic_properties_deprecated);
+                if info.readonly_hydration_storage() {
+                    Some(format!("class|{class}"))
+                } else {
+                    Some(format!("hash|{slots}|{reported}|{}", !dynamic))
+                }
             } else {
                 Some("magic-bare".to_string())
             }

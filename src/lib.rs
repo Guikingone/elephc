@@ -311,6 +311,8 @@ pub mod computed_include;
 pub(crate) mod project_monitoring;
 /// `elephc repl`: an eval-backed PHP session from a cached native host.
 pub(crate) mod repl;
+/// Per-user cache directory vetting and exclusive cache-file writes.
+pub(crate) mod private_cache;
 /// The cached runtime object linked beside generated user code.
 pub(crate) mod runtime_cache;
 /// The v2 JSON source map for generated assembly.

@@ -884,7 +884,29 @@ fn wrapper_lowers_as_checked_call(name: &str, sig: &FunctionSig) -> bool {
 }
 
 /// Builds the EIR body for a PHP-ABI wrapper around a builtin or extern call.
+///
+/// A builtin wrapper that does not report its contract deprecation (the eval bridge's, whose
+/// interpreter reports it before binding the arguments) is lowered with deprecations silenced:
+/// a wrapper whose body is a forwarding call lowered through the ordinary call path
+/// (`assert_options()`, the GMP and proc homes, the checked callables) would otherwise
+/// report it a second time from that inner call.
 fn build_runtime_call_wrapper_function(
+    data: WrapperData<'_>,
+    label: &str,
+    name: &str,
+    sig: &FunctionSig,
+    kind: RuntimeCallWrapperKind,
+) -> Result<Function> {
+    if matches!(kind, RuntimeCallWrapperKind::Builtin { reports_deprecation: false, .. }) {
+        return crate::ir_lower::with_constant_deprecations_suppressed(|| {
+            build_runtime_call_wrapper_function_body(data, label, name, sig, kind)
+        });
+    }
+    build_runtime_call_wrapper_function_body(data, label, name, sig, kind)
+}
+
+/// Lowers one wrapper body; see [`build_runtime_call_wrapper_function`] for the deprecation guard.
+fn build_runtime_call_wrapper_function_body(
     mut data: WrapperData<'_>,
     label: &str,
     name: &str,
@@ -2040,15 +2062,16 @@ mod tests {
             assert!(deprecated.contains(&name), "{name} is not a deprecated registry builtin");
         }
         let raises = |wrapper: &Function| {
-            wrapper.instructions.iter().any(|inst| {
+            wrapper.instructions.iter().filter(|inst| {
                 inst.op == Op::CoreBuiltin
                     && inst.immediate
                         == Some(Immediate::I64(crate::ir::CoreBuiltinOp::BuiltinDeprecated.as_i64()))
-            })
+            }).count()
         };
         for name in deprecated {
             let sig = crate::builtins::registry::first_class_callable_sig(name).unwrap();
-            for reports_deprecation in [true, false] {
+            let mut counts = [0usize; 2];
+            for (slot, reports_deprecation) in [false, true].into_iter().enumerate() {
                 let mut module = crate::ir::Module::new(crate::codegen::platform::Target::parse("linux-x86_64").unwrap());
                 let wrapper = build_runtime_call_wrapper_function(
                     WrapperData::Owned(&mut module),
@@ -2058,8 +2081,14 @@ mod tests {
                     RuntimeCallWrapperKind::Builtin { strict_php: false, reports_deprecation },
                 )
                 .unwrap();
-                assert_eq!(raises(&wrapper), reports_deprecation, "{name}");
+                counts[slot] = raises(&wrapper);
             }
+            // The eval-bridge variant never reports: Magician does. The reporting variant raises
+            // the contract deprecation once per forwarding call it contains; `assert_options()`
+            // forwards through two arms (`$value` omitted / given), exactly one of which runs.
+            let arms = if name == "assert_options" { 2 } else { 1 };
+            assert_eq!(counts[0], 0, "{name}: the eval-bridge wrapper must not report");
+            assert_eq!(counts[1], arms, "{name}: the reporting wrapper raises its contract deprecation per arm");
         }
         crate::codegen_support::set_compile_profile(previous.0, previous.1);
     }

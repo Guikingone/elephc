@@ -125,6 +125,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     strings::emit_strcmp(emitter);
     strings::emit_strcasecmp(emitter);
     strings::emit_name_list_find_ci(emitter);
+    strings::emit_name_list_find_hashed(emitter);
     strings::emit_name_list_entry(emitter);
     strings::emit_strnatcmp(emitter);
     strings::emit_strncmp(emitter);

@@ -592,8 +592,16 @@ pub(super) fn root_user_call_operands(
             // and the original EIR owner must also retire when the callee throws.
             continue;
         }
+        // A fresh transient string (concat/interpolation result) keeps the claim path even when
+        // the callee owns its `string` parameter's return reference: the claim retags the block
+        // without copying it and the post-call release is decided against the result, where the
+        // generic independent-owner path would persist (copy) it just to root it.
+        let transient_string_arg = ctx.builder.value_php_type(*operand).codegen_repr() == PhpType::Str
+            && ctx.builder.value_defining_instruction(*operand)
+                .is_some_and(crate::ir::Instruction::creates_transient_string);
         if !independent_result
-            && !signature.is_some_and(|sig| sig.returned_parameter_has_independent_owner(index))
+            && (transient_string_arg
+                || !signature.is_some_and(|sig| sig.returned_parameter_has_independent_owner(index)))
         {
             // An alias-returning callee may hand this exact argument back to the caller.
             // A selected string byte still needs real storage before that transfer, because
@@ -913,7 +921,7 @@ pub(super) fn take_published_container(
 }
 
 /// Stabilizes a receiver before arguments can replace the storage that lent its value.
-pub(super) fn root_method_receiver(
+pub(crate) fn root_method_receiver(
     ctx: &mut LoweringContext<'_, '_>,
     value: LoweredValue,
     span: Span,

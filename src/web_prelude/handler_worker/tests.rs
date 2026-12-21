@@ -38,7 +38,7 @@ fn prologue_lands_on_implementors_only() {
     let spec = HandlerSpec::parse("Vendor\\Contracts\\RunnerInterface::run");
     program.extend(declarations(false, &spec));
     let resolved = crate::name_resolver::resolve(program).expect("resolves");
-    let rewritten = intercept_calls(resolved, &spec);
+    let rewritten = intercept_calls(resolved, &spec).expect("intercepts");
     let mut guarded = Vec::new();
     walk_nodes(&rewritten, &mut |node| {
         if let Node::Stmt(Stmt { kind: StmtKind::ClassDecl { name, methods, .. }, .. }) = node {
@@ -59,5 +59,5 @@ fn prologue_lands_on_implementors_only() {
 fn rewrite_needs_the_injected_declarations() {
     let program = parse("<?php class A { public function run(): int { return 1; } }");
     let before = format!("{:?}", program.len());
-    assert_eq!(format!("{:?}", intercept_calls(program, &HandlerSpec::parse("X::run")).len()), before);
+    assert_eq!(format!("{:?}", intercept_calls(program, &HandlerSpec::parse("X::run")).expect("intercepts").len()), before);
 }

@@ -15,7 +15,9 @@
 //!   descriptor (0 without a constructor), class id, property-hash offset (0 for none), flags
 //!   (bit 0: allocating defaults left to the property-init thunk; bit 1: abstract; bit 2: enum;
 //!   bit 3: Throwable, whose creation site the tail writes for THIS `new`), padding.
-//! - `__rt_dynamic_new_lookup` finds the record by case-insensitive name. The tail allocates
+//! - `__rt_dynamic_new_lookup` finds the record by case-insensitive name through an open-addressed
+//!   index of FNV hashes that precedes the records in the table (the first record of a name that
+//!   repeats wins, as the linear scan answered). The tail allocates
 //!   from the template (`__rt_object_new_template`), creates the property hash when the class has
 //!   one, runs the property-init thunk for the allocating defaults, and then constructs through the
 //!   generic uniform invoker with the site's argument container, exactly as the per-class arm did
@@ -139,29 +141,48 @@ pub(super) fn build_table(
             DataWord::U64(constructor_arity_word(ctx, &candidate.class_name)),
         ]);
     }
-    Ok(ctx.data.add_words(words))
+    // The index precedes the records: `__rt_dynamic_new_lookup` hashes the name instead of
+    // scanning every record (a Symfony app has ~2 200 of them).
+    let names: Vec<&str> = table_candidates.iter().map(|candidate| candidate.class_name.as_str()).collect();
+    let mut table = crate::codegen_support::object_template::dynamic_new_index_words(&names)
+        .into_iter()
+        .map(DataWord::U64)
+        .collect::<Vec<_>>();
+    table.extend(words);
+    Ok(ctx.data.add_words(table))
 }
 
 /// The record's last word, what a site that knows its argument count checks before constructing:
 /// bits 0-15 the constructor's required parameters, bits 16-31 its regular parameters, bit 32 a
-/// variadic tail, bit 33 an internal class (php words its refusal differently). Zero without a
-/// constructor, which takes any count.
+/// variadic tail, bit 33 an internal constructor (php words its refusal differently), bit 34 a
+/// builtin constructor that refuses surplus arguments, bits 40-63 the class id of the class that
+/// DECLARES the constructor (php names that class in the refusal, not the instantiated subclass).
+/// Zero without a constructor, which takes any count.
 fn constructor_arity_word(ctx: &FunctionContext<'_>, class_name: &str) -> u64 {
-    let class_info = ctx.module.class_infos.get(class_name);
-    let Some(constructor) = class_info.and_then(|info| info.methods.get(&php_symbol_key("__construct")))
-    else {
+    let classes = &ctx.module.class_infos;
+    let key = php_symbol_key("__construct");
+    let Some((owner_name, owner_info)) = crate::types::constructor_owner(classes, class_name) else {
         return 0;
     };
+    let Some(constructor) = owner_info.methods.get(&key) else {
+        return 0;
+    };
+    let declaring_name = owner_info.method_impl_classes.get(&key).map_or(owner_name, String::as_str);
+    let declaring = classes.get(declaring_name);
     let regular = crate::types::call_args::regular_param_count(constructor);
     let required = constructor.defaults.iter().take(regular).filter(|default| default.is_none()).count();
     // A class the compiler injects as PHP-internal (SPL, intl, ...) words its refusal like php's
     // internal classes, whether or not the fixed builtin list below names it.
-    let internal = class_info.is_some_and(|info| info.is_internal)
-        || super::dynamic_mixed_candidates::known_dynamic_new_builtin_class_names().contains(&class_name);
+    let internal = declaring.is_some_and(|info| info.is_internal)
+        || super::dynamic_mixed_candidates::known_dynamic_new_builtin_class_names().contains(&declaring_name);
+    let refuses_surplus = constructor.variadic.is_none()
+        && super::dynamic_mixed_candidates::constructor_is_builtin(classes, owner_name);
     (required.min(0xffff) as u64)
         | ((regular.min(0xffff) as u64) << 16)
         | (u64::from(constructor.variadic.is_some()) << 32)
         | (u64::from(internal) << 33)
+        | (u64::from(refuses_surplus) << 34)
+        | ((declaring.map_or(0, |info| info.class_id) & 0xff_ffff) << 40)
 }
 
 /// The shared refusal of a site passing a table class fewer arguments than its constructor needs.
@@ -212,17 +233,46 @@ pub(in crate::codegen) fn emit_too_few_routine(
         abi::emit_load_from_address(emitter, right_len, scratch, offset + 8);
         abi::emit_call_label(emitter, "__rt_concat");
     };
+    // The name of the class that DECLARES the constructor, from the class id in the arity word's
+    // top bits and the dense class-name table (`{pointer, length}` rows indexed by class id).
+    let put_owner = |emitter: &mut Emitter| {
+        let word = abi::secondary_scratch_reg(emitter);
+        abi::emit_load_temporary_stack_slot(emitter, scratch, RECORD);
+        abi::emit_load_from_address(emitter, word, scratch, 56);
+        match emitter.target.arch {
+            Arch::AArch64 => {
+                emitter.instruction(&format!("lsr {word}, {word}, #40"));       // the declaring class id
+                emitter.instruction(&format!("lsl {word}, {word}, #4"));        // scaled to its 16-byte name row
+            }
+            Arch::X86_64 => {
+                emitter.instruction(&format!("shr {word}, 40"));                // the declaring class id
+                emitter.instruction(&format!("shl {word}, 4"));                 // scaled to its 16-byte name row
+            }
+        }
+        abi::emit_symbol_address(emitter, scratch, "_class_name_entries");
+        match emitter.target.arch {
+            Arch::AArch64 => emitter.instruction(&format!("add {scratch}, {scratch}, {word}")), // the name row
+            Arch::X86_64 => emitter.instruction(&format!("add {scratch}, {word}")), // the name row
+        }
+        abi::emit_load_from_address(emitter, right_ptr, scratch, 0);
+        abi::emit_load_from_address(emitter, right_len, scratch, 8);
+        abi::emit_call_label(emitter, "__rt_concat");
+    };
     // An integer the frame word at `slot` points at (`offset` inside it), masked to 16 bits when asked.
-    let put_int = |emitter: &mut Emitter, slot: usize, offset: usize, low16: bool| {
+    let put_int = |emitter: &mut Emitter, slot: usize, offset: usize, field: u8| {
         abi::emit_store_to_sp(emitter, acc_ptr, ACC);
         abi::emit_store_to_sp(emitter, acc_len, ACC + 8);
         abi::emit_load_temporary_stack_slot(emitter, scratch, slot);
         abi::emit_load_from_address(emitter, int_reg, scratch, offset);
-        if low16 {
-            match emitter.target.arch {
-                Arch::AArch64 => emitter.instruction(&format!("and {int_reg}, {int_reg}, #0xffff")), // required parameters
-                Arch::X86_64 => emitter.instruction(&format!("and {int_reg}, 0xffff")), // required parameters
+        match (field, emitter.target.arch) {
+            (1, Arch::AArch64) => emitter.instruction(&format!("and {int_reg}, {int_reg}, #0xffff")), // required parameters
+            (1, Arch::X86_64) => emitter.instruction(&format!("and {int_reg}, 0xffff")), // required parameters
+            (2, Arch::AArch64) => emitter.instruction(&format!("ubfx {int_reg}, {int_reg}, #16, #16")), // regular parameters
+            (2, Arch::X86_64) => {
+                emitter.instruction(&format!("shr {int_reg}, 16"));             // regular parameters ...
+                emitter.instruction(&format!("and {int_reg}, 0xffff"));         // ... in the low bits
             }
+            _ => {}
         }
         abi::emit_call_label(emitter, "__rt_itoa");
         abi::emit_reg_move(emitter, right_ptr, acc_ptr);
@@ -269,13 +319,13 @@ pub(in crate::codegen) fn emit_too_few_routine(
     let exact = format!("{TOO_FEW_ROUTINE}_user_exact");
     let bound_done = format!("{TOO_FEW_ROUTINE}_user_bound_done");
     start(emitter, data, "Too few arguments to function ");
-    put_pointed(emitter, RECORD, 0);
+    put_owner(emitter);
     put_static(emitter, data, "::__construct(), ");
-    put_int(emitter, SITE, 24, false);
+    put_int(emitter, SITE, 24, 0);
     put_static(emitter, data, " passed in ");
     put_pointed(emitter, SITE, 0);
     put_static(emitter, data, " on line ");
-    put_int(emitter, SITE, 16, false);
+    put_int(emitter, SITE, 16, 0);
     abi::emit_store_to_sp(emitter, acc_ptr, ACC);
     abi::emit_store_to_sp(emitter, acc_len, ACC + 8);
     branch_exact(emitter, &exact);
@@ -288,60 +338,103 @@ pub(in crate::codegen) fn emit_too_few_routine(
     abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
     put_static(emitter, data, " and exactly ");
     emitter.label(&bound_done);
-    put_int(emitter, RECORD, 56, true);
+    put_int(emitter, RECORD, 56, 1);
     put_static(emitter, data, " expected");
     let throw = format!("{TOO_FEW_ROUTINE}_throw");
     abi::emit_jump(emitter, &throw);
     // -- internal class --
+    // Too many arguments (a builtin constructor refuses surplus ones) is told apart from too few by
+    // the site's count against the regular parameters: a refusal below the required count never
+    // exceeds them.
     emitter.label(&internal);
-    let internal_exact = format!("{TOO_FEW_ROUTINE}_internal_exact");
-    let internal_bound_done = format!("{TOO_FEW_ROUTINE}_internal_bound_done");
-    start(emitter, data, "");
-    put_pointed(emitter, RECORD, 0);
-    put_static(emitter, data, "::__construct() expects ");
-    abi::emit_store_to_sp(emitter, acc_ptr, ACC);
-    abi::emit_store_to_sp(emitter, acc_len, ACC + 8);
-    branch_exact(emitter, &internal_exact);
-    abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
-    abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
-    put_static(emitter, data, "at least ");
-    abi::emit_jump(emitter, &internal_bound_done);
-    emitter.label(&internal_exact);
-    abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
-    abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
-    put_static(emitter, data, "exactly ");
-    emitter.label(&internal_bound_done);
-    put_int(emitter, RECORD, 56, true);
-    // `argument` or `arguments`, by the required count.
-    let plural = format!("{TOO_FEW_ROUTINE}_plural");
-    let noun_done = format!("{TOO_FEW_ROUTINE}_noun_done");
-    abi::emit_store_to_sp(emitter, acc_ptr, ACC);
-    abi::emit_store_to_sp(emitter, acc_len, ACC + 8);
+    let many = format!("{TOO_FEW_ROUTINE}_many");
     abi::emit_load_temporary_stack_slot(emitter, scratch, RECORD);
     abi::emit_load_from_address(emitter, word, scratch, 56);
     match target.arch {
-        Arch::AArch64 => {
-            emitter.instruction(&format!("and {word}, {word}, #0xffff"));       // required parameters
-            emitter.instruction(&format!("cmp {word}, #1"));                    // exactly one?
-            emitter.instruction(&format!("b.ne {plural}"));                     // otherwise plural
-        }
+        Arch::AArch64 => emitter.instruction(&format!("ubfx {word}, {word}, #16, #16")), // regular parameters
         Arch::X86_64 => {
-            emitter.instruction(&format!("and {word}, 0xffff"));                // required parameters
-            emitter.instruction(&format!("cmp {word}, 1"));                     // exactly one?
-            emitter.instruction(&format!("jne {plural}"));                      // otherwise plural
+            emitter.instruction(&format!("shr {word}, 16"));                    // regular parameters ...
+            emitter.instruction(&format!("and {word}, 0xffff"));                // ... in the low bits
         }
     }
-    abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
-    abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
-    put_static(emitter, data, " argument, ");
-    abi::emit_jump(emitter, &noun_done);
-    emitter.label(&plural);
-    abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
-    abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
-    put_static(emitter, data, " arguments, ");
-    emitter.label(&noun_done);
-    put_int(emitter, SITE, 24, false);
-    put_static(emitter, data, " given");
+    abi::emit_load_temporary_stack_slot(emitter, scratch, SITE);
+    abi::emit_load_from_address(emitter, int_reg, scratch, 24);
+    match target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cmp {int_reg}, {word}"));             // the site's count against the regular parameters
+            emitter.instruction(&format!("b.hi {many}"));                       // surplus arguments
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("cmp {int_reg}, {word}"));             // the site's count against the regular parameters
+            emitter.instruction(&format!("ja {many}"));                         // surplus arguments
+        }
+    }
+    for too_many in [false, true] {
+        let tag = if too_many { "many" } else { "few" };
+        if too_many {
+            emitter.label(&many);
+        }
+        let internal_exact = format!("{TOO_FEW_ROUTINE}_internal_exact_{tag}");
+        let internal_bound_done = format!("{TOO_FEW_ROUTINE}_internal_bound_done_{tag}");
+        start(emitter, data, "");
+        put_owner(emitter);
+        put_static(emitter, data, "::__construct() expects ");
+        abi::emit_store_to_sp(emitter, acc_ptr, ACC);
+        abi::emit_store_to_sp(emitter, acc_len, ACC + 8);
+        branch_exact(emitter, &internal_exact);
+        abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
+        abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
+        put_static(emitter, data, if too_many { "at most " } else { "at least " });
+        abi::emit_jump(emitter, &internal_bound_done);
+        emitter.label(&internal_exact);
+        abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
+        abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
+        put_static(emitter, data, "exactly ");
+        emitter.label(&internal_bound_done);
+        // The bound is the required count for too few, the regular count for too many.
+        let field = if too_many { 2 } else { 1 };
+        put_int(emitter, RECORD, 56, field);
+        // `argument` or `arguments`, by the bound.
+        let plural = format!("{TOO_FEW_ROUTINE}_plural_{tag}");
+        let noun_done = format!("{TOO_FEW_ROUTINE}_noun_done_{tag}");
+        abi::emit_store_to_sp(emitter, acc_ptr, ACC);
+        abi::emit_store_to_sp(emitter, acc_len, ACC + 8);
+        abi::emit_load_temporary_stack_slot(emitter, scratch, RECORD);
+        abi::emit_load_from_address(emitter, word, scratch, 56);
+        match (target.arch, too_many) {
+            (Arch::AArch64, false) => emitter.instruction(&format!("and {word}, {word}, #0xffff")), // required parameters
+            (Arch::AArch64, true) => emitter.instruction(&format!("ubfx {word}, {word}, #16, #16")), // regular parameters
+            (Arch::X86_64, false) => emitter.instruction(&format!("and {word}, 0xffff")), // required parameters
+            (Arch::X86_64, true) => {
+                emitter.instruction(&format!("shr {word}, 16"));                // regular parameters ...
+                emitter.instruction(&format!("and {word}, 0xffff"));            // ... in the low bits
+            }
+        }
+        match target.arch {
+            Arch::AArch64 => {
+                emitter.instruction(&format!("cmp {word}, #1"));                // exactly one?
+                emitter.instruction(&format!("b.ne {plural}"));                 // otherwise plural
+            }
+            Arch::X86_64 => {
+                emitter.instruction(&format!("cmp {word}, 1"));                 // exactly one?
+                emitter.instruction(&format!("jne {plural}"));                  // otherwise plural
+            }
+        }
+        abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
+        abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
+        put_static(emitter, data, " argument, ");
+        abi::emit_jump(emitter, &noun_done);
+        emitter.label(&plural);
+        abi::emit_load_temporary_stack_slot(emitter, acc_ptr, ACC);
+        abi::emit_load_temporary_stack_slot(emitter, acc_len, ACC + 8);
+        put_static(emitter, data, " arguments, ");
+        emitter.label(&noun_done);
+        put_int(emitter, SITE, 24, 0);
+        put_static(emitter, data, " given");
+        if !too_many {
+            abi::emit_jump(emitter, &throw);
+        }
+    }
     // -- throw --
     emitter.label(&throw);
     abi::emit_call_label(emitter, "__rt_str_persist");
@@ -360,7 +453,8 @@ pub(super) fn emit_table_lookup(
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(target, 0), 0);
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(target, 1), 8);
     abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(target, 2), table_label);
-    abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 3), count as i64);
+    let mask = crate::codegen_support::object_template::dynamic_new_index_slots(count) - 1;
+    abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 3), mask as i64);
     abi::emit_call_label(ctx.emitter, "__rt_dynamic_new_lookup");
     let miss = ctx.next_label("dynamic_new_table_miss");
     abi::emit_branch_if_int_result_zero(ctx.emitter, &miss);
@@ -392,20 +486,34 @@ pub(super) fn emit_table_tail(
             DataWord::U64(count as u64),
         ]);
         let enough = ctx.next_label("dynamic_new_table_arity_ok");
+        let refuse = ctx.next_label("dynamic_new_table_arity_refused");
         match target.arch {
             Arch::AArch64 => {
                 ctx.emitter.instruction(&format!("ldr x9, [{result_reg}, #56]"));  // the constructor's arity word
-                ctx.emitter.instruction("and x9, x9, #0xffff");                 // its required parameters
-                ctx.emitter.instruction(&format!("cmp x9, #{count}"));          // does this site pass enough?
-                ctx.emitter.instruction(&format!("b.ls {enough}"));             // yes: construct
+                ctx.emitter.instruction("and x10, x9, #0xffff");                // its required parameters
+                ctx.emitter.instruction(&format!("cmp x10, #{count}"));         // does this site pass enough?
+                ctx.emitter.instruction(&format!("b.hi {refuse}"));             // no: too few
+                ctx.emitter.instruction(&format!("tbz x9, #34, {enough}"));     // a constructor that takes any surplus: construct
+                ctx.emitter.instruction("ubfx x10, x9, #16, #16");              // its regular parameters
+                ctx.emitter.instruction(&format!("cmp x10, #{count}"));         // does it accept this many?
+                ctx.emitter.instruction(&format!("b.hs {enough}"));             // yes: construct
             }
             Arch::X86_64 => {
                 ctx.emitter.instruction(&format!("mov r9, QWORD PTR [{result_reg} + 56]")); // the constructor's arity word
-                ctx.emitter.instruction("and r9, 0xffff");                      // its required parameters
-                ctx.emitter.instruction(&format!("cmp r9, {count}"));           // does this site pass enough?
-                ctx.emitter.instruction(&format!("jbe {enough}"));              // yes: construct
+                ctx.emitter.instruction("mov r10, r9");                         // a copy to mask
+                ctx.emitter.instruction("and r10, 0xffff");                     // its required parameters
+                ctx.emitter.instruction(&format!("cmp r10, {count}"));          // does this site pass enough?
+                ctx.emitter.instruction(&format!("ja {refuse}"));               // no: too few
+                ctx.emitter.instruction("bt r9, 34");                           // does it refuse surplus arguments?
+                ctx.emitter.instruction(&format!("jnc {enough}"));              // no: construct
+                ctx.emitter.instruction("mov r10, r9");                         // a copy to shift
+                ctx.emitter.instruction("shr r10, 16");                         // its regular parameters ...
+                ctx.emitter.instruction("and r10, 0xffff");                     // ... in the low bits
+                ctx.emitter.instruction(&format!("cmp r10, {count}"));          // does it accept this many?
+                ctx.emitter.instruction(&format!("jae {enough}"));              // yes: construct
             }
         }
+        ctx.emitter.label(&refuse);
         abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(target, 0), result_reg);
         abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(target, 1), &site);
         abi::emit_call_label(ctx.emitter, TOO_FEW_ROUTINE);
@@ -644,19 +752,18 @@ fn emit_table_constructor_call(
     let receiver_ty = PhpType::Object(String::new());
     let result_reg = abi::int_result_reg(ctx.emitter).to_string();
     let descriptor_reg = abi::nested_call_reg(ctx.emitter).to_string();
-    let total_bytes = callable_descriptor::CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET + 16;
-    abi::emit_load_temporary_stack_slot(ctx.emitter, &result_reg, object_stack_offset);
-    abi::emit_incref_if_refcounted(ctx.emitter, &receiver_ty);
-    abi::emit_push_reg(ctx.emitter, &result_reg);
-    abi::emit_load_int_immediate(ctx.emitter, &result_reg, total_bytes as i64);
-    abi::emit_call_label(ctx.emitter, "__rt_heap_alloc");
-    ctx.emitter
-        .instruction(&format!("mov {}, {}", descriptor_reg, result_reg)); // preserve the runtime constructor descriptor while copying its header
+    // The runtime descriptor never outlives the call: it lives on the caller's frame, borrows the
+    // receiver the unconstructed-object guard already owns (no retain, no release), and is passed
+    // to the borrowing invoker entry, so the call costs no heap allocation, no descriptor release
+    // and no extra receiver reference count.
+    let total_bytes = (callable_descriptor::CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET + 16 + 15) & !15;
+    abi::emit_reserve_temporary_stack(ctx.emitter, total_bytes);
+    abi::emit_temporary_stack_address(ctx.emitter, &descriptor_reg, 0);
     let source_reg = abi::symbol_scratch_reg(ctx.emitter).to_string();
-    abi::emit_load_temporary_stack_slot(ctx.emitter, &source_reg, record_stack_offset + 16);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, &source_reg, record_stack_offset + total_bytes);
     abi::emit_load_from_address(ctx.emitter, &source_reg, &source_reg, 24);
     callable_descriptor::emit_copy_descriptor_template_to_runtime(ctx.emitter, &descriptor_reg, &source_reg);
-    abi::emit_pop_reg(ctx.emitter, &result_reg);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, &result_reg, object_stack_offset + total_bytes);
     callable_descriptor::emit_store_current_result_to_runtime_capture(
         ctx.emitter,
         &descriptor_reg,
@@ -668,9 +775,10 @@ fn emit_table_constructor_call(
         &descriptor_reg,
         arg_container,
         "dynamic_constructor",
-        true,
+        false,
         true,
     )?;
+    abi::emit_release_temporary_stack(ctx.emitter, total_bytes);
     abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
     Ok(())
 }
@@ -709,8 +817,12 @@ pub(super) fn too_few_message(
     }
     let regular = ((word >> 16) & 0xffff) as usize;
     let exact = required == regular;
+    let key = php_symbol_key("__construct");
+    let declaring = crate::types::constructor_owner(&ctx.module.class_infos, class_name)
+        .map(|(owner, info)| info.method_impl_classes.get(&key).map_or(owner, String::as_str))
+        .unwrap_or(class_name);
     let (file, line) = site_location(ctx, inst);
     Some(super::dynamic_mixed_candidates::too_few_arguments_message(
-        &ctx.module.class_infos, class_name, &file, line, count, required, exact,
+        &ctx.module.class_infos, declaring, &file, line, count, required, exact,
     ))
 }

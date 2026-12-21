@@ -61,6 +61,7 @@ echo $g->valid() ? "T" : "F";
 /// `::class` expression without exhausting its coroutine stack.
 #[test]
 fn test_generator_eval_qualified_class_name_uses_sufficient_coroutine_stack() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class GeneratorEvalClassName {}

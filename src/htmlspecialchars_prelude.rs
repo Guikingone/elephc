@@ -161,18 +161,9 @@ fn double_encode_fn() -> Stmt {
         .build()
 }
 
-/// Builds `__elephc_html_entity_is_kept(string $body, int $flags): bool`, php-src's
-/// `process_numeric_entity` / `process_named_entity_html` over the doctype's name table.
-fn entity_is_kept_fn() -> Stmt {
-    use elephc_builtin_contract::html_entities::{HTML401_ENTITY_NAMES, XML1_ENTITY_NAMES};
-    let doctype_is = |value: i64| {
-        e_binop(
-            e_binop(e_var("flags"), BinOp::BitAnd, e_int(48)),
-            BinOp::StrictEq,
-            e_int(value),
-        )
-    };
-    let code_point_allowed_xml = e_binop(
+/// php-src's `unicode_cp_is_allowed` for XML 1.0 and XHTML over the variable `$cp`.
+pub(crate) fn code_point_allowed_xml() -> Expr {
+    e_binop(
         e_binop(
             e_binop(
                 e_binop(e_var("cp"), BinOp::GtEq, e_int(0x20)),
@@ -204,7 +195,26 @@ fn entity_is_kept_fn() -> Stmt {
                 e_binop(e_var("cp"), BinOp::StrictNotEq, e_int(0xFFFF)),
             ),
         ),
-    );
+    )
+}
+
+/// php-src's `unicode_cp_is_allowed` for HTML5 over the variable `$cp`.
+pub(crate) fn code_point_allowed_html5() -> Expr {
+    let allowed = code_point_allowed_html5_without_surrogates();
+    // php-src never accepts the UTF-16 surrogates U+D800..U+DFFF.
+    e_binop(
+        allowed,
+        BinOp::And,
+        e_binop(
+            e_binop(e_var("cp"), BinOp::Lt, e_int(0xD800)),
+            BinOp::Or,
+            e_binop(e_var("cp"), BinOp::Gt, e_int(0xDFFF)),
+        ),
+    )
+}
+
+/// The HTML5 rule before the surrogate exclusion.
+fn code_point_allowed_html5_without_surrogates() -> Expr {
     let cp_between = |low: i64, high: i64| {
         e_binop(
             e_binop(e_var("cp"), BinOp::GtEq, e_int(low)),
@@ -215,7 +225,7 @@ fn entity_is_kept_fn() -> Stmt {
     let cp_is = |value: i64| e_binop(e_var("cp"), BinOp::StrictEq, e_int(value));
     // php-src's HTML5 rule: printable ASCII, tab, line feed, form feed, then U+00A0 upward minus
     // the noncharacters (the last two code points of each plane and U+FDD0..U+FDEF).
-    let code_point_allowed_html5 = e_binop(
+    e_binop(
         e_binop(
             cp_between(0x20, 0x7E),
             BinOp::Or,
@@ -243,7 +253,22 @@ fn entity_is_kept_fn() -> Stmt {
                 e_binop(e_var("cp"), BinOp::Gt, e_int(0xFDEF)),
             ),
         ),
-    );
+    )
+}
+
+/// Builds `__elephc_html_entity_is_kept(string $body, int $flags): bool`, php-src's
+/// `process_numeric_entity` / `process_named_entity_html` over the doctype's name table.
+fn entity_is_kept_fn() -> Stmt {
+    use elephc_builtin_contract::html_entities::{HTML401_ENTITY_NAMES, XML1_ENTITY_NAMES};
+    let doctype_is = |value: i64| {
+        e_binop(
+            e_binop(e_var("flags"), BinOp::BitAnd, e_int(48)),
+            BinOp::StrictEq,
+            e_int(value),
+        )
+    };
+    let code_point_allowed_xml = code_point_allowed_xml();
+    let code_point_allowed_html5 = code_point_allowed_html5();
     let numeric = vec![
         s_assign("digits", e_call("substr", vec![e_var("body"), e_int(1)])),
         s_assign(

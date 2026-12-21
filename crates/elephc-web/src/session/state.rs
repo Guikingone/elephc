@@ -17,51 +17,78 @@
 //!
 //! Key details:
 //! - One process per prefork worker, single-threaded: each request runs to
-//!   completion on the worker's one thread, so all process-statics are race-free
-//!   (same invariant as `request_state.rs`).
-//! - All access to `static mut` items goes through raw pointers
-//!   (`core::ptr::addr_of_mut!` / `core::ptr::addr_of!`), never `&mut`/`&`
-//!   references, to stay clear of the `static_mut_refs` lint.
-//! - String returns use per-worker `Option<CString>` statics; the compiler copies
+//!   completion on the worker's one thread, so the scalar `static mut` items are
+//!   race-free (same invariant as `request_state.rs`).
+//! - Every buffer (`CString`, `Vec<u8>`, ...) lives in a `thread_local!` `UnsafeCell`
+//!   and is reached through `tls_ptr`, never `&mut`/`&` references held across calls:
+//!   a thread can only invalidate pointers it was itself handed, which keeps the
+//!   bridge sound when session entry points run on more than one thread
+//!   (`tests/ffi_buffer_hygiene.rs` rejects a `static mut` buffer).
+//! - String returns use per-thread `Option<CString>` cells; the compiler copies
 //!   the bytes immediately after the call, so the buffer only needs to survive
-//!   until the next session C-ABI call.
+//!   until the next session C-ABI call on that thread.
 //! - Statics and helpers here are `pub(super)` so sibling submodules under
 //!   `session` can reach them directly; nothing outside `session` may touch
 //!   them.
 
+use std::cell::UnsafeCell;
 use std::ffi::{c_char, CString};
 use std::sync::OnceLock;
+use std::thread::LocalKey;
+
+/// Raw pointer to a thread-local buffer cell. The cell lives as long as its thread, so a pointer
+/// handed out of it stays valid until that same thread next writes the cell, and no other
+/// thread can invalidate it.
+pub(super) fn tls_ptr<T: 'static>(cell: &'static LocalKey<UnsafeCell<T>>) -> *mut T {
+    cell.with(|cell| cell.get())
+}
 
 // ── Session state (per-worker process statics) ──
 
-/// Session name (cookie name). Default: `"PHPSESSID"`.
-pub(super) static mut SESSION_NAME: Option<CString> = None;
-/// Current session ID. Default: empty (none).
-pub(super) static mut SESSION_ID: Option<CString> = None;
+thread_local! {
+    /// Session name (cookie name). Default: `"PHPSESSID"`.
+    pub(super) static SESSION_NAME: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// Current session ID. Default: empty (none).
+    pub(super) static SESSION_ID: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 /// Session status: 0=disabled, 1=none, 2=active. Default: 1 (PHP_SESSION_NONE).
 pub(super) static mut SESSION_STATUS: i64 = 1;
-/// Session save path. Default: the system temp directory.
-pub(super) static mut SESSION_SAVE_PATH: Option<CString> = None;
-/// Cache limiter string. Default: `"nocache"`.
-pub(super) static mut SESSION_CACHE_LIMITER: Option<CString> = None;
+thread_local! {
+    /// Session save path. Default: the system temp directory.
+    pub(super) static SESSION_SAVE_PATH: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// Cache limiter string. Default: `"nocache"`.
+    pub(super) static SESSION_CACHE_LIMITER: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 /// Cache expire in minutes. Default: 180.
 pub(super) static mut SESSION_CACHE_EXPIRE: i64 = 180;
 /// Cookie lifetime in seconds. Default: 0 (session cookie).
 pub(super) static mut COOKIE_LIFETIME: i64 = 0;
-/// Cookie path. Default: `"/"`.
-pub(super) static mut COOKIE_PATH: Option<CString> = None;
-/// Cookie domain. Default: empty.
-pub(super) static mut COOKIE_DOMAIN: Option<CString> = None;
+thread_local! {
+    /// Cookie path. Default: `"/"`.
+    pub(super) static COOKIE_PATH: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// Cookie domain. Default: empty.
+    pub(super) static COOKIE_DOMAIN: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 /// Cookie secure flag. Default: false.
 pub(super) static mut COOKIE_SECURE: bool = false;
 /// Cookie Partitioned flag. Default: false.
 pub(super) static mut COOKIE_PARTITIONED: bool = false;
 /// Cookie httponly flag. Default: false, matching php-src 8.2 through 8.5.
 pub(super) static mut COOKIE_HTTPONLY: bool = false;
-/// Cookie SameSite attribute. Default: empty.
-pub(super) static mut COOKIE_SAMESITE: Option<CString> = None;
-/// Data snapshot for `session_reset`/`session_abort` (the original file content).
-pub(super) static mut SESSION_SNAPSHOT: Vec<u8> = Vec::new();
+thread_local! {
+    /// Cookie SameSite attribute. Default: empty.
+    pub(super) static COOKIE_SAMESITE: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// Data snapshot for `session_reset`/`session_abort` (the original file content).
+    pub(super) static SESSION_SNAPSHOT: UnsafeCell<Vec<u8>> = const { UnsafeCell::new(Vec::new()) };
+}
 /// Held session-file descriptor (`-1` = none). Kept open with `flock(LOCK_EX)`
 /// between `session_read` and `session_write`/`session_destroy`/`session_abort`.
 pub(super) static mut SESSION_FD: i32 = -1;
@@ -72,9 +99,11 @@ pub(super) static mut SESSION_FD: i32 = -1;
 /// `session_start` rejects a client-supplied ID whose file does not already
 /// exist and mints a fresh one instead (anti session-fixation). Default: 0.
 pub(super) static mut STRICT_MODE: i64 = 0;
-/// Serialize handler name (`session.serialize_handler`): `"php"`,
-/// `"php_serialize"`, or `"php_binary"`. Default: `"php"`.
-pub(super) static mut SERIALIZE_HANDLER: Option<CString> = None;
+thread_local! {
+    /// Serialize handler name (`session.serialize_handler`): `"php"`,
+    /// `"php_serialize"`, or `"php_binary"`. Default: `"php"`.
+    pub(super) static SERIALIZE_HANDLER: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 /// GC invocation probability numerator (`session.gc_probability`). Default: 1.
 pub(super) static mut GC_PROBABILITY: i64 = 1;
 /// GC invocation probability denominator (`session.gc_divisor`). Default: 100.
@@ -99,10 +128,12 @@ pub(super) static mut SID_BITS_PER_CHARACTER: i64 = 4;
 // behaviour they gate (URL-rewriting for `use_trans_sid`, the upload-progress
 // tracker) is owned by later server-side work, not this config layer.
 
-/// Referer-check substring (`session.referer_check`): when non-empty,
-/// `session_start` rejects a cookie-supplied ID whose request `Referer` header
-/// does not contain this substring (anti session-fixation). Default: `""`.
-pub(super) static mut SESSION_REFERER_CHECK: Option<CString> = None;
+thread_local! {
+    /// Referer-check substring (`session.referer_check`): when non-empty,
+    /// `session_start` rejects a cookie-supplied ID whose request `Referer` header
+    /// does not contain this substring (anti session-fixation). Default: `""`.
+    pub(super) static SESSION_REFERER_CHECK: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 /// `session.use_cookies`: accept and emit session cookies. Default: 1.
 pub(super) static mut USE_COOKIES: i64 = 1;
 /// `session.use_only_cookies`: when 1, the session ID is only ever read from
@@ -115,12 +146,16 @@ pub(super) static mut LAZY_WRITE: i64 = 1;
 /// for cookie-less clients. Config storage only; the rewriter lands later.
 /// Default: 0.
 pub(super) static mut USE_TRANS_SID: i64 = 0;
-/// `session.trans_sid_tags`: the HTML tag/attribute pairs the URL rewriter
-/// targets. Default: `"a=href,area=href,frame=src,form="`.
-pub(super) static mut TRANS_SID_TAGS: Option<CString> = None;
-/// `session.trans_sid_hosts`: the extra hosts URL rewriting is allowed to
-/// target. Default: `""`.
-pub(super) static mut TRANS_SID_HOSTS: Option<CString> = None;
+thread_local! {
+    /// `session.trans_sid_tags`: the HTML tag/attribute pairs the URL rewriter
+    /// targets. Default: `"a=href,area=href,frame=src,form="`.
+    pub(super) static TRANS_SID_TAGS: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// `session.trans_sid_hosts`: the extra hosts URL rewriting is allowed to
+    /// target. Default: `""`.
+    pub(super) static TRANS_SID_HOSTS: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 /// `session.upload_progress.enabled`: whether upload progress tracking is on.
 /// Default: 0 (PHP 8.5.13 disabled it by default after the serializer-mismatch
 /// advisory, CVE-2026-115560).
@@ -128,18 +163,26 @@ pub(super) static mut UPLOAD_PROGRESS_ENABLED: i64 = 0;
 /// `session.upload_progress.cleanup`: whether the progress entry is removed
 /// once the upload completes. Default: 1.
 pub(super) static mut UPLOAD_PROGRESS_CLEANUP: i64 = 1;
-/// `session.upload_progress.prefix`: the `$_SESSION` key prefix for progress
-/// entries. Default: `"upload_progress_"`.
-pub(super) static mut UPLOAD_PROGRESS_PREFIX: Option<CString> = None;
-/// `session.upload_progress.name`: the form field name that triggers progress
-/// tracking. Default: `"PHP_SESSION_UPLOAD_PROGRESS"`.
-pub(super) static mut UPLOAD_PROGRESS_NAME: Option<CString> = None;
-/// `session.upload_progress.freq`: how often the progress entry is updated
-/// (bytes or a `%` of total). Default: `"1%"`.
-pub(super) static mut UPLOAD_PROGRESS_FREQ: Option<CString> = None;
-/// `session.upload_progress.min_freq`: minimum seconds between progress
-/// updates. Default: `"1"`.
-pub(super) static mut UPLOAD_PROGRESS_MIN_FREQ: Option<CString> = None;
+thread_local! {
+    /// `session.upload_progress.prefix`: the `$_SESSION` key prefix for progress
+    /// entries. Default: `"upload_progress_"`.
+    pub(super) static UPLOAD_PROGRESS_PREFIX: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// `session.upload_progress.name`: the form field name that triggers progress
+    /// tracking. Default: `"PHP_SESSION_UPLOAD_PROGRESS"`.
+    pub(super) static UPLOAD_PROGRESS_NAME: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// `session.upload_progress.freq`: how often the progress entry is updated
+    /// (bytes or a `%` of total). Default: `"1%"`.
+    pub(super) static UPLOAD_PROGRESS_FREQ: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
+thread_local! {
+    /// `session.upload_progress.min_freq`: minimum seconds between progress
+    /// updates. Default: `"1"`.
+    pub(super) static UPLOAD_PROGRESS_MIN_FREQ: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 
 /// `session.auto_start` per-request working copy: when 1, the web prelude calls
 /// `session_start()` automatically after the superglobals are built. Reset each
@@ -253,36 +296,44 @@ fn auto_start_config() -> i64 {
 
 // ── Return-string buffers (per-worker, valid until next session call) ──
 
-/// Buffer for `session_get_name` / `session_read` / `session_create_id` /
-/// `session_entry_key` / `session_entry_value` string returns.
-pub(super) static mut RET_STRING: Option<CString> = None;
+thread_local! {
+    /// Buffer for `session_get_name` / `session_read` / `session_create_id` /
+    /// `session_entry_key` / `session_entry_value` string returns.
+    pub(super) static RET_STRING: UnsafeCell<Option<CString>> = const { UnsafeCell::new(None) };
+}
 
-/// Binary-safe transfer buffer for serialized session payloads and parsed
-/// wire-format entries. PHP accesses it through pointer builtins plus an
-/// explicit byte length, so embedded NUL bytes are never truncated.
-pub(super) static mut DATA_BUFFER: Vec<u8> = Vec::new();
+thread_local! {
+    /// Binary-safe transfer buffer for serialized session payloads and parsed
+    /// wire-format entries. PHP accesses it through pointer builtins plus an
+    /// explicit byte length, so embedded NUL bytes are never truncated.
+    pub(super) static DATA_BUFFER: UnsafeCell<Vec<u8>> = const { UnsafeCell::new(Vec::new()) };
+}
 
-/// Request-scoped owners for byte payloads already returned to generated PHP.
-/// Pointer strings are borrowed by the compiler, so a later bridge call must
-/// not invalidate an earlier result while session decoding still uses it.
-static mut PUBLISHED_BUFFERS: Vec<Box<[u8]>> = Vec::new();
+thread_local! {
+    /// Request-scoped owners for byte payloads already returned to generated PHP.
+    /// Pointer strings are borrowed by the compiler, so a later bridge call must
+    /// not invalidate an earlier result while session decoding still uses it.
+    static PUBLISHED_BUFFERS: UnsafeCell<Vec<Box<[u8]>>> = const { UnsafeCell::new(Vec::new()) };
+}
 
-/// Writable inbound staging storage used by generated PHP before calling a
-/// byte-oriented session bridge function. This must remain distinct from
-/// `DATA_BUFFER`: a PHP string returned by `publish_bytes` may still borrow the
-/// outbound buffer when the next bridge call stages that same string.
-static mut STAGING_BUFFER: Vec<u8> = Vec::new();
+thread_local! {
+    /// Writable inbound staging storage used by generated PHP before calling a
+    /// byte-oriented session bridge function. This must remain distinct from
+    /// `DATA_BUFFER`: a PHP string returned by `publish_bytes` may still borrow the
+    /// outbound buffer when the next bridge call stages that same string.
+    static STAGING_BUFFER: UnsafeCell<Vec<u8>> = const { UnsafeCell::new(Vec::new()) };
+}
 
 /// Publishes bytes in the shared transfer buffer and returns their pointer as
 /// an integer accepted by elephc's `ptr_read_string` builtin.
 pub(super) unsafe fn publish_bytes(bytes: &[u8]) -> i64 {
-    let buffer = &mut *core::ptr::addr_of_mut!(DATA_BUFFER);
+    let buffer = &mut *tls_ptr(&DATA_BUFFER);
     buffer.clear();
     buffer.extend_from_slice(bytes);
     if buffer.is_empty() {
         0
     } else {
-        let published = &mut *core::ptr::addr_of_mut!(PUBLISHED_BUFFERS);
+        let published = &mut *tls_ptr(&PUBLISHED_BUFFERS);
         published.push(buffer.clone().into_boxed_slice());
         published.last().expect("published payload was just pushed").as_ptr() as i64
     }
@@ -342,25 +393,25 @@ pub(super) unsafe fn cstr_to_string(ptr: *const c_char) -> String {
 /// Valid until the next session C-ABI call. Default: `"PHPSESSID"`.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_name() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(SESSION_NAME);
+    let slot = tls_ptr(&SESSION_NAME);
     if (*slot).is_none() {
         set_cstr(slot, "PHPSESSID");
     }
-    opt_ptr(core::ptr::addr_of!(SESSION_NAME))
+    opt_ptr(tls_ptr(&SESSION_NAME))
 }
 
 /// Sets the session name (cookie name) from a NUL-terminated C string.
 /// Called by the prelude's `session_name()` setter.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_name(ptr: *const c_char) {
-    set_cstr(core::ptr::addr_of_mut!(SESSION_NAME), &cstr_to_string(ptr));
+    set_cstr(tls_ptr(&SESSION_NAME), &cstr_to_string(ptr));
 }
 
 /// Returns the current session ID as a NUL-terminated C string, or empty string
 /// when no ID is set. Valid until the next session C-ABI call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_id() -> *const c_char {
-    opt_ptr(core::ptr::addr_of!(SESSION_ID))
+    opt_ptr(tls_ptr(&SESSION_ID))
 }
 
 /// Sets the session ID from a NUL-terminated C string. Returns 1 on success.
@@ -371,7 +422,7 @@ pub unsafe extern "C" fn elephc_web_session_set_id(ptr: *const c_char) -> i64 {
     if id.is_empty() {
         return 0;
     }
-    set_cstr(core::ptr::addr_of_mut!(SESSION_ID), &id);
+    set_cstr(tls_ptr(&SESSION_ID), &id);
     1
 }
 
@@ -380,7 +431,7 @@ pub unsafe extern "C" fn elephc_web_session_set_id(ptr: *const c_char) -> i64 {
 /// `session_start()` generates a fresh ID instead of reusing a truncated prefix.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_clear_id() -> i64 {
-    reset_cstr(core::ptr::addr_of_mut!(SESSION_ID), None);
+    reset_cstr(tls_ptr(&SESSION_ID), None);
     1
 }
 
@@ -402,18 +453,18 @@ pub unsafe extern "C" fn elephc_web_session_set_status(status: i64) {
 /// the files handler, not by this configuration getter.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_save_path() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(SESSION_SAVE_PATH);
+    let slot = tls_ptr(&SESSION_SAVE_PATH);
     if (*slot).is_none() {
         set_cstr(slot, "");
     }
-    opt_ptr(core::ptr::addr_of!(SESSION_SAVE_PATH))
+    opt_ptr(tls_ptr(&SESSION_SAVE_PATH))
 }
 
 /// Sets the session save path from a NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_save_path(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(SESSION_SAVE_PATH),
+        tls_ptr(&SESSION_SAVE_PATH),
         &cstr_to_string(ptr),
     );
 }
@@ -422,7 +473,7 @@ pub unsafe extern "C" fn elephc_web_session_set_save_path(ptr: *const c_char) {
 /// writable pointer which the caller immediately fills with `ptr_write_string`.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_data_stage(len: i64) -> i64 {
-    let buffer = &mut *core::ptr::addr_of_mut!(STAGING_BUFFER);
+    let buffer = &mut *tls_ptr(&STAGING_BUFFER);
     buffer.resize(len.max(0) as usize, 0);
     if buffer.is_empty() {
         0
@@ -434,25 +485,25 @@ pub unsafe extern "C" fn elephc_web_session_data_stage(len: i64) -> i64 {
 /// Returns the byte length currently held in the binary transfer buffer.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_data_len() -> i64 {
-    (*core::ptr::addr_of!(DATA_BUFFER)).len() as i64
+    (*tls_ptr(&DATA_BUFFER)).len() as i64
 }
 
 /// Returns the cache limiter string (default: `"nocache"`). Valid until the next
 /// session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_cache_limiter() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(SESSION_CACHE_LIMITER);
+    let slot = tls_ptr(&SESSION_CACHE_LIMITER);
     if (*slot).is_none() {
         set_cstr(slot, "nocache");
     }
-    opt_ptr(core::ptr::addr_of!(SESSION_CACHE_LIMITER))
+    opt_ptr(tls_ptr(&SESSION_CACHE_LIMITER))
 }
 
 /// Sets the cache limiter from a NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_cache_limiter(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(SESSION_CACHE_LIMITER),
+        tls_ptr(&SESSION_CACHE_LIMITER),
         &cstr_to_string(ptr),
     );
 }
@@ -482,21 +533,21 @@ pub unsafe extern "C" fn elephc_web_session_get_cookie_lifetime() -> i64 {
 /// Returns the cookie path as a NUL-terminated C string (default: `"/"`).
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_cookie_path() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(COOKIE_PATH);
+    let slot = tls_ptr(&COOKIE_PATH);
     if (*slot).is_none() {
         set_cstr(slot, "/");
     }
-    opt_ptr(core::ptr::addr_of!(COOKIE_PATH))
+    opt_ptr(tls_ptr(&COOKIE_PATH))
 }
 
 /// Returns the cookie domain as a NUL-terminated C string (default: empty).
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_cookie_domain() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(COOKIE_DOMAIN);
+    let slot = tls_ptr(&COOKIE_DOMAIN);
     if (*slot).is_none() {
         set_cstr(slot, "");
     }
-    opt_ptr(core::ptr::addr_of!(COOKIE_DOMAIN))
+    opt_ptr(tls_ptr(&COOKIE_DOMAIN))
 }
 
 /// Returns 1 if the cookie secure flag is set, 0 otherwise (default: 0).
@@ -533,11 +584,11 @@ pub unsafe extern "C" fn elephc_web_session_get_cookie_httponly() -> i64 {
 /// (default: empty).
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_cookie_samesite() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(COOKIE_SAMESITE);
+    let slot = tls_ptr(&COOKIE_SAMESITE);
     if (*slot).is_none() {
         set_cstr(slot, "");
     }
-    opt_ptr(core::ptr::addr_of!(COOKIE_SAMESITE))
+    opt_ptr(tls_ptr(&COOKIE_SAMESITE))
 }
 
 /// Sets all seven cookie parameters at once. String parameters are NUL-terminated
@@ -558,11 +609,11 @@ pub unsafe extern "C" fn elephc_web_session_set_cookie_params(
     clear_bool_text("session.cookie_httponly");
     core::ptr::write(core::ptr::addr_of_mut!(COOKIE_LIFETIME), lifetime);
     set_cstr(
-        core::ptr::addr_of_mut!(COOKIE_PATH),
+        tls_ptr(&COOKIE_PATH),
         &cstr_to_string(path_ptr),
     );
     set_cstr(
-        core::ptr::addr_of_mut!(COOKIE_DOMAIN),
+        tls_ptr(&COOKIE_DOMAIN),
         &cstr_to_string(domain_ptr),
     );
     core::ptr::write(core::ptr::addr_of_mut!(COOKIE_SECURE), secure != 0);
@@ -572,7 +623,7 @@ pub unsafe extern "C" fn elephc_web_session_set_cookie_params(
     );
     core::ptr::write(core::ptr::addr_of_mut!(COOKIE_HTTPONLY), httponly != 0);
     set_cstr(
-        core::ptr::addr_of_mut!(COOKIE_SAMESITE),
+        tls_ptr(&COOKIE_SAMESITE),
         &cstr_to_string(samesite_ptr),
     );
 }
@@ -600,11 +651,11 @@ pub unsafe extern "C" fn elephc_web_session_set_strict_mode(v: i64) {
 /// (default: `"php"`). Valid until the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_serialize_handler() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(SERIALIZE_HANDLER);
+    let slot = tls_ptr(&SERIALIZE_HANDLER);
     if (*slot).is_none() {
         set_cstr(slot, "php");
     }
-    opt_ptr(core::ptr::addr_of!(SERIALIZE_HANDLER))
+    opt_ptr(tls_ptr(&SERIALIZE_HANDLER))
 }
 
 /// Sets the serialize handler name (`"php"`, `"php_serialize"`, or
@@ -612,7 +663,7 @@ pub unsafe extern "C" fn elephc_web_session_get_serialize_handler() -> *const c_
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_serialize_handler(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(SERIALIZE_HANDLER),
+        tls_ptr(&SERIALIZE_HANDLER),
         &cstr_to_string(ptr),
     );
 }
@@ -700,11 +751,11 @@ pub unsafe extern "C" fn elephc_web_session_set_sid_bits_per_character(v: i64) -
 /// as a NUL-terminated C string. Valid until the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_referer_check() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(SESSION_REFERER_CHECK);
+    let slot = tls_ptr(&SESSION_REFERER_CHECK);
     if (*slot).is_none() {
         set_cstr(slot, "");
     }
-    opt_ptr(core::ptr::addr_of!(SESSION_REFERER_CHECK))
+    opt_ptr(tls_ptr(&SESSION_REFERER_CHECK))
 }
 
 /// Sets the referer-check substring (`session.referer_check`) from a
@@ -712,7 +763,7 @@ pub unsafe extern "C" fn elephc_web_session_get_referer_check() -> *const c_char
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_referer_check(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(SESSION_REFERER_CHECK),
+        tls_ptr(&SESSION_REFERER_CHECK),
         &cstr_to_string(ptr),
     );
 }
@@ -774,18 +825,18 @@ pub unsafe extern "C" fn elephc_web_session_set_use_trans_sid(v: i64) {
 /// `"a=href,area=href,frame=src,form="`). Valid until the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_trans_sid_tags() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(TRANS_SID_TAGS);
+    let slot = tls_ptr(&TRANS_SID_TAGS);
     if (*slot).is_none() {
         set_cstr(slot, "a=href,area=href,frame=src,form=");
     }
-    opt_ptr(core::ptr::addr_of!(TRANS_SID_TAGS))
+    opt_ptr(tls_ptr(&TRANS_SID_TAGS))
 }
 
 /// Sets the `session.trans_sid_tags` string from a NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_trans_sid_tags(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(TRANS_SID_TAGS),
+        tls_ptr(&TRANS_SID_TAGS),
         &cstr_to_string(ptr),
     );
 }
@@ -794,18 +845,18 @@ pub unsafe extern "C" fn elephc_web_session_set_trans_sid_tags(ptr: *const c_cha
 /// the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_trans_sid_hosts() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(TRANS_SID_HOSTS);
+    let slot = tls_ptr(&TRANS_SID_HOSTS);
     if (*slot).is_none() {
         set_cstr(slot, "");
     }
-    opt_ptr(core::ptr::addr_of!(TRANS_SID_HOSTS))
+    opt_ptr(tls_ptr(&TRANS_SID_HOSTS))
 }
 
 /// Sets the `session.trans_sid_hosts` string from a NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_trans_sid_hosts(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(TRANS_SID_HOSTS),
+        tls_ptr(&TRANS_SID_HOSTS),
         &cstr_to_string(ptr),
     );
 }
@@ -838,11 +889,11 @@ pub unsafe extern "C" fn elephc_web_session_set_upload_progress_cleanup(v: i64) 
 /// `"upload_progress_"`). Valid until the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_upload_progress_prefix() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(UPLOAD_PROGRESS_PREFIX);
+    let slot = tls_ptr(&UPLOAD_PROGRESS_PREFIX);
     if (*slot).is_none() {
         set_cstr(slot, "upload_progress_");
     }
-    opt_ptr(core::ptr::addr_of!(UPLOAD_PROGRESS_PREFIX))
+    opt_ptr(tls_ptr(&UPLOAD_PROGRESS_PREFIX))
 }
 
 /// Sets the `session.upload_progress.prefix` string from a NUL-terminated C
@@ -850,7 +901,7 @@ pub unsafe extern "C" fn elephc_web_session_get_upload_progress_prefix() -> *con
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_upload_progress_prefix(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(UPLOAD_PROGRESS_PREFIX),
+        tls_ptr(&UPLOAD_PROGRESS_PREFIX),
         &cstr_to_string(ptr),
     );
 }
@@ -859,11 +910,11 @@ pub unsafe extern "C" fn elephc_web_session_set_upload_progress_prefix(ptr: *con
 /// `"PHP_SESSION_UPLOAD_PROGRESS"`). Valid until the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_upload_progress_name() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(UPLOAD_PROGRESS_NAME);
+    let slot = tls_ptr(&UPLOAD_PROGRESS_NAME);
     if (*slot).is_none() {
         set_cstr(slot, "PHP_SESSION_UPLOAD_PROGRESS");
     }
-    opt_ptr(core::ptr::addr_of!(UPLOAD_PROGRESS_NAME))
+    opt_ptr(tls_ptr(&UPLOAD_PROGRESS_NAME))
 }
 
 /// Sets the `session.upload_progress.name` string from a NUL-terminated C
@@ -871,7 +922,7 @@ pub unsafe extern "C" fn elephc_web_session_get_upload_progress_name() -> *const
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_upload_progress_name(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(UPLOAD_PROGRESS_NAME),
+        tls_ptr(&UPLOAD_PROGRESS_NAME),
         &cstr_to_string(ptr),
     );
 }
@@ -880,11 +931,11 @@ pub unsafe extern "C" fn elephc_web_session_set_upload_progress_name(ptr: *const
 /// until the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_upload_progress_freq() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(UPLOAD_PROGRESS_FREQ);
+    let slot = tls_ptr(&UPLOAD_PROGRESS_FREQ);
     if (*slot).is_none() {
         set_cstr(slot, "1%");
     }
-    opt_ptr(core::ptr::addr_of!(UPLOAD_PROGRESS_FREQ))
+    opt_ptr(tls_ptr(&UPLOAD_PROGRESS_FREQ))
 }
 
 /// Sets the `session.upload_progress.freq` string from a NUL-terminated C
@@ -892,7 +943,7 @@ pub unsafe extern "C" fn elephc_web_session_get_upload_progress_freq() -> *const
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_upload_progress_freq(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(UPLOAD_PROGRESS_FREQ),
+        tls_ptr(&UPLOAD_PROGRESS_FREQ),
         &cstr_to_string(ptr),
     );
 }
@@ -901,11 +952,11 @@ pub unsafe extern "C" fn elephc_web_session_set_upload_progress_freq(ptr: *const
 /// Valid until the next session call.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_get_upload_progress_min_freq() -> *const c_char {
-    let slot = core::ptr::addr_of_mut!(UPLOAD_PROGRESS_MIN_FREQ);
+    let slot = tls_ptr(&UPLOAD_PROGRESS_MIN_FREQ);
     if (*slot).is_none() {
         set_cstr(slot, "1");
     }
-    opt_ptr(core::ptr::addr_of!(UPLOAD_PROGRESS_MIN_FREQ))
+    opt_ptr(tls_ptr(&UPLOAD_PROGRESS_MIN_FREQ))
 }
 
 /// Sets the `session.upload_progress.min_freq` string from a NUL-terminated C
@@ -913,7 +964,7 @@ pub unsafe extern "C" fn elephc_web_session_get_upload_progress_min_freq() -> *c
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_set_upload_progress_min_freq(ptr: *const c_char) {
     set_cstr(
-        core::ptr::addr_of_mut!(UPLOAD_PROGRESS_MIN_FREQ),
+        tls_ptr(&UPLOAD_PROGRESS_MIN_FREQ),
         &cstr_to_string(ptr),
     );
 }
@@ -934,16 +985,18 @@ pub unsafe extern "C" fn elephc_web_session_set_auto_start(v: i64) {
     core::ptr::write(core::ptr::addr_of_mut!(SESSION_AUTO_START), v);
 }
 
-/// The text a script gave `ini_set()` for a boolean `session.*` directive this request, keyed by
-/// directive name. php stores the string (`ini_set('session.use_strict_mode', false)` reads back
-/// `""`, `"off"` stays `"off"`) and derives the flag from it, while the bridge keeps only the
-/// flag; `ini_get()` answers the stored text for as long as it still parses to the current flag.
-/// Cleared by every request reset and by any flag setter that changes the directive another way.
-pub(super) static mut BOOL_TEXTS: Vec<(String, CString)> = Vec::new();
+thread_local! {
+    /// The text a script gave `ini_set()` for a boolean `session.*` directive this request, keyed by
+    /// directive name. php stores the string (`ini_set('session.use_strict_mode', false)` reads back
+    /// `""`, `"off"` stays `"off"`) and derives the flag from it, while the bridge keeps only the
+    /// flag; `ini_get()` answers the stored text for as long as it still parses to the current flag.
+    /// Cleared by every request reset and by any flag setter that changes the directive another way.
+    pub(super) static BOOL_TEXTS: UnsafeCell<Vec<(String, CString)>> = const { UnsafeCell::new(Vec::new()) };
+}
 
 /// Forgets the text stored for one boolean directive.
 unsafe fn clear_bool_text(option: &str) {
-    (*core::ptr::addr_of_mut!(BOOL_TEXTS)).retain(|(name, _)| name != option);
+    (*tls_ptr(&BOOL_TEXTS)).retain(|(name, _)| name != option);
 }
 
 /// Stores the text `ini_set()` was given for a boolean `session.*` directive.
@@ -951,7 +1004,7 @@ unsafe fn clear_bool_text(option: &str) {
 pub unsafe extern "C" fn elephc_web_session_bool_text_set(option: *const c_char, value: *const c_char) {
     let option = cstr_to_string(option);
     let text = CString::new(cstr_to_string(value).replace('\0', "")).unwrap_or_default();
-    let texts = &mut *core::ptr::addr_of_mut!(BOOL_TEXTS);
+    let texts = &mut *tls_ptr(&BOOL_TEXTS);
     texts.retain(|(name, _)| *name != option);
     texts.push((option, text));
 }
@@ -960,7 +1013,7 @@ pub unsafe extern "C" fn elephc_web_session_bool_text_set(option: *const c_char,
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_bool_text_has(option: *const c_char) -> i64 {
     let option = cstr_to_string(option);
-    i64::from((*core::ptr::addr_of!(BOOL_TEXTS)).iter().any(|(name, _)| *name == option))
+    i64::from((*tls_ptr(&BOOL_TEXTS)).iter().any(|(name, _)| *name == option))
 }
 
 /// Returns the stored text of the boolean directive (empty when none), valid until the next call.
@@ -968,7 +1021,7 @@ pub unsafe extern "C" fn elephc_web_session_bool_text_has(option: *const c_char)
 pub unsafe extern "C" fn elephc_web_session_bool_text_get(option: *const c_char) -> *const c_char {
     static EMPTY: [c_char; 1] = [0];
     let option = cstr_to_string(option);
-    match (*core::ptr::addr_of!(BOOL_TEXTS)).iter().find(|(name, _)| *name == option) {
+    match (*tls_ptr(&BOOL_TEXTS)).iter().find(|(name, _)| *name == option) {
         Some((_, text)) => text.as_ptr(),
         None => EMPTY.as_ptr(),
     }
@@ -998,30 +1051,30 @@ pub unsafe extern "C" fn elephc_web_session_reset() {
     let configured_upload_cleanup = config.upload_progress_cleanup;
 
     // Reset all state to PHP defaults plus the deployment-level overrides.
-    reset_cstr(core::ptr::addr_of_mut!(SESSION_NAME), configured_name);
-    reset_cstr(core::ptr::addr_of_mut!(SESSION_ID), None);
+    reset_cstr(tls_ptr(&SESSION_NAME), configured_name);
+    reset_cstr(tls_ptr(&SESSION_ID), None);
     core::ptr::write(core::ptr::addr_of_mut!(SESSION_STATUS), 1);
     reset_cstr(
-        core::ptr::addr_of_mut!(SESSION_SAVE_PATH),
+        tls_ptr(&SESSION_SAVE_PATH),
         configured_save_path,
     );
-    reset_cstr(core::ptr::addr_of_mut!(SESSION_CACHE_LIMITER), None);
+    reset_cstr(tls_ptr(&SESSION_CACHE_LIMITER), None);
     core::ptr::write(core::ptr::addr_of_mut!(SESSION_CACHE_EXPIRE), 180);
     core::ptr::write(core::ptr::addr_of_mut!(COOKIE_LIFETIME), 0);
-    reset_cstr(core::ptr::addr_of_mut!(COOKIE_PATH), None);
-    reset_cstr(core::ptr::addr_of_mut!(COOKIE_DOMAIN), None);
+    reset_cstr(tls_ptr(&COOKIE_PATH), None);
+    reset_cstr(tls_ptr(&COOKIE_DOMAIN), None);
     core::ptr::write(core::ptr::addr_of_mut!(COOKIE_SECURE), false);
     core::ptr::write(core::ptr::addr_of_mut!(COOKIE_PARTITIONED), false);
     core::ptr::write(core::ptr::addr_of_mut!(COOKIE_HTTPONLY), false);
-    reset_cstr(core::ptr::addr_of_mut!(COOKIE_SAMESITE), None);
-    (*core::ptr::addr_of_mut!(SESSION_SNAPSHOT)).clear();
-    (*core::ptr::addr_of_mut!(DATA_BUFFER)).clear();
-    (*core::ptr::addr_of_mut!(PUBLISHED_BUFFERS)).clear();
-    (*core::ptr::addr_of_mut!(STAGING_BUFFER)).clear();
+    reset_cstr(tls_ptr(&COOKIE_SAMESITE), None);
+    (*tls_ptr(&SESSION_SNAPSHOT)).clear();
+    (*tls_ptr(&DATA_BUFFER)).clear();
+    (*tls_ptr(&PUBLISHED_BUFFERS)).clear();
+    (*tls_ptr(&STAGING_BUFFER)).clear();
     core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), -1);
     core::ptr::write(core::ptr::addr_of_mut!(STRICT_MODE), 0);
     reset_cstr(
-        core::ptr::addr_of_mut!(SERIALIZE_HANDLER),
+        tls_ptr(&SERIALIZE_HANDLER),
         configured_serializer,
     );
     core::ptr::write(core::ptr::addr_of_mut!(GC_PROBABILITY), 1);
@@ -1031,8 +1084,8 @@ pub unsafe extern "C" fn elephc_web_session_reset() {
     core::ptr::write(core::ptr::addr_of_mut!(SID_BITS_PER_CHARACTER), 4);
     // v4 ini config layer: strings reset to None (getters re-init to defaults),
     // ints reset to their PHP defaults.
-    (*core::ptr::addr_of_mut!(BOOL_TEXTS)).clear();
-    reset_cstr(core::ptr::addr_of_mut!(SESSION_REFERER_CHECK), None);
+    (*tls_ptr(&BOOL_TEXTS)).clear();
+    reset_cstr(tls_ptr(&SESSION_REFERER_CHECK), None);
     core::ptr::write(core::ptr::addr_of_mut!(USE_COOKIES), 1);
     core::ptr::write(
         core::ptr::addr_of_mut!(USE_ONLY_COOKIES),
@@ -1040,8 +1093,8 @@ pub unsafe extern "C" fn elephc_web_session_reset() {
     );
     core::ptr::write(core::ptr::addr_of_mut!(LAZY_WRITE), 1);
     core::ptr::write(core::ptr::addr_of_mut!(USE_TRANS_SID), 0);
-    reset_cstr(core::ptr::addr_of_mut!(TRANS_SID_TAGS), None);
-    reset_cstr(core::ptr::addr_of_mut!(TRANS_SID_HOSTS), None);
+    reset_cstr(tls_ptr(&TRANS_SID_TAGS), None);
+    reset_cstr(tls_ptr(&TRANS_SID_HOSTS), None);
     core::ptr::write(
         core::ptr::addr_of_mut!(UPLOAD_PROGRESS_ENABLED),
         i64::from(configured_upload_enabled),
@@ -1050,10 +1103,10 @@ pub unsafe extern "C" fn elephc_web_session_reset() {
         core::ptr::addr_of_mut!(UPLOAD_PROGRESS_CLEANUP),
         i64::from(configured_upload_cleanup),
     );
-    reset_cstr(core::ptr::addr_of_mut!(UPLOAD_PROGRESS_PREFIX), None);
-    reset_cstr(core::ptr::addr_of_mut!(UPLOAD_PROGRESS_NAME), None);
-    reset_cstr(core::ptr::addr_of_mut!(UPLOAD_PROGRESS_FREQ), None);
-    reset_cstr(core::ptr::addr_of_mut!(UPLOAD_PROGRESS_MIN_FREQ), None);
+    reset_cstr(tls_ptr(&UPLOAD_PROGRESS_PREFIX), None);
+    reset_cstr(tls_ptr(&UPLOAD_PROGRESS_NAME), None);
+    reset_cstr(tls_ptr(&UPLOAD_PROGRESS_FREQ), None);
+    reset_cstr(tls_ptr(&UPLOAD_PROGRESS_MIN_FREQ), None);
     // auto_start is seeded from the process-level env config, NOT a fixed
     // default, so a `session.auto_start=1` deployment auto-starts every request.
     core::ptr::write(
@@ -1098,8 +1151,8 @@ mod tests {
             let _key = publish_bytes(b"hits");
 
             assert_eq!(std::slice::from_raw_parts(published, payload.len()), payload);
-            assert_eq!(&*core::ptr::addr_of!(DATA_BUFFER), b"hits");
-            assert_eq!(&*core::ptr::addr_of!(STAGING_BUFFER), payload);
+            assert_eq!(&*tls_ptr(&DATA_BUFFER), b"hits");
+            assert_eq!(&*tls_ptr(&STAGING_BUFFER), payload);
         }
     }
 

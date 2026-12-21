@@ -163,6 +163,12 @@ impl Checker {
         flattened_classes: &[FlattenedClass],
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
+        if !self.methods_started {
+            self.methods_started = true;
+            if self.warm_seed_restart {
+                self.early_classes = Some(self.classes.clone());
+            }
+        }
         let previous = self.method_property_refinements.take();
         let result = self.type_check_methods_until_stable_inner(flattened_classes, errors);
         self.method_property_refinements = previous;

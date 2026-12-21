@@ -430,7 +430,9 @@ pub(super) fn emit_module(
     // to the serial pass below (`emit_chunk`), whose inventory records its refusal in order. It
     // is on in every build that may defer class files to the runtime autoloader, so keeping the
     // single pass for it emitted every body of the Symfony demo serially.
-    if jobs > 1
+    // `jobs == 1` takes the same pass on one worker, so a one-core host emits the bytes a
+    // many-core host does; only the unit-test serial mode (`jobs == 0`) takes the serial pass.
+    if jobs >= 1
         && bodies.len() >= parallel_min_bodies()
         && !survey
         && !counters
@@ -824,14 +826,21 @@ fn drop_duplicate_helpers(text: &str, seen: &mut HashSet<String>) -> Option<Stri
 /// Measured on that module, codegen 13.3 s serial, 9.4 s at 8 jobs, 8.8 s at 12; the peak
 /// footprint goes from 1.75 GB to 2.2 GB, which is what the ceiling holds down.
 ///
-/// `ELEPHC_CODEGEN_JOBS` overrides it; `ELEPHC_CODEGEN_JOBS=1` is the serial pass.
+/// `ELEPHC_CODEGEN_JOBS` overrides it. Any value, `1` included, runs the one body-emission pass the
+/// output is defined by (the chunking and the merge order do not depend on the thread count), so
+/// the assembly is byte-identical across hosts and job counts. `ELEPHC_CODEGEN_SERIAL=1` selects
+/// the serial reference pass (different data labels, so not byte-identical).
 fn codegen_jobs() -> usize {
+    // The serial reference pass, kept for tests that compare it with the worker pass.
+    if std::env::var_os("ELEPHC_CODEGEN_SERIAL").is_some() {
+        return 0;
+    }
     if let Ok(value) = std::env::var("ELEPHC_CODEGEN_JOBS") {
         return value.trim().parse::<usize>().unwrap_or(1).clamp(1, 64);
     }
     #[cfg(test)]
     if FORCE_SERIAL_CODEGEN.with(std::cell::Cell::get) {
-        return 1;
+        return 0;
     }
     std::thread::available_parallelism()
         .map(|count| count.get())

@@ -97,3 +97,17 @@ fn test_caught_method_call_on_null_has_the_call_line() {
     );
     assert_eq!(out, "4|Call to a member function foo() on null");
 }
+
+/// php runs every live destructor after an uncaught exception's report, a variable's object and
+/// a cycle member alike (`php -n`: report, `dtor a`, `dtor b`).
+#[test]
+fn test_uncaught_exception_still_runs_the_destructors() {
+    let err = compile_and_run_expect_failure(
+        "<?php\nclass D { public $peer; function __construct(public $n) {} function __destruct() { echo \"dtor {$this->n}\\n\"; } }\n$a = new D('a'); $b = new D('b'); $b->peer = $b;\nthrow new Exception('boom');\n",
+    );
+    let err = strip_script_paths(&err);
+    assert!(
+        err.ends_with("thrown in F on line 4\ndtor a\ndtor b\n"),
+        "destructors must follow the report: {err:?}"
+    );
+}

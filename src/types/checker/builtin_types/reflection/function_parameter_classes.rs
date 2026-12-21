@@ -279,43 +279,46 @@ pub(super) fn reflection_parameter_get_default_object_body(span: crate::span::Sp
     ];
     // Zero counts too: the lazily built member table retains an argument-less default
     // (`new Foo`, or a constant of an undefined class) as an empty array, not null.
-    for arg_count in 0..=8 {
-        body.push(reflection_parameter_default_object_arg_count_branch(
-            arg_count,
-            arg_count_var,
-            span,
-        ));
-    }
+    // ONE construction with the retained arguments spread: a fixed-arity `new $class($a, .. $h)`
+    // per count gave every count its own shared constructor helper (~8 000 asm lines each), while
+    // the spread form goes through the shared record table and the arity-generic invoker.
+    body.push(Stmt::new(
+        StmtKind::If {
+            condition: binary_expr(
+                variable_expr(arg_count_var, span),
+                BinOp::LtEq,
+                Expr::new(ExprKind::IntLiteral(8), span),
+                span,
+            ),
+            then_body: vec![Stmt::new(
+                StmtKind::Return(Some(Expr::new(
+                    ExprKind::NewDynamic {
+                        name_expr: Box::new(reflection_this_property(
+                            "__default_value_object_class",
+                            span,
+                        )),
+                        args: vec![Expr::new(
+                            ExprKind::Spread(Box::new(reflection_this_property(
+                                "__default_value",
+                                span,
+                            ))),
+                            span,
+                        )],
+                    },
+                    span,
+                ))),
+                span,
+            )],
+            elseif_clauses: Vec::new(),
+            else_body: None,
+        },
+        span,
+    ));
     body.push(throw_new_reflection_exception(
         string_lit("Internal error: Failed to retrieve the default value", span),
         span,
     ));
     body
-}
-
-/// Builds one constructor-argument-count branch for object defaults.
-pub(super) fn reflection_parameter_default_object_arg_count_branch(
-    arg_count: usize,
-    arg_count_var: &str,
-    span: crate::span::Span,
-) -> Stmt {
-    let args = (0..arg_count)
-        .map(|index| reflection_parameter_default_object_arg(index, span))
-        .collect();
-    Stmt::new(
-        StmtKind::If {
-            condition: binary_expr(
-                variable_expr(arg_count_var, span),
-                BinOp::StrictEq,
-                Expr::new(ExprKind::IntLiteral(arg_count as i64), span),
-                span,
-            ),
-            then_body: vec![reflection_parameter_return_dynamic_default_object(args, span)],
-            elseif_clauses: Vec::new(),
-            else_body: None,
-        },
-        span,
-    )
 }
 
 /// Builds a return statement that constructs the retained object default class.
@@ -334,17 +337,6 @@ pub(super) fn reflection_parameter_return_dynamic_default_object(
             },
             span,
         ))),
-        span,
-    )
-}
-
-/// Builds `$this->__default_value[$index]` for retained object-default args.
-pub(super) fn reflection_parameter_default_object_arg(index: usize, span: crate::span::Span) -> Expr {
-    Expr::new(
-        ExprKind::ArrayAccess {
-            array: Box::new(reflection_this_property("__default_value", span)),
-            index: Box::new(Expr::new(ExprKind::IntLiteral(index as i64), span)),
-        },
         span,
     )
 }

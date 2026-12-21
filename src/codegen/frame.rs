@@ -1914,6 +1914,11 @@ pub(super) fn emit_web_handler_epilogue(ctx: &mut FunctionContext<'_>) {
     }
     // No flush here: php destructs the objects first and flushes the open buffers last, so a
     // destructor's echo lands inside the buffer (and its callback); the flush below does it.
+    // The request ends as the CLI script does: sole-owner variables newest first, then every
+    // remaining destructor in handle order, before the plain local release.
+    if !ctx.module.web_application {
+        emit_shutdown_destructor_order(ctx);
+    }
     emit_main_local_epilogue_cleanup(ctx);
     if !ctx.module.web_application {
         // Function static locals and ordinary globals die with the request, after the locals as
