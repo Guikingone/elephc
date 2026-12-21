@@ -27,7 +27,13 @@ pub(crate) fn lower_local_value(
         ctx.builder.function().locals[slot.as_raw() as usize].php_type.codegen_repr() == PhpType::Mixed);
     let reference_view = checked.filter(|ty| ty.codegen_repr() == PhpType::TaggedScalar
         && ctx.is_ref_bound_local(name) && !boxed_cell).cloned();
-    let physical = reference_view.or_else(|| ctx.local_slots.get(name).and_then(|slot| {
+    // A string, object or iterable read of a by-reference cell the checker stores boxed: the
+    // checked flow type says what the cell holds at this read, so it loads that view (a borrow
+    // of the payload) rather than a boxed Mixed every consumer would have to dispatch on.
+    let concrete_view = checked.filter(|ty| boxed_cell && ctx.is_ref_bound_local(name)
+        && !ctx.reads_from_eval_scope(name)
+        && matches!(ty, PhpType::Str | PhpType::Object(_) | PhpType::Iterable)).cloned();
+    let physical = reference_view.or(concrete_view).or_else(|| ctx.local_slots.get(name).and_then(|slot| {
         let local = &ctx.builder.function().locals[slot.as_raw() as usize];
         (local.ir_type == IrType::TaggedScalar).then(|| local.php_type.clone())
     }));
