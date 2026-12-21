@@ -258,3 +258,38 @@ Elephc\Web\Worker::register(new ThrowApplication());
     assert!(http_get(&addr, "/throw").starts_with("HTTP/1.1 500"));
     assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
 }
+
+/// An uncaught exception in an application request prints php's "Fatal error: Uncaught" report in
+/// the response body while `display_errors` is on, and nothing when it is off; the status stays
+/// 500 and the worker keeps serving (an exception is not a fatal: no recycle).
+#[test]
+fn web_application_uncaught_exception_report_follows_display_errors() {
+    let dir = make_test_dir("web_app_uncaught_report");
+    let source = r#"<?php
+class ReportApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/quiet') { ini_set('display_errors', '0'); }
+        if ($request->path !== '/ok') { echo 'pre'; throw new RuntimeException('boom'); }
+        echo 'ok';
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new ReportApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "uncaught_report", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let loud = http_get(&addr, "/throw");
+    assert!(loud.starts_with("HTTP/1.1 500"), "{loud}");
+    let body = raw_response_body(&loud);
+    assert!(body.starts_with("pre\nFatal error: Uncaught RuntimeException: boom in "), "{loud}");
+    assert!(body.contains(":5\nStack trace:\n#0 "), "{loud}");
+    assert!(body.ends_with("\n  thrown in ") || body.contains("\n  thrown in "), "{loud}");
+    assert!(body.trim_end().ends_with(" on line 5"), "{loud}");
+    let quiet = http_get(&addr, "/quiet");
+    assert!(quiet.starts_with("HTTP/1.1 500"), "{quiet}");
+    assert_eq!(raw_response_body(&quiet), "pre", "{quiet}");
+    let again = http_get(&addr, "/throw");
+    assert!(raw_response_body(&again).starts_with("pre\nFatal error: Uncaught"), "ini_set must not leak: {again}");
+    assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
+}
