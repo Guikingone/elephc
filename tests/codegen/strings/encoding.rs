@@ -1862,3 +1862,17 @@ echo "\n";
     assert_eq!(out.stdout, "12|5|13|\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Verifies `html_entity_decode()` leaves numeric references written as text when php's
+/// `unicode_cp_is_allowed` rejects the value for the doctype (NUL, surrogates, C0/C1 controls,
+/// non-characters, and U+000D under HTML5); expected output comes from `php -n`.
+#[test]
+fn test_html_entity_decode_keeps_disallowed_numeric_references() {
+    let out = compile_and_run(r#"<?php
+$in = ["&amp;amp;&#0;&#xD800;&", "&#0;", "&#xD800;", "x&#0;y", "&#xD800;tail", "&amp;amp;", "a&", "&#x110000;", "&#1114112;", "&#xDFFF;z", "&#55296;", "&#128;&#159;&#x80;", "&#65534;&#xFFFF;&#x1FFFE;", "&#11;&#x7f;&#1;"];
+foreach ($in as $s) { $o = html_entity_decode($s); echo strlen($o), " ", bin2hex($o), "\n"; }
+foreach ($in as $s) { $o = html_entity_decode($s, ENT_QUOTES | ENT_HTML5); echo strlen($o), " ", bin2hex($o), "\n"; }
+foreach ($in as $s) { $o = html_entity_decode($s, ENT_QUOTES | ENT_XML1, "ISO-8859-1"); echo strlen($o), " ", bin2hex($o), "\n"; }
+"#);
+    assert_eq!(out, "18 26616d703b2623303b262378443830303b26\n4 2623303b\n8 262378443830303b\n6 782623303b79\n12 262378443830303b7461696c\n5 26616d703b\n2 6126\n10 2623783131303030303b\n10 2623313131343131323b\n9 262378444646463b7a\n8 262335353239363b\n18 26233132383b26233135393b26237838303b\n10 efbfbeefbfbff09fbfbe\n15 262331313b26237837663b2623313b\n18 26616d703b2623303b262378443830303b26\n4 2623303b\n8 262378443830303b\n6 782623303b79\n12 262378443830303b7461696c\n5 26616d703b\n2 6126\n10 2623783131303030303b\n10 2623313131343131323b\n9 262378444646463b7a\n8 262335353239363b\n18 26233132383b26233135393b26237838303b\n25 262336353533343b262378464646463b26237831464646453b\n15 262331313b26237837663b2623313b\n18 26616d703b2623303b262378443830303b26\n4 2623303b\n8 262378443830303b\n6 782623303b79\n12 262378443830303b7461696c\n5 26616d703b\n2 6126\n10 2623783131303030303b\n10 2623313131343131323b\n9 262378444646463b7a\n8 262335353239363b\n3 809f80\n25 262336353533343b262378464646463b26237831464646453b\n10 262331313b7f2623313b\n");
+}
