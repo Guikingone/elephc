@@ -16,6 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SHIM_SOURCE: &str = include_str!("../src/native_deps/recipes/pcre2_shim.c");
 
+const THREADS_HARNESS_SOURCE: &str = include_str!("fixtures/pcre2_shim/threads_harness.c");
+
 const HARNESS_SOURCE: &str = r#"
 #include <limits.h>
 #include <stdint.h>
@@ -554,6 +556,59 @@ fn embedded_pcre2_shim_obeys_versioned_abi_contract() {
         String::from_utf8_lossy(&execute.stdout).trim(),
         "opaque PCRE2 shim contract: ok"
     );
+}
+
+/// Compiles `shim_source` with the thread-lifecycle harness against `provider` and returns the run.
+fn run_threads_harness(shim_source: &str, provider: &Pcre2Provider) -> Output {
+    let directory = create_temp_dir();
+    let shim = directory.0.join("elephc_pcre2_shim.c");
+    let harness = directory.0.join("threads_harness.c");
+    let executable = directory.0.join("threads_harness");
+    fs::write(&shim, shim_source).expect("failed to write PCRE2 shim fixture");
+    fs::write(&harness, THREADS_HARNESS_SOURCE).expect("failed to write threads harness fixture");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let mut command = Command::new(&compiler);
+    command
+        .args(["-std=c11", "-O1", "-DPCRE2_STATIC", "-pthread"])
+        .arg(format!("-I{}", provider.include_dir.display()))
+        .arg(&shim)
+        .arg(&harness)
+        .arg(&provider.posix_library)
+        .arg(&provider.core_library)
+        .arg("-o")
+        .arg(&executable);
+    let compile = run(&mut command, "compile PCRE2 shim threads harness");
+    assert!(
+        compile.status.success(),
+        "failed to compile threads harness:\n{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    run(&mut Command::new(&executable), "execute PCRE2 shim threads harness")
+}
+
+/// Thread exit frees the exiting thread's pattern cache, handle pool and match state, and an
+/// offset-pair vector lent on one thread is released safely on another (the shim used to compare
+/// the vector with the RELEASING thread's buffer and free a thread-local address, and its
+/// destructor read `__thread` storage that Darwin may already have released).
+///
+/// Skips only when no host PCRE2 development provider is installed (the sibling contract test
+/// reports that case as a failure).
+#[test]
+fn embedded_pcre2_shim_frees_thread_state_and_releases_pairs_across_threads() {
+    let candidates = provider_candidates();
+    let Some(provider) = candidates.iter().find_map(|(include, library)| provider_at(include, library)) else {
+        eprintln!("skipped: no host PCRE2 development provider installed");
+        return;
+    };
+    let execute = run_threads_harness(SHIM_SOURCE, &provider);
+    assert!(
+        execute.status.success(),
+        "threads harness failed (status {:?}):\nstdout:\n{}\nstderr:\n{}",
+        execute.status,
+        String::from_utf8_lossy(&execute.stdout),
+        String::from_utf8_lossy(&execute.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&execute.stdout).trim(), "pcre2 shim threads: ok");
 }
 
 /// Discovers one complete host provider and fails explicitly when CI lacks it.
