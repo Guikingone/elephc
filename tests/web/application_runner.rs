@@ -166,3 +166,40 @@ fn runner_requests_keep_boot_server_and_env_values() {
     assert_eq!(raw_response_body(&first).trim(), "x=v y=w foo=bar", "{first}");
     assert_eq!(body(&addr, "/?env=1"), "x=v y=w foo=-");
 }
+
+/// A runner built the way `HttpKernelRunner` is: the request is captured from the superglobals
+/// in the CONSTRUCTOR (`Request::createFromGlobals()` at bootstrap), and `run()` only answers
+/// that captured request. Two requests with different URLs and queries must each get their own
+/// answer, as php gives when it runs the front controller once per request.
+#[test]
+fn handler_built_from_the_request_serves_each_request_its_own() {
+    let fixture = Fixture(make_test_dir("web_application_runner_ctor_request"));
+    let source = r#"<?php
+interface Runner { public function run(): int; }
+final class Req {
+    public function __construct(public string $uri, public array $query, public string $method) {}
+    public static function fromGlobals(): self {
+        return new self($_SERVER['REQUEST_URI'] ?? '-', $_GET, $_SERVER['REQUEST_METHOD'] ?? '-');
+    }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private Req $request) {}
+    public function run(): int {
+        echo $this->request->method, ' ', $this->request->uri, ' q=', $this->request->query['q'] ?? '-';
+        return 0;
+    }
+}
+$runner = new CtorRunner(Req::fromGlobals());
+exit($runner->run());
+"#;
+    let binary = compile_web_with_flags(
+        &fixture.0,
+        source,
+        "app",
+        &["--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"],
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert_eq!(body(&addr, "/one?q=a"), "GET /one?q=a q=a");
+    assert_eq!(body(&addr, "/two?q=b"), "GET /two?q=b q=b");
+}
