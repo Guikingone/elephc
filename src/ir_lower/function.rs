@@ -2367,6 +2367,7 @@ fn lower_body_into_function(
     let eager_parameters = function.flags.is_generator;
     let function_by_ref_return = function.flags.by_ref_return;
     let function_is_generator = function.flags.is_generator;
+    let function_is_instance_method = function.flags.is_method && !function.flags.is_static;
     let by_ref_params = function
         .params
         .iter()
@@ -2594,6 +2595,12 @@ fn lower_body_into_function(
             continue;
         }
         if name == "this" {
+            if function_is_instance_method && !exposes_scope
+                && implicit_dispatch_needs_receiver_lease(&ctx, &ctx.owner_name().to_string())
+                && !implicit_accessor_body_cannot_run_user_code(body)
+            {
+                ctx.privatize_container_param(name, php_type, None);
+            }
             continue;
         }
         // An outlined property-write helper only borrows its operands and never writes one: the
@@ -2678,6 +2685,60 @@ fn lower_body_into_function(
         closure.shrink_to_fit();
     }
     closures
+}
+
+/// Whether `owner` (`Class::method`) is a method the compiler or runtime dispatches implicitly.
+///
+/// Property magic (`__get`, `__set`, `__isset`, `__unset`), string conversion, `count()`,
+/// `json_encode()`, `var_dump()` and `serialize()` call these on a receiver nothing else holds a
+/// lease on: an accessor that drops the last owner would keep running on freed storage. The
+/// method therefore owns a reference to `$this` for its whole body, released on every exit and by
+/// the unwinder, which covers every caller (codegen-synthesized or runtime helper) at once.
+fn implicit_dispatch_needs_receiver_lease(ctx: &LoweringContext<'_, '_>, owner: &str) -> bool {
+    let Some((class, method)) = owner.rsplit_once("::") else { return false; };
+    match php_symbol_key(method).as_str() {
+        "__get" | "__set" | "__isset" | "__unset" | "__tostring" | "__debuginfo"
+        | "__serialize" | "__sleep" | "__wakeup" | "__unserialize" => true,
+        "count" => crate::ir_lower::expr::array_access_types::class_implements_interface_for_ir(ctx, class, "Countable"),
+        "jsonserialize" => {
+            crate::ir_lower::expr::array_access_types::class_implements_interface_for_ir(ctx, class, "JsonSerializable")
+        }
+        _ => false,
+    }
+}
+
+/// Whether an accessor body is a straight read that cannot run user code, so it needs no lease.
+///
+/// Only `return`/`if` statements over literals, locals, `$this->prop` reads, array reads,
+/// `isset()`, `??` and comparisons qualify: nothing there calls, warns through a user handler
+/// (arithmetic and concatenation can), assigns, or destroys a value, so no one can drop the
+/// receiver's last owner while the body runs. The trivial `__get`/`count`/`__toString` shapes
+/// keep their old cost this way; every other body pays the one retain/release pair.
+fn implicit_accessor_body_cannot_run_user_code(body: &[Stmt]) -> bool {
+    use crate::parser::ast::visit::{walk_nodes, Node};
+    let mut safe = true;
+    walk_nodes(body, &mut |node| match node {
+        Node::Stmt(stmt) => {
+            safe &= matches!(stmt.kind, StmtKind::Return(_) | StmtKind::If { .. });
+        }
+        Node::Expr(expr) => {
+            safe &= match &expr.kind {
+                ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
+                | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::Variable(_)
+                | ExprKind::This | ExprKind::PropertyAccess { .. } | ExprKind::ArrayAccess { .. }
+                | ExprKind::NullCoalesce { .. } | ExprKind::Not(_) | ExprKind::ConstRef(_) => true,
+                ExprKind::BinaryOp { op, .. } => matches!(
+                    op,
+                    BinOp::Eq | BinOp::NotEq | BinOp::StrictEq | BinOp::StrictNotEq | BinOp::Lt
+                        | BinOp::Gt | BinOp::LtEq | BinOp::GtEq | BinOp::And | BinOp::Or
+                        | BinOp::NullCoalesce
+                ),
+                ExprKind::FunctionCall { name, .. } => name.as_str().eq_ignore_ascii_case("isset"),
+                _ => false,
+            };
+        }
+    });
+    safe
 }
 
 /// The plain locals a `foreach (... as &$v)` in `body` iterates by reference, at any depth.

@@ -207,6 +207,8 @@ fn emit_vd_seen_find_linux_x86_64(emitter: &mut Emitter) {
 
 /// `__rt_vd_seen_push`: record an object pointer as being walked.
 ///
+/// Takes a reference on the object for as long as the entry stays on the stack.
+///
 /// Silently drops the entry when the stack is full — `__rt_vd_seen_find` already
 /// refuses to descend at that depth, so the pop below can never underflow.
 /// Input: AArch64 x0 / x86_64 rdi = object pointer.
@@ -223,6 +225,13 @@ pub fn emit_vd_seen_push(emitter: &mut Emitter) {
         emitter.instruction("mov QWORD PTR [r11 + r10 * 8], rdi");              // store the object pointer at the top of the stack
         emitter.instruction("add r10, 1");                                      // grow the visited-stack depth
         emitter.instruction("mov QWORD PTR [r9], r10");                         // publish the new depth
+        // The walk keeps its own reference for as long as the entry is on the stack: a
+        // `__debugInfo()` (or any accessor the walk runs) can drop the caller's last owner, and
+        // the walk still prints the class name and handle after it returns.
+        emitter.instruction("mov rax, rdi");                                    // the incref helper takes the object in rax
+        emitter.instruction("sub rsp, 8");                                      // keep the stack 16-byte aligned for the nested call
+        emitter.instruction("call __rt_incref");                                // the walk owns one reference until its pop
+        emitter.instruction("add rsp, 8");                                      // drop the alignment pad
         emitter.label("__rt_vd_seen_push_done_x86");
         emitter.instruction("ret");                                             // return to caller
         return;
@@ -239,6 +248,11 @@ pub fn emit_vd_seen_push(emitter: &mut Emitter) {
     emitter.instruction("str x0, [x11, x10, lsl #3]");                          // store the object pointer at the top of the stack
     emitter.instruction("add x10, x10, #1");                                    // grow the visited-stack depth
     emitter.instruction("str x10, [x9]");                                       // publish the new depth
+    // The walk keeps its own reference for as long as the entry is on the stack (see the x86_64
+    // emitter): the incref helper preserves x0, the object pointer.
+    emitter.instruction("str x30, [sp, #-16]!");                                // preserve the return address across the incref call
+    emitter.instruction("bl __rt_incref");                                      // the walk owns one reference until its pop
+    emitter.instruction("ldr x30, [sp], #16");                                  // restore the return address
     emitter.label("__rt_vd_seen_push_done");
     emitter.instruction("ret");                                                 // return to caller
 }
@@ -258,6 +272,11 @@ pub fn emit_vd_seen_pop(emitter: &mut Emitter) {
         emitter.instruction("jle __rt_vd_seen_pop_done_x86");                   // clamp at zero rather than underflow
         emitter.instruction("sub r10, 1");                                      // leave the innermost object
         emitter.instruction("mov QWORD PTR [r9], r10");                         // publish the new depth
+        abi::emit_symbol_address(emitter, "r11", "_vd_seen");                   // resolve the visited-pointer stack base
+        emitter.instruction("mov rax, QWORD PTR [r11 + r10 * 8]");              // the object whose walk reference ends here
+        emitter.instruction("sub rsp, 8");                                      // keep the stack 16-byte aligned for the nested call
+        emitter.instruction("call __rt_decref_any");                            // release the reference the push took
+        emitter.instruction("add rsp, 8");                                      // drop the alignment pad
         emitter.label("__rt_vd_seen_pop_done_x86");
         emitter.instruction("ret");                                             // return to caller
         return;
@@ -272,6 +291,11 @@ pub fn emit_vd_seen_pop(emitter: &mut Emitter) {
     emitter.instruction("b.le __rt_vd_seen_pop_done");                          // clamp at zero rather than underflow
     emitter.instruction("sub x10, x10, #1");                                    // leave the innermost object
     emitter.instruction("str x10, [x9]");                                       // publish the new depth
+    abi::emit_symbol_address(emitter, "x11", "_vd_seen");                       // resolve the visited-pointer stack base
+    emitter.instruction("ldr x0, [x11, x10, lsl #3]");                          // the object whose walk reference ends here
+    emitter.instruction("str x30, [sp, #-16]!");                                // preserve the return address across the release
+    emitter.instruction("bl __rt_decref_any");                                  // release the reference the push took
+    emitter.instruction("ldr x30, [sp], #16");                                  // restore the return address
     emitter.label("__rt_vd_seen_pop_done");
     emitter.instruction("ret");                                                 // return to caller
 }
