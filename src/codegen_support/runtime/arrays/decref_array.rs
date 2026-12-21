@@ -54,6 +54,7 @@ pub fn emit_decref_array(emitter: &mut Emitter) {
 
     // -- decrement refcount and check for zero --
     emitter.instruction("ldr w9, [x0, #-12]");                                  // load 32-bit refcount from the uniform heap header
+    emitter.instruction("tbnz w9, #30, __rt_decref_array_skip");                // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("subs w9, w9, #1");                                     // decrement refcount, set flags
     emitter.instruction("str w9, [x0, #-12]");                                  // store decremented refcount
     emitter.instruction("b.eq __rt_decref_array_free");                         // zero refcount means the array can be freed immediately
@@ -97,6 +98,8 @@ fn emit_decref_array_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r11, 3");                                          // kind 3 is associative hash storage behind a static Array type
     emitter.instruction("je __rt_decref_hash");                                 // release promoted storage with the hash entry walker
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the 32-bit refcount stored in the uniform heap header
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+    emitter.instruction("jnz __rt_decref_array_skip");                          // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("sub r10d, 1");                                         // decrement the refcount for the array owner that is going away
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // persist the decremented array refcount in the uniform heap header
     emitter.instruction("jz __rt_decref_array_free");                           // zero refcount means the indexed array can be deep-freed immediately

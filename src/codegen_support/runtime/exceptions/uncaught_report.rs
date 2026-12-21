@@ -213,7 +213,11 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     // The report is complete: what a shutdown function prints is ordinary output again,
     // whatever display_errors did to the report text.
     abi::emit_shutdown_functions_call(emitter, false);
-    emitter.instruction("bl __rt_ob_flush_all");                                // drain buffers a shutdown function opened
+    // php destructs every live object after an uncaught exception, once the report and the shutdown
+    // functions are done (`php -n`: both a variable's object and a cycle member run `__destruct`).
+    abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);                   // the reported Throwable is dropped so the walk sees a clean exception state
+    emitter.instruction("bl __rt_shutdown_call_destructors");                   // run every pending destructor in handle order
+    emitter.instruction("bl __rt_ob_flush_all");                                // drain buffers a shutdown function or destructor opened
     emitter.instruction(&format!("mov x0, #{}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status (transaction monitoring counts the run failed)
     emitter.instruction("bl __rt_run_exit_hook");                               // shut hosted PHP extensions down (RSHUTDOWN, MSHUTDOWN)
     emitter.instruction(&format!("mov x0, #{}", UNCAUGHT_EXIT_STATUS));         // PHP exits 255 for an uncaught exception
@@ -707,7 +711,11 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor r11d, r11d");                                      // route 0 = ordinary output
     abi::emit_store_reg_to_symbol(emitter, "r11", "_rt_fatal_route", 0);        // stop routing writes as report text
     abi::emit_shutdown_functions_call(emitter, false);
-    emitter.instruction("call __rt_ob_flush_all");                              // drain buffers a shutdown function opened
+    // php destructs every live object after an uncaught exception, once the report and the shutdown
+    // functions are done (`php -n`: both a variable's object and a cycle member run `__destruct`).
+    abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);                   // the reported Throwable is dropped so the walk sees a clean exception state
+    emitter.instruction("call __rt_shutdown_call_destructors");                 // run every pending destructor in handle order
+    emitter.instruction("call __rt_ob_flush_all");                              // drain buffers a shutdown function or destructor opened
     emitter.instruction(&format!("mov edi, {}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status (transaction monitoring counts the run failed)
     emitter.instruction("call __rt_run_exit_hook");                             // shut hosted PHP extensions down (RSHUTDOWN, MSHUTDOWN)
     emitter.instruction(&format!("mov edi, {}", UNCAUGHT_EXIT_STATUS));         // PHP exits 255 for an uncaught exception

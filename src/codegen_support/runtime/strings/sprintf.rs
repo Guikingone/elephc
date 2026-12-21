@@ -31,10 +31,8 @@
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::{Arch, Platform};
-use crate::codegen_support::runtime::data::{
-    SPRINTF_ARGCOUNT_MSG, SPRINTF_UNKNOWN_SPEC_MSG, SPRINTF_WIDTH_MSG,
-};
 
+use super::sprintf_error::emit_error_exits_aarch64;
 use super::sprintf_x86_64::emit_sprintf_linux_x86_64;
 
 /// Byte capacity of the per-conversion `snprintf` scratch buffer. PHP clamps float
@@ -89,7 +87,7 @@ pub fn emit_sprintf(emitter: &mut Emitter) {
     //   sp+120..127 = parsed pad character
     //   sp+128..135 = parsed conversion character
     //   sp+136..143 = parsed argument number (0 = consume the next sequential argument)
-    //   sp+144..151 = padding
+    //   sp+144..151 = largest missing argument number (low 32 bits) | caller mode << 32
     //   sp+152..159 = formatter-owned temporary string produced by a nested `__toString`
     //   sp+160..191 = mini C format string built by this helper (never copied from input)
     //   sp+192..703 = snprintf conversion scratch (CONV_SCRATCH_CAP bytes)
@@ -117,6 +115,9 @@ pub fn emit_sprintf(emitter: &mut Emitter) {
     emitter.instruction("mov x26, x0");                                         // packed argument record count
     emitter.instruction("mov x27, x3");                                         // optional eval context for dynamic Stringable dispatch
     emitter.instruction("mov x21, #0");                                         // next sequential argument index
+    emitter.instruction("and x4, x4, #3");                                      // caller mode: 0 sprintf/printf, 1 v*printf family, 2 fprintf
+    emitter.instruction("lsl x4, x4, #32");                                     // park the mode above the missing-argument counter
+    emitter.instruction("str x4, [sp, #144]");                                  // no argument is missing yet
     emitter.instruction("add x22, sp, #752");                                   // argument record base (just past this frame)
 
     // -- start in the remaining concat scratch window; grow dynamically when needed --
@@ -181,6 +182,8 @@ pub fn emit_sprintf(emitter: &mut Emitter) {
     // DONE: publish the result and pop the caller's argument records
     // ================================================================
     emitter.label("__rt_sprintf_done");
+    emitter.instruction("ldr x9, [sp, #144]");                                  // load max_missing | mode << 32
+    emitter.instruction("cbnz w9, __rt_sprintf_missing");                       // any missing argument → throw instead of returning a result
     emitter.instruction("mov x1, x24");                                         // result pointer inside the concat buffer
     emitter.instruction("sub x2, x23, x24");                                    // result byte length
 
@@ -268,6 +271,10 @@ fn emit_spec_parser(emitter: &mut Emitter) {
     emitter.instruction("cbz x14, __rt_sprintf_flags");                         // no digits → not an argument number
     emitter.instruction("cmp w15, #36");                                        // is the byte after the digits '$'?
     emitter.instruction("b.ne __rt_sprintf_flags");                             // no → those digits are the field width
+    emitter.instruction("cbz x11, __rt_sprintf_nfatal");                        // argument number 0 is not a valid specifier
+    emitter.instruction("mov x12, #0x7fffffff");                                // INT_MAX
+    emitter.instruction("cmp x11, x12");                                        // argument number below INT_MAX?
+    emitter.instruction("b.hs __rt_sprintf_nfatal");                            // INT_MAX and above is not a valid specifier
     emitter.instruction("str x11, [sp, #136]");                                 // commit the explicit argument number
     emitter.instruction("add x19, x9, #1");                                     // consume the digits and the '$'
     emitter.instruction("sub x20, x10, #1");                                    // account for the consumed '$'
@@ -377,12 +384,24 @@ fn emit_argument_fetch(emitter: &mut Emitter) {
     emitter.instruction("add x21, x21, #1");                                    // advance the sequential cursor
     emitter.label("__rt_sprintf_arg_have");
     emitter.instruction("cmp x9, x26");                                         // is the index within the supplied records?
-    emitter.instruction("b.hs __rt_sprintf_afatal");                            // no → controlled fatal instead of a stack read
+    emitter.instruction("b.hs __rt_sprintf_argmissing");                        // no → remember it and keep scanning, as php does, instead of reading the stack
     emitter.instruction("lsl x10, x9, #4");                                     // records are 16 bytes each
     emitter.instruction("add x10, x22, x10");                                   // address of the selected record
     emitter.instruction("ldr x3, [x10]");                                       // record payload word
     emitter.instruction("ldr x4, [x10, #8]");                                   // record tag word (tag | length << 8)
     emitter.instruction("ldrb w12, [sp, #128]");                                // reload the conversion character
+    emitter.instruction("b __rt_sprintf_dispatch");                             // convert the fetched argument
+
+    // -- a missing argument skips its conversion; the error reports the largest missing number --
+    emitter.label("__rt_sprintf_argmissing");
+    emitter.instruction("add x9, x9, #1");                                      // 1-based number of the missing argument
+    emitter.instruction("ldr x10, [sp, #144]");                                 // load max_missing | mode << 32
+    emitter.instruction("cmp x9, w10, uxtw");                                   // is this the largest missing number so far?
+    emitter.instruction("b.ls __rt_sprintf_loop");                              // no → keep the recorded maximum and scan on
+    emitter.instruction("bfi x10, x9, #0, #32");                                // record the new maximum in the low half
+    emitter.instruction("str x10, [sp, #144]");                                 // publish the updated slot
+    emitter.instruction("b __rt_sprintf_loop");                                 // skip this conversion and continue scanning
+    emitter.label("__rt_sprintf_dispatch");
 }
 
 /// Emits the AArch64 conversion dispatch. Only the conversion characters PHP defines are
@@ -961,21 +980,11 @@ fn emit_ensure_capacity(emitter: &mut Emitter) {
     emitter.instruction("b __rt_alloc_overflow");                               // use an unconditional branch for the cross-atom fatal trampoline
 }
 
-/// Emits the three AArch64 controlled-fatal exits: out-of-range width, too few arguments,
-/// and an unknown conversion character. Each writes a PHP-shaped diagnostic to stderr and
-/// exits with PHP's fatal-error status (255). A result larger than the concat arena is no
-/// longer among them: it grows onto the heap through `__rt_sprintf_ensure_capacity`.
+/// Emits the AArch64 throw exits (width, argument number, unknown conversion, missing
+/// arguments) from `sprintf_error.rs`. A result larger than the concat arena is not among them:
+/// it grows onto the heap through `__rt_sprintf_ensure_capacity`.
 fn emit_fatal_paths(emitter: &mut Emitter) {
-    emit_fatal(emitter, "__rt_sprintf_wfatal", "_sprintf_width_msg", SPRINTF_WIDTH_MSG.len());
-    emit_fatal(emitter, "__rt_sprintf_afatal", "_sprintf_argcount_msg", SPRINTF_ARGCOUNT_MSG.len());
-    emit_fatal(emitter, "__rt_sprintf_sfatal", "_sprintf_unknown_spec_msg", SPRINTF_UNKNOWN_SPEC_MSG.len());
-}
-
-/// Emits one AArch64 fatal exit block: write `len` bytes of `symbol` to stderr, then exit
-/// with status 255 (the status PHP uses for an uncaught fatal error).
-fn emit_fatal(emitter: &mut Emitter, label: &str, symbol: &str, len: usize) {
-    emitter.label(label);
-    abi::emit_fatal_write_and_exit(emitter, &symbol, len, 255);
+    emit_error_exits_aarch64(emitter);
 }
 
 #[cfg(test)]
@@ -1033,7 +1042,7 @@ mod tests {
         assert!(!arm.contains("__rt_sprintf_ofatal"), "{arm}");
         assert!(arm.contains("lsr x9, x5, #31"), "{arm}");
         assert!(arm.contains("cbnz x9, __rt_sprintf_wfatal"), "{arm}");
-        assert!(arm.contains("b.hs __rt_sprintf_afatal"), "{arm}");
+        assert!(arm.contains("b.hs __rt_sprintf_argmissing"), "{arm}");
 
         let x64 = sprintf_asm(Target::new(Platform::Linux, Arch::X86_64));
         assert!(x64.contains("call __rt_sprintf_ensure_capacity_x64"), "{x64}");
@@ -1041,7 +1050,7 @@ mod tests {
         assert!(!x64.contains("__rt_sprintf_ofatal_x64"), "{x64}");
         assert!(x64.contains("shr rcx, 31"), "{x64}");
         assert!(x64.contains("jnz __rt_sprintf_wfatal_x64"), "{x64}");
-        assert!(x64.contains("jae __rt_sprintf_afatal_x64"), "{x64}");
+        assert!(x64.contains("jae __rt_sprintf_argmissing_x64"), "{x64}");
     }
 
     /// A dynamic object/resource string may already live in `_concat_buf`. Both lowerings
@@ -1069,10 +1078,10 @@ mod tests {
     fn unknown_conversions_never_reach_libc() {
         let arm = sprintf_asm(Target::new(Platform::MacOS, Arch::AArch64));
         assert!(arm.contains("b __rt_sprintf_sfatal"), "{arm}");
-        assert!(arm.contains("_sprintf_unknown_spec_msg"), "{arm}");
+        assert!(arm.contains("_sprintf_unknown_pre_msg"), "{arm}");
 
         let x64 = sprintf_asm(Target::new(Platform::Linux, Arch::X86_64));
         assert!(x64.contains("jmp __rt_sprintf_sfatal_x64"), "{x64}");
-        assert!(x64.contains("_sprintf_unknown_spec_msg"), "{x64}");
+        assert!(x64.contains("_sprintf_unknown_pre_msg"), "{x64}");
     }
 }

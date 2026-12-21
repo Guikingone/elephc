@@ -921,7 +921,7 @@ pub(super) fn take_published_container(
 }
 
 /// Stabilizes a receiver before arguments can replace the storage that lent its value.
-pub(super) fn root_method_receiver(
+pub(crate) fn root_method_receiver(
     ctx: &mut LoweringContext<'_, '_>,
     value: LoweredValue,
     span: Span,

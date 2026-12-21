@@ -864,7 +864,14 @@ fn session_start_after_output_suppresses_late_header_warnings() {
     let _ = server.kill();
     let _ = server.wait();
     let diagnostics = fs::read_to_string(&stderr_path).expect("read server stderr");
-    assert!(response.contains("body|ok"), "session_start must still run: {response:?}");
+    // php -n (display_errors on) prints the late-header warning into the body between the two
+    // echoes; the script keeps running, so the body starts with "body" and ends with "|ok".
+    let body = response.split("\r\n\r\n").nth(1).unwrap_or("");
+    assert!(body.starts_with("body") && body.ends_with("|ok"), "session_start must still run: {response:?}");
+    assert!(
+        body.contains("Warning: session_start(): Session cannot be started after headers have already been sent"),
+        "php shows this warning in the body: {response:?}"
+    );
     assert!(
         !diagnostics.contains("headers already sent"),
         "session helpers must suppress the late-header warning: {diagnostics:?}"

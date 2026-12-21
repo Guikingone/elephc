@@ -117,6 +117,7 @@ echo $g instanceof Iterator ? "I" : "-";
 /// Oracle: `php -n` prints the asserted lines.
 #[test]
 fn test_an_interpreted_generator_keeps_its_literal_arguments() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'

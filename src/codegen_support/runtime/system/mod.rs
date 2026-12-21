@@ -33,6 +33,7 @@ mod last_error;
 mod assertions;
 mod ini_config;
 mod time_limit;
+mod header_callback;
 mod shutdown_functions;
 mod tick_functions;
 mod hrtime;
@@ -123,6 +124,7 @@ pub(crate) use ini_config::{emit_ini_config, emit_ini_config_data};
 pub(crate) use time_limit::{
     emit_time_limit, emit_time_limit_data, MAX_TIMEOUT_SECONDS, MODE_PROF, MODE_VIRTUAL, TIME_LIMIT_WORDS,
 };
+pub(crate) use header_callback::{emit_header_callback, HEADER_CALLBACK_WORDS};
 pub(crate) use shutdown_functions::{emit_shutdown_functions, SHUTDOWN_WORDS};
 pub(crate) use tick_functions::{emit_tick_functions, TICK_WORDS};
 pub(crate) use hrtime::emit_hrtime;
@@ -135,7 +137,7 @@ pub(crate) use json_data::emit_json_data;
 pub(crate) use json_decode::emit_json_decode;
 pub(crate) use json_decode_count::emit_json_decode_count;
 pub(crate) use json_decode_mixed::emit_json_decode_mixed;
-pub(crate) use json_depth::{emit_json_depth_enter, emit_json_depth_exit};
+pub(crate) use json_depth::{emit_json_decode_depth_enter, emit_json_depth_enter, emit_json_depth_exit};
 pub(crate) use json_last_error_msg::emit_json_last_error_msg;
 pub(crate) use json_validate::emit_json_validate;
 pub(crate) use json_encode_array_dynamic::emit_json_encode_array_dynamic;

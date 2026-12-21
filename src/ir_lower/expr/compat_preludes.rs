@@ -1434,6 +1434,52 @@ pub(crate) fn by_reference_arity_helper(builtin: &str, argc: usize) -> Option<&'
         .is_some_and(|sig| sig.ref_params.iter().any(|by_ref| *by_ref));
     if by_ref { backend_gap_arity_helper(builtin, argc) } else { None }
 }
+/// Keeps php's argument number in the TypeError of an array operand folded past the second.
+///
+/// The nested two-array step a fold builds names its second operand `#2`, but in
+/// `array_uintersect_uassoc($a, $b, $n, ...)` the offending operand is `#3`. Every operand at
+/// position three or later that is not statically an array is therefore checked at the call
+/// site, once, with php's own wording: a plain variable is read directly, any other expression is
+/// first stored in a hidden generated local so it is evaluated exactly once.
+fn array_operand_guard(ctx: &mut LoweringContext<'_, '_>, name: &str, position: usize, operand: &Expr) -> Expr {
+    use crate::synthetic_class::{
+        e_assign, e_call, e_concat_all, e_int, e_new, e_str, e_ternary, e_var,
+    };
+    let operand_type = materialized_expr_type_for_merge(ctx, operand);
+    if position < 3 || matches!(operand_type.codegen_repr(), PhpType::Array(_) | PhpType::AssocArray { .. }) {
+        return operand.clone();
+    }
+    let (first_read, variable) = match &operand.kind {
+        ExprKind::Variable(variable) => (operand.clone(), variable.clone()),
+        _ => {
+            let temp = ctx.declare_synthetic_php_local(operand_type);
+            (e_assign(e_var(&temp), operand.clone()), temp)
+        }
+    };
+    let value = || Expr::new(ExprKind::Variable(variable.clone()), operand.span);
+    let debug_type = || e_call("get_debug_type", vec![value()]);
+    // php names every resource "resource" here; get_debug_type adds the kind ("resource (stream)").
+    let type_name = e_ternary(
+        e_call("str_starts_with", vec![debug_type(), e_str("resource")]),
+        e_str("resource"),
+        debug_type(),
+    );
+    let given = e_ternary(
+        e_call("is_bool", vec![value()]),
+        e_ternary(value(), e_str("true"), e_str("false")),
+        type_name,
+    );
+    let message = e_concat_all(vec![
+        e_str(&format!("{}(): Argument #", name.trim_start_matches('\\'))),
+        e_call("strval", vec![e_int(position as i64)]),
+        e_str(" must be of type array, "),
+        given,
+        e_str(" given"),
+    ]);
+    let failure = Expr::new(ExprKind::Throw(Box::new(e_new("TypeError", vec![message]))), operand.span);
+    e_ternary(e_call("is_array", vec![first_read]), value(), failure)
+}
+
 /// Folds a variadic `array_replace()` into the nested two-argument form it is defined as.
 ///
 /// php's `array_replace($a, $b, $c)` is `array_replace(array_replace($a, $b), $c)`: each array
@@ -1496,7 +1542,8 @@ pub(super) fn lower_variadic_array_replace(
         let callee = crate::names::Name::unqualified(name.trim_start_matches('\\'));
         let split = args.len() - comparators;
         let mut folded = args[0].clone();
-        for next in &args[1..split] {
+        for (offset, next) in args[1..split].iter().enumerate() {
+            let next = &array_operand_guard(ctx, &key, offset + 2, next);
             let mut step = vec![folded, next.clone()];
             step.extend(args[split..].iter().cloned());
             folded = Expr::new(

@@ -1467,7 +1467,8 @@ fn function_call_needs_descriptor_invoker(name: &str, args: &[Expr]) -> bool {
         "preg_replace_callback" => return true,
         "call_user_func" | "call_user_func_array" | "forward_static_call"
         | "forward_static_call_array" | "array_map" | "register_shutdown_function"
-        | "register_tick_function" | "unregister_tick_function" => args.first(),
+        | "register_tick_function" | "unregister_tick_function"
+        | "header_register_callback" => args.first(),
         "array_filter" | "array_walk" | "array_walk_recursive" | "array_reduce" | "usort"
         | "uasort" | "uksort" | "iterator_apply" | "array_find" | "array_find_key"
         | "array_any" | "array_all" => args.get(1),

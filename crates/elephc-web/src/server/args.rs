@@ -38,7 +38,9 @@ Options:
   --body-read-timeout N  Max seconds to receive a request body; 0 = unlimited (default: 30)
   --max-requests N       Drain and recycle after N completed requests; 0 = never (default: 0)
   --access-log           Log one line per request to stderr
-  --max-execution-time N Kill and respawn a worker when its handler runs > N seconds; 0 = no limit
+  --max-execution-time N Kill and respawn a worker when its handler runs > N seconds (wall clock);
+                         0 = no limit (default: 30, php's web default)
+  --max-connections N    Open connections per worker; 0 = unlimited (default: 1024)
   --gzip                 Compress responses when the client sends Accept-Encoding: gzip
   --apm                  Count every request per route (status, latency) for
                          `elephc monitor --apm`; needs a --with-monitoring build
@@ -70,7 +72,9 @@ Options:
                          Max seconds a response may wait on client backpressure; 0 = unlimited (default: 30)
   --max-requests N       Drain and recycle after N completed requests; 0 = never (default: 0)
   --access-log           Log one line per request to stderr
-  --max-execution-time N Kill only the timed-out handler process; 0 = no limit
+  --max-execution-time N Kill only the timed-out handler process (wall clock); 0 = no limit
+                         (default: 30, php's web default)
+  --max-connections N    Open connections per worker; 0 = unlimited (default: 1024)
   --gzip                 Compress responses when the client sends Accept-Encoding: gzip
   --apm                  Count every request per route (status, latency) for
                          `elephc monitor --apm`; needs a --with-monitoring build
@@ -83,6 +87,10 @@ const DEFAULT_MAX_BODY: usize = 8 * 1024 * 1024;
 const DEFAULT_BODY_READ_SECS: u64 = 30;
 /// Default deadline for response writes stalled by client backpressure, in seconds.
 const DEFAULT_RESPONSE_WRITE_SECS: u64 = 30;
+/// Default handler time limit in seconds: php's `max_execution_time` web default.
+const DEFAULT_MAX_EXEC_SECS: u32 = 30;
+/// Default open connections one worker serves at once.
+const DEFAULT_MAX_CONNECTIONS: usize = 1024;
 
 /// Parsed server configuration from the binary's own argv.
 pub(super) struct ServerArgs {
@@ -110,6 +118,8 @@ pub(super) struct ServerArgs {
     max_exec_secs: u32,
     /// gzip the response when the client accepts it.
     gzip: bool,
+    /// Open connections per worker; `0` means unlimited.
+    max_connections: usize,
     /// Count every request per route for `elephc monitor --apm`.
     pub(super) apm: bool,
 }
@@ -125,6 +135,7 @@ impl ServerArgs {
             gzip: self.gzip,
             body_read_secs: self.body_read_secs,
             trusted_proxies: self.trusted_proxies.clone(),
+            max_connections: self.max_connections,
         }
     }
 
@@ -142,6 +153,7 @@ impl ServerArgs {
             handler_concurrency: self.handler_concurrency,
             max_handler_requests: self.max_handler_requests,
             trusted_proxies: self.trusted_proxies.clone(),
+            max_connections: self.max_connections,
         }
     }
 }
@@ -173,7 +185,7 @@ pub(super) fn parse_args(
     argv: *const *const c_char,
     isolation: IsolationMode,
 ) -> ParsedArgs {
-    let args = collect_args(argc, argv);
+    let args = split_equals_flags(collect_args(argc, argv));
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "{}",
@@ -227,7 +239,8 @@ pub(super) fn parse_args(
     let mut response_write_secs = DEFAULT_RESPONSE_WRITE_SECS;
     let mut max_requests: usize = 0;
     let mut access_log = false;
-    let mut max_exec_secs: u32 = 0;
+    let mut max_exec_secs: u32 = DEFAULT_MAX_EXEC_SECS;
+    let mut max_connections: usize = DEFAULT_MAX_CONNECTIONS;
     let mut gzip = false;
     let mut apm = false;
     let mut i = 1;
@@ -257,71 +270,81 @@ pub(super) fn parse_args(
             }
             "--workers" => {
                 i += 1;
-                workers = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(workers);
+                match parse_flag_value("--workers", args.get(i)) {
+                    Some(value) => workers = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--handler-concurrency" => {
                 i += 1;
-                handler_concurrency = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(handler_concurrency);
+                match parse_flag_value("--handler-concurrency", args.get(i)) {
+                    Some(value) => handler_concurrency = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--max-handler-requests" => {
                 i += 1;
-                max_handler_requests = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(max_handler_requests);
+                match parse_flag_value("--max-handler-requests", args.get(i)) {
+                    Some(value) => max_handler_requests = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--max-body-size" => {
                 i += 1;
-                max_body = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(max_body);
+                match parse_flag_value("--max-body-size", args.get(i)) {
+                    Some(value) => max_body = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--max-file-uploads" => {
                 i += 1;
-                max_file_uploads = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(max_file_uploads);
+                match parse_flag_value("--max-file-uploads", args.get(i)) {
+                    Some(value) => max_file_uploads = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--body-read-timeout" => {
                 i += 1;
-                body_read_secs = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(body_read_secs);
+                match parse_flag_value("--body-read-timeout", args.get(i)) {
+                    Some(value) => body_read_secs = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--response-write-timeout" => {
                 i += 1;
-                response_write_secs = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(response_write_secs);
+                match parse_flag_value("--response-write-timeout", args.get(i)) {
+                    Some(value) => response_write_secs = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--max-requests" => {
                 i += 1;
-                max_requests = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(max_requests);
+                match parse_flag_value("--max-requests", args.get(i)) {
+                    Some(value) => max_requests = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--max-execution-time" => {
                 i += 1;
-                max_exec_secs = args
-                    .get(i)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(max_exec_secs);
+                match parse_flag_value("--max-execution-time", args.get(i)) {
+                    Some(value) => max_exec_secs = value,
+                    None => return ParsedArgs::Exit(2),
+                }
+            }
+            "--max-connections" => {
+                i += 1;
+                match parse_flag_value("--max-connections", args.get(i)) {
+                    Some(value) => max_connections = value,
+                    None => return ParsedArgs::Exit(2),
+                }
             }
             "--access-log" => access_log = true,
             "--gzip" => gzip = true,
             "--apm" => apm = true,
-            _ => {}
+            unknown => {
+                eprintln!("error: unknown argument {unknown:?} (try --help)");
+                return ParsedArgs::Exit(2);
+            }
         }
         i += 1;
     }
@@ -349,6 +372,7 @@ pub(super) fn parse_args(
             access_log,
             max_exec_secs,
             gzip,
+            max_connections,
             apm,
         }),
         None => {
@@ -356,6 +380,40 @@ pub(super) fn parse_args(
                 "error: --web binary requires --listen HOST:PORT or unix:/PATH (try --help)"
             );
             ParsedArgs::Exit(2)
+        }
+    }
+}
+
+/// Rewrites every `--flag=value` argument into the two-argument `--flag value` form.
+///
+/// `argv[0]` is untouched, and only arguments that start with `--` and carry an `=` are split,
+/// at the first `=`; a value that itself contains `=` (a `unix:/path=x` listen address) stays whole.
+fn split_equals_flags(args: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    for (index, arg) in args.into_iter().enumerate() {
+        match arg.split_once('=') {
+            Some((flag, value)) if index > 0 && flag.starts_with("--") => {
+                out.push(flag.to_string());
+                out.push(value.to_string());
+            }
+            _ => out.push(arg),
+        }
+    }
+    out
+}
+
+/// Parses the value following `flag`, printing a usage error and returning `None` when it is
+/// missing or not a valid number (an unparsable value must never silently keep the default).
+fn parse_flag_value<T: std::str::FromStr>(flag: &str, value: Option<&String>) -> Option<T> {
+    let Some(value) = value else {
+        eprintln!("error: {flag} requires a value");
+        return None;
+    };
+    match value.parse() {
+        Ok(parsed) => Some(parsed),
+        Err(_) => {
+            eprintln!("error: invalid value {value:?} for {flag}");
+            None
         }
     }
 }
@@ -531,10 +589,15 @@ mod tests {
                 "{isolation:?} zero accepts none"
             );
             for invalid in ["many", "-3", "1.5", ""] {
-                assert_eq!(
-                    run_args(&["--max-file-uploads", invalid], isolation).max_file_uploads,
-                    20,
-                    "{isolation:?} invalid value {invalid:?} keeps the default"
+                assert!(
+                    matches!(
+                        parse_test_args_for(
+                            &["app", "--listen", "127.0.0.1:0", "--max-file-uploads", invalid],
+                            isolation,
+                        ),
+                        ParsedArgs::Exit(2)
+                    ),
+                    "{isolation:?} invalid value {invalid:?} is a usage error"
                 );
             }
         }
@@ -624,5 +687,25 @@ mod tests {
             ),
             ParsedArgs::Exit(2)
         ));
+    }
+
+    /// Unknown flags and unparsable values are usage errors; `--flag=value` is accepted.
+    #[test]
+    fn strict_flags_and_equals_form() {
+        for argv in [
+            vec!["app", "--listen", "127.0.0.1:0", "--max-body-size", "8M"],
+            vec!["app", "--listen", "127.0.0.1:0", "--nope"],
+            vec!["app", "--listen", "127.0.0.1:0", "stray"],
+            vec!["app", "--listen", "127.0.0.1:0", "--max-execution-time"],
+        ] {
+            assert!(
+                matches!(parse_test_args_for(&argv, IsolationMode::Worker), ParsedArgs::Exit(2)),
+                "{argv:?}"
+            );
+        }
+        let args = run_args(&["--max-execution-time=7", "--max-connections=3"], IsolationMode::Worker);
+        assert_eq!(args.max_exec_secs, 7);
+        assert_eq!(args.max_connections, 3);
+        assert_eq!(run_args(&[], IsolationMode::Worker).max_exec_secs, 30);
     }
 }

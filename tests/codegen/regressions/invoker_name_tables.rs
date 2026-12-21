@@ -193,12 +193,12 @@ echo $msg;
 "#;
     for (name, source) in [("small", source), ("pdo", pdo_source)] {
     for target in ["macos-aarch64", "linux-x86_64"] {
-        for jobs in ["1", "4"] {
+        for jobs in ["serial", "4"] {
             let asm = emit_asm_with_env(
                 "elephc_invoker_once",
                 source,
                 target,
-                &[("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), ("ELEPHC_CODEGEN_JOBS", jobs)],
+                &[("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), if jobs == "serial" { ("ELEPHC_CODEGEN_SERIAL", "1") } else { ("ELEPHC_CODEGEN_JOBS", jobs) }],
             );
             let mut seen = std::collections::HashSet::new();
             for line in asm.lines() {
@@ -237,12 +237,12 @@ class Listener {
 $l = new Listener();
 echo $l->one(), "|", $l->two(), "\n";
 "#;
-    for jobs in ["1", "4"] {
+    for jobs in ["serial", "4"] {
         let asm = emit_asm_with_env(
             "elephc_ool_dup",
             source,
             "macos-aarch64",
-            &[("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), ("ELEPHC_CODEGEN_JOBS", jobs)],
+            &[("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), if jobs == "serial" { ("ELEPHC_CODEGEN_SERIAL", "1") } else { ("ELEPHC_CODEGEN_JOBS", jobs) }],
         );
         let mut defined = std::collections::HashSet::new();
         for line in asm.lines() {

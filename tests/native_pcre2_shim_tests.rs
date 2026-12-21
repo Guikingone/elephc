@@ -16,6 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SHIM_SOURCE: &str = include_str!("../src/native_deps/recipes/pcre2_shim.c");
 
+const THREADS_HARNESS_SOURCE: &str = include_str!("fixtures/pcre2_shim/threads_harness.c");
+
 const HARNESS_SOURCE: &str = r#"
 #include <limits.h>
 #include <stdint.h>
@@ -38,6 +40,7 @@ int32_t elephc_pcre2_v1_exec(
 );
 int32_t elephc_pcre2_v1_last_mark(void *opaque_handle, const char **mark_out, uint64_t *mark_len_out);
 void elephc_pcre2_v1_free(void *opaque_handle);
+int32_t elephc_pcre2_v1_ini_set(const uint8_t *assignment, uint64_t length);
 uint64_t elephc_pcre2_v1_name_count(void *opaque_handle);
 int32_t elephc_pcre2_v1_group_name(
     void *opaque_handle,
@@ -337,6 +340,12 @@ static int check_match_error_statuses(void) {
 
     CHECK(elephc_pcre2_v1_compile(&handle, "(*NO_START_OPT)(*LIMIT_DEPTH=10)(a|b)*c", 0, &slots) == 0,
         "depth-limit fixture must compile");
+    /* php: with pcre.jit=1 a pattern-level depth limit has no effect on a JIT match (the
+     * subject simply does not match, no error); with pcre.jit=0 the interpreter applies it and
+     * preg_last_error() is PREG_RECURSION_LIMIT_ERROR. */
+    CHECK(elephc_pcre2_v1_exec(handle, "aaaaaaaaaaaaaaaaaaaab", 0, NULL, 0) == 17,
+        "a JIT match ignores the pattern-level depth limit, as php does");
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=0", 10) == 1, "pcre.jit must be settable");
     CHECK(elephc_pcre2_v1_exec(handle, "aaaaaaaaaaaaaaaaaaaab", 0, NULL, 0) == 0x103,
         "the depth limit must not fold into REG_ASSERT without captures");
     pairs[0] = 0;
@@ -346,6 +355,7 @@ static int check_match_error_statuses(void) {
     CHECK(elephc_pcre2_v1_exec(handle, "c", 2, pairs, 0) == 0 && pairs[0] == 0 && pairs[1] == 1,
         "a whole-subject search still reports offsets");
     elephc_pcre2_v1_free(handle);
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=1", 10) == 1, "pcre.jit must be restorable");
 
     CHECK(elephc_pcre2_v1_compile(&handle, "(*NO_START_OPT)(*LIMIT_MATCH=10)(a|b)*c", 0, &slots) == 0,
         "match-limit fixture must compile");
@@ -360,8 +370,14 @@ static int check_match_error_statuses(void) {
     long_subject[length + 1] = 0;
     CHECK(elephc_pcre2_v1_compile(&handle, "(*NO_START_OPT)(*LIMIT_HEAP=1)(a|b)*c", 0, &slots) == 0,
         "heap-limit fixture must compile");
+    /* php: with pcre.jit=1 the long subject exhausts the JIT stack first (PREG_JIT_STACKLIMIT_ERROR,
+     * status 0x106); with pcre.jit=0 the interpreter's heap limit is an internal error. */
+    CHECK(elephc_pcre2_v1_exec(handle, long_subject, 0, NULL, 0) == 0x106,
+        "a JIT stack overflow keeps its own status");
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=0", 10) == 1, "pcre.jit must be settable");
     CHECK(elephc_pcre2_v1_exec(handle, long_subject, 0, NULL, 0) == 1,
         "the heap limit is an internal error, not REG_ESPACE");
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=1", 10) == 1, "pcre.jit must be restorable");
     elephc_pcre2_v1_free(handle);
     free(long_subject);
 
@@ -556,6 +572,59 @@ fn embedded_pcre2_shim_obeys_versioned_abi_contract() {
     );
 }
 
+/// Compiles `shim_source` with the thread-lifecycle harness against `provider` and returns the run.
+fn run_threads_harness(shim_source: &str, provider: &Pcre2Provider) -> Output {
+    let directory = create_temp_dir();
+    let shim = directory.0.join("elephc_pcre2_shim.c");
+    let harness = directory.0.join("threads_harness.c");
+    let executable = directory.0.join("threads_harness");
+    fs::write(&shim, shim_source).expect("failed to write PCRE2 shim fixture");
+    fs::write(&harness, THREADS_HARNESS_SOURCE).expect("failed to write threads harness fixture");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let mut command = Command::new(&compiler);
+    command
+        .args(["-std=c11", "-O1", "-DPCRE2_STATIC", "-pthread"])
+        .arg(format!("-I{}", provider.include_dir.display()))
+        .arg(&shim)
+        .arg(&harness)
+        .arg(&provider.posix_library)
+        .arg(&provider.core_library)
+        .arg("-o")
+        .arg(&executable);
+    let compile = run(&mut command, "compile PCRE2 shim threads harness");
+    assert!(
+        compile.status.success(),
+        "failed to compile threads harness:\n{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    run(&mut Command::new(&executable), "execute PCRE2 shim threads harness")
+}
+
+/// Thread exit frees the exiting thread's pattern cache, handle pool and match state, and an
+/// offset-pair vector lent on one thread is released safely on another (the shim used to compare
+/// the vector with the RELEASING thread's buffer and free a thread-local address, and its
+/// destructor read `__thread` storage that Darwin may already have released).
+///
+/// Skips only when no host PCRE2 development provider is installed (the sibling contract test
+/// reports that case as a failure).
+#[test]
+fn embedded_pcre2_shim_frees_thread_state_and_releases_pairs_across_threads() {
+    let candidates = provider_candidates();
+    let Some(provider) = candidates.iter().find_map(|(include, library)| provider_at(include, library)) else {
+        eprintln!("skipped: no host PCRE2 development provider installed");
+        return;
+    };
+    let execute = run_threads_harness(SHIM_SOURCE, &provider);
+    assert!(
+        execute.status.success(),
+        "threads harness failed (status {:?}):\nstdout:\n{}\nstderr:\n{}",
+        execute.status,
+        String::from_utf8_lossy(&execute.stdout),
+        String::from_utf8_lossy(&execute.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&execute.stdout).trim(), "pcre2 shim threads: ok");
+}
+
 /// Discovers one complete host provider and fails explicitly when CI lacks it.
 fn discover_provider() -> Pcre2Provider {
     let candidates = provider_candidates();
@@ -647,10 +716,14 @@ fn create_temp_dir() -> TempDir {
         .duration_since(UNIX_EPOCH)
         .expect("system clock precedes Unix epoch")
         .as_nanos();
+    // Tests of this file run in parallel: a counter keeps two directories created within one
+    // clock tick apart.
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
-        "elephc_native_pcre2_shim_{}_{}",
+        "elephc_native_pcre2_shim_{}_{}_{}",
         std::process::id(),
-        nonce
+        nonce,
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     fs::create_dir(&path).expect("failed to create isolated PCRE2 shim test directory");
     TempDir(path)

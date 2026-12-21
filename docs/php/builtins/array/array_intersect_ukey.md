@@ -6,7 +6,7 @@ description: "Computes the intersection of arrays using a callback function on t
 ## array_intersect_ukey()
 
 ```php
-function array_intersect_ukey(mixed $array, mixed $array2, mixed $key_compare_func): array
+function array_intersect_ukey(mixed $array, mixed $array2, mixed $key_compare_func, ...$rest): array
 ```
 
 Computes the intersection of arrays using a callback function on the keys for comparison.
@@ -15,6 +15,7 @@ Computes the intersection of arrays using a callback function on the keys for co
 - `$array` (`mixed`)
 - `$array2` (`mixed`)
 - `$key_compare_func` (`mixed`)
+- `...$rest` - variadic: collects excess arguments into `$rest`.
 
 **Returns**: `array`
 

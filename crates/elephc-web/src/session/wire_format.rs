@@ -25,7 +25,7 @@
 
 use std::ffi::{c_char, CStr};
 
-use super::state::{input_bytes, opt_ptr, publish_bytes, set_cstr, RET_STRING};
+use super::state::{input_bytes, opt_ptr, publish_bytes, set_cstr, tls_ptr, RET_STRING};
 
 /// Parses ASCII decimal digits at `data[start..end]` into a `usize`. Returns
 /// `None` if the slice is not valid ASCII decimal or empty.
@@ -557,10 +557,10 @@ unsafe fn legacy_input<'a>(data_ptr: *const c_char) -> &'a [u8] {
 /// Publishes a legacy textual entry through the shared NUL-terminated buffer.
 unsafe fn publish_legacy(bytes: &[u8]) -> *const c_char {
     set_cstr(
-        core::ptr::addr_of_mut!(RET_STRING),
+        tls_ptr(&RET_STRING),
         &String::from_utf8_lossy(bytes),
     );
-    opt_ptr(core::ptr::addr_of!(RET_STRING))
+    opt_ptr(tls_ptr(&RET_STRING))
 }
 
 /// Backward-compatible C-string counter for the `php_binary` format.

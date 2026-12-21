@@ -189,6 +189,7 @@ impl<'a> Lines<'a> {
     }
 
     /// Lines in order.
+    #[cfg(test)]
     fn iter(&self) -> impl Iterator<Item = &'a str> + '_ {
         (0..self.len()).map(move |index| self.get(index))
     }
@@ -719,39 +720,37 @@ fn analyze<'a>(source: &'a str, local_prefix: &str) -> Analysis<'a> {
     let mut globl: FastSet<&str> = FastSet::default();
     let mut numeric: FastMap<&str, Vec<usize>> = FastMap::default();
 
-    for (index, raw) in lines.iter().enumerate() {
-        let line = ascii_trim(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix(".globl ") {
-            globl.insert(rest.trim());
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix(".comm ") {
-            let name = rest.split(',').next().unwrap_or("").trim();
-            define(name, index, &mut names, &mut ids, &mut spans);
-            continue;
-        }
-        if let Some(name) = line.strip_suffix(':') {
-            if is_label_name(name) {
-                if name.bytes().all(|byte| byte.is_ascii_digit()) {
-                    numeric.entry(name).or_default().push(index);
-                } else {
-                    define(name, index, &mut names, &mut ids, &mut spans);
-                }
-                continue;
+    // Classifying a line (trim, prefix and label-shape tests) is the bulk of this loop and
+    // touches no shared state, so workers take blocks of lines and return the events they found,
+    // in line order; the blocks are then applied in block order, which is exactly what one
+    // sequential pass over the lines would have done. Only the hash inserts stay serial.
+    let trace = std::env::var_os("ELEPHC_ASM_TRACE").is_some();
+    let classify_started = std::time::Instant::now();
+    let events = classify_lines_in_parallel(&lines);
+    let classify_elapsed = classify_started.elapsed();
+    for (index, event) in events.into_iter().flatten() {
+        match event {
+            LineEvent::Globl(name) => {
+                globl.insert(name);
             }
-        }
-        if is_section_directive(line) {
-            sections.push((index, line));
-            continue;
-        }
-        if line == ".intel_syntax noprefix" && !file_prologue.contains(&line) {
-            file_prologue.push(line);
+            LineEvent::Define(name) => define(name, index, &mut names, &mut ids, &mut spans),
+            LineEvent::Numeric(name) => numeric.entry(name).or_default().push(index),
+            LineEvent::Section(line) => sections.push((index, line)),
+            LineEvent::Prologue(line) => {
+                if !file_prologue.contains(&line) {
+                    file_prologue.push(line);
+                }
+            }
         }
     }
 
+    if trace {
+        eprintln!(
+            "asm-trace analyze: classify {:.2}s, classify+apply {:.2}s",
+            classify_elapsed.as_secs_f64(),
+            classify_started.elapsed().as_secs_f64()
+        );
+    }
     // Every reference widens its label's span; nothing else in this pass writes. Workers take
     // blocks of lines from a shared counter, record the lowest and highest line they saw per
     // label, and those are folded into `spans` by min/max -- which is what the single loop
@@ -1007,6 +1006,95 @@ fn nearest_definition(
     }
 }
 
+/// What one assembly line contributes to the whole-file analysis.
+enum LineEvent<'a> {
+    /// `.globl name`.
+    Globl(&'a str),
+    /// A defined label (`name:`, or the name of a `.comm`).
+    Define(&'a str),
+    /// A numeric local label (`1:`), whose definitions are kept per name.
+    Numeric(&'a str),
+    /// A section directive.
+    Section(&'a str),
+    /// The `.intel_syntax noprefix` header line.
+    Prologue(&'a str),
+}
+
+/// Classifies one trimmed, non-empty line into the event it contributes, if any.
+fn classify_line(line: &str) -> Option<LineEvent<'_>> {
+    if let Some(rest) = line.strip_prefix(".globl ") {
+        return Some(LineEvent::Globl(rest.trim()));
+    }
+    if let Some(rest) = line.strip_prefix(".comm ") {
+        return Some(LineEvent::Define(rest.split(',').next().unwrap_or("").trim()));
+    }
+    if let Some(name) = line.strip_suffix(':') {
+        if is_label_name(name) {
+            return Some(if name.bytes().all(|byte| byte.is_ascii_digit()) {
+                LineEvent::Numeric(name)
+            } else {
+                LineEvent::Define(name)
+            });
+        }
+    }
+    if is_section_directive(line) {
+        return Some(LineEvent::Section(line));
+    }
+    (line == ".intel_syntax noprefix").then_some(LineEvent::Prologue(line))
+}
+
+/// Events of every line, as one vector per block of lines in block order, each event paired
+/// with its line index. Blocks come from a shared counter so an efficiency core cannot finish last.
+fn classify_lines_in_parallel<'a>(lines: &Lines<'a>) -> Vec<Vec<(usize, LineEvent<'a>)>> {
+    const BLOCK: usize = 1 << 16;
+    let total = lines.len();
+    let blocks = total.div_ceil(BLOCK);
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .clamp(1, 32)
+        .min(blocks.max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let produced: Vec<Vec<(usize, Vec<(usize, LineEvent<'a>)>)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                let next = &next;
+                scope.spawn(move || {
+                    let mut done = Vec::new();
+                    loop {
+                        let block = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if block >= blocks {
+                            break;
+                        }
+                        let range = block * BLOCK..((block + 1) * BLOCK).min(total);
+                        let mut found = Vec::new();
+                        for index in range {
+                            let line = ascii_trim(lines.get(index));
+                            if line.is_empty() {
+                                continue;
+                            }
+                            if let Some(event) = classify_line(line) {
+                                found.push((index, event));
+                            }
+                        }
+                        done.push((block, found));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().expect("line classification panicked"))
+            .collect()
+    });
+    let mut ordered: Vec<Vec<(usize, LineEvent<'a>)>> = (0..blocks).map(|_| Vec::new()).collect();
+    for (block, found) in produced.into_iter().flatten() {
+        ordered[block] = found;
+    }
+    ordered
+}
+
 /// Records a first definition of `name` at `index`.
 fn define<'a>(
     name: &'a str,
@@ -1015,10 +1103,14 @@ fn define<'a>(
     ids: &mut FastMap<&'a str, usize>,
     spans: &mut Vec<LabelSpan>,
 ) {
-    if name.is_empty() || ids.contains_key(name) {
+    if name.is_empty() {
         return;
     }
-    ids.insert(name, names.len());
+    // One hash of the name for the membership test and the insert together.
+    let std::collections::hash_map::Entry::Vacant(slot) = ids.entry(name) else {
+        return;
+    };
+    slot.insert(names.len());
     names.push(name);
     spans.push(LabelSpan {
         def: index,
@@ -1742,6 +1834,49 @@ mod tests {
             assert!(outcome.promoted.is_empty());
             assert!(!outcome.is_split());
         }
+    }
+
+    #[test]
+    /// The block-parallel line classification yields exactly the events of one sequential pass,
+    /// in line order, over an input spanning several blocks.
+    fn parallel_line_classification_matches_a_sequential_pass() {
+        let mut text = String::from(".intel_syntax noprefix\n.text\n");
+        for i in 0..200_000 {
+            match i % 7 {
+                0 => text.push_str(&format!(".globl sym_{i}\n")),
+                1 => text.push_str(&format!("sym_{i}:\n")),
+                2 => text.push_str(&format!("{}:\n", i % 5)),
+                3 => text.push_str("    mov x0, x1\n"),
+                4 => text.push_str(&format!(".comm common_{i}, 8\n")),
+                5 => text.push_str(".section __TEXT,__cstring\n"),
+                _ => text.push_str("\n"),
+            }
+        }
+        let lines = Lines::new(&text);
+        let render = |index: usize, event: &LineEvent<'_>| match event {
+            LineEvent::Globl(n) => format!("{index} g {n}"),
+            LineEvent::Define(n) => format!("{index} d {n}"),
+            LineEvent::Numeric(n) => format!("{index} n {n}"),
+            LineEvent::Section(n) => format!("{index} s {n}"),
+            LineEvent::Prologue(n) => format!("{index} p {n}"),
+        };
+        let mut sequential = Vec::new();
+        for index in 0..lines.len() {
+            let line = ascii_trim(lines.get(index));
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(event) = classify_line(line) {
+                sequential.push(render(index, &event));
+            }
+        }
+        let parallel: Vec<String> = classify_lines_in_parallel(&lines)
+            .iter()
+            .flatten()
+            .map(|(index, event)| render(*index, event))
+            .collect();
+        assert!(sequential.len() > 100_000);
+        assert_eq!(parallel, sequential);
     }
 
     #[test]

@@ -34,6 +34,9 @@ pub(crate) struct Part<'a> {
     pub content: &'a [u8],
 }
 
+/// Longest boundary RFC 2046 allows.
+const MAX_BOUNDARY_LEN: usize = 70;
+
 /// The result of a bounded multipart scan.
 pub(crate) struct Scan<'a> {
     /// The interpretable parts, in body order.
@@ -53,8 +56,16 @@ pub(crate) fn parse<'a>(body: &'a [u8], content_type: &str, max_parts: usize) ->
     let Some(boundary) = extract_boundary(content_type) else {
         return scan;
     };
+    // RFC 2046 bounds a boundary at 70 characters; a longer one is not a multipart body.
+    if boundary.len() > MAX_BOUNDARY_LEN {
+        return scan;
+    }
     let delim = format!("--{}", boundary).into_bytes();
-    let mut positions = memchr::memmem::find_iter(body, &delim);
+    // A delimiter only counts at the start of a line (body start, or right after LF, as php's
+    // `boundary_next` is "\n--boundary"): the same bytes inside a part's content, or glued to
+    // other text, must not split the body differently from php or a fronting proxy.
+    let mut positions = memchr::memmem::find_iter(body, &delim)
+        .filter(|&at| at == 0 || body[at - 1] == b'\n');
     let Some(mut previous) = positions.next() else {
         return scan;
     };
@@ -232,6 +243,20 @@ fn strip_suffix<'a>(data: &'a [u8], suffix: &[u8]) -> &'a [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression (L4): a delimiter not at a line start is content, and an over-long boundary
+    /// yields no parts.
+    #[test]
+    fn delimiter_needs_a_line_start_and_boundary_is_bounded() {
+        let ct = "multipart/form-data; boundary=X";
+        let body = b"--X\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nhello--X\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nwor\r\n--X--\r\n";
+        let parts = parse(body, ct, usize::MAX).parts;
+        assert_eq!(parts.len(), 1, "an inline --X is part content");
+        assert_eq!(parts[0].content, b"hello--X\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nwor");
+        let long = format!("multipart/form-data; boundary={}", "B".repeat(71));
+        let body = format!("--{}\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nx\r\n--{}--\r\n", "B".repeat(71), "B".repeat(71));
+        assert!(parse(body.as_bytes(), &long, usize::MAX).parts.is_empty());
+    }
 
     /// Verifies a text field + a file upload parse into the expected parts.
     #[test]

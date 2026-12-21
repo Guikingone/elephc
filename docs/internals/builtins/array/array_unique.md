@@ -24,7 +24,7 @@ description: "Compiler internals for array_unique(): lowering path, type checks,
 - **Validation**: `checker_hook`
 - **Result type source**: `checked`
 - **Result ownership**: `fresh`
-- **Effects**: `static (0 declared effects)`
+- **Effects**: `static (1 declared effects)`
 - **Requirements**: `static (0 requirements)`
 - **Callable policy**: `static_only`
 - **Target support**: `macos-aarch64`, `ios-arm64`, `ios-sim-arm64`, `linux-aarch64`, `linux-x86_64`
@@ -37,12 +37,12 @@ description: "Compiler internals for array_unique(): lowering path, type checks,
 ## Signature summary
 
 ```php
-function array_unique(array $array): array
+function array_unique(array $array, int $flags = 2): array
 ```
 
 ## What the type checker enforces
 
-- **Arity**: takes exactly 1 argument.
+- **Arity**: takes 1–2 arguments (1 optional).
 
 ## Eval interpreter (magician)
 

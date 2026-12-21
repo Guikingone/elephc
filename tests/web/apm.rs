@@ -542,7 +542,19 @@ echo "done";
     assert!(http_get(&http, "/slow?fast=1").starts_with("HTTP/1.1 200"));
     std::thread::sleep(Duration::from_millis(1500));
     assert!(http_get(&http, "/slow").starts_with("HTTP/1.1 200"));
-    std::thread::sleep(Duration::from_millis(2500));
+    // The collector stores what it polled: wait, as long as a loaded machine needs, until the
+    // slow request's work has been polled rather than guessing a fixed pause.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        std::thread::sleep(Duration::from_millis(1000));
+        let mut peek = Command::new(elephc_bin());
+        peek.args(["monitor", "--apm", "--store"]).arg(&store);
+        let seen = String::from_utf8_lossy(&output_with_timeout(peek, Duration::from_secs(30)).stdout).to_string();
+        let polled = seen.lines().any(|line| line.starts_with("GET /slow") && line.split_whitespace().nth(2) == Some("2"));
+        if polled || std::time::Instant::now() > deadline {
+            break;
+        }
+    }
     // SIGTERM: the collector writes what it holds before it exits.
     drop(collector);
     let mut command = Command::new(elephc_bin());

@@ -192,6 +192,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         web_isolation,
         web_application,
         web_handler,
+        confine_includes,
         with_crates,
         apm_collector,
         apm_transactions,
@@ -203,6 +204,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // A REPL host evaluates what the user types: it always links the interpreter.
     let no_interpreter = no_interpreter && !entry.is_repl_host();
     crate::no_interpreter::set_enabled(no_interpreter);
+    crate::resolver::confinement::set_root(confine_includes.as_deref());
     let filename = filename.as_str();
     crate::progress::init(quiet);
     // ext/uri ships with PHP 8.5. Force-linking its bridge on an older profile would make
@@ -1046,7 +1048,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // are recorded during the bootstrap and replayed per request. Nothing is added without one.
     let web_handler_spec = web_handler.as_deref().filter(|_| web_application).map(web_prelude::handler_worker::HandlerSpec::parse);
     let ast = match &web_handler_spec {
-        Some(spec) => web_prelude::handler_worker::inject(ast, spec),
+        Some(spec) => {
+            let ast = web_prelude::handler_worker::inject(ast, spec);
+            // The freshness check the debug and test builds add to the rebuilt handler's
+            // arguments remembers objects through `WeakReference`.
+            if cfg!(debug_assertions) {
+                crate::core_prelude::ensure_weak_reference(ast, &mut prelude_inventory)
+            } else {
+                ast
+            }
+        }
         None => ast,
     };
     timings.record_since("web-prelude", phase_started);
@@ -1658,7 +1669,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
 
     let ast = if web_application {
         let ast = match &web_handler_spec {
-            Some(spec) => web_prelude::handler_worker::intercept_calls(ast, spec),
+            Some(spec) => match web_prelude::handler_worker::intercept_calls(ast, spec) {
+                Ok(ast) => ast,
+                Err(error) => {
+                    crate::progress::clear();
+                    errors::report(&error);
+                    process::exit(1);
+                }
+            },
             None => ast,
         };
         web_prelude::application::wrap_bootstrap(ast)
@@ -2207,6 +2225,11 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         // An adopted PHPDoc generic must not refuse php-valid code: before any file is handed to
         // the runtime, the files whose annotations the refusal implicates are compiled again
         // with their written types (`docblock::erasure`). Returns only when no re-run happened.
+        // A diagnostic raised by an inlined literal eval fragment becomes the throw php performs
+        // when that statement runs; the program is checked again with it in place.
+        if crate::literal_eval_inline::contain_in_program(&mut ast, &e) {
+            continue;
+        }
         crate::docblock::erasure::rerun_erasing(
             &crate::docblock::erasure::implicated_files(&e, &deferral_class_files),
             &e,
@@ -2579,6 +2602,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             web_prelude::application::REQUEST,
             web_prelude::application::SHUTDOWN,
             web_prelude::application::CONTEXT_OPTION,
+            web_prelude::application::FATAL,
         ].map(str::to_string));
     }
     // A generic instantiation is reachable by construction — it exists only because a call

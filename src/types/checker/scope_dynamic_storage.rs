@@ -770,4 +770,26 @@ mod tests {
         assert!(catalog_class_owns_physical_layout("Closure"));
         assert!(!catalog_class_owns_physical_layout("UserClass"));
     }
+
+    /// The by-name site index answers exactly what the full scan answered: a created name is
+    /// readable on its class (and on a relative), another name is not, and a repeated site is
+    /// indexed once.
+    #[test]
+    fn named_site_index_answers_readability_by_exact_name() {
+        let mut checker = super::Checker::new(
+            crate::codegen_support::platform::Target::parse("macos-aarch64").unwrap(),
+        );
+        for _ in 0..3 {
+            super::record_site(&mut checker, "A", Some("extra".to_string()), "__set", false);
+        }
+        super::record_site(&mut checker, "A", Some("other".to_string()), "__set", false);
+        super::record_site(&mut checker, "B", None, "__set", false);
+        let targets = &checker.scope_dynamic_mutation_targets;
+        assert_eq!(targets.named_sites.get("extra").map(Vec::len), Some(1));
+        assert_eq!(targets.named_sites.len(), 2, "a nameless site is not indexed");
+        assert!(super::created_property_is_readable(&checker, "A", "extra"));
+        assert!(super::created_property_is_readable(&checker, "\\A", "other"));
+        assert!(!super::created_property_is_readable(&checker, "A", "missing"));
+        assert!(!super::created_property_is_readable(&checker, "C", "extra"));
+    }
 }

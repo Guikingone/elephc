@@ -1046,6 +1046,13 @@ pub(in crate::ir_lower) fn method_call_expr_type_for_ir(
     {
         return Some(PhpType::Mixed);
     }
+    // A closure's `$this` is a boxed `mixed` slot: the call dispatches on the runtime class and
+    // answers the way a call on any other `mixed` receiver does, whatever class the closure was
+    // written in. Typing it by the lexical class stamped the literal holding it with a storage
+    // type its lowered value (a boxed `mixed`) could not be stored into.
+    if matches!(object.kind, ExprKind::This) && ctx.builder.function().flags.is_closure {
+        return Some(PhpType::Mixed);
+    }
     let Some(class_name) = instance_callable_object_class(ctx, object) else {
         return dynamic_receiver_method_call_type_for_ir(ctx, object, &method_key);
     };
@@ -1076,7 +1083,17 @@ fn dynamic_receiver_method_call_type_for_ir(
     method_key: &str,
 ) -> Option<PhpType> {
     let object_ty = super::merge_temps::materialized_expr_type_for_merge(ctx, object);
-    if !super::method_metadata::dynamic_method_receiver_needs_mixed_fallback(&object_ty) {
+    dynamic_method_call_type_for_receiver(ctx, &object_ty, method_key)
+}
+
+/// Types a method call on a receiver of type `object_ty` of no single class: see
+/// `dynamic_receiver_method_call_type_for_ir`.
+fn dynamic_method_call_type_for_receiver(
+    ctx: &LoweringContext<'_, '_>,
+    object_ty: &PhpType,
+    method_key: &str,
+) -> Option<PhpType> {
+    if !super::method_metadata::dynamic_method_receiver_needs_mixed_fallback(object_ty) {
         return None;
     }
     let shared = if ctx.has_eval_barrier() {

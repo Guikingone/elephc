@@ -4247,3 +4247,25 @@ echo get_class(DateTimeImmutable::createFromMutable($m)), ' ', get_class(DateTim
         "Sub 2021-02-03 04:05:06 sub-default 7\nSub 2022-03-04 05:06:07 sub-default\nSubM 2021-02-03 04:05:06 m-default\nSub 1970-01-02 sub-default\nDateTimeImmutable DateTime\n"
     );
 }
+
+/// An `@<seconds>.<fraction>` stamp keeps its microseconds, and the fraction of a negative stamp
+/// counts up from the second below it (`@-1.5` is second -2 plus 500000 microseconds), as php -n
+/// prints them.
+#[test]
+fn test_datetime_at_timestamp_keeps_its_fraction() {
+    let out = compile_and_run(
+        r#"<?php
+date_default_timezone_set("UTC");
+foreach (["@86400.5", "@1.25", "@-1.5", "@-0.25", "@-1", "@86400.123456", "@5", "@0.000001", "@-0.000001"] as $s) {
+    $d = new DateTime($s);
+    echo $s, " ", $d->format("Y-m-d H:i:s.u U"), "\n";
+}
+$i = new DateTimeImmutable("@12.75");
+echo $i->format("U.u"), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "@86400.5 1970-01-02 00:00:00.500000 86400\n@1.25 1970-01-01 00:00:01.250000 1\n@-1.5 1969-12-31 23:59:58.500000 -2\n@-0.25 1969-12-31 23:59:59.750000 -1\n@-1 1969-12-31 23:59:59.000000 -1\n@86400.123456 1970-01-02 00:00:00.123456 86400\n@5 1970-01-01 00:00:05.000000 5\n@0.000001 1970-01-01 00:00:00.000001 0\n@-0.000001 1969-12-31 23:59:59.999999 -1\n12.750000\n"
+    );
+}

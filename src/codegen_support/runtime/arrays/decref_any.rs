@@ -69,8 +69,8 @@ pub fn emit_decref_any(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_decref_any_graph_child");                    // select callable traversal or ownership dispatch
     emitter.instruction(&format!("cmp x13, #{REFERENCE_CELL_HEAP_KIND}"));      // owned reference cells are collector graph nodes
     emitter.instruction("b.eq __rt_decref_any_graph_child");                    // apply sweep suppression to reference cells
-    emitter.instruction("cmp x13, #6");                                         // is this within the refcounted array/hash/object/mixed/throwable range?
-    emitter.instruction("b.hi __rt_decref_any_dispatch");                       // raw/untyped blocks are not part of refcounted graph cleanup
+    emitter.instruction("cmp x13, #5");                                         // is this within the swept array/hash/object/mixed range (neither collector sweeps kind 6)?
+    emitter.instruction("b.hi __rt_decref_any_dispatch");                       // throwables and raw blocks are never reclaimed by the sweep, so they release normally like on x86_64
     emitter.label("__rt_decref_any_graph_child");
     emitter.instruction("tbz x11, #17, __rt_decref_any_dispatch");              // only current snapshot members suppress ordinary releases
     emitter.instruction("mov x14, #1");                                         // prepare a single-bit reachable mask
@@ -103,6 +103,7 @@ pub fn emit_decref_any(emitter: &mut Emitter) {
 
     emitter.label("__rt_decref_any_string");
     emitter.instruction("ldr w11, [x0, #-12]");                                 // load the persisted string's current owner count
+    emitter.instruction("tbnz w11, #30, __rt_decref_any_done");                 // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("subs w11, w11, #1");                                   // release exactly the ownership represented by this value
     emitter.instruction("str w11, [x0, #-12]");                                 // publish the reduced owner count before deciding whether to reclaim
     emitter.instruction("b.ne __rt_decref_any_done");                           // another owner, such as a hash key anchor, still keeps the string alive
@@ -214,6 +215,8 @@ fn emit_decref_any_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.label("__rt_decref_any_string");
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the persisted string's current x86_64 owner count
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+    emitter.instruction("jnz __rt_decref_any_done");                            // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("sub r10d, 1");                                         // release exactly the ownership represented by this value
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // publish the reduced owner count before deciding whether to reclaim
     emitter.instruction("jne __rt_decref_any_done");                            // another owner, such as a hash key anchor, still keeps the string alive
@@ -310,7 +313,7 @@ mod tests {
     use crate::codegen_support::platform::{Platform, Target};
 
     /// Verifies every supported architecture routes throwable heap kind 6 through
-    /// object release, including ARM64's active-cycle collection range.
+    /// object release, and that ARM64's active-cycle suppression range ends at kind 5 like x86_64.
     #[test]
     fn test_decref_any_dispatches_throwable_kind_on_all_supported_architectures() {
         for platform in [Platform::MacOS, Platform::Linux] {
@@ -318,8 +321,8 @@ mod tests {
             emit_decref_any(&mut emitter);
             let assembly = emitter.output();
             assert!(
-                assembly.contains("    cmp x13, #6\n"),
-                "ARM64 collector range excludes throwables on {platform:?}:\n{assembly}"
+                assembly.contains("    cmp x13, #5\n    b.hi __rt_decref_any_dispatch\n"),
+                "ARM64 collector range must not suppress throwables on {platform:?}:\n{assembly}"
             );
             assert!(
                 assembly.contains("    cmp x11, #6\n    b.eq __rt_decref_any_object\n"),
@@ -345,7 +348,7 @@ mod tests {
             let assembly = emitter.output();
             assert!(
                 assembly.contains(
-                    "__rt_decref_any_string:\n    ldr w11, [x0, #-12]\n    subs w11, w11, #1\n    str w11, [x0, #-12]\n    b.ne __rt_decref_any_done\n    b __rt_heap_free\n"
+                    "__rt_decref_any_string:\n    ldr w11, [x0, #-12]\n    tbnz w11, #30, __rt_decref_any_done\n    subs w11, w11, #1\n    str w11, [x0, #-12]\n    b.ne __rt_decref_any_done\n    b __rt_heap_free\n"
                 ),
                 "ARM64 string release bypasses its refcount on {platform:?}:\n{assembly}"
             );
@@ -356,7 +359,7 @@ mod tests {
         let assembly = emitter.output();
         assert!(
             assembly.contains(
-                "__rt_decref_any_string:\n    mov r10d, DWORD PTR [rax - 12]\n    sub r10d, 1\n    mov DWORD PTR [rax - 12], r10d\n    jne __rt_decref_any_done\n    jmp __rt_heap_free\n"
+                "__rt_decref_any_string:\n    mov r10d, DWORD PTR [rax - 12]\n    test r10d, 0x40000000\n    jnz __rt_decref_any_done\n    sub r10d, 1\n    mov DWORD PTR [rax - 12], r10d\n    jne __rt_decref_any_done\n    jmp __rt_heap_free\n"
             ),
             "x86_64 string release bypasses its refcount:\n{assembly}"
         );

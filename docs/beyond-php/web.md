@@ -215,6 +215,15 @@ See `examples/web-request/` for a runnable demo covering `$_SERVER`, `$_GET`,
 
 ## Response control
 
+Like php's own SAPIs, a `--web` binary starts with `display_errors=1` and `expose_php=1`, so a
+warning (with its absolute source path) reaches the response body and every response carries
+`X-Powered-By`. A production build sets both off with `--ini display_errors=0 --ini expose_php=0`
+(or the matching `[ini]` entries of `elephc.toml`), as php.ini-production does.
+
+An out-of-range status (`http_response_code(99)`, `1000`) is ignored, and a `header()` line whose
+name is not an HTTP token or whose value holds control characters is dropped; neither can turn
+the response into an empty `200`.
+
 The response status and headers are controlled with the standard PHP builtins,
 behaving as they do under PHP-FPM:
 

@@ -37,12 +37,13 @@ description: "Compiler internals for array_intersect_uassoc(): lowering path, ty
 ## Signature summary
 
 ```php
-function array_intersect_uassoc(mixed $array, mixed $array2, mixed $key_compare_func): array
+function array_intersect_uassoc(mixed $array, mixed $array2, mixed $key_compare_func, ...$rest): array
 ```
 
 ## What the type checker enforces
 
 - **Arity**: takes exactly 3 arguments.
+- **Variadic**: collects excess arguments into `$rest`.
 
 ## Eval interpreter (magician)
 

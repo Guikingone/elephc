@@ -162,7 +162,7 @@ fn emit_native_instanceof(
         // `ResourceCheckerConfigCache::isFresh()` past its `iterator_to_array()` conversion.
         // The payload may be an array, though, and an array's first word is its element count:
         // the matcher would walk the parent-id table from that "class id" and could reach the
-        // "metadata never emitted" sentinel, so only an object payload (heap kind 6) reaches it.
+        // "metadata never emitted" sentinel, so only an object payload (heap kind 4, or 6 for a Throwable) reaches it.
         PhpType::Object(_) => {
             ctx.load_value_to_reg(value, abi::int_arg_reg_name(ctx.emitter.target, 0))?;
             emit_match_call(ctx, target_id, target_kind, "__rt_exception_matches");

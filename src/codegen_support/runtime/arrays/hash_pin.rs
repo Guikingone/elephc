@@ -21,8 +21,12 @@ pub fn emit_hash_pin(emitter: &mut Emitter) {
     emitter.label_global("__rt_hash_pin");
     if emitter.target.arch == Arch::X86_64 {
         emitter.instruction("mov rax, rdi");                                    // retain and return the C ABI hash argument
-        emitter.instruction("add DWORD PTR [rax - 12], 1");                     // keep the header and its graph reachable during callbacks
-        emitter.instruction("sbb DWORD PTR [rax - 12], 0");                     // a wrap to zero set carry: step back so the count saturates at 0xFFFFFFFF
+        emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                  // read the current physical reference count
+        emitter.instruction("test r10d, 0x40000000");                           // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+        emitter.instruction("jnz __rt_hash_pin_count_saturated");               // a count with bit 30 set is saturated and sticky: leave it untouched (bit 31 is the destruction flag)
+        emitter.instruction("add r10d, 1");                                     // keep the header and its graph reachable; saturation stops it at 0x40000000
+        emitter.instruction("mov DWORD PTR [rax - 12], r10d");                  // publish the retained physical root
+        emitter.label("__rt_hash_pin_count_saturated");
         emitter.instruction(&format!("add QWORD PTR [rax + {PINS_OFFSET}], 1")); // exclude this root from logical PHP ownership
         emitter.instruction("ret");                                             // return the pinned stable header
         emitter.label_global("__rt_hash_unpin");
@@ -31,9 +35,10 @@ pub fn emit_hash_pin(emitter: &mut Emitter) {
         emitter.instruction("jmp __rt_decref_hash");                            // release the physical root through ordinary hash cleanup
     } else {
         emitter.instruction("ldr w9, [x0, #-12]");                              // read the current physical reference count
-        emitter.instruction("adds w9, w9, #1");                                 // keep the header and its graph reachable; carry set on a 32-bit wrap
-        emitter.instruction("csinv w9, w9, wzr, cc");                           // saturate at 0xFFFFFFFF instead of wrapping to zero
+        emitter.instruction("tbnz w9, #30, __rt_hash_pin_count_saturated");     // a count with bit 30 set is saturated and sticky: leave it untouched (bit 31 is the destruction flag)
+        emitter.instruction("add w9, w9, #1");                                  // keep the header and its graph reachable; saturation stops it at 0x40000000
         emitter.instruction("str w9, [x0, #-12]");                              // publish the retained physical root
+        emitter.label("__rt_hash_pin_count_saturated");
         emitter.instruction(&format!("ldr x9, [x0, #{PINS_OFFSET}]"));          // read the existing number of internal roots
         emitter.instruction("add x9, x9, #1");                                  // exclude this root from logical PHP ownership
         emitter.instruction(&format!("str x9, [x0, #{PINS_OFFSET}]"));          // publish the lifetime pin

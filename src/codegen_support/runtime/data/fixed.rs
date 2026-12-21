@@ -24,10 +24,10 @@ use super::{
     CLOSURE_CLASS_NAME, POSITIONAL_AFTER_NAMED_MSG, UNKNOWN_NAMED_PARAMETER_PREFIX,
     OB_WARN_BAD_CALLBACK_GENERIC,
     OB_WARN_BAD_CALLBACK_PREFIX, OB_WARN_BAD_CALLBACK_SUFFIX,
-    PHP_UNAME_MODE_LEN_MSG, PHP_UNAME_MODE_VALUE_MSG, SPRINTF_ARGCOUNT_MSG,
+    PHP_UNAME_MODE_LEN_MSG, PHP_UNAME_MODE_VALUE_MSG, SPRINTF_ARGC_MID_MSG, SPRINTF_ARGNUM_MSG, SPRINTF_GIVEN_MSG,
     SPRINTF_ARRAY_TO_STRING_WARNING, SPRINTF_OBJECT_NUMERIC_WARNING_PREFIX,
     SPRINTF_OBJECT_TO_FLOAT_WARNING_SUFFIX, SPRINTF_OBJECT_TO_INT_WARNING_SUFFIX,
-    SPRINTF_UNKNOWN_SPEC_MSG, SPRINTF_WIDTH_MSG,
+    SPRINTF_UNKNOWN_PRE_MSG, SPRINTF_VARR_MID_MSG, SPRINTF_VARR_PRE_MSG, SPRINTF_WIDTH_MSG,
     STR_REPEAT_TIMES_MSG, UNSER_ALLOWED_CLASSES_ENTRY_PREFIX,
     UNSER_ALLOWED_CLASSES_POLICY_PREFIX, UNSER_OBJECT_STRING_ERROR_PREFIX,
     UNSER_OBJECT_STRING_ERROR_SUFFIX, UNSER_OPTIONS_TYPE_PREFIX, UNSER_PROPERTY_ASSIGN_PREFIX,
@@ -579,6 +579,10 @@ pub(crate) fn emit_runtime_data_fixed(
     for symbol in crate::codegen_support::runtime::system::SHUTDOWN_WORDS {
         out.push_str(&comm_directive(symbol, 8, target));
     }
+    // -- the header_register_callback() slot: descriptor, argument container and scope --
+    for symbol in crate::codegen_support::runtime::system::HEADER_CALLBACK_WORDS {
+        out.push_str(&comm_directive(symbol, 8, target));
+    }
     // -- the register_tick_function() list and the declare(ticks=N) counter --
     for symbol in crate::codegen_support::runtime::system::TICK_WORDS {
         out.push_str(&comm_directive(symbol, 8, target));
@@ -1010,6 +1014,14 @@ pub(crate) fn emit_runtime_data_fixed(
         crate::codegen_support::runtime::object_handle_index_slots(heap_size) * 4,
         target,
     ));
+    // Reverse of `_obj_handle_index`: handle -> payload offset from `_heap_buf` in 8-byte units
+    // (u32; 0 = never taken). The shutdown destructor walk visits handles in order through it, and
+    // validates every slot against the granule table, so a stale entry is harmless.
+    out.push_str(&comm_directive(
+        "_obj_handle_ptr",
+        crate::codegen_support::runtime::object_handle_free_slots(heap_size) * 4,
+        target,
+    ));
     out.push_str(&comm_directive(
         "_obj_weak_reference_index",
         crate::codegen_support::runtime::object_handle_index_slots(heap_size) * 8,
@@ -1048,6 +1060,8 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_resource_inventory_head", 8, target));
     out.push_str(&comm_directive("_resource_inventory_tail", 8, target));
     out.push_str(".globl _gc_enabled\n_gc_enabled:\n    .quad 1\n");
+    // Per-process secret mixed into every hash (filled by `__rt_hash_seed_init`; zero keeps the old fixed hash).
+    out.push_str(&comm_directive("_hash_seed", 8, target));
     for symbol in [
         "_gc_candidates_enabled", "_gc_candidates_gathering", "_gc_candidates_visited",
         "_gc_candidates_roots", "_gc_candidates_roots_count", "_gc_candidates_roots_capacity",
@@ -1133,6 +1147,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_preg_exec_error", 8, target));
     out.push_str(&comm_directive("_json_active_flags", 8, target));
     out.push_str(&comm_directive("_json_active_depth", 8, target));
+    out.push_str(&comm_directive("_json_active_slots", 8, target));
     out.push_str(&comm_directive("_json_indent_depth", 8, target));
     out.push_str(&comm_directive("_json_depth_limit", 8, target));
     out.push_str(&comm_directive("_json_validate_idx", 8, target));
@@ -1151,6 +1166,20 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_json_error_scan_bytes", 8, target));
     // Set only when bytes leave the output-buffering stack for the real response sink.
     out.push_str(&comm_directive("_headers_sent", 8, target));
+    // Application-worker request state: the boot snapshot flag, the dirty bits the process-level
+    // setters (`chdir`, `umask`, ...) raise, and the boot `error_reporting` mask.
+    out.push_str(&comm_directive("_web_ctx_snapshotted", 8, target));
+    // Entry of the compiled fatal-error hook (`__elephc_web_application_fatal`): an application
+    // worker arms it at every request begin, and `__rt_exit_code` takes it (clearing the slot)
+    // so a fatal error ends the request instead of the process. Zero outside a request.
+    out.push_str(&comm_directive("_web_fatal_unwind_slot", 8, target));
+    out.push_str(&comm_directive("_web_ctx_dirty", 8, target));
+    out.push_str(&comm_directive("_web_boot_error_reporting", 8, target));
+    out.push_str(&comm_directive("_web_boot_tz_len", 8, target));
+    out.push_str(&comm_directive("_web_boot_error_stack", 8, target));
+    out.push_str(&comm_directive("_web_boot_error_value", 8, target));
+    out.push_str(&comm_directive("_web_boot_exception_stack", 8, target));
+    out.push_str(&comm_directive("_web_boot_exception_value", 8, target));
     // Where the first real output byte was produced (php's "output started at FILE:LINE"),
     // recorded once by `__rt_note_output_start`; read by `headers_sent()` and the late-header
     // warnings. A zero line means no site was published.
@@ -1305,14 +1334,16 @@ pub(crate) fn emit_runtime_data_fixed(
         ".globl _sprintf_width_msg\n_sprintf_width_msg:\n    .ascii {:?}\n",
         SPRINTF_WIDTH_MSG
     ));
-    out.push_str(&format!(
-        ".globl _sprintf_argcount_msg\n_sprintf_argcount_msg:\n    .ascii {:?}\n",
-        SPRINTF_ARGCOUNT_MSG
-    ));
-    out.push_str(&format!(
-        ".globl _sprintf_unknown_spec_msg\n_sprintf_unknown_spec_msg:\n    .ascii {:?}\n",
-        SPRINTF_UNKNOWN_SPEC_MSG
-    ));
+    for (symbol, text) in [
+        ("_sprintf_argnum_msg", SPRINTF_ARGNUM_MSG),
+        ("_sprintf_argc_mid_msg", SPRINTF_ARGC_MID_MSG),
+        ("_sprintf_given_msg", SPRINTF_GIVEN_MSG),
+        ("_sprintf_varr_pre_msg", SPRINTF_VARR_PRE_MSG),
+        ("_sprintf_varr_mid_msg", SPRINTF_VARR_MID_MSG),
+        ("_sprintf_unknown_pre_msg", SPRINTF_UNKNOWN_PRE_MSG),
+    ] {
+        out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii {text:?}\n"));
+    }
     out.push_str(&format!(
         ".globl _iconv_strpos_offset_msg\n_iconv_strpos_offset_msg:\n    .ascii {:?}\n",
         ICONV_STRPOS_OFFSET_MSG

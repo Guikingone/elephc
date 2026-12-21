@@ -454,6 +454,9 @@ pub(super) fn lower_assoc_array_shift(
     inst: &Instruction,
     array: ValueId,
 ) -> Result<()> {
+    // A miss-read stores the null-container sentinel into a variable typed as the hash shape;
+    // php answers its TypeError instead of dereferencing the sentinel header.
+    super::boxed_mutation::require_non_null_hash_receiver(ctx, array, "array_shift")?;
     lower_assoc_array_remove(ctx, inst, array, "__rt_hash_shift")
 }
 

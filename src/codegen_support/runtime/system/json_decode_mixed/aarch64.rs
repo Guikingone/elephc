@@ -168,7 +168,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.label("__rt_json_decode_mixed_array");
     emitter.instruction("ldr x0, [sp, #72]");                                   // use this array's opening bracket as a possible depth-error location
     emitter.instruction("bl __rt_json_note_error_candidate");                   // record the opening token without scanning the source
-    emitter.instruction("bl __rt_json_depth_enter");                            // enforce json_decode depth before parsing the container
+    emitter.instruction("bl __rt_json_decode_depth_enter");                            // enforce json_decode depth before parsing the container
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_json_last_error");
     emitter.instruction("ldr x9, [x9]");                                        // load any depth error recorded by depth_enter
     emitter.instruction("cbnz x9, __rt_json_decode_mixed_error_done");          // depth overflow returns null/throws instead of decoding
@@ -214,7 +214,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.label("__rt_json_decode_mixed_object");
     emitter.instruction("ldr x0, [sp, #72]");                                   // use this object's opening brace as a possible depth-error location
     emitter.instruction("bl __rt_json_note_error_candidate");                   // record the opening token without scanning the source
-    emitter.instruction("bl __rt_json_depth_enter");                            // enforce json_decode depth before parsing the container
+    emitter.instruction("bl __rt_json_decode_depth_enter");                            // enforce json_decode depth before parsing the container
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_json_last_error");
     emitter.instruction("ldr x9, [x9]");                                        // load any depth error recorded by depth_enter
     emitter.instruction("cbnz x9, __rt_json_decode_mixed_error_done");          // depth overflow returns null/throws instead of decoding

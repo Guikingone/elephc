@@ -9,6 +9,9 @@
 
 use super::*;
 
+/// `_web_ctx_dirty` bit raised by a `define()` of an application worker (see `ctx_reset`).
+pub(crate) const DIRTY_DEFINE: i64 = 64;
+
 /// Lowers `define("NAME", value)` with the duplicate-name runtime guard.
 pub(crate) fn lower_define(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     ensure_arg_count(inst, "define", 2)?;
@@ -79,8 +82,23 @@ pub(crate) fn lower_define(ctx: &mut FunctionContext<'_>, inst: &Instruction) ->
     if ctx.module.required_runtime_features.eval_bridge {
         publish_define_to_eval(ctx, &constant_name, value)?;
     }
+    if ctx.module.web_application {
+        // A worker keeps its bootstrap's constants and drops a request's: the flag is 1 when the
+        // define ran in the bootstrap and 2 once the worker serves requests (`_web_ctx_snapshotted`
+        // is raised by the first request-begin), and request-begin clears every flag equal to 2.
+        let scratch = if ctx.emitter.target.arch == Arch::AArch64 { "x10" } else { "r10" };
+        abi::emit_load_symbol_to_reg(ctx.emitter, scratch, "_web_ctx_snapshotted", 0);
+        if ctx.emitter.target.arch == Arch::AArch64 {
+            ctx.emitter.instruction("add x10, x10, #1");                        // flag 1 in the bootstrap, 2 while serving a request
+        } else {
+            ctx.emitter.instruction("add r10, 1");                              // flag 1 in the bootstrap, 2 while serving a request
+        }
+        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, &flag_symbol, 0);
+        super::super::runtime_functions::mark_request_state_dirty(ctx, DIRTY_DEFINE);
+    } else {
+        abi::emit_store_imm_to_symbol(ctx.emitter, &flag_symbol, 0, 1);
+    }
     abi::emit_load_int_immediate(ctx.emitter, result_reg, 1);
-    abi::emit_store_reg_to_symbol(ctx.emitter, result_reg, &flag_symbol, 0);
 
     ctx.emitter.label(&done_label);
     store_if_result(ctx, inst)
