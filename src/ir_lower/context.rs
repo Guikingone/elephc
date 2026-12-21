@@ -8200,6 +8200,15 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             .is_some_and(|slot| self.initialized_slots.contains(slot))
     }
 
+    /// Returns whether `name` is a main-scope variable some function declares `global`, so its
+    /// value lives in program-global storage rather than in the main frame's slot.
+    ///
+    /// A reference alias built over the main frame's slot (`alias_local_ref_cell`) would bind the
+    /// stale, uninitialised local instead of the variable's real storage.
+    pub(crate) fn is_main_global_storage_variable(&self, name: &str) -> bool {
+        self.in_main && self.all_global_var_names.contains(name)
+    }
+
     /// Returns whether the named PHP variable should use program-global storage.
     ///
     /// Request superglobals (`$_SERVER`/`$_GET`/`$_POST`) route to the shared
