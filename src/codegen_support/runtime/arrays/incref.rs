@@ -56,8 +56,8 @@ pub fn emit_incref(emitter: &mut Emitter) {
 
     // -- increment refcount --
     emitter.instruction("ldr w9, [x0, #-12]");                                  // load 32-bit refcount from the uniform heap header
-    emitter.instruction("adds w9, w9, #1");                                     // increment refcount, setting carry when the 32-bit count wraps
-    emitter.instruction("csinv w9, w9, wzr, cc");                               // saturate at 0xFFFFFFFF instead of wrapping to zero (a wrapped count frees a live object)
+    emitter.instruction("tbnz w9, #30, __rt_incref_skip");                      // a count with bit 30 set is saturated and sticky: leave it untouched (bit 31 is the destruction flag) so it never wraps and frees a live object
+    emitter.instruction("add w9, w9, #1");                                      // increment refcount; saturation stops it at 0x40000000, below the destruction flag
     emitter.instruction("str w9, [x0, #-12]");                                  // store incremented refcount
 
     emitter.label("__rt_incref_skip");
@@ -90,8 +90,9 @@ fn emit_incref_linux_x86_64(emitter: &mut Emitter) {
     crate::codegen_support::abi::emit_pop_reg(emitter, "rax");                  // restore the heap pointer after validation
     emitter.label("__rt_incref_checked");
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the 32-bit refcount stored in the uniform heap header
-    emitter.instruction("add r10d, 1");                                         // increment the refcount for the additional x86_64 heap owner
-    emitter.instruction("sbb r10d, 0");                                         // a wrap to zero set carry: step back to 0xFFFFFFFF so the count saturates
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+    emitter.instruction("jnz __rt_incref_skip");                                // a count with bit 30 set is saturated and sticky: leave it untouched (bit 31 is the destruction flag) so it never wraps and frees a live object
+    emitter.instruction("add r10d, 1");                                         // increment the refcount for the additional x86_64 heap owner; saturation stops it at 0x40000000
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // store the incremented refcount back into the uniform heap header
     emitter.label("__rt_incref_skip");
     emitter.instruction("ret");                                                 // return to the caller after the optional refcount increment

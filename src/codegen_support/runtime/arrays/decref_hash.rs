@@ -57,6 +57,7 @@ pub fn emit_decref_hash(emitter: &mut Emitter) {
 
     // -- decrement refcount and check for zero --
     emitter.instruction("ldr w9, [x0, #-12]");                                  // load 32-bit refcount from the uniform heap header
+    emitter.instruction("tbnz w9, #30, __rt_decref_hash_skip");                 // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("subs w9, w9, #1");                                     // decrement refcount, set flags
     emitter.instruction("str w9, [x0, #-12]");                                  // store decremented refcount
     emitter.instruction("b.eq __rt_decref_hash_free");                          // zero refcount means the hash can be freed immediately
@@ -102,6 +103,8 @@ fn emit_decref_hash_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("cmp r10d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // ignore foreign pointers that do not carry the elephc x86_64 heap marker
     emitter.instruction("jne __rt_decref_hash_skip");                           // only elephc-owned hash tables participate in x86_64 decref bookkeeping
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the 32-bit hash refcount from the uniform heap header
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+    emitter.instruction("jnz __rt_decref_hash_skip");                           // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("sub r10d, 1");                                         // decrement the hash refcount for the releasing x86_64 owner
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // store the decremented hash refcount back into the uniform heap header
     emitter.instruction("jz __rt_decref_hash_free");                            // zero refcount means the hash and its owned entries can be released now

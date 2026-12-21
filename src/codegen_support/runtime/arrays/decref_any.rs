@@ -104,6 +104,7 @@ pub fn emit_decref_any(emitter: &mut Emitter) {
 
     emitter.label("__rt_decref_any_string");
     emitter.instruction("ldr w11, [x0, #-12]");                                 // load the persisted string's current owner count
+    emitter.instruction("tbnz w11, #30, __rt_decref_any_done");                 // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("subs w11, w11, #1");                                   // release exactly the ownership represented by this value
     emitter.instruction("str w11, [x0, #-12]");                                 // publish the reduced owner count before deciding whether to reclaim
     emitter.instruction("b.ne __rt_decref_any_done");                           // another owner, such as a hash key anchor, still keeps the string alive
@@ -215,6 +216,8 @@ fn emit_decref_any_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.label("__rt_decref_any_string");
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the persisted string's current x86_64 owner count
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+    emitter.instruction("jnz __rt_decref_any_done");                            // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("sub r10d, 1");                                         // release exactly the ownership represented by this value
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // publish the reduced owner count before deciding whether to reclaim
     emitter.instruction("jne __rt_decref_any_done");                            // another owner, such as a hash key anchor, still keeps the string alive
@@ -346,7 +349,7 @@ mod tests {
             let assembly = emitter.output();
             assert!(
                 assembly.contains(
-                    "__rt_decref_any_string:\n    ldr w11, [x0, #-12]\n    subs w11, w11, #1\n    str w11, [x0, #-12]\n    b.ne __rt_decref_any_done\n    b __rt_heap_free\n"
+                    "__rt_decref_any_string:\n    ldr w11, [x0, #-12]\n    tbnz w11, #30, __rt_decref_any_done\n    subs w11, w11, #1\n    str w11, [x0, #-12]\n    b.ne __rt_decref_any_done\n    b __rt_heap_free\n"
                 ),
                 "ARM64 string release bypasses its refcount on {platform:?}:\n{assembly}"
             );
@@ -357,7 +360,7 @@ mod tests {
         let assembly = emitter.output();
         assert!(
             assembly.contains(
-                "__rt_decref_any_string:\n    mov r10d, DWORD PTR [rax - 12]\n    sub r10d, 1\n    mov DWORD PTR [rax - 12], r10d\n    jne __rt_decref_any_done\n    jmp __rt_heap_free\n"
+                "__rt_decref_any_string:\n    mov r10d, DWORD PTR [rax - 12]\n    test r10d, 0x40000000\n    jnz __rt_decref_any_done\n    sub r10d, 1\n    mov DWORD PTR [rax - 12], r10d\n    jne __rt_decref_any_done\n    jmp __rt_heap_free\n"
             ),
             "x86_64 string release bypasses its refcount:\n{assembly}"
         );
