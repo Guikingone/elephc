@@ -525,6 +525,11 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
             return value;
         }
     }
+    if php_symbol_key(canonical.trim_start_matches('\\')) == "__elephc_web_reset_property" {
+        if let Some(value) = super::unset::lower_web_reset_property(ctx, args, expr) {
+            return value;
+        }
+    }
     if let Some(value) = lower_static_settype(ctx, canonical, args, expr) {
         return value;
     }

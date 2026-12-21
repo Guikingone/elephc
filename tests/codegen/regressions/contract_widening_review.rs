@@ -90,6 +90,39 @@ foreach ([
     );
 }
 
+/// A folded operand past the second keeps php's argument number whether it is an expression
+/// (evaluated exactly once) or a resource (php names every resource just "resource").
+#[test]
+fn test_user_comparator_set_operands_past_the_second_report_their_position() {
+    let out = compile_and_run(
+        r#"<?php
+$n = $argc > 5 ? [1] : 42;
+$calls = 0;
+function bad() { global $calls; $calls++; return $GLOBALS['argc'] > 5 ? [1] : 'str'; }
+$r = fopen('php://memory', 'r');
+foreach ([
+    fn() => array_udiff_uassoc(['k' => 1], ['k' => 1], bad(), 'strcmp', 'strcmp'),
+    fn() => array_diff_ukey(['k' => 1], ['k' => 1], $r, 'strcmp'),
+    fn() => array_udiff(['k' => 'a'], ['k' => 'a'], $n, 'strcmp'),
+    fn() => array_udiff(['k' => 'a'], ['k' => 'a'], ['k' => 'a'], 'strcmp'),
+] as $call) {
+    try { echo json_encode($call()), "\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+echo $calls, "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        concat!(
+            "TypeError: array_udiff_uassoc(): Argument #3 must be of type array, string given\n",
+            "TypeError: array_diff_ukey(): Argument #3 must be of type array, resource given\n",
+            "TypeError: array_udiff(): Argument #3 must be of type array, int given\n",
+            "[]\n",
+            "1\n",
+        )
+    );
+}
+
 /// `readfile()`'s `$use_include_path` and `$context` compile and leave the read unchanged.
 #[test]
 fn test_readfile_accepts_include_path_and_context() {
@@ -137,4 +170,25 @@ eval('$s = @stream_socket_server("tcp://203.0.113.1:80", $code, $message); echo 
 "#,
     );
     assert_eq!(out, "r|0||f|e|plain");
+}
+
+/// A keyed array literal returned by a closure may hold `$this->method()` whose declared return
+/// is a class: the closure's `$this` is a boxed `mixed` slot, so the value is a boxed `mixed`
+/// and the literal's storage must be too (it was stamped with the class and the store failed
+/// with "hash_set_value value PHP type Mixed").
+#[test]
+fn test_closure_returning_a_keyed_literal_of_a_this_method_call_compiles() {
+    let out = compile_and_run(
+        r#"<?php
+final class Req { public function __construct(public array $q = []) {} }
+class Rt {
+    public function resolve(string $t): Req { return new Req(['t' => $t]); }
+    public function arrow(): array { $c = fn() => [1 => $this->resolve('a')]; return $c(); }
+    public function plain(): array { $c = function () { return ['k' => $this->resolve('b')]; }; return $c(); }
+}
+$rt = new Rt();
+echo $rt->arrow()[1]->q['t'], $rt->plain()['k']->q['t'];
+"#,
+    );
+    assert_eq!(out, "ab");
 }

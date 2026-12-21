@@ -2106,3 +2106,34 @@ fn test_dynamic_new_size_and_data_only_internal_class_names() {
 
 /// Upper bound, in asm lines, of the five-line dynamic-new program.
 const SIZE_LIMIT_LINES: usize = 1_800_000;
+
+/// A statically resolved `unset()` of a readonly property follows php: an initialised one throws
+/// `Cannot unset readonly property`, from the class, a subclass and the global scope alike, and an
+/// uninitialised one may be unset from inside the class scope only (`protected(set)` refusal
+/// from the global scope). Expected text is `php -n`'s own output.
+#[test]
+fn test_static_unset_of_a_readonly_property_follows_php() {
+    let out = compile_and_run(
+        r#"<?php
+class A {
+    public readonly int $pub;
+    private readonly int $priv;
+    public function __construct(bool $init) { if ($init) { $this->pub = 1; $this->priv = 2; } }
+    public function inPub() { try { unset($this->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } }
+    public function inPriv() { try { unset($this->priv); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } }
+}
+class B extends A { public function sub() { try { unset($this->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } } }
+foreach ([true, false] as $init) {
+    echo $init ? "init:" : "uninit:";
+    $a = new A($init); $a->inPub(); $a->inPriv();
+    $a = new A($init); try { unset($a->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; }
+    $b = new B($init); $b->sub();
+    echo "\n";
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "init:Cannot unset readonly property A::$pub;Cannot unset readonly property A::$priv;Cannot unset readonly property A::$pub;Cannot unset readonly property A::$pub;\nuninit:ok;ok;Cannot unset protected(set) readonly property A::$pub from global scope;ok;\n"
+    );
+}

@@ -161,6 +161,7 @@ pub(super) fn expect_data(inst: &Instruction) -> Result<crate::ir::DataId> {
     match inst.immediate {
         Some(Immediate::Data(value)) => Ok(value),
         Some(Immediate::ProfiledData { data, .. }) => Ok(data),
+        Some(Immediate::PropUnsetUnchecked(data)) => Ok(data),
         _ => Err(CodegenIrError::invalid_module(format!(
             "{} missing data immediate",
             inst.op.name()

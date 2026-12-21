@@ -321,6 +321,10 @@ pub enum Immediate {
     /// php sends a write or read of an `unset()` property to `__set`/`__get` and of a never
     /// initialized typed one to the ordinary path. Carries the property name.
     PropNotUnset(DataId),
+    /// A `PropUnset` that skips php's readonly refusal: the generated per-request rebuild of a
+    /// declared web handler empties slots a runtime cached from the previous request, readonly
+    /// ones included. Emitted only by that rewrite, never for a user's `unset()`. Carries the name.
+    PropUnsetUnchecked(DataId),
     /// `ArithmeticOperand` plus the `TypeError` message php raises when the string has no numeric
     /// prefix at all (`Unsupported operand types: string % int`), built at lowering from the
     /// operands' static types.
