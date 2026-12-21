@@ -331,6 +331,19 @@ pub(super) fn check_property_array_push(
 ) -> Result<(), CompileError> {
     let obj_ty = checker.infer_type_with_assignment_effects(object, env)?;
     let val_ty = checker.infer_type_with_assignment_effects(value, env)?;
+    // A receiver whose class the checker cannot name (an erased parameter, an element of an
+    // untyped array, an interface) can be ANY class at run time, and `$o->p[] = v` on an
+    // undeclared name creates a dynamic property there: reserve storage exactly as the plain
+    // `$o->p = v` does, or the append is dropped on a class that never had a hash.
+    if receiver_names_no_class(checker, &obj_ty)
+        || matches!(&obj_ty, PhpType::Object(name) if receiver_is_interface_only(checker, name))
+        // A call-site-specialized untyped parameter presents as the first class observed while the
+        // ABI passes any object: every class can reach the write.
+        || matches!(&object.kind, crate::parser::ast::ExprKind::Variable(name)
+            if current_parameter_is_untyped(checker, name))
+    {
+        scope_dynamic_storage::record_scope_dynamic_mixed_receiver_mutation(checker, property);
+    }
     // A gradual receiver (`$batches[$i]->entities[] = $e`, the element of an untyped array) is
     // resolved at run time, exactly as the keyed write `$x->prop[$k] = $v` already is.
     if matches!(obj_ty, PhpType::Mixed) {
@@ -478,6 +491,19 @@ pub(super) fn check_property_array_assign(
     let idx_ty = checker.infer_type_with_assignment_effects(index, env)?;
     let normalized_idx_ty = property_write_key_type(normalized_array_key_type(index, idx_ty.clone()));
     let val_ty = checker.infer_type_with_assignment_effects(value, env)?;
+    // A receiver whose class the checker cannot name (an erased parameter, an element of an
+    // untyped array, an interface) can be ANY class at run time, and `$o->p[] = v` on an
+    // undeclared name creates a dynamic property there: reserve storage exactly as the plain
+    // `$o->p = v` does, or the append is dropped on a class that never had a hash.
+    if receiver_names_no_class(checker, &obj_ty)
+        || matches!(&obj_ty, PhpType::Object(name) if receiver_is_interface_only(checker, name))
+        // A call-site-specialized untyped parameter presents as the first class observed while the
+        // ABI passes any object: every class can reach the write.
+        || matches!(&object.kind, crate::parser::ast::ExprKind::Variable(name)
+            if current_parameter_is_untyped(checker, name))
+    {
+        scope_dynamic_storage::record_scope_dynamic_mixed_receiver_mutation(checker, property);
+    }
     let obj_ty = checker.union_single_object_class(&obj_ty)
         .filter(|_| matches!(&obj_ty, PhpType::Union(members)
             if members.iter().all(|ty| matches!(ty, PhpType::Object(_) | PhpType::Void | PhpType::False))))

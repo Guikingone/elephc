@@ -42,6 +42,14 @@ impl Checker {
         param_types: Vec<(String, PhpType)>,
     ) -> Result<PhpType, CompileError> {
         crate::optimize::begin_body_probes();
+        // The parameter types of the walk the tables keep: the warm restart walks the body again
+        // from exactly these, not from the published signature, which can differ.
+        self.last_function_walk_params.insert(name.to_string(), param_types.clone());
+        if self.methods_started {
+            self.function_walked_early.remove(name);
+        } else {
+            self.function_walked_early.insert(name.to_string());
+        }
         let result = loop {
             let denials = self.promotable_view_denials_within(name);
             let result = self.resolve_function_signature_walk(name, decl, param_types.clone());

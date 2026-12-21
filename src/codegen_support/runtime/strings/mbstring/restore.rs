@@ -40,6 +40,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
 fn aarch64(emitter: &mut Emitter) {
     emitter.label_global("__rt_mbstring_build_array");
     emitter.instruction("mov x5, #0");                                          // ordinary graphs have no per-entry INI identity vector
+    emitter.instruction("b __rt_mbstring_build_ini_array");                     // enter the shared body by name so the two atoms stay linked
     emitter.label_global("__rt_mbstring_build_ini_array");
     emitter.instruction("sub sp, sp, #96");                                     // reserve construction state and aligned caller linkage
     emitter.instruction("stp x29, x30, [sp, #80]");                             // preserve the Rust caller across native allocations
@@ -131,6 +132,7 @@ fn aarch64(emitter: &mut Emitter) {
 fn x86_64(emitter: &mut Emitter) {
     emitter.label_global("__rt_mbstring_build_array");
     emitter.instruction("xor r9d, r9d");                                        // ordinary graphs have no per-entry INI identity vector
+    emitter.instruction("jmp __rt_mbstring_build_ini_array");                   // enter the shared body by name so the two atoms stay linked
     emitter.label_global("__rt_mbstring_build_ini_array");
     emitter.instruction("push rbp");                                            // preserve caller linkage and align nested C calls
     emitter.instruction("mov rbp, rsp");                                        // establish the constructor frame

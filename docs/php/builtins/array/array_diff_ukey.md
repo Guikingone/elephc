@@ -6,7 +6,7 @@ description: "Computes the difference of arrays using a callback function on the
 ## array_diff_ukey()
 
 ```php
-function array_diff_ukey(mixed $array, mixed $array2, mixed $key_compare_func): array
+function array_diff_ukey(mixed $array, mixed $array2, mixed $key_compare_func, ...$rest): array
 ```
 
 Computes the difference of arrays using a callback function on the keys for comparison.
@@ -15,6 +15,7 @@ Computes the difference of arrays using a callback function on the keys for comp
 - `$array` (`mixed`)
 - `$array2` (`mixed`)
 - `$key_compare_func` (`mixed`)
+- `...$rest` - variadic: collects excess arguments into `$rest`.
 
 **Returns**: `array`
 

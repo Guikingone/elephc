@@ -23,7 +23,10 @@ pub(super) fn lower(
             crate::codegen::lower_inst::builtins::io::lower_touch(ctx, inst)
         }),
         RuntimeFnId::Umask => Some({
+            {
+            super::mark_request_state_dirty(ctx, 2);
             crate::codegen::lower_inst::builtins::io::lower_umask(ctx, inst)
+        }
         }),
         RuntimeFnId::Unlink => Some({
             crate::codegen::lower_inst::builtins::io::lower_unlink(ctx, inst)

@@ -569,3 +569,38 @@ fn owned_string_then_mixed_prologue_asm(target: Target) -> String {
     generate_user_asm_from_ir(&module, false, false)
         .expect("parameter-prologue fixture should lower")
 }
+
+/// A keyed helper is defined exactly once per state in every emission mode: the serial pass has no
+/// parallel merge to drop a second copy, so reaching the same helper from two bodies (the stub of an
+/// interpreter-only builtin named by two callable tables) used to define its symbol twice and the
+/// assembler refused the module with "symbol is already defined".
+#[test]
+fn keyed_helper_once_emits_a_second_request_for_the_same_key_nowhere() {
+    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+        let target = Target::parse(name).unwrap();
+        let module = Module::new(target);
+        let mut function = Function::new("keyed_once".into(), IrType::Void, PhpType::Void);
+        {
+            let mut builder = Builder::new(&mut function);
+            let entry = builder.create_named_block("entry", Vec::new());
+            builder.set_entry(entry);
+            builder.position_at_end(entry);
+            builder.terminate(Terminator::Return { value: None });
+        }
+        let layout = layout_for_function(&function, target, false, false, false);
+        let mut emitter = Emitter::new(target);
+        let mut data = crate::codegen_support::data_section::DataSection::new();
+        let mut shared = crate::codegen::shared_state::SharedCodegenState::for_module(&module);
+        let mut ctx = FunctionContext::new(
+            &module, &function, &mut emitter, &mut data, &mut shared, layout, false, false, false, None,
+        );
+        let mut runs = 0;
+        for request in 0..3 {
+            let emitted = ctx.emit_keyed_helper_once("callable_unavailable:extract", |_| runs += 1);
+            assert_eq!(emitted.is_some(), request == 0, "{name}: only the first request emits");
+        }
+        assert_eq!(runs, 1, "{name}: the helper body ran more than once");
+        let other = ctx.emit_keyed_helper_once("callable_unavailable:highlight_file", |_| ());
+        assert!(other.is_some(), "{name}: a different key still emits");
+    }
+}

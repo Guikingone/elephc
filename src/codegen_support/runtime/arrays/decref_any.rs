@@ -40,8 +40,7 @@ pub fn emit_decref_any(emitter: &mut Emitter) {
     emitter.instruction("cbz x0, __rt_decref_any_done");                        // skip null values immediately
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
     emitter.instruction("sub x10, x0, x9");                                     // unsigned offset; below-base values wrap above the extent
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_off");
-    emitter.instruction("ldr x9, [x9]");                                        // load the current live arena extent
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_off", 0);                     // load the current live arena extent
     emitter.instruction("cmp x10, x9");                                         // is the pointer outside the live heap window?
     emitter.instruction("b.hs __rt_decref_any_done");                           // non-heap pointers need no ownership update
 

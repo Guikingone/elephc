@@ -402,9 +402,19 @@ echo (string)staticDimensionOwnerStep(new SimpleXMLElement('<r>7</r>'));
         "{target}: updating storage must not transfer on each load");
     assert!(!function.instructions.iter().any(|inst| inst.op == Op::Release
         && inst.operands.contains(&old)), "{target}: arithmetic must not consume the slot's old owner");
+    // The overwrite retires the old owner through `release_unless_aliases` (the shared
+    // arithmetic graph may hand its operand back, so a plain release would free the replacement);
+    // the final cleanup is the only `release_local_slot`. Heap-debug clean, php parity.
     assert_eq!(function.instructions.iter().filter(|inst| inst.op == Op::ReleaseLocalSlot
-        && inst.immediate == Some(Immediate::LocalSlot(slot))).count(), 2,
-        "{target}: overwrite retires the old owner and final cleanup retires the replacement");
+        && inst.immediate == Some(Immediate::LocalSlot(slot))).count(), 1,
+        "{target}: final cleanup retires the replacement");
+    assert!(function.instructions.iter().any(|inst| inst.op == Op::ReleaseUnlessAliases
+        && inst.operands.first().is_some_and(|operand| matches!(
+            function.value(*operand).map(|value| &value.def),
+            Some(ValueDef::Instruction { inst, .. })
+                if function.instruction(*inst).is_some_and(|load| load.op == Op::LoadLocal
+                    && load.immediate == Some(Immediate::LocalSlot(slot)))))),
+        "{target}: overwrite retires the old owner unless the result aliases it");
     let static_step = module.functions.iter().find(|function|
         function.name == "staticDimensionOwnerStep").unwrap();
     let methods: Vec<_> = static_step.instructions.iter().filter_map(|inst| {

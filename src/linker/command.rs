@@ -203,6 +203,16 @@ fn apple_min_os_version<'a>(target: Target, sdk_version: &'a str) -> &'a str {
     }
 }
 
+/// Whether an executable link drops the local (non-exported) symbols from its symbol table.
+///
+/// Every function, helper and epilogue label is a local symbol (about 1.7 million of them in a
+/// Symfony application); they are not needed to run: backtraces come from the program's own frame
+/// tables, never from `dladdr`. Dropping them took 79 MB off an 835 MB binary. Set
+/// `ELEPHC_KEEP_SYMBOLS` to keep them for a profiler or a debugger.
+fn discard_local_symbols() -> bool {
+    std::env::var_os("ELEPHC_KEEP_SYMBOLS").is_none()
+}
+
 /// Renders the existing direct-`ld` macOS command shape from a typed plan.
 fn render_macos_command(
     target: Target,
@@ -217,6 +227,9 @@ fn render_macos_command(
         Emit::Executable => {
             args.extend([OsString::from("-e"), OsString::from("_main")]);
             args.push(OsString::from("-dead_strip"));
+            if discard_local_symbols() {
+                args.push(OsString::from("-x"));
+            }
         }
         Emit::Phpext => unreachable!("PHP extensions use their host SDK linker"),
         Emit::Staticlib => unreachable!("a static library is archived with ar, never linked"),
@@ -283,7 +296,12 @@ fn render_linux_command(
 ) -> RenderedCommand {
     let mut args = Vec::new();
     match emit {
-        Emit::Executable => args.push(OsString::from("-Wl,--gc-sections")),
+        Emit::Executable => {
+            args.push(OsString::from("-Wl,--gc-sections"));
+            if discard_local_symbols() {
+                args.push(OsString::from("-Wl,-x"));
+            }
+        }
         Emit::Phpext => unreachable!("PHP extensions use their host SDK linker"),
         Emit::Staticlib => unreachable!("a static library is archived with ar, never linked"),
         Emit::Cdylib => {
@@ -518,6 +536,29 @@ mod tests {
         let args = render_linux(&LinkPlan::new());
         let object = args.iter().position(|argument| argument == "user.o").expect("user object");
         assert_eq!(args.get(object + 1).map(String::as_str), Some("runtime.o"));
+    }
+
+    /// An executable link drops local symbols on both platforms (an opt-out keeps them), a
+    /// shared library keeps its table.
+    #[test]
+    fn executable_links_discard_local_symbols_unless_kept() {
+        if std::env::var_os("ELEPHC_KEEP_SYMBOLS").is_some() {
+            return;
+        }
+        let linux = render_linux(&LinkPlan::new());
+        assert!(linux.iter().any(|arg| arg == "-Wl,-x"), "{linux:?}");
+        let mac = render_link_command(
+            Target::new(Platform::MacOS, Arch::AArch64),
+            Emit::Executable,
+            paths(),
+            &LinkPlan::new(),
+            false,
+            Some(MacSdk { path: "/SDK", version: "14.0" }),
+            &[],
+        )
+        .arguments_lossy();
+        assert!(mac.iter().any(|arg| arg == "-x"), "{mac:?}");
+        assert!(!render_linux_cdylib(&LinkPlan::new()).iter().any(|arg| arg == "-Wl,-x"));
     }
 
     /// Renders one Linux executable command with no host probes.

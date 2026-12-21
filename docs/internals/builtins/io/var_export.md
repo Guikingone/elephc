@@ -7,7 +7,7 @@ description: "Compiler internals for var_export(): lowering path, type checks, a
 
 ## Where it lives
 
-- **Signature**: [`crates/elephc-builtin-contract/src/catalog_data/standard_types.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-builtin-contract/src/catalog_data/standard_types.rs)
+- **Signature**: [`crates/elephc-builtin-contract/src/catalog_surfaces.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-builtin-contract/src/catalog_surfaces.rs)
 - **Lowering**: [`src/var_export_prelude.rs`](https://github.com/illegalstudio/elephc/blob/main/src/var_export_prelude.rs) (`var_export`)
 - **Function symbol**: `var_export()`
 
@@ -36,8 +36,11 @@ function var_export(mixed $value, bool $return = false): mixed
 
 ## Eval interpreter (magician)
 
-_Not callable from eval'd code - the magician interpreter has no entry for this builtin._
+- **Declaration**: [`crates/elephc-magician/src/interpreter/builtins/core/var_export.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-magician/src/interpreter/builtins/core/var_export.rs) (`eval_builtin!`)
+- **Execution**: Magician interpreter adapter.
+- **Adapter reason**: `dynamic-language-surface`.
+- **Dispatch hooks**: `direct`, `values`
 
 ## Cross-references
 
-- [User reference for `var_export()`](../../../php/builtins/type/var_export.md)
+- [User reference for `var_export()`](../../../php/builtins/io/var_export.md)

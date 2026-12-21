@@ -1099,6 +1099,7 @@ fn is_c_abi_callback(name: &str) -> bool {
     name == crate::web_prelude::application::READY
         || name == crate::web_prelude::application::REQUEST
         || name == crate::web_prelude::application::SHUTDOWN
+        || name == crate::web_prelude::application::FATAL
 }
 
 /// is stripped before the comparison.

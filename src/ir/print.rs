@@ -202,6 +202,9 @@ fn print_immediate(out: &mut String, data: &DataPool, immediate: &Immediate) {
         Immediate::PropNotUnset(data) => {
             let _ = write!(out, " prop_not_unset data[{}]", data.as_raw());
         }
+        Immediate::PropUnsetUnchecked(data) => {
+            let _ = write!(out, " prop_unset_unchecked data[{}]", data.as_raw());
+        }
         Immediate::MagicSetUnsetSlot => {
             let _ = write!(out, " magic_set_unset_slot");
         }

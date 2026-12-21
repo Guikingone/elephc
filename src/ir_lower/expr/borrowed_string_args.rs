@@ -51,6 +51,13 @@ pub(super) fn try_lower(
     for (_, param_idx, expr) in &reads {
         let string = parameter_accepts_string(sig, *param_idx);
         if !safe_read(ctx, expr, string, *param_idx == 0) { return None; }
+        // An untyped (boxed) property slot is read through the tag-guarded diamond below, whose
+        // merged operand is a plain string: only a parameter of exactly that type can take it.
+        if property_slot_is_mixed(ctx, expr)
+            && !matches!(sig.params.get(*param_idx), Some((_, PhpType::Str)))
+        {
+            return None;
+        }
     }
     for arg in &plan.regular_args {
         if let PlannedRegularArg::Default(expr) = arg {
@@ -68,7 +75,9 @@ pub(super) fn try_lower(
     }
     let mut sources = vec![None; plan.source_args.len()];
     for (source_index, param_idx, expr) in reads {
-        let value = if let ExprKind::PropertyAccess { object, property } = &expr.kind {
+        let value = if property_slot_is_mixed(ctx, expr) {
+            lower_tag_guarded_property_read(ctx, sig, param_idx, expr)
+        } else if let ExprKind::PropertyAccess { object, property } = &expr.kind {
             let object = lower_expr(ctx, object);
             let receiver = root_evaluated_call_argument(ctx, object, expr.span);
             let data = ctx.intern_string(property);
@@ -97,6 +106,97 @@ pub(super) fn try_lower(
         }
     }
     Some(operands)
+}
+
+/// Returns whether `expr` is a property read whose declared slot is untyped (boxed `Mixed`).
+///
+/// php holds null in such a slot until it is written, so the checker cannot type it `Str`; the
+/// borrowed read checks the cell's runtime tag instead.
+fn property_slot_is_mixed(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> bool {
+    let ExprKind::PropertyAccess { object, property } = &expr.kind else { return false; };
+    let name = match &object.kind {
+        ExprKind::Variable(name) => name.as_str(),
+        ExprKind::This => "this",
+        _ => return false,
+    };
+    let PhpType::Object(class) = ctx.local_type(name).codegen_repr() else { return false; };
+    ctx.classes.get(class.trim_start_matches('\\')).is_some_and(|info| {
+        info.visible_property(property).is_some_and(|(_, (_, ty))| ty.codegen_repr() == PhpType::Mixed)
+    })
+}
+
+/// Reads an untyped property as a borrowed string when its cell holds one, else the ordinary way.
+///
+/// ```text
+///   PropInitialized -> no  ---------------------------------------+
+///   PropGet (cell)  -> not a string: release cell ----------------+--> ordinary read
+///                   -> string: unbox payload, release cell         |     (coerced, rooted in a
+///                              (the slot still owns it) --> merge  |      hidden temp)
+/// ```
+///
+/// The fast arm borrows the payload the slot keeps alive for the whole non-reentrant builtin
+/// call, with no acquire and no copy. Every other state (null, an unset slot answered by
+/// `__get`, an int, an object with `__toString`) takes the ordinary lowering, so warnings,
+/// deprecations and conversions are exactly the unguarded call's. The ordinary arm's owned string
+/// is moved into a hidden temp that releases it at function exit or on the next store.
+fn lower_tag_guarded_property_read(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    param_idx: usize,
+    expr: &Expr,
+) -> ValueId {
+    let ExprKind::PropertyAccess { object, property } = &expr.kind else { unreachable!() };
+    let span = expr.span;
+    let receiver = lower_expr(ctx, object);
+    let data = ctx.intern_string(property);
+    let initialized = ctx.emit_value(Op::PropInitialized, vec![receiver.value],
+        Some(Immediate::Data(data)), PhpType::Bool, Op::PropInitialized.default_effects(), Some(span));
+    let temp = ctx.declare_owned_hidden_temp(PhpType::Str);
+    let read = ctx.builder.create_named_block("borrowed.property.read", Vec::new());
+    let ordinary = ctx.builder.create_named_block("borrowed.property.ordinary", Vec::new());
+    let merge = ctx.builder.create_named_block("borrowed.property.merge",
+        vec![(IrType::Str, PhpType::Str)]);
+    let borrow = ctx.builder.create_named_block("borrowed.property.string", Vec::new());
+    let split = ctx.initialized_slots_snapshot();
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: initialized.value, then_target: read, then_args: Vec::new(),
+        else_target: ordinary, else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(read);
+    let cell = ctx.emit_value(Op::PropGet, vec![receiver.value], Some(Immediate::Data(data)),
+        PhpType::Mixed, Op::PropGet.default_effects(), Some(span));
+    let is_string = ctx.emit_value(Op::TypePredicate, vec![cell.value],
+        Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::String)), PhpType::Bool,
+        Op::TypePredicate.default_effects(), Some(span));
+    let not_string = ctx.builder.create_named_block("borrowed.property.other", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_string.value, then_target: borrow, then_args: Vec::new(),
+        else_target: not_string, else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(borrow);
+    let payload = ctx.emit_value(Op::MixedUnbox, vec![cell.value], None, PhpType::Str,
+        Op::MixedUnbox.default_effects(), Some(span));
+    ctx.builder.set_value_ownership(payload.value, Ownership::Borrowed);
+    crate::ir_lower::ownership::release_if_owned(ctx, cell, Some(span));
+    ctx.builder.terminate(Terminator::Br { target: merge, args: vec![payload.value] });
+    ctx.builder.position_at_end(not_string);
+    crate::ir_lower::ownership::release_if_owned(ctx, cell, Some(span));
+    ctx.builder.terminate(Terminator::Br { target: ordinary, args: Vec::new() });
+    ctx.builder.position_at_end(ordinary);
+    ctx.restore_initialized_slots(split.clone());
+    let value = lower_arg_with_signature(ctx, sig, param_idx, expr);
+    let value = LoweredValue {
+        value,
+        ir_type: value_ir_type(&ctx.builder.value_php_type(value)),
+    };
+    store_value_into_temp(ctx, &temp, PhpType::Str, value, span);
+    let kept = ctx.load_local(&temp, Some(span));
+    ctx.builder.terminate(Terminator::Br { target: merge, args: vec![kept.value] });
+    ctx.builder.position_at_end(merge);
+    ctx.restore_initialized_slots(split);
+    let merged = ctx.builder.block_param(merge, 0);
+    ctx.builder.set_value_ownership(merged, Ownership::Borrowed);
+    merged
 }
 
 /// Returns whether a read-only builtin may take every string argument by borrow.
@@ -214,12 +314,23 @@ fn safe_read(ctx: &LoweringContext<'_, '_>, expr: &Expr, string: bool, property_
             let PhpType::Object(class) = ctx.local_type(name).codegen_repr() else { return false; };
             let Some(info) = ctx.classes.get(class.trim_start_matches('\\')) else { return false; };
             if runtime_property_type_override(ctx, &class, property).is_some() { return false; }
+            let start = info;
             let mut ancestor = Some(info);
             while let Some(info) = ancestor {
                 if info.is_internal { return false; }
+                // A strict ancestor's PRIVATE slot of the same name is a different slot that the
+                // ancestor's own scope reads (php 7.4 removed shadow properties); the borrowed
+                // read resolves by name and would answer the descendant's slot.
+                if !std::ptr::eq(info, start)
+                    && info.property_visibilities.get(property) == Some(&crate::parser::ast::Visibility::Private)
+                {
+                    return false;
+                }
                 ancestor = info.parent.as_ref().and_then(|parent| ctx.classes.get(parent.as_str()));
             }
-            info.visible_property(property).is_some_and(|(_, (_, ty))| ty.codegen_repr() == PhpType::Str)
+            info.visible_property(property).is_some_and(|(_, (_, ty))| {
+                matches!(ty.codegen_repr(), PhpType::Str | PhpType::Mixed)
+            })
                 && !info.methods.contains_key(&php_symbol_key(&property_hook_get_method(property)))
                 && matches!(crate::types::resolve_property_name(ctx.classes, &class, property,
                     ctx.current_class.as_deref()), crate::types::PropertyNameResolution::Visible)

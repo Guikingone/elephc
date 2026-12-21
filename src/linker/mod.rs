@@ -631,7 +631,7 @@ pub(crate) fn assemble_parallel(
     let summary = plan.summary;
     drop(mapped);
 
-    let mut keys: Vec<u64> = Vec::with_capacity(slice_count);
+    let mut keys: Vec<asm_cache::SliceKey> = Vec::with_capacity(slice_count);
     let mut misses: Vec<usize> = Vec::new();
     let mut failed_write = false;
     for (index, outcome) in outcomes.into_iter().enumerate() {
@@ -727,7 +727,7 @@ fn assemble_listing_inhouse(
     let plan = inhouse::listing::plan_listing(source, parts)?;
     let count = plan.slices();
     let objects: Vec<PathBuf> = (0..count).map(slice_obj).collect();
-    let keys: Option<Vec<u64>> = asm_cache::is_enabled().then(|| {
+    let keys: Option<Vec<asm_cache::SliceKey>> = asm_cache::is_enabled().then(|| {
         let identity = asm_cache::inhouse_assembler_identity(&assembler_command(target));
         asm_cache::listing_slice_keys(&identity, source, count, parts)
     });
@@ -840,7 +840,7 @@ fn encode_enabled() -> bool {
 /// What one slice worker did.
 struct SliceOutcome {
     /// The slice's cache key, when the cache is on.
-    key: Option<u64>,
+    key: Option<asm_cache::SliceKey>,
     /// Whether the slice went through `as` (a miss) rather than being restored from the cache.
     assembled: bool,
 }

@@ -8,9 +8,10 @@
 //!   see a program, so both phases read the same include.
 //!
 //! Key details:
-//! - The binding holds only while every statement between the assignment and the include leaves
-//!   the variable alone: any statement that mentions its name ends the pin (a loop, a reference,
-//!   `global`, `unset`, a by-reference call, a list unpack or a nested include can write it).
+//! - The pin fails closed: a binding holds only across statements proven inert (plain assignments
+//!   whose right-hand side runs no code). Any other statement (a call, `new`, `global`, a
+//!   variable-variable or `$GLOBALS` write, `extract`, a loop, a nested include) drops every
+//!   binding, because it can rewrite the variable without naming it.
 //! - Statement nesting is walked (branches, loops, `try`, `switch`, function and method bodies);
 //!   closure bodies inside expressions are left as written in every phase.
 //! - Only a value the compiler already treats as a static path is substituted, so the rewrite
@@ -98,6 +99,11 @@ fn nested_bodies(kind: &mut StmtKind) -> Vec<&mut [Stmt]> {
 
 /// Pins the includes of ONE statement list to the static path an earlier plain assignment of that
 /// list bound.
+///
+/// Fails closed: a binding survives only across statements proven inert, i.e. plain assignments
+/// to a named variable whose right-hand side holds no call, `new`, include, variable-variable or
+/// other construct that could run code or write another variable by name. Every other statement
+/// (and every include, which runs a file that may reassign the variable) drops all bindings.
 fn pin_list(stmts: &mut [Stmt], base_dir: &Path) {
     let mut bound: Vec<(String, Expr)> = Vec::new();
     for stmt in stmts.iter_mut() {
@@ -109,17 +115,50 @@ fn pin_list(stmts: &mut [Stmt], base_dir: &Path) {
                     }
                 }
             }
+            // the included file runs and may rewrite any variable of this scope
+            bound.clear();
             continue;
         }
         if let StmtKind::Assign { name, value } = &stmt.kind {
-            bound.retain(|(bound_name, _)| bound_name != name);
-            if !is_runtime_dynamic_include_path(value) && is_path_shaped(value) {
-                bound.push((name.clone(), value.clone()));
+            if is_inert_expr(value) || is_static_path_binding(value) {
+                bound.retain(|(bound_name, _)| bound_name != name);
+                if !is_runtime_dynamic_include_path(value) && is_path_shaped(value) {
+                    bound.push((name.clone(), value.clone()));
+                }
+                continue;
             }
-            continue;
         }
-        let spelling = format!("{:?}", stmt);
-        bound.retain(|(name, _)| !spelling.contains(&format!("{name:?}")));
+        bound.clear();
+    }
+}
+
+/// Whether `expr` is a static path expression the include folder evaluates itself (literals,
+/// `.` chains, constants, `dirname()` of those): the folder, not run-time code, produces its value.
+fn is_static_path_binding(expr: &Expr) -> bool {
+    fold_include_path(expr, &ResolveState::default()).is_ok()
+}
+
+/// Whether evaluating `expr` can neither run user code nor write any variable: literals, plain
+/// variable reads, constants, and operators, array literals, ternaries, array reads over those.
+fn is_inert_expr(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::StringLiteral(_)
+        | ExprKind::IntLiteral(_)
+        | ExprKind::FloatLiteral(_)
+        | ExprKind::BoolLiteral(_)
+        | ExprKind::Null
+        | ExprKind::Variable(_)
+        | ExprKind::MagicConstant(_) => true,
+        ExprKind::BinaryOp { left, right, .. } => is_inert_expr(left) && is_inert_expr(right),
+        ExprKind::Negate(inner) | ExprKind::Not(inner) | ExprKind::BitNot(inner) => {
+            is_inert_expr(inner)
+        }
+        ExprKind::ArrayLiteral(items) => items.iter().all(is_inert_expr),
+        ExprKind::ArrayAccess { array, index } => is_inert_expr(array) && is_inert_expr(index),
+        ExprKind::Ternary { condition, then_expr, else_expr } => {
+            is_inert_expr(condition) && is_inert_expr(then_expr) && is_inert_expr(else_expr)
+        }
+        _ => false,
     }
 }
 
@@ -176,6 +215,13 @@ mod tests {
             "<?php\n$p = '/a/x.php';\nfoo($p);\nrequire $p;\n",
             "<?php\n$p = '/a/x.php';\n[$p] = $argv;\nrequire $p;\n",
             "<?php\n$p = '/a/x.php';\nrequire $q;\n",
+            "<?php\nfunction s() { $GLOBALS['p'] = 'y'; }\n$p = '/a/x.php';\ns();\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\ninclude '/a/x.php';\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\n$n = 'p';\n$$n = 'y';\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\nextract($argv);\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\n$q = foo();\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\n$q = new Foo();\nrequire $p;\n",
+            "<?php\n$p = '/a/x.php';\n$f = function() use (&$p) { $p = 'y'; };\n$f();\nrequire $p;\n",
             "<?php\n$p = $argv[1];\nrequire $p;\n",
             "<?php\n$p = '/a/' . $argv[1];\nrequire $p;\n",
         ] {

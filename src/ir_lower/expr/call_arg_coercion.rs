@@ -441,7 +441,21 @@ fn binding_may_throw(
     {
         return false;
     }
-    ctx.builder.value_php_type(value.value) != *param_ty
+    let value_ty = ctx.builder.value_php_type(value.value);
+    if value_ty == *param_ty {
+        return false;
+    }
+    // An array bound to an `array` parameter can never raise: the element type is a storage
+    // detail of the checker's inference, not a php type the callee checks. Deferring those
+    // bindings rooted and boxed every array argument across the later arguments' evaluation.
+    fn only_arrays(ty: &PhpType) -> bool {
+        match ty {
+            PhpType::Array(_) | PhpType::AssocArray { .. } => true,
+            PhpType::Union(members) => !members.is_empty() && members.iter().all(only_arrays),
+            _ => false,
+        }
+    }
+    !(only_arrays(&value_ty) && only_arrays(param_ty))
 }
 
 /// Lowers one by-value argument of a call whose later arguments run code: when its binding can

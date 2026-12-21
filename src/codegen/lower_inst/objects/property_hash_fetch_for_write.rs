@@ -8,6 +8,8 @@
 //! - Shared hashes and child payloads retain their ordinary COW boundaries.
 //! - The existing nested-write helper accepts the transient stack receiver cell.
 //! - Creation diagnostics precede mutation and callbacks can replace the owning hash.
+//! - A reporting class names its RUNTIME class in the notice, so the code of this fetch depends
+//!   only on the hash cell's offset and the arms of every class with one layout can be merged.
 
 use super::*;
 
@@ -28,9 +30,20 @@ pub(in crate::codegen::lower_inst) fn lower_property_hash_fetch_for_write(
     ctx.load_string_value_to_regs(name, ptr, len)?;
     abi::emit_store_to_sp(ctx.emitter, ptr, 32);
     abi::emit_store_to_sp(ctx.emitter, len, 40);
-    super::named_property_writes::emit_dynamic_property_creation_deprecation_for_arm(
-        ctx, None, &class, offset, 24, 32, inst.span.map_or(0, |span| span.line),
-    )?;
+    let line = inst.span.map_or(0, |span| span.line);
+    if super::named_property_writes::class_dynamic_property_creation_is_deprecated(ctx, &class)
+        && !ctx.module.class_infos.get(class.as_str()).is_some_and(|info| info.readonly_hydration_storage())
+    {
+        // The notice names the receiver's runtime class, so the arms of every class with this
+        // layout run the same code.
+        super::named_property_writes::emit_dynamic_property_creation_deprecation_of_runtime_class(
+            ctx, offset, 24, 32, line,
+        )?;
+    } else {
+        super::named_property_writes::emit_dynamic_property_creation_deprecation_for_arm(
+            ctx, None, &class, offset, 24, 32, line,
+        )?;
+    }
     // The warning handler may replace the hash, so select it only after the diagnostic.
     abi::emit_load_temporary_stack_slot(ctx.emitter, scratch, 24);
     abi::emit_load_from_address(ctx.emitter, second, scratch, offset);
@@ -141,7 +154,11 @@ fn property_hash_layout(ctx: &FunctionContext<'_>, object: ValueId) -> Result<(S
 fn emit_load_readable_property_hash(
     ctx: &mut FunctionContext<'_>, object: ValueId, object_register: &str, result_register: &str,
 ) -> Result<()> {
-    if !matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Object(class) if class.is_empty()) {
+    // The generic `object` and an interface name have no static layout (an interface has no
+    // instances and no `class_infos` entry): both read the real tail from the object's own class id.
+    if !matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Object(class)
+        if class.is_empty() || !ctx.module.class_infos.contains_key(class.trim_start_matches('\\')))
+    {
         let (_, offset) = property_hash_layout(ctx, object)?;
         abi::emit_load_from_address(ctx.emitter, result_register, object_register, offset);
         return Ok(());

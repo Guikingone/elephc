@@ -689,3 +689,71 @@ eval('echo g();' . ' // ' . $argc);
     assert_eq!(out.matches("g()").count(), 1, "{out}");
     assert!(out.contains("#2 {main}") && !out.contains("#3"), "{out}");
 }
+
+/// An enum method that ADDS a reference to its interface's by-value return compiles when the
+/// program also uses `debug_print_backtrace()` (every frame then carries the argument collector),
+/// and the call through the interface yields the value, as in php.
+#[test]
+fn test_enum_added_reference_return_with_frame_collector() {
+    let out = compile_and_run(r#"<?php
+interface AC { public function data(): array; }
+enum AV implements AC { case A; public function &data(int $extra = 1): array { $value = [1 + $extra]; return $value; } }
+function rd(AC $e): int { $v = $e->data(); return $v[0]; }
+echo rd(AV::A);
+if ($argc > 5) { debug_print_backtrace(); }
+"#);
+    assert_eq!(out, "2");
+}
+
+/// `isset($this->typedArray[$k])` answers false for an uninitialized or unset typed property and
+/// probes the live table otherwise, for indexed and keyed arrays and a computed receiver.
+#[test]
+fn test_isset_of_typed_array_property_element_guards_uninitialized_slot() {
+    let out = compile_and_run(r#"<?php
+class Reg {
+    public array $late;
+    public array<string, int> $map = ['a' => 1];
+    public array<int> $list = [5, 6];
+    public function probe(string $k): string {
+        return (isset($this->map[$k]) ? 'M' : 'm') . (isset($this->list[$k === 'a' ? 1 : 9]) ? 'L' : 'l')
+            . (isset($this->late[$k]) ? 'T' : 't');
+    }
+    public function drop(): void { unset($this->map); }
+}
+function make(): Reg { return new Reg(); }
+$r = new Reg();
+echo $r->probe('a'), $r->probe('z'), "|";
+$r->late = ['a' => 0];
+echo $r->probe('a'), "|", isset(make()->map['a']) ? 'Y' : 'n', "|";
+$r->drop();
+echo isset($r->map['a']) ? 'Y' : 'n';
+"#);
+    assert_eq!(out, "MLtmlt|MLT|Y|n");
+}
+
+/// A base-class method reading, writing and compounding a private property on a child object that
+/// redeclares the same name public addresses the BASE slot (php 7.4 removed shadow properties):
+/// `php -n` prints `basebaseba` / `written-by-base|child|6|100`. The name-keyed visible slot of
+/// the receiver's static class used to answer the child's value.
+#[test]
+fn test_base_scope_private_slot_wins_over_a_descendant_redeclaration() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class ReadScopeBase {
+    private string $bytes = "base";
+    private int $n = 1;
+    public function a(ReadScopeChild $r): string { return $r->bytes; }
+    public function b(ReadScopeChild $r): string { $x = $r->bytes; return $x; }
+    public function w(ReadScopeChild $r): void { $r->bytes = "written-by-base"; $r->n += 5; }
+    public function n(ReadScopeChild $r): int { return $r->n; }
+    public function s(ReadScopeChild $r): string { return substr($r->bytes, 0, 2); }
+}
+class ReadScopeChild extends ReadScopeBase { public string $bytes = "child"; public int $n = 100; }
+$o = new ReadScopeChild; $b = new ReadScopeBase;
+echo $b->a($o), $b->b($o), $b->s($o), "\n";
+$b->w($o);
+echo $b->a($o), "|", $o->bytes, "|", $b->n($o), "|", $o->n, "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "basebaseba\nwritten-by-base|child|6|100\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

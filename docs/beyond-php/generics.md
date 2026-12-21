@@ -1168,12 +1168,13 @@ declaration the compiler enforces.
 A promoted constructor parameter is retyped together with the property it promotes, which is one
 declaration in the source and two in the AST.
 
-#### Class names of a PHPDoc template
+#### A PHPDoc class template is one class
 
-The annotated file runs on php-src, where `Holder` is one ordinary class. elephc still compiles
-one class per instantiation, but every instantiation of a PHPDoc class or constructor template
-reports the name the source wrote, so code that compares or indexes by class name sees what
-php-src shows:
+The annotated file runs on php-src, where `Box` is one ordinary class, and elephc compiles it the
+same way: a class whose type parameters all come from PHPDoc is not monomorphized. It stays
+exactly as written, one class with its native types, and the `@template` reading is kept as an
+overlay the checker consults. There is no `Box<int>` or `Box<string>` copy, so every name a program
+can observe is the written one:
 
 ```php
 <?php
@@ -1184,26 +1185,20 @@ class Box
     public function __construct(public $value) {}
 }
 
-$number = new Box(7);   // compiled as Box<int>
-$text = new Box('x');   // compiled as Box<string>
+$number = new Box(7);
+$text = new Box('x');
 echo get_class($number), '|', $text::class, '|', var_export(get_class($number) === Box::class, true);
 // Box|Box|true
 ```
 
 `get_class()`, `$object::class`, `self::class`, `static::class`, `get_parent_class()`,
-`var_dump()`, `print_r()`, `var_export()`, `serialize()` and runtime error messages all use the
-written name. Storage, static properties and dispatch stay per instantiation, and
-`--report-generics` still lists each one. Native `class Box<T>` keeps its instantiated names.
-
-A lookup by the written name resolves to the instantiation a bare `Box` mention reads as
-(`Box<mixed>` here, or the bound, default or native hint each parameter falls back to). That
-covers `new $name()`, `unserialize()`, `class_exists('Box')`, `method_exists()`,
-`get_class_methods()`, `$name::make()`, `is_callable()` and callable arrays such as
-`['Box', 'make']` or `[$name, 'make']`. When the program never builds that instantiation but
-builds exactly one other, the lookup resolves to that instead. With several instantiations and
-no bare one, the written name does not resolve by name, and `class_exists('Box')` is `false`.
-Reflection does not follow this rule yet, and a literal `'Box::make'` string callback is still
-rejected at compile time; a `'Box::make'` string built at run time resolves.
+`var_dump()`, `print_r()`, `var_export()`, `serialize()`, `class_exists('Box')`, `new $name()`,
+callable arrays and Reflection all see that one class, as they do under php-src. Because the
+parameter is erased, a property or parameter annotated `T` is stored as the class declares it
+(`mixed` when it declares nothing); only a native `class Box<T>` gets per-instantiation storage.
+`--report-generics` therefore lists no instantiation for a PHPDoc class template
+(`0 instantiations across 0 templates`), while a native `class Box<T>` still reports each one it
+instantiates (`[Box<int>, Box<string>]`).
 
 Rules that keep an existing codebase safe:
 

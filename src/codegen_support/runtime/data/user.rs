@@ -6256,6 +6256,8 @@ mod tests {
             ("virtual", true, false), ("backed", true, true), ("plain", false, true),
         ].into_iter().enumerate() {
             info.properties.push((name.to_string(), PhpType::Int));
+            // Reflection rows follow `reflection_properties` (php's order), not the slot list.
+            info.reflection_properties.push(name.to_string());
             info.property_offsets.insert(name.to_string(), 16 + index * 8);
             info.defaults.push(None);
             let mut hooks = crate::parser::ast::PropertyHooks::none();

@@ -225,3 +225,26 @@ try {
     );
     assert_eq!(out, "ArgumentCountError:owner\n");
 }
+
+/// php names the class that DECLARES the constructor in an arity refusal, never the subclass `new $c`
+/// instantiates (`php -n`: `Too few arguments to function P::__construct(), 0 passed in ... and
+/// exactly 1 expected`), for a user parent and for a builtin one.
+#[test]
+fn test_dynamic_new_arity_refusal_names_the_declaring_class() {
+    let out = compile_and_run(
+        r#"<?php
+class P { function __construct(int $a) {} }
+class C extends P {}
+class MyInfo extends SplFileInfo {}
+function u(string $c) { try { new $c(); } catch (Throwable $e) { echo preg_replace('/ in \S+ on line \d+/', '', $e->getMessage()), "\n"; } }
+function v(string $c) { try { new $c(1, 2, 3); } catch (Throwable $e) { echo $e->getMessage(), "\n"; } }
+u('C'); u('MyInfo'); v('MyInfo'); v('C');
+"#,
+    );
+    assert_eq!(
+        out,
+        "Too few arguments to function P::__construct(), 0 passed and exactly 1 expected\n\
+         SplFileInfo::__construct() expects exactly 1 argument, 0 given\n\
+         SplFileInfo::__construct() expects exactly 1 argument, 3 given\n"
+    );
+}

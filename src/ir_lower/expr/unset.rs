@@ -1169,6 +1169,33 @@ fn unset_property_receiver_is_gradual(
     )
 }
 
+thread_local! {
+    /// Set while the web handler's per-request reset lowers its removal: the slot is emptied even
+    /// when it is readonly (see `Immediate::PropUnsetUnchecked`).
+    static UNCHECKED_PROPERTY_UNSET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Lowers the internal `__elephc_web_reset_property($object, 'name')` the generated rebuild
+/// factories call: `unset($object->name)` without php's readonly refusal, so a request value a
+/// runtime cached in a readonly property is dropped (and destroyed) before the next request.
+/// Returns `None` for any other call shape.
+pub(super) fn lower_web_reset_property(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    let [object, name] = args else { return None };
+    let ExprKind::StringLiteral(property) = &name.kind else { return None };
+    let access = Expr::new(
+        ExprKind::PropertyAccess { object: Box::new(object.clone()), property: property.clone() },
+        expr.span,
+    );
+    UNCHECKED_PROPERTY_UNSET.with(|flag| flag.set(true));
+    lower_unset_property_access(ctx, object, property, &access);
+    UNCHECKED_PROPERTY_UNSET.with(|flag| flag.set(false));
+    Some(lower_null(ctx, expr))
+}
+
 /// Lowers `unset($object->property)` for magic, no-op, fixed-slot and dynamic property targets.
 pub(crate) fn lower_unset_property_access(
     ctx: &mut LoweringContext<'_, '_>,
@@ -1216,10 +1243,11 @@ pub(crate) fn lower_unset_property_access(
             let object = lower_unset_member_receiver(ctx, object, expr);
             lower_guarded_magic_property_unset(ctx, object, property, expr, |ctx, object| {
                 let data = ctx.intern_string(property);
+                let unchecked = UNCHECKED_PROPERTY_UNSET.with(std::cell::Cell::get);
                 ctx.emit_void(
                     Op::PropUnset,
                     vec![object.value],
-                    Some(Immediate::Data(data)),
+                    Some(if unchecked { Immediate::PropUnsetUnchecked(data) } else { Immediate::Data(data) }),
                     Op::PropUnset.default_effects(),
                     Some(expr.span),
                 );

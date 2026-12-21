@@ -27,6 +27,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
     abi::emit_store_reg_to_symbol(emitter, "rdx", "_json_validate_len", 0);     // publish the source length
     abi::emit_store_zero_to_symbol(emitter, "_json_validate_idx", 0);           // start at the beginning of the input
     abi::emit_store_zero_to_symbol(emitter, "_json_active_depth", 0);           // begin at depth 0
+    abi::emit_store_zero_to_symbol(emitter, "_json_active_slots", 0);           // begin with no parser stack slots in use
 
     emitter.instruction("call __rt_json_validate_skip_ws_x");                   // call the json validate skip ws x helper
     emitter.instruction("call __rt_json_validate_value_x");                     // call the json validate value x helper
@@ -630,6 +631,7 @@ fn emit_array_parser_x(emitter: &mut Emitter) {
     abi::emit_store_reg_to_symbol(emitter, "rcx", "_json_active_depth", 0);     // load or prepare JSON validator state
     abi::emit_cmp_reg_to_symbol(emitter, "rcx", "_json_depth_limit");           // check the current JSON validator condition
     emitter.instruction("jg __rt_json_validate_array_depth_x");                 // branch on the current JSON validator condition
+    super::emit_slots_enter(emitter, 2, "__rt_json_validate_array_syntax_x");
 
     abi::emit_load_symbol_to_reg(emitter, "rcx", "_json_validate_idx", 0);      // load or prepare JSON validator state
     emitter.instruction("add rcx, 1");                                          // consume '['
@@ -671,6 +673,7 @@ fn emit_array_parser_x(emitter: &mut Emitter) {
     abi::emit_load_symbol_to_reg(emitter, "rcx", "_json_active_depth", 0);      // load or prepare JSON validator state
     emitter.instruction("sub rcx, 1");                                          // update the JSON validator cursor or counter
     abi::emit_store_reg_to_symbol(emitter, "rcx", "_json_active_depth", 0);     // load or prepare JSON validator state
+    super::emit_slots_exit(emitter, 2);
     emitter.instruction("mov rax, 1");                                          // load or prepare JSON validator state
     emitter.instruction("mov rsp, rbp");                                        // load or prepare JSON validator state
     emitter.instruction("pop rbp");                                             // preserve or restore JSON validator scratch state
@@ -714,6 +717,7 @@ fn emit_object_parser_x(emitter: &mut Emitter) {
     abi::emit_store_reg_to_symbol(emitter, "rcx", "_json_active_depth", 0);     // load or prepare JSON validator state
     abi::emit_cmp_reg_to_symbol(emitter, "rcx", "_json_depth_limit");           // check the current JSON validator condition
     emitter.instruction("jg __rt_json_validate_object_depth_x");                // branch on the current JSON validator condition
+    super::emit_slots_enter(emitter, 4, "__rt_json_validate_object_syntax_x");
 
     abi::emit_load_symbol_to_reg(emitter, "rcx", "_json_validate_idx", 0);      // load or prepare JSON validator state
     emitter.instruction("add rcx, 1");                                          // consume '{'
@@ -770,6 +774,7 @@ fn emit_object_parser_x(emitter: &mut Emitter) {
     abi::emit_load_symbol_to_reg(emitter, "rcx", "_json_active_depth", 0);      // load or prepare JSON validator state
     emitter.instruction("sub rcx, 1");                                          // update the JSON validator cursor or counter
     abi::emit_store_reg_to_symbol(emitter, "rcx", "_json_active_depth", 0);     // load or prepare JSON validator state
+    super::emit_slots_exit(emitter, 4);
     emitter.instruction("mov rax, 1");                                          // load or prepare JSON validator state
     emitter.instruction("mov rsp, rbp");                                        // load or prepare JSON validator state
     emitter.instruction("pop rbp");                                             // preserve or restore JSON validator scratch state

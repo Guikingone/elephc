@@ -1008,6 +1008,7 @@ pub fn emit_ob_flush_all(emitter: &mut Emitter) {
     emitter.label("__rt_ob_flush_all_drained");
     abi::emit_symbol_address(emitter, "x9", "_ob_flushing");                    // materialize the re-entry guard address
     emitter.instruction("str xzr, [x9]");                                       // the drain is over: a later one runs again
+    emitter.instruction("bl __rt_header_callback_run");                         // a response that sent no byte still fires header_register_callback()
     emitter.label("__rt_ob_flush_all_done");
     emitter.instruction("ldp x29, x30, [sp], #16");                             // restore frame pointer and return address
     emitter.instruction("ret");                                                 // return to caller
@@ -1039,6 +1040,7 @@ fn emit_ob_flush_all_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_ob_flush_all_drained_x86");
     abi::emit_symbol_address(emitter, "r9", "_ob_flushing");                    // materialize the re-entry guard address
     emitter.instruction("mov QWORD PTR [r9], 0");                               // the drain is over: a later one runs again
+    emitter.instruction("call __rt_header_callback_run");                       // a response that sent no byte still fires header_register_callback()
     emitter.label("__rt_ob_flush_all_done_x86");
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
     emitter.instruction("ret");                                                 // return to caller

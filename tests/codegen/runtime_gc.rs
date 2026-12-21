@@ -106,6 +106,8 @@ mod nullable_array_read_owners;
 mod nominal_return;
 #[path = "runtime_gc/throwable_layout.rs"]
 mod throwable_layout;
+#[path = "runtime_gc/cleanup_idle_hooks.rs"]
+mod cleanup_idle_hooks;
 #[path = "runtime_gc/eval_assignment.rs"]
 mod eval_assignment;
 #[path = "runtime_gc/eval_globals.rs"]
@@ -394,5 +396,7 @@ mod dynamic_first_class;
 mod closure_factory_storage;
 #[path = "runtime_gc/deep_release.rs"]
 mod deep_release;
+mod numeric_warning_handler_pin;
+mod throwing_destructor_overwrite;
 #[path = "runtime_gc/property_receiver_arguments.rs"]
 mod property_receiver_arguments;

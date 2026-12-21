@@ -1133,9 +1133,8 @@ fn positional_dynamic_new_program(classes: usize) -> String {
 /// A plain positional `new $c($a)` constructs through the record table like the argument-container
 /// form: ten times the classes adds no instruction to the site or the shared dynamic-new code, on
 /// both targets. The positional form kept one compare-and-construct arm per class in a helper per
-/// arity, ~2.4 M instructions and 39 MB of the Symfony demo. The switch is opt-in
-/// (`ELEPHC_DYNAMIC_NEW_CONTAINER=1`) until bead elephc-4cs6's leak is fixed; without it the
-/// positional form grows, which shows the measure sees the ladder.
+/// arity, ~2.4 M instructions and 39 MB of the Symfony demo. The per-class arms (`ELEPHC_NO_DYNAMIC_NEW_TABLE=1`)
+/// grow with the class count, which shows the measure sees them.
 #[test]
 fn test_positional_dynamic_new_does_not_grow_with_the_class_count() {
     let site = |asm: &str| {
@@ -1146,7 +1145,7 @@ fn test_positional_dynamic_new_does_not_grow_with_the_class_count() {
             + instructions_in_functions(asm, "_fn_build")
     };
     for target in ["macos-aarch64", "linux-x86_64"] {
-        let on = [("ELEPHC_DYNAMIC_NEW_CONTAINER", "1")];
+        let on: [(&str, &str); 0] = [];
         let small = emit_asm_with_env("elephc_pdn_small", &positional_dynamic_new_program(10), target, &on);
         let large = emit_asm_with_env("elephc_pdn_large", &positional_dynamic_new_program(100), target, &on);
         assert_eq!(site(&small), site(&large), "{target}: positional dynamic new grew with the class count");
@@ -1154,13 +1153,13 @@ fn test_positional_dynamic_new_does_not_grow_with_the_class_count() {
             "elephc_pdn_old_small",
             &positional_dynamic_new_program(10),
             target,
-            &[],
+            &[("ELEPHC_NO_DYNAMIC_NEW_TABLE", "1")],
         );
         let old_large = emit_asm_with_env(
             "elephc_pdn_old_large",
             &positional_dynamic_new_program(100),
             target,
-            &[],
+            &[("ELEPHC_NO_DYNAMIC_NEW_TABLE", "1")],
         );
         assert!(site(&old_large) > site(&old_small), "{target}: the measure does not see the ladder");
     }
@@ -1222,8 +1221,8 @@ fn open_callback_program(methods: usize) -> String {
 fn test_open_callable_dispatch_stays_shared_in_parallel_codegen_workers() {
     for target in ["macos-aarch64", "linux-x86_64"] {
         let mut sizes = Vec::new();
-        for jobs in ["1", "4"] {
-            let env = [("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), ("ELEPHC_CODEGEN_JOBS", jobs)];
+        for jobs in ["serial", "4"] {
+            let env = [("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), if jobs == "serial" { ("ELEPHC_CODEGEN_SERIAL", "1") } else { ("ELEPHC_CODEGEN_JOBS", jobs) }];
             let large = emit_asm_with_env("elephc_open_cb_large", &open_callback_program(40), target, &env);
             let calls = large
                 .lines()
@@ -1638,7 +1637,7 @@ echo implode(',', $out), "\n";
 "#;
     for target in ["macos-aarch64", "linux-x86_64"] {
         let asm = emit_asm_with_env("elephc_dn_shapes", source, target, &[]);
-        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_ctor_").len();
+        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_args_").len();
         // One helper per arity (one and two arguments), not one per argument-type shape.
         assert_eq!(helpers, 2, "{target}: constructor helpers");
     }
@@ -1737,6 +1736,22 @@ fn test_dynamic_class_exists_sites_do_not_grow_with_the_class_count() {
             assert_eq!(before, after, "{target}: {function} grew with the class count ({before} -> {after})");
         }
     }
+    // A long class list is probed through the hash table: the same answers as the short list's walk.
+    let out = compile_and_run_with_heap_debug(&class_exists_program(40));
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        concat!(
+            "K1: true false false false\n",
+            r"\k1: true false false false",
+            "\nK1X: false false false false\n",
+            r"\\K1: false false false false",
+            "\nShape: false true false false\nnamed: false false true false\nSUIT: true false false true\n: false false false false\nException: true false false false\n",
+            r"\ArrayObject: true false false false",
+            "\nClosure: true false false false\nnope: false false false false\n",
+            "Root Root Root LogicException TypeError TypeError Root\n",
+        )
+    );
     let out = compile_and_run_with_heap_debug(&class_exists_program(3));
     assert!(out.success, "{}", out.stderr);
     assert_eq!(
@@ -1773,7 +1788,7 @@ echo mixedArg(1.5), ',', nullableArg(null), ',', nullableArg(new Box()), ',', un
 "#;
     for target in ["macos-aarch64", "linux-x86_64"] {
         let asm = emit_asm_with_env("elephc_dn_boxed", source, target, &[]);
-        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_ctor_").len();
+        let helpers = program_dynamic_new_helpers(&asm, "_eir_shared_dyn_new_args_").len();
         assert_eq!(helpers, 1, "{target}: constructor helpers");
     }
     let out = compile_and_run_with_heap_debug(source);
@@ -1811,8 +1826,8 @@ fn test_dynamic_new_arms_do_not_grow_with_the_candidate_properties() {
     for target in ["macos-aarch64", "linux-x86_64"] {
         let small = emit_asm_with_env("elephc_dnp_small", &dynamic_new_property_program(4, 1), target, &[]);
         let large = emit_asm_with_env("elephc_dnp_large", &dynamic_new_property_program(4, 12), target, &[]);
-        let before = instructions_in_functions(&small, "_eir_shared_dyn_new_ctor_");
-        let after = instructions_in_functions(&large, "_eir_shared_dyn_new_ctor_");
+        let before = instructions_in_functions(&small, "_eir_shared_dyn_new_args_");
+        let after = instructions_in_functions(&large, "_eir_shared_dyn_new_args_");
         assert!(before > 0, "{target}: found no dynamic-new helper");
         assert_eq!(before, after, "{target}: the dynamic-new helper grew with the candidate properties");
     }
@@ -2105,4 +2120,268 @@ fn test_dynamic_new_size_and_data_only_internal_class_names() {
 }
 
 /// Upper bound, in asm lines, of the five-line dynamic-new program.
-const SIZE_LIMIT_LINES: usize = 1_800_000;
+const SIZE_LIMIT_LINES: usize = 1_400_000;
+
+/// A statically resolved `unset()` of a readonly property follows php: an initialised one throws
+/// `Cannot unset readonly property`, from the class, a subclass and the global scope alike, and an
+/// uninitialised one may be unset from inside the class scope only (`protected(set)` refusal
+/// from the global scope). Expected text is `php -n`'s own output.
+#[test]
+fn test_static_unset_of_a_readonly_property_follows_php() {
+    let out = compile_and_run(
+        r#"<?php
+class A {
+    public readonly int $pub;
+    private readonly int $priv;
+    public function __construct(bool $init) { if ($init) { $this->pub = 1; $this->priv = 2; } }
+    public function inPub() { try { unset($this->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } }
+    public function inPriv() { try { unset($this->priv); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } }
+}
+class B extends A { public function sub() { try { unset($this->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } } }
+foreach ([true, false] as $init) {
+    echo $init ? "init:" : "uninit:";
+    $a = new A($init); $a->inPub(); $a->inPriv();
+    $a = new A($init); try { unset($a->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; }
+    $b = new B($init); $b->sub();
+    echo "\n";
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "init:Cannot unset readonly property A::$pub;Cannot unset readonly property A::$priv;Cannot unset readonly property A::$pub;Cannot unset readonly property A::$pub;\nuninit:ok;ok;Cannot unset protected(set) readonly property A::$pub from global scope;ok;\n"
+    );
+}
+
+/// `ReflectionObject` and `ReflectionEnum` inherit the `ReflectionClass` method bodies instead of
+/// carrying copies; their own getters, enum accessors and instantiation refusal must still work.
+/// Expected output taken from `php -n` 8.5.10.
+#[test]
+fn test_reflection_object_and_enum_share_reflection_class_bodies() {
+    let out = compile_and_run(
+        r#"<?php
+enum E: string { case A = 'a'; }
+class K { public $p = 1; }
+$o = new ReflectionObject(new K); echo $o->getName(), count($o->getProperties()), "\n";
+$e = new ReflectionEnum('E'); echo $e->getName(), count($e->getCases()), $e->isBacked() ? 'b' : 'n', count($e->getMethods()) > 0 ? 'm' : '', "\n";
+try { $e->newInstance(); } catch (Error $x) { echo $x->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "K1\nE1bm\nCannot instantiate enum E\n");
+}
+
+/// `classes` classes with the same four slots and runtime-name reads, writes and removals, so the
+/// read, write and removal helpers each carry a table over the same `(class, name)` slots.
+fn shared_slot_tables_program(classes: usize) -> String {
+    let mut source = String::from("<?php\n");
+    for index in 0..classes {
+        source.push_str(&format!(
+            "class R{index} {{ public $a = {index}; public ?int $n = null; public int $i = {index}; public string $s = \"s\"; }}\n"
+        ));
+    }
+    source.push_str(
+        "function getp($o, $k) { return $o->$k; }\nfunction setp($o, $k, $v) { $o->$k = $v; }\nfunction setn($o, $v) { $o->n = $v; $o->i = $v; $o->s = \"x$v\"; $o->a = $v; }\nfunction unsetp($o, $k) { unset($o->$k); }\n$objs = [];\n",
+    );
+    for index in 0..classes {
+        source.push_str(&format!("$objs[] = new R{index};\n"));
+    }
+    source.push_str("foreach ($objs as $ix => $o) { setn($o, $ix); setp($o, 'a', $ix + 1); echo getp($o, 'a'), getp($o, 'i'); unsetp($o, 'a'); }\n");
+    source
+}
+
+/// The tables of the runtime-name helpers hold row ADDRESSES and every row is interned on its
+/// own, so helpers that describe the same slots point at one record instead of carrying a private
+/// copy each (Symfony had ~120 tables of ~7 000 rows with 97 000 distinct rows between them).
+#[test]
+fn test_runtime_name_tables_share_their_rows_across_helpers() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let asm = emit_asm_with_env("elephc_row_pool", &shared_slot_tables_program(320), target, &[]);
+        let mut tables = 0usize;
+        let mut slots = 0usize;
+        let mut distinct = std::collections::HashSet::new();
+        let mut current: Option<Vec<String>> = None;
+        let mut flush = |entries: Option<Vec<String>>| {
+            let Some(entries) = entries else { return };
+            // A table of row addresses: more than fifty symbol words and a zero slot at the end.
+            if entries.len() > 50
+                && entries[..entries.len() - 1].iter().all(|entry| entry.starts_with("_data_"))
+                && entries.last().is_some_and(|entry| entry == "0x0000000000000000")
+            {
+                tables += 1;
+                slots += entries.len() - 1;
+                distinct.extend(entries[..entries.len() - 1].iter().cloned());
+            }
+        };
+        for line in asm.lines() {
+            let text = line.trim();
+            if let Some(entry) = text.strip_prefix(".quad ") {
+                if let Some(entries) = current.as_mut() {
+                    entries.push(entry.to_string());
+                }
+                continue;
+            }
+            if text.starts_with(".zero") {
+                current = None;
+                continue;
+            }
+            flush(current.take());
+            if text.starts_with("_data_") && text.ends_with(':') {
+                current = Some(Vec::new());
+            }
+        }
+        flush(current.take());
+        assert!(tables >= 2, "{target}: expected row-pointer tables in the asm, found {tables}");
+        assert!(
+            distinct.len() < slots,
+            "{target}: {tables} tables carry {slots} slots but {} distinct rows: nothing is shared",
+            distinct.len()
+        );
+    }
+}
+
+/// Classes that grow a dynamic array property through an erased receiver (`$m->table[] = $v`).
+fn dynamic_append_program(classes: usize) -> String {
+    let mut source = String::from("<?php\n");
+    for index in 0..classes {
+        source.push_str(&format!("class D{index} {{ public $a = {index}; }}\n"));
+    }
+    source.push_str("#[AllowDynamicProperties] class Dyn { public $a = 1; }\nfunction add(mixed $m, $v) { $m->table[] = $v; }\n");
+    for index in 0..classes {
+        source.push_str(&format!("$d{index} = new D{index}; $d{index}->zz = 1;\n"));
+    }
+    source.push_str("$dd = new Dyn; $dd->zz = 1; $ss = new stdClass; $ss->zz = 1;\n$objs = [");
+    for index in 0..classes {
+        source.push_str(&format!("$d{index}, "));
+    }
+    source.push_str("$dd, $ss];\nforeach ($objs as $ix => $o) { add($o, $ix); add($o, 7); echo get_class($o), count($o->table), \"\\n\"; }\n");
+    source
+}
+
+/// A dynamic array property written through an erased receiver costs one fetch per hash layout,
+/// not one per class: the notice names the runtime class, so classes with the same layout run the
+/// same arm (Symfony: 2 200 classes made the 112-line fetch repeat 2 200 times per site).
+#[test]
+fn test_dynamic_property_append_fetch_does_not_grow_with_the_class_count() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = emit_asm_with_env("elephc_append_small", &dynamic_append_program(20), target, &[]);
+        let large = emit_asm_with_env("elephc_append_large", &dynamic_append_program(120), target, &[]);
+        let prefix = "_fn__u__u_eir_u_erased_u_write_x40_pushm";
+        let before = instructions_in_functions(&small, prefix);
+        let after = instructions_in_functions(&large, prefix);
+        assert!(before > 0, "{target}: no erased-write helper in the 20-class program");
+        assert!(
+            after <= before + 600,
+            "{target}: the dynamic append helper grew with the class count ({before} -> {after})"
+        );
+    }
+}
+
+/// The merged append arms still behave like php: a notice naming each class, `stdClass` and an
+/// `#[AllowDynamicProperties]` class silent, and the appended values readable afterwards.
+#[test]
+fn test_dynamic_property_append_through_an_erased_receiver_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+class A { public $a = 1; }
+class B { public $x; public $y; }
+#[AllowDynamicProperties] class C { public $a = 1; }
+function add(mixed $m, $v) { $m->table[] = $v; }
+$a = new A; $a->zz = 1; $b = new B; $b->zz = 1; $c = new C; $c->zz = 1; $s = new stdClass; $s->zz = 1;
+foreach ([$a, $b, $c, $s] as $o) { add($o, 1); add($o, 2); echo get_class($o), count($o->table), "\n"; }
+"#,
+    );
+    assert_eq!(out, "A2\nB2\nC2\nstdClass2\n");
+}
+
+/// Classes that write a keyed entry of a dynamic array property through an erased receiver
+/// (`$m->table[$k] = $v`).
+fn dynamic_keyed_write_program(classes: usize) -> String {
+    let mut source = String::from("<?php\n");
+    for index in 0..classes {
+        source.push_str(&format!("class K{index} {{ public $a = {index}; }}\n"));
+    }
+    source.push_str("function put(mixed $m, $k, $v) { $m->table[$k] = $v; }\n");
+    for index in 0..classes {
+        source.push_str(&format!("$k{index} = new K{index}; $k{index}->zz = 1;\n"));
+    }
+    source.push_str("$objs = [");
+    for index in 0..classes {
+        source.push_str(&format!("$k{index}, "));
+    }
+    source.push_str("];\nforeach ($objs as $ix => $o) { put($o, 'a', $ix); put($o, 'b', 7); echo get_class($o), count($o->table), \"\\n\"; }\n");
+    source
+}
+
+/// A keyed write to a dynamic array property through an erased receiver costs one fetch per hash
+/// layout, not one per class: Doctrine's `XmlDriver::loadMetadataForClass` writes
+/// `$metadata->table[...]` at nine sites, and an arm per class repeated each fetch ~2 200 times.
+#[test]
+fn test_dynamic_property_keyed_write_fetch_does_not_grow_with_the_class_count() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = emit_asm_with_env("elephc_keyed_small", &dynamic_keyed_write_program(20), target, &[]);
+        let large = emit_asm_with_env("elephc_keyed_large", &dynamic_keyed_write_program(120), target, &[]);
+        let prefix = "_fn__u__u_eir_u_erased_u_write";
+        let before = instructions_in_functions(&small, prefix);
+        let after = instructions_in_functions(&large, prefix);
+        assert!(before > 0, "{target}: no erased-write helper in the 20-class program");
+        assert!(
+            after <= before + 600,
+            "{target}: the keyed dynamic-property write grew with the class count ({before} -> {after})"
+        );
+    }
+}
+
+/// The merged keyed-write arms still behave like php: every class gets its own array property.
+#[test]
+fn test_dynamic_property_keyed_write_through_an_erased_receiver_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+class A { public $a = 1; }
+class B { public $x; public $y; }
+#[AllowDynamicProperties] class C { public $a = 1; }
+function put(mixed $m, $k, $v) { $m->table[$k] = $v; }
+$a = new A; $a->zz = 1; $b = new B; $b->zz = 1; $c = new C; $c->zz = 1; $s = new stdClass; $s->zz = 1;
+foreach ([$a, $b, $c, $s] as $o) { put($o, 'p', 1); put($o, 'q', 2); echo get_class($o), count($o->table), $o->table['q'], "\n"; }
+"#,
+    );
+    assert_eq!(out, "A22\nB22\nC22\nstdClass22\n");
+}
+
+/// An append through an erased receiver to a name no class ever wrote creates the property, as php
+/// does (bead elephc-sx8s: the write was dropped on a class that never had a property hash).
+#[test]
+fn test_erased_receiver_append_creates_the_property_on_every_class() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+class A { public $x = 1; }
+class B { public $y = 2; }
+function app($o, $v) { $o->table[] = $v; $o->table[] = $v + 1; $o->keyed['k'] = $v; }
+$a = new A; $b = new B;
+app($a, 10); app($b, 20);
+echo json_encode($a->table), json_encode($b->table), json_encode($a->keyed), json_encode($b->keyed), "\n";
+"#,
+    );
+    assert_eq!(out, "[10,11][20,21]{\"k\":10}{\"k\":20}\n");
+}
+
+/// The runtime constructor descriptor of `new $c(...)` lives on the caller's frame and borrows the
+/// object under construction: a constructor that throws, one that runs and the destructor order
+/// all match php, and no block is left behind (the descriptor used to be a heap block whose
+/// release also dropped a second reference to the object).
+#[test]
+fn test_dynamic_new_frame_descriptor_matches_php_and_leaks_nothing() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class A { public function __construct(public int $a = 0) { if ($a < 0) throw new Exception("neg"); } public function __destruct() { echo "d"; } }
+$c = 'A';
+for ($i = -2; $i < 3; $i++) { try { $o = new $c($i); echo "ok$i "; } catch (Exception $e) { echo "ex$i "; } }
+echo "\n";
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "ex-2 ex-1 ok0 dok1 dok2 \nd");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

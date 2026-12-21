@@ -40,18 +40,18 @@ pub fn emit_incref(emitter: &mut Emitter) {
     // -- heap range check: x0 >= _heap_buf --
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
     emitter.instruction("sub x10, x0, x9");                                     // unsigned offset; below-base values wrap above the extent
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_off");
-    emitter.instruction("ldr x9, [x9]");                                        // load the current live arena extent
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_off", 0);                     // load the current live arena extent
     emitter.instruction("cmp x10, x9");                                         // is the pointer outside the live heap window?
     emitter.instruction("b.hs __rt_incref_skip");                               // non-heap pointers need no ownership update
 
     // -- debug mode: reject incref on freed storage --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_debug_enabled");
-    emitter.instruction("ldr x9, [x9]");                                        // load the heap-debug enabled flag
-    emitter.instruction("cbz x9, __rt_incref_checked");                         // skip debug validation when heap-debug mode is disabled
-    emitter.instruction("stp x0, x30, [sp, #-16]!");                            // preserve the heap pointer (callers rely on x0 surviving) and the return address
-    emitter.instruction("bl __rt_heap_debug_check_live");                       // ensure the referenced heap block still has a live refcount
-    emitter.instruction("ldp x0, x30, [sp], #16");                              // restore the heap pointer and the return address after validation
+    if emitter.heap_debug_checks {
+        crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_debug_enabled", 0);       // load the heap-debug enabled flag
+        emitter.instruction("cbz x9, __rt_incref_checked");                     // skip debug validation when heap-debug mode is disabled
+        emitter.instruction("stp x0, x30, [sp, #-16]!");                        // preserve the heap pointer (callers rely on x0 surviving) and the return address
+        emitter.instruction("bl __rt_heap_debug_check_live");                   // ensure the referenced heap block still has a live refcount
+        emitter.instruction("ldp x0, x30, [sp], #16");                          // restore the heap pointer and the return address after validation
+    }
     emitter.label("__rt_incref_checked");
 
     // -- increment refcount --
@@ -81,13 +81,15 @@ fn emit_incref_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("shr r10, 32");                                         // isolate the high-word heap marker used by the x86_64 heap wrapper
     emitter.instruction(&format!("cmp r10d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // verify that the payload is owned by the x86_64 heap wrapper before mutating refcount state
     emitter.instruction("jne __rt_incref_skip");                                // skip static strings or foreign pointers that do not carry elephc heap headers
-    crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_debug_enabled");
-    emitter.instruction("mov r11, QWORD PTR [r11]");                            // load the heap-debug enabled flag before mutating the x86_64 refcount
-    emitter.instruction("test r11, r11");                                       // is heap-debug live validation enabled for incref?
-    emitter.instruction("jz __rt_incref_checked");                              // skip the nested live-check helper when heap-debug mode is disabled
-    crate::codegen_support::abi::emit_push_reg(emitter, "rax");                 // preserve the heap pointer (callers rely on rax surviving) in an aligned slot
-    emitter.instruction("call __rt_heap_debug_check_live");                     // ensure the referenced heap block still looks live before incrementing its refcount
-    crate::codegen_support::abi::emit_pop_reg(emitter, "rax");                  // restore the heap pointer after validation
+    if emitter.heap_debug_checks {
+        crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_debug_enabled");
+        emitter.instruction("mov r11, QWORD PTR [r11]");                        // load the heap-debug enabled flag before mutating the x86_64 refcount
+        emitter.instruction("test r11, r11");                                   // is heap-debug live validation enabled for incref?
+        emitter.instruction("jz __rt_incref_checked");                          // skip the nested live-check helper when heap-debug mode is disabled
+        crate::codegen_support::abi::emit_push_reg(emitter, "rax");             // preserve the heap pointer (callers rely on rax surviving) in an aligned slot
+        emitter.instruction("call __rt_heap_debug_check_live");                 // ensure the referenced heap block still looks live before incrementing its refcount
+        crate::codegen_support::abi::emit_pop_reg(emitter, "rax");              // restore the heap pointer after validation
+    }
     emitter.label("__rt_incref_checked");
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the 32-bit refcount stored in the uniform heap header
     emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)

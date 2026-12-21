@@ -32,8 +32,14 @@ mod application;
 #[path = "web/exit.rs"]
 mod exit;
 
+#[path = "web/header_callback.rs"]
+mod header_callback;
+
 #[path = "web/isolated_json.rs"]
 mod isolated_json;
+
+#[path = "web/request_shutdown_destructors.rs"]
+mod request_shutdown_destructors;
 
 #[path = "web/runtime_warning_display.rs"]
 mod runtime_warning_display;
@@ -1331,15 +1337,19 @@ if (($_SERVER["REQUEST_URI"] ?? "") === "/first") {
     let r2 = http_get(&addr, "/check");
     let _ = child.kill();
     let _ = child.wait();
-    assert!(r1.ends_with("first"), "first response body: {:?}", r1);
+    // php runs the destructor at shutdown, before the output buffers flush: its buffer is sent
+    // with the first response (php -n: "firstRESIDUE").
+    assert!(r1.ends_with("firstRESIDUE"), "first response body: {:?}", r1);
+    // Each request's own shutdown destructor appends RESIDUE (php -n does the same); what must
+    // not appear is the PREVIOUS request's buffer level, buffered text or stream context.
     assert!(
-        r2.ends_with("level=0;stale=;opts=[]") || r2.ends_with("level=0;stale=;opts={}"),
-        "second request inherited state created by the reset destructor: {:?}",
+        r2.ends_with("level=0;stale=;opts=[]RESIDUE") || r2.ends_with("level=0;stale=;opts={}RESIDUE"),
+        "second request inherited state created by the previous request's destructor: {:?}",
         r2
     );
     assert!(
-        !r2.contains("RESIDUE") && !r2.contains("X-Residue"),
-        "second request leaked reset-destructor state: {:?}",
+        !r2.contains("X-Residue"),
+        "second request leaked destructor state: {:?}",
         r2
     );
 }
@@ -4426,6 +4436,79 @@ fn web_max_requests_survives_sustained_recycle_churn() {
     );
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Regression for the H1 review finding: requests that end in a PHP fatal (a worker
+/// death AFTER the worker was serving) must not count as startup failures. Sixteen
+/// back-to-back fatals against two workers used to print "workers died on startup",
+/// exit the master, and close the port; the master must keep respawning and serving.
+#[test]
+fn web_runtime_fatals_do_not_shut_the_server_down() {
+    let dir = make_test_dir("web_fatal_churn");
+    let bin = compile_web(
+        &dir,
+        "<?php function rec(int $n): int { return rec($n + 1) + 1; } \
+         if (($_SERVER['REQUEST_URI'] ?? '/') === '/rec') { echo rec(0); } else { echo 'ok'; }",
+        "app",
+    );
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let mut child = spawn_server(&bin, &addr, "2");
+    for _ in 0..16 {
+        let _ = try_http_get(&addr, "/rec");
+    }
+    let mut ok = false;
+    for _ in 0..100 {
+        if try_http_get(&addr, "/").ends_with("ok") {
+            ok = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(ok, "server stopped serving after repeated PHP fatals");
+    assert!(
+        child.try_wait().expect("try_wait").is_none(),
+        "master exited after repeated PHP fatals"
+    );
+}
+
+/// Regression: `file_get_contents('php://input')` on a request without a body is the empty
+/// string, as in php, not `false`.
+#[test]
+fn web_php_input_is_empty_string_without_a_body() {
+    let dir = make_test_dir("web_php_input_empty");
+    let bin = compile_web(
+        &dir,
+        "<?php var_dump(file_get_contents('php://input'));",
+        "app",
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let server = spawn_server(&bin, &addr, "1");
+    let response = http_get(&addr, "/");
+    assert!(response.contains("string(0) \"\""), "{response}");
+    drop(server);
+}
+
+/// A compiled server refuses invalid, unknown or valueless runtime flags with a usage error
+/// (exit 2) before binding or forking, and accepts the `--flag=value` form.
+#[test]
+fn web_runtime_flags_are_strict() {
+    let dir = make_test_dir("web_strict_flags");
+    let bin = compile_web(&dir, "<?php echo 'ok';", "app");
+    for args in [
+        vec!["--max-execution-time", "abc"],
+        vec!["--workers=lots"],
+        vec!["--max-connections"],
+        vec!["--definitely-unknown"],
+    ] {
+        let out = std::process::Command::new(&bin).args(&args).output().expect("run server");
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let addr = format!("127.0.0.1:{}", free_port());
+    let server = spawn_server_with_args(&bin, &addr, "1", &["--max-execution-time=5", "--max-connections=64"]);
+    let response = http_get(&addr, "/");
+    drop(server);
+    assert!(response.contains("ok"), "--flag=value form must serve: {response:?}");
 }
 
 /// SIGTERM during --max-requests respawn churn must exit the master.

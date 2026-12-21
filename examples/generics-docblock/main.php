@@ -89,6 +89,114 @@ class Value
     public function __construct(public $value) {}
 }
 
+/**
+ * A container written with class-level annotations. They are left alone: php knows one class
+ * under its written name, so `Box` stays an ordinary class here and holds any value.
+ *
+ * @template T
+ */
+class Box
+{
+    /** @var T */
+    private $value;
+
+    /** @param T $value */
+    public function __construct($value)
+    {
+        $this->value = $value;
+    }
+
+    /** @return T */
+    public function get()
+    {
+        return $this->value;
+    }
+
+    /** @param T $value */
+    public function set($value): void
+    {
+        $this->value = $value;
+    }
+
+    // No type parameter is mentioned, so this is left exactly as written.
+    public function describe(string $prefix): string
+    {
+        return $prefix;
+    }
+}
+
+/**
+ * A promoted constructor parameter is one declaration in the source and two in the AST — the
+ * parameter and the property. Both are retyped, or the class would disagree with itself.
+ *
+ * @template T
+ */
+final class Pair
+{
+    /**
+     * @param T $first
+     * @param T $second
+     */
+    public function __construct(private $first, private $second) {}
+
+    /** @return T */
+    public function first()
+    {
+        return $this->first;
+    }
+
+    /** @return T */
+    public function second()
+    {
+        return $this->second;
+    }
+}
+
+/**
+ * An interface is a template too, and `@extends` is how one names the instantiation it
+ * inherits — the interface's `extends` list is where elephc records those arguments.
+ *
+ * @template T
+ */
+interface Reader
+{
+    /** @return T */
+    public function read();
+}
+
+/**
+ * `@implements Reader<T>` passes this class's own parameter through to the interface.
+ *
+ * @template T
+ * @implements Reader<T>
+ */
+abstract class Holder implements Reader
+{
+    /** @param T $slot */
+    public function __construct(protected $slot) {}
+
+    /** @return T */
+    public function read()
+    {
+        return $this->slot;
+    }
+}
+
+/**
+ * A class with no type parameters of its own still names what it inherits. Naming someone
+ * else's instantiation is not the same as declaring a parameter.
+ *
+ * @extends Holder<int>
+ * @implements Reader<int>
+ */
+final class IntHolder extends Holder
+{
+    public function doubled(): int
+    {
+        return $this->read() * 2;
+    }
+}
+
 // A parameter default may construct a template, as it may any other class.
 function unbox(Box $box = new Box('default'))
 {

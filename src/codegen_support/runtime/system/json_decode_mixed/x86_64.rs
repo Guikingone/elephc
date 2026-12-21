@@ -159,7 +159,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.label("__rt_json_decode_mixed_array");
     emitter.instruction("mov rax, QWORD PTR [rbp - 80]");                       // use this array's opening bracket as a possible depth-error location
     emitter.instruction("call __rt_json_note_error_candidate");                 // record the opening token without scanning the source
-    emitter.instruction("call __rt_json_depth_enter");                          // enforce json_decode depth before parsing the container
+    emitter.instruction("call __rt_json_decode_depth_enter");                          // enforce json_decode depth before parsing the container
     abi::emit_load_symbol_to_reg(emitter, "r10", "_json_last_error", 0);        // load any depth error recorded by depth_enter
     emitter.instruction("test r10, r10");                                       // non-zero means the container exceeded depth
     emitter.instruction("jne __rt_json_decode_mixed_error_done");               // depth overflow returns null/throws instead of decoding
@@ -205,7 +205,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.label("__rt_json_decode_mixed_object");
     emitter.instruction("mov rax, QWORD PTR [rbp - 80]");                       // use this object's opening brace as a possible depth-error location
     emitter.instruction("call __rt_json_note_error_candidate");                 // record the opening token without scanning the source
-    emitter.instruction("call __rt_json_depth_enter");                          // enforce json_decode depth before parsing the container
+    emitter.instruction("call __rt_json_decode_depth_enter");                          // enforce json_decode depth before parsing the container
     abi::emit_load_symbol_to_reg(emitter, "r10", "_json_last_error", 0);        // load any depth error recorded by depth_enter
     emitter.instruction("test r10, r10");                                       // non-zero means the container exceeded depth
     emitter.instruction("jne __rt_json_decode_mixed_error_done");               // depth overflow returns null/throws instead of decoding

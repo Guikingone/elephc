@@ -1095,27 +1095,12 @@ fn lower_new_dynamic_generic_mode(
         args.iter().any(is_spread_arg) || crate::types::call_args::has_named_args(args);
     // Plain positional arguments take the same container, so the site constructs through the
     // record table instead of a compare-and-construct arm per class: on the Symfony demo the
-    // positional constructor helpers were ~2.4 M instructions, 39 MB of the binary. A variable is
-    // passed as a reference marker, which a by-reference parameter binds; any OTHER place a
-    // by-reference parameter could bind (`$this->items`, `$a[0]`, `self::$x`) keeps the positional
-    // form, which binds it. The site's argument count travels as `I64` for the arity check.
-    // OPT-IN (`ELEPHC_DYNAMIC_NEW_CONTAINER=1`): an explicit arm that builds a Throwable whose
-    // constructor reads its arguments leaks a string on this path (bead elephc-4cs6), which the
-    // positional form does not; on the Symfony demo the switch saves 25 MB and no build time.
-    let positional_container = !spread_or_named
-        && (force_container
-            || (std::env::var_os("ELEPHC_DYNAMIC_NEW_CONTAINER").is_some()
-                && !args.iter().any(|arg| {
-                    matches!(
-                        arg.kind,
-                        ExprKind::ArrayAccess { .. }
-                            | ExprKind::PropertyAccess { .. }
-                            | ExprKind::DynamicPropertyAccess { .. }
-                            | ExprKind::NullsafePropertyAccess { .. }
-                            | ExprKind::StaticPropertyAccess { .. }
-                            | ExprKind::DynamicStaticPropertyAccess { .. }
-                    )
-                })));
+    // positional constructor helpers were ~2.4 M instructions, 39 MB of the binary. The
+    // container passes every argument BY VALUE, so a site keeps the positional form (whose arms
+    // bind the argument's own storage) only when some constructor of the program takes one of
+    // its arguments by reference. The site's argument count travels as `I64` for the arity check.
+    let positional_container =
+        !spread_or_named && (force_container || !any_constructor_binds_site_argument_by_reference(ctx, args));
     let uses_runtime_arg_container = spread_or_named || positional_container;
     let result_staging = if uses_runtime_arg_container { None } else {
         prepublish_call_result(ctx, &PhpType::Mixed, expr.span)
@@ -1181,6 +1166,44 @@ fn lower_new_dynamic_generic_mode(
         retire_call_argument_intermediates(ctx, &intermediates);
     }
     take_prepublished_call_result(ctx, result_staging, result, expr.span)
+}
+
+/// Whether any class of the program declares a constructor parameter that a `new $c(...)` site
+/// would bind by reference: an argument at a position some constructor takes by reference, spelled
+/// as something a reference can bind (a variable, an element, a property). Such a site keeps the
+/// positional form, whose per-class arms pass the argument's own storage; every other site can
+/// hand its arguments to the table-driven tail by value.
+fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_>, args: &[Expr]) -> bool {
+    let bindable: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, arg)| {
+            matches!(
+                arg.kind,
+                ExprKind::Variable(_)
+                    | ExprKind::ArrayAccess { .. }
+                    | ExprKind::PropertyAccess { .. }
+                    | ExprKind::DynamicPropertyAccess { .. }
+                    | ExprKind::NullsafePropertyAccess { .. }
+                    | ExprKind::StaticPropertyAccess { .. }
+                    | ExprKind::DynamicStaticPropertyAccess { .. }
+            )
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if bindable.is_empty() {
+        return false;
+    }
+    let key = php_symbol_key("__construct");
+    ctx.classes.values().any(|class| {
+        class.methods.get(&key).is_some_and(|constructor| {
+            bindable.iter().any(|&index| {
+                constructor.ref_params.get(index).copied().unwrap_or_else(|| {
+                    constructor.variadic.is_some() && constructor.ref_params.last().copied().unwrap_or(false)
+                })
+            })
+        })
+    })
 }
 
 /// Lowers dynamic object construction.

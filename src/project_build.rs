@@ -28,6 +28,8 @@ use serde::Deserialize;
 struct BuildTable {
     /// Capability names, as `--with-<name>` spells them.
     with: Option<Vec<String>>,
+    /// Directory (relative to the manifest) every compile-time include must stay under.
+    confine_includes: Option<String>,
 }
 
 /// `[web]`: how a `--web` build serves requests.
@@ -49,6 +51,21 @@ pub(crate) fn parse_web_handler(text: &str) -> Result<Option<String>, String> {
         .handler
         .map(|handler| crate::cli::validate_web_handler(&handler).map_err(|message| format!("[web] handler: {message}")))
         .transpose()
+}
+
+/// Parses `[build] confine_includes` of one manifest's text: the directory, resolved against
+/// `manifest_dir` when relative, that compile-time includes are confined to.
+pub(crate) fn parse_confine_includes(text: &str, manifest_dir: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    let document: toml::Table = toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
+    let Some(value) = document.get("build") else {
+        return Ok(None);
+    };
+    let table: BuildTable = value.clone().try_into().map_err(|error| format!("[build]: {error}"))?;
+    match table.confine_includes {
+        None => Ok(None),
+        Some(root) if root.is_empty() => Err("[build] confine_includes: the root directory cannot be empty".to_string()),
+        Some(root) => Ok(Some(manifest_dir.join(root))),
+    }
 }
 
 /// Parses the `[build]` table of one manifest's text into validated capability names.
@@ -113,6 +130,13 @@ pub(crate) fn apply_to_build(config: &mut crate::cli::CliConfig) -> Result<(), S
         }
         config.with_crates.insert(name);
     }
+    if config.confine_includes.is_none() {
+        if let Some((manifest, text)) = project_manifest(Path::new(&config.filename))? {
+            let directory = manifest.parent().unwrap_or(Path::new("."));
+            config.confine_includes =
+                parse_confine_includes(&text, directory).map_err(|message| format!("{}: {message}", manifest.display()))?;
+        }
+    }
     if config.web && config.web_application && config.web_handler.is_none() {
         if let Some((manifest, text)) = project_manifest(Path::new(&config.filename))? {
             config.web_handler = parse_web_handler(&text).map_err(|message| format!("{}: {message}", manifest.display()))?;
@@ -123,7 +147,18 @@ pub(crate) fn apply_to_build(config: &mut crate::cli::CliConfig) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, parse_web_handler};
+    use super::{parse, parse_confine_includes, parse_web_handler};
+
+    /// `[build] confine_includes` resolves against the manifest directory and rejects an empty value.
+    #[test]
+    fn confine_includes_is_read_from_the_build_table() {
+        let dir = std::path::Path::new("/p");
+        assert_eq!(parse_confine_includes("[build]\nconfine_includes = \"src\"\n", dir).unwrap(), Some("/p/src".into()));
+        assert_eq!(parse_confine_includes("[build]\nconfine_includes = \".\"\n", dir).unwrap(), Some("/p/.".into()));
+        assert_eq!(parse_confine_includes("[ini]\nx = 1\n", dir).unwrap(), None);
+        assert!(parse_confine_includes("[build]\nconfine_includes = \"\"\n", dir).is_err());
+        assert!(parse("[build]\nconfine_includes = \"src\"\n").unwrap().is_empty());
+    }
 
     /// `[web] handler` validates like `--web-handler` and is optional.
     #[test]

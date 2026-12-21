@@ -528,6 +528,8 @@ fn missing_build_values_are_rejected() {
         (&["build", "--web-isolation"], "Missing mode after --web-isolation"),
         (&["build", "--web-lifecycle"], "Missing mode after --web-lifecycle"),
         (&["build", "--web-handler"], "Missing Class::method after --web-handler"),
+        (&["build", "--confine-includes"], "Missing directory after --confine-includes"),
+        (&["build", "--confine-includes=", "app.php"], "Invalid --confine-includes"),
         (&["build", "--apm-collector"], "--apm-collector : expected HOST:PORT"),
         (&["build", "--apm-transaction"], "--apm-transaction : expected Class::method or a function name"),
         (&["build", "--heap-size"], "Missing bytes after --heap-size"),
@@ -1134,4 +1136,46 @@ fn test_build_refusal_prints_a_non_empty_diagnostic() {
     assert!(text.contains("still needs the interpreter"), "diagnostic was: {text:?}");
     assert!(text.contains("main.php"), "the diagnostic must name the site: {text:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--confine-includes <root>` refuses a compile-time include whose canonical target lies outside
+/// the root (a `../` chain, an absolute path, a symlink out), accepts one inside it, and leaves
+/// includes unconfined without the flag.
+#[test]
+fn confine_includes_refuses_targets_outside_the_root() {
+    let base = std::env::temp_dir().join(format!("elephc_confine_includes_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let project = base.join("project");
+    std::fs::create_dir_all(project.join("lib")).unwrap();
+    std::fs::write(base.join("secret.php"), "<?php\n$secret = 'outside';\n").unwrap();
+    std::fs::write(project.join("lib/inside.php"), "<?php\n$inside = 1;\n").unwrap();
+    std::os::unix::fs::symlink(base.join("secret.php"), project.join("lib/link.php")).unwrap();
+    let write = |name: &str, include: &str| {
+        let path = project.join(name);
+        std::fs::write(&path, format!("<?php\nrequire {include};\n")).unwrap();
+        path.display().to_string()
+    };
+    let root = project.display().to_string();
+    let check = |main: &str, confine: bool| {
+        let mut args = vec!["build", "--check"];
+        let flag = format!("--confine-includes={root}");
+        if confine {
+            args.push(&flag);
+        }
+        args.push(main);
+        let output = run(&args);
+        (output.status.success(), format!("{}{}", stdout(&output), stderr(&output)))
+    };
+    let outside = write("outside.php", "__DIR__ . '/../secret.php'");
+    let linked = write("linked.php", "__DIR__ . '/lib/link.php'");
+    let inside = write("inside.php", "__DIR__ . '/lib/inside.php'");
+    let (ok, text) = check(&outside, true);
+    assert!(!ok && text.contains("outside the confined root"), "{text}");
+    let (ok, text) = check(&linked, true);
+    assert!(!ok && text.contains("outside the confined root"), "a symlink out must be refused: {text}");
+    let (ok, text) = check(&inside, true);
+    assert!(ok, "an include inside the root must pass: {text}");
+    let (ok, text) = check(&outside, false);
+    assert!(ok, "without the flag includes stay unconfined: {text}");
+    let _ = std::fs::remove_dir_all(&base);
 }

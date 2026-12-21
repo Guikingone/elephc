@@ -187,8 +187,23 @@ pub(super) fn emit_eval_reflection_owner_helpers(module: &Module, emitter: &mut 
 
 /// Returns the Reflection owner object layouts from class metadata.
 fn reflection_owner_layouts(module: &Module) -> Option<ReflectionOwnerLayouts> {
+    // A subclass that shares its ancestor's private slots (ReflectionObject, ReflectionEnum)
+    // does not list them in its own offset map: the ancestor's offsets are the same cells.
+    let inherited_info = |class_name: &str| {
+        let mut info = module.class_infos.get(class_name)?.clone();
+        let mut parent = info.parent.clone();
+        for _ in 0..8 {
+            let Some(name) = parent else { break };
+            let Some(ancestor) = module.class_infos.get(name.trim_start_matches('\\')) else { break };
+            for (property, offset) in &ancestor.property_offsets {
+                info.property_offsets.entry(property.clone()).or_insert(*offset);
+            }
+            parent = ancestor.parent.clone();
+        }
+        Some(info)
+    };
     let layout = |class_name: &str, has_name: bool| {
-        reflection_owner_layout(module.class_infos.get(class_name)?, has_name)
+        reflection_owner_layout(&inherited_info(class_name)?, has_name)
     };
     let deferred_type_layout = |class_name: &str| {
         reflection_owner_layout_with_deferred_type(module.class_infos.get(class_name)?)

@@ -167,6 +167,16 @@ pub(crate) fn container_property_slot_is_addressable(
     else {
         return false;
     };
+    class_property_slot_is_addressable(ctx, &class_name, nullable, property)
+}
+
+/// Checks the native container slot of `property` on a known receiver class.
+///
+/// Split from [`container_property_slot_is_addressable`] so a caller whose receiver variable lost
+/// its class to an opaque closure effect can answer with the class the checker selected.
+pub(crate) fn class_property_slot_is_addressable(
+    ctx: &LoweringContext<'_, '_>, class_name: &str, nullable: bool, property: &str,
+) -> bool {
     if nullable
         || !matches!(
             crate::types::resolve_property_name(
@@ -181,7 +191,7 @@ pub(crate) fn container_property_slot_is_addressable(
     {
         return false;
     }
-    property_is_splittable_container_slot(ctx, &class_name, property, false)
+    property_is_splittable_container_slot(ctx, class_name, property, false)
 }
 
 /// Separates and republishes a fixed Mixed property before mutating its nested array payload.

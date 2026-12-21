@@ -20,6 +20,7 @@ mod backtrace;
 mod backtrace_sensitive;
 mod constants;
 mod handlers;
+mod header_callback;
 mod introspection;
 mod resources;
 mod shutdown;
@@ -106,6 +107,7 @@ pub(super) fn lower_core_builtin(
         CoreBuiltinOp::StrZero => handlers::lower_str_zero(ctx, inst)?,
         CoreBuiltinOp::RegisterShutdownFunction => shutdown::lower_register_shutdown_function(ctx, inst)?,
         CoreBuiltinOp::Tick => ticks::lower_tick(ctx, inst)?,
+        CoreBuiltinOp::HeaderRegisterCallback => header_callback::lower_header_register_callback(ctx, inst)?,
         CoreBuiltinOp::RegisterTickFunction => ticks::lower_register_tick_function(ctx, inst)?,
         CoreBuiltinOp::UnregisterTickFunction => ticks::lower_unregister_tick_function(ctx, inst)?,
         CoreBuiltinOp::DiagnosticCallerLine => backtrace::lower_diagnostic_caller_line(ctx),

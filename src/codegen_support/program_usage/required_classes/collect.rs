@@ -309,7 +309,7 @@ fn collect_required_class_names_in_body(stmts: &[Stmt], names: &mut HashSet<Stri
 /// - `names` — mutable accumulator into which class names are inserted
 ///
 /// # Panics
-/// - `unreachable!` if a `MagicConstant` is encountered (must be lowered before this pass).
+/// - A `MagicConstant` contributes no class name.
 /// Adds the INSTANTIATED class names a method's signature mentions.
 fn collect_instantiated_method_types(method: &ClassMethod, names: &mut HashSet<String>) {
     collect_instantiated_signature_types(
@@ -630,8 +630,9 @@ fn collect_required_class_names_in_expr(expr: &Expr, names: &mut HashSet<String>
             names.insert("Generator".to_string());
             collect_required_class_names_in_expr(inner, names);
         }
-        ExprKind::MagicConstant(_) => {
-            unreachable!("MagicConstant must be lowered before codegen analysis")
-        }
+        // A magic constant names no class. The pipeline lowers them before this walk, but
+        // `ir_lower` callers that hand it a raw AST (the lowering smoke tests) reach it
+        // first: an analysis walk must not abort the compiler over a node it can ignore.
+        ExprKind::MagicConstant(_) => {}
     }
 }

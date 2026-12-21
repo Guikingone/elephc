@@ -132,6 +132,9 @@ pub struct Emitter {
     /// addressing. Required for shared-library output, where the loader cannot
     /// resolve cross-object `R_X86_64_PC32` relocations at dlopen time.
     pub pic_data_refs: bool,
+    /// Whether the refcount helpers emit their heap-debug live-block validation. On by default so
+    /// ad-hoc emitters keep the checks; runtime generation turns it off for non-debug builds.
+    pub heap_debug_checks: bool,
     /// Capacity of the shared `_concat_buf` result arena in bytes. The default
     /// matches the historical 64 KiB scratch buffer; runtime generation raises
     /// it to the program's configured heap budget so string producers can use
@@ -434,6 +437,7 @@ impl Emitter {
             target,
             platform: target.platform,
             pic_data_refs: false,
+            heap_debug_checks: true,
             concat_capacity: 65_536,
             cdylib_boundary: false,
             phpext_output: false,
@@ -989,6 +993,7 @@ impl Emitter {
             target: self.target,
             platform: self.platform,
             pic_data_refs: self.pic_data_refs,
+            heap_debug_checks: self.heap_debug_checks,
             concat_capacity: self.concat_capacity,
             cdylib_boundary: self.cdylib_boundary,
             phpext_output: self.phpext_output,

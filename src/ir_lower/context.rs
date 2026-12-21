@@ -6726,6 +6726,14 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         {
             return true;
         }
+        // A `PropGet` the lowering marked `Owned` is a name php answers from `__get`: the accessor's
+        // result is a lease only this value holds, so a consumer that stores or passes it must
+        // retire it (a declared slot read stays `maybe_owned`, a borrow of the slot).
+        if self.builder.value_defining_op(value.value) == Some(Op::PropGet)
+            && self.builder.value_ownership(value.value) == Ownership::Owned
+        {
+            return true;
+        }
         // `(array) $scalar` boxes the scalar and rebuilds a FRESH `array<mixed>` from the cell
         // (`__rt_array_from_mixed`), so the cast result is its only owner.
         if self.builder.value_defining_op(value.value) == Some(Op::Cast)

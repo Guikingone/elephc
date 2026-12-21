@@ -13,6 +13,7 @@
 
 mod scalar_mixed;
 mod empty_array;
+mod idle_entries;
 
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 use crate::codegen_support::try_handlers::{
@@ -51,6 +52,7 @@ pub fn emit_cleanup_invoke(emitter: &mut Emitter) {
         }
     }
     scalar_mixed::emit_fast_path(emitter);
+    idle_entries::emit(emitter);
     // -- save the callback and install a handler whose lifetime ends before returning --
     abi::emit_frame_prologue(emitter, FRAME);
     for (index, offset) in [ENTRY, PAYLOAD, OUTPUT].into_iter().enumerate() {
@@ -207,8 +209,8 @@ mod tests {
                     let value = crate::codegen_support::value_boxing::runtime_value_tag(&ty);
                     assert!(fast.contains(&format!("{tag}{value}")), "{name}, pic={pic}: {ty:?}");
                 }
-                assert_eq!(fast.matches(&format!("{branch} __rt_cleanup_invoke_direct")).count(), 5,
-                    "{name}, pic={pic}: only five scalar tags qualify");
+                assert_eq!(fast.matches(&format!("{branch} __rt_cleanup_invoke_direct")).count(), 6,
+                    "{name}, pic={pic}: only the five scalar tags and the plain string kind qualify");
             }
         }
     }

@@ -534,6 +534,9 @@ const EVAL_IMPLEMENTATION_PENDING: &[&str] = &[
     "debug_zval_dump",
     // getopt() writes `$rest_index` through a by-reference output Magician cannot bind yet.
     "getopt",
+    // `header_register_callback` is AOT-only: its compiled lowering owns the callback slot the
+    // output path fires.
+    "header_register_callback",
     // `register_shutdown_function` is AOT-only: its compiled lowering owns the shutdown list.
     "register_shutdown_function",
     "zval_free",

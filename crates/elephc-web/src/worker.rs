@@ -18,7 +18,7 @@ use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -116,30 +116,8 @@ fn record_completed_request(max_requests: usize, recycle: &watch::Sender<bool>) 
 pub(crate) const RECYCLE_EXIT_CODE: i32 = 86;
 
 /// Per-request handler time limit in seconds (`0` = none), read by `run_handler`
-/// to arm a `SIGALRM` watchdog around the blocking `handler()` call.
+/// to publish a request deadline that the master's watchdog scan enforces (SIGKILL).
 static MAX_EXEC_SECS: AtomicU32 = AtomicU32::new(0);
-
-/// `SIGALRM` handler: a handler that ran past `--max-execution-time` is killed so
-/// the master respawns the worker (a runaway handler would otherwise pin the
-/// single worker thread forever). Async-signal-safe: only `write` + `_exit`.
-extern "C" fn handle_exec_timeout(_sig: libc::c_int) {
-    const MSG: &[u8] = b"elephc-web: handler exceeded --max-execution-time; recycling worker\n";
-    unsafe {
-        libc::write(2, MSG.as_ptr() as *const libc::c_void, MSG.len());
-        libc::_exit(1);
-    }
-}
-
-/// Installs the `SIGALRM` execution-timeout handler in this worker.
-fn install_exec_timeout_handler() {
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = handle_exec_timeout as extern "C" fn(libc::c_int) as libc::sighandler_t;
-        libc::sigemptyset(&mut sa.sa_mask);
-        sa.sa_flags = 0;
-        libc::sigaction(libc::SIGALRM, &sa, std::ptr::null_mut());
-    }
-}
 
 /// Per-worker serving configuration. It is cloned into each connection task
 /// because the trusted-proxy allowlist owns a shared allocation.
@@ -165,6 +143,9 @@ pub struct WorkerConfig {
     pub body_read_secs: u64,
     /// Peers allowed to supply Forwarded / X-Forwarded-* headers.
     pub trusted_proxies: TrustedProxies,
+    /// Open connections one worker serves at once; further clients wait in the kernel
+    /// backlog until one closes. `0` = unlimited.
+    pub max_connections: usize,
 }
 
 /// Minimum response size (bytes) worth gzip-compressing; below this the framing
@@ -199,10 +180,10 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
         gzip,
         body_read_secs,
         trusted_proxies,
+        max_connections,
     } = cfg;
     if max_exec_secs > 0 {
         MAX_EXEC_SECS.store(max_exec_secs, Ordering::Relaxed);
-        install_exec_timeout_handler();
     }
     if !APPLICATION {
         install_worker_shutdown();
@@ -237,6 +218,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                 std::process::exit(1);
             }
         };
+        crate::worker_ready::mark_self_ready();
         let (recycle, mut recycle_requested) = watch::channel(false);
         let mut shutdown_tick = tokio::time::interval(Duration::from_millis(50));
         let mut connections = Vec::new();
@@ -270,7 +252,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     continue;
                 }
-                accepted = listener.accept() => accepted,
+                accepted = listener.accept(), if max_connections == 0 || connections.len() < max_connections => accepted,
             };
             // The accept future and quota notification can become ready in the
             // same poll. Serve the connection that was already accepted instead
@@ -448,18 +430,8 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                                 &query_text,
                             ) {
                                 drain_with_progress(req.into_body(), max_body, &mut tracker).await
-                            } else if max_body == 0 {
-                                req.into_body()
-                                    .collect()
-                                    .await
-                                    .map(|c| c.to_bytes().to_vec())
-                                    .map_err(|_| ())
                             } else {
-                                Limited::new(req.into_body(), max_body)
-                                    .collect()
-                                    .await
-                                    .map(|c| c.to_bytes().to_vec())
-                                    .map_err(|_| ())
+                                collect_limited(req.into_body(), max_body).await
                             }
                         };
                         let collected = if body_read_secs == 0 {
@@ -598,7 +570,19 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     let mut response = builder
                         .body(Full::new(Bytes::from(resp_body)))
-                        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b""))));
+                        .unwrap_or_else(|_| {
+                            // A response the HTTP stack cannot encode is a server error, never
+                            // an empty 200 that would also drop its security headers.
+                            let mut failed = Response::new(Full::new(Bytes::from_static(
+                                b"Internal Server Error",
+                            )));
+                            *failed.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
+                            failed
+                        });
+                    if request_state::take_fatal_recycle() {
+                        // A fatal error ended this request: answer it, then recycle the worker.
+                        let _ = request_recycle.send(true);
+                    }
                     if *request_recycle.borrow() {
                         response.headers_mut().insert(
                             hyper::header::CONNECTION,
@@ -722,6 +706,52 @@ async fn drain_with_progress(
     Ok(buf)
 }
 
+/// Bytes currently buffered by in-flight body collections of this worker process.
+static BUFFERED_BODY_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// How many maximal request bodies a worker may buffer at the same time.
+const BUFFERED_BODIES_PER_WORKER: usize = 16;
+
+/// Returns the bytes a collection reserved to the worker-wide budget when it ends.
+struct BodyBudgetGuard(usize);
+
+impl Drop for BodyBudgetGuard {
+    /// Releases the reservation, whether the collection finished, failed or was cancelled.
+    fn drop(&mut self) {
+        BUFFERED_BODY_BYTES.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
+/// Reserves `extra` bytes of the worker budget (`limit` = 0 means unlimited); false past it.
+fn reserve_body_bytes(guard: &mut BodyBudgetGuard, extra: usize, limit: usize) -> bool {
+    let total = BUFFERED_BODY_BYTES.fetch_add(extra, Ordering::Relaxed).saturating_add(extra);
+    guard.0 += extra;
+    limit == 0 || total <= limit
+}
+
+/// Collects a request body into one `Vec` with a single copy, failing past `max_body`
+/// bytes (`0` = unlimited) before the over-limit chunk is appended. Every in-flight
+/// collection also draws on a worker-wide budget of `BUFFERED_BODIES_PER_WORKER` times
+/// `max_body`, so many slow clients cannot together buffer an unbounded amount.
+pub(crate) async fn collect_limited(mut body: hyper::body::Incoming, max_body: usize) -> Result<Vec<u8>, ()> {
+    let budget = max_body.saturating_mul(BUFFERED_BODIES_PER_WORKER);
+    let mut guard = BodyBudgetGuard(0);
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| ())?;
+        if let Ok(data) = frame.into_data() {
+            if max_body > 0 && buf.len().saturating_add(data.len()) > max_body {
+                return Err(());
+            }
+            if !reserve_body_bytes(&mut guard, data.len(), budget) {
+                return Err(());
+            }
+            buf.extend_from_slice(&data);
+        }
+    }
+    Ok(buf)
+}
+
 /// Runs one request's PHP handler and returns the response bytes it produced.
 ///
 /// Resets the per-request capture state first, arms the execution-timeout
@@ -734,12 +764,12 @@ fn run_handler(handler: extern "C" fn()) -> Vec<u8> {
     // Arm the execution-timeout watchdog around the blocking handler, if enabled.
     let secs = MAX_EXEC_SECS.load(Ordering::Relaxed);
     if secs > 0 {
-        unsafe { libc::alarm(secs); }
+        crate::worker_ready::arm_deadline(secs);
     }
     crate::request_env::capture_baseline();
     handler();
     if secs > 0 {
-        unsafe { libc::alarm(0); }
+        crate::worker_ready::clear_deadline();
     }
     // Every way out of the handler (normal end, `exit`, an uncaught exception) lands
     // here, so the request's spooled upload files are removed exactly once.
@@ -751,6 +781,21 @@ fn run_handler(handler: extern "C" fn()) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The worker-wide body budget refuses a reservation past its limit and gives the bytes back on drop.
+    #[test]
+    fn body_budget_refuses_past_the_limit_and_releases_on_drop() {
+        let before = BUFFERED_BODY_BYTES.load(Ordering::Relaxed);
+        {
+            let mut a = BodyBudgetGuard(0);
+            let mut b = BodyBudgetGuard(0);
+            let limit = before + 100;
+            assert!(reserve_body_bytes(&mut a, 60, limit));
+            assert!(!reserve_body_bytes(&mut b, 60, limit), "second reservation exceeds the budget");
+            assert!(reserve_body_bytes(&mut a, 1, 0), "limit 0 is unlimited");
+        }
+        assert_eq!(BUFFERED_BODY_BYTES.load(Ordering::Relaxed), before);
+    }
 
     /// The `Accept-Encoding` probe is case-insensitive and allocation-free.
     #[test]
