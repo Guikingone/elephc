@@ -1346,3 +1346,22 @@ echo "ok\n";
 "#);
     assert_eq!(out, "unset nope\nbool(true)\nok\n");
 }
+
+/// After `unset()` of a declared property, `isset()` of it consults `__isset` (php's lazy idiom),
+/// even when the class declares neither `__get` nor `__set`.
+#[test]
+fn test_isset_after_unset_of_declared_property_calls_isset_magic() {
+    let out = compile_and_run(r#"<?php
+class A {
+    public $d = "init";
+    function __isset($n) { echo "isset $n\n"; return true; }
+}
+$a = new A;
+var_dump(isset($a->d));
+unset($a->d);
+var_dump(isset($a->d));
+$a->d = 3;
+var_dump(isset($a->d));
+"#);
+    assert_eq!(out, "bool(true)\nisset d\nbool(true)\nbool(true)\n");
+}

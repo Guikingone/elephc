@@ -384,10 +384,15 @@ pub(super) fn widen_property_unset_storage(checker: &mut Checker) {
             let Some(info) = checker.classes.get_mut(&class_name) else {
                 continue;
             };
-            // Past this `unset()` a read of a declared slot is `__get`'s, not php's `Error`.
+            // Past this `unset()` a read of a declared slot is `__get`'s, not php's `Error`, and an
+            // `isset()` of it is `__isset`'s.
             if let Some(name) = property
                 .as_ref()
-                .filter(|_| info.methods.contains_key("__get") || info.methods.contains_key("__set"))
+                .filter(|_| {
+                    info.methods.contains_key("__get")
+                        || info.methods.contains_key("__set")
+                        || info.methods.contains_key("__isset")
+                })
             {
                 if info.properties.iter().any(|(slot_name, _)| slot_name == name) {
                     info.lazily_unset_properties.insert(name.clone());
