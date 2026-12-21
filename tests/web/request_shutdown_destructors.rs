@@ -70,3 +70,60 @@ echo $a->fh ? 'ok' : 'fail';
     }
     let _ = fs::remove_dir_all(&fixture);
 }
+
+/// Source shared by the heap-debug and counter tests: every request builds cycles with and
+/// without destructors, a global holder and a native handle, then answers with the collector's
+/// productive-run counter.
+const CYCLE_APP: &str = r#"<?php
+class N { public $peer; public $fh; function __destruct() { $this->peer = null; } }
+class Q { public $peer; }
+function mk() { $a = new N; $b = new N; $a->peer = $b; $b->peer = $a; $c = new Q; $c->peer = $c; $c->arr = [1, 2, 3]; }
+for ($i = 0; $i < 20; $i++) { mk(); }
+$keep = new N; $keep->peer = $keep; $keep->fh = fopen(__FILE__, 'r');
+echo 'runs=', gc_status()['runs'];
+"#;
+
+/// 100 requests under `--heap-debug` end cleanly: every request is answered, each one prints its
+/// allocator report, and the allocator never reports a double free or a corrupt block.
+#[test]
+fn request_end_is_heap_debug_clean_over_100_requests() {
+    let fixture = make_test_dir("web_request_shutdown_heap_debug");
+    let binary = compile_web_with_flags(&fixture, CYCLE_APP, "shutdown_heap_debug", &["--heap-debug"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let stderr_path = fixture.join("server.stderr");
+    let stderr = fs::File::create(&stderr_path).expect("create heap-debug stderr capture");
+    let mut child = Command::new(&binary)
+        .args(["--listen", &addr, "--workers", "1"])
+        .stderr(Stdio::from(stderr))
+        .spawn_group()
+        .expect("spawn heap-debug server");
+    wait_until_ready(&addr);
+    for i in 0..100 {
+        let body = http_get(&addr, "/");
+        assert!(body.contains("runs="), "request {i} failed: {body:?}");
+    }
+    let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).status();
+    let _ = child.wait();
+    let diagnostics = fs::read_to_string(&stderr_path).expect("read heap-debug diagnostics");
+    assert_eq!(diagnostics.matches("HEAP DEBUG: allocs=").count(), 100, "{diagnostics:.2000}");
+    for bad in ["double free", "corrupt", "invalid free", "use after free"] {
+        assert!(!diagnostics.contains(bad), "heap debug reported {bad:?}: {diagnostics:.2000}");
+    }
+    let _ = fs::remove_dir_all(&fixture);
+}
+
+/// No cycle collection runs at request end: the collector's run counter, read at the start of
+/// each request, never moves across 30 requests that each strand cycles (the old reset ran a
+/// collection per request and counted every productive one).
+#[test]
+fn request_end_runs_no_cycle_collection() {
+    let fixture = make_test_dir("web_request_shutdown_no_collection");
+    let binary = compile_web(&fixture, CYCLE_APP, "shutdown_no_collection");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    for i in 0..30 {
+        let body = http_get(&addr, "/");
+        assert!(body.ends_with("runs=0"), "request {i} saw a collection: {body:?}");
+    }
+    let _ = fs::remove_dir_all(&fixture);
+}
