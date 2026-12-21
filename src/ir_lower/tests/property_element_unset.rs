@@ -15,7 +15,6 @@
 
 use crate::codegen::platform::Target;
 use crate::ir::{Function, Immediate, LocalKind, Op, RuntimeCallTarget, RuntimeFnId};
-use crate::ir_lower::LoweringError;
 use std::path::Path;
 
 /// The five first-class targets every property-element removal must agree on.
@@ -104,20 +103,6 @@ try { unset($erased->p[1]); } catch (Error $error) {}
 supported_target_cases!(erased_property_unset_error_borrows_published_class_name,
     verify_erased_property_unset_error_borrows_published_class_name);
 
-/// Lowers `source` for the host target and returns the refusal message it must produce.
-fn refusal(source: &str) -> crate::errors::CompileError {
-    match super::try_lower_source_at_for_target(
-        source,
-        Path::new("main.php"),
-        Path::new("."),
-        Target::detect_host(),
-    ) {
-        Ok(_) => panic!("expected EIR lowering to refuse this program, but it lowered"),
-        Err(LoweringError::Unsupported(error)) => error,
-        Err(other) => panic!("expected an unsupported-shape refusal, got {other:?}"),
-    }
-}
-
 /// Returns the opcodes of `function` in emission order.
 fn ops(function: &Function) -> Vec<Op> {
     function.instructions.iter().map(|inst| inst.op).collect()
@@ -148,7 +133,7 @@ echo count($s->items), count($s->typed);
             Path::new("."),
             Target::parse(name).unwrap(),
         );
-        for (method, remove) in [("Store::dropItem", Op::HashUnset), ("Store::dropTyped", Op::OffsetUnset)] {
+        for (method, remove) in [("Store::dropItem", Op::OffsetUnset), ("Store::dropTyped", Op::OffsetUnset)] {
             let function = module
                 .class_methods
                 .iter()
@@ -213,27 +198,25 @@ echo count(Cache::$cache);
     }
 }
 
-/// An untyped property whose default is a list keeps packed storage every method reads, so an
-/// element removal is refused at its line with the declared-`array` fix.
+/// An untyped property whose default is a list is no longer a source refusal: the element is
+/// removed through the generic offset unset, which re-keys nothing (php prints
+/// `{"0":10,"2":30}` for the program below; heap-debug clean).
 #[test]
-fn packed_list_property_element_unset_is_refused() {
-    let error = refusal(
-        r#"<?php
+fn packed_list_property_element_unset_lowers_through_the_generic_unset() {
+    let source = r#"<?php
 class L {
     public $list = [10, 20, 30];
     public function drop(int $i): void { unset($this->list[$i]); }
 }
 $l = new L();
 $l->drop(1);
-"#,
+"#;
+    let module = super::lower_source_at_for_target(
+        source, Path::new("main.php"), Path::new("."), Target::detect_host(),
     );
-    assert!(
-        error.message.contains("removing an element of `$list` needs hash storage")
-            && error.message.contains("Declare the property `array`"),
-        "{}",
-        error.message
-    );
-    assert_eq!(error.span.line, 4, "the refusal names the unset line");
+    let drop = module.class_methods.iter().find(|function| function.name == "L::drop").unwrap();
+    assert!(ops(drop).contains(&Op::OffsetUnset), "{:?}", ops(drop));
+    crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
 }
 
 /// An untyped static PACKED list has no element-removal lowering, but it is no source refusal:

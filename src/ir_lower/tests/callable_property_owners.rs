@@ -47,6 +47,15 @@ $owner->borrow($callback);
             // is handed to the store, not released.
             let store_index = method.instructions.iter().position(|inst| inst.op == Op::PropSet).unwrap();
             let boxed = method.instructions[store_index].operands[1];
+            if !retires_source {
+                // A `Closure` parameter arrives as a boxed Mixed: the store takes a clone held in
+                // a hidden slot that cleanup retires, and the parameter itself is never released.
+                assert!(method.instructions[..store_index].iter().any(|inst| inst.op == Op::MixedClone),
+                    "{name}: {method_name}: the borrowed parameter is cloned, not consumed");
+                assert!(!method.instructions[store_index + 1..].iter().any(|inst| inst.op == Op::Release),
+                    "{name}: {method_name}: no release of the borrowed parameter");
+                continue;
+            }
             assert!(
                 method.instructions[..store_index].iter().any(|inst| inst.op == Op::MixedBox && inst.result == Some(boxed)),
                 "{name}: {method_name}: the stored value is a freshly boxed Mixed"
@@ -58,9 +67,12 @@ $owner->borrow($callback);
             let released = method.instructions[box_index + 1..].iter()
                 .any(|inst| inst.op == Op::Release && inst.operands == [source]);
             assert_eq!(released, retires_source, "{name}: {method_name}");
-            let box_released = method.instructions[store_index + 1..].iter()
-                .any(|inst| inst.op == Op::Release && inst.operands == [boxed]);
-            assert!(!box_released, "{name}: {method_name}: the store consumes the box");
+            // `prop_set` takes its own reference on the stored box, so the lowering retires the
+            // temporary box exactly once after the store (heap-debug clean over repeated
+            // install/borrow cycles; a missing release would leak, a second one would double free).
+            let box_releases = method.instructions[store_index + 1..].iter()
+                .filter(|inst| inst.op == Op::Release && inst.operands == [boxed]).count();
+            assert_eq!(box_releases, 1, "{name}: {method_name}: the store retains, the temporary box is retired once");
         }
         crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
