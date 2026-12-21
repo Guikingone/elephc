@@ -9,7 +9,7 @@
 //! - Rule order is significant: on equal match length the earlier rule wins (re2c semantics).
 //! - Named definitions keep the names of `parse_date.re` so the two files can be diffed by eye.
 
-use super::re::{cls, first_bytes, ilit, lit, opt, plus, rep, star, Re};
+use super::re::{cls, ilit, lit, opt, plus, rep, star, Re};
 use std::sync::OnceLock;
 
 /// Identifies the action run when a rule wins.
@@ -67,10 +67,9 @@ pub(super) enum Rule {
     Any,
 }
 
-/// One compiled rule: its pattern, the first-byte prefilter and the action id.
+/// One compiled rule: its pattern and the action id.
 pub(super) struct Entry {
     pub(super) re: Re,
-    pub(super) first: [bool; 256],
     pub(super) rule: Rule,
 }
 
@@ -558,13 +557,6 @@ fn build() -> Vec<Entry> {
         (Rule::Any, Re::Set(Box::new([true; 256]))),
     ];
     list.into_iter()
-        .map(|(rule, re)| {
-            let mut first = [false; 256];
-            let empty = first_bytes(&re, &mut first);
-            if empty {
-                first = [true; 256];
-            }
-            Entry { re, first, rule }
-        })
+        .map(|(rule, re)| Entry { re, rule })
         .collect()
 }

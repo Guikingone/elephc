@@ -16,6 +16,7 @@
 #[macro_use]
 mod re;
 mod calc;
+mod dfa;
 mod model;
 mod rules;
 mod scan;

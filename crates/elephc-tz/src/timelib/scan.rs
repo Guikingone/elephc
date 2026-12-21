@@ -14,7 +14,7 @@
 
 use super::calc::{daynr_from_weeknr, valid_date, valid_time};
 use super::model::*;
-use super::re::longest;
+use super::dfa::longest_rule;
 use super::rules::{rules, Rule};
 use super::zone;
 
@@ -1158,18 +1158,7 @@ pub(crate) fn scan(input: &[u8]) -> Scanned {
     let table = rules();
     while s.cur < input.len() {
         s.tok = s.cur;
-        let first = input[s.cur];
-        let mut best: Option<(usize, usize)> = None; // (end, rule index)
-        for (idx, e) in table.iter().enumerate() {
-            if !e.first[first as usize] {
-                continue;
-            }
-            if let Some(end) = longest(&e.re, input, s.cur) {
-                if end > s.cur && best.map_or(true, |(b, _)| end > b) {
-                    best = Some((end, idx));
-                }
-            }
-        }
+        let best = longest_rule(input, s.cur);
         let (end, idx) = best.unwrap_or((s.cur + 1, table.len() - 1));
         s.cur = end;
         let rule = table[idx].rule;

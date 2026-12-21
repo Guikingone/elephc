@@ -95,3 +95,28 @@ fn table_is_large() {
     assert!(cases::CASES.len() > 3500);
     assert!(cases::ERRORS.len() > 100);
 }
+
+/// The lazily determinized DFA agrees with the combinator evaluator (longest match, earliest rule
+/// on ties, NUL-padding reach) at every position of every corpus string.
+#[test]
+fn dfa_matches_the_combinator_oracle() {
+    let corpus = include_str!("../../data/strtotime/corpus.txt");
+    let table = super::rules::rules();
+    let mut checked = 0;
+    for line in corpus.lines().filter(|l| !l.is_empty()) {
+        let inp = line.as_bytes();
+        for pos in 0..inp.len() {
+            let mut best: Option<(usize, usize)> = None;
+            for (idx, e) in table.iter().enumerate() {
+                if let Some(end) = super::re::longest(&e.re, inp, pos) {
+                    if end > pos && best.map_or(true, |(b, _)| end > b) {
+                        best = Some((end, idx));
+                    }
+                }
+            }
+            assert_eq!(super::dfa::longest_rule(inp, pos), best, "{line:?} at {pos}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 5000);
+}

@@ -5,7 +5,8 @@
 //!
 //! Called from:
 //! - `super::rules` builds every named pattern and rule with these combinators.
-//! - `super::scan` asks each rule for its longest match at the scanner cursor.
+//! - `super::dfa` compiles the trees into the scanner's DFA; the end-position-set evaluator
+//!   below is kept (test-only) as the oracle the DFA is checked against.
 //!
 //! Key details:
 //! - Single-quoted re2c literals are case-insensitive (`ilit`); double-quoted ones are not (`lit`).
@@ -107,9 +108,11 @@ macro_rules! alt {
     ($($e:expr),+ $(,)?) => { $crate::timelib::re::alt(vec![$($e),+]) };
 }
 
+#[cfg(test)]
 /// Sorted, de-duplicated set of end offsets.
 type Ends = Vec<usize>;
 
+#[cfg(test)]
 /// Normalizes an end set (sort + dedup).
 fn norm(mut v: Ends) -> Ends {
     v.sort_unstable();
@@ -117,6 +120,7 @@ fn norm(mut v: Ends) -> Ends {
     v
 }
 
+#[cfg(test)]
 /// Reads the byte at `p`, treating everything past the input as NUL padding.
 #[inline]
 fn at(inp: &[u8], p: usize) -> u8 {
@@ -127,6 +131,7 @@ fn at(inp: &[u8], p: usize) -> u8 {
     }
 }
 
+#[cfg(test)]
 /// Advances every start position through `re`, returning the set of reachable end positions.
 fn step(re: &Re, inp: &[u8], starts: &[usize]) -> Ends {
     let limit = inp.len() + PAD;
@@ -214,63 +219,8 @@ fn step(re: &Re, inp: &[u8], starts: &[usize]) -> Ends {
     }
 }
 
+#[cfg(test)]
 /// Longest match of `re` starting at `pos`, as an end offset (`None` when it does not match).
 pub(super) fn longest(re: &Re, inp: &[u8], pos: usize) -> Option<usize> {
     step(re, inp, &[pos]).last().copied()
-}
-
-/// Computes which first bytes could begin a non-empty match of `re` (a conservative superset).
-pub(super) fn first_bytes(re: &Re, out: &mut [bool; 256]) -> bool {
-    // Returns true when `re` can match the empty string.
-    match re {
-        Re::Lit(l) => {
-            if let Some(&c) = l.first() {
-                out[c as usize] = true;
-                false
-            } else {
-                true
-            }
-        }
-        Re::ILit(l) => {
-            if let Some(&c) = l.first() {
-                out[c.to_ascii_lowercase() as usize] = true;
-                out[c.to_ascii_uppercase() as usize] = true;
-                false
-            } else {
-                true
-            }
-        }
-        Re::Set(s) => {
-            for (i, &b) in s.iter().enumerate() {
-                if b {
-                    out[i] = true;
-                }
-            }
-            false
-        }
-        Re::Seq(v) => {
-            for r in v {
-                if !first_bytes(r, out) {
-                    return false;
-                }
-            }
-            true
-        }
-        Re::Alt(v) => {
-            let mut e = false;
-            for r in v {
-                e |= first_bytes(r, out);
-            }
-            e
-        }
-        Re::Opt(r) | Re::Star(r) => {
-            first_bytes(r, out);
-            true
-        }
-        Re::Plus(r) => first_bytes(r, out),
-        Re::Rep(r, min, _) => {
-            let e = first_bytes(r, out);
-            e || *min == 0
-        }
-    }
 }
