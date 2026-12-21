@@ -61,6 +61,7 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [x0]");                                       // re-read the payload word: the destructor the release ran may have bound this global and stored a new value
     emitter.instruction("cbnz x9, __rt_global_ref_cell_release_again");        // release that value too before the cell is retired, or it leaks with the freed cell
     emitter.instruction("ldr w9, [x0, #-12]");                                 // reload the count: a destructor may have shared and dropped the cell
+    emitter.instruction("tbnz w9, #30, __rt_global_ref_cell_release_done");    // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("subs w9, w9, #1");                                    // retire this owner's share now that the payload is gone
     emitter.instruction("str w9, [x0, #-12]");                                 // publish the remaining owner count
     emitter.instruction("b.ne __rt_global_ref_cell_release_done");             // a surviving owner keeps the empty cell
@@ -69,6 +70,7 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x30, [sp], #16");                                 // restore the caller return address and stack
     emitter.instruction("ret");                                                // finish the ownership release
     emitter.label("__rt_global_ref_cell_decref_shared");
+    emitter.instruction("tbnz w9, #30, __rt_global_ref_cell_decref_done");     // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub w9, w9, #1");                                     // release one global or marker owner
     emitter.instruction("str w9, [x0, #-12]");                                 // publish the remaining owner count
     emitter.label("__rt_global_ref_cell_decref_done");
@@ -216,6 +218,8 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                       // restore the cell pointer
     emitter.instruction("cmp QWORD PTR [rax], 0");                             // re-read the payload word: the destructor the release ran may have bound this global and stored a new value
     emitter.instruction("jne __rt_global_ref_cell_release_again");             // release that value too before the cell is retired, or it leaks with the freed cell
+    emitter.instruction("test DWORD PTR [rax - 12], 0x40000000");              // is the cell count saturated? (bit 30 set)
+    emitter.instruction("jnz __rt_global_ref_cell_release_done");              // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub DWORD PTR [rax - 12], 1");                        // retire this owner's share now that the payload is gone
     emitter.instruction("jnz __rt_global_ref_cell_release_done");              // a surviving owner keeps the empty cell
     emitter.instruction("call __rt_heap_free");                                // free the cell allocation itself
@@ -223,6 +227,8 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("leave");                                              // restore the caller frame and stack
     emitter.instruction("ret");                                                // finish the ownership release
     emitter.label("__rt_global_ref_cell_decref_shared");
+    emitter.instruction("test DWORD PTR [rax - 12], 0x40000000");              // is the cell count saturated? (bit 30 set)
+    emitter.instruction("jnz __rt_global_ref_cell_decref_done");               // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub DWORD PTR [rax - 12], 1");                        // release one global or marker owner
     emitter.label("__rt_global_ref_cell_decref_done");
     emitter.instruction("ret");                                                // finish the ownership release

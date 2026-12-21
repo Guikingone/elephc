@@ -106,3 +106,43 @@ fn test_decref_helpers_keep_a_saturated_refcount_on_every_target() {
         assert_eq!(asm[probe + 2], "sub r10d, 1", "{name}/x86_64");
     }
 }
+
+/// Every refcount decrement of the out-of-line release helpers (callable descriptors, hash key
+/// strings, reference cells, global cells) is guarded by the same bit-30 probe on every target.
+#[test]
+fn test_out_of_line_releases_keep_a_saturated_refcount_on_every_target() {
+    let emitters: [(&str, fn(&mut Emitter), usize, usize); 8] = [
+        ("descriptor_release", crate::codegen_support::runtime::callables::emit_callable_descriptor_release, 1, 1),
+        ("hash_free_deep", super::hash_free_deep::emit_hash_free_deep, 1, 2),
+        ("hash_unset", super::hash_unset::emit_hash_unset, 1, 1),
+        ("indexed_shift", super::mixed_pop_shift::emit_indexed_shift, 0, 0),
+        ("hash_shift", super::mixed_pop_shift::emit_hash_shift, 1, 1),
+        ("local_ref_cell_release", crate::codegen_support::runtime::exceptions::emit_local_ref_cell_release, 1, 1),
+        ("global_ref_cell", super::global_ref_cell::emit_global_ref_cell, 2, 2),
+        ("hash_pop", super::mixed_pop_shift::emit_hash_pop, 0, 0),
+    ];
+    for (name, emit, arm_min, x86_min) in emitters {
+        for target in AARCH64 {
+            let asm = instructions_of(target, emit);
+            let decrements: Vec<usize> = asm.iter().enumerate()
+                .filter(|(_, l)| (l.starts_with("subs w") || l.starts_with("sub w")) && l.ends_with(", #1"))
+                .map(|(i, _)| i).collect();
+            assert!(decrements.len() >= arm_min, "{name}/{target}: expected {arm_min} decrements, saw {decrements:?}");
+            for at in decrements {
+                assert!(asm[at - 1].starts_with("tbnz w") && asm[at - 1].contains(", #30, "),
+                    "{name}/{target}: decrement `{}` has no saturation probe", asm[at]);
+            }
+        }
+        let asm = instructions_of("linux-x86_64", emit);
+        let decrements: Vec<usize> = asm.iter().enumerate()
+            .filter(|(_, l)| l.ends_with(", 1") && (l.starts_with("sub r9d, ") || l.starts_with("sub r10d, ")
+                || l.starts_with("sub DWORD PTR [rax - 12], ")))
+            .map(|(i, _)| i).collect();
+        assert!(decrements.len() >= x86_min, "{name}/x86_64: expected {x86_min} decrements, saw {decrements:?}");
+        for at in decrements {
+            assert!(asm[at - 2].starts_with("test ") && asm[at - 2].ends_with(", 0x40000000"),
+                "{name}/x86_64: decrement `{}` has no saturation probe", asm[at]);
+            assert!(asm[at - 1].starts_with("jnz "), "{name}/x86_64: probe must skip the decrement");
+        }
+    }
+}

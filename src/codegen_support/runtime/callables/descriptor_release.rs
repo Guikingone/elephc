@@ -57,6 +57,7 @@ pub(crate) fn emit_callable_descriptor_release(emitter: &mut Emitter) {
     // -- decrement descriptor refcount --
     emitter.instruction("ldr w9, [x0, #-12]");                                  // load descriptor refcount from the uniform heap header
     emitter.instruction("cbz w9, __rt_callable_descriptor_release_done");       // already-freed raw blocks are ignored defensively
+    emitter.instruction("tbnz w9, #30, __rt_callable_descriptor_release_done"); // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("subs w9, w9, #1");                                     // drop one descriptor owner
     emitter.instruction("str w9, [x0, #-12]");                                  // store the decremented descriptor refcount
     emitter.instruction("b.ne __rt_callable_descriptor_release_candidate");     // other owners still keep the descriptor alive
@@ -185,6 +186,8 @@ fn emit_callable_descriptor_release_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load descriptor refcount from the uniform heap header
     emitter.instruction("test r10d, r10d");                                     // has this raw heap block already been released?
     emitter.instruction("jz __rt_callable_descriptor_release_done");            // yes, ignore the defensive duplicate release
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set)
+    emitter.instruction("jnz __rt_callable_descriptor_release_done");           // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub r10d, 1");                                         // drop one descriptor owner
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // store the decremented descriptor refcount
     emitter.instruction("jnz __rt_callable_descriptor_release_candidate");      // other owners still keep the descriptor alive
