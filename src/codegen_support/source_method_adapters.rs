@@ -114,10 +114,15 @@ pub(crate) fn plan_method_abi(
     // materialize its inserted defaults and forward (or append) the collector. The EIR adapter
     // re-spreads the collector after only the interface's arity, a call the backend cannot match
     // to either ABI of the implementation (Symfony's `CacheWarmerAggregate::warmUp(..., $io)`).
+    // A reference the implementation ADDS to the return (`&data()` implementing `data()`) is only
+    // bridged by the EIR adapter, which reads through the reference cell; the asm collector
+    // wrappers below return the cell's address, so that shape never takes them.
+    let added_reference = !caller.by_ref_return && physical.by_ref_return;
     if needs_eir_call_adapter(caller, physical)
-        && !(implementation_extends_interface_arity(caller, physical)
-            && crate::func_args::sig_collects_surplus_args(physical)
-            && !wrapper_cannot_materialize_inserted_defaults(caller, physical))
+        && (added_reference
+            || !(implementation_extends_interface_arity(caller, physical)
+                && crate::func_args::sig_collects_surplus_args(physical)
+                && !wrapper_cannot_materialize_inserted_defaults(caller, physical)))
     {
         return Ok(MethodAbiPlan::OptionalDefaults);
     }

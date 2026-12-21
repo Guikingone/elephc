@@ -44,8 +44,9 @@ pub(super) fn emit_normalized_dynamic_instanceof_value(
 /// An `iterable` slot holds either an array or an object. The class matcher reads the first
 /// payload word as a class id, which for an array is its element count: a two-element array
 /// walked the parent-id table from class 2 and could reach the "metadata never emitted"
-/// sentinel. Only a payload whose heap kind is an object (6) reaches the matcher; an array
-/// becomes null, which every matcher answers false. Preserves nothing but the result register.
+/// sentinel. Only a payload whose heap kind is an object (4, or 6 for a runtime-thrown
+/// Throwable) reaches the matcher; an array becomes null, which every matcher answers false.
+/// Preserves nothing but the result register.
 pub(super) fn emit_iterable_object_or_null(ctx: &mut FunctionContext<'_>) {
     let done = ctx.next_label("iterable_instanceof_done");
     let result = abi::int_result_reg(ctx.emitter).to_string();
@@ -56,7 +57,9 @@ pub(super) fn emit_iterable_object_or_null(ctx: &mut FunctionContext<'_>) {
             abi::emit_call_label(ctx.emitter, "__rt_heap_kind");
             ctx.emitter.instruction("mov x9, x0");                              // keep the probed heap kind across the pointer restore
             abi::emit_pop_reg(ctx.emitter, &result);
-            ctx.emitter.instruction("cmp x9, #6");                              // is the payload an object rather than an array?
+            ctx.emitter.instruction("cmp x9, #4");                              // is the payload an ordinary object?
+            ctx.emitter.instruction(&format!("b.eq {done}"));                   // objects reach the matcher unchanged
+            ctx.emitter.instruction("cmp x9, #6");                              // is it a compact runtime-thrown Throwable instead?
             ctx.emitter.instruction("csel x0, x0, xzr, eq");                    // arrays become null so the matcher answers false
         }
         Arch::X86_64 => {
@@ -67,7 +70,9 @@ pub(super) fn emit_iterable_object_or_null(ctx: &mut FunctionContext<'_>) {
             ctx.emitter.instruction("mov r10, rax");                            // keep the probed heap kind across the pointer restore
             abi::emit_pop_reg(ctx.emitter, &result);
             ctx.emitter.instruction("xor r11d, r11d");                          // zero is the null the matcher rejects
-            ctx.emitter.instruction("cmp r10, 6");                              // is the payload an object rather than an array?
+            ctx.emitter.instruction("cmp r10, 4");                              // is the payload an ordinary object?
+            ctx.emitter.instruction(&format!("je {done}"));                     // objects reach the matcher unchanged
+            ctx.emitter.instruction("cmp r10, 6");                              // is it a compact runtime-thrown Throwable instead?
             ctx.emitter.instruction("cmovne rax, r11");                         // arrays become null so the matcher answers false
         }
     }

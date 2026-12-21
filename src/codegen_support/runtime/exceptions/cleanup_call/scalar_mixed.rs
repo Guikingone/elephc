@@ -66,6 +66,11 @@ fn emit_aarch64_gate(emitter: &mut Emitter) {
     emitter.instruction(&format!("cbz w10, {PROTECTED}"));                      // freed or doomed cells retain the ordinary dispatch path
     emitter.instruction("cmp w10, #2");                                         // a shared cell only decrements without running destructors
     emitter.instruction(&format!("b.hs {DIRECT}"));                             // shared owners cannot execute PHP cleanup hooks
+    // -- an owned string buffer is plain bytes: its release cannot reach PHP code --
+    emitter.instruction("ldr x10, [x1, #-8]");                                  // load storage kind while retaining all collector flags
+    emitter.instruction("and x10, x10, #0xff");                                 // collector metadata cannot change the underlying heap kind
+    emitter.instruction("cmp x10, #1");                                         // heap kind 1 is an owned string buffer
+    emitter.instruction(&format!("b.eq {DIRECT}"));                             // freeing string bytes needs no exception boundary
     emitter.instruction("ldr w10, [x1, #-16]");                                 // confirm storage can contain the complete Mixed cell
     emitter.instruction("cmp w10, #24");                                        // current boxed cells contain three words
     emitter.instruction(&format!("b.lo {PROTECTED}"));                          // malformed or older short cells do not use this optimization
@@ -101,6 +106,15 @@ fn emit_x86_gate(emitter: &mut Emitter) {
     emitter.instruction(&format!("je {PROTECTED}"));                            // freed and collector-doomed cells retain the original dispatcher
     emitter.instruction("cmp DWORD PTR [rsi - 12], 2");                         // a shared cell only decrements without running destructors
     emitter.instruction(&format!("jae {DIRECT}"));                              // shared owners cannot execute PHP cleanup hooks
+    // -- an owned string buffer is plain bytes: its release cannot reach PHP code --
+    emitter.instruction("mov r10, QWORD PTR [rsi - 8]");                        // load the stamped kind word with its collector flags
+    emitter.instruction("mov r11, r10");                                        // keep the complete kind word for the low-byte check
+    emitter.instruction("shr r11, 32");                                         // isolate the x86 managed-heap marker
+    emitter.instruction(&format!("cmp r11, {}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // only stamped native allocations qualify
+    emitter.instruction(&format!("jne {PROTECTED}"));                           // foreign headers inside the managed range keep protection
+    emitter.instruction("and r10d, 0xff");                                      // ignore transient marks and cached incoming counts
+    emitter.instruction("cmp r10d, 1");                                         // heap kind 1 is an owned string buffer
+    emitter.instruction(&format!("je {DIRECT}"));                               // freeing string bytes needs no exception boundary
     emitter.instruction("cmp DWORD PTR [rsi - 16], 24");                        // require the complete three-word Mixed storage
     emitter.instruction(&format!("jb {PROTECTED}"));                            // short or invalid storage cannot be interpreted as a current cell
     emitter.instruction("mov r10, QWORD PTR [rsi - 8]");                        // preserve storage kind and collector flags while authenticating the marker

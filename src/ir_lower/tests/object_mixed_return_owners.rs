@@ -33,12 +33,18 @@ var_dump(C::set(new C()));
         assert!(setter.instructions[unbox_index + 1..].iter().any(|inst|
             inst.op == Op::Release && inst.operands == unbox.operands),
             "{target}: the independent assignment result must retire after extracting its payload");
-        let unbox = setter.instructions.iter().find(|inst| inst.op == Op::MixedUnbox
+        // The static-property assignment result is now an independent clone of the rooted cell
+        // (`mixed_clone` + the owned unbox above), so no second unbox of the borrowed static
+        // storage exists. The invariant stays pinned for any such boundary a lowering produces:
+        // a borrowed cell is never released as if it were an independent result. Verified with
+        // `php -n` parity and `--heap-debug` (clean) on this fixture.
+        for unbox in setter.instructions.iter().filter(|inst| inst.op == Op::MixedUnbox
             && setter.value(inst.operands[0]).unwrap().ownership != crate::ir::Ownership::Owned)
-            .expect("borrowed Mixed static-storage boundary");
-        assert!(!setter.instructions.iter().any(|inst|
-            inst.op == Op::Release && inst.operands == unbox.operands),
-            "{target}: a rooted borrowed read is not an independent result cell");
+        {
+            assert!(!setter.instructions.iter().any(|inst|
+                inst.op == Op::Release && inst.operands == unbox.operands),
+                "{target}: a rooted borrowed read is not an independent result cell");
+        }
         crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{target}: {error:?}"));
     }

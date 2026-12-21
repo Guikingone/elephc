@@ -84,11 +84,17 @@ impl IsolationMode {
     }
 }
 
-/// A worker that dies within this window of being spawned counts as a crash-on-
-/// startup; too many in a row (e.g. a bind failure or a handler that crashes on
-/// every request) abort the master instead of fork-looping forever.
+/// A worker that dies within this window of being spawned, BEFORE announcing readiness
+/// (listener bound / application bootstrap committed), counts as a crash-on-startup; too
+/// many in a row (e.g. a bind failure) abort the master instead of fork-looping forever.
+/// A death after readiness is a runtime crash (a PHP fatal in one request) and is
+/// respawned with backoff, never fatal.
 const FAST_DEATH: Duration = Duration::from_millis(1000);
-/// Consecutive fast worker deaths tolerated before the master gives up.
+/// First respawn delay after a post-readiness crash; doubles per consecutive quick crash.
+const RESPAWN_BACKOFF_BASE: Duration = Duration::from_millis(50);
+/// Upper bound of the post-readiness respawn delay.
+const RESPAWN_BACKOFF_MAX: Duration = Duration::from_secs(5);
+/// Consecutive startup deaths tolerated before the master gives up.
 const MAX_FAST_DEATHS: u32 = 10;
 /// Failed application bootstraps count toward startup failure regardless of their duration.
 const BOOTSTRAP_FAILURE_EXIT_CODE: i32 = 87;
@@ -159,6 +165,7 @@ fn spawn_worker(
         libc::sigaddset(&mut blocked, libc::SIGTERM);
         libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut previous);
     }
+    crate::worker_ready::reset(worker_index);
     match unsafe { libc::fork() } {
         -1 => {
             unsafe {
@@ -182,6 +189,7 @@ fn spawn_worker(
             }
             #[cfg(target_vendor = "apple")]
             listener::raise_worker_qos();
+            crate::worker_ready::set_self(worker_index);
             let source = match ListenSource::for_worker(
                 listen,
                 master_unix,
@@ -214,6 +222,7 @@ fn spawn_worker(
                 }
                 APPLICATION_PHASE.store(2, Ordering::Relaxed);
                 source.announce_ready();
+                crate::worker_ready::mark_self_ready();
                 worker::serve_application(source, callbacks.request, args.worker_config());
                 crate::request_state::set_capture(false);
                 APPLICATION_PHASE.store(3, Ordering::Relaxed);
@@ -240,6 +249,19 @@ fn spawn_worker(
                 );
             }
             pid
+        }
+    }
+}
+
+/// Kills every worker whose published request deadline has passed; the normal death path then
+/// reaps and respawns it. The worker publishes the deadline with a plain store per request, so
+/// the request path itself makes no syscall for the `--max-execution-time` watchdog.
+fn enforce_execution_deadlines(children: &[(libc::pid_t, Instant, usize)]) {
+    let now = crate::worker_ready::monotonic_ms();
+    for &(pid, _, index) in children {
+        if crate::worker_ready::take_expired(index, now) {
+            eprintln!("elephc-web: worker {pid} exceeded --max-execution-time; recycling worker");
+            unsafe { libc::kill(pid, libc::SIGKILL) };
         }
     }
 }
@@ -444,6 +466,7 @@ fn run_server(
     // Fork workers BEFORE creating any tokio runtime. Track each worker's spawn
     // time so a crash-on-startup loop (e.g. a failed bind) can be detected.
     let mut children: Vec<(libc::pid_t, Instant, usize)> = Vec::new();
+    crate::worker_ready::init(args.workers);
     for worker_index in 0..args.workers {
         let pid = spawn_worker(
             &args.listen,
@@ -474,9 +497,36 @@ fn run_server(
     // Supervise: wait for any child; break on a shutdown request (SIGINT/SIGTERM).
     let mut fast_deaths: u32 = 0;
     let mut exit_code = 0;
+    // Post-readiness crashes per worker slot (consecutive quick ones) and the respawns
+    // waiting out their backoff.
+    let mut quick_crashes: Vec<u32> = vec![0; args.workers];
+    let mut pending_respawns: Vec<(Instant, usize)> = Vec::new();
     loop {
         if SHUTDOWN.load(Ordering::SeqCst) {
             break;
+        }
+        let now = Instant::now();
+        let mut due = Vec::new();
+        pending_respawns.retain(|&(at, index)| {
+            if at <= now {
+                due.push(index);
+                false
+            } else {
+                true
+            }
+        });
+        for worker_index in due {
+            let new_pid = spawn_worker(
+                &args.listen,
+                master_unix.as_ref(),
+                shared_tcp.as_deref(),
+                worker_index,
+                handler,
+                &args,
+                isolation,
+                application,
+            );
+            children.push((new_pid, Instant::now(), worker_index));
         }
         let mut status = 0;
         // A blocking `waitpid` can miss SIGTERM when the signal arrives after
@@ -487,10 +537,14 @@ fn run_server(
             if SHUTDOWN.load(Ordering::SeqCst) {
                 break 0;
             }
+            if pending_respawns.iter().any(|&(at, _)| at <= Instant::now()) {
+                break 0;
+            }
             let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
             if pid != 0 {
                 break pid;
             }
+            enforce_execution_deadlines(&children);
             std::thread::sleep(Duration::from_millis(10));
         };
         if SHUTDOWN.load(Ordering::SeqCst) {
@@ -503,6 +557,7 @@ fn run_server(
                 continue;
             };
             trace_worker_exit(pid, status);
+            crate::uploads::sweep_spool_of(pid);
             // Whatever the worker was serving when it ended is a failed
             // request; --apm counts it (a no-op otherwise).
             crate::probe_route::note_dead_worker(pid);
@@ -532,17 +587,36 @@ fn run_server(
                 let bootstrap_failed = application.is_some()
                     && libc::WIFEXITED(status)
                     && libc::WEXITSTATUS(status) == BOOTSTRAP_FAILURE_EXIT_CODE;
-                if bootstrap_failed || spawned_at.elapsed() < FAST_DEATH {
+                let was_ready = crate::worker_ready::take_ready(worker_index);
+                if bootstrap_failed || (!was_ready && spawned_at.elapsed() < FAST_DEATH) {
                     fast_deaths += 1;
                     if fast_deaths >= MAX_FAST_DEATHS {
-                        if application.is_some() { exit_code = 1; }
+                        exit_code = 1;
                         eprintln!(
                             "elephc-web: {} workers died on startup (likely a bad --listen or a \
-                             handler crashing every request); giving up",
+                             failing application bootstrap); giving up",
                             fast_deaths
                         );
                         break;
                     }
+                } else if was_ready {
+                    // A healthy worker that crashed (a PHP fatal in one request):
+                    // respawn it after a backoff that grows while it keeps dying
+                    // young, and never count it toward giving up.
+                    fast_deaths = 0;
+                    if spawned_at.elapsed() < FAST_DEATH {
+                        quick_crashes[worker_index] = quick_crashes[worker_index].saturating_add(1);
+                    } else {
+                        quick_crashes[worker_index] = 0;
+                    }
+                    let exponent = quick_crashes[worker_index].saturating_sub(1).min(7);
+                    let delay = if quick_crashes[worker_index] == 0 {
+                        Duration::ZERO
+                    } else {
+                        (RESPAWN_BACKOFF_BASE * (1u32 << exponent)).min(RESPAWN_BACKOFF_MAX)
+                    };
+                    pending_respawns.push((Instant::now() + delay, worker_index));
+                    continue;
                 } else {
                     fast_deaths = 0;
                 }
@@ -562,8 +636,13 @@ fn run_server(
         } else if pid == -1 {
             // ECHILD: nothing left to wait for. EINTR: a signal arrived → re-loop
             // and re-check SHUTDOWN at the top.
-            if std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD)
+                && pending_respawns.is_empty()
+            {
                 break;
+            }
+            if !pending_respawns.is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
     }

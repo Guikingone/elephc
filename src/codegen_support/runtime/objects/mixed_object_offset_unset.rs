@@ -110,6 +110,7 @@ fn emit_mixed_object_offset_unset_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_decref_mixed");                                // free it before leaving through the Error
     emitter.instruction("ldr x0, [sp, #0]");                                    // pass the receiver so the Error names its class
     emitter.instruction("bl __rt_throw_object_not_array");                      // never returns
+    emitter.instruction("brk #0");                                              // trap instead of falling into the next helper
 }
 
 /// Emits the x86_64 helper. Frame: `[rbp - 8]` receiver, `[rbp - 16]` boxed offset,
@@ -182,6 +183,7 @@ fn emit_mixed_object_offset_unset_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_decref_mixed");                              // free it before leaving through the Error
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // pass the receiver so the Error names its class
     emitter.instruction("call __rt_throw_object_not_array");                    // never returns
+    emitter.instruction("ud2");                                                 // trap instead of falling into the next helper
 }
 
 #[cfg(test)]

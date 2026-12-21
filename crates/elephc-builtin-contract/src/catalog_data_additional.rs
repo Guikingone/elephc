@@ -119,6 +119,16 @@ pub(crate) static CONTRACTS: &[BuiltinContract] = &[
         "function.get-debug-type"
     ),
     contract!(
+        "header_register_callback",
+        System,
+        Standard,
+        [param!("callback", Mixed)],
+        None,
+        Bool,
+        "Registers the callback that runs once, right before the response headers are sent.",
+        "function.header-register-callback"
+    ),
+    contract!(
         "header_remove",
         System,
         Standard,

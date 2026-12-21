@@ -145,6 +145,7 @@ pub(crate) fn inject_builtin_reflection(
         builtin_reflection_object_class(),
     );
     class_map.insert("ReflectionEnum".to_string(), builtin_reflection_enum_class());
+    share_inherited_class_methods(class_map);
     let mut reflection_function = builtin_reflection_function();
     let mut reflection_method = builtin_reflection_owner_class(
             "ReflectionMethod",
@@ -278,4 +279,60 @@ pub(crate) fn inject_builtin_reflection(
     }
 
     Ok(())
+}
+
+/// The declaration's `Debug` text with every `Span { .. }` removed: synthetic builders stamp a
+/// fresh line number on each node, so two identical declarations differ only by their spans.
+fn declaration_fingerprint<T: std::fmt::Debug>(method: &T) -> String {
+    let text = format!("{method:?}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("Span { ") {
+        out.push_str(&rest[..at]);
+        match rest[at..].find('}') {
+            Some(end) => rest = &rest[at + end + 1..],
+            None => {
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Drops from `ReflectionObject` and `ReflectionEnum` every method whose declaration is identical
+/// to `ReflectionClass`'s. Both classes extend `ReflectionClass` as in php, but the builders copy
+/// all of its methods, so each body used to be lowered and emitted three times (about 35 000
+/// assembly lines per copy). A subclass without the method inherits the one body; only the
+/// constructor, the enum case methods, the instantiation refusals and every private method (the
+/// subclass constructors call them on `$this`) stay declared, and the
+/// properties that repeat the base's are dropped so both read one slot.
+fn share_inherited_class_methods(class_map: &mut HashMap<String, FlattenedClass>) {
+    let Some(base) = class_map.get("ReflectionClass") else {
+        return;
+    };
+    let base_methods: HashMap<String, String> = base
+        .methods
+        .iter()
+        .map(|method| (method.name.clone(), declaration_fingerprint(method)))
+        .collect();
+    let base_properties: HashMap<String, String> = base
+        .properties
+        .iter()
+        .map(|property| (property.name.clone(), declaration_fingerprint(property)))
+        .collect();
+    for name in ["ReflectionObject", "ReflectionEnum"] {
+        if let Some(class) = class_map.get_mut(name) {
+            class.methods.retain(|method| {
+                // A private method is not inherited: the subclass's own constructor and fillers
+                // call it on `$this`, so each keeps its copy.
+                method.visibility == Visibility::Private
+                    || base_methods.get(&method.name) != Some(&declaration_fingerprint(method))
+            });
+            // The private slots are the base's too: the inherited bodies read them on `$this`.
+            class
+                .properties
+                .retain(|property| base_properties.get(&property.name) != Some(&declaration_fingerprint(property)));
+        }
+    }
 }

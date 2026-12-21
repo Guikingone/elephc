@@ -25,10 +25,10 @@ use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
 use crate::parser::ast::{BinOp, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    class, e_array, e_binop, e_bool, e_call, e_int, e_method_call, e_new, e_not, e_static_call,
+    class, e_array, e_binop, e_bool, e_call, e_int, e_method_call, e_new, e_null, e_not, e_static_call,
     e_str, e_this, e_this_prop, e_var, function, internal_declarations, method, s_array_assign,
     s_assign, s_expr, s_foreach, s_if, s_namespace, s_prop_assign, s_return, s_try, t_array,
-    t_bool, t_class,
+    t_bool, t_class, t_nullable,
 };
 
 /// The declared handler: a class (or interface) name and the method replayed per request.
@@ -77,6 +77,7 @@ pub(crate) fn declarations(env_snapshot: bool, spec: &HandlerSpec) -> Program {
         vec![
             s_namespace("Elephc\\Web", vec![application_class(spec)]),
             intercept_function(spec),
+            rebuild_stub(spec),
             commit_function(env_snapshot),
         ]
     })
@@ -121,10 +122,34 @@ fn application_class(spec: &HandlerSpec) -> Stmt {
                     // Boot-time values stay visible; request values win (the long-running worker rule).
                     s_assign("_SERVER", e_binop(e_var("_SERVER"), BinOp::Add, e_this_prop("bootServer"))),
                     s_assign("_ENV", e_binop(e_var("_ENV"), BinOp::Add, e_this_prop("bootEnv"))),
-                    s_expr(e_method_call(e_this_prop("handler"), &spec.method, vec![])),
+                    // A handler built from request input is rebuilt for this request (see
+                    // `super::handler_sites`); otherwise the retained receiver serves it.
+                    s_assign(
+                        "handler",
+                        e_call(
+                            &format!("\\{}", super::handler_sites::REBUILD),
+                            vec![e_call("\\get_class", vec![e_this_prop("handler")])],
+                        ),
+                    ),
+                    s_if(
+                        e_binop(e_var("handler"), BinOp::StrictEq, e_null()),
+                        vec![s_assign("handler", e_this_prop("handler"))],
+                        vec![],
+                        None,
+                    ),
+                    s_expr(e_method_call(e_var("handler"), &spec.method, vec![])),
                 ]),
         )
         .method(method("shutdown").returns(t_class("void")).body(vec![]))
+        .build()
+}
+
+/// `__elephc_web_site_rebuild($class): ?Handler`: null until `handler_sites` fills in the sites.
+fn rebuild_stub(spec: &HandlerSpec) -> Stmt {
+    function(super::handler_sites::REBUILD)
+        .param("class", crate::parser::ast::TypeExpr::Str)
+        .returns(t_nullable(t_class(&spec.class_fq())))
+        .body(vec![s_return(e_null())])
         .build()
 }
 
@@ -200,9 +225,12 @@ pub(crate) fn is_injected(program: &[Stmt]) -> bool {
 ///
 /// Runs on the name-resolved program, where every name is canonical. Does nothing unless the
 /// interception declarations were injected.
-pub(crate) fn intercept_calls(mut program: Program, spec: &HandlerSpec) -> Program {
+pub(crate) fn intercept_calls(
+    mut program: Program,
+    spec: &HandlerSpec,
+) -> Result<Program, crate::errors::CompileError> {
     if !is_injected(&program) {
-        return program;
+        return Ok(program);
     }
     // Parents and interfaces per lower-cased declaration, then the transitive implementors.
     let mut parents: HashMap<String, Vec<String>> = HashMap::default();
@@ -253,7 +281,22 @@ pub(crate) fn intercept_calls(mut program: Program, spec: &HandlerSpec) -> Progr
             }
         }
     });
-    program
+    // Constructor arguments that read the request are rebuilt per request.
+    let sites = super::handler_sites::rewrite(&mut program, &memo)?;
+    if !sites.is_empty() {
+        let (declarations, body) = super::handler_sites::support(&sites, &spec.class_fq());
+        walk_nodes_mut(&mut program, &mut |node| {
+            if let NodeMut::Stmt(stmt) = node {
+                if let StmtKind::FunctionDecl { name, body: stub, .. } = &mut stmt.kind {
+                    if name == super::handler_sites::REBUILD {
+                        *stub = body.clone();
+                    }
+                }
+            }
+        });
+        program.extend(declarations);
+    }
+    Ok(program)
 }
 
 /// Lower-cased canonical key of a resolved name.

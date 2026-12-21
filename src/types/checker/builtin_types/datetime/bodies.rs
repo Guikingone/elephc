@@ -2432,9 +2432,81 @@ pub(super) fn gettimeofday() -> Vec<Stmt> {
     ]
 }
 
+/// The statements that read the fraction of an `@<seconds>.<fraction>` string, which php keeps as
+/// microseconds on top of the whole seconds (`@-1.5` is second -2 plus 500000 microseconds).
+///
+/// With `strip` false they return the microseconds; with `strip` true they return the string
+/// without its fraction, the whole seconds already moved down by one for a negative stamp that
+/// has a non-zero fraction. A string that is no such stamp falls through untouched.
+fn at_timestamp_fraction(strip: bool) -> Vec<Stmt> {
+    let digits = e_call(
+        "substr",
+        vec![e_call("str_pad", vec![e_var("__fd"), e_int(6), e_str("0")]), e_int(0), e_int(6)],
+    );
+    let negative = e_binop(e_call("substr", vec![e_var("s"), e_int(1), e_int(1)]), BinOp::StrictEq, e_str("-"));
+    let inner = if strip {
+        vec![
+            s_assign("__us", e_call("intval", vec![digits])),
+            s_if(
+                e_binop(negative, BinOp::And, e_binop(e_var("__us"), BinOp::Gt, e_int(0))),
+                vec![s_return(e_binop(
+                    e_str("@"),
+                    BinOp::Concat,
+                    e_binop(
+                        e_call("intval", vec![e_call("substr", vec![e_var("s"), e_int(1), e_binop(e_var("__dot"), BinOp::Sub, e_int(1))])]),
+                        BinOp::Sub,
+                        e_int(1),
+                    ),
+                ))],
+                vec![],
+                None,
+            ),
+            s_return(e_call("substr", vec![e_var("s"), e_int(0), e_var("__dot")])),
+        ]
+    } else {
+        vec![
+            s_assign("__us", e_call("intval", vec![digits])),
+            s_if(
+                e_binop(negative, BinOp::And, e_binop(e_var("__us"), BinOp::Gt, e_int(0))),
+                vec![s_assign("__us", e_binop(e_int(1000000), BinOp::Sub, e_var("__us")))],
+                vec![],
+                None,
+            ),
+            s_return(e_var("__us")),
+        ]
+    };
+    vec![s_if(
+        e_binop(e_call("substr", vec![e_var("s"), e_int(0), e_int(1)]), BinOp::StrictEq, e_str("@")),
+        vec![
+            s_assign("__dot", e_call("strpos", vec![e_var("s"), e_str(".")])),
+            s_if(
+                e_binop(e_var("__dot"), BinOp::StrictNotEq, e_bool(false)),
+                vec![
+                    s_assign("__fd", e_call("substr", vec![e_var("s"), e_binop(e_var("__dot"), BinOp::Add, e_int(1))])),
+                    s_if(
+                        e_binop(
+                            e_binop(e_var("__fd"), BinOp::StrictNotEq, e_str("")),
+                            BinOp::And,
+                            e_call("ctype_digit", vec![e_var("__fd")]),
+                        ),
+                        inner,
+                        vec![],
+                        None,
+                    ),
+                ],
+                vec![],
+                None,
+            ),
+        ],
+        vec![],
+        None,
+    )]
+}
+
 /// Reproduces `EXTRACT_MICROS_SRC`.
 pub(super) fn extract_micros() -> Vec<Stmt> {
-    vec![
+    let mut body = at_timestamp_fraction(false);
+    body.extend(vec![
         s_assign("__dot", e_call("strrpos", vec![e_var("s"), e_str(".")])),
         s_if(
             e_binop(e_binop(e_binop(e_var("__dot"), BinOp::StrictNotEq, e_bool(false)), BinOp::And, e_binop(e_var("__dot"), BinOp::GtEq, e_int(3))), BinOp::And, e_binop(e_call("substr", vec![e_var("s"), e_binop(e_var("__dot"), BinOp::Sub, e_int(3)), e_int(1)]), BinOp::StrictEq, e_str(":"))),
@@ -2472,7 +2544,8 @@ pub(super) fn extract_micros() -> Vec<Stmt> {
             None,
         ),
         s_return(e_int(0)),
-    ]
+    ]);
+    body
 }
 
 /// Reproduces `NOW_MICROS_SRC`.
@@ -3114,7 +3187,8 @@ pub(super) fn strftime() -> Vec<Stmt> {
 
 /// Reproduces `STRIP_MICROS_SRC`.
 pub(super) fn strip_micros() -> Vec<Stmt> {
-    vec![
+    let mut body = at_timestamp_fraction(true);
+    body.extend(vec![
         s_assign("__dot", e_call("strrpos", vec![e_var("s"), e_str(".")])),
         s_if(
             e_binop(e_binop(e_binop(e_var("__dot"), BinOp::StrictNotEq, e_bool(false)), BinOp::And, e_binop(e_var("__dot"), BinOp::GtEq, e_int(3))), BinOp::And, e_binop(e_call("substr", vec![e_var("s"), e_binop(e_var("__dot"), BinOp::Sub, e_int(3)), e_int(1)]), BinOp::StrictEq, e_str(":"))),
@@ -3140,7 +3214,8 @@ pub(super) fn strip_micros() -> Vec<Stmt> {
             None,
         ),
         s_return(e_binop(e_var("s"), BinOp::Concat, e_str(""))),
-    ]
+    ]);
+    body
 }
 
 /// Reproduces `STRIP_MODIFY_MICROS_SRC`.

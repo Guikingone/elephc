@@ -8,7 +8,7 @@
 //! - Heap/tagged fixtures cover result ownership, nullable callbacks and exceptions.
 //! - Explicit profiles distinguish PHP 8.5 mode fallback from PHP 8.6 validation.
 
-use crate::support::{compile_and_run_tagged, compile_and_run_with_heap_debug, compile_and_run_with_php_version};
+use crate::support::{compile_and_run_tagged, compile_and_run_with_heap_debug, compile_and_run_with_php_version, with_eval};
 use elephc::php_version::PhpVersion;
 
 /// Asserts native output, complete managed-heap cleanup and tagged-null equivalence.
@@ -186,6 +186,8 @@ eval($code);
 /// PHP 8.6 validates modes even for empty arrays and null callbacks, on AOT and eval paths.
 #[test]
 fn test_array_filter_php86_unknown_modes_throw_aot_and_eval() {
+    // The fixture evals a computed string, which only the linked interpreter can run.
+    let _eval = with_eval();
     let source = r#"<?php
 foreach ([-1, 3, 9] as $mode) {
     try { array_filter([], null, $mode); echo "bad"; }

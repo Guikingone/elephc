@@ -136,6 +136,7 @@ pub mod getopt;
 pub mod gmdate;
 pub mod gmmktime;
 pub mod header;
+pub mod header_register_callback;
 pub mod header_remove;
 pub mod headers_list;
 pub mod headers_sent;

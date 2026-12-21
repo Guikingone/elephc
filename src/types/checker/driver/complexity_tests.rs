@@ -68,6 +68,8 @@ fn guarded_calls(count: usize) -> String {
 /// number of builds is bounded by the restart rounds and independent of the program size.
 #[test]
 fn exception_analysis_builds_do_not_grow_with_the_program() {
+    // The debug-build gate runs the reference restart next to the active one: count one check.
+    crate::types::checker::force_off_this_thread();
     let builds = |source: &str| {
         crate::optimize::CHECKER_EXCEPTION_ANALYSIS_BUILDS.with(|count| count.set(0));
         assert!(check(source), "fixture must type-check");
@@ -81,7 +83,7 @@ fn exception_analysis_builds_do_not_grow_with_the_program() {
 }
 
 /// With the gate requested, the checker runs the reference full restart next to the active
-/// strategy and compares the two complete results; today both are the full restart.
+/// strategy (the warm restart) and compares the two complete results.
 #[test]
 fn identity_gate_compares_the_active_strategy_with_the_full_restart() {
     crate::types::checker::force_on_this_thread();

@@ -141,7 +141,22 @@ mod tests {
     #[test]
     fn borrowed_numeric_consumers_keep_the_read_only_call_contract() {
         let allowed = ["__rt_mixed_unbox", "__rt_mixed_cast_int", "__rt_mixed_cast_float",
-            "__rt_mixed_from_value", "__rt_mixed_str_operand_is_float"];
+            "__rt_mixed_from_value", "__rt_mixed_str_operand_is_float",
+            // Audited: reads the operand tags to name the types, releases only the pins the caller
+            // handed it (`_pinned` form, its own references) and throws the
+            // TypeError; it never retains, stores or releases an operand.
+            "__rt_throw_unsupported_operands_by_code",
+            "__rt_throw_unsupported_operands_by_code_pinned",
+            // Audited read-only: `__rt_cstr` copies the bounded bytes into scratch and
+            // `__rt_php_num_scan` classifies that copy.
+            "__rt_cstr", "__rt_php_num_scan",
+            // Audited: the non-numeric string warning runs the user's error handler, which may
+            // drop the owner of either operand. Before it runs the body pins both boxes with
+            // `__rt_incref` (a headerless stack cell is outside the heap, so incref and
+            // `__rt_decref_mixed` skip it) and releases the pins before returning, so the
+            // casts read the pinned boxes, never a freed owner.
+            "__rt_incref", "__rt_decref_mixed",
+            "__rt_numeric_site_resolve", "__rt_arith_scan_warn", "__rt_diag_warning"];
         for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
             let target = Target::parse(name).unwrap();
             for pic in [false, true] {

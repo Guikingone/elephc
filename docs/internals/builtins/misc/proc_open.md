@@ -45,7 +45,11 @@ function proc_open(array|string $command, array $descriptor_spec, mixed &$pipes,
 
 ## Eval interpreter (magician)
 
-_Not callable from eval'd code - the magician interpreter has no entry for this builtin._
+- **Declaration**: [`crates/elephc-magician/src/interpreter/builtins/filesystem/proc_open.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-magician/src/interpreter/builtins/filesystem/proc_open.rs) (`eval_builtin!`)
+- **Execution**: Magician interpreter adapter.
+- **Adapter reason**: `by-reference-or-lvalue`.
+- **Dispatch hooks**: `values`
+- **By-reference parameters**: `$pipes`.
 
 ## Cross-references
 

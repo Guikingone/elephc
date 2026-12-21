@@ -1856,6 +1856,7 @@ mod tests {
         "call_user_func_array",
         "forward_static_call",
         "forward_static_call_array",
+        "header_register_callback",
         "iterator_apply",
         "mb_ereg_replace_callback",
         "ob_start",

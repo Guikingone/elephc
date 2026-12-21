@@ -927,7 +927,7 @@ mod tests {
         );
         let asm = data.emit(Target::new(Platform::MacOS, Arch::AArch64));
 
-        assert!(asm.contains(&format!(".globl {}\n{}:\n", descriptor, descriptor)));
+        assert!(asm.contains(&format!(".p2align 3\n{}:\n", descriptor)));
         assert!(asm.contains("    .quad _call_entry\n"));
         assert!(asm.contains(".ascii \"Box::call\"\n"));
         assert!(asm.contains(".ascii \"fallback\"\n"));
@@ -969,7 +969,7 @@ mod tests {
         );
         let asm = data.emit(Target::new(Platform::MacOS, Arch::AArch64));
 
-        assert!(asm.contains(&format!(".globl {}\n{}:\n", descriptor, descriptor)));
+        assert!(asm.contains(&format!(".p2align 3\n{}:\n", descriptor)));
         assert!(asm.contains("    .quad _call_entry\n"));
         assert!(asm.contains("    .quad _call_invoker\n"));
     }

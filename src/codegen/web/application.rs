@@ -15,6 +15,7 @@ use crate::codegen_support::runtime::CleanupScope as Scope;
 
 mod resources;
 mod ambient;
+mod ctx_reset;
 mod shutdown;
 mod roots;
 
@@ -52,6 +53,11 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     emitter.label_global(&begin);
     abi::emit_frame_prologue(emitter, RESET_FRAME_SIZE);
     abi::emit_call_label(emitter, "__rt_web_ambient_reset");
+    ctx_reset::emit(emitter, module, data);
+    // -- arm the fatal-error hook for this request: a fatal now ends the request, not the worker --
+    let fatal_entry = crate::names::function_symbol(crate::web_prelude::application::FATAL);
+    abi::emit_symbol_address(emitter, abi::int_result_reg(emitter), &fatal_entry);
+    abi::emit_store_reg_to_symbol(emitter, abi::int_result_reg(emitter), "_web_fatal_unwind_slot", 0);
     // -- every request starts at the startup include_path, max_execution_time and assertion
     // directives, as the mbstring settings below do; an application lifecycle never arms the
     // time limit's timer --
@@ -92,6 +98,8 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     let end = emitter.target.extern_symbol("elephc_web_application_request_end");
     emitter.label_global(&end);
     abi::emit_frame_prologue(emitter, 64);
+    // -- the request is over: a fatal error from here on (worker shutdown) ends the process --
+    abi::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0);
     let cleanup = Scope { arm: 0, x86: 16 };
     cleanup.begin(emitter);
     cleanup.call(emitter, "__rt_ob_flush_all", false);

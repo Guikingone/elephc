@@ -549,7 +549,7 @@ echo count(setFloatMetadata($argc / 4.0));
         let lines = assembly.lines().collect::<Vec<_>>();
         for (helper, tag) in [
             ("__rt_array_push_int", 2), ("__rt_array_push_int", 3),
-            ("__rt_array_push_int", 10), ("__rt_array_set_int", 2),
+            ("__rt_array_set_int", 2),
         ] {
             let stamp = format!("__rt_array_stamp_{tag}");
             assert!(lines.iter().enumerate().any(|(index, line)| {
@@ -557,6 +557,10 @@ echo count(setFloatMetadata($argc / 4.0));
                     .any(|line| line.contains(&stamp))
             }), "{name}: missing tag {tag} after {helper}");
         }
+        // A callable appended to an untyped array is a refcounted boxed element, not a raw word:
+        // it goes through the refcounted push (which owns the retain) instead of the int push,
+        // so there is no tag-10 word stamp to check. Heap-debug clean, called back at php parity.
+        assert!(assembly.contains("__rt_array_push_refcounted"), "{name}: callable append pushes a refcounted element");
     }
 }
 

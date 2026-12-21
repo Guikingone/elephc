@@ -118,6 +118,7 @@ pub fn emit_memory_fatal_report(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_stdout_write");                                // write the {main} frame index
     write_symbol_aarch64(emitter, "_uncaught_exc_main", 7);                     // " {main}"
     write_symbol_aarch64(emitter, "_uncaught_exc_nl", 1);                       // terminating newline
+    abi::emit_fatal_unwind_hook(emitter);                                       // an application worker answers the request instead of dying
     emitter.instruction(&format!("mov x0, #{}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status
     emitter.instruction("bl __rt_run_exit_hook");                               // shut hosted PHP extensions down (RSHUTDOWN, MSHUTDOWN)
     emitter.instruction(&format!("mov x0, #{}", UNCAUGHT_EXIT_STATUS));         // PHP exits 255 on a fatal error
@@ -209,6 +210,7 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_stdout_write");                              // write the {main} frame index
     write_symbol_x86_64(emitter, "_uncaught_exc_main", 7);                      // " {main}"
     write_symbol_x86_64(emitter, "_uncaught_exc_nl", 1);                        // terminating newline
+    abi::emit_fatal_unwind_hook(emitter);                                       // an application worker answers the request instead of dying
     emitter.instruction(&format!("mov edi, {}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status
     emitter.instruction("call __rt_run_exit_hook");                             // shut hosted PHP extensions down (RSHUTDOWN, MSHUTDOWN)
     emitter.instruction(&format!("mov edi, {}", UNCAUGHT_EXIT_STATUS));         // PHP exits 255 on a fatal error

@@ -6,7 +6,7 @@ description: "Computes the difference of arrays with additional index check, com
 ## array_udiff_assoc()
 
 ```php
-function array_udiff_assoc(mixed $array, mixed $array2, mixed $value_compare_func): array
+function array_udiff_assoc(mixed $array, mixed $array2, mixed $value_compare_func, ...$rest): array
 ```
 
 Computes the difference of arrays with additional index check, comparing data by a callback function.
@@ -15,6 +15,7 @@ Computes the difference of arrays with additional index check, comparing data by
 - `$array` (`mixed`)
 - `$array2` (`mixed`)
 - `$value_compare_func` (`mixed`)
+- `...$rest` - variadic: collects excess arguments into `$rest`.
 
 **Returns**: `array`
 

@@ -41,22 +41,23 @@ pub fn emit_decref_object(emitter: &mut Emitter) {
     // -- heap range check: x0 >= _heap_buf --
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
     emitter.instruction("sub x10, x0, x9");                                     // unsigned offset; below-base values wrap above the extent
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_off");
-    emitter.instruction("ldr x9, [x9]");                                        // load the current live arena extent
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_off", 0);                     // load the current live arena extent
     emitter.instruction("cmp x10, x9");                                         // is the pointer outside the live heap window?
     emitter.instruction("b.hs __rt_decref_object_skip");                        // non-heap pointers need no ownership update
 
     // -- debug mode: reject decref on freed storage --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_debug_enabled");
-    emitter.instruction("ldr x9, [x9]");                                        // load the heap-debug enabled flag
-    emitter.instruction("cbz x9, __rt_decref_object_checked");                  // skip debug validation when heap-debug mode is disabled
-    emitter.instruction("str x30, [sp, #-16]!");                                // preserve the caller return address before nested validation
-    emitter.instruction("bl __rt_heap_debug_check_live");                       // ensure the object block still has a live refcount
-    emitter.instruction("ldr x30, [sp], #16");                                  // restore the caller return address after validation
+    if emitter.heap_debug_checks {
+        crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_debug_enabled", 0);       // load the heap-debug enabled flag
+        emitter.instruction("cbz x9, __rt_decref_object_checked");              // skip debug validation when heap-debug mode is disabled
+        emitter.instruction("str x30, [sp, #-16]!");                            // preserve the caller return address before nested validation
+        emitter.instruction("bl __rt_heap_debug_check_live");                   // ensure the object block still has a live refcount
+        emitter.instruction("ldr x30, [sp], #16");                              // restore the caller return address after validation
+    }
     emitter.label("__rt_decref_object_checked");
 
     // -- decrement refcount and check for zero --
     emitter.instruction("ldr w9, [x0, #-12]");                                  // load 32-bit refcount from the uniform heap header
+    emitter.instruction("tbnz w9, #30, __rt_decref_object_skip");               // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("subs w9, w9, #1");                                     // decrement refcount, set flags
     emitter.instruction("str w9, [x0, #-12]");                                  // store decremented refcount
     emitter.instruction("b.eq __rt_decref_object_free");                        // zero refcount means the object can be freed immediately
@@ -111,6 +112,8 @@ fn emit_decref_object_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.label("__rt_decref_object_counted");
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the 32-bit object refcount from the uniform heap header
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+    emitter.instruction("jnz __rt_decref_object_skip");                         // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("sub r10d, 1");                                         // decrement the object refcount for the releasing x86_64 owner
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // store the decremented object refcount back into the uniform heap header
     emitter.instruction("jz __rt_decref_object_free");                          // zero refcount means the object properties and storage can be released now

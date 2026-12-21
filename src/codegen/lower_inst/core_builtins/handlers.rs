@@ -84,6 +84,7 @@ pub(super) fn lower_set_error_handler(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {
+    super::super::runtime_functions::mark_request_state_dirty(ctx, 8);
     let callback = expect_operand(inst, 0)?;
     let descriptor = expect_operand(inst, 1)?;
     let mask = expect_operand(inst, 2)?;
@@ -128,6 +129,7 @@ pub(super) fn lower_set_exception_handler(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {
+    super::super::runtime_functions::mark_request_state_dirty(ctx, 16);
     let callback = expect_operand(inst, 0)?;
     let descriptor = expect_operand(inst, 1)?;
     allocate_previous_handler_node(
@@ -185,6 +187,7 @@ fn lower_get_handler_value(ctx: &mut FunctionContext<'_>, value_symbol: &str) {
 
 /// Restores the preceding AOT user error handler, if one was registered.
 pub(super) fn lower_restore_error_handler(ctx: &mut FunctionContext<'_>) -> Result<()> {
+    super::super::runtime_functions::mark_request_state_dirty(ctx, 8);
     abi::emit_call_label(ctx.emitter, "__rt_core_error_handler_pop");
     emit_bool_result(ctx, true);
     Ok(())
@@ -192,6 +195,7 @@ pub(super) fn lower_restore_error_handler(ctx: &mut FunctionContext<'_>) -> Resu
 
 /// Restores the preceding AOT uncaught-exception handler, if present.
 pub(super) fn lower_restore_exception_handler(ctx: &mut FunctionContext<'_>) -> Result<()> {
+    super::super::runtime_functions::mark_request_state_dirty(ctx, 16);
     abi::emit_call_label(ctx.emitter, "__rt_core_exception_handler_pop");
     emit_bool_result(ctx, true);
     Ok(())

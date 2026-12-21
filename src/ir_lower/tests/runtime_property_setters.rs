@@ -292,9 +292,17 @@ writeUnknownMixedProperty(new LiteralWriteOther(), 'unrelatedWriteSlot');
             let helper_body = assembly.split_once(&format!("{helper_symbol}:\n")).unwrap().1;
             helper_body.split("\n.globl ").next().unwrap()
         };
-        assert!(scope.contains("mixed_dyn_prop_set_chosen_"), "{target}: preserve matching slot dispatch");
-        assert_eq!(scope.contains("mixed_dyn_prop_set_unrelatedWriteSlot_"), dynamic,
-            "{target}: only computed names need unrelated declared candidates");
+        if dynamic {
+            // A computed name searches the program's sorted declared-slot row table (one binary
+            // search for every candidate) instead of carrying one ladder arm per declared slot.
+            assert!(scope.contains("dyn_row_search"), "{target}: computed names search the slot table");
+            assert!(!scope.contains("mixed_dyn_prop_set_chosen_"),
+                "{target}: the shared helper carries no per-slot ladder arm");
+        } else {
+            assert!(scope.contains("mixed_dyn_prop_set_chosen_"), "{target}: preserve matching slot dispatch");
+            assert!(!scope.contains("mixed_dyn_prop_set_unrelatedWriteSlot_"),
+                "{target}: a literal name prunes unrelated declared candidates");
+        }
     }
 }
 
