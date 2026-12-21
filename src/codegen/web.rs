@@ -341,10 +341,6 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     // reached a top-level local.
     super::enum_singletons::emit_enum_slot_resets(emitter, module);
 
-    // Every root of the previous request is released above, so an object that only a
-    // reference cycle keeps alive is garbage. PHP destructs it at request shutdown; a
-    // collection here runs its destructor (a PDO connection closes) before the arena
-    // wipe, instead of leaking its native resources into the next request.
     // A shutdown function registered after the request's run (by a destructor) never runs, as in
     // php-src; drop its owners while their destructors can still run, and rearm the queue.
     abi::emit_call_label(emitter, "__rt_shutdown_release");
@@ -352,8 +348,8 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     // The handler epilogue does so inside the request; this is the backstop for the paths that
     // skip it.
     abi::emit_call_label(emitter, "__rt_tick_release");
-    emitter.comment("collect the previous request's cycles so their destructors run");
-    abi::emit_call_label(emitter, "__rt_gc_collect_cycles_explicit");
+    // php_request_shutdown runs no cycle collection: the handler epilogue already destructed every
+    // object (`emit_shutdown_destructor_order`), and the heap is discarded below without a walk.
 
     emit_request_scoped_flag_resets(emitter);
     emit_define_flag_resets(emitter, module, data);
