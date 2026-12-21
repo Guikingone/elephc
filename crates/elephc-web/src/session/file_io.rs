@@ -1191,4 +1191,19 @@ mod tests {
             elephc_web_session_reset();
         }
     }
+
+    /// Regression (L5): the non-blocking lock reports contention at once instead of waiting
+    /// for the holder, and succeeds on a free file.
+    #[test]
+    fn try_lock_exclusive_does_not_wait_for_a_holder() {
+        use std::os::unix::io::AsRawFd;
+        let path = std::env::temp_dir().join(format!("elephc_trylock_{}", std::process::id()));
+        let holder = std::fs::File::create(&path).unwrap();
+        let other = std::fs::File::open(&path).unwrap();
+        assert!(try_lock_exclusive(holder.as_raw_fd()));
+        assert!(!try_lock_exclusive(other.as_raw_fd()), "a held lock must not be waited for");
+        drop(holder);
+        assert!(try_lock_exclusive(other.as_raw_fd()));
+        let _ = std::fs::remove_file(&path);
+    }
 }
