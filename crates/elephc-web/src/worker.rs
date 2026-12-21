@@ -237,6 +237,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                 std::process::exit(1);
             }
         };
+        crate::worker_ready::mark_self_ready();
         let (recycle, mut recycle_requested) = watch::channel(false);
         let mut shutdown_tick = tokio::time::interval(Duration::from_millis(50));
         let mut connections = Vec::new();
