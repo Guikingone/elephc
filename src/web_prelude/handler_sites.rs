@@ -28,7 +28,7 @@ use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
 use crate::parser::ast::{BinOp, ClassProperty, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr, Visibility};
 use crate::synthetic_class::{
-    class, closure, e_array, e_binop, e_concat, e_concat_all, e_method_call, e_not, e_null_coalesce, e_static_call, e_prop, e_this, s_prop_assign, s_static, e_array_assoc, e_call, e_closure_call, e_expr_call, e_instance_of, e_int, e_new_fq,
+    class, closure, e_array, e_binop, e_concat, e_concat_all, e_method_call, e_not, e_null_coalesce, e_static_call, e_this, s_prop_assign, s_static, e_array_assoc, e_call, e_closure_call, e_expr_call, e_instance_of, e_int, e_new_fq,
     e_null, e_spread, e_static_prop, e_str, e_var, function, s_array_assign, s_assign, s_expr, s_foreach, s_if,
     s_return, s_static_prop_assign, s_throw, t_array, t_class, t_nullable,
 };
@@ -444,7 +444,7 @@ fn request_state_resets(writes: &StateWrites, owner: Option<&Owner>, index: &Dep
                 // A typed property with no default starts uninitialized, and a readonly one cannot
                 // be assigned twice: `unset` is the only way back to that state.
                 (None, Some(_), _) | (_, _, true) => {
-                    removals.push(s_expr(e_call("unset", vec![e_prop(e_var(SELF_LOCAL), name)])));
+                    removals.push(s_expr(e_call(RESET_PROPERTY, vec![e_var(SELF_LOCAL), e_str(name)])));
                 }
                 (Some(default), _, false) => resets.push(s_prop_assign(e_this(), name, default.clone())),
                 (None, None, false) => resets.push(s_prop_assign(e_this(), name, e_null())),
@@ -567,12 +567,27 @@ pub(crate) fn support(sites: &[Site], handler_class: &str) -> (Vec<Stmt>, Vec<St
         ));
     }
     rebuild_body.push(s_return(e_null()));
-    let mut all = vec![sites_class.build()];
+    let mut all = vec![sites_class.build(), reset_property_function()];
     if cfg!(debug_assertions) {
         all.push(freshness_check_function());
     }
     all.extend(declarations);
     (all, rebuild_body)
+}
+
+/// Internal function the rebuild factories call to empty a property a runtime cached from the
+/// previous request. Its call is lowered to `unset($object->name)` without php's readonly refusal
+/// (`lower_web_reset_property`), so the body here is never the one that runs.
+const RESET_PROPERTY: &str = "__elephc_web_reset_property";
+
+/// Declares [`RESET_PROPERTY`] so the checker and name resolution know the call.
+fn reset_property_function() -> Stmt {
+    function(RESET_PROPERTY)
+        .param("object", crate::synthetic_class::t_mixed())
+        .param("property", TypeExpr::Str)
+        .returns(TypeExpr::Void)
+        .body(vec![])
+        .build()
 }
 
 /// Global function the debug and test builds call for every request-dependent argument.

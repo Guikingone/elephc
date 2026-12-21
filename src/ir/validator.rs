@@ -884,7 +884,7 @@ fn validate_instruction_immediate(
             )
         }),
         PropUnset => require_immediate(inst_id, inst, "property name or initializer physical slot", |imm| {
-            matches!(imm, Imm::Data(_) | Imm::PropertyRef { .. })
+            matches!(imm, Imm::Data(_) | Imm::PropertyRef { .. } | Imm::PropUnsetUnchecked(_))
         }),
         StrAppend | LoadLocal | StoreLocal | UnsetLocal | ZeroLocalSlot | LoadRefCell | LoadLocalRefCellPtr
         | LoadRefCellValue | StoreRefCell
