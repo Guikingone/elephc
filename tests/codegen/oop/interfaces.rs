@@ -1328,3 +1328,21 @@ setNew($m); echo $m->extra, "\n";
 "####);
     assert_eq!(out, "7\nTypeError: Cannot assign string to property MC::$n of type int\nError: Cannot modify readonly property MC::$ro\nError: Cannot access private property MC::$hidden\nE: Creation of dynamic property MC::$extra is deprecated\n5\n");
 }
+
+/// `unset($o->missing)` calls only `__unset`; it must not consult `__isset` first (php-src).
+#[test]
+fn test_unset_undefined_property_does_not_call_isset_magic() {
+    let out = compile_and_run(r#"<?php
+class A {
+    public $d = "init";
+    function __isset($n) { echo "isset $n\n"; return true; }
+    function __unset($n) { echo "unset $n\n"; }
+}
+$a = new A;
+unset($a->nope);
+unset($a->d);
+var_dump(property_exists($a, 'd'));
+echo "ok\n";
+"#);
+    assert_eq!(out, "unset nope\nbool(true)\nok\n");
+}
