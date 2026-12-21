@@ -415,22 +415,25 @@ pub(crate) const UNSER_TYPE_GIVEN_SUFFIX: &str = " given";
 /// Prefix of PHP's typed-property hydration TypeError
 /// (`Cannot assign <value> to property C::$p of type <T>`), shared by every rejected slot.
 pub(crate) const UNSER_PROPERTY_ASSIGN_PREFIX: &str = "Cannot assign ";
-/// Fatal error message when a `printf`-family conversion requests a field width outside
-/// PHP's accepted range. PHP raises `ValueError: Width must be between 0 and 2147483647`;
-/// elephc has no catchable-error path inside `__rt_sprintf`, so it reports the same text
-/// as a controlled fatal instead of writing past the conversion buffer.
-pub(crate) const SPRINTF_WIDTH_MSG: &str =
-    "Fatal error: Uncaught ValueError: Width must be between 0 and 2147483647\n";
-/// Fatal error message when a `printf`-family format string consumes more arguments than
-/// were supplied. PHP raises `ArgumentCountError`; elephc reports the same class of error
-/// as a controlled fatal because the alternative is reading past the pushed argument records.
-pub(crate) const SPRINTF_ARGCOUNT_MSG: &str =
-    "Fatal error: Uncaught ArgumentCountError: sprintf(): too few arguments\n";
-/// Fatal error message when a `printf`-family format string uses a conversion character
-/// PHP does not define. The runtime never forwards an unrecognized conversion to libc
-/// `snprintf` (that would expose `%n` and friends), so it reports PHP's `ValueError` instead.
-pub(crate) const SPRINTF_UNKNOWN_SPEC_MSG: &str =
-    "Fatal error: Uncaught ValueError: Unknown format specifier\n";
+/// `ValueError` message when a `printf`-family conversion requests a field width outside
+/// PHP's accepted range (`__rt_sprintf` throws it with this static text).
+pub(crate) const SPRINTF_WIDTH_MSG: &str = "Width must be between 0 and 2147483647";
+/// `ValueError` message for a `printf`-family argument number of zero or `INT_MAX` and above.
+pub(crate) const SPRINTF_ARGNUM_MSG: &str =
+    "Argument number specifier must be greater than zero and less than 2147483647";
+/// Text between the two counts of the `ArgumentCountError` a `printf`-family call raises when the
+/// format consumes more arguments than were supplied (`N arguments are required, M given`).
+pub(crate) const SPRINTF_ARGC_MID_MSG: &str = " arguments are required, ";
+/// Closing text shared by both `printf`-family missing-argument messages.
+pub(crate) const SPRINTF_GIVEN_MSG: &str = " given";
+/// Opening text of the `ValueError` the `v*printf()` family raises for a short arguments array.
+pub(crate) const SPRINTF_VARR_PRE_MSG: &str = "The arguments array must contain ";
+/// Text between the two counts of that `ValueError` (`N items, M given`).
+pub(crate) const SPRINTF_VARR_MID_MSG: &str = " items, ";
+/// Opening text of the `ValueError` for a conversion character PHP does not define; the runtime
+/// appends the character and a closing quote. The character is never forwarded to libc
+/// `snprintf`, which would expose `%n` and friends.
+pub(crate) const SPRINTF_UNKNOWN_PRE_MSG: &str = "Unknown format specifier \"";
 /// Notice emitted before retrying tempnam in the system temporary directory.
 pub(crate) const TEMPNAM_FALLBACK_NOTICE: &str =
     "Notice: tempnam(): file created in the system's temporary directory\n";

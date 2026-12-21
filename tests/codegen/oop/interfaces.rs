@@ -1328,3 +1328,40 @@ setNew($m); echo $m->extra, "\n";
 "####);
     assert_eq!(out, "7\nTypeError: Cannot assign string to property MC::$n of type int\nError: Cannot modify readonly property MC::$ro\nError: Cannot access private property MC::$hidden\nE: Creation of dynamic property MC::$extra is deprecated\n5\n");
 }
+
+/// `unset($o->missing)` calls only `__unset`; it must not consult `__isset` first (php-src).
+#[test]
+fn test_unset_undefined_property_does_not_call_isset_magic() {
+    let out = compile_and_run(r#"<?php
+class A {
+    public $d = "init";
+    function __isset($n) { echo "isset $n\n"; return true; }
+    function __unset($n) { echo "unset $n\n"; }
+}
+$a = new A;
+unset($a->nope);
+unset($a->d);
+var_dump(property_exists($a, 'd'));
+echo "ok\n";
+"#);
+    assert_eq!(out, "unset nope\nbool(true)\nok\n");
+}
+
+/// After `unset()` of a declared property, `isset()` of it consults `__isset` (php's lazy idiom),
+/// even when the class declares neither `__get` nor `__set`.
+#[test]
+fn test_isset_after_unset_of_declared_property_calls_isset_magic() {
+    let out = compile_and_run(r#"<?php
+class A {
+    public $d = "init";
+    function __isset($n) { echo "isset $n\n"; return true; }
+}
+$a = new A;
+var_dump(isset($a->d));
+unset($a->d);
+var_dump(isset($a->d));
+$a->d = 3;
+var_dump(isset($a->d));
+"#);
+    assert_eq!(out, "bool(true)\nisset d\nbool(true)\nbool(true)\n");
+}

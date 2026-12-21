@@ -1303,10 +1303,26 @@ fn lower_hash_or_magic_unset(
     };
     let object = &receiver_expr;
     let name = Expr::new(ExprKind::StringLiteral(property.to_string()), expr.span);
-    let probed = super::property_access::lower_dynamic_property_fetch(
-        ctx, object, &name, PropertyFetchMode::Isset, expr,
+    // The object's own accessible storage answers, so a class declaring `__isset` is never asked
+    // it: php consults only `__unset` for a name the object does not hold. `get_object_vars()`
+    // runs in the unsetting scope, which is the visibility rule `unset` itself applies, and it
+    // sees dynamic properties that `property_exists()` does not report.
+    let fqn = |name: &str| crate::names::Name::from_parts(
+        crate::names::NameKind::FullyQualified,
+        vec![name.to_string()],
     );
-    let present = super::lazy_isset::probe_value_is_set(ctx, probed, expr);
+    let vars_call = Expr::new(
+        ExprKind::FunctionCall { name: fqn("get_object_vars"), args: vec![object.clone()] },
+        expr.span,
+    );
+    let present_call = Expr::new(
+        ExprKind::FunctionCall {
+            name: fqn("array_key_exists"),
+            args: vec![name.clone(), vars_call],
+        },
+        expr.span,
+    );
+    let present = lower_expr(ctx, &present_call);
     let remove = ctx.builder.create_named_block("unset.hash_or_magic.remove", Vec::new());
     let magic = ctx.builder.create_named_block("unset.hash_or_magic.magic", Vec::new());
     let merge = ctx.builder.create_named_block("unset.hash_or_magic.merge", Vec::new());

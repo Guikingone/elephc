@@ -26,9 +26,7 @@
 
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
-use crate::codegen_support::runtime::data::{
-    SPRINTF_ARGCOUNT_MSG, SPRINTF_UNKNOWN_SPEC_MSG, SPRINTF_WIDTH_MSG,
-};
+use super::sprintf_error::emit_error_exits_x86_64;
 
 use super::sprintf::CONV_SCRATCH_CAP;
 
@@ -80,6 +78,8 @@ pub(super) fn emit_sprintf_linux_x86_64(emitter: &mut Emitter) {
     //   [rbp-704]            = result bytes preserved while moving to a larger allocation
     //   [rbp-712]            = conversion-body pointer preserved across a capacity check
     //   [rbp-720]            = conversion-body length preserved across a capacity check
+    //   [rbp-728]            = largest missing argument number (0 = none missing)
+    //   [rbp-736]            = caller mode: 0 sprintf/printf, 1 v*printf family, 2 fprintf
 
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish a stable frame base for every local slot
@@ -96,6 +96,9 @@ pub(super) fn emit_sprintf_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 64], rdi");                       // remember how many records the caller pushed
     emitter.instruction("mov QWORD PTR [rbp - 680], rsi");                      // preserve optional eval context for Stringable dispatch
     emitter.instruction("mov QWORD PTR [rbp - 688], 0");                        // no formatter-owned temporary string is live
+    emitter.instruction("and ecx, 3");                                          // caller mode, masked so a stray register value cannot select a bad message
+    emitter.instruction("mov QWORD PTR [rbp - 736], rcx");                      // keep the caller mode for the missing-argument message
+    emitter.instruction("mov QWORD PTR [rbp - 728], 0");                        // no argument is missing yet
     abi::emit_symbol_address(emitter, "r10", "_concat_off");
     emitter.instruction("mov r11, QWORD PTR [r10]");                            // current concat-buffer write offset
     abi::emit_symbol_address(emitter, "rcx", "_concat_buf");
@@ -162,6 +165,8 @@ pub(super) fn emit_sprintf_linux_x86_64(emitter: &mut Emitter) {
     // DONE: publish the result and discard the caller's argument records
     // ================================================================
     emitter.label("__rt_sprintf_done_x64");
+    emitter.instruction("cmp QWORD PTR [rbp - 728], 0");                        // did the scan meet an argument the caller did not supply?
+    emitter.instruction("jne __rt_sprintf_missing_x64");                        // yes → throw instead of returning a result
     emitter.instruction("mov rax, QWORD PTR [rbp - 48]");                       // result pointer inside the concat buffer
     emitter.instruction("mov rdx, rbx");                                        // current write cursor
     emitter.instruction("sub rdx, rax");                                        // result byte length
@@ -246,6 +251,11 @@ fn emit_spec_parser(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_sprintf_flags_x64");                           // no → not an argument number
     emitter.instruction("cmp r8b, 36");                                         // is the byte after the digits '$'?
     emitter.instruction("jne __rt_sprintf_flags_x64");                          // no → those digits are the field width
+    emitter.instruction("test r10, r10");                                       // argument number 0 is not a valid specifier
+    emitter.instruction("jz __rt_sprintf_nfatal_x64");                          // reject argument number 0
+    emitter.instruction("mov r9d, 0x7fffffff");                                 // INT_MAX
+    emitter.instruction("cmp r10, r9");                                         // argument number below INT_MAX?
+    emitter.instruction("jae __rt_sprintf_nfatal_x64");                         // INT_MAX and above is not a valid specifier
     emitter.instruction("mov QWORD PTR [rbp - 112], r10");                      // commit the explicit argument number
     emitter.instruction("lea r12, [rsi + 1]");                                  // consume the digits and the '$'
     emitter.instruction("lea r13, [rdi - 1]");                                  // account for the consumed '$'
@@ -353,12 +363,22 @@ fn emit_argument_fetch(emitter: &mut Emitter) {
     emitter.instruction("add r14, 1");                                          // advance the sequential cursor
     emitter.label("__rt_sprintf_arg_have_x64");
     emitter.instruction("cmp r9, QWORD PTR [rbp - 64]");                        // is the index within the supplied records?
-    emitter.instruction("jae __rt_sprintf_afatal_x64");                         // no → controlled fatal instead of a stack read
+    emitter.instruction("jae __rt_sprintf_argmissing_x64");                     // no → remember it and keep scanning, as php does, instead of reading the stack
     emitter.instruction("shl r9, 4");                                           // records are 16 bytes each
     emitter.instruction("lea r9, [r15 + r9]");                                  // address of the selected record
     emitter.instruction("mov r10, QWORD PTR [r9]");                             // record payload word
     emitter.instruction("mov r11, QWORD PTR [r9 + 8]");                         // record tag word (tag | length << 8)
     emitter.instruction("movzx r8d, BYTE PTR [rbp - 104]");                     // reload the conversion character
+    emitter.instruction("jmp __rt_sprintf_dispatch_x64");                       // convert the fetched argument
+
+    // -- a missing argument skips its conversion; the error reports the largest missing number --
+    emitter.label("__rt_sprintf_argmissing_x64");
+    emitter.instruction("add r9, 1");                                           // 1-based number of the missing argument
+    emitter.instruction("cmp r9, QWORD PTR [rbp - 728]");                       // is this the largest missing number so far?
+    emitter.instruction("jbe __rt_sprintf_loop_x64");                           // no → keep the recorded maximum and scan on
+    emitter.instruction("mov QWORD PTR [rbp - 728], r9");                       // record the new maximum
+    emitter.instruction("jmp __rt_sprintf_loop_x64");                           // skip this conversion and continue scanning
+    emitter.label("__rt_sprintf_dispatch_x64");
 }
 
 /// Emits the x86_64 conversion dispatch. Only the conversion characters PHP defines are
@@ -983,20 +1003,9 @@ fn emit_ensure_capacity(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // resume the pending literal or conversion write
 }
 
-/// Emits the three x86_64 controlled-fatal exits: out-of-range width, too few arguments,
-/// and an unknown conversion character. Each writes a PHP-shaped diagnostic to stderr and
-/// exits with PHP's fatal-error status (255). A result larger than the concat arena is no
-/// longer among them: it grows onto the heap through `__rt_sprintf_ensure_capacity_x64`.
+/// Emits the x86_64 throw exits (width, argument number, unknown conversion, missing
+/// arguments) from `sprintf_error.rs`. A result larger than the concat arena is not among them:
+/// it grows onto the heap through `__rt_sprintf_ensure_capacity_x64`.
 fn emit_fatal_paths(emitter: &mut Emitter) {
-    emit_fatal(emitter, "__rt_sprintf_wfatal_x64", "_sprintf_width_msg", SPRINTF_WIDTH_MSG.len());
-    emit_fatal(emitter, "__rt_sprintf_afatal_x64", "_sprintf_argcount_msg", SPRINTF_ARGCOUNT_MSG.len());
-    emit_fatal(emitter, "__rt_sprintf_sfatal_x64", "_sprintf_unknown_spec_msg", SPRINTF_UNKNOWN_SPEC_MSG.len());
-}
-
-/// Emits one x86_64 fatal exit block: write `len` bytes of `symbol` to stderr with the
-/// Linux `write` syscall, then exit with status 255 (PHP's fatal-error status).
-fn emit_fatal(emitter: &mut Emitter, label: &str, symbol: &str, len: usize) {
-    emitter.label(label);
-    abi::emit_fatal_write(emitter, &symbol, len);
-    abi::emit_exit(emitter, 255);                                               // PHP exits with 255 on a fatal error
+    emit_error_exits_x86_64(emitter);
 }

@@ -24,10 +24,10 @@ use super::{
     CLOSURE_CLASS_NAME, POSITIONAL_AFTER_NAMED_MSG, UNKNOWN_NAMED_PARAMETER_PREFIX,
     OB_WARN_BAD_CALLBACK_GENERIC,
     OB_WARN_BAD_CALLBACK_PREFIX, OB_WARN_BAD_CALLBACK_SUFFIX,
-    PHP_UNAME_MODE_LEN_MSG, PHP_UNAME_MODE_VALUE_MSG, SPRINTF_ARGCOUNT_MSG,
+    PHP_UNAME_MODE_LEN_MSG, PHP_UNAME_MODE_VALUE_MSG, SPRINTF_ARGC_MID_MSG, SPRINTF_ARGNUM_MSG, SPRINTF_GIVEN_MSG,
     SPRINTF_ARRAY_TO_STRING_WARNING, SPRINTF_OBJECT_NUMERIC_WARNING_PREFIX,
     SPRINTF_OBJECT_TO_FLOAT_WARNING_SUFFIX, SPRINTF_OBJECT_TO_INT_WARNING_SUFFIX,
-    SPRINTF_UNKNOWN_SPEC_MSG, SPRINTF_WIDTH_MSG,
+    SPRINTF_UNKNOWN_PRE_MSG, SPRINTF_VARR_MID_MSG, SPRINTF_VARR_PRE_MSG, SPRINTF_WIDTH_MSG,
     STR_REPEAT_TIMES_MSG, UNSER_ALLOWED_CLASSES_ENTRY_PREFIX,
     UNSER_ALLOWED_CLASSES_POLICY_PREFIX, UNSER_OBJECT_STRING_ERROR_PREFIX,
     UNSER_OBJECT_STRING_ERROR_SUFFIX, UNSER_OPTIONS_TYPE_PREFIX, UNSER_PROPERTY_ASSIGN_PREFIX,
@@ -1313,14 +1313,16 @@ pub(crate) fn emit_runtime_data_fixed(
         ".globl _sprintf_width_msg\n_sprintf_width_msg:\n    .ascii {:?}\n",
         SPRINTF_WIDTH_MSG
     ));
-    out.push_str(&format!(
-        ".globl _sprintf_argcount_msg\n_sprintf_argcount_msg:\n    .ascii {:?}\n",
-        SPRINTF_ARGCOUNT_MSG
-    ));
-    out.push_str(&format!(
-        ".globl _sprintf_unknown_spec_msg\n_sprintf_unknown_spec_msg:\n    .ascii {:?}\n",
-        SPRINTF_UNKNOWN_SPEC_MSG
-    ));
+    for (symbol, text) in [
+        ("_sprintf_argnum_msg", SPRINTF_ARGNUM_MSG),
+        ("_sprintf_argc_mid_msg", SPRINTF_ARGC_MID_MSG),
+        ("_sprintf_given_msg", SPRINTF_GIVEN_MSG),
+        ("_sprintf_varr_pre_msg", SPRINTF_VARR_PRE_MSG),
+        ("_sprintf_varr_mid_msg", SPRINTF_VARR_MID_MSG),
+        ("_sprintf_unknown_pre_msg", SPRINTF_UNKNOWN_PRE_MSG),
+    ] {
+        out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii {text:?}\n"));
+    }
     out.push_str(&format!(
         ".globl _iconv_strpos_offset_msg\n_iconv_strpos_offset_msg:\n    .ascii {:?}\n",
         ICONV_STRPOS_OFFSET_MSG

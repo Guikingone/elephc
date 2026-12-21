@@ -669,6 +669,7 @@ pub fn emit_hash_shift(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_hash_shift_head_val");                       // integer keys own no heap storage to free
     emitter.instruction("mov x0, x1");                                          // move the persisted head string-key pointer into the free register
     emitter.instruction("ldr w15, [x0, #-12]");                                 // load the key refcount from the heap header
+    emitter.instruction("tbnz w15, #30, __rt_hash_shift_head_val");             // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("subs w15, w15, #1");                                   // drop the old table's ownership of the head key
     emitter.instruction("str w15, [x0, #-12]");                                 // store the decremented key refcount
     emitter.instruction("b.ne __rt_hash_shift_head_val");                       // key still shared: keep it alive
@@ -789,6 +790,8 @@ fn emit_hash_shift_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("cmp r9d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // elephc-owned key?
     emitter.instruction("jne __rt_hash_shift_head_val");                        // skip foreign key pointers
     emitter.instruction("mov r9d, DWORD PTR [rax - 12]");                       // load the key refcount from the header
+    emitter.instruction("test r9d, 0x40000000");                                // is the key count saturated? (bit 30 set)
+    emitter.instruction("jnz __rt_hash_shift_head_val");                        // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub r9d, 1");                                          // drop the old table's ownership of the head key
     emitter.instruction("mov DWORD PTR [rax - 12], r9d");                       // store the decremented key refcount
     emitter.instruction("jnz __rt_hash_shift_head_val");                        // key still shared: keep it alive

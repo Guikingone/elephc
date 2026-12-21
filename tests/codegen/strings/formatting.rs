@@ -641,7 +641,7 @@ fn test_sprintf_result_larger_than_heap_reports_runtime_error() {
 #[test]
 fn test_sprintf_missing_argument_reports_runtime_error() {
     let err = compile_and_run_expect_failure(r#"<?php $f = "%s%s"; echo sprintf($f, "a");"#);
-    assert!(err.contains("too few arguments"), "{err}");
+    assert!(err.contains("ArgumentCountError: 3 arguments are required, 2 given"), "{err}");
 }
 
 /// Conversion characters PHP does not define must never be forwarded to libc `snprintf`
@@ -649,7 +649,7 @@ fn test_sprintf_missing_argument_reports_runtime_error() {
 #[test]
 fn test_sprintf_unknown_specifier_reports_runtime_error() {
     let err = compile_and_run_expect_failure(r#"<?php $f = "%n"; echo sprintf($f, 5);"#);
-    assert!(err.contains("Unknown format specifier"), "{err}");
+    assert!(err.contains("ValueError: Unknown format specifier \"n\""), "{err}");
 }
 
 /// `%b` renders binary, matching PHP's `sprintf("%b", 5)` → `101`. libc has no portable
@@ -1119,4 +1119,51 @@ echo strlen($bytes), "|", bin2hex(substr($bytes, -2)), "\n";
 "#,
     );
     assert_eq!(out, "50000|010203|4f50\n50000|abab\n");
+}
+
+/// Every `printf`-family error is a catchable Throwable with php's message: the missing-argument
+/// count covers the whole format (the largest missing number), `fprintf()` counts its stream and
+/// the `v*printf()` family raises a `ValueError` about the arguments array. Expected output is
+/// `php -n` 8.5's.
+#[test]
+fn test_printf_family_errors_are_catchable_with_php_messages() {
+    let out = compile_and_run(
+        r#"<?php
+$f = $argc > 0 ? "%d %d %d" : "";
+$h = $argc > 0 ? "%2\$d %5\$d" : "";
+$z = $argc > 0 ? "%0\$d" : "";
+$u = $argc > 0 ? "%y" : "";
+$w = $argc > 0 ? "%5000000000d" : "";
+$cases = [
+    fn() => sprintf($f, 1),
+    fn() => sprintf($h, 1),
+    fn() => printf("%d %d", 1),
+    fn() => fprintf(STDOUT, "%d %d", 1),
+    fn() => vsprintf($f, [1]),
+    fn() => vprintf("%d %d", [1]),
+    fn() => vfprintf(STDOUT, "%d %d", [1]),
+    fn() => sprintf($z, 1),
+    fn() => sprintf($u, 1),
+    fn() => sprintf($w, 1),
+];
+foreach ($cases as $case) {
+    try { $case(); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+echo sprintf("%s-%s", "a", "b"), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "ArgumentCountError: 4 arguments are required, 2 given\n\
+ArgumentCountError: 6 arguments are required, 2 given\n\
+ArgumentCountError: 3 arguments are required, 2 given\n\
+ArgumentCountError: 4 arguments are required, 3 given\n\
+ValueError: The arguments array must contain 3 items, 1 given\n\
+ValueError: The arguments array must contain 2 items, 1 given\n\
+ValueError: The arguments array must contain 2 items, 1 given\n\
+ValueError: Argument number specifier must be greater than zero and less than 2147483647\n\
+ValueError: Unknown format specifier \"y\"\n\
+ValueError: Width must be between 0 and 2147483647\n\
+a-b\n"
+    );
 }

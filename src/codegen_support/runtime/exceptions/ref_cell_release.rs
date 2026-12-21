@@ -34,6 +34,7 @@ pub fn emit_local_ref_cell_release(emitter: &mut Emitter) {
         Arch::AArch64 => {
             emitter.instruction("ldr w9, [x0, #-12]");                          // load the reference cell's current owner count
             emitter.instruction("cbz w9, __rt_local_ref_cell_release_return");  // ignore reentrant retirement of an already released cell
+            emitter.instruction("tbnz w9, #30, __rt_local_ref_cell_release_candidate"); // a saturated count (bit 30 set) is sticky: never decrement it
             emitter.instruction("subs w9, w9, #1");                             // retire this alias without releasing shared contents
             emitter.instruction("str w9, [x0, #-12]");                          // publish the remaining owner count
             emitter.instruction("b.ne __rt_local_ref_cell_release_candidate");  // other aliases still own the cell and its value
@@ -41,6 +42,8 @@ pub fn emit_local_ref_cell_release(emitter: &mut Emitter) {
         Arch::X86_64 => {
             emitter.instruction("cmp DWORD PTR [rax - 12], 0");                 // detect reentrant retirement before decrementing ownership
             emitter.instruction("je __rt_local_ref_cell_release_return");       // already released cells own no payload
+            emitter.instruction("test DWORD PTR [rax - 12], 0x40000000");       // is the cell count saturated? (bit 30 set)
+            emitter.instruction("jnz __rt_local_ref_cell_release_candidate");   // a saturated count (bit 30 set) is sticky: never decrement it
             emitter.instruction("sub DWORD PTR [rax - 12], 1");                 // retire this alias from the uniform heap header
             emitter.instruction("jne __rt_local_ref_cell_release_candidate");   // keep the cell and its contents while another owner remains
         }

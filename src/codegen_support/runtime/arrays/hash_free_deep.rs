@@ -94,6 +94,7 @@ pub fn emit_hash_free_deep(emitter: &mut Emitter) {
     emitter.instruction("cbz x0, __rt_hash_free_deep_after_key");               // empty string keys store no heap key pointer
     emitter.instruction("str x11, [sp, #24]");                                  // preserve loop index across helper call
     emitter.instruction("ldr w15, [x0, #-12]");                                 // load key refcount from heap header
+    emitter.instruction("tbnz w15, #30, __rt_hash_free_deep_key_shared");       // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("subs w15, w15, #1");                                   // decrement key refcount
     emitter.instruction("str w15, [x0, #-12]");                                 // store decremented refcount
     emitter.instruction("b.ne __rt_hash_free_deep_key_shared");                 // refcount > 0: key is shared, skip free
@@ -212,6 +213,8 @@ fn emit_hash_free_deep_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("cmp r9d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // only elephc-owned persisted keys participate in x86_64 key decref bookkeeping
     emitter.instruction("jne __rt_hash_free_deep_value");                       // skip foreign key pointers rather than trying to mutate a missing heap header
     emitter.instruction("mov r9d, DWORD PTR [rax - 12]");                       // load the persisted key refcount from the uniform heap header
+    emitter.instruction("test r9d, 0x40000000");                                // is the key count saturated? (bit 30 set)
+    emitter.instruction("jnz __rt_hash_free_deep_value");                       // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub r9d, 1");                                          // decrement the key refcount because this hash table is releasing its ownership
     emitter.instruction("mov DWORD PTR [rax - 12], r9d");                       // store the decremented key refcount back into the uniform heap header
     emitter.instruction("jnz __rt_hash_free_deep_value");                       // keep shared keys alive when another owner still holds a reference
@@ -247,6 +250,8 @@ fn emit_hash_free_deep_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("cmp r9d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // only elephc-owned persisted string payloads participate in x86_64 refcount teardown
     emitter.instruction("jne __rt_hash_free_deep_next");                        // skip foreign string pointers rather than mutating a missing heap header
     emitter.instruction("mov r9d, DWORD PTR [rax - 12]");                       // load the persisted string refcount from the uniform heap header
+    emitter.instruction("test r9d, 0x40000000");                                // is the string count saturated? (bit 30 set)
+    emitter.instruction("jnz __rt_hash_free_deep_next");                       // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub r9d, 1");                                          // decrement the string refcount because this hash table is releasing its ownership
     emitter.instruction("mov DWORD PTR [rax - 12], r9d");                       // store the decremented string refcount back into the uniform heap header
     emitter.instruction("jnz __rt_hash_free_deep_next");                        // keep shared string payloads alive when another owner still holds a reference

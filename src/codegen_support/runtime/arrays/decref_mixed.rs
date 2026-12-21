@@ -55,6 +55,7 @@ pub fn emit_decref_mixed(emitter: &mut Emitter) {
     emitter.label("__rt_decref_mixed_checked");
 
     emitter.instruction("ldr w9, [x0, #-12]");                                  // load the mixed cell refcount from the uniform header
+    emitter.instruction("tbnz w9, #30, __rt_decref_mixed_skip");                // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("subs w9, w9, #1");                                     // decrement the mixed cell refcount and set flags
     emitter.instruction("str w9, [x0, #-12]");                                  // store the decremented mixed cell refcount
     emitter.instruction("b.eq __rt_decref_mixed_free");                         // zero refcount means the boxed payload can be released now
@@ -113,6 +114,8 @@ fn emit_decref_mixed_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("cmp r10d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // ignore foreign pointers that do not carry the elephc x86_64 heap marker
     emitter.instruction("jne __rt_decref_mixed_skip");                          // only elephc-owned mixed boxes participate in x86_64 decref bookkeeping
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // load the 32-bit mixed-box refcount from the uniform heap header
+    emitter.instruction("test r10d, 0x40000000");                               // is the count saturated? (bit 30 set; bit 31 is the destruction flag)
+    emitter.instruction("jnz __rt_decref_mixed_skip");                          // a saturated count (bit 30 set) is sticky: leave it untouched instead of letting a decrement free a live value
     emitter.instruction("sub r10d, 1");                                         // decrement the mixed-box refcount for the releasing x86_64 owner
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // store the decremented mixed-box refcount back into the uniform heap header
     emitter.instruction("jz __rt_decref_mixed_free");                           // zero refcount means the boxed payload can be released now

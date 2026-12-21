@@ -475,8 +475,6 @@ pub(super) fn emit_gc_collect_cycles_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add QWORD PTR [rbp - 56], 1");                         // count this unreachable graph node in the explicit result
     emitter.instruction("cmp rcx, 4");                                          // is this unreachable node a PHP object?
     emitter.instruction("je __rt_gc_collect_cycles_free_object_count_x86");     // count object cycles separately from their array payloads
-    emitter.instruction("cmp rcx, 6");                                          // is this unreachable node a throwable object?
-    emitter.instruction("je __rt_gc_collect_cycles_free_object_count_x86");     // throwables participate in object cycles
     emitter.instruction(&format!("cmp rcx, {CALLABLE_HEAP_KIND}"));             // is this unreachable node a callable descriptor?
     emitter.instruction("jne __rt_gc_collect_cycles_free_object_count_done_x86"); // array and mixed payloads do not add an object cycle
     emitter.label("__rt_gc_collect_cycles_free_object_count_x86");

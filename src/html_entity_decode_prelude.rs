@@ -20,7 +20,7 @@
 
 use crate::parser::ast::{BinOp, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
-    e_array, e_binop, e_bool, e_call, e_int, e_match, e_null, e_str, e_ternary, e_var, function,
+    e_array, e_binop, e_bool, e_call, e_int, e_match, e_not, e_null, e_str, e_ternary, e_var, function,
     php_semantics_declarations, s_assign, s_break, s_continue, s_if, s_return, s_while, t_nullable,
 };
 
@@ -59,6 +59,24 @@ fn flag(mask: i64) -> Expr {
 /// `$cp < high`.
 fn cp_below(high: i64) -> Expr {
     e_binop(e_var("cp"), BinOp::Lt, e_int(high))
+}
+
+/// php-src's `unicode_cp_is_allowed` for HTML 4.01 over the variable `$cp`: printable ASCII, tab,
+/// line feed, carriage return, then U+00A0 up to the surrogates and U+E000 upward.
+fn code_point_allowed_html401() -> Expr {
+    let between = |low: i64, high: i64| {
+        e_binop(
+            e_binop(e_var("cp"), BinOp::GtEq, e_int(low)),
+            BinOp::And,
+            e_binop(e_var("cp"), BinOp::LtEq, e_int(high)),
+        )
+    };
+    let is = |value: i64| e_binop(e_var("cp"), BinOp::StrictEq, e_int(value));
+    e_binop(
+        e_binop(between(0x20, 0x7E), BinOp::Or, e_binop(is(0x09), BinOp::Or, e_binop(is(0x0A), BinOp::Or, is(0x0D)))),
+        BinOp::Or,
+        e_binop(between(0xA0, 0xD7FF), BinOp::Or, between(0xE000, 0x10FFFF)),
+    )
 }
 
 /// `chr(base | (($cp >> shift) & mask))`, one lead or continuation byte of a UTF-8 sequence.
@@ -223,7 +241,26 @@ fn decode_fn() -> Stmt {
             crate::htmlspecialchars_prelude::HTML_ENTITY_IS_KEPT_NAME,
             vec![e_var("body"), e_var("flags")],
         ),
-        vec![s_assign("cp", numeric_cp)],
+        vec![
+            s_assign("cp", numeric_cp),
+            // php-src's `unicode_cp_is_allowed` for the doctype decides what a numeric
+            // reference may decode to; a disallowed value (NUL, a surrogate, a C0/C1 control)
+            // stays as written.
+            s_if(
+                e_not(e_ternary(
+                    doctype_is(0),
+                    code_point_allowed_html401(),
+                    e_ternary(
+                        doctype_is(48),
+                        crate::htmlspecialchars_prelude::code_point_allowed_html5(),
+                        crate::htmlspecialchars_prelude::code_point_allowed_xml(),
+                    ),
+                )),
+                vec![s_assign("cp", e_int(-1))],
+                vec![],
+                None,
+            ),
+        ],
         vec![],
         None,
     )];
