@@ -1320,6 +1320,10 @@ pub(super) fn mixed_receiver_by_ref_signature(
 ) -> Option<FunctionSig> {
     let key = php_symbol_key(method);
     let mut found: Option<&FunctionSig> = None;
+    // The scalar type every candidate declares for a by-reference parameter, per position: a
+    // boxed local bound there needs the typed temporary and write-back a typed call uses, or the
+    // callee stores its raw scalar into the box (`function m(int &$x)` on a `mixed` receiver).
+    let mut agreed: Vec<Option<PhpType>> = Vec::new();
     // Only the classes naming the method, in class-table order (so the first candidate is the
     // scan's): every call through a mixed receiver walked the whole class table.
     for class_name in super::method_metadata::classes_with_method(ctx, &key) {
@@ -1331,8 +1335,17 @@ pub(super) fn mixed_receiver_by_ref_signature(
         }
         match found {
             Some(previous) if previous.ref_params != sig.ref_params => return None,
-            Some(_) => {}
-            None => found = Some(sig),
+            Some(_) => {
+                for (index, slot) in agreed.iter_mut().enumerate() {
+                    if *slot != declared_scalar_param(sig, index) {
+                        *slot = None;
+                    }
+                }
+            }
+            None => {
+                found = Some(sig);
+                agreed = (0..sig.params.len()).map(|index| declared_scalar_param(sig, index)).collect();
+            }
         }
     }
     let mut shape = found?.clone();
@@ -1348,9 +1361,24 @@ pub(super) fn mixed_receiver_by_ref_signature(
     }
     shape.param_type_exprs.iter_mut().for_each(|expr| *expr = None);
     shape.declared_params.iter_mut().for_each(|declared| *declared = false);
+    for (index, ty) in agreed.into_iter().enumerate() {
+        if let (Some(ty), true) = (ty, shape.ref_params.get(index).copied().unwrap_or(false)) {
+            shape.params[index].1 = ty;
+            shape.declared_params[index] = true;
+        }
+    }
     shape.return_type = PhpType::Mixed;
     shape.declared_return = false;
     Some(shape)
+}
+
+/// The declared scalar type (`int`, `float`, `bool`, `string`) of parameter `index`, if any.
+fn declared_scalar_param(sig: &FunctionSig, index: usize) -> Option<PhpType> {
+    if !sig.declared_params.get(index).copied().unwrap_or(false) {
+        return None;
+    }
+    let ty = sig.params.get(index)?.1.clone();
+    matches!(ty, PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str).then_some(ty)
 }
 
 /// Returns true when a method call targets PHP's built-in `Fiber::start()`.

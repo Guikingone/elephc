@@ -2362,3 +2362,28 @@ $z = 2; $g = pick(function (int &$x) { $x = 8; }); $q = pick(new Q($z)); echo $z
     );
     assert_eq!(out, "9:6:7\n5:8\n");
 }
+
+/// A boxed local (bound by reference through an untyped closure) passed to a typed by-reference
+/// parameter must go through the typed temporary and write-back on every call path, including a
+/// method call on a `mixed` receiver; the callee used to store its raw int into the box and crash.
+/// Each row is one path: mixed receiver, static call through a variable class, `parent::__construct`,
+/// callable array and string callables, and a dynamic `new` of a one- and a two-level constructor.
+#[test]
+fn test_boxed_local_by_reference_on_every_call_path_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class P { function __construct(?int &$x = null) { if ($x !== null) { $x = 5; } } static function s(int &$x) { $x = 4; } function m(int &$x) { $x = 6; } }
+class Q extends P { function __construct(int &$x) { parent::__construct($x); $x += 10; } }
+function pick($c) { return $c; }
+$f = pick(function (int &$x) { $x = 9; });
+$w = 1; $f($w); $o = pick(new P); $o->m($w); echo $w, ":";
+$w = 1; $f($w); $c = pick("P"); $n = new $c($w); echo $w, ":";
+$w = 1; $f($w); $c::s($w); echo $w, ":";
+$w = 1; $f($w); $q = new Q($w); echo $w, ":";
+$w = 1; $f($w); $cb = pick([new P, "m"]); $cb($w); echo $w, ":";
+$w = 1; $f($w); $cb = pick("P::s"); $cb($w); echo $w, ":";
+$w = 1; $f($w); $c = pick("Q"); $n = new $c($w); echo $w, "\n";
+"#,
+    );
+    assert_eq!(out, "6:5:4:15:6:4:15\n");
+}
