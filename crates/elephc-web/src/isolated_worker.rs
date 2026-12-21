@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use http_body_util::{BodyExt, Limited};
+use http_body_util::BodyExt;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -87,6 +87,9 @@ pub struct WorkerConfig {
     pub max_handler_requests: usize,
     /// Peers allowed to supply Forwarded / X-Forwarded-* headers.
     pub trusted_proxies: TrustedProxies,
+    /// Open connections one worker serves at once; further clients wait in the kernel
+    /// backlog until one closes. `0` = unlimited.
+    pub max_connections: usize,
 }
 
 /// Minimum response size (bytes) worth gzip-compressing; below this the framing
@@ -189,6 +192,7 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
         handler_concurrency,
         max_handler_requests,
         trusted_proxies,
+        max_connections,
     } = cfg;
     ignore_sigpipe();
     unsafe { crate::session::elephc_web_session_reset() };
@@ -260,7 +264,7 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                     }
                     continue;
                 }
-                accepted = listener.accept() => accepted,
+                accepted = listener.accept(), if max_connections == 0 || connections.len() < max_connections => accepted,
             };
             let stopping = *recycle_requested.borrow();
             let (stream, peer) = match accepted {
@@ -354,18 +358,8 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                                 &query,
                             ) {
                                 drain_with_progress(req.into_body(), max_body, &mut tracker).await
-                            } else if max_body == 0 {
-                                req.into_body()
-                                    .collect()
-                                    .await
-                                    .map(|c| c.to_bytes().to_vec())
-                                    .map_err(|_| ())
                             } else {
-                                Limited::new(req.into_body(), max_body)
-                                    .collect()
-                                    .await
-                                    .map(|c| c.to_bytes().to_vec())
-                                    .map_err(|_| ())
+                                crate::worker::collect_limited(req.into_body(), max_body).await
                             }
                         };
                         let collected = if body_read_secs == 0 {

@@ -18,7 +18,7 @@ use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -165,6 +165,9 @@ pub struct WorkerConfig {
     pub body_read_secs: u64,
     /// Peers allowed to supply Forwarded / X-Forwarded-* headers.
     pub trusted_proxies: TrustedProxies,
+    /// Open connections one worker serves at once; further clients wait in the kernel
+    /// backlog until one closes. `0` = unlimited.
+    pub max_connections: usize,
 }
 
 /// Minimum response size (bytes) worth gzip-compressing; below this the framing
@@ -199,6 +202,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
         gzip,
         body_read_secs,
         trusted_proxies,
+        max_connections,
     } = cfg;
     if max_exec_secs > 0 {
         MAX_EXEC_SECS.store(max_exec_secs, Ordering::Relaxed);
@@ -271,7 +275,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     continue;
                 }
-                accepted = listener.accept() => accepted,
+                accepted = listener.accept(), if max_connections == 0 || connections.len() < max_connections => accepted,
             };
             // The accept future and quota notification can become ready in the
             // same poll. Serve the connection that was already accepted instead
@@ -449,18 +453,8 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                                 &query_text,
                             ) {
                                 drain_with_progress(req.into_body(), max_body, &mut tracker).await
-                            } else if max_body == 0 {
-                                req.into_body()
-                                    .collect()
-                                    .await
-                                    .map(|c| c.to_bytes().to_vec())
-                                    .map_err(|_| ())
                             } else {
-                                Limited::new(req.into_body(), max_body)
-                                    .collect()
-                                    .await
-                                    .map(|c| c.to_bytes().to_vec())
-                                    .map_err(|_| ())
+                                collect_limited(req.into_body(), max_body).await
                             }
                         };
                         let collected = if body_read_secs == 0 {
@@ -720,6 +714,22 @@ async fn drain_with_progress(
         }
     }
     tracker.complete(&buf);
+    Ok(buf)
+}
+
+/// Collects a request body into one `Vec` with a single copy, failing past `max_body`
+/// bytes (`0` = unlimited) before the over-limit chunk is appended.
+pub(crate) async fn collect_limited(mut body: hyper::body::Incoming, max_body: usize) -> Result<Vec<u8>, ()> {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| ())?;
+        if let Ok(data) = frame.into_data() {
+            if max_body > 0 && buf.len().saturating_add(data.len()) > max_body {
+                return Err(());
+            }
+            buf.extend_from_slice(&data);
+        }
+    }
     Ok(buf)
 }
 
