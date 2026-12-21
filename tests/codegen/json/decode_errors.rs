@@ -425,12 +425,31 @@ fn test_json_decode_huge_depth_follows_php_parser_stack_limit() {
     let out = compile_and_run(
         r#"<?php
             foreach ([[4998, "[", "]"], [4999, "[", "]"], [100000, "[", "]"],
-                      [2499, '{"a":', "}"], [5000, '{"a":', "}"]] as [$n, $open, $close]) {
+                      [2499, '{"a":', "}"], [2500, '{"a":', "}"], [5000, '{"a":', "}"]] as [$n, $open, $close]) {
                 $s = str_repeat($open, $n) . ($close === "}" ? "1" : "") . str_repeat($close, $n);
                 json_decode($s, true, 100000000);
                 echo $n, ":", json_last_error(), "|";
             }
         "#,
     );
-    assert_eq!(out, "4998:0|4999:4|100000:4|2499:0|5000:4|");
+    assert_eq!(out, "4998:0|4999:4|100000:4|2499:0|2500:4|5000:4|");
+}
+
+/// A document nested far past php's parser stack is refused in time proportional to its length:
+/// the decoder finds each element's end by scanning ahead, which cost a quadratic number of byte
+/// steps (seconds for 100000 levels) before the linear validator ran first.
+#[test]
+fn test_json_decode_deep_nesting_is_refused_in_linear_time() {
+    let out = compile_and_run(
+        r#"<?php
+            foreach ([["[", "]", ""], ['{"a":', "}", "1"]] as [$open, $close, $leaf]) {
+                $s = str_repeat($open, 100000) . $leaf . str_repeat($close, 100000);
+                $t = hrtime(true);
+                json_decode($s, true, 100000000);
+                $ms = intdiv(hrtime(true) - $t, 1000000);
+                echo json_last_error(), ":", $ms < 250 ? "fast" : "slow $ms", "|";
+            }
+        "#,
+    );
+    assert_eq!(out, "4:fast|4:fast|");
 }
