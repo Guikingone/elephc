@@ -1468,6 +1468,18 @@ impl DataPool {
         ]
     }
 
+    /// Drops everything interned since `shape` was read, by truncating the vectors; the index is
+    /// validated on read (see `indexed_id`), so it needs no cleanup.
+    pub fn rollback_to(&mut self, shape: [usize; 7]) {
+        self.strings.truncate(shape[0]);
+        self.float_literals.truncate(shape[1]);
+        self.global_names.truncate(shape[2]);
+        self.function_names.truncate(shape[3]);
+        self.class_names.truncate(shape[4]);
+        self.method_names.truncate(shape[5]);
+        self.property_names.truncate(shape[6]);
+    }
+
     /// Interns a string literal and returns its stable data identifier.
     pub fn intern_string(&mut self, value: &str) -> DataId {
         intern_indexed(&mut self.strings, &mut self.index.strings, value)

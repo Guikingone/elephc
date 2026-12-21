@@ -421,6 +421,12 @@ fn run_module_function_passes(module: &mut Module, passes: &[Box<dyn IrPass>]) -
 /// Fewest function-like bodies a module needs before its passes run on worker threads.
 const PARALLEL_MIN_FUNCTIONS: usize = 64;
 
+/// The body count from which the passes go parallel; `ELEPHC_IR_PARALLEL_MIN=0` forces the
+/// parallel pass on small modules so the unit and optimizer tests exercise it.
+fn parallel_min_functions() -> usize {
+    std::env::var("ELEPHC_IR_PARALLEL_MIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(PARALLEL_MIN_FUNCTIONS)
+}
+
 /// Ceiling on the optimizer's worker threads: past it the phase only uses more memory.
 const MAX_IR_JOBS: usize = 12;
 
@@ -474,7 +480,7 @@ fn for_each_function(
         return changed;
     }
     let all: Vec<&mut Function> = all_functions.collect();
-    if all.len() < PARALLEL_MIN_FUNCTIONS {
+    if all.len() < parallel_min_functions() {
         for function in all {
             changed |= visit(function, data);
         }
@@ -508,7 +514,7 @@ fn for_each_function(
                             **guard = working;
                             outcomes[index].store(if did_change { CHANGED } else { UNCHANGED }, Relaxed);
                         } else {
-                            local = base.clone();
+                            local.rollback_to(shape);
                             outcomes[index].store(INTERNED, Relaxed);
                         }
                     }
