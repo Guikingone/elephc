@@ -131,7 +131,7 @@ pub(super) fn lower_reflection_class_new_instance(
     {
         return lower_reflection_class_new_instance_unsupported(ctx, expr);
     }
-    let class_name = lower_property_get_from_value(ctx, object, "__name", Op::PropGet, expr);
+    let class_name = lower_reflection_class_name_read(ctx, object, expr);
     let result_type = PhpType::Mixed;
     let result_staging = prepublish_user_call_result(
         ctx,
@@ -338,7 +338,7 @@ pub(super) fn lower_reflection_class_new_instance_without_constructor(
             return placeholder;
         }
     }
-    let class_name = lower_property_get_from_value(ctx, object, "__name", Op::PropGet, expr);
+    let class_name = lower_reflection_class_name_read(ctx, object, expr);
     let pins = pin_in_flight_owners(ctx, &[class_name.value], expr.span);
     let result = ctx.emit_value(
         Op::DynamicObjectNewWithoutConstructorMixed,
@@ -615,4 +615,30 @@ pub(super) fn lower_reflection_function_invoke_unsupported(
     ));
     ctx.builder.terminate(Terminator::Fatal { message });
     result
+}
+
+/// Reads the private `__name` slot of a class reflector from `ReflectionClass`'s own scope.
+///
+/// `ReflectionObject` and `ReflectionEnum` inherit that slot instead of redeclaring it, so a read
+/// issued from the calling code's scope on a subclass receiver would not see it.
+pub(crate) fn lower_reflection_class_name_read(
+    ctx: &mut LoweringContext<'_, '_>,
+    object: LoweredValue,
+    expr: &Expr,
+) -> LoweredValue {
+    let saved = ctx.current_class.replace("ReflectionClass".to_string());
+    // A receiver typed as one of the subclasses is read through the declaring class's layout.
+    let receiver = match ctx.builder.value_php_type(object.value) {
+        PhpType::Object(class) if matches!(class.as_str(), "ReflectionObject" | "ReflectionEnum") => {
+            let borrowed = ctx.emit_value(Op::Borrow, vec![object.value], None,
+                PhpType::Object("ReflectionClass".into()), Op::Borrow.default_effects(),
+                Some(expr.span));
+            ctx.builder.set_value_ownership(borrowed.value, Ownership::Borrowed);
+            borrowed
+        }
+        _ => object,
+    };
+    let name = lower_property_get_from_value(ctx, receiver, "__name", Op::PropGet, expr);
+    ctx.current_class = saved;
+    name
 }
