@@ -355,6 +355,9 @@ fn emit_spec_parser(emitter: &mut Emitter) {
     emitter.instruction("mov x14, #0");                                         // precision digit count
     emit_scan_decimal(emitter, "__rt_sprintf_p", "x19", "x20", "x11", "x14");
     emitter.instruction("str x11, [sp, #104]");                                 // store the parsed precision
+    emitter.instruction("add x9, x11, #1");                                     // precision + 1: a carry into bit 31 means precision >= INT_MAX
+    emitter.instruction("lsr x9, x9, #31");                                     // isolate everything above bit 30
+    emitter.instruction("cbnz x9, __rt_sprintf_pfatal");                        // yes → PHP rejects the precision
 
     // -- conversion character --
     emitter.label("__rt_sprintf_stype");
@@ -836,7 +839,8 @@ fn emit_exponent_compaction(emitter: &mut Emitter) {
 fn emit_pad_and_copy(emitter: &mut Emitter) {
     emitter.label("__rt_sprintf_emit");
     emitter.instruction("ldr x5, [sp, #96]");                                   // parsed field width
-    emitter.instruction("lsr x9, x5, #31");                                     // any bit above INT_MAX set?
+    emitter.instruction("add x9, x5, #1");                                      // width + 1: a carry into bit 31 means width >= INT_MAX
+    emitter.instruction("lsr x9, x9, #31");                                     // any bit above INT_MAX - 1 set?
     emitter.instruction("cbnz x9, __rt_sprintf_wfatal");                        // yes → PHP rejects the width
     emitter.instruction("mov x11, #0");                                         // padding byte count
     emitter.instruction("cmp x5, x4");                                          // is the body already at least as wide?

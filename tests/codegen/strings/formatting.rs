@@ -1167,3 +1167,37 @@ ValueError: Width must be between 0 and 2147483647\n\
 a-b\n"
     );
 }
+
+/// A precision of `INT_MAX` or more, and a width of exactly `INT_MAX`, raise php's `ValueError`
+/// from every printf-family entry point; ordinary precisions keep formatting. Expected output is
+/// `php -n` 8.5's.
+#[test]
+fn test_printf_family_rejects_precision_and_width_at_int_max() {
+    let out = compile_and_run(
+        r#"<?php
+$p = $argc > 0 ? "%.2147483647f" : "";
+$q = $argc > 0 ? "%.99999999999s" : "";
+$w = $argc > 0 ? "%2147483647d" : "";
+$cases = [
+    fn() => sprintf($p, 1.5),
+    fn() => printf($p, 1.5),
+    fn() => vsprintf($p, [1.5]),
+    fn() => sprintf($q, "a"),
+    fn() => sprintf($w, 1),
+    fn() => sprintf("%.0f|%.3d|%.1s", 1.5, 7, "xyz"),
+];
+foreach ($cases as $case) {
+    try { echo $case(), "\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Width must be between 0 and 2147483647\n\
+2|7|x\n"
+    );
+}
