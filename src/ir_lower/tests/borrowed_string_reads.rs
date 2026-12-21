@@ -10,7 +10,7 @@
 /// Raw offsets avoid copies while final Mixed receivers keep their provisional cleanup.
 #[test]
 fn borrowed_string_offsets_follow_final_storage_on_all_targets() {
-    use crate::ir::{Immediate, Op, ValueDef};
+    use crate::ir::{Op, ValueDef};
     let source = r#"<?php
 function rawOffset(string $s, int $i): int { return ord($s[$i]); }
 function offsetBytes(): string { return str_repeat("ab", 32); }
@@ -36,15 +36,20 @@ echo rawOffset("ab", $argc), widenedOffset($argc);
             })
         }), "{target}: raw ord offsets must avoid byte copies");
         let widened = module.functions.iter().find(|f| f.name == "widenedOffset").unwrap();
+        // `$c` may be undefined after the loop, so the read boxes its string into a Mixed receiver
+        // slot (`var.defined` / `var.undefined` join). That box is the provisional copy: the
+        // release of the loaded box after the offset fetch retires it
+        // (`test_string_offset_read_of_conditionally_assigned_local_stays_clean` proves the heap
+        // ends clean with and without the loop body executing).
         assert!(widened.instructions.iter().any(|inst| {
             if inst.op != Op::Release { return false; }
             let value = widened.value(inst.operands[0]).unwrap();
             let ValueDef::Instruction { inst, .. } = value.def else { return false; };
             let load = widened.instruction(inst).unwrap();
-            let Some(Immediate::LocalSlot(slot)) = load.immediate else { return false; };
-            load.op == Op::LoadLocal && value.php_type == crate::types::PhpType::Str
+            let Some(crate::ir::Immediate::LocalSlot(slot)) = load.immediate else { return false; };
+            load.op == Op::LoadLocal
                 && widened.locals[slot.as_raw() as usize].php_type.codegen_repr() == crate::types::PhpType::Mixed
-        }), "{target}: widened offset receiver must retire its detached string copy");
+        }), "{target}: widened offset receiver must retire its boxed string copy");
         crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     }
 }

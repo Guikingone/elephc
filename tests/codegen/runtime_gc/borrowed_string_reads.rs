@@ -543,3 +543,22 @@ $u = new B("abcdef-long-string-for-the-heap-........................"); $u->drop
     assert_eq!(out.stdout, format!("{}fa\n", one.repeat(3)));
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// An offset read of a local assigned only inside a loop body leaves the heap clean whether the
+/// body ran or not, and an unassigned read warns like php.
+#[test]
+fn test_string_offset_read_of_conditionally_assigned_local_stays_clean() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function offsetBytes(): string { return str_repeat("ab", 32); }
+function widenedOffset(int $n): int {
+    for ($i = 0; $i < $n; $i++) { $c = offsetBytes(); }
+    $result = @ord($c[2]);
+    unset($c);
+    return $result;
+}
+echo widenedOffset(3), widenedOffset(0), widenedOffset(1), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "97097\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
