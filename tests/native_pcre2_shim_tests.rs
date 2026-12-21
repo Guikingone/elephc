@@ -702,10 +702,14 @@ fn create_temp_dir() -> TempDir {
         .duration_since(UNIX_EPOCH)
         .expect("system clock precedes Unix epoch")
         .as_nanos();
+    // Tests of this file run in parallel: a counter keeps two directories created within one
+    // clock tick apart.
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
-        "elephc_native_pcre2_shim_{}_{}",
+        "elephc_native_pcre2_shim_{}_{}_{}",
         std::process::id(),
-        nonce
+        nonce,
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     fs::create_dir(&path).expect("failed to create isolated PCRE2 shim test directory");
     TempDir(path)
