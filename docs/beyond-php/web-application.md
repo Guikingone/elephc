@@ -232,7 +232,9 @@ answer every client with the bootstrap's request, so elephc derives the rule fro
   site of the program is inspected, an unnamed callee does not count there), and a variable
   assigned several times is request-dependent if any assignment is. Those two cannot be
   re-evaluated at the `new` site, so the build fails with a diagnostic naming the site; build the
-  request-dependent argument directly in the constructor call.
+  request-dependent argument directly in the constructor call. Known limit: for the values
+  callers pass through a parameter, a request read that only happens inside a closure or other
+  callee the program does not name is not seen, so such a value keeps its bootstrap state.
 - The request-independent arguments (the booted kernel, flags, configuration) are evaluated
   once, at bootstrap, and stay application-scoped.
 - The request-dependent arguments are re-evaluated for every request from that request's

@@ -350,3 +350,18 @@ fn independent_parameter_stays_application_scoped() {
     assert_eq!(body(&addr, "/?q=a"), "q=a hits=1");
     assert_eq!(body(&addr, "/?q=b"), "q=b hits=2");
 }
+
+/// A bootstrap that keys on `$_SERVER['SCRIPT_FILENAME']` (a runtime loader returns at once
+/// when it is empty) sees the entry script, as under php-cli, so the runner is registered and
+/// the worker serves.
+#[test]
+fn bootstrap_sees_the_entry_script_like_php_cli() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_script_filename",
+        "if (empty($_SERVER['SCRIPT_FILENAME']) || !str_ends_with($_SERVER['SCRIPT_FILENAME'], 'app.php') || $_SERVER['PHP_SELF'] !== $_SERVER['SCRIPT_FILENAME']) { return; }\nexit((new CtorRunner(Req::fromGlobals()))->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=0");
+}

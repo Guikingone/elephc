@@ -12,7 +12,7 @@
 
 use crate::parser::ast::{CType, Expr, ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    e_bool, e_call, e_not, e_static_call, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
+    e_bool, e_call, e_not, e_static_call, e_str, s_array_assign, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
 };
 use super::PhpVersion;
 
@@ -130,6 +130,7 @@ fn inject_on_compiler_stack(
     inventory.record_program("web", &declarations_only);
     declarations_only.push(function("__elephc_web_prepare_request").body(prepare).build());
     declarations_only.extend(declarations());
+    declarations_only.extend(crate::magic_constants::substitute_file_constants(vec![bootstrap_script_function()], entry_path));
     // Application workers prepare a fresh `$_GET`/`$_POST`/`$_COOKIE` for every request, so the
     // filter prelude's raw snapshots and `filter.default` results must be refreshed too. The
     // hook is always declared; its body calls the filter initializer only when that prelude was
@@ -161,6 +162,24 @@ fn inject_on_compiler_stack(
     declarations_only.extend(program);
     declarations_only
 }
+
+/// Builds `__elephc_web_application_bootstrap_script()`, which gives the bootstrap the script
+/// description php-cli gives a run of the entry file (`SCRIPT_FILENAME`, `SCRIPT_NAME`, `PHP_SELF`,
+/// `PATH_TRANSLATED` set to the entry, an empty `DOCUMENT_ROOT`). A bootstrap such as a runtime
+/// loader that keys on `$_SERVER['SCRIPT_FILENAME']` otherwise sees no script and returns early.
+/// The path is the `__FILE__` node, resolved against the entry by the caller.
+fn bootstrap_script_function() -> Stmt {
+    let file = || Expr::new(ExprKind::MagicConstant(crate::parser::ast::MagicConstant::File), crate::span::Span::dummy());
+    let mut body: Vec<Stmt> = ["SCRIPT_FILENAME", "SCRIPT_NAME", "PHP_SELF", "PATH_TRANSLATED"]
+        .into_iter()
+        .map(|key| s_array_assign("_SERVER", e_str(key), file()))
+        .collect();
+    body.push(s_array_assign("_SERVER", e_str("DOCUMENT_ROOT"), e_str("")));
+    function(BOOTSTRAP_SCRIPT).body(body).build()
+}
+
+/// Global function declaring the bootstrap's script description.
+const BOOTSTRAP_SCRIPT: &str = "__elephc_web_application_bootstrap_script";
 
 /// Function-static flag: the input limits were already handed to the bridge by an earlier request.
 const INPUT_LIMITS_READY: &str = "__elephc_input_limits_ready";
@@ -200,6 +219,7 @@ pub fn wrap_bootstrap(program: Program) -> Program {
         else { executable.push(statement); }
     }
     executable.insert(0, s_expr(e_static_call("Elephc\\Web\\Worker", "beginBootstrap", vec![])));
+    executable.insert(0, s_expr(e_call(BOOTSTRAP_SCRIPT, vec![])));
     executable.insert(0, s_expr(e_call("__elephc_web_application_bootstrap_prepare", vec![])));
     if super::handler_worker::is_injected(&declarations) {
         // A runner may already have committed (its `exit` skips this tail): the function is idempotent.
