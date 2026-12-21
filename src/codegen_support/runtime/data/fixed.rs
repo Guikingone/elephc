@@ -1048,6 +1048,8 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_resource_inventory_head", 8, target));
     out.push_str(&comm_directive("_resource_inventory_tail", 8, target));
     out.push_str(".globl _gc_enabled\n_gc_enabled:\n    .quad 1\n");
+    // Per-process secret mixed into every hash (filled by `__rt_hash_seed_init`; zero keeps the old fixed hash).
+    out.push_str(&comm_directive("_hash_seed", 8, target));
     for symbol in [
         "_gc_candidates_enabled", "_gc_candidates_gathering", "_gc_candidates_visited",
         "_gc_candidates_roots", "_gc_candidates_roots_count", "_gc_candidates_roots_capacity",

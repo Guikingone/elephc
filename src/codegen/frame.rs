@@ -621,6 +621,8 @@ pub(super) fn emit_main_prologue(ctx: &mut FunctionContext<'_>) {
     // ordinary call and clobbers the C-ABI argument registers they arrive in. `main` itself
     // is never guarded — it is the root of every call chain and runs before the floor exists.
     stack_guard::emit_stack_limit_init_call(ctx.emitter);
+    // Choose the per-process hash secret before any array is built.
+    abi::emit_call_label(ctx.emitter, "__rt_hash_seed_init");
     crate::codegen_support::fd_tables::emit_mark_standard_streams_once_call(ctx.emitter);
     // php_module_startup() selects C.UTF-8 for LC_CTYPE before any script runs.
     crate::codegen_support::runtime::emit_startup_locale_call(ctx.emitter);
@@ -2023,6 +2025,8 @@ pub(super) fn emit_web_entry_stub(
     // main stack, so the floor measured here stays valid in every child. Measuring before the
     // bridge call also keeps the clobbered argument registers away from `elephc_web_run`.
     stack_guard::emit_stack_limit_init_call(ctx.emitter);
+    // The master chooses the hash secret once; every forked worker inherits it.
+    abi::emit_call_label(ctx.emitter, "__rt_hash_seed_init");
     // Install the probe here — in the MASTER, before elephc_web_run forks — so the SIGPROF
     // sampler and the shared-memory ring are inherited by every worker. Placed in the handler
     // prologue instead, it would re-init per request in each worker and never share.
