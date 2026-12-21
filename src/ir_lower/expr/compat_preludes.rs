@@ -1437,28 +1437,37 @@ pub(crate) fn by_reference_arity_helper(builtin: &str, argc: usize) -> Option<&'
 /// Keeps php's argument number in the TypeError of an array operand folded past the second.
 ///
 /// The nested two-array step a fold builds names its second operand `#2`, but in
-/// `array_uintersect_uassoc($a, $b, $n, ...)` the offending operand is `#3`. A plain variable of
-/// no static array type is therefore checked at the call site, once, with php's own wording;
-/// every other operand (statically an array, or an expression that must not run twice) is
-/// left to the step.
-fn array_operand_guard(ctx: &LoweringContext<'_, '_>, name: &str, position: usize, operand: &Expr) -> Expr {
-    use crate::synthetic_class::{e_call, e_concat_all, e_int, e_new, e_str, e_ternary};
-    let ExprKind::Variable(variable) = &operand.kind else {
-        return operand.clone();
+/// `array_uintersect_uassoc($a, $b, $n, ...)` the offending operand is `#3`. Every operand at
+/// position three or later that is not statically an array is therefore checked at the call
+/// site, once, with php's own wording: a plain variable is read directly, any other expression is
+/// first stored in a hidden generated local so it is evaluated exactly once.
+fn array_operand_guard(ctx: &mut LoweringContext<'_, '_>, name: &str, position: usize, operand: &Expr) -> Expr {
+    use crate::synthetic_class::{
+        e_assign, e_call, e_concat_all, e_int, e_new, e_str, e_ternary, e_var,
     };
-    if position < 3
-        || matches!(
-            materialized_expr_type_for_merge(ctx, operand).codegen_repr(),
-            PhpType::Array(_) | PhpType::AssocArray { .. }
-        )
-    {
+    let operand_type = materialized_expr_type_for_merge(ctx, operand);
+    if position < 3 || matches!(operand_type.codegen_repr(), PhpType::Array(_) | PhpType::AssocArray { .. }) {
         return operand.clone();
     }
+    let (first_read, variable) = match &operand.kind {
+        ExprKind::Variable(variable) => (operand.clone(), variable.clone()),
+        _ => {
+            let temp = ctx.declare_synthetic_php_local(operand_type);
+            (e_assign(e_var(&temp), operand.clone()), temp)
+        }
+    };
     let value = || Expr::new(ExprKind::Variable(variable.clone()), operand.span);
+    let debug_type = || e_call("get_debug_type", vec![value()]);
+    // php names every resource "resource" here; get_debug_type adds the kind ("resource (stream)").
+    let type_name = e_ternary(
+        e_call("str_starts_with", vec![debug_type(), e_str("resource")]),
+        e_str("resource"),
+        debug_type(),
+    );
     let given = e_ternary(
         e_call("is_bool", vec![value()]),
         e_ternary(value(), e_str("true"), e_str("false")),
-        e_call("get_debug_type", vec![value()]),
+        type_name,
     );
     let message = e_concat_all(vec![
         e_str(&format!("{}(): Argument #", name.trim_start_matches('\\'))),
@@ -1468,7 +1477,7 @@ fn array_operand_guard(ctx: &LoweringContext<'_, '_>, name: &str, position: usiz
         e_str(" given"),
     ]);
     let failure = Expr::new(ExprKind::Throw(Box::new(e_new("TypeError", vec![message]))), operand.span);
-    e_ternary(e_call("is_array", vec![value()]), value(), failure)
+    e_ternary(e_call("is_array", vec![first_read]), value(), failure)
 }
 
 /// Folds a variadic `array_replace()` into the nested two-argument form it is defined as.

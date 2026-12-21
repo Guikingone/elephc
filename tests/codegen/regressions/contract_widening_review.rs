@@ -90,6 +90,39 @@ foreach ([
     );
 }
 
+/// A folded operand past the second keeps php's argument number whether it is an expression
+/// (evaluated exactly once) or a resource (php names every resource just "resource").
+#[test]
+fn test_user_comparator_set_operands_past_the_second_report_their_position() {
+    let out = compile_and_run(
+        r#"<?php
+$n = $argc > 5 ? [1] : 42;
+$calls = 0;
+function bad() { global $calls; $calls++; return $GLOBALS['argc'] > 5 ? [1] : 'str'; }
+$r = fopen('php://memory', 'r');
+foreach ([
+    fn() => array_udiff_uassoc(['k' => 1], ['k' => 1], bad(), 'strcmp', 'strcmp'),
+    fn() => array_diff_ukey(['k' => 1], ['k' => 1], $r, 'strcmp'),
+    fn() => array_udiff(['k' => 'a'], ['k' => 'a'], $n, 'strcmp'),
+    fn() => array_udiff(['k' => 'a'], ['k' => 'a'], ['k' => 'a'], 'strcmp'),
+] as $call) {
+    try { echo json_encode($call()), "\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+echo $calls, "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        concat!(
+            "TypeError: array_udiff_uassoc(): Argument #3 must be of type array, string given\n",
+            "TypeError: array_diff_ukey(): Argument #3 must be of type array, resource given\n",
+            "TypeError: array_udiff(): Argument #3 must be of type array, int given\n",
+            "[]\n",
+            "1\n",
+        )
+    );
+}
+
 /// `readfile()`'s `$use_include_path` and `$context` compile and leave the read unchanged.
 #[test]
 fn test_readfile_accepts_include_path_and_context() {
