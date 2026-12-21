@@ -174,6 +174,33 @@ Elephc\Web\Worker::register(new DefineApplication());
     assert_eq!(body("/first"), "no|first|boot");
 }
 
+/// A request's `ini_set('precision', …)` does not outlive the request, in the application
+/// lifecycle and in the worker lifecycle.
+#[test]
+fn web_request_restores_precision() {
+    for (stem, flags) in [("precision_app", vec!["--web-lifecycle=application"]), ("precision_worker", Vec::new())] {
+        let dir = make_test_dir(&format!("web_state_{stem}"));
+        let source = r#"<?php
+class PrecisionApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $before = (string) (1 / 3);
+        if ($request->path === '/set') { ini_set('precision', '3'); }
+        echo $before, '|', ini_get('precision'), '|', 1 / 3;
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new PrecisionApplication());
+"#;
+        let binary = compile_web_with_flags(&dir, source, stem, &flags);
+        let addr = format!("127.0.0.1:{}", free_port());
+        let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+        let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+        assert_eq!(body("/get"), "0.33333333333333|14|0.33333333333333", "{stem}");
+        assert_eq!(body("/set"), "0.33333333333333|3|0.333", "{stem}");
+        assert_eq!(body("/get"), "0.33333333333333|14|0.33333333333333", "{stem}: the value outlived its request");
+    }
+}
+
 /// A constant a request defines with a computed name is forgotten with the request, like a
 /// literal-name one; the bootstrap's computed-name constants stay.
 #[test]

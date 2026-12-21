@@ -2244,6 +2244,13 @@ fn emit_main_function(
         abi::emit_load_int_immediate(ctx.emitter, result, encoded);
         abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_display_errors", 0);
     }
+    if module.precision_startup.is_some() || web {
+        // php's `precision` for float-to-string conversions: the compiled startup value, which a
+        // request's `ini_set('precision', …)` must not outlive.
+        let startup = module.precision_startup.unwrap_or(14);
+        abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), startup);
+        abi::emit_call_label(ctx.emitter, "__rt_float_precision_reset");
+    }
     if crate::codegen_support::throwable_layout::code_slot_is_boxed(&module.class_infos) {
         // The shared allocation seeds a boxed int(0) into every native Throwable's `$code`.
         let result = abi::int_result_reg(ctx.emitter);

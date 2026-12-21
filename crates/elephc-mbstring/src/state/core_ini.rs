@@ -47,6 +47,8 @@ impl CoreIni {
                 Key::FilterDefault | Key::FilterFlags | Key::OutputBuffering => true,
                 // php-src's OnUpdateLong/OnUpdateJit accept any text; the shim parses the raw value.
                 Key::PcreBacktrackLimit | Key::PcreJit | Key::PcreRecursionLimit => true,
+                // OnSetPrecision stores any text at startup; a value below -1 falls back to the default.
+                Key::Precision => atoi(value) >= -1,
                 Key::DisplayErrors => { state.display_errors = numeric::display_errors(value); true },
                 // `open_basedir`: any string is a legal value (php validates the paths only
                 // against real file access); empty means "no restriction" and stays valid.
@@ -84,6 +86,8 @@ impl CoreIni {
         if key == Key::DisplayErrors {
             self.display_errors = numeric::display_errors(&value);
         }
+        // php's OnSetPrecision refuses anything below -1, and `ini_set()` answers false.
+        if key == Key::Precision && atoi(&value) < -1 { return None; }
         Some(std::mem::replace(&mut self.local[key as usize], value).scalar_result())
     }
 
@@ -134,4 +138,17 @@ impl CoreIni {
         }
         (ArrayGraph::new(0, arrays).expect("unique Core keys and complete detail children"), strings)
     }
+}
+
+/// Parses a leading signed decimal integer the way C's `atoi` does, for php's `precision`.
+fn atoi(text: &[u8]) -> i64 {
+    let text: Vec<u8> = text.iter().copied().skip_while(|byte| byte.is_ascii_whitespace()).collect();
+    let (negative, digits) = match text.first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, &text[..]),
+    };
+    let value = digits.iter().take_while(|byte| byte.is_ascii_digit())
+        .fold(0i64, |value, digit| value.saturating_mul(10).saturating_add(i64::from(digit - b'0')));
+    if negative { -value } else { value }
 }

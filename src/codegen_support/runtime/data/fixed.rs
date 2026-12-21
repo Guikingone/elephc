@@ -2522,7 +2522,9 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _resource_debug_type_stream_context\n_resource_debug_type_stream_context:\n    .ascii \"resource (stream-context)\"\n");
     out.push_str(".globl _resource_debug_type_stream_filter\n_resource_debug_type_stream_filter:\n    .ascii \"resource (stream filter)\"\n");
     out.push_str(".globl _resource_debug_type_closed\n_resource_debug_type_closed:\n    .ascii \"resource (closed)\"\n");
-    out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n");
+    // `__rt_set_float_precision` rewrites this format with one eight-byte store, so it owns eight bytes.
+    out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n    .zero 2\n");
+    out.push_str(".globl _rt_precision\n    .p2align 3\n_rt_precision:\n    .quad 14\n");
     out.push_str(".globl _fmt_star_e\n_fmt_star_e:\n    .asciz \"%.*e\"\n");
     out.push_str(".globl _fmt_star_f\n_fmt_star_f:\n    .asciz \"%.*f\"\n");
     // PHP's own default `ucwords()` separator set, `" \t\r\n\f\v"`. It is a byte SET rather

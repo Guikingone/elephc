@@ -184,6 +184,9 @@ pub(super) fn lower(
         | RuntimeFnId::MemoryGetUsage
         | RuntimeFnId::MemoryResetPeakUsage
         => Some(crate::codegen::lower_inst::builtins::memory::lower(ctx, inst, target)),
+        RuntimeFnId::ElephcSetFloatPrecision => Some({
+            crate::codegen::lower_inst::builtins::memory::lower_set_float_precision(ctx, inst)
+        }),
         RuntimeFnId::ElephcSetDisplayErrors => Some({
             crate::codegen::lower_inst::builtins::memory::lower_set_display_errors(ctx, inst)
         }),

@@ -323,6 +323,15 @@ and the reported string changes only after that restore succeeds.
 a value that holds a NUL byte, which `set_include_path()` refuses with a `ValueError`. The
 directive returns to its startup value at the end of every `--web` request.
 
+`precision` is a real directive: `--ini precision=N` sets the startup value, `ini_set('precision', …)`
+changes how `echo`, string casts and interpolation, `print_r()`, `implode()` and `strval()` render a
+float, and `ini_restore()` (or the end of a `--web` request) reinstalls the startup value. As in
+php-src the text is kept as given and read with `atoi()`, a value below `-1` is refused (`ini_set()`
+answers `false`), `0` renders one significant digit and `-1` the shortest round-trip spelling
+(`0.3333333333333333`). Known difference: `implode()` of a float array at `precision = -1` renders
+17 significant digits, and `serialize_precision` is not a runtime directive: `var_dump()`,
+`var_export()`, `json_encode()` and `serialize()` always render as php does at `-1`.
+
 `max_execution_time` is runtime-mutable as well, through `set_time_limit()`, `ini_set()` and
 `ini_alter()`, and `ini_restore()` reinstalls the startup value (`0` unless `--ini
 max_execution_time=…` sets another). As in php-src the directive keeps the text it was given

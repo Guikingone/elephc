@@ -62,6 +62,11 @@ pub fn emit_ftoa(emitter: &mut Emitter) {
     // Stack frame (80 bytes): [sp] variadic slot, [sp, #8..#56) snprintf scratch, [sp, #56]
     // caller destination (0 = `_concat_buf` at `_concat_off`), [sp, #64] saved FP/LR.
     emitter.label_global("__rt_ftoa");
+    abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_precision", 0);
+    emitter.instruction("cmp x9, #0");                                          // php's precision = -1 asks for the shortest round-trip rendering
+    emitter.instruction("b.ge __rt_ftoa_fixed");                                // precision >= 0: the fixed-digit formatter below
+    emitter.instruction("b __rt_ftoa_repr");                                    // serialize that spelling through the shared repr formatter
+    emitter.label("__rt_ftoa_fixed");
     emitter.instruction("sub sp, sp, #80");                                     // allocate the variadic slot, snprintf scratch, and saved-register area
     emitter.instruction("stp x29, x30, [sp, #64]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #64");                                    // establish new frame pointer
@@ -195,6 +200,9 @@ fn emit_ftoa_linux_x86_64(emitter: &mut Emitter) {
     // Both entries are frameless and only pick the destination; the body builds the frame, so
     // it is entered exactly as a called function is and its `snprintf` call stays aligned.
     emitter.label_global("__rt_ftoa");
+    abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_precision", 0);
+    emitter.instruction("test r10, r10");                                       // php's precision = -1 asks for the shortest round-trip rendering
+    emitter.instruction("js __rt_ftoa_repr");                                   // serialize that spelling through the shared repr formatter
     emitter.instruction("xor esi, esi");                                        // no caller destination: format into _concat_buf at _concat_off
     emitter.instruction("jmp __rt_ftoa_body");                                  // share the formatter body
 
