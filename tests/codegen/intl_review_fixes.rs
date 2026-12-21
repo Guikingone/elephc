@@ -1257,6 +1257,9 @@ var_dump($compose($subtags));
         out.stderr.contains("HEAP DEBUG: leak summary: clean"),
         "expected the composed-locale fixtures to leave a clean heap, got: {}",
         out.stderr
+    );
+}
+
 /// `Locale::setDefault()` / `getDefault()` through the dedicated C-string bridge entry follow php:
 /// the value is kept as spelled, an unknown tag is accepted, `""` restores the system default and
 /// a NUL byte is a ValueError that leaves the default alone.
