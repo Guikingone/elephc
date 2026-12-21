@@ -40,6 +40,7 @@ int32_t elephc_pcre2_v1_exec(
 );
 int32_t elephc_pcre2_v1_last_mark(void *opaque_handle, const char **mark_out, uint64_t *mark_len_out);
 void elephc_pcre2_v1_free(void *opaque_handle);
+int32_t elephc_pcre2_v1_ini_set(const uint8_t *assignment, uint64_t length);
 uint64_t elephc_pcre2_v1_name_count(void *opaque_handle);
 int32_t elephc_pcre2_v1_group_name(
     void *opaque_handle,
@@ -339,6 +340,12 @@ static int check_match_error_statuses(void) {
 
     CHECK(elephc_pcre2_v1_compile(&handle, "(*NO_START_OPT)(*LIMIT_DEPTH=10)(a|b)*c", 0, &slots) == 0,
         "depth-limit fixture must compile");
+    /* php: with pcre.jit=1 a pattern-level depth limit has no effect on a JIT match (the
+     * subject simply does not match, no error); with pcre.jit=0 the interpreter applies it and
+     * preg_last_error() is PREG_RECURSION_LIMIT_ERROR. */
+    CHECK(elephc_pcre2_v1_exec(handle, "aaaaaaaaaaaaaaaaaaaab", 0, NULL, 0) == 17,
+        "a JIT match ignores the pattern-level depth limit, as php does");
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=0", 10) == 1, "pcre.jit must be settable");
     CHECK(elephc_pcre2_v1_exec(handle, "aaaaaaaaaaaaaaaaaaaab", 0, NULL, 0) == 0x103,
         "the depth limit must not fold into REG_ASSERT without captures");
     pairs[0] = 0;
@@ -348,6 +355,7 @@ static int check_match_error_statuses(void) {
     CHECK(elephc_pcre2_v1_exec(handle, "c", 2, pairs, 0) == 0 && pairs[0] == 0 && pairs[1] == 1,
         "a whole-subject search still reports offsets");
     elephc_pcre2_v1_free(handle);
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=1", 10) == 1, "pcre.jit must be restorable");
 
     CHECK(elephc_pcre2_v1_compile(&handle, "(*NO_START_OPT)(*LIMIT_MATCH=10)(a|b)*c", 0, &slots) == 0,
         "match-limit fixture must compile");
@@ -362,8 +370,14 @@ static int check_match_error_statuses(void) {
     long_subject[length + 1] = 0;
     CHECK(elephc_pcre2_v1_compile(&handle, "(*NO_START_OPT)(*LIMIT_HEAP=1)(a|b)*c", 0, &slots) == 0,
         "heap-limit fixture must compile");
+    /* php: with pcre.jit=1 the long subject exhausts the JIT stack first (PREG_JIT_STACKLIMIT_ERROR,
+     * status 0x106); with pcre.jit=0 the interpreter's heap limit is an internal error. */
+    CHECK(elephc_pcre2_v1_exec(handle, long_subject, 0, NULL, 0) == 0x106,
+        "a JIT stack overflow keeps its own status");
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=0", 10) == 1, "pcre.jit must be settable");
     CHECK(elephc_pcre2_v1_exec(handle, long_subject, 0, NULL, 0) == 1,
         "the heap limit is an internal error, not REG_ESPACE");
+    CHECK(elephc_pcre2_v1_ini_set((const uint8_t *)"pcre.jit=1", 10) == 1, "pcre.jit must be restorable");
     elephc_pcre2_v1_free(handle);
     free(long_subject);
 
