@@ -37,10 +37,11 @@
  * survive the opaque ABI. */
 #define ELEPHC_PCRE2_DEPTH_LIMIT 0x103
 #define ELEPHC_PCRE2_BAD_UTF_OFFSET 0x105
+#define ELEPHC_PCRE2_JIT_STACK_LIMIT 0x106
 
 /* Maps a failed pcre2_match() result to the exec ABI status, keeping each category
  * php-src's pcre_handle_exec_error() tells apart: the match limit (REG_ESPACE), the
- * depth limit, malformed UTF-8 (REG_INVARG), a bad UTF-8 offset, and everything else,
+ * depth limit, malformed UTF-8 (REG_INVARG), a bad UTF-8 offset, the JIT stack limit, and everything else,
  * heap limit and out-of-memory included, as an internal error (REG_ASSERT). */
 static int32_t elephc_pcre2_match_status(int result)
 {
@@ -48,6 +49,7 @@ static int32_t elephc_pcre2_match_status(int result)
     if (result == PCRE2_ERROR_MATCHLIMIT) return REG_ESPACE;
     if (result == PCRE2_ERROR_DEPTHLIMIT) return ELEPHC_PCRE2_DEPTH_LIMIT;
     if (result == PCRE2_ERROR_BADUTFOFFSET) return ELEPHC_PCRE2_BAD_UTF_OFFSET;
+    if (result == PCRE2_ERROR_JIT_STACKLIMIT) return ELEPHC_PCRE2_JIT_STACK_LIMIT;
     if (result <= PCRE2_ERROR_UTF8_ERR1 && result >= PCRE2_ERROR_UTF8_ERR21) return REG_INVARG;
     return REG_ASSERT;
 }

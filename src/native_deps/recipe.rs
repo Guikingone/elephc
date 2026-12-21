@@ -69,7 +69,7 @@ enum BuiltInRecipe {
 fn built_in_recipe(package: &str, revision: u32) -> Option<BuiltInRecipe> {
     match (package, revision) {
         ("oniguruma", 3) => Some(BuiltInRecipe::Oniguruma),
-        ("pcre2", 19) => Some(BuiltInRecipe::Pcre2),
+        ("pcre2", 20) => Some(BuiltInRecipe::Pcre2),
         ("zlib", 1) => Some(BuiltInRecipe::Zlib),
         ("openssl", 2) => Some(BuiltInRecipe::Openssl),
         ("openssl-crypto", 2) => Some(BuiltInRecipe::OpensslCrypto),
@@ -179,13 +179,14 @@ mod tests {
     /// Revision 19 frees a thread's cache, match context, JIT stack and handle pool from the
     /// exit destructor's argument and tags lent offset-pair vectors, so a release on another
     /// thread is safe.
+    /// Revision 20 reports PCRE2's JIT stack limit as its own exec status (PREG_JIT_STACKLIMIT_ERROR).
     #[test]
     fn previous_pcre2_recipe_revisions_are_not_dispatched() {
-        // Revision 19 moves the shim's per-thread heap resources into one argument-owned block.
-        for revision in 1..=18 {
+        // Revision 20 adds the JIT stack status on top of revision 19, which moves the shim's per-thread heap resources into one argument-owned block.
+        for revision in 1..=19 {
             assert!(built_in_recipe("pcre2", revision).is_none(), "revision {revision}");
         }
-        assert!(matches!(built_in_recipe("pcre2", 19), Some(BuiltInRecipe::Pcre2)));
+        assert!(matches!(built_in_recipe("pcre2", 20), Some(BuiltInRecipe::Pcre2)));
     }
 
     /// Verifies the dispatcher recognizes curl and every library it links by exact catalog
