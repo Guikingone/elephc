@@ -1,26 +1,29 @@
 //! Purpose:
-//! Lets an unmodified symfony/runtime front controller hand its runner to the application worker:
-//! `exit($runtime->getRunner($app)->run())` registers the runner as the request handler during the
-//! bootstrap instead of serving one request, and every later request calls that runner's `run()`.
+//! Lets an application worker serve its requests through a DECLARED handler: the build config
+//! (`--web-handler Class::method`, or `[web] handler` in `elephc.toml`) names a method, a call to
+//! it during the bootstrap is recorded instead of executed, the receiver is retained as the
+//! worker application, and every later request replays the method on that receiver.
 //!
 //! Called from:
 //! - `crate::pipeline::compile()` (injection before name resolution, interception before
-//!   `super::application::wrap_bootstrap()`).
+//!   `super::application::wrap_bootstrap()`), only when a handler is declared.
 //! - `super::application::wrap_bootstrap()` swaps its tail for the commit function declared here.
 //!
 //! Key details:
 //! - Everything is built as AST with the synthetic-class builders; nothing is parsed.
-//! - The interception is a prologue of each `run()` of a class implementing
-//!   `Symfony\Component\Runtime\RunnerInterface`: in bootstrap phase 0 it registers the runner as
-//!   the `Elephc\Web\WorkerApplication` and returns 0. Outside the bootstrap `run()` runs normally.
-//! - The registration commits the bootstrap right away, so the `exit(0)` that follows `run()`
+//! - The compiler knows no framework or client interface: `Class` may be a class or an interface,
+//!   and the method named on it is intercepted in that class and in every class that extends or
+//!   implements it, directly or transitively.
+//! - The interception is a prologue of each such method: in bootstrap phase 0 it registers the
+//!   receiver as the `Elephc\Web\WorkerApplication` and returns 0. Outside the bootstrap the
+//!   method runs normally.
+//! - The registration commits the bootstrap right away, so an `exit(0)` that follows the call
 //!   (which skips the rest of the bootstrap) leaves a committed worker behind.
-//! - Programs that neither declare nor name `RunnerInterface` receive no declaration and no
-//!   rewrite; the request lifecycle never reaches this module.
+//! - Without a declared handler this module is never reached and nothing is added.
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
-use crate::parser::ast::{BinOp, ExprKind, Program, Stmt, StmtKind};
+use crate::parser::ast::{BinOp, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
     class, e_array, e_binop, e_bool, e_call, e_int, e_method_call, e_new, e_not, e_static_call,
     e_str, e_this, e_this_prop, e_var, function, internal_declarations, method, s_array_assign,
@@ -28,95 +31,72 @@ use crate::synthetic_class::{
     t_bool, t_class,
 };
 
-/// Canonical (lower-case) name of symfony/runtime's runner interface.
-const RUNNER_INTERFACE: &str = "symfony\\component\\runtime\\runnerinterface";
+/// The declared handler: a class (or interface) name and the method replayed per request.
+pub(crate) struct HandlerSpec {
+    /// Declared class or interface, without a leading separator, as spelled in the config.
+    class: String,
+    /// Method name as spelled in the config; matched case-insensitively.
+    method: String,
+}
 
-/// Spelling used in the injected declarations.
-const RUNNER_INTERFACE_FQ: &str = "\\Symfony\\Component\\Runtime\\RunnerInterface";
+impl HandlerSpec {
+    /// Splits an already validated `Class::method` spelling (`cli::validate_web_handler`).
+    pub(crate) fn parse(value: &str) -> Self {
+        let (class, method) = value.split_once("::").expect("validated Class::method handler");
+        HandlerSpec { class: class.trim_start_matches('\\').to_string(), method: method.to_string() }
+    }
 
-/// Global function every `run()` prologue calls.
-pub(crate) const INTERCEPT: &str = "__elephc_web_runner_intercept";
+    /// Lower-case canonical class key compared against resolved declaration names.
+    fn class_key(&self) -> String {
+        self.class.to_ascii_lowercase()
+    }
+
+    /// Fully qualified spelling used in injected type declarations.
+    fn class_fq(&self) -> String {
+        format!("\\{}", self.class)
+    }
+}
+
+/// Global function every intercepted method's prologue calls.
+pub(crate) const INTERCEPT: &str = "__elephc_web_handler_intercept";
 
 /// Global function committing the bootstrap exactly once, from the interception or the tail.
-pub(crate) const COMMIT: &str = "__elephc_web_runner_commit";
-
-/// Compares a spelled name with `RunnerInterface`, ignoring case and a leading separator.
-fn is_runner_interface(name: &str) -> bool {
-    name.trim_start_matches('\\').eq_ignore_ascii_case(RUNNER_INTERFACE)
-}
-
-/// Returns whether `program` declares or names `RunnerInterface` (declaration or string literal).
-pub(crate) fn program_uses_runner_interface(program: &[Stmt]) -> bool {
-    let mut found = false;
-    walk_nodes(program, &mut |node| match node {
-        Node::Stmt(stmt) => match &stmt.kind {
-            StmtKind::InterfaceDecl { name, .. } => found |= is_runner_interface(name),
-            StmtKind::NamespaceBlock { name: Some(ns), body } => {
-                found |= body.iter().any(|inner| matches!(&inner.kind,
-                    StmtKind::InterfaceDecl { name, .. }
-                        if is_runner_interface(&format!("{}\\{}", ns.as_str(), name))));
-            }
-            _ => {}
-        },
-        Node::Expr(expr) => {
-            if let ExprKind::StringLiteral(text) = &expr.kind {
-                found |= is_runner_interface(text);
-            }
-        }
-    });
-    // A flat `namespace X;` declaration scopes the statements after it.
-    found || declared_after_namespace_statement(program)
-}
-
-/// Finds `namespace Symfony\Component\Runtime; interface RunnerInterface {}`.
-fn declared_after_namespace_statement(program: &[Stmt]) -> bool {
-    let mut namespace = String::new();
-    program.iter().any(|stmt| match &stmt.kind {
-        StmtKind::NamespaceDecl { name } => {
-            namespace = name.as_ref().map_or(String::new(), |name| name.as_str().to_string());
-            false
-        }
-        StmtKind::InterfaceDecl { name, .. } if !namespace.is_empty() => {
-            is_runner_interface(&format!("{namespace}\\{name}"))
-        }
-        _ => false,
-    })
-}
+pub(crate) const COMMIT: &str = "__elephc_web_handler_commit";
 
 /// Appends the interception declarations (hoistable) to `program`.
-pub(crate) fn inject(mut program: Program) -> Program {
+pub(crate) fn inject(mut program: Program, spec: &HandlerSpec) -> Program {
     // The request prelude's environment snapshot exists only when requests observe `$_ENV`.
-    let snapshot = super::application::declares_function(&program, super::application::ENV_SNAPSHOT);
-    program.extend(declarations(snapshot));
+    let snapshot = super::application::requests_observe_environment(&program);
+    program.extend(declarations(snapshot, spec));
     program
 }
 
 /// Builds the worker application wrapper, the interception and the commit functions.
-pub(crate) fn declarations(env_snapshot: bool) -> Program {
+pub(crate) fn declarations(env_snapshot: bool, spec: &HandlerSpec) -> Program {
     internal_declarations(|| {
         vec![
-            s_namespace("Elephc\\Web", vec![application_class()]),
-            intercept_function(),
+            s_namespace("Elephc\\Web", vec![application_class(spec)]),
+            intercept_function(spec),
             commit_function(env_snapshot),
         ]
     })
 }
 
-/// `Elephc\Web\RunnerApplication`: serves each request by running the retained runner.
-fn application_class() -> Stmt {
-    class("RunnerApplication")
+/// `Elephc\Web\HandlerApplication`: serves each request by replaying the retained receiver's method.
+fn application_class(spec: &HandlerSpec) -> Stmt {
+    class("HandlerApplication")
         .final_()
         .implements("\\Elephc\\Web\\WorkerApplication")
-        .private_prop("runner", t_class(RUNNER_INTERFACE_FQ), None)
+        .private_prop("handler", t_class(&spec.class_fq()), None)
         .private_prop("bootServer", t_array(), Some(e_array(vec![])))
         .private_prop("bootEnv", t_array(), Some(e_array(vec![])))
         .method(
-            // The boot-time `$_SERVER` (without HTTP_ keys) and `$_ENV`, which symfony/runtime's
-            // Dotenv loading wrote there, are kept for every request.
+            // The boot-time `$_SERVER` (without HTTP_ keys) and `$_ENV`, which the entry
+            // wrote there during the bootstrap, are kept for every request.
             method("__construct")
-                .param("runner", t_class(RUNNER_INTERFACE_FQ))
+                .param("handler", t_class(&spec.class_fq()))
                 .body(vec![
-                    s_prop_assign(e_this(), "runner", e_var("runner")),
+                    s_prop_assign(e_this(), "handler", e_var("handler")),
                     s_assign("server", e_array(vec![])),
                     s_foreach(
                         e_var("_SERVER"),
@@ -138,20 +118,20 @@ fn application_class() -> Stmt {
                 .param("request", t_class("\\Elephc\\Web\\Request"))
                 .returns(t_class("void"))
                 .body(vec![
-                    // The rule symfony/runtime's own long-running runner applies per request.
+                    // Boot-time values stay visible; request values win (the long-running worker rule).
                     s_assign("_SERVER", e_binop(e_var("_SERVER"), BinOp::Add, e_this_prop("bootServer"))),
                     s_assign("_ENV", e_binop(e_var("_ENV"), BinOp::Add, e_this_prop("bootEnv"))),
-                    s_expr(e_method_call(e_this_prop("runner"), "run", vec![])),
+                    s_expr(e_method_call(e_this_prop("handler"), &spec.method, vec![])),
                 ]),
         )
         .method(method("shutdown").returns(t_class("void")).body(vec![]))
         .build()
 }
 
-/// `__elephc_web_runner_intercept($runner): bool`: registers the runner during the bootstrap.
-fn intercept_function() -> Stmt {
+/// `__elephc_web_handler_intercept($handler): bool`: registers the receiver during the bootstrap.
+fn intercept_function(spec: &HandlerSpec) -> Stmt {
     function(INTERCEPT)
-        .param("runner", t_class(RUNNER_INTERFACE_FQ))
+        .param("handler", t_class(&spec.class_fq()))
         .returns(t_bool())
         .body(vec![
             s_if(
@@ -168,7 +148,7 @@ fn intercept_function() -> Stmt {
                 vec![s_expr(e_static_call(
                     "\\Elephc\\Web\\Worker",
                     "register",
-                    vec![e_new("\\Elephc\\Web\\RunnerApplication", vec![e_var("runner")])],
+                    vec![e_new("\\Elephc\\Web\\HandlerApplication", vec![e_var("handler")])],
                 ))],
                 vec![(vec!["\\LogicException"], Some("registration_error"), vec![s_return(e_bool(false))])],
                 None,
@@ -179,7 +159,7 @@ fn intercept_function() -> Stmt {
         .build()
 }
 
-/// `__elephc_web_runner_commit()`: the bootstrap's closing statements, run at most once.
+/// `__elephc_web_handler_commit()`: the bootstrap's closing statements, run at most once.
 fn commit_function(env_snapshot: bool) -> Stmt {
     let mut capture = Vec::new();
     if env_snapshot {
@@ -215,11 +195,12 @@ pub(crate) fn is_injected(program: &[Stmt]) -> bool {
     })
 }
 
-/// Prepends the interception prologue to every `run()` of a `RunnerInterface` implementor.
+/// Prepends the interception prologue to the declared method of the declared class and of every
+/// class that extends or implements it.
 ///
 /// Runs on the name-resolved program, where every name is canonical. Does nothing unless the
 /// interception declarations were injected.
-pub(crate) fn intercept_runs(mut program: Program) -> Program {
+pub(crate) fn intercept_calls(mut program: Program, spec: &HandlerSpec) -> Program {
     if !is_injected(&program) {
         return program;
     }
@@ -246,7 +227,7 @@ pub(crate) fn intercept_runs(mut program: Program) -> Program {
     let mut memo: HashSet<String> = HashSet::default();
     let names: Vec<String> = parents.keys().cloned().collect();
     for name in names {
-        if reaches_runner(&name, &parents, &mut Vec::new()) {
+        if reaches_target(&name, &spec.class_key(), &parents, &mut Vec::new()) {
             memo.insert(name);
         }
     }
@@ -257,7 +238,7 @@ pub(crate) fn intercept_runs(mut program: Program) -> Program {
             return;
         }
         for method in methods.iter_mut() {
-            if method.name.eq_ignore_ascii_case("run")
+            if method.name.eq_ignore_ascii_case(&spec.method)
                 && !method.is_static
                 && !method.is_abstract
                 && method.has_body
@@ -280,9 +261,9 @@ fn key(name: &crate::names::Name) -> String {
     name.as_str().trim_start_matches('\\').to_ascii_lowercase()
 }
 
-/// Whether `name` is, or inherits from, `RunnerInterface` (cycle-safe).
-fn reaches_runner(name: &str, parents: &HashMap<String, Vec<String>>, seen: &mut Vec<String>) -> bool {
-    if name == RUNNER_INTERFACE {
+/// Whether `name` is, or inherits from, the declared class `target` (cycle-safe).
+fn reaches_target(name: &str, target: &str, parents: &HashMap<String, Vec<String>>, seen: &mut Vec<String>) -> bool {
+    if name == target {
         return true;
     }
     if seen.iter().any(|visited| visited == name) {
@@ -291,7 +272,7 @@ fn reaches_runner(name: &str, parents: &HashMap<String, Vec<String>>, seen: &mut
     seen.push(name.to_string());
     parents
         .get(name)
-        .is_some_and(|edges| edges.iter().any(|edge| reaches_runner(edge, parents, seen)))
+        .is_some_and(|edges| edges.iter().any(|edge| reaches_target(edge, target, parents, seen)))
 }
 
 #[cfg(test)]

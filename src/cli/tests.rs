@@ -220,6 +220,21 @@ fn web_lifecycle_selects_application_explicitly() {
     }
 }
 
+/// `--web-handler` takes `Class::method` in both spellings, drops a leading separator, and is
+/// absent by default.
+#[test]
+fn web_handler_parses_both_spellings() {
+    let base = |flags: Vec<String>| {
+        let mut args = vec!["elephc".to_string(), "--web".into(), "--web-lifecycle=application".into()];
+        args.extend(flags);
+        args.push("app.php".into());
+        compile_config(&args).web_handler
+    };
+    assert_eq!(base(vec![]), None);
+    assert_eq!(base(vec!["--web-handler=\\App\\Runner::run".into()]).as_deref(), Some("App\\Runner::run"));
+    assert_eq!(base(vec!["--web-handler".into(), "Runner::run".into()]).as_deref(), Some("Runner::run"));
+}
+
 /// Verifies all explicit web-isolation spellings select their compile-time model.
 #[test]
 fn web_isolation_parses_all_modes() {

@@ -79,6 +79,22 @@ fn application_environment_demand_keeps_observable_values() {
     }
 }
 
+/// The bootstrap tail snapshots the process environment only for workers whose requests observe
+/// `$_ENV`: the snapshot function is always declared, so the gate is the request helper's use of it.
+#[test]
+fn bootstrap_snapshots_the_environment_only_when_requests_observe_it() {
+    for (source, expected) in [("<?php echo getenv('PATH');", false), ("<?php echo $_ENV['PATH'];", true)] {
+        let tokens = crate::lexer::tokenize(source).expect("fixture tokenizes");
+        let program = crate::parser::parse(&tokens).expect("fixture parses");
+        let injected = inject_with_autoload_usage(
+            program, PhpVersion::Php85, &[], std::path::Path::new("index.php"), &mut Default::default(),
+            None, false, false,
+        );
+        assert!(crate::web_prelude::application::declares_snapshot_function(&injected), "{source}");
+        assert_eq!(requests_observe_environment(&injected), expected, "{source}");
+    }
+}
+
 /// Unreferenced callback helpers do not force request copies, including Phex-style map methods.
 #[test]
 fn application_environment_demand_ignores_unreferenced_callbacks() {

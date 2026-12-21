@@ -426,6 +426,7 @@ services. See [Profiling](../beyond-php/profiling.md) for both in full.
 | `--web` | — | off | Compile a prefork HTTP server binary instead of a CLI executable. See [Web Server](../beyond-php/web.md). |
 | `--web-isolation MODE` / `--web-isolation=MODE` | `worker`, `pool`, `request` | `worker` | Bake the web handler process model into the produced binary. Requires `--web`; plain `--web` is exactly `worker`. |
 | `--web-lifecycle MODE` / `--web-lifecycle=MODE` | `request`, `application` | `request` | Select PHP state lifetime. `application` bootstraps one typed application after fork and requires worker isolation. See [Persistent Web Applications](../beyond-php/web-application.md). |
+| `--web-handler Class::method` / `--web-handler=Class::method` | a class or interface name and a method | none | Declare the method an application worker replays per request. Requires `--web --web-lifecycle=application`. The same key lives in `elephc.toml` as `[web] handler = "Class::method"`; the flag wins. See [Persistent Web Applications](../beyond-php/web-application.md#declared-handler). |
 
 `--emit ir`, `--emit asm`, `--emit-ir`, `--emit-asm`, and `--check` are mutually
 exclusive. `--web` cannot be combined with `--check`, a library emit kind

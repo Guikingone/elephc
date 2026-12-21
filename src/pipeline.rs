@@ -191,6 +191,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         no_interpreter,
         web_isolation,
         web_application,
+        web_handler,
         with_crates,
         apm_collector,
         apm_transactions,
@@ -290,7 +291,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     ] {
         if !entry.is_virtual() && same_file(produced, Path::new(filename)) {
             eprintln!(
-                "error: the {label} output would overwrite the input {}; \
+                "error: the {label} output would overwrite the input source file {}; \
                  give the build its own directory with --output-dir DIR",
                 produced.display()
             );
@@ -1041,15 +1042,12 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             },
         )
     };
-    // A symfony/runtime runner in an application worker becomes the request handler; gated on
-    // `RunnerInterface` being declared, named, or reached through the autoloader.
-    let ast = if web_application
-        && (autoloaded("runner_interface")
-            || web_prelude::runner_worker::program_uses_runner_interface(&ast))
-    {
-        web_prelude::runner_worker::inject(ast)
-    } else {
-        ast
+    // A declared handler (`--web-handler`, `[web] handler`) in an application worker: its calls
+    // are recorded during the bootstrap and replayed per request. Nothing is added without one.
+    let web_handler_spec = web_handler.as_deref().filter(|_| web_application).map(web_prelude::handler_worker::HandlerSpec::parse);
+    let ast = match &web_handler_spec {
+        Some(spec) => web_prelude::handler_worker::inject(ast, spec),
+        None => ast,
     };
     timings.record_since("web-prelude", phase_started);
     // The web bootstrap calls `parse_str()` for `$_GET` and `$_POST`; the early injection ran
@@ -1659,7 +1657,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     decl_trace("after manifest-bake", &ast);
 
     let ast = if web_application {
-        let ast = web_prelude::runner_worker::intercept_runs(ast);
+        let ast = match &web_handler_spec {
+            Some(spec) => web_prelude::handler_worker::intercept_calls(ast, spec),
+            None => ast,
+        };
         web_prelude::application::wrap_bootstrap(ast)
     } else { ast };
 

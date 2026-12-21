@@ -285,7 +285,7 @@ fail_hard();
 #[test]
 fn web_apm_counts_requests_that_kill_their_worker() {
     let fixture = make_test_dir("web_apm_crash");
-    // `exit()` ends only its request now, so the worker is taken down by a real crash.
+    // `exit()` ends only its request (a served one); `abort()` is the real worker crash.
     let source = r#"<?php
 extern function abort(): void;
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -293,6 +293,9 @@ if ($path === '/throw') {
     throw new RuntimeException("boom");
 }
 if ($path === '/exit') {
+    exit("bye");
+}
+if ($path === '/abort') {
     abort();
 }
 if ($path === '/kill') {
@@ -305,7 +308,7 @@ echo "ok";
     let probe = format!("127.0.0.1:{}", free_port());
     let server = spawn_apm_server(&binary, &http, &probe, true);
     assert!(http_get(&http, "/ok").starts_with("HTTP/1.1 200"));
-    for path in ["/throw", "/exit", "/kill"] {
+    for path in ["/throw", "/exit", "/abort", "/kill"] {
         // The connection of a killed worker dies with it; the response does not matter.
         let _ = http_get_with_timeout(&http, path, Duration::from_secs(5));
     }
@@ -315,13 +318,13 @@ echo "ok";
     while Instant::now() < deadline {
         let output = read_transactions(&binary, &probe);
         stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        if ["GET /throw", "GET /exit", "GET /kill"].iter().all(|route| stdout.contains(route)) {
+        if ["GET /throw", "GET /exit", "GET /abort", "GET /kill"].iter().all(|route| stdout.contains(route)) {
             break;
         }
         std::thread::sleep(Duration::from_millis(200));
     }
     // An uncaught exception and a killed worker end the request without a response: server errors.
-    for route in ["GET /throw", "GET /kill"] {
+    for route in ["GET /throw", "GET /abort", "GET /kill"] {
         let cells = row(&stdout, route);
         assert_eq!(cells[0], "1", "{route} counted once: {stdout}");
         assert_eq!(cells[cells.len() - 2], "100.0%", "{route} is a server error: {stdout}");

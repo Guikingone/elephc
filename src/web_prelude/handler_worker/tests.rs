@@ -1,5 +1,5 @@
 //! Purpose:
-//! Unit tests for the RunnerInterface gate and the `run()` interception rewrite.
+//! Unit tests for the declared-handler interception rewrite.
 //!
 //! Called from:
 //! - `cargo test` through Rust's test harness (library unit tests).
@@ -15,41 +15,30 @@ fn parse(source: &str) -> Program {
     crate::parser::parse(&tokens).expect("fixture parses")
 }
 
-/// A program that never names `RunnerInterface` is not gated in.
+/// A handler spelling splits into class and method and tolerates a leading separator.
 #[test]
-fn plain_program_does_not_use_runner_interface() {
-    assert!(!program_uses_runner_interface(&parse("<?php echo 'x'; interface Other {}")));
+fn handler_spec_splits_class_and_method() {
+    let spec = HandlerSpec::parse("\\App\\Runner::run");
+    assert_eq!((spec.class.as_str(), spec.method.as_str()), ("App\\Runner", "run"));
 }
 
-/// A declaration, flat or braced, or a spelled name opens the gate.
-#[test]
-fn declared_or_named_runner_interface_opens_the_gate() {
-    assert!(program_uses_runner_interface(&parse(
-        "<?php namespace Symfony\\Component\\Runtime; interface RunnerInterface {}"
-    )));
-    assert!(program_uses_runner_interface(&parse(
-        "<?php namespace Symfony\\Component\\Runtime { interface RunnerInterface {} }"
-    )));
-    assert!(program_uses_runner_interface(&parse(
-        "<?php $i = 'Symfony\\\\Component\\\\Runtime\\\\RunnerInterface';"
-    )));
-}
-
-/// Only `run()` of an implementor, direct or inherited through an interface, gets the prologue.
+/// Only the declared method of the declared interface's implementors, direct or inherited
+/// through another interface, gets the prologue.
 #[test]
 fn prologue_lands_on_implementors_only() {
-    let source = "<?php namespace Symfony\\Component\\Runtime { interface RunnerInterface { public function run(): int; } }
+    let source = "<?php namespace Vendor\\Contracts { interface RunnerInterface { public function run(): int; } }
         namespace App {
-            use Symfony\\Component\\Runtime\\RunnerInterface;
+            use Vendor\\Contracts\\RunnerInterface;
             interface Sub extends RunnerInterface {}
             final class A implements RunnerInterface { public function run(): int { return 1; } }
             final class B implements Sub { public function run(): int { return 2; } }
             final class C { public function run(): int { return 3; } }
         }";
     let mut program = parse(source);
-    program.extend(declarations(false));
+    let spec = HandlerSpec::parse("Vendor\\Contracts\\RunnerInterface::run");
+    program.extend(declarations(false, &spec));
     let resolved = crate::name_resolver::resolve(program).expect("resolves");
-    let rewritten = intercept_runs(resolved);
+    let rewritten = intercept_calls(resolved, &spec);
     let mut guarded = Vec::new();
     walk_nodes(&rewritten, &mut |node| {
         if let Node::Stmt(Stmt { kind: StmtKind::ClassDecl { name, methods, .. }, .. }) = node {
@@ -70,5 +59,5 @@ fn prologue_lands_on_implementors_only() {
 fn rewrite_needs_the_injected_declarations() {
     let program = parse("<?php class A { public function run(): int { return 1; } }");
     let before = format!("{:?}", program.len());
-    assert_eq!(format!("{:?}", intercept_runs(program).len()), before);
+    assert_eq!(format!("{:?}", intercept_calls(program, &HandlerSpec::parse("X::run")).len()), before);
 }

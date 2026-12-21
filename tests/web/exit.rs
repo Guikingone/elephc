@@ -161,6 +161,8 @@ fn assert_exit_cases(addr: &str, mode: &str) {
 /// Compiles the router in `mode` (`None` is the default worker mode), serves it, and checks it.
 fn run_exit_router(mode: Option<&str>) {
     let label = mode.unwrap_or("worker");
+    // The router carries literal `eval()` scenarios (/dxeval), which need the interpreter opt-in.
+    let _eval = crate::with_eval();
     let dir = make_test_dir(&format!("web_exit_{label}"));
     let bin = match mode {
         Some(mode) => compile_isolated_web(&dir, EXIT_ROUTER, "app", mode),
@@ -199,6 +201,7 @@ fn resident_kib(pid: u32) -> u64 {
 /// memory stops growing once warm.
 #[test]
 fn web_exit_200_requests_keep_one_worker_and_flat_memory() {
+    let _eval = crate::with_eval();
     let dir = make_test_dir("web_exit_200");
     let bin = compile_web(&dir, EXIT_ROUTER, "app");
     let addr = format!("127.0.0.1:{}", free_port());
@@ -297,6 +300,7 @@ Worker::register(new Application());
 /// body from php: `a;e;E`.
 #[test]
 fn web_exit_inside_eval_ends_the_request() {
+    let _eval = crate::with_eval();
     let dir = make_test_dir("web_exit_eval");
     let src = "<?php if (($_SERVER['REQUEST_URI'] ?? '') === '/plain') { echo 'plain'; } else { echo 'a;'; try { eval('try { echo \"e;\"; exit(\"E\"); } finally { echo \"EFIN\"; }'); } finally { echo 'FIN'; } echo 'after'; }";
     let bin = compile_web(&dir, src, "app");

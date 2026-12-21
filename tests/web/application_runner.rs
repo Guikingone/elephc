@@ -1,13 +1,14 @@
 //! Purpose:
-//! End-to-end tests for serving a symfony/runtime `RunnerInterface` runner as the application
-//! worker's request handler under `--web-lifecycle=application`.
+//! End-to-end tests for serving a DECLARED handler method (`--web-handler`, or `[web] handler` in
+//! `elephc.toml`) as the application worker's request handler under `--web-lifecycle=application`.
 //!
 //! Called from:
 //! - `tests/web/application.rs` through the web integration harness.
 //!
 //! Key details:
-//! - The fixture mirrors the tail of symfony/runtime's `autoload_runtime.php`:
-//!   `exit($runtime->getRunner($app)->run())`, over a stand-in `RunnerInterface` and runner.
+//! - The fixture is a front controller ending in `exit($runner->run())`, over a stand-in
+//!   `RunnerInterface` and runner; the build config names `RunnerInterface::run`, so the
+//!   compiler itself knows no such interface.
 //! - One compile serves every scenario by path.
 
 use super::*;
@@ -55,11 +56,22 @@ $runner = new \App\KernelRunner($kernel);
 __TAIL__
 "#;
 
-/// Compiles the fixture with the given tail statement.
-fn compile_front(fixture: &Fixture, tail: &str) -> PathBuf {
+/// The declared handler: the interface method, resolved to every implementor.
+const HANDLER: &str = "Symfony\\Component\\Runtime\\RunnerInterface::run";
+
+/// Compiles the fixture with the given tail statement and extra build flags.
+fn compile_front_with(fixture: &Fixture, tail: &str, flags: &[&str]) -> PathBuf {
     let log = fixture.0.join("lifecycle.log").to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
     fs::write(fixture.0.join("fakes.php"), FAKES.replace("__LOG__", &log)).unwrap();
-    application(fixture, &FRONT.replace("__TAIL__", tail))
+    let source = FRONT.replace("__TAIL__", tail).replace("__LOG__", &log);
+    let mut all = vec!["--web-lifecycle=application", "--strict-php"];
+    all.extend_from_slice(flags);
+    compile_web_with_flags(&fixture.0, &source, "app", &all)
+}
+
+/// Compiles the fixture declaring the handler on the command line.
+fn compile_front(fixture: &Fixture, tail: &str) -> PathBuf {
+    compile_front_with(fixture, tail, &[&format!("--web-handler={HANDLER}")])
 }
 
 /// Reads the fixture's lifecycle log lines.
@@ -109,15 +121,27 @@ fn runner_registration_without_exit_still_commits_once() {
     assert_eq!(log.iter().filter(|line| *line == "run").count(), 1, "{log:?}");
 }
 
-/// A program without a runner interface gets no interception declaration.
+/// `[web] handler` in the project's `elephc.toml` declares the same handler as the flag.
 #[test]
-fn program_without_runner_interface_gets_no_interception() {
+fn manifest_declares_the_handler() {
+    let fixture = Fixture(make_test_dir("web_application_runner_manifest"));
+    fs::write(fixture.0.join("elephc.toml"), format!("[web]\nhandler = \"{}\"\n", HANDLER.replace('\\', "\\\\"))).unwrap();
+    let binary = compile_front_with(&fixture, "exit($runner->run());", &[]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert!(body(&addr, "/?q=m").contains(" served=1 q=m "));
+    assert!(body(&addr, "/?q=n").contains(" served=2 q=n "));
+}
+
+/// Without a declared handler nothing is intercepted, whatever interface the classes implement.
+#[test]
+fn program_without_a_declared_handler_gets_no_interception() {
     let fixture = Fixture(make_test_dir("web_application_no_runner"));
     let source = r#"<?php
 class App implements Elephc\Web\WorkerApplication {
     public function run(): int { return 7; }
     public function handle(Elephc\Web\Request $request): void {
-        echo class_exists('Elephc\\Web\\RunnerApplication', false) ? 'present' : 'absent', ':', $this->run();
+        echo class_exists('Elephc\\Web\\HandlerApplication', false) ? 'present' : 'absent', ':', $this->run();
     }
     public function shutdown(): void {}
 }
