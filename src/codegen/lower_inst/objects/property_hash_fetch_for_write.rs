@@ -141,7 +141,11 @@ fn property_hash_layout(ctx: &FunctionContext<'_>, object: ValueId) -> Result<(S
 fn emit_load_readable_property_hash(
     ctx: &mut FunctionContext<'_>, object: ValueId, object_register: &str, result_register: &str,
 ) -> Result<()> {
-    if !matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Object(class) if class.is_empty()) {
+    // The generic `object` and an interface name have no static layout (an interface has no
+    // instances and no `class_infos` entry): both read the real tail from the object's own class id.
+    if !matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Object(class)
+        if class.is_empty() || !ctx.module.class_infos.contains_key(class.trim_start_matches('\\')))
+    {
         let (_, offset) = property_hash_layout(ctx, object)?;
         abi::emit_load_from_address(ctx.emitter, result_register, object_register, offset);
         return Ok(());
