@@ -115,6 +115,116 @@ pub(super) fn guard_iterable_variable_builtin_args(
     }
 }
 
+/// Whether `arg` is a side-effect-free read the string-argument guard may evaluate a second time.
+fn is_repeatable_read(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
+    match &arg.kind {
+        ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
+        | ExprKind::BoolLiteral(_) | ExprKind::Null => true,
+        ExprKind::Variable(name) => ctx.has_local_slot(name),
+        // A declared property (the place type resolves) has no `__get` to run twice.
+        ExprKind::PropertyAccess { object, .. } => {
+            matches!(object.kind, ExprKind::This | ExprKind::Variable(_))
+                && ref_place_args::static_place_type(ctx, arg).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// Applies php's argument-coercion diagnostics to a `mixed` value reaching a `string` parameter.
+///
+/// php raises `f(): Passing null to parameter #N ($x) of type string is deprecated` for a null
+/// and `TypeError: f(): Argument #N ($x) must be of type string, array given` for an array; the
+/// conversion the backend runs afterwards would silently read `""` / print `Array to string
+/// conversion`. Only a plain call whose every argument is a repeatable, side-effect-free read is
+/// guarded (the checked value is read once more, which cannot change the call), and only source
+/// calls: synthesized prelude calls carry a dummy span and keep their pre-existing behaviour.
+pub(super) fn guard_mixed_string_builtin_args(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    args: &[Expr],
+    span: Span,
+) {
+    if span.line == 0
+        || args.is_empty()
+        || crate::types::call_args::has_named_args(args)
+        || args.iter().any(is_spread_arg)
+    {
+        return;
+    }
+    let canonical = php_symbol_key(name.trim_start_matches('\\'));
+    if ctx.functions.contains_key(canonical.as_str()) {
+        return;
+    }
+    let Some(def) = elephc_builtin_contract::lookup(&canonical) else { return };
+    let guarded: Vec<usize> = args.iter().enumerate().filter(|(index, arg)| {
+        def.params.get(*index).is_some_and(|param| {
+            !param.by_ref && matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
+        }) && matches!(arg.kind, ExprKind::Variable(_) | ExprKind::PropertyAccess { .. })
+            && ref_place_args::static_place_type(ctx, arg)
+                .is_some_and(|ty| ty.codegen_repr() == PhpType::Mixed)
+    }).map(|(index, _)| index).collect();
+    if guarded.is_empty() || !args.iter().all(|arg| is_repeatable_read(ctx, arg)) {
+        return;
+    }
+    for index in guarded {
+        let arg = &args[index];
+        let param = &def.params[index];
+        let value = super::lower_expr(ctx, arg);
+        let is_null = ctx.emit_value(Op::IsNull, vec![value.value], None, PhpType::Bool,
+            Op::IsNull.default_effects(), Some(arg.span));
+        let null_block = ctx.builder.create_named_block("string.arg.null", Vec::new());
+        let typed_block = ctx.builder.create_named_block("string.arg.typed", Vec::new());
+        let array_block = ctx.builder.create_named_block("string.arg.array", Vec::new());
+        let accepted = ctx.builder.create_named_block("string.arg.accepted", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: is_null.value, then_target: null_block, then_args: Vec::new(),
+            else_target: typed_block, else_args: Vec::new(),
+        });
+        let initialized = ctx.initialized_slots_snapshot();
+        ctx.builder.position_at_end(null_block);
+        ctx.restore_initialized_slots(initialized.clone());
+        let message = format!(
+            "Deprecated: {}(): Passing null to parameter #{} (${}) of type string is deprecated\n",
+            def.name, index + 1, param.name,
+        );
+        let data = ctx.intern_string(&message);
+        ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
+            Op::Warn.default_effects(), Some(arg.span));
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
+        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+        ctx.builder.position_at_end(typed_block);
+        ctx.restore_initialized_slots(initialized.clone());
+        let is_array = ctx.emit_value(Op::TypePredicate, vec![value.value],
+            Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::Array)), PhpType::Bool,
+            Op::TypePredicate.default_effects(), Some(arg.span));
+        let clean_block = ctx.builder.create_named_block("string.arg.clean", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: is_array.value, then_target: array_block, then_args: Vec::new(),
+            else_target: clean_block, else_args: Vec::new(),
+        });
+        ctx.builder.position_at_end(clean_block);
+        ctx.restore_initialized_slots(initialized.clone());
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
+        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+        ctx.builder.position_at_end(array_block);
+        ctx.restore_initialized_slots(initialized.clone());
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
+        let exception = super::lower_expr(ctx, &Expr::new(
+            ExprKind::NewObject {
+                class_name: Name::unqualified("TypeError"),
+                args: vec![Expr::new(ExprKind::StringLiteral(format!(
+                    "{}(): Argument #{} (${}) must be of type string, array given",
+                    def.name, index + 1, param.name,
+                )), arg.span)],
+            },
+            arg.span,
+        ));
+        ctx.builder.terminate(Terminator::Throw { value: exception.value });
+        ctx.builder.position_at_end(accepted);
+        ctx.restore_initialized_slots(initialized);
+    }
+}
+
 /// Reports source-located storage incompatibility when boxed parameters reach a typed hash push.
 pub(super) fn validate_typed_array_push_operands(
     ctx: &LoweringContext<'_, '_>, def: &crate::builtins::registry::BuiltinDef,

@@ -280,6 +280,7 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
         }
     }
     super::array_builtin_args::guard_iterable_variable_builtin_args(ctx, name.as_str(), args);
+    super::array_builtin_args::guard_mixed_string_builtin_args(ctx, name.as_str(), args, expr.span);
     if let Some(value) = constants::lower_dynamic_constant_call(ctx, name, args, expr) {
         return value;
     }
