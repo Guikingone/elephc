@@ -133,6 +133,7 @@ mod base64_decode_len;
 mod sprintf;
 mod sprintf_mixed_cast;
 mod sprintf_pack_mixed;
+mod sprintf_error;
 mod sprintf_x86_64;
 mod vsprintf;
 mod md5;

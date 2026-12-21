@@ -168,11 +168,13 @@ pub(super) fn emit_sprintf_runtime_call(
                 &format!("mov x0, #{}", inst.operands.len() - 1)
             );                                                                  // pass the number of packed sprintf() variadic records
             load_optional_sprintf_eval_context(ctx, 3)?;
+            ctx.emitter.instruction("mov x4, #0");                              // mode 0: a missing argument raises the sprintf()/printf() ArgumentCountError
         }
         Arch::X86_64 => {
             load_value_as_string_to_regs(ctx, format, name, "rax", "rdx")?;
             abi::emit_load_int_immediate(ctx.emitter, "rdi", (inst.operands.len() - 1) as i64);
             load_optional_sprintf_eval_context(ctx, 1)?;
+            ctx.emitter.instruction("mov ecx, 0");                              // mode 0: a missing argument raises the sprintf()/printf() ArgumentCountError
         }
     }
     abi::emit_call_label(ctx.emitter, "__rt_sprintf");
