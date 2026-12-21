@@ -725,14 +725,44 @@ async fn drain_with_progress(
     Ok(buf)
 }
 
+/// Bytes currently buffered by in-flight body collections of this worker process.
+static BUFFERED_BODY_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// How many maximal request bodies a worker may buffer at the same time.
+const BUFFERED_BODIES_PER_WORKER: usize = 16;
+
+/// Returns the bytes a collection reserved to the worker-wide budget when it ends.
+struct BodyBudgetGuard(usize);
+
+impl Drop for BodyBudgetGuard {
+    /// Releases the reservation, whether the collection finished, failed or was cancelled.
+    fn drop(&mut self) {
+        BUFFERED_BODY_BYTES.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
+/// Reserves `extra` bytes of the worker budget (`limit` = 0 means unlimited); false past it.
+fn reserve_body_bytes(guard: &mut BodyBudgetGuard, extra: usize, limit: usize) -> bool {
+    let total = BUFFERED_BODY_BYTES.fetch_add(extra, Ordering::Relaxed).saturating_add(extra);
+    guard.0 += extra;
+    limit == 0 || total <= limit
+}
+
 /// Collects a request body into one `Vec` with a single copy, failing past `max_body`
-/// bytes (`0` = unlimited) before the over-limit chunk is appended.
+/// bytes (`0` = unlimited) before the over-limit chunk is appended. Every in-flight
+/// collection also draws on a worker-wide budget of `BUFFERED_BODIES_PER_WORKER` times
+/// `max_body`, so many slow clients cannot together buffer an unbounded amount.
 pub(crate) async fn collect_limited(mut body: hyper::body::Incoming, max_body: usize) -> Result<Vec<u8>, ()> {
+    let budget = max_body.saturating_mul(BUFFERED_BODIES_PER_WORKER);
+    let mut guard = BodyBudgetGuard(0);
     let mut buf: Vec<u8> = Vec::new();
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| ())?;
         if let Ok(data) = frame.into_data() {
             if max_body > 0 && buf.len().saturating_add(data.len()) > max_body {
+                return Err(());
+            }
+            if !reserve_body_bytes(&mut guard, data.len(), budget) {
                 return Err(());
             }
             buf.extend_from_slice(&data);
@@ -770,6 +800,21 @@ fn run_handler(handler: extern "C" fn()) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The worker-wide body budget refuses a reservation past its limit and gives the bytes back on drop.
+    #[test]
+    fn body_budget_refuses_past_the_limit_and_releases_on_drop() {
+        let before = BUFFERED_BODY_BYTES.load(Ordering::Relaxed);
+        {
+            let mut a = BodyBudgetGuard(0);
+            let mut b = BodyBudgetGuard(0);
+            let limit = before + 100;
+            assert!(reserve_body_bytes(&mut a, 60, limit));
+            assert!(!reserve_body_bytes(&mut b, 60, limit), "second reservation exceeds the budget");
+            assert!(reserve_body_bytes(&mut a, 1, 0), "limit 0 is unlimited");
+        }
+        assert_eq!(BUFFERED_BODY_BYTES.load(Ordering::Relaxed), before);
+    }
 
     /// The `Accept-Encoding` probe is case-insensitive and allocation-free.
     #[test]

@@ -4479,6 +4479,28 @@ fn web_php_input_is_empty_string_without_a_body() {
     drop(server);
 }
 
+/// A compiled server refuses invalid, unknown or valueless runtime flags with a usage error
+/// (exit 2) before binding or forking, and accepts the `--flag=value` form.
+#[test]
+fn web_runtime_flags_are_strict() {
+    let dir = make_test_dir("web_strict_flags");
+    let bin = compile_web(&dir, "<?php echo 'ok';", "app");
+    for args in [
+        vec!["--max-execution-time", "abc"],
+        vec!["--workers=lots"],
+        vec!["--max-connections"],
+        vec!["--definitely-unknown"],
+    ] {
+        let out = std::process::Command::new(&bin).args(&args).output().expect("run server");
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let addr = format!("127.0.0.1:{}", free_port());
+    let server = spawn_server_with_args(&bin, &addr, "1", &["--max-execution-time=5", "--max-connections=64"]);
+    let response = http_get(&addr, "/");
+    drop(server);
+    assert!(response.contains("ok"), "--flag=value form must serve: {response:?}");
+}
+
 /// SIGTERM during --max-requests respawn churn must exit the master.
 ///
 /// A worker inherits the master's flag-only SIGTERM handler across `fork` until
