@@ -1737,6 +1737,22 @@ fn test_dynamic_class_exists_sites_do_not_grow_with_the_class_count() {
             assert_eq!(before, after, "{target}: {function} grew with the class count ({before} -> {after})");
         }
     }
+    // A long class list is probed through the hash table: the same answers as the short list's walk.
+    let out = compile_and_run_with_heap_debug(&class_exists_program(40));
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        concat!(
+            "K1: true false false false\n",
+            r"\k1: true false false false",
+            "\nK1X: false false false false\n",
+            r"\\K1: false false false false",
+            "\nShape: false true false false\nnamed: false false true false\nSUIT: true false false true\n: false false false false\nException: true false false false\n",
+            r"\ArrayObject: true false false false",
+            "\nClosure: true false false false\nnope: false false false false\n",
+            "Root Root Root LogicException TypeError TypeError Root\n",
+        )
+    );
     let out = compile_and_run_with_heap_debug(&class_exists_program(3));
     assert!(out.success, "{}", out.stderr);
     assert_eq!(
