@@ -35,6 +35,9 @@ mod exit;
 #[path = "web/isolated_json.rs"]
 mod isolated_json;
 
+#[path = "web/request_shutdown_destructors.rs"]
+mod request_shutdown_destructors;
+
 #[path = "web/runtime_warning_display.rs"]
 mod runtime_warning_display;
 
@@ -1331,15 +1334,19 @@ if (($_SERVER["REQUEST_URI"] ?? "") === "/first") {
     let r2 = http_get(&addr, "/check");
     let _ = child.kill();
     let _ = child.wait();
-    assert!(r1.ends_with("first"), "first response body: {:?}", r1);
+    // php runs the destructor at shutdown, before the output buffers flush: its buffer is sent
+    // with the first response (php -n: "firstRESIDUE").
+    assert!(r1.ends_with("firstRESIDUE"), "first response body: {:?}", r1);
+    // Each request's own shutdown destructor appends RESIDUE (php -n does the same); what must
+    // not appear is the PREVIOUS request's buffer level, buffered text or stream context.
     assert!(
-        r2.ends_with("level=0;stale=;opts=[]") || r2.ends_with("level=0;stale=;opts={}"),
-        "second request inherited state created by the reset destructor: {:?}",
+        r2.ends_with("level=0;stale=;opts=[]RESIDUE") || r2.ends_with("level=0;stale=;opts={}RESIDUE"),
+        "second request inherited state created by the previous request's destructor: {:?}",
         r2
     );
     assert!(
-        !r2.contains("RESIDUE") && !r2.contains("X-Residue"),
-        "second request leaked reset-destructor state: {:?}",
+        !r2.contains("X-Residue"),
+        "second request leaked destructor state: {:?}",
         r2
     );
 }

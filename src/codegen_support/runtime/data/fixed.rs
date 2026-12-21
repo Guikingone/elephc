@@ -1010,6 +1010,14 @@ pub(crate) fn emit_runtime_data_fixed(
         crate::codegen_support::runtime::object_handle_index_slots(heap_size) * 4,
         target,
     ));
+    // Reverse of `_obj_handle_index`: handle -> payload offset from `_heap_buf` in 8-byte units
+    // (u32; 0 = never taken). The shutdown destructor walk visits handles in order through it, and
+    // validates every slot against the granule table, so a stale entry is harmless.
+    out.push_str(&comm_directive(
+        "_obj_handle_ptr",
+        crate::codegen_support::runtime::object_handle_free_slots(heap_size) * 4,
+        target,
+    ));
     out.push_str(&comm_directive(
         "_obj_weak_reference_index",
         crate::codegen_support::runtime::object_handle_index_slots(heap_size) * 8,

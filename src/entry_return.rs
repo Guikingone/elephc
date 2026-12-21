@@ -93,7 +93,8 @@ pub(crate) fn inject(program: Program) -> (Program, bool) {
                 // The resolver has already inlined a resolved `require_once` into its guard by
                 // the time this runs; a second execution of the guard skips the body.
                 | StmtKind::IncludeOnceGuard { .. }
-        ) || declares_only(statement)
+        ) || is_empty_declare(statement)
+            || declares_only(statement)
             || is_passed_guard(statement)
     });
     if !idempotent_prefix {
@@ -178,6 +179,12 @@ fn is_read_only(expr: &crate::parser::ast::Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// A body-less `declare(strict_types=1);` of a compiled file: the parser keeps it as an empty
+/// synthetic group (the directive already shaped the file's checks), so a second pass does nothing.
+fn is_empty_declare(statement: &crate::parser::ast::Stmt) -> bool {
+    matches!(&statement.kind, StmtKind::Synthetic(body) if body.is_empty())
 }
 
 /// Whether `statement` is the block the resolver prepends with the declarations of the files the
@@ -330,6 +337,17 @@ mod shape_debug {
         }
         let (_, injected) = inject(program);
         assert!(injected, "the Symfony entry shape must be eligible");
+    }
+
+    /// The entry shape of an app that declares `strict_types` and returns an arrow function
+    /// (`declare(strict_types=1);` leaves an empty synthetic group before the `require_once`).
+    #[test]
+    fn injects_for_a_strict_types_arrow_function_entry() {
+        let source = "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Kernel;\n\nrequire_once __DIR__.'/../vendor/autoload_runtime.php';\n\nreturn static fn (array $context): Kernel => new Kernel($context['APP_ENV'], (bool) $context['APP_DEBUG']);\n";
+        let tokens = crate::lexer::tokenize(source).expect("tokenize");
+        let program = crate::parser::parse(&tokens).expect("parse");
+        let (_, injected) = inject(program);
+        assert!(injected, "a strict_types declare and an arrow function must stay eligible");
     }
 
     fn parse_entry() -> Program {
