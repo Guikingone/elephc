@@ -214,6 +214,22 @@ class that extends or implements it:
 - `Worker::register()` keeps working; a declared handler never replaces an application that
   already registered. Without a declared handler, nothing is added to the program.
 
+## What persists between requests
+
+An application worker keeps PHP object and static state (the point of the lifecycle) and
+resets request input and output: superglobals, headers, status, output buffers, sessions.
+**Process-wide engine settings are not reset today and do persist across requests on the same
+worker**: values set with `ini_set()`, `error_reporting()`, `set_error_handler()` /
+`set_exception_handler()`, `date_default_timezone_set()`, `umask()` and `chdir()`, and
+constants created at request time with `define()` (a later request that defines the same name
+sees the first value). php-fpm resets all of these per request, so an application must not
+change them from request code (set them once in the bootstrap) until the per-request restore
+described in the review notes of this release is implemented.
+
+A worker that dies after it started serving (a PHP fatal in one request) is respawned by the
+supervisor after a short backoff and re-runs the bootstrap; only a worker that dies before it
+is ready counts toward the give-up limit, and a master that gives up exits non-zero.
+
 ## Failure, shutdown, and recycling
 
 - An uncaught PHP `Throwable` produces a 500 before response commitment, or
