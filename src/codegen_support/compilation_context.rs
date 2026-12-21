@@ -660,6 +660,14 @@ pub(crate) fn html_errors_enabled() -> bool {
         .is_some_and(|(_, value)| ini_truthy(value))
 }
 
+/// Reports whether a `--web` program renders php's uncaught-exception report as HTML: the last
+/// `html_errors` directive, or php's own default (on) for a SAPI other than the CLI.
+pub(crate) fn web_html_errors_enabled() -> bool {
+    ini_overrides().iter().rev()
+        .find(|(name, _)| name.eq_ignore_ascii_case("html_errors"))
+        .is_none_or(|(_, value)| ini_truthy(value))
+}
+
 /// Reports whether fatal errors such as the memory-limit one print their `Stack trace:` block.
 ///
 /// php 8.5's `fatal_error_backtraces` defaults to on; php-src's run-tests passes `=0`. The last

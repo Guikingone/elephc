@@ -175,12 +175,10 @@ Elephc\Web\Worker::register(new DefineApplication());
 }
 
 /// A request's `ini_set('precision', …)` does not outlive the request, in the application
-/// lifecycle and in the worker lifecycle.
+/// lifecycle and in the classic per-request script.
 #[test]
 fn web_request_restores_precision() {
-    for (stem, flags) in [("precision_app", vec!["--web-lifecycle=application"]), ("precision_worker", Vec::new())] {
-        let dir = make_test_dir(&format!("web_state_{stem}"));
-        let source = r#"<?php
+    let application = r#"<?php
 class PrecisionApplication implements Elephc\Web\WorkerApplication {
     public function handle(Elephc\Web\Request $request): void {
         $before = (string) (1 / 3);
@@ -191,6 +189,16 @@ class PrecisionApplication implements Elephc\Web\WorkerApplication {
 }
 Elephc\Web\Worker::register(new PrecisionApplication());
 "#;
+    let script = r#"<?php
+$before = (string) (1 / 3);
+if ($_SERVER['REQUEST_URI'] === '/set') { ini_set('precision', '3'); }
+echo $before, '|', ini_get('precision'), '|', 1 / 3;
+"#;
+    for (stem, source, flags) in [
+        ("precision_app", application, vec!["--web-lifecycle=application"]),
+        ("precision_script", script, Vec::new()),
+    ] {
+        let dir = make_test_dir(&format!("web_state_{stem}"));
         let binary = compile_web_with_flags(&dir, source, stem, &flags);
         let addr = format!("127.0.0.1:{}", free_port());
         let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
@@ -359,7 +367,7 @@ fn web_application_uncaught_exception_report_follows_display_errors() {
 class ReportApplication implements Elephc\Web\WorkerApplication {
     public function handle(Elephc\Web\Request $request): void {
         if ($request->path === '/quiet') { ini_set('display_errors', '0'); }
-        if ($request->path !== '/ok') { echo 'pre'; throw new RuntimeException('boom'); }
+        if ($request->path !== '/ok') { echo 'pre'; throw new RuntimeException('boom <&"'); }
         echo 'ok';
     }
     public function shutdown(): void {}
@@ -372,14 +380,24 @@ Elephc\Web\Worker::register(new ReportApplication());
     let loud = http_get(&addr, "/throw");
     assert!(loud.starts_with("HTTP/1.1 500"), "{loud}");
     let body = raw_response_body(&loud);
-    assert!(body.starts_with("pre\nFatal error: Uncaught RuntimeException: boom in "), "{loud}");
+    // php's html_errors is on by default outside the CLI.
+    assert!(body.starts_with("pre<br />\n<b>Fatal error</b>:  Uncaught RuntimeException: boom &lt;&amp;&quot; in "), "{loud}");
     assert!(body.contains(":5\nStack trace:\n#0 "), "{loud}");
-    assert!(body.ends_with("\n  thrown in ") || body.contains("\n  thrown in "), "{loud}");
-    assert!(body.trim_end().ends_with(" on line 5"), "{loud}");
+    assert!(body.contains("\n  thrown in <b>"), "{loud}");
+    assert!(body.ends_with("</b> on line <b>5</b><br />\n"), "{loud}");
     let quiet = http_get(&addr, "/quiet");
     assert!(quiet.starts_with("HTTP/1.1 500"), "{quiet}");
     assert_eq!(raw_response_body(&quiet), "pre", "{quiet}");
     let again = http_get(&addr, "/throw");
-    assert!(raw_response_body(&again).starts_with("pre\nFatal error: Uncaught"), "ini_set must not leak: {again}");
+    assert!(raw_response_body(&again).starts_with("pre<br />\n<b>Fatal error</b>"), "ini_set must not leak: {again}");
     assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
+
+    let plain_dir = make_test_dir("web_app_uncaught_report_plain");
+    let binary = compile_web_with_flags(&plain_dir, source, "uncaught_plain", &["--web-lifecycle=application", "--ini", "html_errors=0"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let response = http_get(&addr, "/throw");
+    let body = raw_response_body(&response);
+    assert!(body.starts_with("pre\nFatal error: Uncaught RuntimeException: boom <&\" in "), "{response}");
+    assert!(body.ends_with(" on line 5\n"), "{response}");
 }

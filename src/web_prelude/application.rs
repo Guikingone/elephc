@@ -240,6 +240,35 @@ fn bootstrap_script_function() -> Stmt {
 /// Global function declaring the bootstrap's script description.
 const BOOTSTRAP_SCRIPT: &str = "__elephc_web_application_bootstrap_script";
 
+/// Builds the report text of `$__elephc_exc` in php's two layouts. With `html_errors` on, the
+/// message and trace are escaped (`ENT_COMPAT`, as php's error callback does) and the category,
+/// file and line are bold between `<br />` breaks.
+fn uncaught_report_text(html: bool) -> Expr {
+    use crate::parser::ast::CastType;
+    use crate::synthetic_class::{e_cast, e_concat_all, e_const, e_method_call};
+    let text = e_cast(CastType::String, e_var("__elephc_exc"));
+    let file = e_method_call(e_var("__elephc_exc"), "getFile", vec![]);
+    let line = e_method_call(e_var("__elephc_exc"), "getLine", vec![]);
+    if !html {
+        return e_concat_all(vec![
+            e_str("\nFatal error: Uncaught "), text,
+            e_str("\n  thrown in "), file,
+            e_str(" on line "), line,
+            e_str("\n"),
+        ]);
+    }
+    e_concat_all(vec![
+        e_str("<br />\n<b>Fatal error</b>:  "),
+        e_call("htmlspecialchars", vec![
+            e_concat_all(vec![e_str("Uncaught "), text, e_str("\n")]),
+            e_const("ENT_COMPAT"),
+        ]),
+        e_str("  thrown in <b>"), file,
+        e_str("</b> on line <b>"), line,
+        e_str("</b><br />\n"),
+    ])
+}
+
 /// Builds `__elephc_web_application_report_uncaught(\Throwable $e)`: php's "Fatal error: Uncaught"
 /// report as php-fpm shows it, written where `display_errors` says (`1`/`on`/`stdout` into the
 /// response, `stderr` to the error stream, anything else nowhere) and only while `E_ERROR` is
@@ -247,7 +276,7 @@ const BOOTSTRAP_SCRIPT: &str = "__elephc_web_application_bootstrap_script";
 fn report_uncaught_function() -> Stmt {
     use crate::parser::ast::{BinOp, CastType, TypeExpr};
     use crate::synthetic_class::{
-        e_array, e_binop, e_cast, e_concat_all, e_const, e_method_call, s_echo, s_try, t_class,
+        e_array, e_binop, e_cast, e_const, s_echo, s_try, t_class,
     };
     let displayed = e_call("in_array", vec![
         e_var("__elephc_mode"),
@@ -276,15 +305,7 @@ fn report_uncaught_function() -> Stmt {
                 s_if(
                     e_binop(displayed, BinOp::And, reported),
                     vec![
-                        s_assign("__elephc_report", e_concat_all(vec![
-                            e_str("\nFatal error: Uncaught "),
-                            e_cast(CastType::String, e_var("__elephc_exc")),
-                            e_str("\n  thrown in "),
-                            e_method_call(e_var("__elephc_exc"), "getFile", vec![]),
-                            e_str(" on line "),
-                            e_method_call(e_var("__elephc_exc"), "getLine", vec![]),
-                            e_str("\n"),
-                        ])),
+                        s_assign("__elephc_report", uncaught_report_text(crate::codegen_support::web_html_errors_enabled())),
                         s_if(
                             e_binop(e_var("__elephc_mode"), BinOp::StrictEq, e_str("stderr")),
                             vec![s_expr(e_call("fwrite", vec![e_const("STDERR"), e_var("__elephc_report")]))],
