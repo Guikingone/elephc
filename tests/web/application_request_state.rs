@@ -98,3 +98,47 @@ Elephc\Web\Worker::register(new BootHandlerApplication());
     assert_eq!(body("/mutate"), "mutated");
     assert_eq!(body("/state"), "boot-handler");
 }
+
+/// An `ini_set()` of a request does not reach the next request (core, `include_path`,
+/// `memory_limit` and an `opcache.*` directive each live in a different store).
+#[test]
+fn web_application_request_restores_ini_values() {
+    assert_state_restored(
+        "ini",
+        "ini_set('pcre.backtrack_limit', '5'); ini_set('include_path', '/nowhere'); ini_set('memory_limit', '64M'); ini_set('display_errors', '0'); ini_set('opcache.revalidate_freq', '99'); ini_restore('pcre.jit');",
+        "ini_get('pcre.backtrack_limit') . '|' . ini_get('include_path') . '|' . ini_get('memory_limit') . '|' . ini_get('display_errors') . '|' . ini_get('opcache.revalidate_freq') . '|' . ini_get('pcre.jit')",
+    );
+}
+
+/// The value the bootstrap set is the boot value: a request change unwinds to it, not to the
+/// compile-time default, and a second change of the same option in one request keeps the first
+/// previous value.
+#[test]
+fn web_application_request_restores_ini_to_the_bootstrap_value() {
+    let dir = make_test_dir("web_app_state_ini_boot");
+    let source = r#"<?php
+class IniBootApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/mutate') {
+            ini_set('opcache.revalidate_freq', '5'); ini_set('pcre.jit', '0');
+            ini_set('opcache.revalidate_freq', '6');
+            ini_restore('opcache.file_update_protection');
+            echo 'mutated';
+            return;
+        }
+        echo ini_get('opcache.revalidate_freq'), '|', ini_get('opcache.file_update_protection');
+    }
+    public function shutdown(): void {}
+}
+ini_set('opcache.revalidate_freq', '77');
+ini_set('opcache.file_update_protection', '4242');
+Elephc\Web\Worker::register(new IniBootApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "ini_boot", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    assert_eq!(body("/state"), "77|4242");
+    assert_eq!(body("/mutate"), "mutated");
+    assert_eq!(body("/state"), "77|4242");
+}

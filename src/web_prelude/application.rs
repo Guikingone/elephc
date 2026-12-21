@@ -12,7 +12,7 @@
 
 use crate::parser::ast::{CType, Expr, ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    e_bool, e_call, e_not, e_static_call, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
+    e_bool, e_call, e_not, e_str, e_static_call, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
 };
 use super::PhpVersion;
 
@@ -28,6 +28,7 @@ pub(crate) const CONTRACT_SOURCE: &str = include_str!("application/contract.php"
 /// Native adapter source, also consumed directly by the prelude signature audit.
 pub(crate) const ADAPTER_SOURCE: &str = include_str!("application/adapter.php");
 
+mod ini_journal;
 #[cfg(test)]
 mod tests;
 
@@ -111,6 +112,16 @@ fn inject_on_compiler_stack(
         ),
         entry_path,
     );
+    // A request must not leave its `ini_set()` / `ini_restore()` changes to the next one.
+    let journals_ini = usage.references("ini_set")
+        || usage.references("ini_alter")
+        || usage.references("ini_restore")
+        || usage.dynamic_function_call;
+    let request_declarations = if journals_ini {
+        ini_journal::rewrite(request_declarations)
+    } else {
+        request_declarations
+    };
     for statement in request_declarations {
         if !needs_callable_session_handler && super::is_callable_session_handler_decl(&statement.kind) {
             continue;
@@ -125,6 +136,9 @@ fn inject_on_compiler_stack(
             if last { prepare.push(s_if(e_not(e_var(INPUT_LIMITS_READY)), vec![s_assign(INPUT_LIMITS_READY, e_bool(true))], vec![], None)); }
         }
         else { prepare.push(statement); }
+    }
+    if ini_journal::is_present(&declarations_only) {
+        prepare.insert(0, s_expr(e_call(ini_journal::JOURNAL, vec![e_str(""), e_str("")])));
     }
     prepare.insert(0, s_static(INPUT_LIMITS_READY, e_bool(false)));
     inventory.record_program("web", &declarations_only);
