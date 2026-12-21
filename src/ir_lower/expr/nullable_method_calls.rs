@@ -657,6 +657,17 @@ pub(super) fn lower_method_call_with_receiver(
         ) {
             return result;
         }
+        // php raises the undefined-method `Error` before it evaluates an argument, here too.
+        if let Some(class_name) =
+            super::method_calls::statically_undefined_method_class(ctx, object.value, method)
+        {
+            release_owning_receiver_temporary(ctx, object, expr.span);
+            return crate::ir_lower::stmt::lower_throw_access_error_expr(
+                ctx,
+                &format!("Call to undefined method {class_name}::{method}()"),
+                expr.span,
+            );
+        }
     }
     let object = refine_member_receiver(ctx, object, expr);
     lower_method_call_with_refined_receiver(ctx, object, method, args, op, expr)

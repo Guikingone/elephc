@@ -343,3 +343,29 @@ fn test_inferred_mixed_receiver_method_in_concat() {
     );
     assert_eq!(out, "hello world");
 }
+
+/// php raises `Call to undefined method C::m()` before evaluating any argument of the call, for a
+/// receiver of one known class without `__call`; a class with `__call` still evaluates them.
+/// Expected output is `php -n` 8.5's.
+#[test]
+fn test_undefined_method_on_known_class_throws_before_evaluating_arguments() {
+    let out = compile_and_run(r#"<?php
+class A {}
+class B { function __call($n, $a) { echo "call $n\n"; } }
+function e() { echo "ARG\n"; return 1; }
+$a = new A;
+try { $a->nope(e()); } catch (Error $x) { echo get_class($x), ": ", $x->getMessage(), "\n"; }
+try { (new A)->nope(e(), ...[e()]); } catch (Error $x) { echo get_class($x), ": ", $x->getMessage(), "\n"; }
+try { $a->nope(x: e()); } catch (Error $x) { echo get_class($x), ": ", $x->getMessage(), "\n"; }
+try { $a?->nope(e()); } catch (Error $x) { echo get_class($x), ": ", $x->getMessage(), "\n"; }
+(new B)->zed(e());
+"#);
+    assert_eq!(
+        out,
+        "Error: Call to undefined method A::nope()\n\
+Error: Call to undefined method A::nope()\n\
+Error: Call to undefined method A::nope()\n\
+Error: Call to undefined method A::nope()\n\
+ARG\ncall zed\n"
+    );
+}
