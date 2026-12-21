@@ -1094,7 +1094,11 @@ pub(super) fn lower_backend_gap_builtin_shape(
     // keeps its element layout, which a by-reference helper would widen: sort it by permuting its
     // own elements, so it stays the `array<int>` (or any typed list) it was. The comparator sees
     // the original list, as in php, because the local is replaced only once the order is known.
-    if builtin == "usort" && args.len() == 2 && !args.iter().any(is_spread_arg) {
+    if builtin == "usort"
+        && args.len() == 2
+        && !args.iter().any(is_spread_arg)
+        && zs_inline_callback_is_closure(ctx, args)
+    {
         if let ExprKind::Variable(tmp) = &args[0].kind {
             if matches!(ctx.local_type(tmp).codegen_repr(), PhpType::Array(_))
                 && !tmp.contains(crate::names::SYNTHETIC_PLACE_LOCAL_STEM)
@@ -1660,6 +1664,19 @@ pub(super) fn lower_gradual_array_merge(
         args,
         expr,
     ))
+}
+
+/// Whether the comparator of a `usort` is a closure value, the only callback the inline
+/// `__elephc_zs_order` route may take.
+///
+/// The prelude helper type-checks and runs its `callable $callback` from the global scope, so a
+/// callable named by an array or a string (`[$this, 'cmp']`, `'Cls::m'`) would lose the caller's
+/// class scope and report `__elephc_zs_order(): Argument #2` instead of php's
+/// `usort(): Argument #2 ($callback) must be a valid callback, ...`. Those take the native
+/// `usort`, which validates in the caller's scope and names itself.
+pub(super) fn zs_inline_callback_is_closure(ctx: &LoweringContext<'_, '_>, args: &[Expr]) -> bool {
+    let callback = runtime_named_comparator_wrapper_args(ctx, args)[1].clone();
+    materialized_expr_type_for_merge(ctx, &callback).codegen_repr() == PhpType::Callable
 }
 
 /// Rewrites a sort's comparator held in a string variable (`usort($a, $name)`) into

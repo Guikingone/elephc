@@ -553,15 +553,34 @@ pub(crate) fn coerce_to_string_at_span(
         IrType::I64 | IrType::TaggedScalar => ctx.emit_value(Op::IToStr, vec![value.value], None, PhpType::Str, Op::IToStr.default_effects(), span),
         IrType::F64 => ctx.emit_value(Op::FToStr, vec![value.value], None, PhpType::Str, Op::FToStr.default_effects(), span),
         _ => {
+            // An object's `__toString()` can throw. A temporary object (`(string) new Boom()`,
+            // a `string` parameter bound to one) is owned by nothing the unwinder can see
+            // during the conversion, so it is rooted in a call-operand slot for the cast.
+            let throwing_object = matches!(
+                ctx.builder.value_php_type(value.value).codegen_repr(),
+                PhpType::Object(_)
+            );
+            let root = span.filter(|_| throwing_object).map(|span| {
+                let (rooted, slot) =
+                    crate::ir_lower::expr::call_operand_owners::root_owned_call_operand(ctx, value, span);
+                (rooted, slot, span)
+            });
+            let operand = root.as_ref().map_or(value, |(rooted, _, _)| *rooted);
             let result = ctx.emit_value(
                 Op::Cast,
-                vec![value.value],
+                vec![operand.value],
                 Some(Immediate::CastTarget(IrType::Str)),
                 PhpType::Str,
                 Op::Cast.default_effects(),
                 span,
             );
-            release_coerced_source_if_owned(ctx, value, span);
+            match root {
+                Some((_, Some(slot), span)) => {
+                    crate::ir_lower::expr::call_operand_owners::retire_owned_call_operand(ctx, slot, span)
+                }
+                Some((_, None, _)) => release_coerced_source_if_owned(ctx, value, span),
+                None => release_coerced_source_if_owned(ctx, value, span),
+            }
             result
         }
     }

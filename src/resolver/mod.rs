@@ -19,6 +19,7 @@ mod declarations;
 mod discovery;
 mod engine;
 mod engine_includes;
+pub(crate) use engine_includes::inline_eval_fragment;
 mod exprs;
 mod files;
 mod function_variants;
@@ -244,7 +245,7 @@ fn resolve_collecting_includes_with_defines_and_sources_inner(
     defines: &HashSet<String>,
 ) -> Result<(Program, Vec<PathBuf>, IncludedDeclarationSources), CompileError> {
     let mut program = program;
-    straight_line_paths::pin_straight_line_include_paths(&mut program);
+    straight_line_paths::pin_straight_line_include_paths(&mut program, base_dir);
     if !has_includes(&program) {
         return Ok((program, Vec::new(), IncludedDeclarationSources::default()));
     }

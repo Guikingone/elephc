@@ -334,6 +334,16 @@ fn interpolated_call_keeps_its_arguments() {
     );
 }
 
+/// Verifies an interpolated part holding a call with its own double-quoted string arguments
+/// still prints as the written string.
+#[test]
+fn interpolated_call_with_quoted_arguments_prints_as_written() {
+    assert_eq!(
+        description("\"<{$box->label(pick(\"a\", 'b'))}>\" === ''"),
+        "assert(\"<{$box->label(pick('a', 'b'))}>\" === '')"
+    );
+}
+
 /// Verifies deeply nested assertions are described in linear time: each level prints its argument
 /// once, so 200 levels finish at once and the outer description omits every inner one.
 #[test]

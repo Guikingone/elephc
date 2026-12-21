@@ -60,12 +60,12 @@ echo $x;
         false,
     );
 
-    // The scalar-store fragment now compiles through the literal-eval AOT
-    // path instead of the interpreter bridge; retention is proven by the
-    // runtime output below — dropping the statement would leave $x unset.
+    // The literal fragment is spliced into the caller's statement list by
+    // `literal_eval_inline`, so no eval literal AOT function remains; the barrier / retention
+    // semantics are proven by the runtime output below.
     assert!(
-        user_asm.contains("eval literal AOT"),
-        "bare eval expr statements must remain in user assembly:\n{}",
+        !user_asm.contains("eval literal AOT"),
+        "bare eval expr statements must be inlined as ordinary code:\n{}",
         user_asm
     );
 

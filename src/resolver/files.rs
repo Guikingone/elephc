@@ -77,7 +77,7 @@ pub(super) fn parse_file_with_source(
     })
     .map_err(|e| e.with_file(file))?;
     let mut program = crate::source::finalize_physical_program(parsed, &source, path, mode, defines)?;
-    super::straight_line_paths::pin_straight_line_include_paths(&mut program);
+    super::straight_line_paths::pin_straight_line_include_paths(&mut program, path.parent().unwrap_or(Path::new(".")));
     let unit = super::source_units::SourceUnit {
         canonical_path: canonical,
         mode,

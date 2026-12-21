@@ -1540,6 +1540,11 @@ fn unwrap_call_user_func_array_references(
                 && (symbols.declares_function(name) || by_ref_builtin))
                 .then(|| name.to_string())
         }
+        // `bump(...)` written inline is the same direct call as the string `'bump'`.
+        ExprKind::FirstClassCallable(crate::parser::ast::CallableTarget::Function(target)) => {
+            let name = target.as_canonical().trim_start_matches('\\').to_string();
+            (!name.is_empty() && symbols.declares_function(&name)).then_some(name)
+        }
         _ => None,
     };
     if matches!(callback.kind, ExprKind::Variable(_)) || named_callee.is_some() {

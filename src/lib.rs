@@ -121,6 +121,8 @@ pub mod errors;
 /// the pay-for-use CLI injection.
 pub mod error_handling_prelude;
 mod eval_aot;
+/// Compiles literal `eval('...')` statements as ordinary inline code.
+pub mod literal_eval_inline;
 /// `#[Export]` attribute scan for cdylib emission.
 pub mod exports;
 /// Dynamic-filter dispatch prelude used by source-sensitive `filter_var()` lowering.

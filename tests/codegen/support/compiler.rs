@@ -490,6 +490,9 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // open it with fopen() to obtain a real resource handle. The CLI pipeline always
     // has the source on disk; the in-process fixture pipeline must mirror that.
     fs::write(&synthetic_main, source).expect("write fixture source");
+    // Mirrors `source::finalize_physical_program`: literal `eval('...')` statements are inlined
+    // before the magic constants, so a fixture's eval compiles without the interpreter.
+    let ast = elephc::literal_eval_inline::apply(ast, &synthetic_main, source);
     let ast = elephc::magic_constants::substitute_file_and_scope_constants(ast, &synthetic_main);
     // Mirrors `source::finalize_physical_program`: generic doc-comment annotations are applied
     // per physical file, between the magic constants and the conditional pass. Skipping it here
