@@ -1186,10 +1186,10 @@ fn lower_new_dynamic_generic_mode(
 }
 
 /// Whether any class of the program declares a constructor parameter that a `new $c(...)` site
-/// would bind by reference: an argument at a position some constructor takes by reference, spelled
-/// as something a reference can bind (a variable, an element, a property). Such a site keeps the
-/// positional form, whose per-class arms pass the argument's own storage; every other site can
-/// hand its arguments to the table-driven tail by value.
+/// would bind by reference to an element or a property: an argument at a position some constructor
+/// takes by reference. Such a site keeps the positional form, whose per-class arms pass the
+/// argument's own storage. A plain variable needs no such form: the argument container carries it
+/// as a reference marker, which the invoker binds or reads by value per the selected constructor.
 fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_>, args: &[Expr]) -> bool {
     let bindable: Vec<usize> = args
         .iter()
@@ -1197,8 +1197,7 @@ fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_
         .filter(|(_, arg)| {
             matches!(
                 arg.kind,
-                ExprKind::Variable(_)
-                    | ExprKind::ArrayAccess { .. }
+                ExprKind::ArrayAccess { .. }
                     | ExprKind::PropertyAccess { .. }
                     | ExprKind::DynamicPropertyAccess { .. }
                     | ExprKind::NullsafePropertyAccess { .. }
