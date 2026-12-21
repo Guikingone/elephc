@@ -536,7 +536,7 @@ fn lower_method_call_native(
             let borrowed = ctx.emit_value(Op::Borrow, vec![object.value], None,
                 ctx.builder.value_php_type(object.value).clone(), Op::Borrow.default_effects(),
                 Some(expr.span));
-            let name = lower_property_get_from_value(ctx, borrowed, "__name", Op::PropGet, expr);
+            let name = super::reflection_class_calls::lower_reflection_class_name_read(ctx, borrowed, expr);
             crate::ir_lower::property_default_errors::for_dynamic_class(ctx, name, expr.span);
             if php_symbol_key(method) == "getdefaultproperties" {
                 crate::ir_lower::property_default_errors::for_reflection_default_properties(
@@ -1597,6 +1597,6 @@ fn initialize_reflected_class_from_receiver(
     let borrowed = ctx.emit_value(Op::Borrow, vec![object.value], None,
         ctx.builder.value_php_type(object.value).clone(), Op::Borrow.default_effects(),
         Some(expr.span));
-    let name = lower_property_get_from_value(ctx, borrowed, "__name", Op::PropGet, expr);
+    let name = super::reflection_class_calls::lower_reflection_class_name_read(ctx, borrowed, expr);
     crate::ir_lower::property_default_errors::for_dynamic_class(ctx, name, expr.span);
 }

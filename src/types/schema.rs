@@ -810,9 +810,28 @@ pub fn resolve_property_name(
         }
         // Step 1 already answered for the declaring scope, so reaching here means this scope is
         // not it. A STRICT ancestor's slot is invisible rather than refused.
-        Visibility::Private if declaring != class_name => PropertyNameResolution::Dynamic,
+        // A checker-injected builtin that INHERITS a private slot from another injected builtin
+        // (ReflectionObject and ReflectionEnum share ReflectionClass's slots instead of
+        // redeclaring them) answers as it did when it declared the slot itself.
+        Visibility::Private if declaring != class_name && !injected_builtin_inherits_slot(classes, class_name, declaring) => {
+            PropertyNameResolution::Dynamic
+        }
         Visibility::Private => PropertyNameResolution::Inaccessible(Visibility::Private),
     }
+}
+
+/// Returns whether `class_name` and its ancestor `declaring` are both checker-injected builtins.
+fn injected_builtin_inherits_slot(
+    classes: &std::collections::HashMap<String, ClassInfo, impl std::hash::BuildHasher>,
+    class_name: &str,
+    declaring: &str,
+) -> bool {
+    let injected = |name: &str| {
+        elephc_builtin_contract::lookup_class(name).is_some_and(|contract| {
+            contract.aot == elephc_builtin_contract::ClassRoute::CheckerInjected
+        })
+    };
+    injected(class_name) && injected(declaring) && class_inherits_from(classes, class_name, declaring)
 }
 
 /// Returns whether a checker-injected builtin method is accessing inherited engine storage.
