@@ -1412,3 +1412,22 @@ fn test_property_ref_argument_to_incompatible_typed_parameter_is_a_runtime_error
         "<?php class C { public array $a = []; public static function set(int &$n): void {} } $c = new C(); C::set($c->a);",
     );
 }
+
+/// Verifies `header_register_callback()` takes exactly one callback and cannot be reached through
+/// a first-class callable or a run-time name, whatever the spelling or namespace.
+#[test]
+fn test_error_header_register_callback_arity_and_direct_only() {
+    expect_error(r#"<?php header_register_callback();"#, "header_register_callback() takes exactly 1 argument");
+    expect_error(
+        r#"<?php \HEADER_REGISTER_CALLBACK(function () {}, 1);"#,
+        "header_register_callback() takes exactly 1 argument",
+    );
+    expect_error(
+        r#"<?php namespace App; header_register_callback(function () {}, function () {});"#,
+        "header_register_callback() takes exactly 1 argument",
+    );
+    expect_error(
+        r#"<?php $f = header_register_callback(...);"#,
+        "header_register_callback() cannot be called through a run-time function name or a first-class callable",
+    );
+}

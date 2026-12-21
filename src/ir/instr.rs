@@ -1069,6 +1069,11 @@ pub enum CoreBuiltinOp {
     /// Operand: the borrowed descriptor. Yields 1 when a match was skipped because that tick
     /// function is running, which lowering reports as php-src's `Error`; otherwise 0.
     UnregisterTickFunction = 31,
+    /// Stores the single `header_register_callback()` callback, replacing an earlier one.
+    ///
+    /// Operands: the descriptor and the (empty) argument container built like
+    /// `call_user_func()`'s. The backend keeps its own owners of both and yields PHP's `true`.
+    HeaderRegisterCallback = 32,
 }
 
 impl CoreBuiltinOp {
@@ -1104,6 +1109,7 @@ impl CoreBuiltinOp {
             | Self::RegisterShutdownFunction
             | Self::Tick
             | Self::RegisterTickFunction
+            | Self::HeaderRegisterCallback
             | Self::UnregisterTickFunction => BuiltinResultOwnership::NonHeap,
         }
     }
@@ -1148,6 +1154,7 @@ impl CoreBuiltinOp {
             29 => Some(Self::Tick),
             30 => Some(Self::RegisterTickFunction),
             31 => Some(Self::UnregisterTickFunction),
+            32 => Some(Self::HeaderRegisterCallback),
             _ => None,
         }
     }
@@ -1165,6 +1172,7 @@ impl CoreBuiltinOp {
             Self::SetErrorHandler => 3,
             Self::SetExceptionHandler
             | Self::RegisterShutdownFunction
+            | Self::HeaderRegisterCallback
             | Self::RegisterTickFunction => 2,
             Self::Tick | Self::UnregisterTickFunction => 1,
             Self::TriggerError
@@ -1239,6 +1247,7 @@ impl CoreBuiltinOp {
             | Self::SetErrorHandler
             | Self::SetExceptionHandler
             | Self::RegisterShutdownFunction
+            | Self::HeaderRegisterCallback
             | Self::RegisterTickFunction => Effects::from_bits_retain(
                 E::READS_GLOBAL.bits()
                     | E::WRITES_GLOBAL.bits()

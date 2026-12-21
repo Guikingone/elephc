@@ -32,6 +32,9 @@ mod application;
 #[path = "web/exit.rs"]
 mod exit;
 
+#[path = "web/header_callback.rs"]
+mod header_callback;
+
 #[path = "web/isolated_json.rs"]
 mod isolated_json;
 

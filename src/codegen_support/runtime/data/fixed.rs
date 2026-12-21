@@ -579,6 +579,10 @@ pub(crate) fn emit_runtime_data_fixed(
     for symbol in crate::codegen_support::runtime::system::SHUTDOWN_WORDS {
         out.push_str(&comm_directive(symbol, 8, target));
     }
+    // -- the header_register_callback() slot: descriptor, argument container and scope --
+    for symbol in crate::codegen_support::runtime::system::HEADER_CALLBACK_WORDS {
+        out.push_str(&comm_directive(symbol, 8, target));
+    }
     // -- the register_tick_function() list and the declare(ticks=N) counter --
     for symbol in crate::codegen_support::runtime::system::TICK_WORDS {
         out.push_str(&comm_directive(symbol, 8, target));

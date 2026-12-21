@@ -42,6 +42,7 @@ mod core_time_limit;
 mod core_assert;
 mod core_forward_static_call;
 mod core_shutdown_functions;
+mod core_header_callback;
 mod core_tick_functions;
 mod core_warning_fragments;
 mod core_reflection_regressions;
