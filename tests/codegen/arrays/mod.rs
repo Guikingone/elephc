@@ -33,6 +33,7 @@ mod gradual_array_builtins;
 mod set_callbacks_keyed;
 mod assoc_helpers;
 mod assoc_chunk;
+mod hash_seed;
 mod nested;
 mod callbacks;
 mod boxed_filter;

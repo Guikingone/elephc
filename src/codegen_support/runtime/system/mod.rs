@@ -135,7 +135,7 @@ pub(crate) use json_data::emit_json_data;
 pub(crate) use json_decode::emit_json_decode;
 pub(crate) use json_decode_count::emit_json_decode_count;
 pub(crate) use json_decode_mixed::emit_json_decode_mixed;
-pub(crate) use json_depth::{emit_json_depth_enter, emit_json_depth_exit};
+pub(crate) use json_depth::{emit_json_decode_depth_enter, emit_json_depth_enter, emit_json_depth_exit};
 pub(crate) use json_last_error_msg::emit_json_last_error_msg;
 pub(crate) use json_validate::emit_json_validate;
 pub(crate) use json_encode_array_dynamic::emit_json_encode_array_dynamic;
