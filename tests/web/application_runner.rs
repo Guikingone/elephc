@@ -203,3 +203,77 @@ exit($runner->run());
     assert_eq!(body(&addr, "/one?q=a"), "GET /one?q=a q=a");
     assert_eq!(body(&addr, "/two?q=b"), "GET /two?q=b q=b");
 }
+
+/// A request-independent constructor argument (an expensive object) is built once at the
+/// bootstrap and shared by every request, while the request-dependent one is rebuilt: the
+/// heavy object's construction counter stays at one, its hit counter climbs, and each answer
+/// carries its own query.
+#[test]
+fn independent_arguments_are_not_rebuilt_per_request() {
+    let fixture = Fixture(make_test_dir("web_application_runner_independent_args"));
+    let log = fixture.0.join("built.log").to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
+    let source = r#"<?php
+interface Runner { public function run(): int; }
+final class Heavy {
+    public int $hits = 0;
+    public function __construct() { file_put_contents('__LOG__', "heavy\n", FILE_APPEND); }
+}
+final class Req {
+    public function __construct(public array $query) {}
+    public static function fromGlobals(): self { return new self($_GET); }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private Heavy $heavy, private Req $request) {}
+    public function run(): int {
+        echo 'q=', $this->request->query['q'] ?? '-', ' hits=', ++$this->heavy->hits;
+        return 0;
+    }
+}
+$heavy = new Heavy();
+$runner = new CtorRunner($heavy, Req::fromGlobals());
+exit($runner->run());
+"#
+    .replace("__LOG__", &log);
+    let binary = compile_web_with_flags(
+        &fixture.0,
+        &source,
+        "app",
+        &["--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"],
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=1");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=2");
+    assert_eq!(body(&addr, "/"), "q=- hits=3");
+    let built = fs::read_to_string(fixture.0.join("built.log")).unwrap();
+    assert_eq!(built.lines().count(), 1, "the heavy object is built once: {built:?}");
+}
+
+/// A constructor argument that reaches the request only through another function's body (a
+/// factory reading `$_GET`) is request-dependent too.
+#[test]
+fn indirect_request_reads_are_rebuilt_per_request() {
+    let fixture = Fixture(make_test_dir("web_application_runner_indirect_args"));
+    let source = r#"<?php
+interface Runner { public function run(): int; }
+final class Factory {
+    public static function make(): array { return ['who' => $_GET['who'] ?? 'nobody']; }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private array $context) {}
+    public function run(): int { echo 'hello ', $this->context['who']; return 0; }
+}
+exit((new CtorRunner(Factory::make()))->run());
+"#;
+    let binary = compile_web_with_flags(
+        &fixture.0,
+        source,
+        "app",
+        &["--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"],
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "1");
+    assert_eq!(body(&addr, "/?who=ann"), "hello ann");
+    assert_eq!(body(&addr, "/?who=bob"), "hello bob");
+    assert_eq!(body(&addr, "/"), "hello nobody");
+}

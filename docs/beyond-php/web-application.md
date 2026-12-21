@@ -208,11 +208,34 @@ class that extends or implements it:
 - During the bootstrap, a call to the method does not execute. The receiver is registered as the
   worker's application, the bootstrap commits at that point, and the call returns `0`, so an
   `exit(0)` that follows it leaves a committed worker instead of a failed bootstrap.
-- For each request the worker calls the method again on the retained receiver. Superglobals,
-  output buffers and headers are fresh per request, an escaping exception answers 500 and the
-  next request is served normally.
+- For each request the worker calls the method again. Superglobals, output buffers and headers
+  are fresh per request, an escaping exception answers 500 and the next request is served
+  normally.
 - `Worker::register()` keeps working; a declared handler never replaces an application that
   already registered. Without a declared handler, nothing is added to the program.
+
+### What stays application-scoped and what is rebuilt per request
+
+A handler is often built from the request it will answer (`new Runner($kernel,
+Request::createFromGlobals())`). Replaying the method on the object built at bootstrap would
+answer every client with the bootstrap's request, so elephc derives the rule from the program:
+
+- At compile time every `new C(...)` site whose class is the declared class, or extends or
+  implements it, has its constructor arguments classified. An argument is request-dependent when
+  it reads `$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_REQUEST`, `$_SESSION`, a per-request
+  `$_SERVER` key (`HTTP_*`, `REQUEST_*`, `QUERY_STRING`, `REMOTE_*`, ...) or the whole of
+  `$_SERVER`, reads `php://input`, `getallheaders()` and similar, or reaches such code through
+  the functions, methods and constructors it calls (methods are matched by name over every
+  class). A call through a variable or a dynamic class counts as request-dependent. A plain
+  variable argument assigned exactly once in its scope takes the classification of that
+  assignment; a parameter or a variable assigned several times keeps its bootstrap value.
+- The request-independent arguments (the booted kernel, flags, configuration) are evaluated
+  once, at bootstrap, and stay application-scoped.
+- The request-dependent arguments are re-evaluated for every request from that request's
+  superglobals, and a fresh handler is constructed from them and the retained values before the
+  method is called. Constructors of such handlers are expected to be cheap.
+- A site with no request-dependent argument, or with named or spread arguments, is left alone:
+  the object built at bootstrap serves every request.
 
 ## Failure, shutdown, and recycling
 
