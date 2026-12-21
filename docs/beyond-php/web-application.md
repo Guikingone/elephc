@@ -228,7 +228,11 @@ answer every client with the bootstrap's request, so elephc derives the rule fro
   the functions, methods and constructors it calls (methods are matched by name over every
   class). A call through a variable or a dynamic class counts as request-dependent. A plain
   variable argument assigned exactly once in its scope takes the classification of that
-  assignment; a parameter or a variable assigned several times keeps its bootstrap value.
+  assignment. A parameter takes the classification of the arguments its callers pass (every call
+  site of the program is inspected, an unnamed callee does not count there), and a variable
+  assigned several times is request-dependent if any assignment is. Those two cannot be
+  re-evaluated at the `new` site, so the build fails with a diagnostic naming the site; build the
+  request-dependent argument directly in the constructor call.
 - The request-independent arguments (the booted kernel, flags, configuration) are evaluated
   once, at bootstrap, and stay application-scoped.
 - The request-dependent arguments are re-evaluated for every request from that request's

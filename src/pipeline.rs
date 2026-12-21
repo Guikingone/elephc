@@ -1658,7 +1658,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
 
     let ast = if web_application {
         let ast = match &web_handler_spec {
-            Some(spec) => web_prelude::handler_worker::intercept_calls(ast, spec),
+            Some(spec) => match web_prelude::handler_worker::intercept_calls(ast, spec) {
+                Ok(ast) => ast,
+                Err(error) => {
+                    crate::progress::clear();
+                    errors::report(&error);
+                    process::exit(1);
+                }
+            },
             None => ast,
         };
         web_prelude::application::wrap_bootstrap(ast)

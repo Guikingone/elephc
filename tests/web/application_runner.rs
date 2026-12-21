@@ -277,3 +277,76 @@ exit((new CtorRunner(Factory::make()))->run());
     assert_eq!(body(&addr, "/?who=bob"), "hello bob");
     assert_eq!(body(&addr, "/"), "hello nobody");
 }
+
+/// Prelude of the fixtures below: a request value object and a runner built from it.
+const REQUEST_RUNNER: &str = r#"<?php
+interface Runner { public function run(): int; }
+final class Heavy { public int $hits = 0; }
+final class Req {
+    public function __construct(public array $query) {}
+    public static function fromGlobals(): self { return new self($_GET); }
+}
+final class CtorRunner implements Runner {
+    public function __construct(private Req $request, private ?Heavy $heavy = null) {}
+    public function run(): int {
+        echo 'q=', $this->request->query['q'] ?? '-', ' hits=', $this->heavy === null ? 0 : ++$this->heavy->hits;
+        return 0;
+    }
+}
+"#;
+
+/// Builds `REQUEST_RUNNER` plus `tail` as an application worker declaring `Runner::run`, and
+/// returns the compiler's raw output (stdout, stderr, status) without asserting success.
+fn build_request_runner(name: &str, tail: &str) -> (Fixture, std::process::Output) {
+    let fixture = Fixture(make_test_dir(name));
+    let php = fixture.0.join("app.php");
+    fs::write(&php, format!("{REQUEST_RUNNER}{tail}")).unwrap();
+    let mut command = Command::new(elephc_bin());
+    command.arg("build").env("XDG_CACHE_HOME", fixture.0.join("cache-root"));
+    command.env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir());
+    command.current_dir(&fixture.0);
+    command.args(["--web", "--web-lifecycle=application", "--strict-php", "--web-handler=Runner::run"]).arg(&php);
+    let output = crate::output_with_requested_eval(&mut command).expect("failed to spawn elephc");
+    (fixture, output)
+}
+
+/// A request value that reaches the handler's constructor through a function parameter, filled
+/// by a caller from the request, cannot be rebuilt per request: the build fails and names it.
+#[test]
+fn request_input_reaching_the_handler_through_a_parameter_fails_the_build() {
+    let (_fixture, output) = build_request_runner(
+        "web_application_runner_param_request",
+        "function makeRunner(Req $r): Runner { return new CtorRunner($r); }\nexit(makeRunner(Req::fromGlobals())->run());\n",
+    );
+    let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("web handler:") && said.contains("parameter $r"), "{said}");
+}
+
+/// A variable assigned several times, one assignment computed from the request, fails the build.
+#[test]
+fn reassigned_request_variable_fails_the_build() {
+    let (_fixture, output) = build_request_runner(
+        "web_application_runner_reassigned_request",
+        "$r = new Req([]);\nif ($argc > 5) { $r = Req::fromGlobals(); }\nexit((new CtorRunner($r))->run());\n",
+    );
+    let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("assigned several times"), "{said}");
+}
+
+/// A parameter whose callers pass request-independent values (the application) stays
+/// application-scoped while the inline request argument is rebuilt, as for a real runtime
+/// factory taking the kernel as a parameter.
+#[test]
+fn independent_parameter_stays_application_scoped() {
+    let (fixture, output) = build_request_runner(
+        "web_application_runner_param_kernel",
+        "function makeRunner(Heavy $h): Runner { return new CtorRunner(Req::fromGlobals(), $h); }\nexit(makeRunner(new Heavy())->run());\n",
+    );
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&fixture.0.join("app"), &addr, "1");
+    assert_eq!(body(&addr, "/?q=a"), "q=a hits=1");
+    assert_eq!(body(&addr, "/?q=b"), "q=b hits=2");
+}

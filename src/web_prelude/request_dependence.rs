@@ -96,17 +96,30 @@ impl<'a> DependenceIndex<'a> {
 
     /// Whether the value of `expr` may depend on the current request.
     pub(crate) fn expr_depends(&self, expr: &Expr) -> bool {
+        self.expr_depends_with(expr, true)
+    }
+
+    /// Like `expr_depends`, but a call whose callee cannot be named does not count as a request
+    /// read. Used for the values callers pass through a parameter, where every dynamic call
+    /// (a container resolving the application, say) would otherwise taint the application
+    /// itself; direct reads and reads reached through named calls still count.
+    pub(crate) fn expr_depends_relaxed(&self, expr: &Expr) -> bool {
+        self.expr_depends_with(expr, false)
+    }
+
+    /// Shared body of the two entry points; `strict` makes unnamed callees request-dependent.
+    fn expr_depends_with(&self, expr: &Expr, strict: bool) -> bool {
         let statement = Stmt::new(StmtKind::ExprStmt(expr.clone()), expr.span);
-        let scan = scan(std::slice::from_ref(&statement));
+        let scan = scan(std::slice::from_ref(&statement), strict);
         if scan.direct {
             return true;
         }
         let mut seen: HashSet<String> = HashSet::default();
-        scan.calls.iter().any(|call| self.call_depends(call, &mut seen))
+        scan.calls.iter().any(|call| self.call_depends(call, &mut seen, strict))
     }
 
     /// Whether following the callee `call` reaches a request read.
-    fn call_depends(&self, call: &str, seen: &mut HashSet<String>) -> bool {
+    fn call_depends(&self, call: &str, seen: &mut HashSet<String>, strict: bool) -> bool {
         if !seen.insert(call.to_string()) {
             return false;
         }
@@ -120,8 +133,8 @@ impl<'a> DependenceIndex<'a> {
             Vec::new()
         };
         bodies.into_iter().any(|body| {
-            let scan = scan(body);
-            scan.direct || scan.calls.iter().any(|next| self.call_depends(next, seen))
+            let scan = scan(body, strict);
+            scan.direct || scan.calls.iter().any(|next| self.call_depends(next, seen, strict))
         })
     }
 
@@ -153,8 +166,9 @@ fn is_request_server_key(key_name: &str) -> bool {
     REQUEST_SERVER_KEYS.iter().any(|prefix| key_name.starts_with(prefix))
 }
 
-/// Scans `stmts` once: direct request reads, and the callees to follow.
-fn scan(stmts: &[Stmt]) -> Scan {
+/// Scans `stmts` once: direct request reads, and the callees to follow. With `strict`, a callee
+/// that cannot be named counts as a request read.
+fn scan(stmts: &[Stmt], strict: bool) -> Scan {
     let mut result = Scan::default();
     // `$_SERVER` nodes that are the base of a boot-time literal key: harmless.
     let mut benign: HashSet<*const Expr> = HashSet::default();
@@ -202,7 +216,7 @@ fn scan(stmts: &[Stmt]) -> Scan {
             | ExprKind::ClosureCall { .. }
             | ExprKind::NewDynamic { .. }
             | ExprKind::NewScopedObject { .. }
-            | ExprKind::IncludeValue { .. } => result.direct = true,
+            | ExprKind::IncludeValue { .. } => result.direct = strict || result.direct,
             _ => {}
         }
     });

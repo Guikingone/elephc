@@ -225,9 +225,12 @@ pub(crate) fn is_injected(program: &[Stmt]) -> bool {
 ///
 /// Runs on the name-resolved program, where every name is canonical. Does nothing unless the
 /// interception declarations were injected.
-pub(crate) fn intercept_calls(mut program: Program, spec: &HandlerSpec) -> Program {
+pub(crate) fn intercept_calls(
+    mut program: Program,
+    spec: &HandlerSpec,
+) -> Result<Program, crate::errors::CompileError> {
     if !is_injected(&program) {
-        return program;
+        return Ok(program);
     }
     // Parents and interfaces per lower-cased declaration, then the transitive implementors.
     let mut parents: HashMap<String, Vec<String>> = HashMap::default();
@@ -279,7 +282,7 @@ pub(crate) fn intercept_calls(mut program: Program, spec: &HandlerSpec) -> Progr
         }
     });
     // Constructor arguments that read the request are rebuilt per request.
-    let sites = super::handler_sites::rewrite(&mut program, &memo);
+    let sites = super::handler_sites::rewrite(&mut program, &memo)?;
     if !sites.is_empty() {
         let (declarations, body) = super::handler_sites::support(&sites, &spec.class_fq());
         walk_nodes_mut(&mut program, &mut |node| {
@@ -293,7 +296,7 @@ pub(crate) fn intercept_calls(mut program: Program, spec: &HandlerSpec) -> Progr
         });
         program.extend(declarations);
     }
-    program
+    Ok(program)
 }
 
 /// Lower-cased canonical key of a resolved name.
