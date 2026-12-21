@@ -140,9 +140,23 @@ return date($out, $timestamp);
 /// microseconds (0..999999) of a trailing fractional second `HH:MM:SS.ffffff`, or
 /// 0 when absent. The dot must follow `:SS` so a `DD.MM.YYYY` separator is never
 /// mistaken for a fraction. `substr` (not `$s[$i]`) reads single chars to avoid a
-/// computed string-index miscompile.
+/// computed string-index miscompile. An `@<seconds>.<fraction>` stamp keeps its fraction (php: the
+/// fraction of a negative stamp counts up from the second below).
 #[cfg(test)]
 pub(super) const EXTRACT_MICROS_SRC: &str = r#"<?php
+if (substr($s, 0, 1) === "@") {
+    $__dot = strpos($s, ".");
+    if ($__dot !== false) {
+        $__fd = substr($s, $__dot + 1);
+        if ($__fd !== "" && ctype_digit($__fd)) {
+            $__us = intval(substr(str_pad($__fd, 6, "0"), 0, 6));
+            if (substr($s, 1, 1) === "-" && $__us > 0) {
+                $__us = 1000000 - $__us;
+            }
+            return $__us;
+        }
+    }
+}
 $__dot = strrpos($s, ".");
 if ($__dot !== false && $__dot >= 3 && substr($s, $__dot - 3, 1) === ":") {
     $__fd = "";
@@ -168,6 +182,19 @@ return 0;
 /// an owned source string.
 #[cfg(test)]
 pub(super) const STRIP_MICROS_SRC: &str = r#"<?php
+if (substr($s, 0, 1) === "@") {
+    $__dot = strpos($s, ".");
+    if ($__dot !== false) {
+        $__fd = substr($s, $__dot + 1);
+        if ($__fd !== "" && ctype_digit($__fd)) {
+            $__us = intval(substr(str_pad($__fd, 6, "0"), 0, 6));
+            if (substr($s, 1, 1) === "-" && $__us > 0) {
+                return "@" . (intval(substr($s, 1, $__dot - 1)) - 1);
+            }
+            return substr($s, 0, $__dot);
+        }
+    }
+}
 $__dot = strrpos($s, ".");
 if ($__dot !== false && $__dot >= 3 && substr($s, $__dot - 3, 1) === ":") {
     $__k = $__dot + 1;
