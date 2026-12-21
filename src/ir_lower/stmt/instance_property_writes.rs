@@ -311,7 +311,7 @@ pub(super) fn lower_property_assign(
         // A receiver another variable lends keeps no reference of its own, and a right-hand side
         // that can warn or call user code (`$o->q .= ...` reads the undefined `q` first) runs an
         // error handler that may drop the variable's last owner before the write lands.
-        let (object, lease) = if plain_write && rhs_may_run_user_code(value_expr)
+        let (object, lease) = if plain_write && rhs_may_run_user_code(ctx, value_expr)
             && !ctx.value_is_owning_temporary(object)
             && !ctx.value_is_owned_unboxed_local_load(object.value)
         {
@@ -454,20 +454,61 @@ pub(super) fn lower_property_assign(
 /// Literals, plain variables and operators over them cannot; any call, `new`, include, property
 /// or element read can (an undefined property or key raises a warning that reaches the user
 /// error handler), so the write takes a lease on its receiver first.
-fn rhs_may_run_user_code(value: &Expr) -> bool {
-    let mut risky = false;
-    crate::parser::ast::visit::walk_expr_nodes(value, &mut |node| {
-        let crate::parser::ast::visit::Node::Expr(expr) = node else { return; };
-        risky |= !matches!(
-            expr.kind,
-            ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
-                | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::Variable(_) | ExprKind::This
-                | ExprKind::BinaryOp { .. } | ExprKind::Negate(_) | ExprKind::Not(_)
-                | ExprKind::BitNot(_) | ExprKind::Ternary { .. } | ExprKind::ShortTernary { .. }
-                | ExprKind::ConstRef(_) | ExprKind::ClassConstant { .. }
-        );
-    });
-    risky
+fn rhs_may_run_user_code(ctx: &LoweringContext<'_, '_>, value: &Expr) -> bool {
+    !expr_cannot_warn(ctx, value)
+}
+
+/// Whether `expr` is a number whose arithmetic cannot warn: a numeric literal, a local typed
+/// `int`/`float`, or arithmetic over such operands. With `allow_string`, string literals and
+/// `string`-typed locals also qualify (concatenation never warns on them).
+fn operand_cannot_warn(ctx: &LoweringContext<'_, '_>, expr: &Expr, allow_string: bool) -> bool {
+    match &expr.kind {
+        ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) => true,
+        ExprKind::StringLiteral(_) => allow_string,
+        ExprKind::Variable(name) => matches!(
+            ctx.local_type(name).codegen_repr(),
+            PhpType::Int | PhpType::Float
+        ) || (allow_string && matches!(ctx.local_type(name).codegen_repr(), PhpType::Str)),
+        ExprKind::Negate(inner) => operand_cannot_warn(ctx, inner, false),
+        ExprKind::BinaryOp { left, op, right } => match op {
+            crate::parser::ast::BinOp::Add | crate::parser::ast::BinOp::Sub | crate::parser::ast::BinOp::Mul => {
+                operand_cannot_warn(ctx, left, false) && operand_cannot_warn(ctx, right, false)
+            }
+            crate::parser::ast::BinOp::Concat if allow_string => {
+                operand_cannot_warn(ctx, left, true) && operand_cannot_warn(ctx, right, true)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether evaluating `expr` can neither warn nor run user code: literals, plain locals,
+/// comparisons and logic over such values, and arithmetic or concatenation only when every
+/// operand is provably a number (or, for `.`, a string) so no conversion warning can fire.
+fn expr_cannot_warn(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
+        | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::Variable(_) | ExprKind::This
+        | ExprKind::ConstRef(_) | ExprKind::ClassConstant { .. } => true,
+        ExprKind::Not(inner) => expr_cannot_warn(ctx, inner),
+        ExprKind::Ternary { condition, then_expr, else_expr } => {
+            expr_cannot_warn(ctx, condition) && expr_cannot_warn(ctx, then_expr)
+                && expr_cannot_warn(ctx, else_expr)
+        }
+        ExprKind::BinaryOp { left, op, right } => match op {
+            crate::parser::ast::BinOp::StrictEq | crate::parser::ast::BinOp::StrictNotEq | crate::parser::ast::BinOp::And | crate::parser::ast::BinOp::Or => {
+                expr_cannot_warn(ctx, left) && expr_cannot_warn(ctx, right)
+            }
+            // A loose comparison of an object with a string calls `__toString`, so only
+            // provably scalar operands qualify.
+            crate::parser::ast::BinOp::Eq | crate::parser::ast::BinOp::NotEq | crate::parser::ast::BinOp::Lt | crate::parser::ast::BinOp::Gt | crate::parser::ast::BinOp::LtEq | crate::parser::ast::BinOp::GtEq => {
+                operand_cannot_warn(ctx, left, true) && operand_cannot_warn(ctx, right, true)
+            }
+            _ => operand_cannot_warn(ctx, expr, true),
+        },
+        _ => operand_cannot_warn(ctx, expr, true),
+    }
 }
 
 /// Pins a borrowed write receiver in an unwind-visible slot and hands the write a borrowed view.

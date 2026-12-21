@@ -74,3 +74,18 @@ foreach ($victims as $i => $v) { echo $i, ":", json_encode($v), "\n"; }
 "#;
     check_write_lease(source, "H: Undefined property: stdClass::$q\nNULL\n0:{}\n1:{}\n2:{}\n3:{}\n");
 }
+
+/// Arithmetic over a non-numeric string warns into the handler, so it must not skip the lease.
+#[test]
+fn test_property_write_receiver_lease_non_numeric_arithmetic() {
+    let source = r#"<?php
+set_error_handler(function ($no, $msg) { global $o; $o = null; $x = []; for ($i=0;$i<6;$i++) $x[] = str_repeat("J", 40); $GLOBALS['keep'][] = $x; echo "H: ", $msg, "\n"; return true; });
+$s = $argc > 0 ? "5x" : "1";
+$o = new stdClass; $o->p = str_repeat("p", 40);
+$o->q = $s + 1;
+var_dump($o);
+restore_error_handler();
+echo "ok\n";
+"#;
+    check_write_lease(source, "H: A non-numeric value encountered\nNULL\nok\n");
+}
