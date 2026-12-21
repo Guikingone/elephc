@@ -3336,3 +3336,36 @@ var_dump($node === $peer);
         )
     );
 }
+
+/// Appends to a local that is also passed to an untyped by-reference parameter go straight into
+/// its box under the statement's flow type; the elements stay readable as strings and ints.
+#[test]
+fn test_append_over_by_ref_local_flow_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+function touchUnknown(&$items): void { $items[0] = 7; }
+function j(int $flag): void {
+    $items = ["b", "a"];
+    if ($flag < 0) { touchUnknown($items); }
+    $items[] = "c";
+    foreach ($items as $v) { echo $v, ","; }
+    echo count($items), strtoupper($items[2]), implode("-", $items), "\n";
+    sort($items);
+    echo implode("", $items), "\n";
+}
+class AppendTarget {
+    public function build(int $n): void {
+        $items = [];
+        for ($i = 0; $i < $n; $i++) { $items[] = $i * $n; }
+        $this->touch($items);
+        for ($i = $n; $i < $n + 1; $i++) { $items[] = $i; }
+        echo count($items), json_encode($items), "\n";
+    }
+    public function touch(&$items): void { $items[0] = 9; }
+}
+j($argc);
+(new AppendTarget())->build(4);
+"#,
+    );
+    assert_eq!(out, "b,a,c,3Cb-a-c\nabc\n5[9,4,8,12,4]\n");
+}
