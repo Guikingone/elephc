@@ -201,9 +201,14 @@ fn emit_throw(emitter: &mut Emitter) {
     emitter.label_global("__rt_throw_unsupported_operands");
     let prefix_len = "Unsupported operand types: ".len() as i64;
     if emitter.target.arch == Arch::X86_64 {
+        emitter.instruction("xor ecx, ecx");                                    // no left pin to release
+        emitter.instruction("xor r8d, r8d");                                    // no right pin to release
+        emitter.label_global("__rt_throw_unsupported_operands_pinned");
         emitter.instruction("push rbp");                                        // keep the stack 16-byte aligned for the nested calls
         emitter.instruction("mov rbp, rsp");                                    // establish a stable helper frame pointer
-        emitter.instruction("sub rsp, 64");                                     // slots for the boxes, the operator and both type names
+        emitter.instruction("sub rsp, 96");                                     // slots for the boxes, the operator, both type names and the two pins
+        emitter.instruction("mov QWORD PTR [rbp - 72], rcx");                   // left pin (0 when none): pins live in this frame, never in shared state
+        emitter.instruction("mov QWORD PTR [rbp - 80], r8");                    // right pin (0 when none)
         emitter.instruction("mov QWORD PTR [rbp - 8], rax");                    // keep the left box
         emitter.instruction("mov QWORD PTR [rbp - 16], rdi");                   // keep the right box
         emitter.instruction("mov QWORD PTR [rbp - 24], rsi");                   // keep the operator pointer
@@ -235,19 +240,15 @@ fn emit_throw(emitter: &mut Emitter) {
         emitter.instruction("call __rt_concat");                                // the complete message
         emitter.instruction("mov QWORD PTR [rbp - 8], rax");                            // keep the message while the numeric helper's pins are released
         emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                           // and its length
-        abi::emit_symbol_address(emitter, "r11", "_numeric_throw_pins");
-        emitter.instruction("mov rax, QWORD PTR [r11]");                                // the left pin a numeric helper handed over (0 when none)
-        emitter.instruction("mov QWORD PTR [r11], 0");                                  // consume it
-        emitter.instruction("test rax, rax");                                           // pinned?
-        emitter.instruction("jz __rt_throw_unsupported_left_unpinned");                 // none
-        emitter.instruction("call __rt_decref_mixed");                                  // release the left pin
+        emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                   // the left pin (0 when none)
+        emitter.instruction("test rax, rax");                                   // pinned?
+        emitter.instruction("jz __rt_throw_unsupported_left_unpinned");         // none
+        emitter.instruction("call __rt_decref_mixed");                          // release the left pin
         emitter.label("__rt_throw_unsupported_left_unpinned");
-        abi::emit_symbol_address(emitter, "r11", "_numeric_throw_pins");
-        emitter.instruction("mov rax, QWORD PTR [r11 + 8]");                            // the right pin
-        emitter.instruction("mov QWORD PTR [r11 + 8], 0");                              // consume it
-        emitter.instruction("test rax, rax");                                           // pinned?
-        emitter.instruction("jz __rt_throw_unsupported_right_unpinned");                // none
-        emitter.instruction("call __rt_decref_mixed");                                  // release the right pin
+        emitter.instruction("mov rax, QWORD PTR [rbp - 80]");                   // the right pin (0 when none)
+        emitter.instruction("test rax, rax");                                   // pinned?
+        emitter.instruction("jz __rt_throw_unsupported_right_unpinned");        // none
+        emitter.instruction("call __rt_decref_mixed");                          // release the right pin
         emitter.label("__rt_throw_unsupported_right_unpinned");
         emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                            // the message
         emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                           // and its length
@@ -255,11 +256,15 @@ fn emit_throw(emitter: &mut Emitter) {
         emitter.instruction("jmp __rt_throw_type_error_message");               // throw the catchable TypeError
         return;
     }
-    emitter.instruction("sub sp, sp, #96");                                     // frame for the boxes, the operator and both type names
+    emitter.instruction("mov x4, xzr");                                         // no left pin to release
+    emitter.instruction("mov x5, xzr");                                         // no right pin to release
+    emitter.label_global("__rt_throw_unsupported_operands_pinned");
+    emitter.instruction("sub sp, sp, #96");                                     // frame for the boxes, the operator, both type names and the two pins
     emitter.instruction("stp x29, x30, [sp, #80]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #80");                                    // establish a stable helper frame pointer
     emitter.instruction("stp x0, x1, [sp]");                                    // keep the two boxes
     emitter.instruction("stp x2, x3, [sp, #16]");                               // keep the operator text
+    emitter.instruction("stp x4, x5, [sp, #64]");                               // keep the pins (0 when none): they live in this frame, never in shared state
     emitter.instruction("bl __rt_numeric_site_resolve");                        // the TypeError names the numeric call site's line
     emitter.instruction("bl __rt_arith_type_name");                             // x3/x4 = the left operand's type name
     emitter.instruction("stp x3, x4, [sp, #32]");                               // keep the left type name
@@ -281,15 +286,11 @@ fn emit_throw(emitter: &mut Emitter) {
     emitter.instruction("ldp x3, x4, [sp, #48]");                               // the right type name
     emitter.instruction("bl __rt_concat");                                      // the complete message
     emitter.instruction("stp x1, x2, [sp]");                                    // keep the message while the numeric helper's pins are released
-    abi::emit_symbol_address(emitter, "x9", "_numeric_throw_pins");
-    emitter.instruction("ldr x0, [x9]");                                        // the left pin a numeric helper handed over (0 when none)
-    emitter.instruction("str xzr, [x9]");                                       // consume it
+    emitter.instruction("ldr x0, [sp, #64]");                                   // the left pin (0 when none)
     emitter.instruction("cbz x0, __rt_throw_unsupported_left_unpinned");        // none
     emitter.instruction("bl __rt_decref_mixed");                                // release the left pin
     emitter.label("__rt_throw_unsupported_left_unpinned");
-    abi::emit_symbol_address(emitter, "x9", "_numeric_throw_pins");
-    emitter.instruction("ldr x0, [x9, #8]");                                    // the right pin
-    emitter.instruction("str xzr, [x9, #8]");                                   // consume it
+    emitter.instruction("ldr x0, [sp, #72]");                                   // the right pin (0 when none)
     emitter.instruction("cbz x0, __rt_throw_unsupported_right_unpinned");       // none
     emitter.instruction("bl __rt_decref_mixed");                                // release the right pin
     emitter.label("__rt_throw_unsupported_right_unpinned");
@@ -305,6 +306,15 @@ fn emit_by_code(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: throw_unsupported_operands_by_code ---");
     emitter.label_global("__rt_throw_unsupported_operands_by_code");
+    let pinned_entry = "__rt_throw_unsupported_operands_by_code_pinned";
+    if emitter.target.arch == Arch::X86_64 {
+        emitter.instruction("xor ecx, ecx");                                    // no left pin
+        emitter.instruction("xor r8d, r8d");                                    // no right pin
+    } else {
+        emitter.instruction("mov x4, xzr");                                     // no left pin
+        emitter.instruction("mov x5, xzr");                                     // no right pin
+    }
+    emitter.label_global(pinned_entry);
     let x86 = emitter.target.arch == Arch::X86_64;
     let (code, ptr, len) = if x86 { ("rsi", "rsi", "rdx") } else { ("x2", "x2", "x3") };
     for (index, (symbol, length)) in OPERATORS.iter().enumerate() {
@@ -317,10 +327,10 @@ fn emit_by_code(emitter: &mut Emitter) {
         }
         abi::emit_symbol_address(emitter, ptr, symbol);
         abi::emit_load_int_immediate(emitter, len, *length as i64);
-        emitter.instruction(if x86 { "jmp __rt_throw_unsupported_operands" } else { "b __rt_throw_unsupported_operands" }); // throw with the operator text
+        emitter.instruction(if x86 { "jmp __rt_throw_unsupported_operands_pinned" } else { "b __rt_throw_unsupported_operands_pinned" }); // throw with the operator text, pins in x4/x5 (rcx/r8)
         emitter.label(&format!("__rt_unsupported_by_code_next_{index}"));
     }
-    emitter.instruction(if x86 { "jmp __rt_throw_unsupported_operands" } else { "b __rt_throw_unsupported_operands" }); // an unknown code keeps whatever text the caller left
+    emitter.instruction(if x86 { "jmp __rt_throw_unsupported_operands_pinned" } else { "b __rt_throw_unsupported_operands_pinned" }); // an unknown code keeps whatever text the caller left
 }
 
 /// `__rt_mixed_numeric_str_check`: AArch64 x0 = the operand to check, x1/x2 = the left/right boxed
@@ -485,5 +495,25 @@ fn emit_operand_gate(
         load_code(emitter);
         emitter.instruction("bl __rt_mixed_numeric_str_check");                 // warn or throw for a non-numeric string
         emitter.label(&skip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen_support::platform::Target;
+
+    /// The operand pins a numeric helper hands to its TypeError thrower travel in registers and the
+    /// thrower's own frame: no target may reference shared (process-global) state for them, because
+    /// threaded `--web` workers would trample each other's pins.
+    #[test]
+    fn operand_pins_are_never_process_global_state() {
+        for target in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(target).unwrap());
+            emit_arith_operand_errors(&mut emitter);
+            let asm = emitter.output();
+            assert!(!asm.contains("_numeric_throw_pins"), "{target}: pins must not live in a global slot");
+            assert!(asm.contains("__rt_throw_unsupported_operands_by_code_pinned"), "{target}: pinned entry");
+        }
     }
 }
