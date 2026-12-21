@@ -131,6 +131,7 @@ restore_error_handler();
 #[test]
 fn test_fileinfo_filter_url_validation() {
     if fileinfo_native::skip("test_fileinfo_filter_url_validation") { return; }
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $db = tempnam(sys_get_temp_dir(), "magic");
 file_put_contents($db, "0 string HELLO filtered-document\n");

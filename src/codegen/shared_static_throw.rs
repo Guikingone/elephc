@@ -54,6 +54,10 @@ mod field {
     pub(super) const FATAL_LEN: usize = 40;
     /// Which report the no-handler path writes; see `REPORT_UNCAUGHT`/`REPORT_TYPED_PROPERTY`.
     pub(super) const REPORT: usize = 48;
+    /// Pointer to the path of the file the raise belongs to, or zero for the entry file.
+    pub(super) const FILE: usize = 56;
+    /// Length of that path.
+    pub(super) const FILE_LEN: usize = 64;
 }
 
 /// Creation line of a raise inside a shared helper: the helper has no PHP line of its own, so the
@@ -140,7 +144,12 @@ pub(in crate::codegen) fn throw_descriptor(
     fatal_label: &str,
     fatal_len: usize,
     report: u64,
+    file: Option<(&str, usize)>,
 ) -> String {
+    let (file_word, file_len) = match file {
+        Some((label, len)) => (DataWord::Symbol(label.to_string()), len as u64),
+        None => (DataWord::U64(0), 0),
+    };
     data.add_words(vec![
         DataWord::Symbol(class_id_symbol.to_string()),
         DataWord::Symbol(message_label.to_string()),
@@ -149,6 +158,8 @@ pub(in crate::codegen) fn throw_descriptor(
         DataWord::Symbol(fatal_label.to_string()),
         DataWord::U64(fatal_len as u64),
         DataWord::U64(report),
+        file_word,
+        DataWord::U64(file_len),
     ])
 }
 
@@ -189,6 +200,7 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
     let throw_label = ctx.next_label("static_exception_throw");
     let typed_property_label = ctx.next_label("typed_property_throw");
     let line_known = ctx.next_label("static_exception_line_known");
+    let file_known = ctx.next_label("static_exception_file_known");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction(&format!("mov {}, {}", record, result)); // keep the record across the allocating calls below
@@ -226,7 +238,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                     // store the static exception message pointer
             abi::emit_load_from_address(ctx.emitter, "x9", record, field::MESSAGE_LEN);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                    // store the exception message length
-            ctx.emitter.instruction("str xzr, [x0, #24]");                   // exception code defaults to zero
             abi::emit_load_from_address(ctx.emitter, "x9", record, field::CREATION_LINE);
             ctx.emitter.instruction("mov w10, #-1");                         // the calling-site line sentinel, u32::MAX
             ctx.emitter.instruction("cmp x9, x10");                          // does the line come from the calling site?
@@ -238,6 +249,13 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             ctx.emitter.instruction("ldr x9, [x9, #8]");                     // the calling statement's line
             ctx.emitter.label(&line_known);
             abi::emit_store_to_address(ctx.emitter, "x9", "x0", throwable_layout::LINE_OFFSET);
+            // A raise inside an included file names that file; zero keeps the entry file.
+            abi::emit_load_from_address(ctx.emitter, "x9", record, field::FILE);
+            ctx.emitter.instruction(&format!("cbz x9, {}", file_known));        // no file recorded: keep the entry file the allocation stamped
+            abi::emit_store_to_address(ctx.emitter, "x9", "x0", throwable_layout::FILE_OFFSET);
+            abi::emit_load_from_address(ctx.emitter, "x9", record, field::FILE_LEN);
+            abi::emit_store_to_address(ctx.emitter, "x9", "x0", throwable_layout::FILE_OFFSET + 8);
+            ctx.emitter.label(&file_known);
             ctx.emitter.instruction(&format!(
                 "str xzr, [x0, #{}]",
                 throwable_layout::PREVIOUS_OFFSET
@@ -286,7 +304,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");         // store the static exception message pointer
             abi::emit_load_from_address(ctx.emitter, "r10", record, field::MESSAGE_LEN);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", "r10");        // store the exception message length
-            ctx.emitter.instruction("mov QWORD PTR [rax + 24], 0");          // exception code defaults to zero
             abi::emit_load_from_address(ctx.emitter, "r10", record, field::CREATION_LINE);
             ctx.emitter.instruction("mov r11d, 0xffffffff");                 // the calling-site line sentinel, u32::MAX
             ctx.emitter.instruction("cmp r10, r11");                         // does the line come from the calling site?
@@ -298,6 +315,14 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             ctx.emitter.instruction("mov r10, QWORD PTR [r10 + 8]");         // the calling statement's line
             ctx.emitter.label(&line_known);
             abi::emit_store_to_address(ctx.emitter, "r10", "rax", throwable_layout::LINE_OFFSET);
+            // A raise inside an included file names that file; zero keeps the entry file.
+            abi::emit_load_from_address(ctx.emitter, "r10", record, field::FILE);
+            ctx.emitter.instruction("test r10, r10");                           // was a file recorded for this raise?
+            ctx.emitter.instruction(&format!("jz {}", file_known));             // no file recorded: keep the entry file the allocation stamped
+            abi::emit_store_to_address(ctx.emitter, "r10", "rax", throwable_layout::FILE_OFFSET);
+            abi::emit_load_from_address(ctx.emitter, "r10", record, field::FILE_LEN);
+            abi::emit_store_to_address(ctx.emitter, "r10", "rax", throwable_layout::FILE_OFFSET + 8);
+            ctx.emitter.label(&file_known);
             ctx.emitter.instruction(&format!(
                 "mov QWORD PTR [rax + {}], 0",
                 throwable_layout::PREVIOUS_OFFSET

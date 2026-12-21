@@ -18,12 +18,14 @@ fn test_magic_property_append_fetch_bundle() { verify(false); }
 /// XML capability preserves the ordinary append subset and its explicit getter refusal.
 #[test]
 fn test_magic_property_xml_append_fetch_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_magic_property_xml_append_fetch_bundle") { return; }
     verify(true);
 }
 
 /// Shares the same getter/setter bodies between compiled PHP and opaque eval.
 fn verify(xml: bool) {
+    let _eval = with_eval();
     let source = r#"<?php
 set_error_handler(function(int $level, string $message): bool { echo $level, ':', $message, '|'; return true; });
 interface AppendMagicMarker {}
@@ -255,6 +257,7 @@ echo json_encode(get_object_vars($box)['items']), '|';
 /// Opaque eval refuses to mistake a reference getter's value snapshot for writable storage.
 #[test]
 fn test_eval_reference_magic_property_append_refusal() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = $argc > 0 ? '#[AllowDynamicProperties]
 class RefuseEvalMagicAppend {

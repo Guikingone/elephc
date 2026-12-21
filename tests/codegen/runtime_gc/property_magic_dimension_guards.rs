@@ -17,12 +17,14 @@ fn test_magic_property_dimension_guards_bundle() { verify(false); }
 /// An XML-capable program retains the same ordinary declared-slot guards.
 #[test]
 fn test_magic_property_dimension_xml_guards_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_magic_property_dimension_xml_guards_bundle") { return; }
     verify(true);
 }
 
 /// Runs one identical PHP body natively and through opaque eval without accessor output.
 fn verify(xml: bool) {
+    let _eval = with_eval();
     let source = r#"<?php
 class MagicFetchGet {
     private array $items;

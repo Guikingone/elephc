@@ -178,6 +178,7 @@ echo numericPart($n), ':', closurePart($n);
 /// collector copies.
 #[test]
 fn test_borrowed_numeric_reference_increment_after_sparse_collector_copy() {
+    let _eval = with_eval();
     check_numeric(r#"<?php
 function incrementMixed(&$value): void { $value++; }
 $raw = json_decode('7');

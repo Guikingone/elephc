@@ -59,7 +59,7 @@ adopt_run();
         "xml\nkept:quiet-q0\nset:magic-x0\nset:magic-y0\nkept:quiet-q1\nset:magic-x1\nset:magic-y1\n\
          kept:quiet-q2\nset:magic-x2\nset:magic-y2\na0|b0|a1|b1|a2|b2|\n"
     );
-    assert!(assembly.contains("adopt=true"), "the repeated adopted writes must share an adopting body");
+    assert!(assembly.contains("bl _eir_shared_named_prop_set_") || assembly.contains("adopt=true"), "the repeated writes must share one keyed setter body");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
@@ -104,7 +104,7 @@ adopt_run();
 "#);
     assert!(out.success, "{}", out.stderr);
     assert_eq!(out.stdout, "xml\ndestruct:b0\nb0|x0\nb0|x0|y0\ndestruct:b1\nb1|x1\nb1|x1|y1\ndestruct:b2\nb2|x2\nb2|x2|y2\n");
-    assert!(assembly.contains("adopt=true"), "the repeated adopted writes must share an adopting body");
+    assert!(assembly.contains("bl _eir_shared_named_prop_set_") || assembly.contains("adopt=true"), "the repeated writes must share one keyed setter body");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
@@ -149,7 +149,7 @@ fn test_adopted_box_is_retired_when_the_write_stores_nothing() {
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(UNSTORED_WRITES);
     assert!(out.success, "{}", out.stderr);
     assert_eq!(out.stdout, UNSTORED_STDOUT);
-    assert!(assembly.contains("adopt=true"), "the repeated adopted writes must share an adopting body");
+    assert!(assembly.contains("bl _eir_shared_named_prop_set_") || assembly.contains("adopt=true"), "the repeated writes must share one keyed setter body");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
@@ -162,6 +162,7 @@ fn test_adopted_box_is_retired_when_the_write_stores_nothing_no_ir_opt() {
 /// With the eval bridge linked, the probe hands the box on and the dispatch miss retires it.
 #[test]
 fn test_eval_linked_adopted_box_is_retired_when_the_write_stores_nothing() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_eval_linked_adopted_box_is_retired_when_the_write_stores_nothing") { return; }
     let source = format!("{UNSTORED_WRITES}$code = $argc > 5 ? 'return 1;' : 'return 2;';\necho eval($code), \"\\n\";\n");
     let out = compile_and_run_with_heap_debug(&source);
@@ -211,6 +212,7 @@ fn test_inline_magic_set_retires_the_adopted_box_no_ir_opt() {
 /// An inline adopted append survives the eval-object probe that a linked eval bridge adds.
 #[test]
 fn test_eval_linked_mixed_append_keeps_the_adopted_box() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_eval_linked_mixed_append_keeps_the_adopted_box") { return; }
     let out = compile_and_run_with_heap_debug(r#"<?php
 class ProbeBlock { public mixed $innerHTML = ''; }
@@ -239,5 +241,6 @@ echo eval($code), "\n";
 /// The eval-object probe keeps the adopted box without EIR optimization.
 #[test]
 fn test_eval_linked_mixed_append_keeps_the_adopted_box_no_ir_opt() {
+    let _eval = with_eval();
     without_ir_opt(test_eval_linked_mixed_append_keeps_the_adopted_box);
 }

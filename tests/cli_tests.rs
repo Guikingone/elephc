@@ -489,6 +489,7 @@ fn invalid_build_values_are_rejected() {
         (&["build", "--ir-opt=nope", "app.php"], "Unknown --ir-opt value: nope"),
         (&["build", "--web", "--web-isolation=nope", "app.php"], "Unknown --web-isolation value: nope"),
         (&["build", "--web", "--web-lifecycle=nope", "app.php"], "Unknown --web-lifecycle value"),
+        (&["build", "--web", "--web-lifecycle=application", "--web-handler=nope", "app.php"], "Invalid web handler `nope`"),
         (&["build", "--apm-collector", "nope", "app.php"], "--apm-collector nope: expected HOST:PORT"),
         (&["build", "--apm-transaction", "nope!", "app.php"], "expected Class::method or a function name"),
         (&["build", "--define", "", "app.php"], "Invalid --define: symbol cannot be empty"),
@@ -526,6 +527,9 @@ fn missing_build_values_are_rejected() {
         (&["build", "--framework"], "Missing framework name after --framework"),
         (&["build", "--web-isolation"], "Missing mode after --web-isolation"),
         (&["build", "--web-lifecycle"], "Missing mode after --web-lifecycle"),
+        (&["build", "--web-handler"], "Missing Class::method after --web-handler"),
+        (&["build", "--confine-includes"], "Missing directory after --confine-includes"),
+        (&["build", "--confine-includes=", "app.php"], "Invalid --confine-includes"),
         (&["build", "--apm-collector"], "--apm-collector : expected HOST:PORT"),
         (&["build", "--apm-transaction"], "--apm-transaction : expected Class::method or a function name"),
         (&["build", "--heap-size"], "Missing bytes after --heap-size"),
@@ -558,6 +562,7 @@ fn conflicting_build_modes_are_rejected() {
         (&["build", "--web", "--emit-ir", "app.php"], "--web cannot be combined with --emit-ir"),
         (&["build", "--web-isolation=pool", "app.php"], "--web-isolation requires --web"),
         (&["build", "--web-lifecycle=application", "app.php"], "--web-lifecycle requires --web"),
+        (&["build", "--web", "--web-handler=A::run", "app.php"], "--web-handler requires --web --web-lifecycle=application"),
         (&["build", "--web", "--web-isolation=pool", "--web-lifecycle=application", "app.php"], "requires --web-isolation=worker"),
         (&["build", "--export-constant", "FOO", "app.php"], "--export-constant requires --emit phpext"),
         (&["build", "--emit", "phpext", "--with-apm", "app.php"], "transaction monitoring (--apm) cannot be combined with --emit phpext"),
@@ -1114,4 +1119,63 @@ fn help_and_information_flags_win_in_any_position() {
 
     let report = success(&["--print-capabilities"]);
     assert_eq!(success(&["build", "--print-capabilities", "app.php"]), report);
+}
+
+/// A build the compiler refuses (here a computed include no analysis can bound, without the
+/// interpreter) exits non-zero and says why: the diagnostic reaches stdout (php CLI behaviour) and
+/// is never empty, so a harness that reads only stderr is the one that must read both.
+#[test]
+fn test_build_refusal_prints_a_non_empty_diagnostic() {
+    let dir = std::env::temp_dir().join(format!("elephc_cli_refusal_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let source = dir.join("main.php");
+    std::fs::write(&source, "<?php\nrequire $argv[1];\n").expect("write fixture");
+    let output = run(&["build", source.to_str().expect("utf-8 path")]);
+    assert!(!output.status.success(), "the build must be refused");
+    let text = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(text.contains("still needs the interpreter"), "diagnostic was: {text:?}");
+    assert!(text.contains("main.php"), "the diagnostic must name the site: {text:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--confine-includes <root>` refuses a compile-time include whose canonical target lies outside
+/// the root (a `../` chain, an absolute path, a symlink out), accepts one inside it, and leaves
+/// includes unconfined without the flag.
+#[test]
+fn confine_includes_refuses_targets_outside_the_root() {
+    let base = std::env::temp_dir().join(format!("elephc_confine_includes_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let project = base.join("project");
+    std::fs::create_dir_all(project.join("lib")).unwrap();
+    std::fs::write(base.join("secret.php"), "<?php\n$secret = 'outside';\n").unwrap();
+    std::fs::write(project.join("lib/inside.php"), "<?php\n$inside = 1;\n").unwrap();
+    std::os::unix::fs::symlink(base.join("secret.php"), project.join("lib/link.php")).unwrap();
+    let write = |name: &str, include: &str| {
+        let path = project.join(name);
+        std::fs::write(&path, format!("<?php\nrequire {include};\n")).unwrap();
+        path.display().to_string()
+    };
+    let root = project.display().to_string();
+    let check = |main: &str, confine: bool| {
+        let mut args = vec!["build", "--check"];
+        let flag = format!("--confine-includes={root}");
+        if confine {
+            args.push(&flag);
+        }
+        args.push(main);
+        let output = run(&args);
+        (output.status.success(), format!("{}{}", stdout(&output), stderr(&output)))
+    };
+    let outside = write("outside.php", "__DIR__ . '/../secret.php'");
+    let linked = write("linked.php", "__DIR__ . '/lib/link.php'");
+    let inside = write("inside.php", "__DIR__ . '/lib/inside.php'");
+    let (ok, text) = check(&outside, true);
+    assert!(!ok && text.contains("outside the confined root"), "{text}");
+    let (ok, text) = check(&linked, true);
+    assert!(!ok && text.contains("outside the confined root"), "a symlink out must be refused: {text}");
+    let (ok, text) = check(&inside, true);
+    assert!(ok, "an include inside the root must pass: {text}");
+    let (ok, text) = check(&outside, false);
+    assert!(ok, "without the flag includes stay unconfined: {text}");
+    let _ = std::fs::remove_dir_all(&base);
 }

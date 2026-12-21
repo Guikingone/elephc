@@ -493,3 +493,72 @@ echo "\n";
     assert_eq!(out.stdout, "LorX0psum Lorem ipsum Lorem ipsum 0\n", "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A name php answers from `__get` hands back the accessor's OWNED string: every builtin read of
+/// it, and a plain assignment, must release it (the `PropGet` was `maybe_owned` and leaked once
+/// per read). A real declared string property read beside it must not be double-released.
+#[test]
+fn test_magic_get_string_reads_release_the_owned_result() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class Magic {
+    public string $real = "real-string-that-is-long-enough-to-live-on-the-heap-................";
+    public function __get(string $name): string { return str_repeat("fallback", 50) . $name; }
+}
+function viaAssign(Magic $r): int { $s = $r->bytes; return strlen($s); }
+function viaBuiltin(Magic $r): int { return strlen($r->bytes); }
+function viaSubstr(Magic $r): string { return substr($r->bytes, 0, 1); }
+function viaReal(Magic $r): string { return substr($r->real, 0, 1) . strlen($r->real); }
+$r = new Magic();
+$t = 0;
+for ($i = 0; $i < 5; $i++) { $t += viaAssign($r) + viaBuiltin($r); echo viaSubstr($r), viaReal($r); }
+echo "|", $t, "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "fr68fr68fr68fr68fr68|4050\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// An untyped property read by `substr`/`strpos` borrows a string cell in place and takes the
+/// ordinary conversion for every other state (int, null, unset slot answered by `__get`): output
+/// equals the unguarded call and the heap ends clean.
+#[test]
+fn test_untyped_property_borrowed_read_guards_the_cell_tag() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class B {
+    public $bytes;
+    public function __construct($s) { $this->bytes = $s; }
+    public function __get($n) { return "fallback-magic-value-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; }
+    public function at(int $i): string { return substr($this->bytes, $i, 2); }
+    public function find(): int { return (int)strpos($this->bytes, "b"); }
+    public function drop(): void { unset($this->bytes); }
+}
+$objs = [new B("abcdefghijklmnopqrstuvwxyz-0123456789"), new B(12345), new B("xyz")];
+for ($r = 0; $r < 3; $r++) {
+    foreach ($objs as $o) { echo $o->at(1), "|", $o->find(), "\n"; }
+}
+$u = new B("abcdef-long-string-for-the-heap-........................"); $u->drop(); echo $u->at(0), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let one = "bc|1\n23|0\nyz|0\n";
+    assert_eq!(out.stdout, format!("{}fa\n", one.repeat(3)));
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// An offset read of a local assigned only inside a loop body leaves the heap clean whether the
+/// body ran or not, and an unassigned read warns like php.
+#[test]
+fn test_string_offset_read_of_conditionally_assigned_local_stays_clean() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function offsetBytes(): string { return str_repeat("ab", 32); }
+function widenedOffset(int $n): int {
+    for ($i = 0; $i < $n; $i++) { $c = offsetBytes(); }
+    $result = @ord($c[2]);
+    unset($c);
+    return $result;
+}
+echo widenedOffset(3), widenedOffset(0), widenedOffset(1), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "97097\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

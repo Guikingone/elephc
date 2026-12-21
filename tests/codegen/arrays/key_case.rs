@@ -91,6 +91,7 @@ try {
 /// folding every non-zero value to upper case.
 #[test]
 fn test_array_change_key_case_php86_rejects_unknown_cases_aot_and_eval() {
+    let _eval = with_eval();
     let source = r#"<?php
 foreach ([5, -1, 1, 0] as $case) {
     try { echo json_encode(array_change_key_case(["aB" => 1], $case)), "|"; }

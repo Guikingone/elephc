@@ -30,8 +30,8 @@ fn test_assert_argument_errors() {
             "{call}: {error}"
         );
     }
-    let error = check_source("<?php assert(true, message: 'x');").expect_err("an unknown name must fail");
-    assert!(error.contains("$message"), "{error}");
+    // An unknown name is php's run-time `Error: Unknown named parameter $message`.
+    assert!(check_source("<?php assert(true, message: 'x');").is_ok());
     assert!(check_source(
         "<?php assert(assertion: true, description: 'x'); ASSERT(1, new Exception()); assert(0, null);"
     )

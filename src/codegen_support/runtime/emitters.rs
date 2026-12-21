@@ -12,7 +12,7 @@ mod managed;
 mod platform;
 
 use super::{
-    bcmath, callables, curl, diagnostics, exceptions, generators, numeric, round_mode,
+    bcmath, callables, curl, diagnostics, exceptions, generators, numeric, round_mode, class_table_search,
     strings, system,
 };
 use crate::codegen_support::emit::Emitter;
@@ -40,6 +40,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     numeric::emit_sqrt_add_int(emitter);
     numeric::emit_sqrt_sum_range(emitter);
     round_mode::emit_round_mode(emitter);
+    class_table_search::emit_class_table_search(emitter);
 
     // String runtime functions
     strings::emit_concat_scratch(emitter);
@@ -124,6 +125,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     strings::emit_strcmp(emitter);
     strings::emit_strcasecmp(emitter);
     strings::emit_name_list_find_ci(emitter);
+    strings::emit_name_list_find_hashed(emitter);
     strings::emit_name_list_entry(emitter);
     strings::emit_strnatcmp(emitter);
     strings::emit_strncmp(emitter);
@@ -269,6 +271,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     system::emit_time_limit(emitter);
     system::emit_assertions(emitter);
     system::emit_shutdown_functions(emitter);
+    system::emit_header_callback(emitter);
     system::emit_tick_functions(emitter);
     system::emit_localtime(emitter);
     system::emit_hrtime(emitter);
@@ -288,6 +291,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     system::emit_json_throw_error(emitter);
     system::emit_json_recursion_helpers(emitter);
     system::emit_json_depth_enter(emitter);
+    system::emit_json_decode_depth_enter(emitter);
     system::emit_json_depth_exit(emitter);
     system::emit_json_integer_tree(emitter);
     system::emit_json_encode_array_dynamic(emitter);
@@ -356,6 +360,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     exceptions::emit_class_name_is_a(emitter);
     exceptions::emit_exception_matches(emitter);
     exceptions::emit_location(emitter);
+    exceptions::emit_code_seed(emitter);
     exceptions::emit_report_uncaught_exception(emitter);
     exceptions::emit_memory_fatal_report(emitter);
     exceptions::emit_fatal_route(emitter);

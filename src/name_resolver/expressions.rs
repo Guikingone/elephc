@@ -1540,6 +1540,11 @@ fn unwrap_call_user_func_array_references(
                 && (symbols.declares_function(name) || by_ref_builtin))
                 .then(|| name.to_string())
         }
+        // `bump(...)` written inline is the same direct call as the string `'bump'`.
+        ExprKind::FirstClassCallable(crate::parser::ast::CallableTarget::Function(target)) => {
+            let name = target.as_canonical().trim_start_matches('\\').to_string();
+            (!name.is_empty() && symbols.declares_function(&name)).then_some(name)
+        }
         _ => None,
     };
     if matches!(callback.kind, ExprKind::Variable(_)) || named_callee.is_some() {
@@ -1618,6 +1623,11 @@ fn rewrite_function_alias(
     let alias = name.last_segment()?;
     let canonical = canonical_function_alias(alias)?;
     if symbols.declares_function(alias) {
+        return None;
+    }
+    // An alias with its own registry home keeps its name: its diagnostics (`pos() expects ...`)
+    // and arity bounds are php's for the alias, which a rewrite to the target would replace.
+    if crate::builtins::registry::lookup(alias).is_some() {
         return None;
     }
     Some(ExprKind::FunctionCall {

@@ -53,6 +53,20 @@ fn phpext_constant_selection_accepts_repeated_flags() {
     assert_eq!(config.emit, Emit::Phpext);
 }
 
+/// `--confine-includes` takes a root in both spellings and is off by default.
+#[test]
+fn confine_includes_parses_both_spellings() {
+    let root = |extra: Vec<String>| {
+        let mut args = vec!["elephc".to_string()];
+        args.extend(extra);
+        args.push("app.php".into());
+        compile_config(&args).confine_includes
+    };
+    assert_eq!(root(vec![]), None);
+    assert_eq!(root(vec!["--confine-includes".into(), "/srv/app".into()]), Some("/srv/app".into()));
+    assert_eq!(root(vec!["--confine-includes=src".into()]), Some("src".into()));
+}
+
 /// Extracts the compile configuration returned for an explicit build.
 fn compile_config(args: &[String]) -> CliConfig {
     let mut build_args = vec![args[0].clone(), "build".into()];
@@ -218,6 +232,21 @@ fn web_lifecycle_selects_application_explicitly() {
             assert_eq!(compile_config(&args).web_application, expected);
         }
     }
+}
+
+/// `--web-handler` takes `Class::method` in both spellings, drops a leading separator, and is
+/// absent by default.
+#[test]
+fn web_handler_parses_both_spellings() {
+    let base = |flags: Vec<String>| {
+        let mut args = vec!["elephc".to_string(), "--web".into(), "--web-lifecycle=application".into()];
+        args.extend(flags);
+        args.push("app.php".into());
+        compile_config(&args).web_handler
+    };
+    assert_eq!(base(vec![]), None);
+    assert_eq!(base(vec!["--web-handler=\\App\\Runner::run".into()]).as_deref(), Some("App\\Runner::run"));
+    assert_eq!(base(vec!["--web-handler".into(), "Runner::run".into()]).as_deref(), Some("Runner::run"));
 }
 
 /// Verifies all explicit web-isolation spellings select their compile-time model.

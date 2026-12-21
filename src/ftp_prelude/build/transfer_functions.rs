@@ -19,7 +19,7 @@ use crate::synthetic_class::*;
 /// Builds `ftp_fget()`: downloads a file into an open stream.
 pub(super) fn decl_fn_ftp_fget() -> Stmt {
     function("ftp_fget")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param_untyped("stream")
         .param("remote_filename", TypeExpr::Str)
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -48,7 +48,7 @@ pub(super) fn decl_fn_ftp_fget() -> Stmt {
 /// Builds `ftp_nb_fget()`: starts a non-blocking download into an open stream.
 pub(super) fn decl_fn_ftp_nb_fget() -> Stmt {
     function("ftp_nb_fget")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param_untyped("stream")
         .param("remote_filename", TypeExpr::Str)
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -88,7 +88,7 @@ pub(super) fn decl_fn_ftp_nb_fget() -> Stmt {
 /// Builds `ftp_get()`: downloads a file into a local file, deleting it when the transfer fails.
 pub(super) fn decl_fn_ftp_get() -> Stmt {
     function("ftp_get")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("local_filename", TypeExpr::Str)
         .param("remote_filename", TypeExpr::Str)
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -130,7 +130,7 @@ pub(super) fn decl_fn_ftp_get() -> Stmt {
 /// Builds `ftp_nb_get()`: starts a non-blocking download into a local file.
 pub(super) fn decl_fn_ftp_nb_get() -> Stmt {
     function("ftp_nb_get")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("local_filename", TypeExpr::Str)
         .param("remote_filename", TypeExpr::Str)
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -189,7 +189,7 @@ pub(super) fn decl_fn_ftp_nb_get() -> Stmt {
 /// Builds `ftp_nb_continue()`: runs the next step of the non-blocking transfer in progress.
 pub(super) fn decl_fn_ftp_nb_continue() -> Stmt {
     function("ftp_nb_continue")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .returns(TypeExpr::Int)
         .body(vec![
             s_assign("_session", e_call("__elephc_ftp_live_session", vec![e_var("ftp"), e_str("ftp_nb_continue")])),
@@ -246,7 +246,7 @@ pub(super) fn decl_fn_ftp_nb_continue() -> Stmt {
 /// Builds `ftp_fput()`: uploads an open stream.
 pub(super) fn decl_fn_ftp_fput() -> Stmt {
     function("ftp_fput")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("remote_filename", TypeExpr::Str)
         .param_untyped("stream")
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -280,7 +280,7 @@ pub(super) fn decl_fn_ftp_fput() -> Stmt {
 /// Builds `ftp_nb_fput()`: starts a non-blocking upload of an open stream.
 pub(super) fn decl_fn_ftp_nb_fput() -> Stmt {
     function("ftp_nb_fput")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("remote_filename", TypeExpr::Str)
         .param_untyped("stream")
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -325,7 +325,7 @@ pub(super) fn decl_fn_ftp_nb_fput() -> Stmt {
 /// Builds `ftp_put()`: uploads a local file.
 pub(super) fn decl_fn_ftp_put() -> Stmt {
     function("ftp_put")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("remote_filename", TypeExpr::Str)
         .param("local_filename", TypeExpr::Str)
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -362,7 +362,7 @@ pub(super) fn decl_fn_ftp_put() -> Stmt {
 /// Builds `ftp_append()`: appends a local file to a remote file (`APPE`).
 pub(super) fn decl_fn_ftp_append() -> Stmt {
     function("ftp_append")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("remote_filename", TypeExpr::Str)
         .param("local_filename", TypeExpr::Str)
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))
@@ -397,7 +397,7 @@ pub(super) fn decl_fn_ftp_append() -> Stmt {
 /// Builds `ftp_nb_put()`: starts a non-blocking upload of a local file.
 pub(super) fn decl_fn_ftp_nb_put() -> Stmt {
     function("ftp_nb_put")
-        .param("ftp", t_mixed())
+        .param("ftp", t_class("\\FTP\\Connection"))
         .param("remote_filename", TypeExpr::Str)
         .param("local_filename", TypeExpr::Str)
         .param_default("mode", TypeExpr::Int, e_const("FTP_BINARY"))

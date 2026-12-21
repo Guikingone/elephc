@@ -261,7 +261,11 @@ mod tests {
             let target = crate::codegen_support::platform::Target::parse(name).unwrap();
             let mut emitter = Emitter::new(target);
             match target.arch {
-                Arch::AArch64 => emit_aarch64_install_dynamic_object_destructor_hook(&mut emitter),
+                Arch::AArch64 => {
+                    emit_aarch64_install_dynamic_object_destructor_hook(&mut emitter);
+                    // The owner, clone and closure-bind installers follow the throwable-trace hook.
+                    emit_aarch64_install_throwable_trace_hook(&mut emitter);
+                }
                 Arch::X86_64 => emit_x86_64_install_dynamic_object_destructor_hook(&mut emitter),
             }
             let output = emitter.output();

@@ -13,6 +13,7 @@ use crate::support::*;
 /// Cleanup while a constructor throw is pending must still write back every array-element reference.
 #[test]
 fn test_core_eval_pending_constructor_throw_preserves_all_reference_writebacks() {
+    let _eval = with_eval();
     let source = r#"<?php
 class PendingWritebackConstructor {
     public function __construct(int &$left, int &$right) {
@@ -33,6 +34,7 @@ eval($source);
 /// Recycled temporary arrays do not inherit PHP reference targets from previous allocations.
 #[test]
 fn test_core_eval_freed_array_reference_metadata_does_not_alias_new_values() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$value = 11;
 for ($i = 0; $i < 24; $i++) {
@@ -54,6 +56,7 @@ eval($source);
 /// Promoted local arrays and copied property arrays preserve references and independent value owners.
 #[test]
 fn test_core_eval_array_reference_writes_survive_container_release() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$value = "before";
 $references = [&$value];
@@ -77,6 +80,7 @@ eval($source);
 /// Repeated reference writes release their key/value operands and both persistent storage owners.
 #[test]
 fn test_core_eval_array_reference_writes_balance_owners() {
+    let _eval = with_eval();
     let operation = r#"$value = str_repeat("a", 4);
 $references = [&$value];
 $references[0] = str_repeat("b", 4);
@@ -91,6 +95,7 @@ unset($references, $value);"#;
 /// Native functions, methods, and constructors consume the value captured before later arguments.
 #[test]
 fn test_core_eval_native_arguments_survive_later_source_replacement() {
+    let _eval = with_eval();
     let source = r#"<?php
 function native_argument_first(mixed $first, mixed $ignored): mixed { return $first; }
 class NativeArgumentLifetime {
@@ -126,6 +131,7 @@ eval($source);
 /// Eval functions and callable expressions retain source values and callback receivers until dispatch.
 #[test]
 fn test_core_eval_declared_arguments_and_callback_survive_replacement() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'function replaceArgument() {
     global $argument;
@@ -161,6 +167,7 @@ eval($source);
 /// Argument leases and descriptor-array keys leave no per-call native heap owners behind.
 #[test]
 fn test_core_eval_argument_leases_release_after_native_dispatch() {
+    let _eval = with_eval();
     let live = |iterations| {
         let calls = "$argument = str_repeat(\"old\", 2); native_argument_ignore($argument, replaceArgument());"
             .repeat(iterations);
@@ -183,6 +190,7 @@ echo eval($source);
 /// Eval CUFA arguments release their lease without consuming a native Mixed return.
 #[test]
 fn test_core_eval_named_invoker_arguments_release_after_return() {
+    let _eval = with_eval();
     let live = |iterations| {
         let calls = "$result = call_user_func_array(\"native_argument_identity\", [\"value\" => str_repeat(\"v\", 2)]); unset($result);"
             .repeat(iterations);
@@ -225,6 +233,7 @@ unset($callback);
 /// Ref-aware and named builtin adapters keep earlier values alive through later global replacement.
 #[test]
 fn test_core_eval_builtin_arguments_survive_later_source_replacement() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'function replaceCallable() { global $callback; $callback = null; return false; }
 $callback = str_repeat("strlen", 1);
@@ -240,6 +249,7 @@ eval($source);
 /// Named date-alias fallback reuses evaluated arguments instead of executing their side effects twice.
 #[test]
 fn test_core_eval_named_date_alias_evaluates_arguments_once() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$calls = 0;
 function hourOnce() { global $calls; $calls = $calls + 1; return 0; }
@@ -253,6 +263,7 @@ eval($source);
 /// Main eval variables and function globals share storage across successive opaque evaluations.
 #[test]
 fn test_core_eval_main_globals_share_persistent_scope() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$counter = 10;
 function updateEvalCounter() { global $counter; $counter = $counter + 1; }
@@ -267,6 +278,7 @@ eval($source);
 /// Function-local eval variables stay distinct from globals synchronized with native functions.
 #[test]
 fn test_core_eval_function_locals_remain_separate_from_globals() {
+    let _eval = with_eval();
     let source = r#"<?php
 $counter = 10;
 function nativeEvalCounter(): int { global $counter; return $counter; }
@@ -286,6 +298,7 @@ echo "|", nativeEvalCounter();
 /// Reflection constructor, method, and function arrays balance extracted native argument owners.
 #[test]
 fn test_core_eval_reflection_call_array_arguments_release_after_return() {
+    let _eval = with_eval();
     let live = |iterations| {
         let calls = r#"$object = $class->newInstanceArgs([str_repeat("v", 2)]);
 $methodResult = $method->invokeArgs($object, ["value" => str_repeat("v", 2)]);
@@ -317,6 +330,7 @@ echo eval($source);
 /// A reflected eval exception releases extracted argument cells before propagating to the caller.
 #[test]
 fn test_core_eval_reflection_call_array_arguments_release_after_throw() {
+    let _eval = with_eval();
     let live = |iterations| {
         let calls = r#"try { $function->invokeArgs([str_repeat("v", 2)]); }
 catch (RuntimeException $error) { echo "caught"; unset($error); }"#.repeat(iterations);
@@ -354,6 +368,7 @@ echo eval($source);
 /// Repeated eval echo statements release literal and computed string cells after printing.
 #[test]
 fn test_core_eval_echo_temporary_owners_release_after_output() {
+    let _eval = with_eval();
     let live = |iterations| {
         let operations = r#"echo "caught"; echo str_repeat("x", 2);"#.repeat(iterations);
         let source = format!(r#"<?php
@@ -372,6 +387,7 @@ echo eval($source);
 /// Echo releases a separate __toString result while preserving the borrowed receiver's owner.
 #[test]
 fn test_core_eval_echo_tostring_result_and_receiver_owners() {
+    let _eval = with_eval();
     let live = |iterations| {
         let operations = "echo $value;".repeat(iterations);
         let source = format!(r#"<?php
@@ -396,6 +412,7 @@ echo eval($source);
 /// A failed string conversion releases the temporary receiver before propagating its exception.
 #[test]
 fn test_core_eval_echo_throwing_tostring_releases_temporary_receiver() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = 'class ThrowingEchoOwner {
     public function __toString(): string { throw new RuntimeException("no output"); }
@@ -413,6 +430,7 @@ eval($source);
 /// Throwable construction and destruction balance owners even when no exception is thrown.
 #[test]
 fn test_core_eval_throwable_constructor_owners_release_without_throw() {
+    let _eval = with_eval();
     let operation = r#"$error = new RuntimeException("stop"); unset($error);"#;
     assert_eq!(
         live_blocks_after_eval_operations("", operation, 5),
@@ -424,6 +442,7 @@ fn test_core_eval_throwable_constructor_owners_release_without_throw() {
 /// Direct eval exceptions balance owners independently of Reflection's call-array adapter.
 #[test]
 fn test_core_eval_throwable_catch_owners_release_without_reflection() {
+    let _eval = with_eval();
     let setup = r#"function failDirectArguments($value) { throw new RuntimeException("stop"); }"#;
     let operation = r#"try { failDirectArguments(str_repeat("v", 2)); echo "missing throw"; }
 catch (RuntimeException $error) { unset($error); }"#;
@@ -437,6 +456,7 @@ catch (RuntimeException $error) { unset($error); }"#;
 /// Reflected eval-declared functions release extracted argument cells on an ordinary return.
 #[test]
 fn test_core_eval_reflection_declared_call_array_owners_release_after_return() {
+    let _eval = with_eval();
     let setup = r#"function returnReflectedArgument($value) { return $value; }
 $function = new ReflectionFunction("returnReflectedArgument");"#;
     let operation = r#"$result = $function->invokeArgs([str_repeat("v", 2)]);

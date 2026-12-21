@@ -13,6 +13,8 @@ use crate::support::*;
 /// Compiles one program, retaining separate process-level heap checks for filter call shapes.
 fn run_review_program(fixture: &str, expected: &[&str], opaque: bool) {
     let (declarations, body) = fixture.split_once("// REVIEW_BODY\n").unwrap();
+    // The opaque program evals a computed string, which needs the interpreter linked.
+    let _eval = opaque.then(with_eval);
     let source = if opaque {
         let body = body.replace('\\', "\\\\").replace('\'', "\\'");
         // Opaque source needs an explicit native declaration to retain the XML capability.

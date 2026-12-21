@@ -7,6 +7,7 @@
 //! Key details:
 //! - Runtime promotion to a reference cell must not leak unboxed array owners (issue #1907).
 
+use crate::support::with_eval;
 use crate::support::compile_and_run_with_heap_debug;
 
 /// Method-local appends remain balanced before and after reference-cell promotion.
@@ -291,6 +292,7 @@ fn test_ref_local_append_rhs_parent_guards_without_ir_opt() {
 /// Opaque eval widens locals to Mixed while native string sorting balances append owners.
 #[test]
 fn test_ref_local_append_native_layout_heap_balance() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $items = [];
 foreach (["THREE", "ONE", "TWO"] as $name) { $items[] = strtolower($name); }

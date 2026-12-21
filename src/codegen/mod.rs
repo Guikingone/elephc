@@ -52,6 +52,7 @@ mod eval_static_property_helpers;
 mod eval_status_helper;
 mod fibers;
 mod frame;
+mod pcre_ini;
 mod function_variants;
 mod literal_defaults;
 mod literal_method_index;

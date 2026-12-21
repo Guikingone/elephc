@@ -301,15 +301,14 @@ fn remembered() -> Vec<PathBuf> {
     else {
         return Vec::new();
     };
-    let Ok(text) = std::fs::read_to_string(memo) else {
+    let Some(text) = crate::autoload::deferral_memo::read_memo(&memo) else {
         return Vec::new();
     };
     text.lines()
         .filter_map(|line| {
             let (hash, path) = line.split_once('\t')?;
-            let hash = u64::from_str_radix(hash, 16).ok()?;
             let path = PathBuf::from(path);
-            (crate::autoload::deferral_memo::content_hash(&path)? == hash).then_some(path)
+            (crate::autoload::deferral_memo::content_hash(&path)?.as_str() == hash).then_some(path)
         })
         .collect()
 }
@@ -331,13 +330,10 @@ pub fn store_memo() {
     let mut text = String::new();
     for path in files {
         if let Some(hash) = crate::autoload::deferral_memo::content_hash(path) {
-            text.push_str(&format!("{hash:016x}\t{}\n", path.display()));
+            text.push_str(&format!("{hash}\t{}\n", path.display()));
         }
     }
-    if let Some(parent) = memo.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(memo, text);
+    crate::autoload::deferral_memo::write_memo(&memo, &text);
 }
 
 fn canonical(path: &Path) -> PathBuf {

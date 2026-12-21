@@ -13,7 +13,7 @@ use mutation::Access;
 use crate::regex::Session;
 
 /// Couples short text-state borrows with regex configuration at the shared handler's commit point.
-pub struct IniRequest<'a> { pub state: &'a RefCell<State>, pub regex: &'a Session }
+pub struct IniRequest<'a> { pub state: &'a crate::tracked::Tracked<State>, pub regex: &'a Session }
 
 impl Access for IniRequest<'_> {
     /// Releases the text request borrow before the handler emits diagnostics or configures regex state.

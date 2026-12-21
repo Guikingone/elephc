@@ -83,6 +83,15 @@ pub struct FunctionSig {
     pub decl_line: u32,
 }
 
+/// Whether two by-reference parameter maps bind the same positions by reference. Trailing
+/// by-value parameters carry no reference, so a method with extra optional by-value parameters
+/// (PDOStatement::bindParam's `$maxLength`, `$driverOptions`) still agrees with a same-named
+/// method that stops earlier (SQLite3Stmt::bindParam) when the reference sits at the same index.
+pub(crate) fn same_ref_positions(a: &[bool], b: &[bool]) -> bool {
+    let trim = |refs: &[bool]| refs.iter().rposition(|by_ref| *by_ref).map_or(0, |last| last + 1);
+    a[..trim(a)] == b[..trim(b)]
+}
+
 /// Two signatures are equal when they describe the same CONTRACT. `decl_line` is where the
 /// declaration was written, not part of the contract: two closures with the same shape on
 /// different lines are one callable type, so every comparison (branch merges, unions, callable

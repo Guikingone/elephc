@@ -70,7 +70,10 @@ fn verify_native_isset_key_owner(target: &str) {
         .expect("global-key hash probe");
     let key = global.instructions.iter().find(|inst| inst.op == Op::HashIsset)
         .expect("global-key probe").operands[1];
-    assert!(global.instructions.iter().any(|inst| inst.op == Op::LoadGlobal && inst.result == Some(key)),
+    // A `global` binding is a bound reference cell: the key is read through it (`LoadRefCell`),
+    // still without a copy; the second assertion proves nothing retires it.
+    assert!(global.instructions.iter().any(|inst| matches!(inst.op, Op::LoadGlobal | Op::LoadRefCell)
+            && inst.result == Some(key)),
         "{target}: the key must borrow its live global box");
     assert!(!global.instructions.iter().any(|inst| inst.op == Op::Release && inst.operands == [key]),
         "{target}: a native probe must preserve its borrowed global key");

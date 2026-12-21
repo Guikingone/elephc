@@ -14,17 +14,20 @@
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::path::{Path, PathBuf};
 
+pub(crate) mod confinement;
 mod contains;
 mod declarations;
 mod discovery;
 mod engine;
 mod engine_includes;
+pub(crate) use engine_includes::inline_eval_fragment;
 mod exprs;
 mod files;
 mod function_variants;
 mod include_path;
 pub(crate) mod path_eval;
 mod state;
+mod straight_line_paths;
 mod source_units;
 mod stmt_exprs;
 
@@ -242,6 +245,8 @@ fn resolve_collecting_includes_with_defines_and_sources_inner(
     base_dir: &Path,
     defines: &HashSet<String>,
 ) -> Result<(Program, Vec<PathBuf>, IncludedDeclarationSources), CompileError> {
+    let mut program = program;
+    straight_line_paths::pin_straight_line_include_paths(&mut program, base_dir);
     if !has_includes(&program) {
         return Ok((program, Vec::new(), IncludedDeclarationSources::default()));
     }

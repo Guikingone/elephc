@@ -8,12 +8,14 @@
 //! - Application globals and statics remain ordinary owning roots.
 //! - Each request detaches its superglobals before releasing them.
 //! - Resumable cleanup finishes every release before propagating a destructor exception.
+//! - Cycle collection at the request end follows the automatic safe-point budget, as php does.
 
 use super::*;
 use crate::codegen_support::runtime::CleanupScope as Scope;
 
 mod resources;
 mod ambient;
+mod ctx_reset;
 mod shutdown;
 mod roots;
 
@@ -31,6 +33,11 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     emitter.label_global(&cost);
     abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), "_gc_proofs_cost", 0);
     abi::emit_return(emitter);
+    let arm = emitter.target.extern_symbol("__elephc_web_gc_collect_at_request_end");
+    emitter.label_global(&arm);
+    abi::emit_store_imm_to_symbol(emitter, "_gc_request_end_collect", 0, 1);
+    abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 0);
+    abi::emit_return(emitter);
     let cache = emitter.target.extern_symbol("elephc_web_application_cache_roots");
     emitter.label_global(&cache);
     abi::emit_frame_prologue(emitter, 16);
@@ -46,12 +53,18 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     emitter.label_global(&begin);
     abi::emit_frame_prologue(emitter, RESET_FRAME_SIZE);
     abi::emit_call_label(emitter, "__rt_web_ambient_reset");
+    ctx_reset::emit(emitter, module, data);
+    // -- arm the fatal-error hook for this request: a fatal now ends the request, not the worker --
+    let fatal_entry = crate::names::function_symbol(crate::web_prelude::application::FATAL);
+    abi::emit_symbol_address(emitter, abi::int_result_reg(emitter), &fatal_entry);
+    abi::emit_store_reg_to_symbol(emitter, abi::int_result_reg(emitter), "_web_fatal_unwind_slot", 0);
     // -- every request starts at the startup include_path, max_execution_time and assertion
     // directives, as the mbstring settings below do; an application lifecycle never arms the
     // time limit's timer --
     abi::emit_call_label(emitter, "__rt_include_path_release");
     abi::emit_call_label(emitter, "__rt_time_limit_release");
     abi::emit_call_label(emitter, "__rt_assert_reset");
+    crate::codegen::pcre_ini::emit_reset(emitter, module);
     // -- restore scalar request controls without disturbing application ownership or active catches --
     for symbol in [
         "_json_active_flags", "_json_active_depth", "_json_indent_depth",
@@ -85,6 +98,8 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     let end = emitter.target.extern_symbol("elephc_web_application_request_end");
     emitter.label_global(&end);
     abi::emit_frame_prologue(emitter, 64);
+    // -- the request is over: a fatal error from here on (worker shutdown) ends the process --
+    abi::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0);
     let cleanup = Scope { arm: 0, x86: 16 };
     cleanup.begin(emitter);
     cleanup.call(emitter, "__rt_ob_flush_all", false);
@@ -115,7 +130,19 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     emit_output_buffer_reset(emitter);
     // Collector callbacks need the real owner graph after every request root is detached.
     cleanup.finish(emitter);
+    // php's long-running workers never collect per request: the collector runs when its root
+    // buffer fills. The request end is one more automatic safe point on the shared budget
+    // (`GC_SAFEPOINT_THRESHOLD` safe points or the live-byte growth limit), not a forced pass.
+    // A diagnostic extern (`__elephc_web_gc_collect_at_request_end`) arms a one-shot forced pass
+    // so fixtures can pin the collection at their own request boundary.
+    abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), "_gc_request_end_collect", 0);
+    abi::emit_branch_if_int_result_zero(emitter, "__rt_web_application_request_end_budgeted");
+    abi::emit_store_zero_to_symbol(emitter, "_gc_request_end_collect", 0);
     cleanup.call(emitter, "__rt_gc_collect_cycles_explicit", false);
+    abi::emit_jump(emitter, "__rt_web_application_request_end_collected");
+    emitter.label("__rt_web_application_request_end_budgeted");
+    cleanup.call(emitter, "__rt_gc_collect_cycles_budgeted", false);
+    emitter.label("__rt_web_application_request_end_collected");
     cleanup.call(emitter, "__rt_gc_proofs_refresh_pending", false);
     cleanup.call(emitter, "__rt_web_inventory_prune", false);
     if module.extern_decls.iter().any(|d| d.name == "elephc_pg_ini_boot") {
@@ -276,7 +303,7 @@ mod tests {
             let assembly = emitter.output();
             let begin = assembly.find(&format!("{}:\n", target.extern_symbol("elephc_web_application_request_end"))).unwrap();
             let request = &assembly[begin..];
-            let collect = request.find("__rt_gc_collect_cycles_explicit").unwrap();
+            let collect = request.find("__rt_gc_collect_cycles_budgeted").unwrap();
             let pg_end = request.find(&target.extern_symbol("elephc_pg_request_end")).unwrap();
             assert!(pg_end > collect, "{name}");
         }
@@ -303,7 +330,7 @@ mod tests {
             let assembly = emitter.output();
             let begin = assembly.find(&format!("{}:\n", target.extern_symbol("elephc_web_application_request_end"))).unwrap();
             let request = &assembly[begin..];
-            let collect = request.find("__rt_gc_collect_cycles_explicit").unwrap();
+            let collect = request.find("__rt_gc_collect_cycles_budgeted").unwrap();
             let at = request.find(&reset).unwrap_or_else(|| panic!("{name}: reset not emitted"));
             assert!(at > collect, "{name}");
 
@@ -352,7 +379,9 @@ mod tests {
             assert!(!request.contains("_heap_free_list"), "{name}");
             assert!(!request.contains("_gc_live"), "{name}");
             assert!(request.contains("__rt_cleanup_call"), "{name}");
-            assert!(request.find("__rt_decref_hash").unwrap() < request.find("__rt_gc_collect_cycles_explicit").unwrap(), "{name}");
+            assert!(request.find("__rt_decref_hash").unwrap() < request.find("__rt_gc_collect_cycles_budgeted").unwrap(), "{name}");
+            assert!(request.contains("__rt_gc_collect_cycles_explicit"), "{name}: the armed diagnostic pass");
+            assert!(request.contains("_gc_request_end_collect"), "{name}: the one-shot arm flag");
             assert!(request.contains("__rt_web_inventory_prune"), "{name}");
             let cleanup = assembly.find(&format!("{}:\n", target.extern_symbol("elephc_web_application_request_end"))).unwrap();
             let cleanup = &assembly[cleanup..end];

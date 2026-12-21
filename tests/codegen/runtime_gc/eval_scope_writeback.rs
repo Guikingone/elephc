@@ -13,6 +13,7 @@ use crate::support::*;
 /// Native catches observe eval writes to locals, global aliases and caller references before a throw.
 #[test]
 fn test_core_eval_throw_publishes_scope_changes_before_native_catch() {
+    let _eval = with_eval();
     let source = r#"<?php
 function catchEvalScopeChanges(string $source, mixed &$reference): void {
     global $marker;

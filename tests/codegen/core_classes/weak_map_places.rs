@@ -13,6 +13,7 @@ use crate::support::*;
 /// Opaque eval keeps absent WeakMap offsets distinct from explicit null offsets.
 #[test]
 fn test_core_weak_map_denied_append_opaque_eval() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class EvalDeniedAppendHolder {
     public WeakMap $map;
@@ -372,6 +373,7 @@ unset($propertyReference, $methodReference, $staticReference);
 /// Opaque eval clones the native map while an AOT mutation keeps the clone's array independent.
 #[test]
 fn test_core_weak_map_clone_cow_across_opaque_eval() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function changeNativeWeakMapValue(WeakMap $map, object $key): void { $map[$key]['n'] = 1; }
 $source = '$key = new stdClass();

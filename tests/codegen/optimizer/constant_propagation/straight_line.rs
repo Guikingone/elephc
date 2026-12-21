@@ -62,13 +62,12 @@ echo $x + 1;
         false,
     );
 
-    // The scalar-store fragment now compiles through the literal-eval AOT
-    // path (no interpreter bridge); the barrier semantics are proven by the
-    // runtime output below: propagation of `$x = 2` across the eval would
-    // print 3 instead of 6.
+    // The literal fragment is spliced into the caller's statement list by
+    // `literal_eval_inline`, so no eval literal AOT function remains; the barrier / retention
+    // semantics are proven by the runtime output below.
     assert!(
-        user_asm.contains("eval literal AOT"),
-        "literal eval should compile through the AOT path:\n{}",
+        !user_asm.contains("eval literal AOT"),
+        "literal eval should be inlined as ordinary code:\n{}",
         user_asm
     );
 

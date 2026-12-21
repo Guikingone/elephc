@@ -440,6 +440,12 @@ pub(crate) struct CliConfig {
     pub(crate) web_isolation: WebIsolation,
     /// Retain a typed application between requests in worker isolation.
     pub(crate) web_application: bool,
+    /// `Class::method` replayed per request by an application worker (`--web-handler`, or the
+    /// `[web] handler` key of `elephc.toml`): the bootstrap records the call instead of running it.
+    pub(crate) web_handler: Option<String>,
+    /// Root every compile-time include must stay under (`--confine-includes <root>`, or
+    /// `[build] confine_includes` in `elephc.toml`); `None` leaves includes unconfined, as php.
+    pub(crate) confine_includes: Option<std::path::PathBuf>,
     /// Optional capabilities the user force-enabled with `--with-<name>` (short
     /// names such as `"pdo"` or `"regex"`). Bridge names force-link their
     /// staticlib; runtime capabilities enable their helper/native requirements.
@@ -843,6 +849,8 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     let mut web_isolation = WebIsolation::default();
     let mut web_isolation_explicit = false;
     let mut web_application = false;
+    let mut web_handler: Option<String> = None;
+    let mut confine_includes: Option<std::path::PathBuf> = None;
     let mut web_lifecycle_explicit = false;
     let mut quiet = false;
     let mut with_crates: HashSet<String> = HashSet::default();
@@ -1088,6 +1096,20 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         } else if let Some(value) = arg.strip_prefix("--web-lifecycle=") {
             web_application = parse_web_lifecycle(value);
             web_lifecycle_explicit = true;
+        } else if arg == "--confine-includes" {
+            i += 1;
+            confine_includes = Some(parse_confine_root(&required_value(
+                &args, i, "Missing directory after --confine-includes",
+            )));
+        } else if let Some(value) = arg.strip_prefix("--confine-includes=") {
+            confine_includes = Some(parse_confine_root(value));
+        } else if arg == "--web-handler" {
+            i += 1;
+            web_handler = Some(parse_web_handler(&required_value(
+                &args, i, "Missing Class::method after --web-handler",
+            )));
+        } else if let Some(value) = arg.strip_prefix("--web-handler=") {
+            web_handler = Some(parse_web_handler(value));
         } else if arg == "--web-isolation" {
             i += 1;
             web_isolation = parse_web_isolation(&required_value(
@@ -1190,6 +1212,9 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     if web_lifecycle_explicit && !web {
         fail("--web-lifecycle requires --web (or --with-web)");
     }
+    if web_handler.is_some() && !(web && web_application) {
+        fail("--web-handler requires --web --web-lifecycle=application");
+    }
     if web_application && web_isolation != WebIsolation::Worker {
         fail("--web-lifecycle=application requires --web-isolation=worker");
     }
@@ -1249,6 +1274,8 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         no_interpreter: !with_crates.contains("eval"),
         web_isolation,
         web_application,
+        web_handler,
+        confine_includes,
         with_crates,
         apm_collector,
         apm_transactions,
@@ -1914,6 +1941,39 @@ fn parse_web_lifecycle(value: &str) -> bool {
         "application" => true,
         _ => fail("Unknown --web-lifecycle value (expected request|application)"),
     }
+}
+
+/// Parses a `--confine-includes` root: any non-empty directory spelling (it is canonicalized when
+/// the compile starts, so a missing directory simply confines every include out).
+pub(crate) fn parse_confine_root(value: &str) -> std::path::PathBuf {
+    if value.is_empty() {
+        fail("Invalid --confine-includes: the root directory cannot be empty");
+    }
+    std::path::PathBuf::from(value)
+}
+
+/// Validates a `Class::method` handler spelling and returns it without a leading separator.
+pub(crate) fn parse_web_handler(value: &str) -> String {
+    match validate_web_handler(value) {
+        Ok(handler) => handler,
+        Err(message) => fail(&message),
+    }
+}
+
+/// Splits `Class::method` (optionally namespaced) into a validated, canonical spelling.
+pub(crate) fn validate_web_handler(value: &str) -> Result<String, String> {
+    let bad = || format!("Invalid web handler `{value}` (expected Class::method)");
+    let (class, method) = value.split_once("::").ok_or_else(bad)?;
+    let class = class.trim_start_matches('\\');
+    let ident = |part: &str| {
+        let mut chars = part.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || !c.is_ascii())
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii())
+    };
+    if class.is_empty() || !class.split('\\').all(ident) || !ident(method) {
+        return Err(bad());
+    }
+    Ok(format!("{class}::{method}"))
 }
 
 /// Parse a target string to a Target enum, or fail with an error message.

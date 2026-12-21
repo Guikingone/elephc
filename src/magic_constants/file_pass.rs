@@ -37,6 +37,12 @@ pub(super) fn substitute_file_constants(stmts: Vec<Stmt>, file_path: &Path) -> V
     walk_program(stmts, &mut pass)
 }
 
+/// Rewrites `__FILE__` and `__DIR__` into the given literal strings.
+pub(super) fn substitute_literal_file_constants(stmts: Vec<Stmt>, file: String, dir: String) -> Vec<Stmt> {
+    let mut pass = FilePass { file, dir };
+    walk_program(stmts, &mut pass)
+}
+
 /// Holds the resolved file path and directory strings used to substitute `__FILE__` and `__DIR__` magic constants.
 struct FilePass {
     file: String,

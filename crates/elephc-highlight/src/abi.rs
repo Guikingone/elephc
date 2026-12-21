@@ -8,6 +8,8 @@
 //! Key details:
 //! - The source arrives as a pointer plus an explicit length, so a source holding NUL bytes is
 //!   rendered whole (the caller's C-string conversion copies every byte before its terminator).
+//! - A renderer panic is caught at the entry and answers an empty document: it never unwinds
+//!   across the C ABI.
 //! - The answer is binary-safe: [`elephc_highlight_render`] returns its byte length and
 //!   [`elephc_highlight_rendered_ptr`] its bytes, which the prelude copies out with
 //!   `__elephc_ptr_read_string`. php copies a source NUL byte through to the HTML, so the
@@ -19,6 +21,11 @@ use std::ffi::c_char;
 
 thread_local! {
     static RENDERED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `render`, answering an empty document when it panics, so a panic never crosses the C ABI.
+fn contained(render: impl FnOnce() -> Vec<u8> + std::panic::UnwindSafe) -> Vec<u8> {
+    std::panic::catch_unwind(render).unwrap_or_default()
 }
 
 /// C ABI: renders `len` bytes of PHP source at `source` as `highlight_string($source, true)`
@@ -33,7 +40,9 @@ pub unsafe extern "C" fn elephc_highlight_render(source: *const c_char, len: i64
     } else {
         std::slice::from_raw_parts(source.cast::<u8>(), len as usize)
     };
-    let html = crate::render::highlight_document(bytes);
+    // A renderer panic on hostile source must fail the call, not unwind across the C ABI (which
+    // aborts the whole process): the answer is then an empty document of length 0.
+    let html = contained(|| crate::render::highlight_document(bytes));
     let length = html.len() as i64;
     RENDERED.with(|slot| *slot.borrow_mut() = html);
     length
@@ -62,6 +71,13 @@ mod tests {
         let source = b"<?php echo 1;\nignored";
         let length = unsafe { elephc_highlight_render(source.as_ptr().cast(), 14) };
         assert_eq!(rendered(length), crate::render::highlight_document(&source[..14]));
+    }
+
+    /// A panicking renderer yields an empty document instead of unwinding out of the entry.
+    #[test]
+    fn a_renderer_panic_is_contained() {
+        assert_eq!(contained(|| panic!("hostile source")), Vec::<u8>::new());
+        assert_eq!(contained(|| b"ok".to_vec()), b"ok".to_vec());
     }
 
     /// A null or empty source renders PHP's empty document.

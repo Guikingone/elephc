@@ -100,6 +100,7 @@ var_dump(@stream_register_wrapper("aliasdemo", "AliasWrapper"));
 /// returns.
 #[test]
 fn test_socket_set_timeout_is_deprecated_alias_of_stream_set_timeout() {
+    let _eval = with_eval();
     let output = compile_and_run_capture(
         r#"<?php
 $h = fopen("php://memory", "w+");
@@ -115,9 +116,47 @@ echo eval('return socket_set_timeout($h, 1);') ? "set" : "unset";
     assert_eq!(output.stderr.matches(notice).count(), 3, "stderr: {}", output.stderr);
 }
 
+/// A deprecated builtin called through a dynamic callable reports once per call, at the line of
+/// that call. `assert_options()` forwards through a compiler-built body, whose own synthetic
+/// span used to be published as `on line 1000000+`.
+#[test]
+fn test_deprecated_builtin_callable_reports_the_callers_line_once() {
+    let output = compile_and_run_capture(
+        r#"<?php
+function name() { return 'assert_options'; }
+$f = name();
+$f(1);
+array_map(name(), [1]);
+echo "done";
+"#,
+    );
+    assert!(output.success, "stderr: {}", output.stderr);
+    assert_eq!(output.stdout, "done");
+    let notice = "Function assert_options() is deprecated since 8.3";
+    assert_eq!(output.stderr.matches(notice).count(), 2, "stderr: {}", output.stderr);
+    assert!(output.stderr.contains("on line 4"), "stderr: {}", output.stderr);
+    assert!(output.stderr.contains("on line 5"), "stderr: {}", output.stderr);
+}
+
+/// The eval bridge's wrapper leaves the deprecation to the interpreter: a builtin forwarded
+/// through a compiler-built body reports once from eval, not a second time from the wrapper.
+#[test]
+fn test_deprecated_builtin_inside_eval_reports_once() {
+    let _eval = with_eval();
+    let output = compile_and_run_capture(
+        r#"<?php
+echo eval('return assert_options(1);');
+"#,
+    );
+    assert!(output.success, "stderr: {}", output.stderr);
+    let notice = "Function assert_options() is deprecated since 8.3";
+    assert_eq!(output.stderr.matches(notice).count(), 1, "stderr: {}", output.stderr);
+}
+
 /// Verifies every alias resolves and runs inside `eval()` through the shared alias hook.
 #[test]
 fn test_standard_aliases_inside_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 echo eval('return doubleval("2.5") + 1;'), "\n";

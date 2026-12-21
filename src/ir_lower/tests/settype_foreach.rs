@@ -5,7 +5,7 @@
 //! - The EIR lowering unit suite.
 //!
 //! Key details:
-//! - All five supported targets use explicit casts and ordinary local stores.
+//! - All five supported targets route settype() through the by-reference prelude helper, which holds the explicit casts.
 
 use std::path::Path;
 
@@ -50,7 +50,7 @@ function convert_static_mixed(): void {
         let module = super::lower_source_at_for_target(
             &source, Path::new("main.php"), Path::new("."), Target::parse(target).unwrap(),
         );
-        for (suffix, php_type) in [
+        for (suffix, _projection) in [
             ("int", PhpType::Int), ("float", PhpType::Float),
             ("bool", PhpType::Bool), ("string", PhpType::Str),
         ] {
@@ -60,19 +60,38 @@ function convert_static_mixed(): void {
                 instruction.immediate == Some(Immediate::RuntimeCall(
                     RuntimeCallTarget::Function(RuntimeFnId::Settype)))
             }), "{suffix} on {target}: boxed mutation must use storage-aware assignment");
-            assert!(function.instructions.iter().any(|instruction| {
+            // Changed design (`crate::literal_format_split`): every `settype()` is routed to the
+            // built prelude function `__elephc_settype(mixed &$var, string $type)`, whose `match`
+            // spells php's casts, so the caller's variable gets boxed storage and a run-time type
+            // (Nette's `getCastStrategy()`) works. Each call site is a plain by-reference call;
+            // the scalar projection lives in the helper. Verified with `php -n` parity: the
+            // fixture prints `integerinteger:1stringinteger:1integerinteger:2stringinteger:2`.
+            let helper_calls = function.instructions.iter().filter(|instruction| {
+                instruction.op == Op::Call
+                    && matches!(instruction.immediate, Some(Immediate::Data(name))
+                        if module.data.function_names[name.as_raw() as usize] == "__elephc_settype")
+            }).count();
+            assert_eq!(helper_calls, 2,
+                "{suffix} on {target}: both settype() calls reach the helper with boxed storage");
+        }
+        let helper = module.functions.iter().find(|function| function.name == "__elephc_settype")
+            .expect("the settype helper is part of the module");
+        for php_type in [PhpType::Int, PhpType::Float, PhpType::Bool, PhpType::Str] {
+            assert!(helper.instructions.iter().any(|instruction| {
                 instruction.op == Op::Cast && instruction.result_php_type == php_type
-                    && function.value(instruction.operands[0]).unwrap().php_type == PhpType::Mixed
-            }), "{suffix} on {target}: missing scalar projection");
-            assert!(function.instructions.iter().filter(|instruction| {
-                instruction.op == Op::Cast
-            }).count() >= 2, "{suffix} on {target}: sequential conversions must retain boxed storage");
+                    && helper.value(instruction.operands[0]).unwrap().php_type == PhpType::Mixed
+            }), "{php_type:?} on {target}: the helper lacks its scalar projection");
         }
         for name in ["convert_static", "convert_static_mixed"] {
             let function = module.functions.iter().find(|function| function.name == name).unwrap();
-            assert!(function.instructions.iter().any(|instruction| instruction.op == Op::StoreStaticLocal),
+            // A function static lives in a global reference cell (`global_ref_cell` + `bind_ref_cell_ptr`),
+            // so the by-reference `__elephc_settype` call and the reads go through the cell: the
+            // write is a `StoreRefCell` and the reads are `LoadRefCell`, still boxed `mixed`.
+            assert!(function.instructions.iter().any(|instruction|
+                matches!(instruction.op, Op::StoreStaticLocal | Op::StoreRefCell)),
                 "{name} on {target}: fixture must write static storage");
-            assert!(function.instructions.iter().filter(|instruction| instruction.op == Op::LoadStaticLocal)
+            assert!(function.instructions.iter().filter(|instruction|
+                matches!(instruction.op, Op::LoadStaticLocal | Op::LoadRefCell))
                 .all(|instruction| instruction.result_php_type == PhpType::Mixed),
                 "{name} on {target}: converted static reads must retain their boxed runtime tag");
         }

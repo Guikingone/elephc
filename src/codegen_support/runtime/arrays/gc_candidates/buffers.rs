@@ -74,7 +74,7 @@ fn emit_append(e: &mut Emitter, name: &str, vector: &str, bit: u32, header: bool
         abi::emit_branch_if_int_result_zero(e, &done);
         abi::emit_jump(e, &body);
         let known = format!("{prefix}_known");
-        e.label_global(&known);
+        e.label_shared(&known); // second entry of the same atom: it shares the local body labels
         abi::emit_frame_prologue(e, 32);
         save(e, 0);
     }

@@ -76,7 +76,6 @@ fn emit_error_aarch64(emitter: &mut Emitter, class_id: &str, message: &str, leng
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x9");                                    // store the message pointer
     abi::emit_load_int_immediate(emitter, "x9", length as i64);                // load the message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x9");                                   // store the message length
-    emitter.instruction("str xzr, [x0, #24]");                                  // exception code defaults to zero
     emit_throwable_creation_line_from_call_site(emitter, "x0");                       // no user `new` location for this internal throwable
 }
 
@@ -123,6 +122,5 @@ fn emit_error_x86_64(emitter: &mut Emitter, class_id: &str, message: &str, lengt
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // store the message pointer
     abi::emit_load_int_immediate(emitter, "r10", length as i64);               // load the message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // store the message length
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // exception code defaults to zero
     emit_throwable_creation_line_from_call_site(emitter, "rax");                      // no user `new` location for this internal throwable
 }

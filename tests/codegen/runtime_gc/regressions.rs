@@ -1059,6 +1059,7 @@ foreach ($resolved as $class => $envs) {
 /// native calls; the second call must still receive the live promoted map.
 #[test]
 fn test_repeated_by_ref_method_calls_preserve_promoted_associative_map() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             (
@@ -2112,11 +2113,11 @@ echo count($keep), "|", strlen($keep[4]->getMessage());
     // message payloads) live rather than deep-freeing array object elements. Catch
     // cleanup must not free them a second time — a double free would abort with a
     // bad-refcount fatal before this assertion — and must not add blocks beyond that
-    // baseline (20 = 5 exceptions, each with its message string, its trace array and the
-    // Mixed cell of its `previous` property, under the current allocator).
+    // baseline (15 = 5 exceptions, each with its message string and its trace array; the
+    // default `previous` property no longer owns a live Mixed cell of its own).
     assert!(
-        out.stderr.contains("HEAP DEBUG: leak summary: live_blocks=20"),
-        "expected the no-try escape baseline (20 live blocks), got: {}",
+        out.stderr.contains("HEAP DEBUG: leak summary: live_blocks=15"),
+        "expected the no-try escape baseline (15 live blocks), got: {}",
         out.stderr
     );
 }

@@ -22,7 +22,7 @@
 //!   4 → `0-9a-f`, 5 → `0-9a-v`, 6 → `0-9a-zA-Z,-` — read `bits` LSB-first out
 //!   of the random byte stream.
 
-use super::state::{opt_ptr, set_cstr, RET_STRING, SID_BITS_PER_CHARACTER, SID_LENGTH};
+use super::state::{opt_ptr, set_cstr, tls_ptr, RET_STRING, SID_BITS_PER_CHARACTER, SID_LENGTH};
 use std::ffi::c_char;
 use std::fs::File;
 use std::io::Read;
@@ -116,8 +116,8 @@ pub unsafe extern "C" fn elephc_web_session_create_id(
     };
 
     if !has_valid_id_charset(&prefix) {
-        set_cstr(core::ptr::addr_of_mut!(RET_STRING), "");
-        return opt_ptr(core::ptr::addr_of!(RET_STRING));
+        set_cstr(tls_ptr(&RET_STRING), "");
+        return opt_ptr(tls_ptr(&RET_STRING));
     }
 
     let sid_length = (*core::ptr::addr_of!(SID_LENGTH)).max(1) as usize;
@@ -128,8 +128,8 @@ pub unsafe extern "C" fn elephc_web_session_create_id(
     let nbytes = (sid_length * sid_bits as usize + 7) / 8;
     let mut random_bytes = vec![0u8; nbytes.max(1)];
     if !read_random(&mut random_bytes) {
-        set_cstr(core::ptr::addr_of_mut!(RET_STRING), "");
-        return opt_ptr(core::ptr::addr_of!(RET_STRING));
+        set_cstr(tls_ptr(&RET_STRING), "");
+        return opt_ptr(tls_ptr(&RET_STRING));
     }
 
     let mut readable = bin_to_readable(&random_bytes, sid_bits);
@@ -142,8 +142,8 @@ pub unsafe extern "C" fn elephc_web_session_create_id(
     id.push_str(&prefix);
     id.push_str(&readable);
 
-    set_cstr(core::ptr::addr_of_mut!(RET_STRING), &id);
-    opt_ptr(core::ptr::addr_of!(RET_STRING))
+    set_cstr(tls_ptr(&RET_STRING), &id);
+    opt_ptr(tls_ptr(&RET_STRING))
 }
 
 /// Validates a complete incoming session ID: length must be 1 through php-src's

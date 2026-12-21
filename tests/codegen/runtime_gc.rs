@@ -20,6 +20,8 @@ mod mixed_inc_dec_in_place;
 mod case_transform_owners;
 #[path = "runtime_gc/borrowed_numeric.rs"]
 mod borrowed_numeric;
+mod implicit_dispatch_receiver;
+mod property_write_receiver_lease;
 #[path = "runtime_gc/print_r_capture.rs"]
 mod print_r_capture;
 #[path = "runtime_gc/owned_tostring.rs"]
@@ -104,6 +106,8 @@ mod nullable_array_read_owners;
 mod nominal_return;
 #[path = "runtime_gc/throwable_layout.rs"]
 mod throwable_layout;
+#[path = "runtime_gc/cleanup_idle_hooks.rs"]
+mod cleanup_idle_hooks;
 #[path = "runtime_gc/eval_assignment.rs"]
 mod eval_assignment;
 #[path = "runtime_gc/eval_globals.rs"]
@@ -227,6 +231,7 @@ mod destructor_cleanup;
 mod destructor_catch_cleanup;
 mod callback_argument_cleanup;
 mod argument_evaluation_owners;
+mod throwable_previous_getter;
 mod codegen_guard_operand_owners;
 mod property_hook_set_owners;
 mod offset_unset_key_guards;
@@ -391,5 +396,7 @@ mod dynamic_first_class;
 mod closure_factory_storage;
 #[path = "runtime_gc/deep_release.rs"]
 mod deep_release;
+mod numeric_warning_handler_pin;
+mod throwing_destructor_overwrite;
 #[path = "runtime_gc/property_receiver_arguments.rs"]
 mod property_receiver_arguments;

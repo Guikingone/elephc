@@ -59,6 +59,12 @@ pub(super) fn parse_file_with_source(
 
     let file = path.display().to_string();
 
+    // `--confine-includes`: refuse a target that canonicalizes outside the project root.
+    let confined = crate::source::canonical(&path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(message) = super::confinement::violation(&confined) {
+        return Err(CompileError::new(include_span, &message));
+    }
+
     let mode = SourceMode::from_path(path);
     let source_id = Span::fresh_source_id();
     // php names a frame, a warning and a Throwable by the file its code came from, resolved. The
@@ -76,7 +82,8 @@ pub(super) fn parse_file_with_source(
         parser::parse_with_mode(&tokens, mode)
     })
     .map_err(|e| e.with_file(file))?;
-    let program = crate::source::finalize_physical_program(parsed, &source, path, mode, defines)?;
+    let mut program = crate::source::finalize_physical_program(parsed, &source, path, mode, defines)?;
+    super::straight_line_paths::pin_straight_line_include_paths(&mut program, path.parent().unwrap_or(Path::new(".")));
     let unit = super::source_units::SourceUnit {
         canonical_path: canonical,
         mode,

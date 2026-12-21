@@ -58,6 +58,8 @@ pub(crate) use strings::PROCESS_RESOURCE_KIND;
 pub(crate) mod reference_cells;
 /// PHP's `round($num, $precision, $mode)` runtime implementation (`__rt_round_mode`).
 mod round_mode;
+/// Shared binary search over class-id dispatch tables (`__rt_class_table_search`).
+mod class_table_search;
 /// Standard PHP library constants, functions, and classes.
 pub(crate) mod spl;
 /// The whole-runtime System V call-alignment audit (x86_64). Test-only: it walks the
@@ -154,7 +156,7 @@ pub(crate) use strings::{EscapeStatus, CMD_MAX_LEN_SYMBOL};
 pub(crate) use fibers::{
     FIBER_CALLABLE_OFFSET, FIBER_OBJECT_SIZE, FIBER_PENDING_THROW_OFFSET, FIBER_STACK_BASE_OFFSET,
     FIBER_STACK_SIZE_OFFSET, FIBER_START_ARGS_MAX, FIBER_START_ARGS_OFFSET,
-    FIBER_START_ARG_COUNT_OFFSET, FIBER_STATE_NOT_STARTED, FIBER_STATE_RUNNING,
+    FIBER_START_ARG_COUNT_OFFSET, FIBER_STATE_NOT_STARTED, FIBER_STATE_OFFSET, FIBER_STATE_RUNNING,
     FIBER_STATE_SUSPENDED, FIBER_STATE_TERMINATED, FIBER_TRANSFER_VALUE_OFFSET,
     FIBER_USER_ARG_MAX_OFFSET, GENERATOR_START_ARGS_MAX, generator_start_arg_offset,
 };

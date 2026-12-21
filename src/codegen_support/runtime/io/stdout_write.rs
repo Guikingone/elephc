@@ -184,10 +184,12 @@ fn emit_note_output_start(emitter: &mut Emitter, web: bool, mbstring: bool) {
     if arm {
         emitter.instruction("stp x29, x30, [sp, #-16]!");                       // frame for the nested helper and bridge calls
         emitter.instruction("mov x29, sp");                                     // establish the frame pointer
+        emitter.instruction("bl __rt_header_callback_run");                     // the headers are about to go out: fire header_register_callback() first
         emitter.instruction("bl __rt_diag_resolve_site");                       // decode the published site into the diagnostic file/line words
     } else {
         emitter.instruction("push rbp");                                        // frame for the nested helper and bridge calls (keeps rsp aligned)
         emitter.instruction("mov rbp, rsp");                                    // establish the frame pointer
+        emitter.instruction("call __rt_header_callback_run");                   // the headers are about to go out: fire header_register_callback() first
         emitter.instruction("call __rt_diag_resolve_site");                     // decode the published site into the diagnostic file/line words
     }
     abi::emit_load_symbol_to_reg(emitter, file, "_php_diagnostic_file", 0);

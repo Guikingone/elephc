@@ -115,9 +115,10 @@ pub(crate) fn directive(operation: u32) -> Stmt {
             // when `open_basedir_sync_arm` reads it back for the zip global.
             s_assign("__elephc_shared_ini_previous", call),
             open_basedir_sync_arm(),
+            pcre_sync_arm(),
             s_return(e_var("__elephc_shared_ini_previous")),
         ],
-        INI_RESTORE => vec![s_expr(call), open_basedir_sync_arm(), s_return_void()],
+        INI_RESTORE => vec![s_expr(call), open_basedir_sync_arm(), pcre_sync_arm(), s_return_void()],
         _ => unreachable!("single-directive INI operation"),
     };
     s_if(
@@ -336,6 +337,32 @@ fn open_basedir_sync_arm() -> Stmt {
                 ),
             ),
         ],
+        vec![],
+        None,
+    )
+}
+
+/// Mirrors a changed `pcre.*` directive from the shared store into the PCRE2 shim.
+///
+/// `ini_set()` and `ini_restore()` move the raw text in the Core store; the matcher reads
+/// php's three parsed values from the shim, so the new text is handed over as "name=value"
+/// after the store moved (reading it back also covers the startup text `ini_restore()` restores).
+fn pcre_sync_arm() -> Stmt {
+    let condition = ["pcre.jit", "pcre.backtrack_limit", "pcre.recursion_limit"]
+        .into_iter()
+        .map(|name| e_binop(e_var("option"), BinOp::StrictEq, e_str(name)))
+        .reduce(|left, right| e_binop(left, BinOp::Or, right))
+        .expect("pcre directives");
+    let current = e_cast(CastType::String, e_call(
+        "__elephc_shared_ini",
+        vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+    ));
+    s_if(
+        condition,
+        vec![s_expr(e_call(
+            "__elephc_ini_pcre_sync",
+            vec![e_binop(e_binop(e_var("option"), BinOp::Concat, e_str("=")), BinOp::Concat, current)],
+        ))],
         vec![],
         None,
     )
@@ -819,10 +846,28 @@ pub(crate) fn alter_declaration() -> Stmt {
 
 /// Handles mbstring's explicit extension filter before legacy unknown-module diagnostics.
 pub(crate) fn all_prefix() -> Vec<Stmt> {
-    ["mbstring"].into_iter().map(|module| s_if(
+    let mut prefix: Vec<Stmt> = ["mbstring"].into_iter().map(|module| s_if(
         e_binop(e_var("extension"), BinOp::StrictEq, e_str(module)),
         vec![s_return(e_cast(CastType::Array, all(module, e_var("details"))))], vec![], None,
-    )).collect()
+    )).collect();
+    // The `pcre.*` directives live in the Core store but belong to php's `pcre` extension:
+    // `ini_get_all('pcre')` lists exactly them, while the null and `core` filters list them too.
+    prefix.push(s_if(
+        e_binop(e_var("extension"), BinOp::StrictEq, e_str("pcre")),
+        vec![
+            s_assign("__elephc_pcre_all", e_array(vec![])),
+            s_foreach(all("core", e_var("details")), Some("__elephc_pcre_key"), "__elephc_pcre_value", vec![
+                s_if(
+                    e_call("str_starts_with", vec![e_cast(CastType::String, e_var("__elephc_pcre_key")), e_str("pcre.")]),
+                    vec![s_array_assign("__elephc_pcre_all", e_cast(CastType::String, e_var("__elephc_pcre_key")), e_var("__elephc_pcre_value"))],
+                    vec![], None,
+                ),
+            ]),
+            s_return(e_var("__elephc_pcre_all")),
+        ],
+        vec![], None,
+    ));
+    prefix
 }
 
 /// Builds the same extension filtering and sorted enumeration around CLI or session-aware legacy rows.

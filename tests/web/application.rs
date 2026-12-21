@@ -13,8 +13,14 @@ use super::*;
 #[path = "application_review.rs"]
 mod review;
 
+#[path = "application_prepare_reset.rs"]
+mod prepare_reset;
+
 #[path = "application_gc.rs"]
 mod gc;
+
+#[path = "application_gc_threshold.rs"]
+mod gc_threshold;
 
 #[path = "application_gc_writes.rs"]
 mod gc_writes;
@@ -37,6 +43,9 @@ mod coroutines;
 #[path = "application_extern_callbacks.rs"]
 mod extern_callbacks;
 
+#[path = "application_runner.rs"]
+mod runner;
+
 /// Removes only this test's fixture tree after the server guard has stopped.
 struct Fixture(PathBuf);
 
@@ -51,6 +60,12 @@ fn application(fixture: &Fixture, source: &str) -> PathBuf {
     compile_web_with_flags(
         &fixture.0, &source.replace("__LOG__", &log), "app", &["--web-lifecycle=application", "--strict-php"],
     )
+}
+
+/// Compiles an application fixture that declares elephc `extern` diagnostics, which `--strict-php` rejects.
+fn application_with_externs(fixture: &Fixture, source: &str) -> PathBuf {
+    let log = fixture.0.join("lifecycle.log").to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
+    compile_web_with_flags(&fixture.0, &source.replace("__LOG__", &log), "app", &["--web-lifecycle=application"])
 }
 
 /// Returns a completed successful response body, naming the complete response on failure.
@@ -204,7 +219,8 @@ Worker::register(new FilterApplication());
 #[test]
 fn web_application_memory_is_bounded_with_retained_replacements() {
     let fixture = Fixture(make_test_dir("web_application_memory"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 use Elephc\Web\Request;
 use Elephc\Web\Worker;
 use Elephc\Web\WorkerApplication;
@@ -216,6 +232,7 @@ class Application implements WorkerApplication {
     private array $cache = [];
     private int $count = 0;
     public function handle(Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $this->count++;
         if ($this->count > 1 && strlen($this->cache['value']) !== 2048) {
             throw new RuntimeException('retained JSON value lost its storage');
@@ -560,3 +577,6 @@ Elephc\Web\Worker::register(new Application());
         assert_eq!(body(&addr, "/"), "4:4:[]:{\"http\":{\"x\":1}}");
     }
 }
+
+#[path = "application_request_state.rs"]
+mod request_state;

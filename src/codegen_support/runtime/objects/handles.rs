@@ -142,6 +142,11 @@ fn emit_object_handle_acquire_arm64(emitter: &mut Emitter) {
     emitter.label("__rt_object_handle_acquire_store");
     abi::emit_symbol_address(emitter, "x13", "_obj_handle_index");
     emitter.instruction("str w14, [x13, x10, lsl #2]");                         // bind this heap granule to the acquired handle
+    abi::emit_symbol_address(emitter, "x13", "_obj_handle_ptr");
+    abi::emit_symbol_address(emitter, "x12", "_heap_buf");
+    emitter.instruction("sub x12, x0, x12");                                    // exact payload offset from the heap base (a granule drops its low bits)
+    emitter.instruction("lsr x12, x12, #3");                                    // payload offsets are 8-byte aligned: keep them in 8-byte units
+    emitter.instruction("str w12, [x13, x14, lsl #2]");                         // remember this handle's payload for the shutdown walk
 
     emitter.label("__rt_object_handle_acquire_done");
     emitter.instruction("ldr x15, [sp, #48]");                                  // restore the fresh-handle increment scratch
@@ -274,6 +279,11 @@ fn emit_object_handle_acquire_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_object_handle_acquire_store");
     abi::emit_symbol_address(emitter, "r8", "_obj_handle_index");
     emitter.instruction("mov DWORD PTR [r8 + rdx * 4], r10d");                  // bind this heap granule to the acquired handle
+    abi::emit_symbol_address(emitter, "r8", "_obj_handle_ptr");
+    emitter.instruction("mov rcx, rax");                                        // copy the payload pointer before deriving its exact offset
+    emitter.instruction("sub rcx, r11");                                        // exact payload offset from the heap base (a granule drops its low bits)
+    emitter.instruction("shr rcx, 3");                                          // payload offsets are 8-byte aligned: keep them in 8-byte units
+    emitter.instruction("mov DWORD PTR [r8 + r10 * 4], ecx");                   // remember this handle's payload for the shutdown walk
 
     emitter.label("__rt_object_handle_acquire_done");
     emitter.instruction("pop r11");                                             // restore the heap-base scratch

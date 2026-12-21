@@ -33,6 +33,7 @@ mod codegen {
     mod mysqli;
     mod mysqli_mysql;
     mod pdo;
+    mod sqlite3;
     #[cfg(feature = "pdo-dblib")]
     mod pdo_dblib;
     #[cfg(feature = "pdo-firebird")]
@@ -66,9 +67,11 @@ mod codegen {
     mod json;
     mod preg_errors_grep;
     mod preg_runtime_parity;
+    mod preg_jit_cache;
     mod filter;
     mod filter_phpt;
-    mod filter_var;
+    mod filter_fast_path;
+mod filter_var;
     mod uri_php_src;
     mod uri;
     mod preg_match_window;

@@ -13,6 +13,7 @@ use crate::support::*;
 /// Late-widened property names keep one owner across successful stores and caught type refusals.
 #[test]
 fn test_late_property_name_owners_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class LatePropertyNameBox { public int $value = 1; }
 function latePropertyNameRhs(): int { throw new RuntimeException('rhs'); }
@@ -67,6 +68,7 @@ unset($text, $code);
 /// Every argument position retires its cast copy when a later eval widens the caller slot.
 #[test]
 fn test_late_widened_string_argument_unwind_bundle() {
+    let _eval = with_eval();
     assert_string_argument_leases(SOURCE);
 }
 

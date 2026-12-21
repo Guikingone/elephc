@@ -1095,3 +1095,19 @@ foreach ([new ClaimStringHas(), new ClaimIntHas(), new ClaimFloatHas(), new Clai
 "#);
     assert_eq!(out, "after-has=[123456]\nv=[123456]\nafter-has=[123456]\nv=[123456]\nafter-has=[123456]\nv=[123456]\nafter-has=[123456]\nv=[123456]\n");
 }
+
+/// Verifies a variable that held `null` and later a foreach key (a `null|mixed` local) binds to a
+/// `?string` parameter: the union guard must treat the `mixed` member as an unknown shape instead
+/// of accepting only `null` (Symfony AutowirePass::populateAutowiringAlias, php -n output below).
+#[test]
+fn test_null_then_mixed_key_binds_to_nullable_string_parameter() {
+    let out = compile_and_run(
+        r#"<?php
+function pop(string $id, ?string $t = null): string { return $id . "/" . ($t ?? 'null') . "\n"; }
+$a = [];
+foreach ($argv as $i => $v) { $a['k' . $i . 'x'] = 1; $a['.Foo $b' . $i] = 2; }
+$prev = null;
+foreach ($a as $id => $v) { echo pop($id, $prev); $prev = $id; }
+"#);
+    assert_eq!(out, "k0x/null\n.Foo $b0/k0x\n");
+}

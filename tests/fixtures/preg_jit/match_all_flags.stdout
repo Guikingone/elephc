@@ -1,0 +1,30 @@
+0 count_flags 3
+0 with_matches 3:2
+1 count_flags 3
+1 with_matches 3:2
+2 count_flags 3
+2 with_matches 3:3
+3 count_flags 3 count_flags ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+3 with_matches 3 with_matches ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+4 count_flags 4 count_flags ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+4 with_matches 4 with_matches ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+8 count_flags 8 count_flags ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+8 with_matches 8 with_matches ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+255 count_flags 255 count_flags ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+255 with_matches 255 with_matches ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+256 count_flags 3
+256 with_matches 3:2
+257 count_flags 3
+257 with_matches 3:2
+512 count_flags 3
+512 with_matches 3:2
+772 count_flags 772 count_flags ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+772 with_matches 772 with_matches ValueError: preg_match_all(): Argument #4 ($flags) must be a PREG_* constant
+1024 count_flags 3
+1024 with_matches 3:2
+1025 count_flags 3
+1025 with_matches 3:2
+1026 count_flags 3
+1026 with_matches 3:3
+2050 count_flags 3
+2050 with_matches 3:3

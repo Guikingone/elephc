@@ -333,13 +333,24 @@ fn matches_case_insensitive(name: &str, keywords: &[&str]) -> bool {
 /// Converts a dynamic callable expression once through the global Closure factory.
 /// Keeping an ordinary AST call lets existing walkers preserve evaluation and ownership.
 pub(super) fn dynamic_first_class_callable(callee: Expr, span: Span) -> Expr {
+    dynamic_callable_factory_call(callee, span, crate::syntax::parser::ast::DYNAMIC_CALLABLE_FACTORY)
+}
+
+/// Converts the `[$object, $name]` pair of `$object->$name(...)` through the Closure factory marker
+/// whose refusals are worded as a method call.
+pub(super) fn dynamic_member_first_class_callable(pair: Expr, span: Span) -> Expr {
+    dynamic_callable_factory_call(pair, span, crate::syntax::parser::ast::DYNAMIC_MEMBER_CALLABLE_FACTORY)
+}
+
+/// Builds `\Closure::<marker>($operand)`.
+fn dynamic_callable_factory_call(callee: Expr, span: Span, marker: &str) -> Expr {
     Expr::new(
         ExprKind::StaticMethodCall {
             receiver: StaticReceiver::Named(crate::syntax::names::Name::from_parts(
                 crate::syntax::names::NameKind::FullyQualified,
                 vec!["Closure".to_string()],
             )),
-            method: crate::syntax::parser::ast::DYNAMIC_CALLABLE_FACTORY.to_string(),
+            method: marker.to_string(),
             args: vec![callee],
         },
         span,

@@ -77,6 +77,7 @@ pub(crate) use expr::BIND_ERROR_THUNK_PREFIX;
 pub(crate) use expr::body_writes_local;
 pub(crate) use expr::runtime_call_string_is_fresh;
 pub(crate) use expr::by_reference_arity_helper;
+pub(crate) use expr::with_constant_deprecations_suppressed;
 #[allow(unused_imports)] // used by the binary's pipeline only
 pub(crate) use program::module_runs_interpreted_code;
 #[allow(unused_imports)] // used by the binary's pipeline only

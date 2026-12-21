@@ -1322,6 +1322,7 @@ fn lower_declared_array_usort_ref_place_call(
     if canonical == "usort"
         && args.len() == 2
         && !crate::types::call_args::has_named_args(args)
+        && super::compat_preludes::zs_inline_callback_is_closure(ctx, args)
         && !args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_)))
     {
         let layout = place_type.codegen_repr();

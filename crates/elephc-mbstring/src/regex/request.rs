@@ -14,7 +14,7 @@ mod replace;
 mod capture;
 pub use replace::{CallbackReplacement, Replacement, ReplacementError, ReplaceResult};
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 use crate::error::{MbError, MbResult};
 use super::{Captures, Options, Regex, RegexEncoding, RegexError, Subject};
 
@@ -71,7 +71,7 @@ struct Data {
 
 /// One thread-confined mbregex session shared by every operation in a request.
 #[derive(Default)]
-pub struct Session { data: RefCell<Data> }
+pub struct Session { data: crate::tracked::Tracked<Data> }
 
 impl Session {
     /// Returns the canonical current encoding without modifying its alias-sensitive validator.
@@ -106,6 +106,15 @@ impl Session {
         data.simple_pattern = false;
         Ok(std::mem::replace(&mut data.options, options))
     }
+
+    /// Returns whether the session was written since the last reset, clearing the flag.
+    pub fn take_dirty(&self) -> bool { self.data.take_dirty() }
+
+    /// Reports whether the session was written since the last reset.
+    pub fn is_dirty(&self) -> bool { self.data.is_dirty() }
+
+    /// Marks the session as matching its freshly reset state.
+    pub fn clear_dirty(&self) { let _ = self.data.take_dirty(); }
 
     /// Releases request-owned patterns, captures, and subjects while retaining PHP's worker option defaults.
     pub fn reset_request(&self) {

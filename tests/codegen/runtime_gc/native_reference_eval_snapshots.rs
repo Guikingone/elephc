@@ -14,6 +14,7 @@ use super::native_reference_validation_support::*;
 /// A typed entry reaches eval as an integer, then native reads observe eval's string replacement.
 #[test]
 fn test_native_reference_eval_snapshot_uses_current_boxed_payload() {
+    let _eval = with_eval();
     let dir = FixtureDir(make_cli_test_dir("elephc_native_reference_eval_snapshot"));
     let source = r#"<?php
 function nativeCanonicalEvalSnapshot(int &$target, string $code): void {

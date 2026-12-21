@@ -194,6 +194,7 @@ echo 'caught';
 /// Dynamic eval releases operator results and compares null through the Number contract.
 #[test]
 fn test_bcmath_number_eval_heap_owners() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $n = new BcMath\Number('1.20');
 $source = $argc > 1 ? 'echo "unexpected";' : '

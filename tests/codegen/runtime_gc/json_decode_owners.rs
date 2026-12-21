@@ -13,6 +13,7 @@ use crate::support::*;
 /// Opaque eval retires decoded scalar, array and object producers after storage acquires them.
 #[test]
 fn test_json_decode_eval_container_owners_bundle() {
+    let _eval = with_eval();
     check_json_owners(r###"<?php
 $code = $argc > 0 ? '
 $indexed = json_decode("[\"abc\",\"\",5,1.5,true,false,null]", true);

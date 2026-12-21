@@ -133,6 +133,7 @@ mod base64_decode_len;
 mod sprintf;
 mod sprintf_mixed_cast;
 mod sprintf_pack_mixed;
+mod sprintf_error;
 mod sprintf_x86_64;
 mod vsprintf;
 mod md5;
@@ -286,7 +287,7 @@ pub use chr::emit_chr;
 /// Emit character code to string helper.
 pub use strcmp::emit_strcmp;
 /// Emit case-sensitive string comparison.
-pub use strcasecmp::{emit_name_list_entry, emit_name_list_find_ci, emit_strcasecmp};
+pub use strcasecmp::{emit_name_list_entry, emit_name_list_find_ci, emit_name_list_find_hashed, emit_strcasecmp};
 /// Emit PHP natural-order string comparison.
 pub use strnatcmp::emit_strnatcmp;
 /// Emit length-limited case-sensitive string comparison.

@@ -6,7 +6,8 @@
 //!
 //! Key details:
 //! - Every entry point stays inside the supported eight-integer-argument ABI limit.
-//! - Strings cross the boundary pointer/length; string outcomes return as hex so embedded
+//! - Values without NUL bytes cross as plain C strings (`*_raw` entries); others cross as hex.
+//!   String outcomes return as hex so embedded
 //!   NUL bytes survive the C string ABI before `hex2bin()` restores them.
 
 use crate::parser::ast::{CType, Program};
@@ -84,6 +85,28 @@ pub(super) fn declarations() -> Program {
             .returns(CType::Int)
             .build(),
         extern_fn("elephc_filter_valid_utf8", "elephc_filter")
+            .param("value", CType::Str)
+            .returns(CType::Int)
+            .build(),
+        extern_fn("elephc_filter_apply_int_raw", "elephc_filter")
+            .param("flags", CType::Int)
+            .param("value", CType::Str)
+            .param("min", CType::Int)
+            .param("max", CType::Int)
+            .param("range_flags", CType::Int)
+            .returns(CType::Int)
+            .build(),
+        extern_fn("elephc_filter_apply_bool_raw", "elephc_filter")
+            .param("value", CType::Str)
+            .returns(CType::Int)
+            .build(),
+        extern_fn("elephc_filter_apply_domain_raw", "elephc_filter")
+            .param("flags", CType::Int)
+            .param("value", CType::Str)
+            .returns(CType::Int)
+            .build(),
+        extern_fn("elephc_filter_apply_ip_raw", "elephc_filter")
+            .param("flags", CType::Int)
             .param("value", CType::Str)
             .returns(CType::Int)
             .build(),

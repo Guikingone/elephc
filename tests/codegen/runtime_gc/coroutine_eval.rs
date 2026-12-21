@@ -13,6 +13,7 @@ use crate::support::*;
 /// Eval cannot catch cancellation raised by a compiled function called from its try body.
 #[test]
 fn test_gc_coroutine_eval_catch_rejects_native_cancellation() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function evalBoundaryPause(): void { Fiber::suspend(1); }
 $fiber = new Fiber(function (): void {
@@ -29,6 +30,7 @@ $fiber->start(); unset($fiber); gc_collect_cycles(); echo 'done';
 /// Native methods, real Throwable catches and finally returns keep their separate semantics.
 #[test]
 fn test_gc_coroutine_eval_cancellation_preserves_real_catches_and_finally_override() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class EvalBoundaryCallbacks {
     public static function pauseStatic(): void { Fiber::suspend(1); }

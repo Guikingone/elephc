@@ -16,9 +16,8 @@
 //!   is a named divergence: php CLI really arms the timer and aborts with
 //!   `Fatal error: Maximum execution time of N second(s) exceeded`, and elephc has no execution
 //!   -time interrupt to arm. See `src/builtins/system/set_time_limit.rs` for the measurement.
-//! - The other named divergence is that php makes the new value visible through
-//!   `ini_get('max_execution_time')`; elephc's `ini_get` reads a compile-time table that has no
-//!   `max_execution_time` entry and no runtime store behind it.
+//! - The new value is stored in the host's live `max_execution_time` directive through the
+//!   compiled `ini_set()` wrapper, so `ini_get('max_execution_time')` sees it.
 
 use super::*;
 
@@ -69,8 +68,16 @@ pub(in crate::interpreter) fn eval_set_time_limit_result(
     context: &mut ElephcEvalContext,
     values: &mut impl RuntimeValueOps,
 ) -> Result<RuntimeCellHandle, EvalStatus> {
-    // The coerced value is deliberately discarded: there is no timer to arm. The coercion is
-    // kept because its REFUSAL is observable as a catchable TypeError.
-    let _seconds = eval_require_int_arg(seconds, "set_time_limit", 1, "seconds", context, values)?;
+    // The coercion's REFUSAL is observable as a catchable TypeError; its value moves the live
+    // directive that the host program owns, through the host's compiled `ini_set()` wrapper
+    // (`__elephc_ini_time_limit_set`), so `ini_get('max_execution_time')` and the CPU timer
+    // answer exactly as after a compiled `set_time_limit()`. A host that links no ini wrapper
+    // has no directive to move.
+    let seconds = eval_require_int_arg(seconds, "set_time_limit", 1, "seconds", context, values)?;
+    if context.native_function("ini_set").is_some() {
+        let name = values.string("max_execution_time")?;
+        let text = values.string(&seconds.to_string())?;
+        eval_host_prelude_values_result("ini_set", &[name, text], context, values)?;
+    }
     values.bool_value(true)
 }

@@ -20,7 +20,12 @@ use crate::types::PhpType;
 builtin! {
     contract: "set_time_limit",
     check: check,
-    semantics: crate::builtins::semantics::runtime_fn_semantics(crate::ir::RuntimeFnId::SetTimeLimit),
+    semantics: crate::builtins::semantics::BuiltinSemantics {
+        // The lowering binds `$seconds` itself (null deprecation, strict_types refusals): a
+        // scalar cast at the call would turn `null` into 0 before it could say so.
+        argument_lowering: crate::builtins::semantics::BuiltinArgumentLowering::PreserveValues,
+        ..crate::builtins::semantics::runtime_fn_semantics(crate::ir::RuntimeFnId::SetTimeLimit)
+    },
 }
 
 /// Refuses what php's `int $seconds` throws `TypeError` for, and answers `bool`.

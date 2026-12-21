@@ -314,7 +314,7 @@ pub(super) fn lower_static_method_call_bound(
     // `Closure::bind($closure, $newThis [, $scope])` — static form of bindTo.
     if let StaticReceiver::Named(name) = receiver {
         if name.trim_start_matches('\\') == "Closure"
-            && (method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY || php_symbol_key(method) == "fromcallable")
+            && (crate::parser::ast::is_dynamic_callable_factory(method) || php_symbol_key(method) == "fromcallable")
         {
             return super::dynamic_callable_factory::lower(ctx, args, method, expr);
         }

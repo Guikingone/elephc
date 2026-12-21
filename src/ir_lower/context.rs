@@ -903,6 +903,8 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// boundary rewrites the alias to this property place, passes a boxed temporary, and writes
     /// the temporary back through the property so PHP's typed-property coercion runs.
     pub(crate) property_ref_alias_sources: HashMap<String, Expr>,
+    /// Set while an `array_unshift` receiver binds a property cell that must outlive its object.
+    pub(crate) own_dynamic_property_cell: bool,
     /// Locals bound by `=&` to a declared typed property's own cell: a store of another static
     /// type travels boxed so the typed-reference guard judges it.
     pub(crate) typed_property_cell_aliases: HashSet<String>,
@@ -1485,6 +1487,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             this_storage_stays_concrete: false,
             append_update_cell_aliases: HashSet::default(),
             property_ref_alias_sources: HashMap::default(),
+            own_dynamic_property_cell: false,
             typed_property_cell_aliases: HashSet::default(),
             argument_guards: HashMap::default(),
             argument_guard_scopes: Vec::new(),
@@ -6723,6 +6726,14 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         {
             return true;
         }
+        // A `PropGet` the lowering marked `Owned` is a name php answers from `__get`: the accessor's
+        // result is a lease only this value holds, so a consumer that stores or passes it must
+        // retire it (a declared slot read stays `maybe_owned`, a borrow of the slot).
+        if self.builder.value_defining_op(value.value) == Some(Op::PropGet)
+            && self.builder.value_ownership(value.value) == Ownership::Owned
+        {
+            return true;
+        }
         // `(array) $scalar` boxes the scalar and rebuilds a FRESH `array<mixed>` from the cell
         // (`__rt_array_from_mixed`), so the cast result is its only owner.
         if self.builder.value_defining_op(value.value) == Some(Op::Cast)
@@ -8195,6 +8206,15 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.local_slots
             .get(name)
             .is_some_and(|slot| self.initialized_slots.contains(slot))
+    }
+
+    /// Returns whether `name` is a main-scope variable some function declares `global`, so its
+    /// value lives in program-global storage rather than in the main frame's slot.
+    ///
+    /// A reference alias built over the main frame's slot (`alias_local_ref_cell`) would bind the
+    /// stale, uninitialised local instead of the variable's real storage.
+    pub(crate) fn is_main_global_storage_variable(&self, name: &str) -> bool {
+        self.in_main && self.all_global_var_names.contains(name)
     }
 
     /// Returns whether the named PHP variable should use program-global storage.

@@ -97,6 +97,7 @@ fn generate_project_asm(
     )
     .expect("EIR backend codegen failed for project fixture");
     let mut runtime_features = ir_module.required_runtime_features;
+    runtime_features.heap_debug = heap_debug;
     runtime_features.handler_state |= generated_user_asm.handler_state;
     runtime_features.object_clone |= generated_user_asm.object_clone;
     let user_asm = generated_user_asm.asm.into_string();
@@ -265,7 +266,7 @@ pub(crate) fn compile_cli_file_expect_runtime_failure(source: &str) -> String {
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
-        String::from_utf8_lossy(&compile_out.stderr)
+        cli_failure_text(&compile_out)
     );
 
     let output = run_binary(&dir.join("main"), &dir);
@@ -299,7 +300,7 @@ pub(crate) fn compile_cli_file_with_flags_capturing_stderr(source: &str, flags: 
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
-        String::from_utf8_lossy(&compile_out.stderr)
+        cli_failure_text(&compile_out)
     );
 
     let _ = fs::remove_dir_all(&dir);
@@ -356,7 +357,7 @@ fn compile_cli_file_and_run_with_native_and_flags_per_argv(
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
-        String::from_utf8_lossy(&compile_out.stderr)
+        cli_failure_text(&compile_out)
     );
 
     let bin_path = dir.join("main");
@@ -376,6 +377,20 @@ fn compile_cli_file_and_run_with_native_and_flags_per_argv(
 
     let _ = fs::remove_dir_all(&dir);
     outputs
+}
+
+/// The text of a failed `elephc` run: compile diagnostics go to STDOUT (php CLI behaviour), the
+/// CLI's own usage errors go to stderr, so a failure message needs both or it reads as empty.
+pub(crate) fn cli_failure_text(output: &std::process::Output) -> String {
+    format!(
+        "{}{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        match output.status.code() {
+            Some(code) => format!("(exit status {code})"),
+            None => "(terminated by a signal)".to_string(),
+        }
+    )
 }
 
 /// Compiles a multi-file project through the real `elephc` CLI and runs the binary.
@@ -407,7 +422,7 @@ pub(crate) fn compile_cli_files_and_run(files: &[(&str, &str)], main_file: &str)
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
-        String::from_utf8_lossy(&compile_out.stderr)
+        cli_failure_text(&compile_out)
     );
 
     let bin_path = main_path.with_extension("");
@@ -471,7 +486,7 @@ pub(crate) fn compile_cli_files_with_env_and_run(
     compile_cmd.arg(&main_path);
     compile_cmd.envs(env.iter().copied());
     let compile_out = compile_cmd.output().expect("failed to run elephc CLI");
-    let compile_stderr = String::from_utf8_lossy(&compile_out.stderr).to_string();
+    let compile_stderr = cli_failure_text(&compile_out);
     assert!(compile_out.status.success(), "elephc CLI failed: {compile_stderr}");
 
     let bin_path = main_path.with_extension("");

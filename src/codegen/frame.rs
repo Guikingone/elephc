@@ -621,6 +621,8 @@ pub(super) fn emit_main_prologue(ctx: &mut FunctionContext<'_>) {
     // ordinary call and clobbers the C-ABI argument registers they arrive in. `main` itself
     // is never guarded — it is the root of every call chain and runs before the floor exists.
     stack_guard::emit_stack_limit_init_call(ctx.emitter);
+    // Choose the per-process hash secret before any array is built.
+    abi::emit_call_label(ctx.emitter, "__rt_hash_seed_init");
     crate::codegen_support::fd_tables::emit_mark_standard_streams_once_call(ctx.emitter);
     // php_module_startup() selects C.UTF-8 for LC_CTYPE before any script runs.
     crate::codegen_support::runtime::emit_startup_locale_call(ctx.emitter);
@@ -634,6 +636,7 @@ pub(super) fn emit_main_prologue(ctx: &mut FunctionContext<'_>) {
     emit_time_limit_configuration(ctx);
     // The assertion directives start at the program's startup values (`--ini`, `elephc.toml`).
     abi::emit_call_label(ctx.emitter, "__rt_assert_reset");
+    super::pcre_ini::emit_startup(ctx.emitter, ctx.module);
     emit_opcache_configuration(ctx);
     if ctx.heap_debug {
         ctx.emitter.comment("enable heap debug flag");
@@ -1909,9 +1912,13 @@ pub(super) fn emit_web_handler_epilogue(ctx: &mut FunctionContext<'_>) {
         // that cleanup, so the output flush and the request-end steps below still happen.
         abi::emit_store_imm_to_symbol(ctx.emitter, "_web_shutdown_phase", 0, WEB_PHASE_CLEANUP);
     }
-    // php flushes what `ob_start()` still holds at the end of the request, before destructors,
-    // as `emit_main_epilogue` does at the end of the script. The response lost it otherwise.
-    abi::emit_call_label(ctx.emitter, "__rt_ob_flush_all");
+    // No flush here: php destructs the objects first and flushes the open buffers last, so a
+    // destructor's echo lands inside the buffer (and its callback); the flush below does it.
+    // The request ends as the CLI script does: sole-owner variables newest first, then every
+    // remaining destructor in handle order, before the plain local release.
+    if !ctx.module.web_application {
+        emit_shutdown_destructor_order(ctx);
+    }
     emit_main_local_epilogue_cleanup(ctx);
     if !ctx.module.web_application {
         // Function static locals and ordinary globals die with the request, after the locals as
@@ -1945,6 +1952,7 @@ pub(super) fn emit_web_handler_epilogue(ctx: &mut FunctionContext<'_>) {
         abi::emit_call_label(ctx.emitter, "__rt_time_limit_release");
         // RSHUTDOWN drops the assertion callback and the request's directive changes.
         abi::emit_call_label(ctx.emitter, "__rt_assert_reset");
+        super::pcre_ini::emit_reset(ctx.emitter, ctx.module);
     }
     // The Intl bridge keeps a default locale and a last-error text per worker thread; clear
     // them so `Locale::setDefault()` or an Intl error of this request cannot reach the next.
@@ -2022,6 +2030,8 @@ pub(super) fn emit_web_entry_stub(
     // main stack, so the floor measured here stays valid in every child. Measuring before the
     // bridge call also keeps the clobbered argument registers away from `elephc_web_run`.
     stack_guard::emit_stack_limit_init_call(ctx.emitter);
+    // The master chooses the hash secret once; every forked worker inherits it.
+    abi::emit_call_label(ctx.emitter, "__rt_hash_seed_init");
     // Install the probe here — in the MASTER, before elephc_web_run forks — so the SIGPROF
     // sampler and the shared-memory ring are inherited by every worker. Placed in the handler
     // prologue instead, it would re-init per request in each worker and never share.

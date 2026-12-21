@@ -221,21 +221,24 @@ fn emit_call(emitter: &mut Emitter) {
     crate::codegen_support::runtime::exceptions::emit_protected(emitter, "__rt_tick_call", call_body);
 }
 
+/// Where the protected boundary retains its C inputs (see `exceptions::protected`).
+const INPUT: usize = crate::codegen_support::runtime::exceptions::PROTECTED_INPUT_OFFSET;
+
 /// Calls the tick function with the inputs the protected boundary retained, then drops the
 /// value it returns.
 fn call_body(emitter: &mut Emitter) {
     match emitter.target.arch {
         Arch::AArch64 => {
             // -- pass the retained descriptor, arguments and scope to the owned-args call --
-            emitter.instruction("ldr x0, [sp, #224]");                          // reload the descriptor owner the boundary retained
-            emitter.instruction("ldr x1, [sp, #232]");                          // reload the argument container owner
-            emitter.instruction("ldr x2, [sp, #240]");                          // reload the registration site's scope word
+            emitter.instruction(&format!("ldr x0, [sp, #{}]", INPUT));              // reload the descriptor owner the boundary retained
+            emitter.instruction(&format!("ldr x1, [sp, #{}]", INPUT + 8));          // reload the argument container owner
+            emitter.instruction(&format!("ldr x2, [sp, #{}]", INPUT + 16));         // reload the registration site's scope word
         }
         Arch::X86_64 => {
             // -- pass the retained descriptor, arguments and scope to the owned-args call --
-            emitter.instruction("mov rdi, QWORD PTR [rsp + 224]");              // reload the descriptor owner the boundary retained
-            emitter.instruction("mov rsi, QWORD PTR [rsp + 232]");              // reload the argument container owner
-            emitter.instruction("mov rdx, QWORD PTR [rsp + 240]");              // reload the registration site's scope word
+            emitter.instruction(&format!("mov rdi, QWORD PTR [rsp + {}]", INPUT));  // reload the descriptor owner the boundary retained
+            emitter.instruction(&format!("mov rsi, QWORD PTR [rsp + {}]", INPUT + 8)); // reload the argument container owner
+            emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", INPUT + 16)); // reload the registration site's scope word
         }
     }
     abi::emit_call_label(emitter, "__rt_callable_invoke_owned_descriptor_args");

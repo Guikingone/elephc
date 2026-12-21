@@ -15,6 +15,7 @@ use super::*;
 fn web_application_gc_skips_unchanged_retained_graph() {
     let fixture = Fixture(make_test_dir("web_application_gc_retained"));
     let binary = compile_web_with_flags(&fixture.0, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 extern function __elephc_web_gc_visited(): int;
 class RetainedValue { public function __construct(public int $value) {} }
 class TemporaryCycle {
@@ -30,6 +31,7 @@ class Application implements Elephc\Web\WorkerApplication {
         for ($i = 0; $i < 20000; $i++) { $this->items[] = new RetainedValue($i); }
     }
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $visited = __elephc_web_gc_visited();
         $this->count++;
         $cycle = new TemporaryCycle();
@@ -60,7 +62,8 @@ Elephc\Web\Worker::register(new Application());
 #[test]
 fn web_application_gc_recounts_detached_and_resurrected_cycles_after_error() {
     let fixture = Fixture(make_test_dir("web_application_gc_recount"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 class CandidateNode {
     public static int $destroyed = 0;
     public static ?CandidateNode $rescued = null;
@@ -80,6 +83,7 @@ class Application implements Elephc\Web\WorkerApplication {
     private ?WeakReference $old = null;
     private ?WeakReference $resurrected = null;
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $this->count++;
         if ($this->count === 1) {
             $node = new CandidateNode();
@@ -123,7 +127,7 @@ Elephc\Web\Worker::register(new Application());
 #[test]
 fn web_application_gc_reused_candidate_addresses_preserve_live_owners() {
     let fixture = Fixture(make_test_dir("web_application_gc_reuse"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
 class ReusedNode {
     public static int $destroyed = 0;
     public function __construct(public string $marker) {}
@@ -169,7 +173,7 @@ Elephc\Web\Worker::register(new Application());
 #[test]
 fn web_application_gc_saturated_candidate_counts_reclaim_cycles() {
     let fixture = Fixture(make_test_dir("web_application_gc_saturation"));
-    let binary = application(&fixture, r#"<?php
+    let binary = application_with_externs(&fixture, r#"<?php
 class FanInCycle {
     public static int $destroyed = 0;
     public array $links = [];
@@ -213,6 +217,7 @@ Elephc\Web\Worker::register(new Application());
 fn web_application_gc_proves_deep_and_map_held_services() {
     let fixture = Fixture(make_test_dir("web_application_gc_deep_proofs"));
     let binary = compile_web_with_flags(&fixture.0, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 extern function __elephc_web_gc_visited(): int;
 class ProofLeaf { public function __construct(public int $value) {} }
 class ProofService {
@@ -237,6 +242,7 @@ class Application implements Elephc\Web\WorkerApplication {
         $this->services['router'] = new ProofService();
     }
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $visited = __elephc_web_gc_visited();
         $this->requests++;
         $cycle = new ProofCycle();
@@ -277,6 +283,7 @@ Elephc\Web\Worker::register(new Application());
 fn web_application_gc_proofs_follow_current_edges_after_mutation() {
     let fixture = Fixture(make_test_dir("web_application_gc_changed_proofs"));
     let binary = compile_web_with_flags(&fixture.0, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 extern function __elephc_web_gc_visited(): int;
 class ChangedLeaf { public function __construct(public int $value) {} }
 class ChangedService {
@@ -313,6 +320,7 @@ class Application implements Elephc\Web\WorkerApplication {
         $this->oldObject = $this->kernel->weak;
     }
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $visited = __elephc_web_gc_visited();
         $this->requests++;
         if ($request->path === '/rehash') {

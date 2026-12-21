@@ -2304,3 +2304,15 @@ echo run2(true), "\n";
     );
     assert_eq!(out, "1\n");
 }
+
+/// A fixed, dynamic and late-static `new` of a Throwable records its own construction line, and a
+/// boxed `$code` / `$previous` reach the compact payload as php's int and object (php -n output).
+#[test]
+fn test_throwable_construction_line_boxed_code_and_previous_match_php() {
+    let out = compile_and_run_with_heap_debug(
+        "<?php\nfunction fixedLocation(): ErrorException {\nreturn new ErrorException('fixed');\n}\nfunction dynamicLocation(string $class): mixed {\nreturn new $class('dynamic');\n}\nclass StaticLocation extends ErrorException {\npublic static function make(): static {\nreturn new static('factory');\n}\n}\necho fixedLocation()->getLine(), dynamicLocation(ErrorException::class)->getLine(), StaticLocation::make()->getLine(), \"\\n\";\nfunction boxedCode(int $x): Exception { try { return new Exception('m', $x); } finally { $x++; } }\nfunction boxedPrevious(?Throwable $p): Exception { return new Exception('m', 1, $p); }\nfunction rawPrevious(LogicException $p): Exception { return new Exception('m', 1, $p); }\necho boxedCode(5)->getCode(), boxedPrevious(new Exception('a'))->getPrevious()->getMessage(), rawPrevious(new LogicException('b'))->getPrevious()->getMessage(), \"\\n\";",
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "3610\n5ab\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

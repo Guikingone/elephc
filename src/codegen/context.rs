@@ -229,6 +229,10 @@ pub(crate) struct FunctionContext<'a> {
     dyn_row_cell: Option<usize>,
     /// Set while a shared row body is emitted: its diagnostics come from the matched row.
     pub(super) row_mode: bool,
+    /// Set while the arms of a class-id table ladder are emitted: an arm's diagnostics must not
+    /// embed its class's name as a literal, so that arms of different classes stay identical text
+    /// and the arm deduper can merge them.
+    pub(super) shared_arm_mode: bool,
     return_owner_guard_offsets: HashMap<LocalSlotId, usize>,
     pub(super) return_cleanup_skip_offset: Option<usize>,
     pub(super) frame_size: usize,
@@ -486,6 +490,7 @@ impl<'a> FunctionContext<'a> {
             exception_guard_offsets: layout.exception_guard_offsets,
             dyn_row_cell: layout.dyn_row_cell,
             row_mode: false,
+            shared_arm_mode: false,
             return_owner_guard_offsets: layout.return_owner_guard_offsets,
             return_cleanup_skip_offset: layout.return_cleanup_skip_offset,
             frame_size: layout.frame_size,
@@ -623,15 +628,19 @@ impl<'a> FunctionContext<'a> {
         result
     }
 
-    /// [`Self::emit_keyed_helper`] unless a parallel pass already merged a copy of this helper:
-    /// the module defines it once, and the merged copy's symbols are the ones `key` names, so a
-    /// serial body that reaches it again only references it. `None` means it was skipped.
+    /// [`Self::emit_keyed_helper`] unless this state already emitted the helper or a parallel pass
+    /// already merged a copy of it: the module defines it once, and the existing copy's symbols are
+    /// the ones `key` names, so a body that reaches it again only references it. `None` means it
+    /// was skipped.
     pub(super) fn emit_keyed_helper_once<R>(
         &mut self,
         key: &str,
         emit: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
-        if self.shared.keyed_helper_already_merged(key) {
+        // One keyed set for every mode: `first_keyed_helper_emission` refuses a key a parallel pass
+        // already merged AND a key this state emitted itself, so the serial pass (which no merge
+        // dedupes) defines each helper once too.
+        if !self.shared.first_keyed_helper_emission(key) {
             return None;
         }
         Some(self.emit_keyed_helper(key, emit))

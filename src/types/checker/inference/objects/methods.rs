@@ -2300,7 +2300,7 @@ impl Checker {
         // `$closure->bindTo(...)`: it returns a new closure with `$this` rebound.
         // `$scope` is accepted and ignored (no-interpreter visibility).
         if class_name.trim_start_matches('\\') == "Closure"
-            && (method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY
+            && (crate::parser::ast::is_dynamic_callable_factory(method)
                 || php_symbol_key(method) == "fromcallable")
         {
             let sig = crate::types::signatures::closure_factory_signature();

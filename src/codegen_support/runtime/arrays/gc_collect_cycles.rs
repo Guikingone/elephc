@@ -474,8 +474,6 @@ pub fn emit_gc_collect_cycles(emitter: &mut Emitter) {
     emitter.instruction("str x10, [sp, #80]");                                  // persist the updated collection result
     emitter.instruction("cmp x14, #4");                                         // is this unreachable node a PHP object?
     emitter.instruction("b.eq __rt_gc_collect_cycles_free_object_count");       // count object cycles separately from their array payloads
-    emitter.instruction("cmp x14, #6");                                         // is this unreachable node a throwable object?
-    emitter.instruction("b.eq __rt_gc_collect_cycles_free_object_count");       // throwables participate in object cycles
     emitter.instruction(&format!("cmp x14, #{CALLABLE_HEAP_KIND}"));            // is this unreachable node a callable descriptor?
     emitter.instruction("b.ne __rt_gc_collect_cycles_free_object_count_done");  // array and mixed payloads do not add an object cycle
     emitter.label("__rt_gc_collect_cycles_free_object_count");
@@ -572,6 +570,25 @@ pub fn emit_gc_collect_cycles(emitter: &mut Emitter) {
 mod tests {
     use super::*;
     use crate::codegen_support::platform::Target;
+
+    /// The free-count tally has no kind-6 arm: a Throwable is a kind-4 object block, so the old
+    /// `cmp ..., 6` branch was dead on every target and is not emitted.
+    #[test]
+    fn free_count_tally_has_no_dead_throwable_kind_branch() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_gc_collect_cycles(&mut emitter);
+            let output = emitter.output();
+            let code: Vec<&str> = output.lines().map(|l| l.split("//").next().unwrap().trim()).collect();
+            for (i, line) in code.iter().enumerate() {
+                let counts_objects = line.contains("free_object_count") && !line.ends_with(':');
+                assert!(
+                    !counts_objects || i == 0 || !(code[i - 1].ends_with(", #6") || code[i - 1].ends_with(", 6")),
+                    "{name}: the dead kind-6 free-count branch is back: {} / {line}", code[i - 1]
+                );
+            }
+        }
+    }
 
     /// Object traversal restores an actual header from candidate slots before reading class data.
     #[test]

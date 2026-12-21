@@ -628,15 +628,6 @@ PRELUDE_SOURCES: dict[str, tuple[tuple[tuple[str, ...], ...], str]] = {
     # Prelude-provided contracts seeded from the built prelude declarations live under
     # catalog_data/ (resolved per contract by ``contract_catalog_file``); each area maps
     # to the prelude (or preludes) declaring it.
-    # `array_first` / `array_last` / `array_find_key` / `array_change_key_case`, and the
-    # user-comparator set family (`array_udiff_assoc` and its siblings).
-    "array": (
-        (
-            ("array_edge_prelude.rs", "array-edge"),
-            ("array_ucompare_prelude.rs", "array-ucompare"),
-        ),
-        "crates/elephc-builtin-contract/src/catalog_data.rs",
-    ),
     "image": (
         (("image_prelude.rs", "image"),),
         "crates/elephc-builtin-contract/src/catalog_data.rs",
@@ -891,9 +882,9 @@ def find_prelude_declaration(source: str, canonical: str):
       prelude's embedded source. ``curl_prelude.rs`` is the last one shaped this way
       (see its injector for why, and the ROADMAP entry for the conversion).
 
-    A prelude that builds a FAMILY from a table (``array_ucompare_prelude.rs``: one
-    ``("array_diff_uassoc", ...)`` row per function, each fed to ``function(name)``) is
-    anchored on the function's table row, the one line that names it.
+    A prelude that builds a FAMILY from a table (one ``("name", ...)`` row per function, each
+    fed to ``function(name)``) is anchored on the function's table row, the one line that
+    names it.
 
     Both patterns reject a longer identifier ending in the name, so
     ``__elephc_curl_easy_body`` cannot answer for ``curl_easy_body``. Returns the match, or
@@ -989,7 +980,10 @@ def resolve_non_registry_lowering(
                 f"comment) — falling back to another area's prelude would publish a page "
                 f"pointing at the wrong file with the wrong prose."
             ) from None
-        lowering.sig_file = contract_catalog_file(repo, read, sig_file, canonical)
+        # The area's aggregator is narrowed to one file only when the matching home does not
+        # name its own signature file (the fileinfo and var_export homes live in `io`, but their
+        # contracts are in `catalog_surfaces.rs`, which the aggregator never declares).
+        home_sig_file = False
         prelude, label, match = None, None, None
         codegen_function = canonical
         for candidate, candidate_label, *candidate_sig_file in homes:
@@ -1003,7 +997,10 @@ def resolve_non_registry_lowering(
                     lowering.sig_file = contract_catalog_file(
                         repo, read, candidate_sig_file[0], canonical
                     )
+                    home_sig_file = True
                 break
+        if not home_sig_file:
+            lowering.sig_file = contract_catalog_file(repo, read, sig_file, canonical)
         if match is None and module == "pgsql" and deprecated:
             # Legacy spellings clone the canonical declaration. The same contract
             # deprecation message selects the target in add_aliases().

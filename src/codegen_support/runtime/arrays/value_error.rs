@@ -56,7 +56,6 @@ pub(in crate::codegen_support::runtime) fn emit_throw_static_message_aarch64(
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x9");                                    // store static ValueError message pointer
     emitter.instruction(&format!("mov x9, #{}", message_len));                  // load static ValueError message length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x9");                                   // store exception message length
-    emitter.instruction("str xzr, [x0, #24]");                                  // exception code defaults to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "x0");
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_symbol_address(emitter, "x9", "_exc_value");
@@ -72,18 +71,26 @@ pub(in crate::codegen_support::runtime) fn emit_throw_static_message_aarch64(
 pub(in crate::codegen_support::runtime) fn emit_throw_value_error_owned_message_aarch64(
     emitter: &mut Emitter,
 ) {
+    emit_throw_owned_message_aarch64(emitter, "_spl_value_error_class_id");
+}
+
+/// Emits an ARM64 throw of the Throwable class named by `class_id_symbol` whose message is the
+/// owned string in `x1`/`x2`. Same ownership contract as the `ValueError` wrapper; never returns.
+pub(in crate::codegen_support::runtime) fn emit_throw_owned_message_aarch64(
+    emitter: &mut Emitter,
+    class_id_symbol: &str,
+) {
     emitter.instruction("stp x1, x2, [sp, #-16]!");                             // keep the owned message across the exception allocation
     crate::codegen_support::throwable_layout::emit_allocate(emitter, crate::codegen_support::throwable_layout::PAYLOAD_SIZE);
     emitter.instruction("mov x9, #6");                                          // heap kind 6 = object instance
     emitter.instruction("str x9, [x0, #-8]");                                   // stamp allocation as a runtime object
     emitter.instruction("bl __rt_object_handle_acquire");                       // bind the new object to its PHP object handle
-    abi::emit_symbol_address(emitter, "x9", "_spl_value_error_class_id");
+    abi::emit_symbol_address(emitter, "x9", class_id_symbol);
     emitter.instruction("ldr x9, [x9]");                                        // load ValueError's runtime class id for this program
     emitter.instruction("str x9, [x0]");                                        // store class id at the object header
     emitter.instruction("ldp x9, x10, [sp], #16");                              // reload the owned message pointer and length
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x9");                                    // the exception takes over the owned message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x10");                                  // store the exception message length
-    emitter.instruction("str xzr, [x0, #24]");                                  // exception code defaults to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "x0");
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_symbol_address(emitter, "x9", "_exc_value");
@@ -97,6 +104,15 @@ pub(in crate::codegen_support::runtime) fn emit_throw_value_error_owned_message_
 pub(in crate::codegen_support::runtime) fn emit_throw_value_error_owned_message_x86_64(
     emitter: &mut Emitter,
 ) {
+    emit_throw_owned_message_x86_64(emitter, "_spl_value_error_class_id");
+}
+
+/// Emits an x86_64 Linux throw of the Throwable class named by `class_id_symbol` whose message
+/// is the owned string in `rax`/`rdx`. Same ownership contract; the sequence does not return.
+pub(in crate::codegen_support::runtime) fn emit_throw_owned_message_x86_64(
+    emitter: &mut Emitter,
+    class_id_symbol: &str,
+) {
     emitter.instruction("push rbp");                                            // preserve caller frame pointer for exception allocation
     emitter.instruction("mov rbp, rsp");                                        // establish aligned helper frame
     emitter.instruction("sub rsp, 16");                                         // reserve slots for the owned message across the allocation
@@ -106,13 +122,12 @@ pub(in crate::codegen_support::runtime) fn emit_throw_value_error_owned_message_
     emitter.instruction(&format!("mov r10, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(6))); // stamp the canonical x86_64 heap-kind word (magic + kind 6 throwable)
     emitter.instruction("mov QWORD PTR [rax - 8], r10");                        // stamp allocation as a runtime object
     emitter.instruction("call __rt_object_handle_acquire");                     // bind the new object to its PHP object handle
-    abi::emit_load_symbol_to_reg(emitter, "r10", "_spl_value_error_class_id", 0); // load ValueError's runtime class id for this program
+    abi::emit_load_symbol_to_reg(emitter, "r10", class_id_symbol, 0); // load ValueError's runtime class id for this program
     emitter.instruction("mov QWORD PTR [rax], r10");                            // store class id at the object header
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the owned message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // the exception takes over the owned message pointer
     emitter.instruction("mov r10, QWORD PTR [rbp - 16]");                       // reload the owned message length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // store the exception message length
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // exception code defaults to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "rax");
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);             // publish the active exception object
@@ -161,7 +176,6 @@ pub(in crate::codegen_support::runtime) fn emit_throw_static_message_x86_64(
     abi::emit_symbol_address(emitter, "r10", message_symbol);                   // materialize static ValueError message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // store static ValueError message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", &message_len.to_string()); // store static ValueError message length
-    emitter.instruction("mov QWORD PTR [rax + 24], 0");                         // exception code defaults to zero
     crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "rax");
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);             // publish the active exception object

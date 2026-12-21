@@ -573,16 +573,25 @@ pub(crate) const THROWABLE_SCANNED_LOCATION_FLAG: u64 = 1 << 63;
 /// Records the prepared CALL SITE as a freshly allocated Throwable's creation location.
 ///
 /// A throw raised by a runtime builtin is created at the call that reached it:
-/// `prepare_call_site` published that line into `_php_diagnostic_line` immediately before the
+/// `prepare_call_site` published that site into `php_site` immediately before the
 /// builtin ran, and php names it in the uncaught report (`... in <file> on line N`) exactly as it
 /// names a user `new`. A zero line — no prepared call site — stays unknown instead of inventing
 /// an origin. The scratch register is preserved on the stack, so callers may keep their own
 /// scratch state live across this store.
 pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter, payload_reg: &str) {
+    // `prepare_call_site` publishes the site as a pointer to a `{file, line}` record in
+    // `php_site`; the line is its second word, and a null pointer (no site yet) records 0.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let no_site = format!("L__rt_throwable_line_no_site_{id}");
+    let site = super::abi::php_site_symbol(&emitter.target);
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction("stp x9, x10, [sp, #-16]!");                    // preserve scratch across the call-site load
-            super::abi::emit_load_symbol_to_reg(emitter, "x9", "_php_diagnostic_line", 0);
+            super::abi::emit_load_symbol_to_reg(emitter, "x9", &site, 0);
+            emitter.instruction(&format!("cbz x9, {no_site}"));                 // no published site: the line stays 0
+            emitter.instruction("ldr x9, [x9, #8]");                            // the site record's line word
+            emitter.label(&no_site);
             emitter.instruction(&format!(
                 "str x9, [{}, #{}]",
                 payload_reg, THROWABLE_CREATION_LINE_OFFSET
@@ -591,7 +600,11 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
         }
         Arch::X86_64 => {
             emitter.instruction("push r11");                                    // preserve scratch across the call-site load
-            super::abi::emit_load_symbol_to_reg(emitter, "r11", "_php_diagnostic_line", 0);
+            super::abi::emit_load_symbol_to_reg(emitter, "r11", &site, 0);
+            emitter.instruction("test r11, r11");                               // is a call site published?
+            emitter.instruction(&format!("jz {no_site}"));                      // no published site: the line stays 0
+            emitter.instruction("mov r11, QWORD PTR [r11 + 8]");                // the site record's line word
+            emitter.label(&no_site);
             emitter.instruction(&format!(
                 "mov QWORD PTR [{} + {}], r11",
                 payload_reg, THROWABLE_CREATION_LINE_OFFSET

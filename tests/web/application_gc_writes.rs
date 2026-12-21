@@ -15,6 +15,7 @@ use super::*;
 fn web_application_gc_amortizes_repeated_retained_writes() {
     let fixture = Fixture(make_test_dir("web_application_gc_retained_writes"));
     let binary = compile_web_with_flags(&fixture.0, r#"<?php
+extern function __elephc_web_gc_collect_at_request_end(): int;
 extern function __elephc_web_gc_visited(): int;
 extern function __elephc_web_gc_rebuild_cost(): int;
 class WriteLeaf { public function __construct(public string $value) {} }
@@ -37,6 +38,7 @@ class Application implements Elephc\Web\WorkerApplication {
     private int $requests = 0;
     public function __construct() { $this->store = new WriteStore(); }
     public function handle(Elephc\Web\Request $request): void {
+        __elephc_web_gc_collect_at_request_end(); // a request end collects only past php's threshold; this fixture pins its own boundary collection
         $visited = __elephc_web_gc_visited();
         $previous = $this->last === null ? 'none' : $this->last->uri;
         $leaf = new WriteLeaf('w' . $this->requests);

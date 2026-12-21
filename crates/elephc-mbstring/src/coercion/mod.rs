@@ -81,7 +81,9 @@ pub(crate) fn prepare_contract<'a>(contract: &BuiltinContract, index: usize, inp
         TypeSpec::Str
     } else { parameter.ty };
     let mask = parameter_mask(parsed_type)?;
-    let mut result = Preparation { value: Err(messages::type_error(contract, index, parsed_type, input)), diagnostics: Vec::new() };
+    // The TypeError text is built only on the paths that end in it: formatting it up front cost an
+    // allocation and a `format!` on every call, including every successful `ini_get()` of a request.
+    let mut result = Preparation { value: Err(Vec::new()), diagnostics: Vec::new() };
     let identity = match input {
         Input::Null if mask & NULL != 0 => Some(Prepared::Null),
         Input::Bool(value) if mask & BOOL != 0 => Some(Prepared::Bool(value)),
@@ -92,7 +94,7 @@ pub(crate) fn prepare_contract<'a>(contract: &BuiltinContract, index: usize, inp
     };
     if let Some(value) = identity { result.value = Ok(value); return Some(result); }
     if mask & CALLABLE != 0 { result.value = Ok(Prepared::ResolveCallable); return Some(result); }
-    if strict { return Some(result); }
+    if strict { result.value = Err(messages::type_error(contract, index, parsed_type, input)); return Some(result); }
     if input == Input::Null && mask & (INT | STRING | BOOL) != 0 {
         result.diagnostics.push(messages::null_argument(contract, index));
     }
@@ -140,6 +142,7 @@ pub(crate) fn prepare_contract<'a>(contract: &BuiltinContract, index: usize, inp
         };
         if let Some(value) = value { result.value = Ok(Prepared::Bool(value)); }
     }
+    if result.value.is_err() { result.value = Err(messages::type_error(contract, index, parsed_type, input)); }
     Some(result)
 }
 

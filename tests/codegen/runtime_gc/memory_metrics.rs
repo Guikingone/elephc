@@ -105,6 +105,7 @@ echo function_exists("MEMORY_GET_USAGE") && function_exists("memory_reset_peak_u
 /// Opaque eval and eval callables share the native arena and published counter operations.
 #[test]
 fn test_memory_metrics_eval_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 $code = 'echo memory_get_usage(real_usage: true) > 0 ? "arena|" : "bad|";
 $held = [1, 2, 3];

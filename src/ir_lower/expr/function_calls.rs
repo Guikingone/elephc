@@ -280,6 +280,11 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
         }
     }
     super::array_builtin_args::guard_iterable_variable_builtin_args(ctx, name.as_str(), args);
+    super::array_builtin_args::guard_mixed_string_builtin_args(ctx, name.as_str(), args, expr.span);
+    super::array_builtin_args::guard_ord_empty_string(ctx, name.as_str(), args, expr.span);
+    if let Some(value) = super::array_builtin_args::lower_call_result_string_arg(ctx, name, args, expr) {
+        return value;
+    }
     if let Some(value) = constants::lower_dynamic_constant_call(ctx, name, args, expr) {
         return value;
     }
@@ -424,6 +429,9 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
     if let Some(value) = lower_register_tick_function(ctx, canonical, args, expr) {
         return value;
     }
+    if let Some(value) = lower_header_register_callback(ctx, canonical, args, expr) {
+        return value;
+    }
     if let Some(value) = lower_unregister_tick_function(ctx, canonical, args, expr) {
         return value;
     }
@@ -522,6 +530,11 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
     }
     if php_symbol_key(canonical.trim_start_matches('\\')) == "unset" {
         if let Some(value) = lower_unset_locals(ctx, args, expr) {
+            return value;
+        }
+    }
+    if php_symbol_key(canonical.trim_start_matches('\\')) == "__elephc_web_reset_property" {
+        if let Some(value) = super::unset::lower_web_reset_property(ctx, args, expr) {
             return value;
         }
     }
@@ -1446,6 +1459,24 @@ fn emit_registry_builtin_deprecation(
     ) else {
         return;
     };
+    // A callable wrapper that silences the contract deprecation (the eval bridge, whose
+    // interpreter reports it before binding the arguments) lowers its inner call under
+    // this guard, so the call does not report a second time.
+    if super::constant_deprecations_suppressed() {
+        return;
+    }
+    // A call the compiler built (a callable wrapper's forwarding call) has no source line: its
+    // synthetic span would be published as `on line 1000000+`. php reports the line of the
+    // dynamic call that entered the wrapper, which is the caller's.
+    if !span.is_from_source() {
+        crate::ir_lower::initializer_evaluation::emit_deprecation_at(
+            ctx,
+            &message,
+            span,
+            crate::ir_lower::initializer_evaluation::LineSource::Caller,
+        );
+        return;
+    }
     super::emit_constant_deprecation(ctx, &message, span);
 }
 

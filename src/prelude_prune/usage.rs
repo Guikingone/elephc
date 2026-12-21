@@ -1292,6 +1292,13 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             scan_expr(path, usage);
         }
         ExprKind::FunctionCall { name, args } => {
+            // An unqualified call in a namespace may resolve to the GLOBAL function when the
+            // namespace declares none (a prelude function the name resolver has not canonicalized
+            // yet): `parse_str()` in an autoloaded `App\Foo` class is `App\parse_str` with a
+            // recorded fallback, and the prelude it needs must be injected for it.
+            if let Some(global) = name.function_fallback() {
+                record_name(usage, global);
+            }
             let name = php_symbol_key(name.as_str().trim_start_matches('\\'));
             record_name(usage, &name);
             if matches!(name.as_str(), "password_hash" | "password_needs_rehash")
@@ -1423,12 +1430,12 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
         // declaration the program goes on to use, and the failure surfaces as an undefined
         // class rather than as anything pointing back here.
         ExprKind::FirstClassCallable(CallableTarget::Method { object, method }) => {
-            if method.eq_ignore_ascii_case("fromCallable") || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY { usage.callable_names.unknown_call(); }
+            if method.eq_ignore_ascii_case("fromCallable") || crate::parser::ast::is_dynamic_callable_factory(method) { usage.callable_names.unknown_call(); }
             record_method(usage, method);
             scan_expr(object, usage);
         }
         ExprKind::FirstClassCallable(CallableTarget::StaticMethod { receiver, method }) => {
-            if method.eq_ignore_ascii_case("fromCallable") || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY { usage.callable_names.unknown_call(); }
+            if method.eq_ignore_ascii_case("fromCallable") || crate::parser::ast::is_dynamic_callable_factory(method) { usage.callable_names.unknown_call(); }
             if let crate::parser::ast::StaticReceiver::Named(name) = receiver {
                 record_class(usage, &name.as_canonical());
             }
@@ -1598,7 +1605,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                 scan_constructor_callbacks(usage, receiver, args);
             }
             // An alias may hide the Closure class before name resolution.
-            if (method.eq_ignore_ascii_case("fromCallable") || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY) && !args.is_empty()
+            if (method.eq_ignore_ascii_case("fromCallable") || crate::parser::ast::is_dynamic_callable_factory(method)) && !args.is_empty()
                 && !args.first().is_some_and(|arg| record_callback_slot(usage, arg, false))
             {
                 usage.callable_names.unknown_call();
@@ -1609,7 +1616,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                 // `Closure::fromCallable('f')` invokes what it names, like `call_user_func`; one
                 // whose argument this walk cannot read is a dynamic call.
                 if php_symbol_key(&class) == "closure" && (php_symbol_key(method) == "fromcallable"
-                    || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY) {
+                    || crate::parser::ast::is_dynamic_callable_factory(method)) {
                     let read = args.iter().fold(false, |seen, arg| {
                         record_literal_callable(usage, arg) || seen
                     });

@@ -790,3 +790,20 @@ fn collect_declared_names(stmts: &[Stmt], file: &str, state: &mut ResolveState) 
         }
     }
 }
+
+/// Prepares the statements of a literal `eval` fragment for inlining into the caller's scope.
+///
+/// The fragment is treated exactly as an included file whose value is wanted: wrapped in a
+/// global `NamespaceBlock` (eval code starts in the global namespace, with no `use` imports of
+/// its host), its top-level or nested `return E` assigns `temp` and leaves the fragment, and an
+/// eval that reaches no `return` evaluates to NULL, which `temp` is seeded with.
+pub(crate) fn inline_eval_fragment(body: Vec<Stmt>, temp: &str, span: Span) -> Vec<Stmt> {
+    let mut wrapped = vec![Stmt::new(StmtKind::NamespaceBlock { name: None, body }, span)];
+    let captured = rewrite_first_include_return(&mut wrapped, temp);
+    let mut out = Vec::new();
+    if !captured {
+        out.push(assign_temp(temp, Expr::new(ExprKind::Null, span), span));
+    }
+    out.extend(wrapped);
+    out
+}

@@ -14,6 +14,9 @@
 //!   listing nothing silently dropped. `web`, `apm` and `monitoring` have tables or flags of
 //!   their own and are refused here with a pointer to them.
 //! - Adding a name only ever adds a capability: the command line cannot remove one.
+//! - The `[web]` table carries `handler = "Class::method"`, the manifest spelling of
+//!   `--web-handler`: the method an application worker (`--web-lifecycle=application`) replays
+//!   per request. The command line wins; a build that is not an application worker ignores it.
 
 use std::path::Path;
 
@@ -25,6 +28,44 @@ use serde::Deserialize;
 struct BuildTable {
     /// Capability names, as `--with-<name>` spells them.
     with: Option<Vec<String>>,
+    /// Directory (relative to the manifest) every compile-time include must stay under.
+    confine_includes: Option<String>,
+}
+
+/// `[web]`: how a `--web` build serves requests.
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct WebTable {
+    /// `Class::method` replayed per request by an application worker.
+    handler: Option<String>,
+}
+
+/// Parses the `[web]` table of one manifest's text into its validated `handler`, if any.
+pub(crate) fn parse_web_handler(text: &str) -> Result<Option<String>, String> {
+    let document: toml::Table = toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
+    let Some(value) = document.get("web") else {
+        return Ok(None);
+    };
+    let table: WebTable = value.clone().try_into().map_err(|error| format!("[web]: {error}"))?;
+    table
+        .handler
+        .map(|handler| crate::cli::validate_web_handler(&handler).map_err(|message| format!("[web] handler: {message}")))
+        .transpose()
+}
+
+/// Parses `[build] confine_includes` of one manifest's text: the directory, resolved against
+/// `manifest_dir` when relative, that compile-time includes are confined to.
+pub(crate) fn parse_confine_includes(text: &str, manifest_dir: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    let document: toml::Table = toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
+    let Some(value) = document.get("build") else {
+        return Ok(None);
+    };
+    let table: BuildTable = value.clone().try_into().map_err(|error| format!("[build]: {error}"))?;
+    match table.confine_includes {
+        None => Ok(None),
+        Some(root) if root.is_empty() => Err("[build] confine_includes: the root directory cannot be empty".to_string()),
+        Some(root) => Ok(Some(manifest_dir.join(root))),
+    }
 }
 
 /// Parses the `[build]` table of one manifest's text into validated capability names.
@@ -60,16 +101,24 @@ pub(crate) fn parse(text: &str) -> Result<Vec<String>, String> {
 /// The capabilities the nearest `elephc.toml` above `source` asks for, or none without a
 /// manifest. An unreadable or invalid manifest is an error, as for `[ini]`.
 pub(crate) fn project_capabilities(source: &Path) -> Result<Vec<String>, String> {
+    let Some((manifest, text)) = project_manifest(source)? else {
+        return Ok(Vec::new());
+    };
+    parse(&text).map_err(|message| format!("{}: {message}", manifest.display()))
+}
+
+/// The manifest text of the nearest `elephc.toml` above `source`, with its path, if there is one.
+fn project_manifest(source: &Path) -> Result<Option<(std::path::PathBuf, String)>, String> {
     let directory = source.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if std::fs::canonicalize(directory).is_err() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let Some(project) = crate::native_deps::discover_for_source(source).map_err(|error| error.to_string())? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let text = std::fs::read_to_string(&project.manifest)
         .map_err(|error| format!("cannot read {}: {error}", project.manifest.display()))?;
-    parse(&text).map_err(|message| format!("{}: {message}", project.manifest.display()))
+    Ok(Some((project.manifest, text)))
 }
 
 /// Adds the manifest's capabilities to the build: each joins `with_crates`, and `eval` links the
@@ -81,12 +130,44 @@ pub(crate) fn apply_to_build(config: &mut crate::cli::CliConfig) -> Result<(), S
         }
         config.with_crates.insert(name);
     }
+    if config.confine_includes.is_none() {
+        if let Some((manifest, text)) = project_manifest(Path::new(&config.filename))? {
+            let directory = manifest.parent().unwrap_or(Path::new("."));
+            config.confine_includes =
+                parse_confine_includes(&text, directory).map_err(|message| format!("{}: {message}", manifest.display()))?;
+        }
+    }
+    if config.web && config.web_application && config.web_handler.is_none() {
+        if let Some((manifest, text)) = project_manifest(Path::new(&config.filename))? {
+            config.web_handler = parse_web_handler(&text).map_err(|message| format!("{}: {message}", manifest.display()))?;
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{parse, parse_confine_includes, parse_web_handler};
+
+    /// `[build] confine_includes` resolves against the manifest directory and rejects an empty value.
+    #[test]
+    fn confine_includes_is_read_from_the_build_table() {
+        let dir = std::path::Path::new("/p");
+        assert_eq!(parse_confine_includes("[build]\nconfine_includes = \"src\"\n", dir).unwrap(), Some("/p/src".into()));
+        assert_eq!(parse_confine_includes("[build]\nconfine_includes = \".\"\n", dir).unwrap(), Some("/p/.".into()));
+        assert_eq!(parse_confine_includes("[ini]\nx = 1\n", dir).unwrap(), None);
+        assert!(parse_confine_includes("[build]\nconfine_includes = \"\"\n", dir).is_err());
+        assert!(parse("[build]\nconfine_includes = \"src\"\n").unwrap().is_empty());
+    }
+
+    /// `[web] handler` validates like `--web-handler` and is optional.
+    #[test]
+    fn web_handler_is_validated_like_the_cli_flag() {
+        assert_eq!(parse_web_handler("[web]\nhandler = \"\\\\App\\\\Runner::run\"\n").unwrap().as_deref(), Some("App\\Runner::run"));
+        assert_eq!(parse_web_handler("[build]\nwith = []\n").unwrap(), None);
+        assert!(parse_web_handler("[web]\nhandler = \"NoMethod\"\n").unwrap_err().contains("Class::method"));
+        assert!(parse_web_handler("[web]\nhandlr = \"A::b\"\n").is_err());
+    }
 
     /// `with` names validate like the CLI flags and keep their order without duplicates.
     #[test]

@@ -685,3 +685,19 @@ t(fn() => @curl_share_close([]));
          curl_share_close(): Argument #1 ($share_handle) must be of type CurlShareHandle, array given\n"
     );
 }
+
+/// `curl_init()` with an argument that cannot bind raises php's `TypeError` when an arrow
+/// function runs it; the call still has the `CurlHandle` result type the closure returns.
+#[test]
+fn curl_init_wrong_argument_in_arrow_function_throws_type_error() {
+    if skip_without_curl_native("curl_init_wrong_argument_in_arrow_function_throws_type_error") {
+        return;
+    }
+    let out = compile_and_run(
+        r#"<?php
+$f = fn() => curl_init([]);
+try { $f(); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "curl_init(): Argument #1 ($url) must be of type ?string, array given\n");
+}

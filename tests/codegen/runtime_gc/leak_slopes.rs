@@ -10,6 +10,7 @@
 //!   the loop -- so each asserts that what stays live does not GROW with the iteration count.
 //! - Expected stdout is `php -n` 8.5's own output at both iteration counts.
 
+use crate::support::with_eval;
 use crate::support::{
     compile_and_run_with_heap_debug, compile_and_run_with_heap_debug_and_regex, ProgramOutput,
 };
@@ -415,6 +416,7 @@ echo $out, "\n";
 /// alive. Measured before: 8 blocks per iteration.
 #[test]
 fn test_calls_into_eval_declared_code_do_not_leak() {
+    let _eval = with_eval();
     assert_no_leak_slope(
         r#"<?php
 class EvalPrelude {}
@@ -440,6 +442,7 @@ echo $total, "\n";
 /// bridge, which kept its argument. Measured before: 27 blocks per iteration.
 #[test]
 fn test_eval_expression_temporaries_do_not_leak() {
+    let _eval = with_eval();
     assert_no_leak_slope(
         r#"<?php
 class EvalPrelude {}

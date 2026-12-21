@@ -52,6 +52,16 @@ pub(super) fn isset(
             ctx, receiver, "__elephc_property_isset", &[name.clone()], Op::MethodCall, expr,
         ),
         |ctx, receiver| {
+            // An opaque receiver (`mixed`, a union of classes) names no slot: the ordinary
+            // `isset()` probes the declared slot first, so an uninitialized typed property is
+            // false and never raises. The runtime-name fetch below would reach the eval bridge
+            // when the program also carries `eval()`, and that read raises for such a slot.
+            let receiver_ty = ctx.builder.value_php_type(receiver.value);
+            if matches!(receiver_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+                && singular_object_class(&receiver_ty).is_none()
+            {
+                return lower_initialized_property_isset(ctx, receiver, property, expr);
+            }
             let value = lower_property_probe_without_native(ctx, receiver, property, PropertyFetchMode::Isset, expr);
             probe_value_is_set(ctx, value, expr)
         },

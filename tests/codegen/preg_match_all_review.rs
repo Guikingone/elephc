@@ -36,6 +36,7 @@ foreach ([0, PREG_PATTERN_ORDER, PREG_SET_ORDER, PREG_OFFSET_CAPTURE, PREG_UNMAT
 /// Invalid flags raise PHP's exact `ValueError` message in native and eval calls.
 #[test]
 fn preg_match_all_third_review_invalid_flags_value_error_message() {
+    let _eval = with_eval();
     let out = compile_and_run_with_regex(r#"<?php
 try { preg_match_all('/(a)/', 'aaa', $m, 3); } catch (ValueError $e) { echo get_class($e), ':', $e->getMessage(), '|'; }
 $source = 'try { preg_match_all("/(a)/", "aaa", $m, 3); } catch (ValueError $e) { echo get_class($e), ":", $e->getMessage(), "|"; }' . ' // ' . $argc;
@@ -47,6 +48,7 @@ eval($source);
 /// Native-backed eval raises the same invalid-flag `ValueError` without a capture destination.
 #[test]
 fn preg_match_all_third_review_eval_omitted_invalid_flags() {
+    let _eval = with_eval();
     let out = compile_and_run_with_regex(r#"<?php
 $source = 'foreach ([3, 4, 7, -1] as $flag) { try { echo preg_match_all("/(a)/", "aaa", flags: $flag), "|"; } catch (ValueError $e) { echo "VE|"; } }
 foreach ([0, PREG_PATTERN_ORDER, PREG_SET_ORDER, PREG_OFFSET_CAPTURE, PREG_UNMATCHED_AS_NULL] as $flag) {
@@ -60,6 +62,7 @@ eval($source);
 /// Extra bits raise the invalid-flag `ValueError` in native and eval calls without mutating captures.
 #[test]
 fn preg_match_all_third_review_eval_extra_flag_bits() {
+    let _eval = with_eval();
     let out = compile_and_run_with_regex(r#"<?php
 $matches = ['old'];
 try { echo preg_match_all('/(a)/', 'aaa', $matches, PREG_SPLIT_OFFSET_CAPTURE), ':', count($matches), '|'; } catch (ValueError $e) { echo 'VE|'; }
@@ -183,6 +186,7 @@ echo preg_match(matches: $single, pattern: '/(a)/', subject: 'a'), ':', $single[
 /// Conflicting order flags fail closed without a capture matrix on both execution routes.
 #[test]
 fn preg_match_all_oct9_conflicting_eval_order() {
+    let _eval = with_eval();
     let out = compile_and_run_with_regex(r#"<?php
 try { echo preg_match_all('/(a)/', 'a', $native, PREG_PATTERN_ORDER | PREG_SET_ORDER), ':', count($native), '|'; } catch (ValueError $e) { echo 'VE|'; }
 $source = 'try { echo preg_match_all("/(a)/", "a", $matches, PREG_PATTERN_ORDER | PREG_SET_ORDER), ":", count($matches); } catch (ValueError $e) { echo "VE|"; }'
@@ -282,6 +286,7 @@ collect(false); collect(true);
 /// Native-backed eval iteration uses the same context-preserving opaque shim.
 #[test]
 fn preg_match_all_review_eval_retains_prefix_context() {
+    let _eval = with_eval();
     let out = compile_and_run_with_regex(r#"<?php
 $source = 'echo preg_match_all("/a|^b/", "ab", $a), ":", count($a[0]), "|";
 echo preg_match_all("/a|(?<=a)b/", "ab", $b, PREG_OFFSET_CAPTURE), ":", $b[0][1][0], "@", $b[0][1][1];'
@@ -385,6 +390,7 @@ echo staticAll(), staticAll(), "\n";
 /// Native-backed dynamic eval uses the same terminal-empty and UTF-8 progression rules.
 #[test]
 fn preg_match_all_review_eval_empty_match_progression() {
+    let _eval = with_eval();
     let out = compile_and_run_with_regex(r#"<?php
 $source = 'echo preg_match_all("//u", "éé", $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE), ":", $matches[2][0][1], "|"; echo preg_match_all("/^/", "");'
     . ' // ' . $argc;
@@ -487,6 +493,7 @@ echo json_encode($m), "\n";
 /// Capture writeback preserves PHP references exported from native properties to eval aliases.
 #[test]
 fn preg_capture_native_property_alias_writeback_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class RegexNativeReference {
     public mixed $matches = [];

@@ -12,6 +12,7 @@ use crate::support::*;
 /// Repeated appends use runtime COW while static copies, element references and native slots survive.
 #[test]
 fn test_eval_static_array_mutation_owners_bundle() {
+    let _eval = with_eval();
     let body = r#"
 class EvalArrayWriteFirst { public static mixed $items = null; public static mixed $links = null; }
 class EvalArrayWriteSecond { public static mixed $items = null; }

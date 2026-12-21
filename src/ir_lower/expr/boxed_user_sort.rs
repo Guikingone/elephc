@@ -53,6 +53,12 @@ pub(super) fn lower_boxed_usort(
         }
         _ => return None,
     };
+    // A main-scope variable that a function declares `global` lives in program-global storage:
+    // the reference alias below binds the main frame's (empty) slot, so `usort($a, ...)` saw a
+    // non-array and threw. The ordinary lowering reads and writes the global correctly.
+    if matches!(&array.kind, ExprKind::Variable(name) if ctx.is_main_global_storage_variable(name)) {
+        return None;
+    }
     let boxed_local = if let ExprKind::Variable(name) = &array.kind {
         ctx.local_slots.get(name).filter(|slot|
             ctx.builder.local_php_type(**slot).codegen_repr() == PhpType::Mixed)
@@ -94,7 +100,10 @@ pub(super) fn lower_boxed_usort(
         Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(RuntimeFnId::ArrayValues))),
         work_ty.clone(), effects_lookup::runtime_effects(), Some(expr.span),
     );
-    let work_slot = ctx.declare_hidden_temp(work_ty.clone());
+    // An ordinary PHP-local slot, not a hidden temporary: the working array is read as a call
+    // argument and published afterwards, and a hidden temporary's read hands its owner to the
+    // call, so the exceptional publish released the array a second time.
+    let work_slot = ctx.declare_synthetic_php_local(work_ty.clone());
     ctx.store_local(&work_slot, work, work_ty, Some(expr.span));
 
     let callback_value = ctx.load_local(&callback_source, Some(expr.span));

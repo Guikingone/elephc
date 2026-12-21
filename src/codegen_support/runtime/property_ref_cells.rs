@@ -259,6 +259,12 @@ fn emit_property_store_guard_aarch64(emitter: &mut Emitter) {
     emitter.instruction("fmov d1, x9");                                         // compare against the lower bound
     emitter.instruction("fcmp d0, d1");                                         // is the float below -2^63?
     emitter.instruction("b.lt __rt_property_reference_guard_reject");           // out-of-range floats are rejected
+    emitter.instruction("ldr x9, [sp, #24]");                                   // reload the source tag
+    emitter.instruction("cmp x9, #2");                                          // is the source itself a float (not a numeric string)?
+    emitter.instruction("b.ne __rt_property_reference_store_guard_done");       // numeric strings keep their prior conversion
+    emitter.instruction("ldr x9, [sp, #32]");                                   // reload the float bit pattern
+    emitter.instruction("fmov d0, x9");                                         // php reports precision loss of the float the store truncates
+    abi::emit_call_label(emitter, "__rt_float_key_to_int");                    // emit the "loses precision" deprecation for a fractional value
     emitter.instruction("b __rt_property_reference_store_guard_done");          // finite in-range floats weakly convert
 
     emitter.label("__rt_property_reference_guard_string");
@@ -535,6 +541,10 @@ fn emit_property_store_guard_x86_64(emitter: &mut Emitter) {
     emitter.instruction("movq xmm1, r10");                                      // compare against the lower bound
     emitter.instruction("ucomisd xmm0, xmm1");                                  // is the float below -2^63?
     emitter.instruction("jb __rt_property_reference_guard_reject_x");           // out-of-range floats are rejected
+    emitter.instruction("cmp QWORD PTR [rbp - 32], 2");                         // is the source itself a float (not a numeric string)?
+    emitter.instruction("jne __rt_property_reference_store_guard_done_x");      // numeric strings keep their prior conversion
+    emitter.instruction("movq xmm0, QWORD PTR [rbp - 40]");                     // php reports precision loss of the float the store truncates
+    abi::emit_call_label(emitter, "__rt_float_key_to_int");                    // emit the "loses precision" deprecation for a fractional value
     emitter.instruction("jmp __rt_property_reference_store_guard_done_x");      // finite in-range floats weakly convert
 
     emitter.label("__rt_property_reference_guard_string_x");

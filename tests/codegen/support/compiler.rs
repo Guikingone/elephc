@@ -490,6 +490,9 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // open it with fopen() to obtain a real resource handle. The CLI pipeline always
     // has the source on disk; the in-process fixture pipeline must mirror that.
     fs::write(&synthetic_main, source).expect("write fixture source");
+    // Mirrors `source::finalize_physical_program`: literal `eval('...')` statements are inlined
+    // before the magic constants, so a fixture's eval compiles without the interpreter.
+    let ast = elephc::literal_eval_inline::apply(ast, &synthetic_main, source);
     let ast = elephc::magic_constants::substitute_file_and_scope_constants(ast, &synthetic_main);
     // Mirrors `source::finalize_physical_program`: generic doc-comment annotations are applied
     // per physical file, between the magic constants and the conditional pass. Skipping it here
@@ -542,6 +545,17 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // `extension_loaded('PDO'/'mysqli')` agrees between `compile_and_run` and
     // the CLI. mysqli injects after PDO so the shared `elephc_pdo` externs
     // (merged in idempotently by either) are declared exactly once.
+    // pgsql usage is read from the program as written (the pipeline decides it before any
+    // prelude exists); the PDO prelude names `pgsql` in its own literals.
+    let resolved = elephc::pgsql_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`: the sqlite3 surface is injected before the PDO decision so
+    // its `new PDO(...)` is detected like user code.
+    let sqlite3_used = elephc::sqlite3_prelude::program_uses_sqlite3(&resolved);
+    let resolved = if sqlite3_used {
+        elephc::sqlite3_prelude::inject(resolved, &mut prelude_inventory)
+    } else {
+        resolved
+    };
     let pdo_used = elephc::pdo_prelude::program_uses_pdo(&resolved);
     let resolved = elephc::pdo_prelude::inject_if_used_for_version(
         resolved,
@@ -562,6 +576,9 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     }
     if mysqli_used {
         linked_php_surfaces.push("mysqli".to_string());
+    }
+    if sqlite3_used {
+        linked_php_surfaces.push("sqlite3".to_string());
     }
     elephc::codegen::set_linked_extensions(linked_php_surfaces.clone());
     let resolved = elephc::tz_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
@@ -622,11 +639,9 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     let resolved = elephc::random_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::testing_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::parse_ini_prelude::inject_if_used(resolved, &mut prelude_inventory);
-    let resolved = elephc::array_edge_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved =
         elephc::dom_modern_prelude::inject_if_used(resolved, php_version, false, &mut prelude_inventory);
-    let resolved = elephc::array_ucompare_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::curl_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let ini_overrides = elephc::codegen_support::ini_overrides();
     let tidy_value = |name: &str| {
@@ -648,7 +663,6 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         tidy_clean_output,
         &mut prelude_inventory,
     );
-    let resolved = elephc::pgsql_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::zip_prelude::inject_if_used(resolved, false, false, &mut prelude_inventory);
     let resolved = elephc::sysv_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::fileinfo_prelude::inject_if_used_for_version(
@@ -757,13 +771,17 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // Mirrors `pipeline::compile`: the hash and random gates read the autoloaded program again.
     let resolved = elephc::hash_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::random_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
-    let resolved = elephc::array_edge_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::dom_html_prelude::inject_after_autoload(resolved, &mut prelude_inventory)
         .expect("autoload DOM prelude injection failed");
     let resolved =
         elephc::dom_modern_prelude::inject_if_used(resolved, php_version, false, &mut prelude_inventory);
-    let resolved = elephc::array_ucompare_prelude::inject_if_used(resolved, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`: an injected DOM surface is the `dom` extension.
+    if prelude_inventory.groups.contains_key(elephc::dom_html_prelude::GROUP)
+        || prelude_inventory.groups.contains_key(elephc::dom_modern_prelude::GROUP)
+    {
+        linked_php_surfaces.push("dom".to_string());
+    }
     let resolved = elephc::attribute_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::array_merge_prelude::inject_if_used(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: the error-handling surface (`trigger_error()`,
@@ -820,11 +838,24 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // reachable template has become an ordinary monomorphic declaration before lowering. A
     // plain `check_with_target` here would leave templates in the program and hand the backend
     // a call to a function that does not exist.
-    let (resolved, mut check_result) =
-        elephc::generics::monomorphize(resolved, |program, bounds| {
+    // Mirrors `pipeline::compile`: a diagnostic of an inlined literal eval fragment is compiled as
+    // the throw php performs when that statement runs, and the program is checked again.
+    let mut resolved = resolved;
+    let (resolved, mut check_result) = loop {
+        match elephc::generics::monomorphize_recovering(resolved, |program, bounds| {
             elephc::types::check_with_target_and_bounds(program, target(), bounds)
-        })
-        .expect("type check failed");
+        }) {
+            Ok(checked) => break checked,
+            Err((Some(mut refused), error)) => {
+                if elephc::literal_eval_inline::contain_in_program(&mut refused, &error) {
+                    resolved = refused;
+                    continue;
+                }
+                panic!("type check failed: {error:?}");
+            }
+            Err((None, error)) => panic!("type check failed: {error:?}"),
+        }
+    };
     // Mirrors `pipeline::compile`: the URI prelude keeps a wider internal `mixed` contract
     // for nullable/runtime-checked parameters, while reflection reports php-src's declared
     // `?Uri\...` types.
@@ -1073,6 +1104,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     );
     drop(codegen_phase);
     let mut runtime_features = ir_module.required_runtime_features;
+    runtime_features.heap_debug = heap_debug;
     if let Ok(output) = &generated_user_asm {
         runtime_features.handler_state |= output.handler_state;
         runtime_features.object_clone |= output.object_clone;

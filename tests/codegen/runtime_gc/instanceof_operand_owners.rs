@@ -17,6 +17,7 @@ use crate::support::*;
 /// Runtime eval retires fresh value and target operands on predicates and throwing target evaluation.
 #[test]
 fn test_instanceof_opaque_eval_temporary_operands_release_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class OpaqueInstanceOwner { public function __destruct() { echo "D|"; } }
 function throwingOpaqueInstanceTarget(): string { echo "T|"; throw new RuntimeException("target"); }
@@ -141,6 +142,7 @@ _fn_next:
 /// call; the destructor and borrowed object owner must stay balanced across three iterations.
 #[test]
 fn test_instanceof_post_eval_dynamic_class_name_target_balances_detached_strings() {
+    let _eval = with_eval();
     let source = r#"<?php
 class InstGcEvalBase { public int $value = 5; }
 class InstGcEvalChild extends InstGcEvalBase {
@@ -239,6 +241,7 @@ for ($i = 0; $i < 3; $i++) {
 /// Unwinding during target evaluation retires both fresh and detached value operands.
 #[test]
 fn test_instanceof_throwing_target_retires_owned_and_detached_value_operands() {
+    let _eval = with_eval();
     let source = r#"<?php
 class InstGcThrowValue {}
 function throwingInstGcTarget(): string { throw new RuntimeException("target"); }

@@ -206,6 +206,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.label("__rt_serializable_invalid");
     abi::load_at_offset(emitter, arg0, 8);
     abi::emit_call_label(emitter, "__rt_throw_serializable_result");
+    emitter.instruction(if emitter.target.arch == Arch::X86_64 { "ud2" } else { "brk #0" }); // the throw never returns; trap instead of falling into the next helper
 }
 
 /// Loads a dense class-indexed table entry into the secondary scratch register.

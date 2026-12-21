@@ -47,6 +47,7 @@ echo $throwCopy->value, '|';
 /// Eval staging stays invisible after parameter unset while live PHP aliases still preserve sharing.
 #[test]
 fn test_eval_native_reference_parameter_leases_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class EvalNativeParameterLeaseProbe { public mixed $value = 'before'; }
 function copyWithEvalNativeLease(mixed &$value, EvalNativeParameterLeaseProbe $object, bool $detach): EvalNativeParameterLeaseProbe {

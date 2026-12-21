@@ -539,6 +539,11 @@ pub(crate) fn lower_array_reverse(ctx: &mut FunctionContext<'_>, inst: &Instruct
     if ctx.value_php_type(array)?.codegen_repr() == PhpType::Mixed {
         return super::boxed_reverse::lower_boxed_array_reverse(ctx, inst, array);
     }
+    // A miss-read leaves the null-container sentinel in a variable typed as the hash shape; php
+    // answers a TypeError for a null receiver instead of walking the sentinel header.
+    if matches!(ctx.value_php_type(array)?.codegen_repr(), PhpType::AssocArray { .. }) {
+        super::boxed_mutation::require_non_null_hash_receiver(ctx, array, "array_reverse")?;
+    }
     // Every concrete source, hash included, takes the arms below: a hash reverses with its keys
     // and `false` renumbers them (`emit_array_reverse_reindexed`), whatever its value type, and a
     // non-literal flag is decided at run time. That covers the boxed Mixed-value hash too.

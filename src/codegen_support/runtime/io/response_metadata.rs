@@ -58,6 +58,7 @@ pub(super) fn emit_header(emitter: &mut Emitter, web: bool) {
         emitter.label("__rt_mbstring_header_fatal");
         emitter.instruction("sub rsp, 8");                                      // align the C stack after restoring native caller linkage
         emitter.bl_c("exit");
+        emitter.instruction("ud2");                                             // exit never returns; trap instead of falling into the next helper
         emitter.label_global("__rt_mbstring_output_header");
         emitter.instruction("mov rdi, rsi");                                    // discard metadata context and select the borrowed header pointer
         emitter.instruction("mov rsi, rdx");                                    // retain the exact header length

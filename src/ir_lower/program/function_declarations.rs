@@ -460,7 +460,9 @@ mod tests {
         }
     }
 
-    /// Distinct physical locations and files are retained for the ordinary redeclaration checks.
+    /// Distinct physical locations and files are not merged by origin, yet one php function name
+    /// still owns exactly one entry symbol (`lowered_names`): a second body for the same name
+    /// would define `_fn_<name>` twice and fail the assembler, so the first body is kept.
     #[test]
     fn conditional_once_dedup_does_not_merge_distinct_declarations() {
         let target = Target::parse("linux-x86_64").unwrap();
@@ -474,11 +476,12 @@ mod tests {
             module.source_paths.insert(17, if same_file { "/fixture/first.php" } else { "/fixture/second.php" }.into());
             lower_function_declarations(&[first, second], &mut module, &checked,
                 &HashMap::default(), &HashMap::default());
-            assert_eq!(module.functions.len(), 2, "distinct origins must not be silently discarded");
+            assert_eq!(module.functions.len(), 1, "one entry symbol per function name, first body kept");
         }
     }
 
-    /// Origin-free and synthetic nodes never acquire a guessed physical declaration identity.
+    /// Origin-free and synthetic nodes never acquire a guessed physical declaration identity;
+    /// the single-entry-symbol rule (`lowered_names`) still keeps one body per function name.
     #[test]
     fn conditional_once_dedup_keeps_synthetic_and_unknown_origins() {
         let target = Target::parse("linux-x86_64").unwrap();
@@ -491,7 +494,7 @@ mod tests {
             }
             lower_function_declarations(&[first.clone(), first], &mut module, &checked,
                 &HashMap::default(), &HashMap::default());
-            assert_eq!(module.functions.len(), 2);
+            assert_eq!(module.functions.len(), 1);
         }
     }
 }

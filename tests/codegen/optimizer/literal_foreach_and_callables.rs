@@ -77,34 +77,21 @@ foreach (['08' => 'ReflectionFunction', '8' => 'ReflectionClass'] as $k => $v) {
 /// Verifies a body that mutates the loop variable through a by-reference parameter is left as
 /// a runtime loop instead of substituting a stale literal.
 ///
-/// The rejected loop then reaches the checker's existing refusal of a dynamically named
-/// Reflection constructor, so the fixture asserts that compile-time diagnostic. The important
-/// part is that the compiler no longer accepts the program and silently prints a stale value.
+/// `php -n` prints `ReflectionClass:ReflectionClass`: the by-reference write replaces the loop
+/// value before the dynamically named `ReflectionClass` is built, so an unrolled loop would print
+/// the stale `ReflectionFunction`.
 #[test]
 fn test_literal_foreach_by_reference_mutation_is_not_unrolled() {
-    let result = std::panic::catch_unwind(|| {
-        compile_and_run(
-            r#"<?php
+    let out = compile_and_run(
+        r#"<?php
 function mutate(&$value) { $value = 'ReflectionClass'; }
 foreach (['ReflectionFunction'] as $value) {
     mutate($value);
     echo $value, ':', (new ReflectionClass($value))->getName(), "\n";
 }
 "#,
-        );
-    });
-    let payload = result.expect_err("a loop variable written by reference must not be unrolled");
-    let message = payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
-        .unwrap_or_else(|| "<non-string panic>".to_string());
-    assert!(
-        message.contains("ReflectionClass::__construct()")
-            && (message.contains("string literal class name")
-                || message.contains("must be a string class name")),
-        "got: {message}"
     );
+    assert_eq!(out, "ReflectionClass:ReflectionClass\n");
 }
 
 /// Verifies a user function reached through a dynamic callable accepts surplus positional

@@ -122,6 +122,7 @@ $s = str_repeat("x", 3 * 1024 * 1024);
 /// blank line, the limit and exit status match.
 #[test]
 fn test_memory_exhausted_fatal_inside_eval_reports_the_same_way() {
+    let _eval = with_eval();
     let source = r#"<?php
 echo "before\n";
 $code = $argc > 0 ? '$s = str_repeat("x", 3 * 1024 * 1024); echo "after\n";' : '';

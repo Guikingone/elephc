@@ -122,6 +122,7 @@ if ($argc < 0) {
 /// Opaque eval keeps raw Mixed-element array references writable after logical widening.
 #[test]
 fn test_native_reference_array_mutations_after_opaque_eval_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 function nativeRawArrayMutation(array<mixed> &$items, string $code): void {
     eval($code); $items[] = 1; $items[1] = 2;
@@ -155,6 +156,7 @@ echo $items[0]['key'], ':', $items[0][0], ':', count($items[0]);
 /// (`unset_local` + `zero_local_slot`) must retire that owner instead of zeroing it away.
 #[test]
 fn test_foreach_by_ref_value_slot_after_eval_writeback_is_heap_clean() {
+    let _eval = with_eval();
     let source = r#"<?php
 function f(array<mixed> &$items, string $code): void {
     eval($code);
@@ -197,6 +199,7 @@ echo $text, ':', $alias;
 /// Unset ends the caller binding while subsequent offset writes update only the new local value.
 #[test]
 fn test_native_reference_detached_offset_writes_preserve_frame_layout_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 function nativeDetachedConcreteString(string &$text): void {
     unset($text); $text = 'ab'; $text[0] = 'Z';
@@ -234,6 +237,7 @@ $number = 41; nativeDetachedInteger($number, $code); echo $number;
 /// alias read back "" after a by-reference call detached the callee's local.
 #[test]
 fn test_top_level_reference_alias_survives_eval_in_a_declared_function() {
+    let _eval = with_eval();
     let source = r#"<?php
 function runCode(string $code): void { eval($code); }
 function detach(string &$text): void { unset($text); }

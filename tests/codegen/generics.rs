@@ -934,10 +934,10 @@ fn test_catch_discriminates_between_instantiations() {
     assert_eq!(out, "right:Err<string>");
 }
 
-/// `@template` on a CLASS reaches the same monomorphic instantiations native `class Box<T>`
-/// does, and the file it is written in is still valid PHP. `--report-generics` shows the two
-/// classes the one annotated declaration produced, while `get_class` reports the written name
-/// for both, as php-src does.
+/// `@template` on a CLASS is a PHPDoc overlay, not a monomorphized template: one class with its
+/// native types serves every use (type erasure, as php itself runs the file), and the file it is
+/// written in is still valid PHP. `--report-generics` therefore lists no instantiation for it,
+/// and `get_class` reports the written name for every object.
 #[test]
 fn test_docblock_template_on_a_class() {
     let source = concat!(
@@ -960,7 +960,8 @@ fn test_docblock_template_on_a_class() {
     );
     assert_eq!(compile_and_run(source), "42hi|Box|Box");
     let report = compile_cli_file_with_flags_capturing_stderr(source, &["--report-generics"]);
-    assert!(report.contains("[Box<int>, Box<string>]"), "{report}");
+    assert!(report.contains("generics: 0 instantiations across 0 templates"), "{report}");
+    assert!(!report.contains("Box<int>"), "{report}");
 }
 
 /// A member annotation that mentions no type parameter is an ordinary PHPStan annotation and

@@ -24,6 +24,22 @@ echo PCRE_VERSION, '|', PCRE_VERSION_MAJOR, '.', PCRE_VERSION_MINOR, "\n";
     assert_eq!(out, "01234561\n10.47 2025-10-21|10.47\n");
 }
 
+/// A JIT stack overflow on a deeply nested subject is `PREG_JIT_STACKLIMIT_ERROR` (6) on every
+/// helper, as php records it (`php -n`: false and 6), not the internal error 1.
+#[test]
+fn test_preg_jit_stack_limit_is_error_six() {
+    let out = compile_and_run_with_regex(r#"<?php
+$subject = str_repeat('ab', 200000);
+var_dump(preg_match('/^(a|b)*$/', $subject), preg_last_error());
+var_dump(preg_match_all('/^(a|b)*$/', $subject), preg_last_error(), preg_last_error_msg());
+var_dump(preg_match('/^ab$/', 'ab'), preg_last_error());
+"#);
+    assert_eq!(
+        out,
+        "bool(false)\nint(6)\nbool(false)\nint(6)\nstring(25) \"JIT stack limit exhausted\"\nint(1)\nint(0)\n"
+    );
+}
+
 /// Every call resets the error state; invalid patterns and malformed UTF-8 set it.
 #[test]
 fn test_preg_last_error_tracks_each_call() {
@@ -159,6 +175,7 @@ var_dump(preg_match('/b/', 'a', $none), $none, preg_last_error());
 /// string casts, with `PREG_GREP_INVERT` and keys preserved.
 #[test]
 fn test_preg_grep_matches_php_string_conversions() {
+    let _eval = with_eval();
     let source = r#"class S { public $v; public function __construct($v) { $this->v = $v; } public function __toString(): string { echo "toString({$this->v})|"; return $this->v; } }
 class P {}
 function keys($found) { foreach ($found as $key => $value) { echo $key, ','; } echo "\n"; }
@@ -191,6 +208,7 @@ Error: Object of class P could not be converted to string\n\
 /// entry temporaries, so catching and retrying leaks nothing, in compiled code and in eval.
 #[test]
 fn test_preg_grep_throwing_to_string_heap_clean() {
+    let _eval = with_eval();
     let source = r#"class T { public function __toString(): string { throw new Exception('no'); } }
 class U { public function __toString(): string { return 'ua'; } }
 $items = ['a', 'k' => 'ab', 2 => new U(), 3 => new T(), 4 => 'b'];
@@ -281,8 +299,9 @@ eval($source);
 
 /// Fixture: each PCRE2 match-error category reports php-src's code, on every helper: the depth
 /// limit is `PREG_RECURSION_LIMIT_ERROR`, the heap limit `PREG_INTERNAL_ERROR` and the match
-/// limit `PREG_BACKTRACK_LIMIT_ERROR` (PHP 8.5 with `pcre.jit=0`; the managed PCRE2 has no JIT).
-const PCRE2_ERROR_CATEGORIES: &str = r#"$depth = '/(*NO_START_OPT)(*LIMIT_DEPTH=10)(a|b)*c/';
+/// limit `PREG_BACKTRACK_LIMIT_ERROR` (PHP 8.5; the fixture pins `pcre.jit=0` because the JIT ignores the pattern-level depth limit).
+const PCRE2_ERROR_CATEGORIES: &str = r#"ini_set('pcre.jit', '0');
+$depth = '/(*NO_START_OPT)(*LIMIT_DEPTH=10)(a|b)*c/';
 $s = str_repeat('a', 50) . 'b';
 echo json_encode([preg_match($depth, $s), preg_last_error()]);
 echo json_encode([preg_match($depth, $s, $m), $m, preg_last_error()]);
@@ -320,6 +339,7 @@ var_dump(preg_match_all("/./u", "\xff", $all), preg_last_error());
 /// `eval()`, share one compile: every opaque eval lowers the whole builtin catalog.
 #[test]
 fn test_preg_errors_compiled_and_eval_bundle() {
+    let _eval = with_eval();
     let split_rest = r#""aaaaaaaaaaaaaaaaaaaaaaaab""#;
     let split_expected = format!("[\"x\",{split_rest}]0\n[\"x\",{split_rest}]0\nbool(false)\n2\n");
     let nested_expected = "string(3) \"xBx\"\n4\nstring(3) \"zNz\"\n4\nNULL\n4\nstring(2) \"bB\"\n4\n";
@@ -380,6 +400,7 @@ echo preg_last_error(), "\n";
 /// code and eval agree.
 #[test]
 fn test_preg_grep_nested_to_string_error_keeps_scanning() {
+    let _eval = with_eval();
     let compiled = compile_and_run_with_regex(&format!("<?php\n{GREP_NESTED_TO_STRING_ERROR}"));
     assert_eq!(compiled, "[{},\"x\"]\n4\n");
     let eval = compile_and_run_with_regex(&opaque_eval(GREP_NESTED_TO_STRING_ERROR));
@@ -389,6 +410,7 @@ fn test_preg_grep_nested_to_string_error_keeps_scanning() {
 /// Legacy PCRE modifiers are accepted as no-ops through both eval pattern parsers.
 #[test]
 fn test_preg_eval_legacy_modifiers_are_noops() {
+    let _eval = with_eval();
     let source = opaque_eval(r#"
         echo "eval|";
         echo preg_match('/a/S', 'a'), preg_match('/a/X', 'a');
@@ -406,6 +428,7 @@ fn test_preg_eval_legacy_modifiers_are_noops() {
 /// `preg_grep()` neither returns `false` nor stops the program with a runtime error.
 #[test]
 fn test_preg_grep_eval_modifier_d_runs_like_php() {
+    let _eval = with_eval();
     let out = compile_and_run_capture_with_regex(&opaque_eval("echo 'before|'; echo count(preg_grep('/^a$/D', ['a'])), '|'; echo 'after';"));
     assert!(out.success, "{}", out.stderr);
     assert_eq!(out.stdout, "before|1|after");
@@ -445,6 +468,7 @@ echo json_encode(preg_grep('/x/', [new {prefix}Bad(), new {prefix}Good(), 'y']))
 /// and eval agree. The 8.5 cases live in the 8.5 bundle.
 #[test]
 fn test_preg_grep_php_8_6_bundle() {
+    let _eval = with_eval();
     let match_error = "false4\n[\"a\"]0\n";
     let sources = [
         format!("<?php\n{GREP_MATCH_ERROR}"),

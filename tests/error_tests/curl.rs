@@ -80,11 +80,11 @@ fn curl_init_coerces_a_non_string_url_in_weak_mode() {
 }
 
 /// An array is not coercible to the nullable `?string` URL: php throws a `TypeError` at run time
-/// (`php -n`: `curl_init(): Argument #1 ($url) must be of type ?string, array given`), and the
-/// checker keeps refusing the program at compile time.
+/// (`php -n`: `curl_init(): Argument #1 ($url) must be of type ?string, array given`), so the
+/// program compiles.
 #[test]
 fn curl_init_rejects_a_non_string_url() {
-    expect_curl_error("<?php $ch = curl_init([]);", "curl_init");
+    expect_curl_compiles("<?php $ch = curl_init([]);");
 }
 
 /// `curl_setopt()`'s first parameter is typed `CurlHandle`, so passing an int is a `TypeError`
@@ -191,10 +191,9 @@ fn curl_share_setopt_rejects_wrong_arity() {
 /// `TypeError` when the call runs, as for the easy/multi surfaces.
 #[test]
 fn curl_share_functions_reject_a_non_handle() {
-    // `curl_share_setopt()` takes `mixed` and raises the TypeError at runtime (see
-    // `tests/codegen/curl/php_src_behaviour.rs`); the readers stay compile-time typed.
-    expect_curl_error(r#"<?php curl_share_errno(42);"#, "CurlShareHandle");
-    expect_curl_error(r#"<?php curl_share_close([]);"#, "CurlShareHandle");
+    // php raises the TypeError when the call runs (see `tests/codegen/curl/php_src_behaviour.rs`).
+    expect_curl_compiles(r#"<?php curl_share_errno(42);"#);
+    expect_curl_compiles(r#"<?php curl_share_close([]);"#);
 }
 
 /// `curl_share_setopt()` takes `mixed` in main, and php binds the handle when the call RUNS, so a

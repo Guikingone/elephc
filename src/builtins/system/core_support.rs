@@ -175,6 +175,11 @@ pub fn lower_core_builtin(
                 "register_shutdown_function() needs its callback as a positional or named argument, not from an unpacked array",
             ));
         }
+        CoreBuiltinOp::HeaderRegisterCallback => {
+            return Err(BuiltinLoweringError::new(
+                "header_register_callback() needs its callback as a positional or named argument, not from an unpacked array",
+            ));
+        }
         CoreBuiltinOp::RegisterTickFunction => {
             return Err(BuiltinLoweringError::new(
                 "register_tick_function() needs its callback as a positional or named argument, not from an unpacked array",

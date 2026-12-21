@@ -11,7 +11,7 @@
 mod binding_decision_ambiguity;
 mod identity_gate;
 #[cfg(test)]
-pub(crate) use identity_gate::{force_on_this_thread, GATE_COMPARISONS};
+pub(crate) use identity_gate::{force_off_this_thread, force_on_this_thread, GATE_COMPARISONS};
 mod builtin_enums;
 mod builtin_interfaces;
 pub(crate) mod core_attributes;
@@ -120,7 +120,7 @@ use crate::types::{
 pub use inference::{infer_expr_type_syntactic, infer_return_type_syntactic};
 pub(crate) use functions::call_validation::is_call_result_argument;
 pub(crate) use loop_storage::{loop_assigned_local_names, loop_null_assigned_local_names};
-pub(crate) use local_values::possibly_missing_read_key;
+pub(crate) use local_values::{array_push_flow_name, possibly_missing_read_key};
 pub(crate) use inference::closure_body_uses_this;
 pub(crate) use type_compat::{set_program_evaluates_code, take_ref_param_demotions};
 pub(crate) use inference::php_declared_type_spelling;
@@ -799,6 +799,15 @@ pub(crate) struct Checker {
     /// What each free function's walks consulted from the guard seed and the exception summaries,
     /// merged over every walk of the body, keyed by function name.
     function_probes: crate::fast_hash::FastMap<String, crate::optimize::BodyProbes>,
+    /// The parameter types each function's latest body walk started from.
+    last_function_walk_params: crate::fast_hash::FastMap<String, Vec<(String, PhpType)>>,
+    /// Functions whose latest body walk ran before the first method fixpoint, so against a class
+    /// table that was not settled; the warm restart walks them again against `early_classes`.
+    function_walked_early: HashSet<String>,
+    /// The class table as the first method fixpoint found it (kept only by a warm restart).
+    early_classes: Option<crate::fast_hash::FastMap<String, ClassInfo>>,
+    /// Whether the first method fixpoint has started.
+    methods_started: bool,
     /// What the top-level walks consulted, merged over every walk.
     top_level_probes: crate::optimize::BodyProbes,
     /// Function exits waiting for the active try statements' finally blocks.
@@ -1458,6 +1467,8 @@ pub(crate) struct Checker {
     /// Whether this pass opened a `try` region, the only place callee exception summaries
     /// change the checker's flow (see `driver::check_types_impl`).
     pub entered_exception_region: bool,
+    /// Whether this pass grows the guard seed in place (`driver::warm_restart`).
+    pub warm_seed_restart: bool,
     /// The warnings that BELONG to a local-binding decision, keyed by that decision's
     /// `(span, local name)` instead of being pushed straight into `warnings`.
     ///
@@ -2624,7 +2635,7 @@ fn check_types_on_compiler_stack(
     if identity_gate::enabled() {
         let reference = check_types_with_strategy(
             program, target, options, generics, driver::RestartStrategy::FullRestart);
-        identity_gate::assert_identical(&result, &reference);
+        identity_gate::assert_identical(&result, &reference, program);
     }
     result
 }

@@ -16,6 +16,8 @@ use crate::codegen_support::RuntimeFeatures;
 
 /// Emits helpers for managed values and their container or object abstractions.
 pub(super) fn emit_managed_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
+    // -- the refcount helpers carry heap-debug validation only in `--heap-debug` builds --
+    emitter.heap_debug_checks = features.heap_debug;
     // Array runtime functions
     arrays::emit_heap_alloc(emitter);
     arrays::emit_heap_grow_tail(emitter);
@@ -70,6 +72,7 @@ pub(super) fn emit_managed_runtime(emitter: &mut Emitter, features: RuntimeFeatu
     arrays::emit_sort_str(emitter, false);
     arrays::emit_sort_str(emitter, true);
     arrays::emit_hash_bytes(emitter);
+    arrays::emit_hash_seed_init(emitter);
     arrays::emit_hash_key_hash(emitter);
     arrays::emit_hash_key_eq(emitter);
     arrays::emit_hash_normalize_key(emitter);
@@ -366,6 +369,7 @@ arrays::emit_hash_sort_require_scalars(emitter);
     compare::emit_compare_stack_error(emitter);
     compare::emit_mixed_array_loose_eq(emitter);
     compare::emit_obj_loose_eq(emitter);
+    compare::emit_callable_loose_eq(emitter);
     compare::emit_php_compare(emitter);
     arrays::emit_min_max_mixed(emitter);
     arrays::emit_min_max_str(emitter);

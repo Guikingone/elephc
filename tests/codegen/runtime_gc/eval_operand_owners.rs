@@ -14,6 +14,7 @@ use crate::support::*;
 /// Shared-runtime builtin inputs have one call lease, including nested calls and overwritten locals.
 #[test]
 fn test_core_eval_shared_runtime_builtins_retire_argument_owners() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function sharedRuntimeOperandOwners(string $source): void { eval($source); }
 $source = '$key = "held";
@@ -35,6 +36,7 @@ unset($source);
 /// Eval Reflection public names retire with their metadata owners, including explicit removal.
 #[test]
 fn test_eval_reflection_parameter_public_name_releases_string_owner() {
+    let _eval = with_eval();
     let runs = compile_and_run_with_heap_debug_per_argv(r#"<?php
 $removeName = $argc > 1;
 eval($argc > 0 ? 'function eval_parameter_owner_target(string $argument) {}
@@ -73,6 +75,7 @@ fn eval_operand_owner_live_blocks(stderr: &str) -> usize {
 /// Mixed Throwable boxes do not add leaks beyond eval-registered metadata.
 #[test]
 fn test_eval_declared_mixed_throw_transfers_boxed_owners() {
+    let _eval = with_eval();
     let baseline = compile_and_run_with_heap_debug(r#"<?php
 eval('class EvalMixedThrowOwner extends RuntimeException {}');
 for ($i = 0; $i < 3; $i++) {
@@ -108,6 +111,7 @@ for ($i = 0; $i < 3; $i++) {
 /// Invalid Mixed throws release scalar and non-Throwable object boxes before distinct PHP Errors.
 #[test]
 fn test_eval_mixed_throw_failure_releases_scalar_and_plain_object_boxes() {
+    let _eval = with_eval();
     let baseline = compile_and_run_with_heap_debug(r#"<?php
 for ($i = 0; $i < 3; $i++) {
     eval('$scalar = 42; $plain_object = new stdClass();');
@@ -142,6 +146,7 @@ for ($i = 0; $i < 3; $i++) {
 /// Reversing borrowed, temporary and nested eval strings allocates only the returned value.
 #[test]
 fn test_core_eval_strrev_borrows_input_bytes_without_leaking_cast_copies() {
+    let _eval = with_eval();
     let source = r#"<?php
 function evalReverseStringOwners(string $source): void { eval($source); }
 $source = '$text = "owned";
@@ -166,6 +171,7 @@ unset($source);
 /// Positional strlen releases extracted strings and agrees with named and callable argument owners.
 #[test]
 fn test_core_eval_strlen_releases_extracted_and_callable_string_arguments() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function evalStringLengthOwners(string $source): void { eval($source); }
 $source = 'echo strlen(["key" => str_repeat("x", 48)]["key"]), ":";
@@ -184,6 +190,7 @@ unset($source);
 /// Nested eval owns copied source bytes independently of temporaries or source-variable replacement.
 #[test]
 fn test_core_nested_eval_releases_source_operands_before_scope_mutation() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nestedEvalSourceOwners(string $source): void { eval($source); }
 $source = 'echo eval("return 17;"), ":";
@@ -202,6 +209,7 @@ unset($source);
 /// Returning an eval-local cell across a native function boundary outlives eval scope teardown.
 #[test]
 fn test_core_eval_returned_local_survives_native_scope_teardown() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function returnEvalLocalOwner(string $source): mixed { return eval($source); }
 $source = '$value = str_repeat("x", 48); return $value; // ' . $argc;
@@ -220,6 +228,7 @@ unset($source);
 /// Immediate array indexing releases temporary containers while keeping extracted payloads alive.
 #[test]
 fn test_core_eval_array_read_releases_temporary_container_and_index() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function evalArrayReadOwners(string $source): void { eval($source); }
 $source = 'echo strlen(["key" => str_repeat("x", 48)]["key"]), ":";
@@ -242,6 +251,7 @@ unset($source);
 /// fetched element allocated for every visited position.
 #[test]
 fn test_core_eval_count_releases_owned_operands_and_recursive_reads() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function evalCountOperandOwners(string $source): void { eval($source); }
 $source = '$table = ["items" => [4, 5], "name" => "seeded"];
@@ -261,6 +271,7 @@ unset($source);
 /// A later count operand can throw without stranding an earlier temporary Countable object.
 #[test]
 fn test_core_eval_count_retires_countable_operands_on_success_and_argument_throw() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function evalCountableOwners(string $source): void { eval($source); }
 $source = 'class CountedOperand implements Countable {
@@ -282,6 +293,7 @@ unset($source);
 /// A finally unset cannot invalidate the eval return consumed after native scope teardown.
 #[test]
 fn test_core_eval_returned_local_survives_finally_unset() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function returnEvalFinallyOwner(string $source): mixed { return eval($source); }
 $source = '$value = str_repeat("x", 48);
@@ -322,6 +334,7 @@ unset($value);
 /// Eval replacements, unchanged snapshots and missing entries balance native parameter owners.
 #[test]
 fn test_core_eval_local_reload_balances_replaced_and_missing_parameters() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function reloadLocalOwners(string $source, mixed $value, string $text): void {
     eval($source);
@@ -348,6 +361,7 @@ unset($source, $value, $text);
 /// Literal and opaque eval share the active array parameter shadow without exposing its internal name.
 #[test]
 fn test_core_eval_array_parameter_shadow_is_the_visible_php_binding() {
+    let _eval = with_eval();
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 function inspectArrayShadowOwners(array $items, string $source): void {
     $items[0] = "native";
@@ -375,6 +389,7 @@ unset($items, $source);
 /// Independent scope snapshots protect aliased native reference cells during sequential reload.
 #[test]
 fn test_core_eval_local_reload_keeps_aliased_reference_payloads_alive() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function reloadAliasedOwners(mixed &$first, mixed &$second, string $source): void {
     eval($source);
@@ -434,6 +449,7 @@ echo $payload;
 /// Repeated native dispatch retires omitted defaults and newly coerced argument cells.
 #[test]
 fn test_core_eval_native_function_defaults_and_coercions_are_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nativeBinderDefaults(int $number, string $text = "default-value"): int {
     return $number + strlen($text);
@@ -450,6 +466,7 @@ unset($source);
 /// Raw and boxed reference arguments release their invoker markers after publishing changes.
 #[test]
 fn test_core_eval_native_function_reference_markers_are_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nativeBinderReference(string &$text): void { $text .= "!"; }
 function nativeBinderMixedReference(mixed &$value): void { $value = "replaced"; }
@@ -475,6 +492,7 @@ unset($source);
 /// free would also have to skip `.rodata`. The write-back publishes through the marker each loop.
 #[test]
 fn test_core_eval_native_typed_variadic_reference_writeback_is_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nativeBinderTypedVariadic(string &...$items): void { $items[0] = $items[0] . "!"; }
 $source = '
@@ -499,6 +517,7 @@ unset($source);
 /// Scalar by-reference variadics expose a full two-word marker slot to compiled element writes.
 #[test]
 fn test_core_eval_native_scalar_variadic_reference_slots_are_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nativeBinderIntVariadic(int &...$items): void { $items[0] = 7; }
 function nativeBinderFloatVariadic(float &...$items): void { $items[0] = 2.5; }
@@ -524,6 +543,7 @@ eval($source); unset($source);
 /// heap occupant it replaces (issue #1289 review).
 #[test]
 fn test_core_eval_native_iterable_variadic_reference_writeback_is_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nativeBinderIterableVariadic(iterable &...$items): void { $items[0] = [1, 2, 3]; }
 $source = '
@@ -551,6 +571,7 @@ unset($source);
 /// Top-level eval replaces initial process-global boxes without leaking them or stealing local owners.
 #[test]
 fn test_core_eval_top_level_process_globals_retire_initial_storage() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $argc += 7;
 $source = 'echo count($argv) + 7 === $argc ? "ready|" : "bad|"; // ' . $argc;
@@ -567,6 +588,7 @@ echo "done";
 /// Changed globals retire old owners while unchanged reloads preserve the existing value.
 #[test]
 fn test_core_eval_global_reload_balances_replacements_and_identical_cells() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 $payload = "";
 function seedReloadGlobal(): void { global $payload; $payload = str_repeat("a", 48); }
@@ -588,6 +610,7 @@ unset($source);
 /// Native and opaque-eval globals share boxed process arguments and release their implicit owners.
 #[test]
 fn test_core_eval_process_argument_globals_have_balanced_ownership() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function inspectNativeProcessGlobals(): void {
     global $argc, $argv;
@@ -623,6 +646,7 @@ unset($before, $copy);
 /// Repeated eval calls retire their source conversions and both null and string results.
 #[test]
 fn test_core_opaque_eval_discarded_results_and_source_buffers_are_heap_clean() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function discardOwnedEvalResult(string $source): void { eval($source); }
 $source = 'return null; // ' . $argc;
@@ -640,6 +664,7 @@ echo "ok";
 /// Source-buffer roots survive a throwing eval and retire when its native caller unwinds.
 #[test]
 fn test_core_opaque_eval_source_buffers_are_released_on_exception_escape() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function throwOwnedEvalSource(string $source): void { eval($source); }
 $source = 'throw new RuntimeException("stop"); // ' . $argc;

@@ -1512,10 +1512,25 @@ fn compound_operator(op: &BinOp) -> &'static str {
 /// Every token of such a string carries the string's position, so every operand of the chain
 /// does too; two operands written in source never share one. The leading empty literal the lexer
 /// inserts is dropped.
+///
+/// A part written as `{$expr}` keeps the span of its own tokens, so it may differ; the literal
+/// parts then still all carry the string's position, which two literals written in source never
+/// do, so two or more literals sharing it identify the string.
 fn interpolated_parts(expr: &Expr) -> Option<Vec<&Expr>> {
     let mut parts = Vec::new();
     collect_concat(expr, &mut parts);
-    if parts.len() < 2 || parts.iter().any(|part| part.span != expr.span) {
+    if parts.len() < 2 {
+        return None;
+    }
+    let every_part_shares = parts.iter().all(|part| same_start(part.span, expr.span));
+    let literals_share = {
+        let literals: Vec<&&Expr> = parts
+            .iter()
+            .filter(|part| matches!(part.kind, ExprKind::StringLiteral(_)))
+            .collect();
+        literals.len() >= 2 && literals.iter().all(|part| same_start(part.span, expr.span))
+    };
+    if !every_part_shares && !literals_share {
         return None;
     }
     if matches!(&parts[0].kind, ExprKind::StringLiteral(value) if value.is_empty()) {
@@ -1524,10 +1539,16 @@ fn interpolated_parts(expr: &Expr) -> Option<Vec<&Expr>> {
     Some(parts)
 }
 
+/// Whether two spans begin at the same source position. A span also records where its node
+/// ends, which differs between a concatenation and the operands it was built from.
+fn same_start(a: Span, b: Span) -> bool {
+    a.line == b.line && a.col == b.col
+}
+
 /// Flattens a left-leaning concatenation into its operands, in order.
 fn collect_concat<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
     match &expr.kind {
-        ExprKind::BinaryOp { left, op: BinOp::Concat, right } if left.span == expr.span => {
+        ExprKind::BinaryOp { left, op: BinOp::Concat, right } if same_start(left.span, expr.span) => {
             collect_concat(left, parts);
             parts.push(right);
         }

@@ -259,7 +259,9 @@ fn callable_captures(func: &Function) -> HashMap<ValueId, Vec<ValueId>> {
         let mut changed = false;
         for inst in &func.instructions {
             match inst.op {
-                Op::FirstClassCallableNew => {
+                // The three descriptor producers a static callback binding walks back to
+                // (`static_callback_name_operand`) all keep their receiver operands alive.
+                Op::FirstClassCallableNew | Op::CallableValueNew | Op::CallableArrayNew => {
                     if let (Some(result), false) = (inst.result, inst.operands.is_empty()) {
                         changed |= merge(captures.entry(result).or_default(), &inst.operands);
                     }

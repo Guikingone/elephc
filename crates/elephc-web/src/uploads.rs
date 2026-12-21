@@ -276,11 +276,35 @@ pub(crate) fn files_key(form_name: &str, attribute: &str) -> String {
     }
 }
 
+/// Name prefix of every spooled upload file (followed by the creating pid and `_`).
+const SPOOL_PREFIX: &str = "elephc_up";
+
+/// Removes the spooled upload files left behind by process `pid`, which is gone.
+///
+/// Called by the master when it reaps a worker: a worker killed mid-request never ran its
+/// handler-return cleanup, and nothing else sweeps the system temporary directory.
+pub(crate) fn sweep_spool_of(pid: libc::pid_t) {
+    sweep_spool_in(&std::env::temp_dir(), pid);
+}
+
+/// Removes `<SPOOL_PREFIX><pid>_*` entries of `dir`.
+fn sweep_spool_in(dir: &std::path::Path, pid: libc::pid_t) {
+    let wanted = format!("{SPOOL_PREFIX}{pid}_");
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&wanted) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Writes `content` to a fresh `0600` file in the system temporary directory and returns
 /// its path, or the `UPLOAD_ERR_*` code for the failure.
 pub(crate) fn spool_to_temp_file(content: &[u8]) -> Result<CString, u8> {
     let mut template = std::env::temp_dir().as_os_str().as_bytes().to_vec();
-    template.extend_from_slice(b"/elephc_upXXXXXX\0");
+    // The creating process id is part of the name so the master can sweep what a worker that
+    // died mid-request (a fatal, the execution-time kill) never got to remove.
+    template.extend_from_slice(format!("/{SPOOL_PREFIX}{}_XXXXXX\0", std::process::id()).as_bytes());
     // SAFETY: `template` is a writable NUL-terminated buffer, as mkstemp requires.
     let fd = unsafe { libc::mkstemp(template.as_mut_ptr().cast()) };
     if fd < 0 {
@@ -310,6 +334,21 @@ pub(crate) fn remove_files(paths: &[CString]) {
 
 #[cfg(test)]
 mod tests {
+    /// Regression (L2): sweeping a dead pid removes only that pid's spool files.
+    #[test]
+    fn sweep_removes_only_the_dead_workers_spool() {
+        let dir = std::env::temp_dir().join(format!("elephc_sweep_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["elephc_up4242_abc123", "elephc_up42420_abc123", "elephc_up4242_zzzzzz", "other"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        sweep_spool_in(&dir, 4242);
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["elephc_up42420_abc123", "other"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     /// A spool double that records every accepted file and names it by index.

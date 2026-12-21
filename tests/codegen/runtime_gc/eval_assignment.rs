@@ -23,6 +23,7 @@ use crate::support::*;
 /// owner goes away. PHP outputs "adbdpdqd".
 #[test]
 fn test_eval_assignment_conditions_release_owned_values_and_preserve_aliases() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             ("main.php", r#"<?php
@@ -61,6 +62,7 @@ unset($array);
 /// object nested in an appended array literal. PHP outputs "dabddc".
 #[test]
 fn test_eval_array_append_releases_owned_values_and_preserves_borrowed_values() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             ("main.php", "<?php $file = 'runtime'; include __DIR__ . '/' . $file . '.php';"),
@@ -93,6 +95,7 @@ echo 'c';
 /// four inner arrays leaks no more than building one.
 #[test]
 fn test_eval_indexed_array_literal_releases_generated_keys() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 eval('if ($many) { $array = [[1, 2], [3, 4], [5, 6], [7, 8]]; } else { $array = [[1, 2]]; } unset($array);');
@@ -104,6 +107,7 @@ echo 'ok';
 /// accumulate string copies: four reassignments leak no more than one.
 #[test]
 fn test_eval_string_bytes_metadata_reads_do_not_accumulate_copies() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 $reflection = new ReflectionClass('stdClass');
@@ -116,6 +120,7 @@ echo 'ok';
 /// frees the placeholder cell the fetch creates: four such assignments leak no more than one.
 #[test]
 fn test_eval_assignment_to_absent_locals_releases_fetch_placeholders() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 eval('function assignAbsentLocals(bool $many): void { if ($many) { if ($a = 1) {} if ($b = 2) {} if ($c = 3) {} if ($d = 4) {} } else { if ($a = 1) {} } } assignAbsentLocals($many);');
@@ -127,6 +132,7 @@ echo 'ok';
 /// cells of the destructuring pattern: four destructurings leak no more than one.
 #[test]
 fn test_eval_destructuring_releases_literal_key_cells() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 eval('function destructureValues(bool $many): void { $source = [10, 20]; if ($many) { [$a, $b] = $source; [$a, $b] = $source; [$a, $b] = $source; [$a, $b] = $source; } else { [$a, $b] = $source; } } destructureValues($many);');
@@ -137,6 +143,7 @@ echo 'ok';
 /// Repeated native calls must not retain another owner for each global transfer.
 #[test]
 fn test_eval_native_global_transfers_do_not_accumulate_owners() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 function nativeTouch(): void {
     global $counter;
@@ -152,6 +159,7 @@ echo 'ok';
 /// Heap-backed replacements must release superseded payloads, not just scalar cells.
 #[test]
 fn test_eval_native_global_heap_replacements_do_not_accumulate_owners() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 function nativeAppend(): void {
     $GLOBALS['counter'] = $GLOBALS['counter'] . 'x';
@@ -169,6 +177,7 @@ echo 'ok';
 /// calls leak no more than one.
 #[test]
 fn test_eval_native_global_keyword_heap_replacements_do_not_accumulate_owners() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 function nativeAppend(): void {
     global $counter;
@@ -202,6 +211,7 @@ echo 'ok';
 /// Holds binary, eval activation, argument count and argument lengths constant.
 #[test]
 fn test_eval_append_key_scan_releases_temporary_cells() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 eval('function appendValues(bool $many): void { $a = [10, 20, 30]; if ($many) { $a[] = 40; $a[] = 50; $a[] = 60; $a[] = 70; } else { $a[] = 40; } } appendValues($many);');
@@ -212,6 +222,7 @@ echo 'ok';
 /// Holds binary, eval activation, argument count and argument lengths constant.
 #[test]
 fn test_eval_append_key_scan_releases_ignored_and_smaller_keys() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 eval('function appendSparseValues(bool $many): void { $a = [8 => 10, 2 => 20, "label" => 30]; if ($many) { $a[] = 40; $a[] = 50; $a[] = 60; $a[] = 70; } else { $a[] = 40; } } appendSparseValues($many);');
@@ -222,6 +233,7 @@ echo 'ok';
 /// Holds binary, eval activation, argument count and argument lengths constant.
 #[test]
 fn test_eval_throwable_constructor_releases_overwritten_default_cells() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 $source = 'if ($many) { $exception = new Exception("message"); unset($exception); $exception = new Exception("message"); unset($exception); } $exception = new Exception("message"); unset($exception);';
@@ -234,6 +246,7 @@ echo 'ok';
 /// copies: three spreads leak no more than one.
 #[test]
 fn test_eval_array_spread_releases_owned_entry_cells() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 $many = $argv[1] === 'many';
 $source = '$input = ["name" => "value", 7 => 9]; if ($many) { $out = [...$input]; unset($out); $out = [...$input]; unset($out); } $out = [...$input]; unset($out); unset($input);';
@@ -247,6 +260,7 @@ echo 'ok';
 /// more than one.
 #[test]
 fn test_eval_native_mixed_ref_slot_owner_is_balanced_when_unchanged() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class MixedRefOwner { public function __construct(mixed &$value) {} }
 $many = $argv[1] === 'many';
@@ -261,6 +275,7 @@ echo 'ok';
 /// "payload" and keeps it after `$source` is reassigned. PHP outputs "payload:payload:payload".
 #[test]
 fn test_eval_native_mixed_ref_writeback_preserves_shared_source() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(&[("main.php", r#"<?php
 class MixedRefCopy {
     public function __construct(mixed &$target, mixed $source) { $target = $source; }
@@ -282,6 +297,7 @@ echo ':', $target;
 /// call the compiled constructor: three constructions leak no more than one.
 #[test]
 fn test_eval_native_constructor_argument_indexes_are_released() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class ArgumentOwner {
     public function __construct(int $a, int $b, int $c) {}
@@ -299,6 +315,7 @@ echo 'ok';
 /// "2:2:Ada:Ada:Ada:2".
 #[test]
 fn test_eval_native_constructor_conversions_preserve_caller_and_stored_values() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(&[("main.php", r#"<?php
 class BorrowedConstructorSource { public string $name = 'Ada'; }
 class BorrowedConstructorTarget {
@@ -328,6 +345,7 @@ echo ':', $source->name, ':', count($items);
 /// than one.
 #[test]
 fn test_eval_native_non_string_default_argument_owners_are_released() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class DefaultArgumentLeaf {}
 class NonStringDefaultOwner {
@@ -344,6 +362,7 @@ echo 'ok';
 /// string and `null` default argument cells: three constructions leak no more than one.
 #[test]
 fn test_eval_native_constructor_default_argument_owners_are_released() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class DefaultArgumentOwner {
     public function __construct(int $a = 1, string $b = "default", mixed $c = null) {}
@@ -359,6 +378,7 @@ echo 'ok';
 /// previous array each time: two extra replacements leak nothing.
 #[test]
 fn test_eval_native_array_property_replacement_releases_previous_owner() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class ArrayPropertyOwner { public array $value = []; }
 $many = $argv[1] === 'many';
@@ -374,6 +394,7 @@ echo 'ok';
 /// string payloads, release the previous value each time: two extra replacements leak nothing.
 #[test]
 fn test_eval_native_mixed_property_replacement_releases_previous_owner() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class MixedPropertyOwner { public mixed $value = null; }
 $many = $argv[1] === 'many';
@@ -390,6 +411,7 @@ echo 'ok';
 /// PHP outputs "drd".
 #[test]
 fn test_eval_native_object_property_replacement_runs_destructor() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(&[("main.php", r#"<?php
 class ReplacedValue { public function __destruct() { echo 'd'; } }
 class ObjectPropertyOwner { public ReplacedValue $value; }
@@ -410,6 +432,7 @@ unset($owner);
 /// `unset($owner)` in the include releases the last owner. PHP outputs "drd".
 #[test]
 fn test_eval_imported_native_owner_unset_releases_property() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(&[("main.php", r#"<?php
 class ImportedOwnedValue { public function __destruct() { echo 'd'; } }
 class ImportedPropertyOwner { public ImportedOwnedValue $value; }
@@ -429,6 +452,7 @@ unset($owner);
 /// previous string each time: two extra replacements leak nothing.
 #[test]
 fn test_eval_native_string_property_replacement_releases_previous_owner() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class StringPropertyOwner { public string $value = "seed"; }
 $many = $argv[1] === 'many';
@@ -444,6 +468,7 @@ echo 'ok';
 /// argument cells: an extra call of each leaks nothing.
 #[test]
 fn test_eval_native_method_argument_owners_are_released() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class ArgumentReader {
     public function read(int $a, int $b, int $c): int { return $a + $b + $c; }
@@ -463,6 +488,7 @@ echo 'ok';
 /// identity method return a readable "payload". PHP outputs "payload:payload".
 #[test]
 fn test_eval_native_method_argument_owner_preserves_return_alias() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(&[("main.php", r#"<?php
 class AliasReader {
     public function read(mixed $value): mixed { return $value; }
@@ -484,6 +510,7 @@ $value = AliasReader::readStatic("payload"); echo $value; unset($value);
 /// more than one.
 #[test]
 fn test_eval_nested_native_array_calls_release_argument_results() {
+    let _eval = with_eval();
     assert_eval_heap_stable_across_branches(r#"<?php
 class ArrayHolder {
     private array $arguments = [];

@@ -33,6 +33,8 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.instruction("str xzr, [x9]");                                       // start parsing at the beginning of the input
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_json_active_depth");
     emitter.instruction("str xzr, [x9]");                                       // begin at depth 0 before consuming any open bracket
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_json_active_slots");
+    emitter.instruction("str xzr, [x9]");                                       // begin with no parser stack slots in use
 
     emitter.instruction("bl __rt_json_validate_skip_ws");                       // skip leading whitespace
     emitter.instruction("bl __rt_json_validate_value");                         // parse exactly one JSON value
@@ -681,6 +683,7 @@ fn emit_array_parser_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x10, [x10]");                                      // load or prepare JSON validator state
     emitter.instruction("cmp x12, x10");                                        // depth overflow?
     emitter.instruction("b.gt __rt_json_validate_array_depth");                 // branch on the current JSON validator condition
+    super::emit_slots_enter(emitter, 2, "__rt_json_validate_array_syntax");
 
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_json_validate_idx");
     emitter.instruction("ldr x12, [x9]");                                       // load or prepare JSON validator state
@@ -729,6 +732,7 @@ fn emit_array_parser_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x12, [x10]");                                      // load or prepare JSON validator state
     emitter.instruction("sub x12, x12, #1");                                    // ascend
     emitter.instruction("str x12, [x10]");                                      // store updated JSON validator state
+    super::emit_slots_exit(emitter, 2);
     emitter.instruction("mov x0, #1");                                          // load or prepare JSON validator state
     emitter.instruction("ldp x29, x30, [sp], #16");                             // load or prepare JSON validator state
     emitter.instruction("ret");                                                 // return from the JSON validator helper
@@ -774,6 +778,7 @@ fn emit_object_parser_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x10, [x10]");                                      // load or prepare JSON validator state
     emitter.instruction("cmp x12, x10");                                        // depth overflow?
     emitter.instruction("b.gt __rt_json_validate_object_depth");                // branch on the current JSON validator condition
+    super::emit_slots_enter(emitter, 4, "__rt_json_validate_object_syntax");
 
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_json_validate_idx");
     emitter.instruction("ldr x12, [x9]");                                       // load or prepare JSON validator state
@@ -839,6 +844,7 @@ fn emit_object_parser_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x12, [x10]");                                      // load or prepare JSON validator state
     emitter.instruction("sub x12, x12, #1");                                    // ascend
     emitter.instruction("str x12, [x10]");                                      // store updated JSON validator state
+    super::emit_slots_exit(emitter, 4);
     emitter.instruction("mov x0, #1");                                          // load or prepare JSON validator state
     emitter.instruction("ldp x29, x30, [sp], #16");                             // load or prepare JSON validator state
     emitter.instruction("ret");                                                 // return from the JSON validator helper

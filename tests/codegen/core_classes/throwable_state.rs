@@ -105,6 +105,7 @@ fn test_core_review_error_exception_reinitialization_preserves_state() {
 /// Opaque eval retains the same defaults, previous identity, and constructor arity contract.
 #[test]
 fn test_core_review_error_exception_reinitialization_preserves_state_eval() {
+    let _eval = with_eval();
     let encoded = SOURCE.replace('\\', "\\\\").replace('\'', "\\'");
     let out = compile_and_run_with_heap_debug(&format!("<?php $source = '{encoded}' . ' // ' . $argc; eval($source);"));
     assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
@@ -124,6 +125,7 @@ fn test_core_review_error_exception_assoc_spread_count() {
 /// Opaque eval agrees on associative constructor unpacks, omitted messages, and empty maps.
 #[test]
 fn test_core_review_error_exception_assoc_spread_count_eval() {
+    let _eval = with_eval();
     let encoded = ASSOC_SOURCE.replace('\\', "\\\\").replace('\'', "\\'");
     let out = compile_and_run_with_heap_debug(&format!("<?php $source = '{encoded}' . ' // ' . $argc; eval($source);"));
     assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
@@ -181,6 +183,7 @@ fn test_core_review_error_exception_unpack_stream() {
 /// Opaque eval shares the numeric, named, inherited, and excess-argument unpack contract.
 #[test]
 fn test_core_review_error_exception_unpack_stream_eval() {
+    let _eval = with_eval();
     let encoded = STREAM_SOURCE.replace('\\', "\\\\").replace('\'', "\\'");
     let out = compile_and_run_with_heap_debug(&format!("<?php $source = '{encoded}' . ' // ' . $argc; eval($source);"));
     assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
@@ -229,6 +232,7 @@ fn test_core_review_error_exception_callable_constructor_args() {
 /// Eval constructor callables retain the same defaults, named failures, and previous-object owner.
 #[test]
 fn test_core_review_error_exception_callable_constructor_args_eval() {
+    let _eval = with_eval();
     let encoded = CALLABLE_SOURCE.replace('\\', "\\\\").replace('\'', "\\'");
     let out = compile_and_run_with_heap_debug(&format!("<?php $source = '{encoded}' . ' // ' . $argc; eval($source);"));
     assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);

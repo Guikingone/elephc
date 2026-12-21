@@ -1259,3 +1259,57 @@ var_dump($compose($subtags));
         out.stderr
     );
 }
+
+/// `Locale::setDefault()` / `getDefault()` through the dedicated C-string bridge entry follow php:
+/// the value is kept as spelled, an unknown tag is accepted, `""` restores the system default and
+/// a NUL byte is a ValueError that leaves the default alone.
+#[test]
+fn test_review_intl_locale_default_pair_matches_php() {
+    if skip_without_intl("test_review_intl_locale_default_pair_matches_php") { return; }
+    let out = compile_and_run(
+        r#"<?php
+$system = Locale::getDefault();
+var_dump(Locale::setDefault("de_DE"), Locale::getDefault());
+var_dump(Locale::setDefault("fr-CA"), Locale::getDefault());
+var_dump(Locale::setDefault("fr-CA"), Locale::getDefault());
+$nul = $argc > 5 ? "" : "a\0b";
+try { Locale::setDefault($nul); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_set_default($nul); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+var_dump(Locale::getDefault());
+var_dump(Locale::setDefault("zz_INVALID_xx!!"), Locale::getDefault());
+var_dump(Locale::setDefault(""), Locale::getDefault() === $system);
+var_dump(locale_set_default("en_US_POSIX"), locale_get_default(), intl_get_error_code());
+"#,
+    );
+    assert_eq!(
+        out,
+        "bool(true)\nstring(5) \"de_DE\"\nbool(true)\nstring(5) \"fr-CA\"\nbool(true)\nstring(5) \"fr-CA\"\n\
+Locale::setDefault(): Argument #1 ($locale) must not contain any null bytes\nlocale_set_default(): Argument #1 ($locale) must not contain any null bytes\nstring(5) \"fr-CA\"\nbool(true)\nstring(15) \"zz_INVALID_xx!!\"\nbool(true)\nbool(true)\n\
+bool(true)\nstring(11) \"en_US_POSIX\"\nint(0)\n"
+    );
+}
+
+/// A literal NUL byte in a `locale_*` argument is php's runtime ValueError, not a compile error.
+#[test]
+fn test_review_locale_literal_nul_is_a_runtime_value_error() {
+    if skip_without_intl("test_review_locale_literal_nul_is_a_runtime_value_error") { return; }
+    let out = compile_and_run(
+        r#"<?php
+try { locale_get_region("a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_set_default("a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_get_display_name("en", "a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_filter_matches("a\0b", "en"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { locale_lookup(["en"], "a\0b"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+echo "done\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "locale_get_region(): Argument #1 ($locale) must not contain any null bytes\n\
+locale_set_default(): Argument #1 ($locale) must not contain any null bytes\n\
+locale_get_display_name(): Argument #2 ($displayLocale) must not contain any null bytes\n\
+locale_filter_matches(): Argument #1 ($languageTag) must not contain any null bytes\n\
+locale_lookup(): Argument #2 ($locale) must not contain any null bytes\n\
+done\n"
+    );
+}

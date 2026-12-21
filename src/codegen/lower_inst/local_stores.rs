@@ -644,9 +644,13 @@ pub(super) fn lower_release_local_slot(
         // Owned strings are freed through the validating helper, which skips
         // null/uninitialized slots and non-heap (.rodata) literal pointers.
         PhpType::Str => super::super::frame::emit_main_string_cleanup(ctx, offset),
-        PhpType::Callable => emit_refcounted_local_slot_retirement(ctx, slot, offset, &ty)?,
+        PhpType::Callable => {
+            let pending = pending_store_value(ctx, inst_id, slot);
+            emit_refcounted_local_slot_retirement(ctx, slot, offset, &ty, pending)?
+        }
         other if other.is_refcounted() => {
-            emit_refcounted_local_slot_retirement(ctx, slot, offset, &other)?
+            let pending = pending_store_value(ctx, inst_id, slot);
+            emit_refcounted_local_slot_retirement(ctx, slot, offset, &other, pending)?
         }
         // The slot never widened to refcounted storage: nothing can be owned.
         // Lowering normally prunes these, so this arm is only a safety net.
@@ -661,6 +665,7 @@ fn emit_refcounted_local_slot_retirement(
     slot: LocalSlotId,
     offset: usize,
     ty: &PhpType,
+    pending: Option<ValueId>,
 ) -> Result<()> {
     let result = abi::int_result_reg(ctx.emitter);
     let mixed = matches!(ty, PhpType::Mixed | PhpType::Union(_));
@@ -686,8 +691,45 @@ fn emit_refcounted_local_slot_retirement(
         abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(target, 1), entry);
         abi::emit_call_label(ctx.emitter, "__rt_retire_slot");
     }
+    if let Some(value) = pending {
+        // PHP stores the new value BEFORE it destroys the old occupant, so a throwing destructor
+        // leaves the new value owned by the variable. Here the store comes after the release, so
+        // the unwind must free the value the abandoned store would have taken over.
+        let proceed = ctx.next_label("release_local_slot_proceed");
+        abi::emit_branch_if_int_result_zero(ctx.emitter, &proceed);
+        super::ownership::release_value_if_owned(ctx, value)?;
+        abi::emit_jump(ctx.emitter, "__rt_throw_current");
+        ctx.emitter.label(&proceed);
+        return Ok(());
+    }
     abi::emit_branch_if_int_result_nonzero(ctx.emitter, "__rt_throw_current");
     Ok(())
+}
+
+/// Returns the owned value the next `store_local` of `slot` would install, when only no-ops sit
+/// between this release and that store. Anything else (a call, another slot) ends the search.
+fn pending_store_value(
+    ctx: &FunctionContext<'_>,
+    inst_id: InstId,
+    slot: LocalSlotId,
+) -> Option<ValueId> {
+    let block = ctx.function.blocks.iter().find(|block| block.instructions.contains(&inst_id))?;
+    let position = block.instructions.iter().position(|id| *id == inst_id)?;
+    for id in &block.instructions[position + 1..] {
+        let next = ctx.function.instruction(*id)?;
+        match (next.op, next.immediate.as_ref()) {
+            (Op::Nop, _) => continue,
+            (Op::StoreLocal, Some(Immediate::LocalSlot(stored))) if *stored == slot && next.operands.len() == 1 => {
+                let value = next.operands[0];
+                let metadata = ctx.function.value(value)?;
+                return (metadata.ownership == Ownership::Owned
+                    && metadata.php_type.codegen_repr().is_refcounted())
+                .then_some(value);
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Returns true when every value stored in a Mixed slot is statically destructor-free.

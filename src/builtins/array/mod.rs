@@ -98,6 +98,7 @@ pub mod range;
 pub mod reset;
 pub mod rsort;
 mod set_comparator;
+pub(crate) use set_comparator::comparator_shape;
 pub mod shuffle;
 pub mod sizeof;
 pub mod sort;

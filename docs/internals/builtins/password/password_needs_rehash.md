@@ -36,7 +36,10 @@ function password_needs_rehash(string $hash, string|int|null $algo, array $optio
 
 ## Eval interpreter (magician)
 
-_Not callable from eval'd code - the magician interpreter has no entry for this builtin._
+- **Declaration**: [`crates/elephc-magician/src/interpreter/builtins/string/password_needs_rehash.rs`](https://github.com/illegalstudio/elephc/blob/main/crates/elephc-magician/src/interpreter/builtins/string/password_needs_rehash.rs) (`eval_builtin!`)
+- **Execution**: Magician interpreter adapter.
+- **Adapter reason**: `dynamic-language-surface`.
+- **Dispatch hooks**: `direct`, `values`
 
 ## Cross-references
 

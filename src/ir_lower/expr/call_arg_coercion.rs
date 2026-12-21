@@ -441,7 +441,21 @@ fn binding_may_throw(
     {
         return false;
     }
-    ctx.builder.value_php_type(value.value) != *param_ty
+    let value_ty = ctx.builder.value_php_type(value.value);
+    if value_ty == *param_ty {
+        return false;
+    }
+    // An array bound to an `array` parameter can never raise: the element type is a storage
+    // detail of the checker's inference, not a php type the callee checks. Deferring those
+    // bindings rooted and boxed every array argument across the later arguments' evaluation.
+    fn only_arrays(ty: &PhpType) -> bool {
+        match ty {
+            PhpType::Array(_) | PhpType::AssocArray { .. } => true,
+            PhpType::Union(members) => !members.is_empty() && members.iter().all(only_arrays),
+            _ => false,
+        }
+    }
+    !(only_arrays(&value_ty) && only_arrays(param_ty))
 }
 
 /// Lowers one by-value argument of a call whose later arguments run code: when its binding can
@@ -4235,7 +4249,13 @@ fn guard_union_argument(
     if !strict && !matches!(declared, PhpType::Union(_)) {
         return value;
     }
-    let source = ctx.builder.value_php_type(value.value);
+    let mut source = ctx.builder.value_php_type(value.value);
+    // A union with a `mixed` member (`null|mixed`, a variable that held `null` and later a
+    // boxed foreach key) fixes no runtime shape either: filtering its members would keep only
+    // the non-`mixed` ones and reject every other value, a string included.
+    if matches!(&source, PhpType::Union(members) if members.contains(&PhpType::Mixed)) {
+        source = PhpType::Mixed;
+    }
     let accepted = match source {
         PhpType::Union(members) => {
             let accepted: Vec<PhpType> = members

@@ -190,6 +190,107 @@ Retaining an ever-growing request history consumes memory intentionally;
 bounded caches should replace or remove old values. Raw pointers and
 extern-owned storage keep their existing explicit ownership requirements.
 
+## Declared handler
+
+A front controller that never calls `Elephc\Web\Worker::register()` can still serve through an
+application worker when the build names the method that handles one request. Under
+`--web --web-lifecycle=application`, the build config carries `Class::method`, either as
+`--web-handler Class::method` or as the project's `elephc.toml`:
+
+```toml
+[web]
+handler = "Vendor\\Runtime\\RunnerInterface::run"
+```
+
+`Class` may be a class or an interface. elephc rewrites that method in the class and in every
+class that extends or implements it:
+
+- During the bootstrap, a call to the method does not execute. The receiver is registered as the
+  worker's application, the bootstrap commits at that point, and the call returns `0`, so an
+  `exit(0)` that follows it leaves a committed worker instead of a failed bootstrap.
+- For each request the worker calls the method again. Superglobals, output buffers and headers
+  are fresh per request, an escaping exception answers 500 and the next request is served
+  normally.
+- `Worker::register()` keeps working; a declared handler never replaces an application that
+  already registered. Without a declared handler, nothing is added to the program.
+
+### What stays application-scoped and what is rebuilt per request
+
+A handler is often built from the request it will answer (`new Runner($kernel,
+Request::createFromGlobals())`). Replaying the method on the object built at bootstrap would
+answer every client with the bootstrap's request, so elephc derives the rule from the program:
+
+- At compile time every `new C(...)` site whose class is the declared class, or extends or
+  implements it, has its constructor arguments classified. An argument is request-dependent when
+  it reads `$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_REQUEST`, `$_SESSION`, a per-request
+  `$_SERVER` key (`HTTP_*`, `REQUEST_*`, `QUERY_STRING`, `REMOTE_*`, ...) or the whole of
+  `$_SERVER`, reads `php://input`, `getallheaders()` and similar, or reaches such code through
+  the functions, methods and constructors it calls (methods are matched by name over every
+  class). A call through a variable or a dynamic class counts as request-dependent. A plain
+  variable argument assigned exactly once in its scope takes the classification of that
+  assignment. A parameter takes the classification of the arguments its callers pass (every call
+  site of the program is inspected, an unnamed callee does not count there), and a variable
+  assigned several times is request-dependent if any assignment is. Those two cannot be
+  re-evaluated at the `new` site, so the build fails with a diagnostic naming the site; build the
+  request-dependent argument directly in the constructor call. Known limit: for the values
+  callers pass through a parameter, a request read that only happens inside a closure or other
+  callee the program does not name is not seen, so such a value keeps its bootstrap state.
+- The request-independent arguments (the booted kernel, flags, configuration) are evaluated
+  once, at bootstrap, and stay application-scoped.
+- The request-dependent arguments are re-evaluated for every request from that request's
+  superglobals, and a fresh handler is constructed from them and the retained values before the
+  method is called. Constructors of such handlers are expected to be cheap.
+- A site with no request-dependent argument, or with named or spread arguments, is left alone:
+  the object built at bootstrap serves every request.
+- A runtime that caches the request in application-scoped storage (`$this->request ??= ...`, a
+  static property, a `static` variable) would hand the next request the previous one. The slots
+  written from a request-dependent value on the rebuild path are reset before the arguments are
+  re-evaluated: a property with a default returns to it, an untyped one to `null`, a typed one
+  without a default (readonly included) is emptied back to uninitialized and the old value is
+  released, so its destructor runs once. Only the generated factory may empty a readonly
+  property; a user's `unset()` of an initialised one still throws, as in php.
+
+#### The freshness check of debug builds
+
+A compiler built with debug assertions (the one the test suite uses) also checks that every
+request-dependent argument is a new object for each request. If an argument evaluates to the
+very object an earlier request, or the bootstrap, was served, the request fails with:
+
+```
+web handler: argument #2 of `App\Runner` is the very object an earlier request was served:
+the request-derived value is cached where the per-request reset does not reach
+```
+
+Read it as: argument number 2 (counting from 1) of the constructor call of that class was
+cached somewhere the reset above cannot see, for instance behind a closure or `call_user_func`
+that the analysis does not follow. Release builds skip the check. It can also fire on an argument
+the analysis only conservatively treats as request-dependent but that really is an
+application-wide singleton (a service locator read through a global, say): then the argument is
+not request state, and the fix is to stop that value reaching a request-dependent source (a
+superglobal read, a call through a variable) in the code the site's argument runs.
+
+## What persists between requests
+
+An application worker keeps PHP object and static state (the point of the lifecycle) and
+resets request input and output: superglobals, headers, status, output buffers, sessions.
+Engine settings a request changes are restored to their bootstrap values before the next
+request, as php-fpm would start each request fresh: `error_reporting()`, `umask()` and the
+working directory (`chdir()`), the default timezone, the values `ini_set()` / `ini_restore()` changed (journalled by the
+`ini_set()` wrapper, replayed before the request runs) and the `set_error_handler()` /
+`set_exception_handler()` stacks (a request's registrations are unwound to what the bootstrap
+left; a request that pops a handler the bootstrap registered is not reinstated). The restore is flag-driven and costs one load and one
+branch when nothing changed. Constants a request creates with a literal-name `define()` are forgotten too (the bootstrap's stay), so a later
+request can test and define the same name afresh. **Not yet restored and still persisting across requests on the
+same worker**: constants created with a computed-name `define()` or published to an `eval()` context. Set those once in the bootstrap.
+
+A PHP fatal error in one request (`E_USER_ERROR`, a `memory_limit` exhaustion) is contained: the
+failing request gets its `500` response, carrying the fatal message when `display_errors` shows it,
+and the worker then recycles gracefully (the response says `Connection: close`, the worker stops
+accepting and the supervisor starts a fresh one that re-runs the bootstrap). Other requests are not
+dropped. A worker that dies outside a request, or before it is ready, is respawned after a short
+backoff; only a worker that dies before it is ready counts toward the give-up limit, and a master
+that gives up exits non-zero.
+
 ## Failure, shutdown, and recycling
 
 - An uncaught PHP `Throwable` produces a 500 before response commitment, or

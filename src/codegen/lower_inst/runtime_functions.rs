@@ -13,6 +13,26 @@ use crate::codegen::{CodegenIrError, Result};
 use crate::ir::{Instruction, RuntimeFnId, ValueId};
 use crate::types::PhpType;
 
+/// Raises `bit` in `_web_ctx_dirty` before a process-level setter (`chdir`, `umask`) runs, so an
+/// application worker's next request-begin restores the boot value of exactly that item.
+pub(super) fn mark_request_state_dirty(ctx: &mut FunctionContext<'_>, bit: i64) {
+    use crate::codegen_support::{abi, platform::Arch};
+    let scratch = match ctx.emitter.target.arch {
+        Arch::AArch64 => "x10",
+        Arch::X86_64 => "r10",
+    };
+    abi::emit_load_symbol_to_reg(ctx.emitter, scratch, "_web_ctx_dirty", 0);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("orr x10, x10, #{bit}"));          // raise this item's dirty bit
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("or r10, {bit}"));                 // raise this item's dirty bit
+        }
+    }
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_web_ctx_dirty", 0);
+}
+
 mod group_00;
 mod group_01;
 mod group_02;

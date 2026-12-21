@@ -164,7 +164,7 @@ pub(super) fn lower_null_coalesce_value(ctx: &mut LoweringContext<'_, '_>, value
     if let Some(value) = lower_known_missing_property_probe(ctx, value) {
         return value;
     }
-    if let Some(value) = lower_initialized_property_null_coalesce_probe(ctx, value) {
+    if let Some(value) = lower_initialized_property_null_coalesce_probe(ctx, value, false) {
         return value;
     }
     // A typed property with no default starts UNINITIALIZED, and an ordinary read of one is
@@ -314,9 +314,14 @@ pub(super) fn lower_null_coalesce_value(ctx: &mut LoweringContext<'_, '_>, value
 }
 
 /// Probes a declared property before reading it so `??` treats an uninitialized slot as null.
+///
+/// `subscript_receiver` marks the property as the receiver of an element read: an uninitialized
+/// non-nullable `string` slot then answers the empty string, which indexes to the same silent
+/// miss as php's null receiver, and the probe keeps the typed string instead of boxing it.
 pub(super) fn lower_initialized_property_null_coalesce_probe(
     ctx: &mut LoweringContext<'_, '_>,
     value: &Expr,
+    subscript_receiver: bool,
 ) -> Option<LoweredValue> {
     let ExprKind::PropertyAccess { object, property } = &value.kind else {
         return None;
@@ -338,10 +343,17 @@ pub(super) fn lower_initialized_property_null_coalesce_probe(
         return Some(super::array_access::lower_quiet_element_property(ctx, object, property, value));
     }
 
-    let result_type = property_access_expr_type_for_ir(ctx, object, property)
-        .filter(|ty| singular_object_class(ty).is_some())
-        .map(nullable_result_type)
-        .unwrap_or(PhpType::Mixed);
+    let string_receiver = subscript_receiver
+        && super::ref_place_args::static_place_type(ctx, value)
+            .is_some_and(|ty| ty == PhpType::Str);
+    let result_type = if string_receiver {
+        PhpType::Str
+    } else {
+        property_access_expr_type_for_ir(ctx, object, property)
+            .filter(|ty| singular_object_class(ty).is_some())
+            .map(nullable_result_type)
+            .unwrap_or(PhpType::Mixed)
+    };
     let object = lower_subscript_receiver_silently(ctx, object);
     let object_is_owned = ctx.value_is_owning_temporary(object);
     let property_data = ctx.intern_string(property);
@@ -374,7 +386,11 @@ pub(super) fn lower_initialized_property_null_coalesce_probe(
 
     ctx.builder.position_at_end(missing_block);
     ctx.restore_initialized_slots(split_initialized.clone());
-    let null = lower_boxed_null(ctx, value);
+    let null = if string_receiver {
+        lower_expr(ctx, &Expr::new(ExprKind::StringLiteral(String::new()), value.span))
+    } else {
+        lower_boxed_null(ctx, value)
+    };
     store_value_into_temp(ctx, &temp_name, result_type.clone(), null, value.span);
     if object_is_owned {
         crate::ir_lower::ownership::release_if_owned(ctx, object, Some(value.span));
@@ -545,7 +561,7 @@ pub(super) fn lower_magic_property_null_coalesce_probe(
 }
 
 /// Returns whether a property receiver has a known native class, including nullable storage.
-fn property_probe_receiver_uses_native_object_storage(
+pub(super) fn property_probe_receiver_uses_native_object_storage(
     ctx: &LoweringContext<'_, '_>,
     object: &Expr,
 ) -> bool {
@@ -553,7 +569,7 @@ fn property_probe_receiver_uses_native_object_storage(
 }
 
 /// Whether the receiver's statically known class is a native XML class (SimpleXML or a subclass).
-fn receiver_class_has_native_xml_children(ctx: &LoweringContext<'_, '_>, object: &Expr) -> bool {
+pub(super) fn receiver_class_has_native_xml_children(ctx: &LoweringContext<'_, '_>, object: &Expr) -> bool {
     instance_callable_object_class(ctx, object).is_some_and(|class_name| {
         crate::types::builtin_classes::has_native_dimensions(
             class_name.trim_start_matches('\\'),

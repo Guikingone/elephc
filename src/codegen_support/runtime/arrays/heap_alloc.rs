@@ -15,6 +15,8 @@ use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
 #[cfg(test)]
+mod size_clamp_tests;
+#[cfg(test)]
 mod split_remainder_tests;
 
 
@@ -56,8 +58,14 @@ pub fn emit_heap_alloc(emitter: &mut Emitter) {
     emitter.label_global("__rt_heap_alloc");
 
     // -- enforce minimum allocation of 8 bytes (free payload needs space for next ptr) --
+    // A request with any of bits 32..63 set (a size computation that wrapped negative, or one the
+    // 32-bit header cannot hold) is rejected BEFORE the clamp and the rounding below can turn it
+    // into a small valid block: a signed compare rounded every negative size up to 8 bytes, and
+    // adding 7 wrapped the top eight values to zero.
+    emitter.instruction("lsr x9, x0, #32");                                     // isolate the bits the 32-bit block-size header cannot represent
+    emitter.instruction("cbnz x9, __rt_heap_alloc_size_overflow");              // reject a wrapped or oversized request before it is clamped or rounded
     emitter.instruction("cmp x0, #8");                                          // is requested size < 8?
-    emitter.instruction("b.ge __rt_heap_alloc_start");                          // skip if already >= 8
+    emitter.instruction("b.hs __rt_heap_alloc_start");                          // skip if already >= 8 (unsigned compare)
     emitter.instruction("mov x0, #8");                                          // round up to minimum 8 bytes
     emitter.label("__rt_heap_alloc_start");
     // -- keep every payload 8-byte aligned --
@@ -72,12 +80,14 @@ pub fn emit_heap_alloc(emitter: &mut Emitter) {
     emitter.instruction("cbnz x9, __rt_heap_alloc_size_overflow");              // reject unrepresentable payload sizes before truncating metadata
 
     // -- debug mode: validate the free list before consuming it --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_debug_enabled");
-    emitter.instruction("ldr x9, [x9]");                                        // load the heap-debug enabled flag
-    emitter.instruction("cbz x9, __rt_heap_alloc_debug_checked");               // skip validation when heap-debug mode is disabled
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x17", "_heap_debug_enabled");
+    emitter.instruction("ldr x17, [x17]");                                      // load the heap-debug enabled flag; the bin hit path reuses it to skip the debug-only bin marks
+    emitter.instruction("cbz x17, __rt_heap_alloc_debug_checked");              // skip validation when heap-debug mode is disabled
     emitter.instruction("stp x0, x30, [sp, #-16]!");                            // preserve allocation size and return address across validation
     emitter.instruction("bl __rt_heap_debug_validate_free_list");               // verify the ordered free list before searching it
     emitter.instruction("ldp x0, x30, [sp], #16");                              // restore allocation size and return address after validation
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x17", "_heap_debug_enabled");
+    emitter.instruction("ldr x17, [x17]");                                      // reload the heap-debug flag the validator may have clobbered
     emitter.label("__rt_heap_alloc_debug_checked");
 
     // -- an exact size-class bin holds blocks of exactly this payload: pop its head --
@@ -87,29 +97,28 @@ pub fn emit_heap_alloc(emitter: &mut Emitter) {
     emitter.instruction("add x9, x9, x0");                                      // the head for payload n lives at offset n - 8
     emitter.instruction("sub x9, x9, #8");                                      // x9 = address of this size class's bin head
     emitter.instruction("mov x16, x9");                                         // x16 tracks the previous next-pointer slot while scanning this bin
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_heap_buf");
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x14", "_heap_off");
+    emitter.instruction("ldr x14, [x14]");                                      // x14 = live heap extent in bytes, the bound for every cached header offset
     emitter.label("__rt_heap_alloc_small_bin_scan");
     emitter.instruction("ldr x10, [x16]");                                      // x10 = current cached block header or null when this bin is exhausted
     emitter.instruction("cbz x10, __rt_heap_alloc_fl_start");                   // an empty bin falls back to the ordered free list
     // -- reject cached entries that escaped the live heap window before dereferencing them --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_heap_buf");
-    emitter.instruction("cmp x10, x12");                                        // does the cached block point below the heap buffer base?
-    emitter.instruction("b.lo __rt_heap_alloc_small_bin_drop_tail");            // wild pointer: truncate the chain, its next link cannot be trusted
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x14", "_heap_off");
-    emitter.instruction("ldr x14, [x14]");                                      // load the current heap bump offset before deriving the live heap end
-    emitter.instruction("add x14, x12, x14");                                   // x14 = current live heap end
-    emitter.instruction("cmp x10, x14");                                        // does the cached block point at or beyond the live heap end?
-    emitter.instruction("b.hs __rt_heap_alloc_small_bin_drop_tail");            // wild pointer: truncate the chain past the live heap window
+    emitter.instruction("sub x15, x10, x12");                                   // header offset from the heap base (wraps high for a pointer below it)
+    emitter.instruction("cmp x15, x14");                                        // is the cached header inside the live heap extent?
+    emitter.instruction("b.hs __rt_heap_alloc_small_bin_drop_tail");            // wild pointer: truncate the chain, its next link cannot be trusted
     // -- a parked cached block must be free: refcount 0 and no retained heap kind --
-    emitter.instruction("ldr w15, [x10, #4]");                                  // load the cached block refcount from its header
-    emitter.instruction("cbnz w15, __rt_heap_alloc_small_bin_unlink_invalid");  // a live refcount marks a poisoned entry, unlink it
-    emitter.instruction("ldr x15, [x10, #8]");                                  // load the cached block heap kind from its header
-    emitter.instruction("cbnz x15, __rt_heap_alloc_small_bin_unlink_invalid");  // a retained live kind marks a poisoned entry, unlink it
-    emitter.instruction("ldr w11, [x10]");                                      // load the cached block payload size before reusing it
+    emitter.instruction("ldp x11, x13, [x10]");                                 // x11 = size and refcount words, x13 = retained heap kind word
+    emitter.instruction("lsr x15, x11, #32");                                   // x15 = cached block refcount
+    emitter.instruction("orr x15, x15, x13");                                   // a live refcount or a retained kind marks a poisoned entry
+    emitter.instruction("cbnz x15, __rt_heap_alloc_small_bin_unlink_invalid");  // unlink poisoned entries
+    emitter.instruction("mov w11, w11");                                        // x11 = cached block payload size, zero-extended
     emitter.instruction("cmp x11, #8");                                         // is the cached block large enough to carry allocator metadata?
     emitter.instruction("b.lo __rt_heap_alloc_small_bin_unlink_invalid");       // unlink cached entries with impossible payload sizes
-    emitter.instruction("add x15, x10, #16");                                   // x15 = start of this cached block payload
-    emitter.instruction("add x15, x15, x11");                                   // x15 = cached block claimed end address
-    emitter.instruction("cmp x15, x14");                                        // does the cached block stay inside the live heap window?
+    emitter.instruction("sub x15, x10, x12");                                   // header offset again, x15 was reused for the refcount test
+    emitter.instruction("add x15, x15, x11");                                   // header offset plus payload size
+    emitter.instruction("add x15, x15, #16");                                   // claimed end offset including the header
+    emitter.instruction("cmp x15, x14");                                        // does the cached block stay inside the live heap extent?
     emitter.instruction("b.hi __rt_heap_alloc_small_bin_unlink_invalid");       // unlink cached entries whose recorded size overruns the live heap
     emitter.instruction("cmp x11, x0");                                         // does the cached block satisfy the requested payload size?
     emitter.instruction("b.hs __rt_heap_alloc_small_bin_found");                // yes — reuse this cached block safely
@@ -125,28 +134,45 @@ pub fn emit_heap_alloc(emitter: &mut Emitter) {
     emitter.instruction("b __rt_heap_alloc_small_bin_scan");                    // reload the previous next slot and keep scanning this bin
 
     emitter.label("__rt_heap_alloc_small_bin_found");
-    // -- a reused cached block still has to fit the live memory_limit budget --
+    // -- a reused cached block still has to fit the live memory_limit budget; the same visit books it --
     emitter.instruction("add x13, x11, #16");                                   // footprint of the cached block including its header
     crate::codegen_support::abi::emit_symbol_address(emitter, "x14", "_gc_live");
-    emitter.instruction("ldr x15, [x14, #8]");                                  // configured runtime memory ceiling (`_heap_limit` follows `_gc_live`)
-    emitter.instruction("ldr x14, [x14]");                                      // current live bytes before this reuse
-    emitter.instruction("add x13, x13, x14");                                   // live bytes after reusing the cached block
-    emitter.instruction("cmp x13, x15");                                        // does the reused block fit the live budget?
+    emitter.instruction("ldp x15, x9, [x14]");                                  // x15 = current live bytes, x9 = configured ceiling (`_heap_limit` follows `_gc_live`)
+    emitter.instruction("add x13, x13, x15");                                   // live bytes after reusing the cached block
+    emitter.instruction("cmp x13, x9");                                         // does the reused block fit the live budget?
     emitter.instruction("b.hi __rt_heap_exhausted");                            // no — a freed block cannot bypass memory_limit
-    emitter.instruction("ldr x11, [x10, #16]");                                 // x11 = cached_small_block->next within this size class
-    emitter.instruction("str x11, [x16]");                                      // unlink the cached block from its segregated small-bin chain
-    emitter.instruction("sub x13, x10, x12");                                   // x13 = header offset from the heap base (x12 still holds _heap_buf)
+    emitter.instruction("ldr x9, [x10, #16]");                                  // x9 = cached_small_block->next within this size class
+    emitter.instruction("str x9, [x16]");                                       // unlink the cached block from its segregated small-bin chain
+    emitter.instruction("str x13, [x14]");                                      // publish the updated live-byte total
+    emitter.instruction("ldr x15, [x14, #16]");                                 // load the gc_allocs counter (block offset 16)
+    emitter.instruction("add x15, x15, #1");                                    // count this allocation
+    emitter.instruction("str x15, [x14, #16]");                                 // store the updated allocation counter
+    emitter.instruction("ldr x15, [x14, #32]");                                 // load the previous live-byte high watermark (block offset 32)
+    emitter.instruction("cmp x13, x15");                                        // did this allocation raise the live-byte peak?
+    emitter.instruction("b.ls __rt_heap_alloc_small_bin_peak_kept");            // no — leave the watermark untouched
+    emitter.instruction("str x13, [x14, #32]");                                 // store the new peak-live-bytes counter
+    emitter.label("__rt_heap_alloc_small_bin_peak_kept");
+    emitter.instruction("orr x9, x11, #0x100000000");                           // size word with the initial refcount of 1 in its upper half
+    emitter.instruction("stp x9, xzr, [x10]");                                  // restore the live refcount and reset the heap kind to raw in one store
+    emitter.instruction("add x0, x10, #16");                                    // return user pointer = header + 16
+    // -- mark the exact payload base live in the side bitmap --
+    emitter.instruction("sub x13, x0, x12");                                    // payload offset from the heap base (x12 still holds _heap_buf)
+    emitter.instruction("lsr x14, x13, #6");                                    // select one bitmap byte for each 64 heap bytes
+    emitter.instruction("ubfx x13, x13, #3, #3");                               // select the payload-base bit within that bitmap byte
+    emitter.instruction("mov w15, #1");                                         // begin with the low bit set
+    emitter.instruction("lsl w15, w15, w13");                                   // move the marker to this payload's granule bit
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_heap_live_bases");
+    emitter.instruction("ldrb w16, [x12, x14]");                                // load the bitmap byte that owns this payload base
+    emitter.instruction("orr w16, w16, w15");                                   // mark the exact payload base as live
+    emitter.instruction("strb w16, [x12, x14]");                                // publish the updated allocator side-table byte
+    emitter.instruction("cbz x17, __rt_heap_alloc_small_bin_done");             // bin marks exist only under heap-debug: skip the mark table otherwise
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_heap_buf");
+    emitter.instruction("sub x13, x10, x12");                                   // x13 = header offset from the heap base
     emitter.instruction("lsr x13, x13, #4");                                    // x13 = 16-byte granule index of the header
     crate::codegen_support::abi::emit_symbol_address(emitter, "x15", "_heap_bin_marks");
-    emitter.instruction("ldrb w14, [x15, x13]");                                // was this header marked as binned by a guarded free?
-    emitter.instruction("cbz w14, __rt_heap_alloc_small_bin_unmarked");         // no — leave the mark table page untouched
     emitter.instruction("strb wzr, [x15, x13]");                                // the block leaves its bin, so it is no longer marked
-    emitter.label("__rt_heap_alloc_small_bin_unmarked");
-    emitter.instruction("mov w13, #1");                                         // initial refcount = 1 for the reused block
-    emitter.instruction("str w13, [x10, #4]");                                  // restore the live refcount in the reused header
-    emitter.instruction("str xzr, [x10, #8]");                                  // reset heap kind to raw until a typed constructor overwrites it
-    emitter.instruction("add x0, x10, #16");                                    // return user pointer = header + 16
-    emitter.instruction("b __rt_heap_alloc_count");                             // reuse the shared allocation-accounting path
+    emitter.label("__rt_heap_alloc_small_bin_done");
+    emitter.instruction("ret");                                                 // return to caller
 
     // -- walk the general free list looking for first-fit block --
     // x0 = requested size, x9 = prev_next_addr, x10 = current block header
@@ -332,7 +358,7 @@ pub fn emit_heap_alloc(emitter: &mut Emitter) {
     emitter.instruction("str x10, [x11]");                                      // remember them: the next pass is useless until another free
     emitter.instruction("ldp x0, x30, [sp], #16");                              // restore the request size and return address
     emitter.instruction("cbz x9, __rt_heap_exhausted");                         // nothing merged: the heap is exhausted
-    emitter.instruction("b __rt_heap_alloc_debug_checked");                     // retry the bins, the rebuilt free list and the bump end
+    emitter.instruction("b __rt_heap_alloc_start");                             // retry from the top so the heap-debug flag in x17 is reloaded after the pass
 
     // -- the bump end is full: try a free block parked in a LARGER bin. Exact bins never split, so
     //    without this a heap whose free memory sits in other size classes would report exhaustion
@@ -465,8 +491,13 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     emitter.label_global("__rt_heap_alloc");
 
     // -- enforce minimum allocation of 8 bytes (free payload needs space for next ptr) --
+    // A request with any of bits 32..63 set is rejected BEFORE the clamp and the rounding below
+    // (see the aarch64 emitter): a signed compare would round a negative size up to 8 bytes.
+    emitter.instruction("mov r10, rax");                                        // copy the requested size so the width test leaves the request intact
+    emitter.instruction("shr r10, 32");                                         // isolate the bits the 32-bit block-size header cannot represent
+    emitter.instruction("jnz __rt_heap_alloc_size_overflow");                   // reject a wrapped or oversized request before it is clamped or rounded
     emitter.instruction("cmp rax, 8");                                          // is the requested payload smaller than the minimum reusable block size?
-    emitter.instruction("jge __rt_heap_alloc_start");                           // keep the original request when it already satisfies the minimum payload size
+    emitter.instruction("jae __rt_heap_alloc_start");                           // keep the original request when it already satisfies the minimum payload size (unsigned compare)
     emitter.instruction("mov rax, 8");                                          // round tiny allocations up so free blocks can still carry a next pointer
     emitter.label("__rt_heap_alloc_start");
     // -- keep every payload 8-byte aligned --
@@ -482,7 +513,7 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("ja __rt_heap_alloc_size_overflow");                    // reject before a narrowing metadata store can truncate the size
 
     crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_debug_enabled");
-    emitter.instruction("mov r8, QWORD PTR [r8]");                              // load the heap-debug enabled flag before consuming cached free-list state
+    emitter.instruction("mov r8, QWORD PTR [r8]");                              // load the heap-debug enabled flag; the bin hit path keeps it in r8 to skip the debug-only bin marks
     emitter.instruction("test r8, r8");                                         // is heap-debug validation enabled for this allocation path?
     emitter.instruction("jz __rt_heap_alloc_debug_checked");                    // skip the validator when heap-debug mode is disabled
     emitter.instruction("sub rsp, 16");                                         // reserve one aligned stack slot to preserve the requested allocation size
@@ -490,39 +521,38 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_heap_debug_validate_free_list");             // verify the ordered free list and cached small bins before consuming them
     emitter.instruction("mov rax, QWORD PTR [rsp]");                            // restore the requested allocation size after the nested validator call
     emitter.instruction("add rsp, 16");                                         // release the temporary validator spill slot
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_debug_enabled");
+    emitter.instruction("mov r8, QWORD PTR [r8]");                              // reload the heap-debug flag the validator may have clobbered
     emitter.label("__rt_heap_alloc_debug_checked");
 
     // -- an exact size-class bin holds blocks of exactly this payload: pop its head --
     emitter.instruction(&format!("cmp rax, {}", HEAP_BIN_MAX));                 // does the request have an exact size-class bin?
     emitter.instruction("ja __rt_heap_alloc_fl_start");                         // larger payloads use the ordered free list
     crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_small_bins");
-    emitter.instruction("lea r9, [r9 + rax - 8]");                              // r9 = this size class's bin head (payload n at offset n - 8)
-    emitter.instruction("mov rcx, r9");                                         // rcx tracks the previous next-pointer slot while scanning this bin
+    emitter.instruction("lea rcx, [r9 + rax - 8]");                             // rcx = this size class's bin head (payload n at offset n - 8), then the previous next-pointer slot while scanning
+    crate::codegen_support::abi::emit_symbol_address(emitter, "rdx", "_heap_buf");
+    crate::codegen_support::abi::emit_symbol_address(emitter, "rsi", "_heap_off");
+    emitter.instruction("mov rsi, QWORD PTR [rsi]");                            // rsi = live heap extent in bytes, the bound for every cached header offset
     emitter.label("__rt_heap_alloc_small_bin_scan");
     emitter.instruction("mov r10, QWORD PTR [rcx]");                            // r10 = current cached block header or null when this bin is exhausted
     emitter.instruction("test r10, r10");                                       // did this bin scan run out of cached blocks?
     emitter.instruction("jz __rt_heap_alloc_fl_start");                         // an empty bin falls back to the ordered free list
     // -- reject cached entries that escaped the live heap window before dereferencing them --
-    crate::codegen_support::abi::emit_symbol_address(emitter, "rdx", "_heap_buf");
-    emitter.instruction("cmp r10, rdx");                                        // does the cached block point below the heap buffer base?
-    emitter.instruction("jb __rt_heap_alloc_small_bin_drop_tail");              // wild pointer: truncate the chain, its next link cannot be trusted
-    crate::codegen_support::abi::emit_symbol_address(emitter, "rsi", "_heap_off");
-    emitter.instruction("mov rsi, QWORD PTR [rsi]");                            // load the current heap bump offset before deriving the live heap end
-    emitter.instruction("add rsi, rdx");                                        // rsi = current live heap end
-    emitter.instruction("cmp r10, rsi");                                        // does the cached block point at or beyond the live heap end?
-    emitter.instruction("jae __rt_heap_alloc_small_bin_drop_tail");             // wild pointer: truncate the chain past the live heap window
+    emitter.instruction("mov r9, r10");                                         // copy the cached header address
+    emitter.instruction("sub r9, rdx");                                         // header offset from the heap base (wraps high for a pointer below it)
+    emitter.instruction("cmp r9, rsi");                                         // is the cached header inside the live heap extent?
+    emitter.instruction("jae __rt_heap_alloc_small_bin_drop_tail");             // wild pointer: truncate the chain, its next link cannot be trusted
     // -- a parked cached block must be free: refcount 0 and no retained heap kind --
-    emitter.instruction("mov edx, DWORD PTR [r10 + 4]");                        // load the cached block refcount from its header
-    emitter.instruction("test edx, edx");                                       // is the cached block still marked live rather than free?
-    emitter.instruction("jnz __rt_heap_alloc_small_bin_unlink_invalid");        // a live refcount marks a poisoned entry, unlink it
-    emitter.instruction("mov rdx, QWORD PTR [r10 + 8]");                        // load the cached block heap kind from its header
-    emitter.instruction("test rdx, rdx");                                       // does the cached block retain a live heap kind?
-    emitter.instruction("jnz __rt_heap_alloc_small_bin_unlink_invalid");        // a retained live kind marks a poisoned entry, unlink it
-    emitter.instruction("mov r11d, DWORD PTR [r10]");                           // load the cached block payload size before reusing it
+    emitter.instruction("mov r11, QWORD PTR [r10]");                            // r11 = size word with the refcount in its upper half
+    emitter.instruction("mov rdi, r11");                                        // copy the size and refcount words
+    emitter.instruction("shr rdi, 32");                                         // rdi = cached block refcount
+    emitter.instruction("or rdi, QWORD PTR [r10 + 8]");                         // fold in the retained heap kind word
+    emitter.instruction("jnz __rt_heap_alloc_small_bin_unlink_invalid");        // a live refcount or a retained kind marks a poisoned entry, unlink it
+    emitter.instruction("mov r11d, r11d");                                      // r11 = cached block payload size, zero-extended
     emitter.instruction("cmp r11, 8");                                          // is the cached block large enough to carry allocator metadata?
     emitter.instruction("jb __rt_heap_alloc_small_bin_unlink_invalid");         // unlink cached entries with impossible payload sizes
-    emitter.instruction("lea rdx, [r10 + r11 + 16]");                           // rdx = cached block claimed end address
-    emitter.instruction("cmp rdx, rsi");                                        // does the cached block stay inside the live heap window?
+    emitter.instruction("lea r9, [r9 + r11 + 16]");                             // claimed end offset including the header
+    emitter.instruction("cmp r9, rsi");                                         // does the cached block stay inside the live heap extent?
     emitter.instruction("ja __rt_heap_alloc_small_bin_unlink_invalid");         // unlink cached entries whose recorded size overruns the live heap
     emitter.instruction("cmp r11, rax");                                        // does the cached block satisfy the requested payload size?
     emitter.instruction("jae __rt_heap_alloc_small_bin_found");                 // yes — reuse this cached block safely
@@ -533,33 +563,49 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rcx], 0");                              // drop the unreachable tail so no later scan follows the wild pointer
     emitter.instruction("jmp __rt_heap_alloc_fl_start");                        // this bin is exhausted from the truncation point
     emitter.label("__rt_heap_alloc_small_bin_unlink_invalid");
-    emitter.instruction("mov rdx, QWORD PTR [r10 + 16]");                       // the poisoned block is in-heap, so its next link is a safe load
-    emitter.instruction("mov QWORD PTR [rcx], rdx");                            // unlink the poisoned block from this size-class chain
+    emitter.instruction("mov rdi, QWORD PTR [r10 + 16]");                       // the poisoned block is in-heap, so its next link is a safe load
+    emitter.instruction("mov QWORD PTR [rcx], rdi");                            // unlink the poisoned block from this size-class chain
     emitter.instruction("jmp __rt_heap_alloc_small_bin_scan");                  // reload the previous next slot and keep scanning this bin
 
     emitter.label("__rt_heap_alloc_small_bin_found");
-    // -- a reused cached block still has to fit the live memory_limit budget --
-    emitter.instruction("lea r8, [r11 + 16]");                                  // footprint of the cached block including its header
+    // -- a reused cached block still has to fit the live memory_limit budget; the same visit books it --
+    emitter.instruction("lea r9, [r11 + 16]");                                  // footprint of the cached block including its header
     crate::codegen_support::abi::emit_symbol_address(emitter, "rdi", "_gc_live");
-    emitter.instruction("add r8, QWORD PTR [rdi]");                             // live bytes after reusing the cached block
-    emitter.instruction("cmp r8, QWORD PTR [rdi + 8]");                         // does the reused block fit the live budget (`_heap_limit` follows `_gc_live`)?
+    emitter.instruction("add r9, QWORD PTR [rdi]");                             // live bytes after reusing the cached block
+    emitter.instruction("cmp r9, QWORD PTR [rdi + 8]");                         // does the reused block fit the live budget (`_heap_limit` follows `_gc_live`)?
     emitter.instruction("ja __rt_heap_exhausted");                              // no — a freed block cannot bypass memory_limit
-    emitter.instruction("mov r11, QWORD PTR [r10 + 16]");                       // load the cached block's next pointer within this size class
-    emitter.instruction("mov QWORD PTR [rcx], r11");                            // unlink the cached block from its segregated small-bin chain
-    crate::codegen_support::abi::emit_symbol_address(emitter, "rdx", "_heap_buf");
+    emitter.instruction("mov rax, QWORD PTR [r10 + 16]");                       // load the cached block's next pointer within this size class
+    emitter.instruction("mov QWORD PTR [rcx], rax");                            // unlink the cached block from its segregated small-bin chain
+    emitter.instruction("mov QWORD PTR [rdi], r9");                             // publish the updated live-byte total
+    emitter.instruction("inc QWORD PTR [rdi + 16]");                            // count the reused heap block in gc_allocs
+    emitter.instruction("cmp r9, QWORD PTR [rdi + 32]");                        // did this allocation raise the live-byte peak?
+    emitter.instruction("jbe __rt_heap_alloc_small_bin_peak_kept");             // no — leave the watermark untouched
+    emitter.instruction("mov QWORD PTR [rdi + 32], r9");                        // store the new peak-live-bytes counter
+    emitter.label("__rt_heap_alloc_small_bin_peak_kept");
+    emitter.instruction("mov DWORD PTR [r10 + 4], 1");                          // restore a live refcount of one in the reused heap header
+    emitter.instruction(&format!("mov r9, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(0)));// materialize the x86_64 heap marker while leaving the low kind bits clear
+    emitter.instruction("mov QWORD PTR [r10 + 8], r9");                         // stamp the reused heap header as an owned raw heap allocation
+    emitter.instruction("lea rax, [r10 + 16]");                                 // return the user payload pointer instead of the internal header address
+    // -- mark the exact payload base live in the side bitmap --
+    emitter.instruction("mov rsi, rax");                                        // copy the payload before deriving its heap-relative offset
+    emitter.instruction("sub rsi, rdx");                                        // payload offset from the heap base (rdx still holds _heap_buf)
+    emitter.instruction("mov rcx, rsi");                                        // preserve the offset for the granule-bit calculation
+    emitter.instruction("shr rsi, 6");                                          // select one bitmap byte for each 64 heap bytes
+    emitter.instruction("shr rcx, 3");                                          // convert the byte offset to its 8-byte granule index
+    emitter.instruction("and ecx, 7");                                          // select the payload-base bit within that bitmap byte
+    emitter.instruction("mov r9d, 1");                                          // begin with the low bit set
+    emitter.instruction("shl r9d, cl");                                         // move the marker to this payload's granule bit
+    crate::codegen_support::abi::emit_symbol_address(emitter, "rdi", "_heap_live_bases");
+    emitter.instruction("or BYTE PTR [rdi + rsi], r9b");                        // publish this exact live payload base
+    emitter.instruction("test r8, r8");                                         // bin marks exist only under heap-debug: skip the mark table otherwise
+    emitter.instruction("jz __rt_heap_alloc_small_bin_done");                   // heap-debug is off: nothing else to retire
     emitter.instruction("mov rcx, r10");                                        // rcx = header address
     emitter.instruction("sub rcx, rdx");                                        // rcx = header offset from the heap base
     emitter.instruction("shr rcx, 4");                                          // rcx = 16-byte granule index of the header
     crate::codegen_support::abi::emit_symbol_address(emitter, "rdx", "_heap_bin_marks");
-    emitter.instruction("cmp BYTE PTR [rdx + rcx], 0");                         // was this header marked as binned by a guarded free?
-    emitter.instruction("je __rt_heap_alloc_small_bin_unmarked");               // no — leave the mark table page untouched
     emitter.instruction("mov BYTE PTR [rdx + rcx], 0");                         // the block leaves its bin, so it is no longer marked
-    emitter.label("__rt_heap_alloc_small_bin_unmarked");
-    emitter.instruction("mov DWORD PTR [r10 + 4], 1");                          // restore a live refcount of one in the reused heap header
-    emitter.instruction(&format!("mov r11, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(0))); // materialize the x86_64 heap marker while leaving the low kind bits clear
-    emitter.instruction("mov QWORD PTR [r10 + 8], r11");                        // stamp the reused heap header as an owned raw heap allocation
-    emitter.instruction("lea rax, [r10 + 16]");                                 // return the user payload pointer instead of the internal header address
-    emitter.instruction("jmp __rt_heap_alloc_count");                           // reuse the shared allocation-accounting path for cached blocks
+    emitter.label("__rt_heap_alloc_small_bin_done");
+    emitter.instruction("ret");                                                 // return to caller
 
     // -- walk the general free list looking for a first-fit block --
     emitter.label("__rt_heap_alloc_fl_start");
@@ -722,7 +768,7 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add rsp, 16");                                         // release the spill slot
     emitter.instruction("test rdx, rdx");                                       // did the pass change anything?
     emitter.instruction("jz __rt_heap_exhausted");                              // no — the heap is exhausted
-    emitter.instruction("jmp __rt_heap_alloc_debug_checked");                   // retry the bins, the rebuilt free list and the bump end
+    emitter.instruction("jmp __rt_heap_alloc_start");                           // retry from the top so the heap-debug flag in r8 is reloaded after the pass
 
     // -- the bump end is full: try a free block parked in a LARGER bin (see the AArch64 path) --
     emitter.label("__rt_heap_alloc_larger_bin");

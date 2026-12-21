@@ -36,6 +36,69 @@ pub(crate) fn parse_literal_fragment(fragment: &str, strict_php: bool) -> Option
     crate::goto_lowering::lower_program(program, fragment).ok()
 }
 
+/// The message php's `ParseError` carries for a literal fragment that does not parse, or `None`
+/// when it parses or fails in a way this does not word (a lexical error, a bad `goto`).
+///
+/// The parser reports the failing position; the token there is described the way php names it
+/// (`token ";"`, `identifier "x"`, `variable "$x"`, `end of file`). php sometimes appends an
+/// `expecting ...` clause its grammar tables know; this wording does not, so the message of a
+/// fragment php answers with one differs from php's by that tail.
+pub(crate) fn literal_fragment_syntax_error(fragment: &str, strict_php: bool) -> Option<String> {
+    let source = format!("<?php {}", fragment);
+    let source_id = crate::span::Span::fresh_synthetic_source_id();
+    let tokens = crate::lexer::tokenize_with_mode_and_source_id(&source, crate::source::SourceMode::Php, source_id).ok()?;
+    let mode = if strict_php { crate::source::SourceMode::Php } else { crate::source::SourceMode::Lfc };
+    let error = crate::parser::parse_with_mode(&tokens, mode).err()?;
+    let line = source.lines().nth((error.span.line as usize).saturating_sub(1))?;
+    let rest = line.get((error.span.col as usize).saturating_sub(1)..).unwrap_or("");
+    Some(format!("syntax error, unexpected {}", describe_token(rest)))
+}
+
+/// Names the token at the start of `rest` as php's parser does in a syntax error.
+fn describe_token(rest: &str) -> String {
+    let rest = rest.trim_start();
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else { return "end of file".to_string() };
+    let word = |text: &str| text.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '\\').collect::<String>();
+    if first == '$' {
+        let name = word(&rest[1..]);
+        if !name.is_empty() {
+            return format!("variable \"${name}\"");
+        }
+    }
+    if first.is_alphabetic() || first == '_' {
+        let name = word(rest);
+        const KEYWORDS: &[&str] = &[
+            "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone", "const",
+            "continue", "declare", "default", "do", "echo", "else", "elseif", "empty", "enddeclare", "endfor",
+            "endforeach", "endif", "endswitch", "endwhile", "extends", "final", "finally", "fn", "for", "foreach",
+            "function", "global", "goto", "if", "implements", "include", "include_once", "instanceof", "insteadof",
+            "interface", "isset", "list", "match", "namespace", "new", "or", "print", "private", "protected",
+            "public", "readonly", "require", "require_once", "return", "static", "switch", "throw", "trait", "try",
+            "unset", "use", "var", "while", "xor", "yield",
+        ];
+        return if KEYWORDS.contains(&name.to_ascii_lowercase().as_str()) {
+            format!("token \"{}\"", name.to_ascii_lowercase())
+        } else {
+            format!("identifier \"{name}\"")
+        };
+    }
+    if first.is_ascii_digit() {
+        let number: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect();
+        let kind = if number.contains('.') || number.to_ascii_lowercase().contains('e') && !number.starts_with("0x") { "double" } else { "integer" };
+        return format!("{kind} \"{number}\"");
+    }
+    for operator in [
+        "<=>", "**=", "...", "<<=", ">>=", "===", "!==", "??=", "?->", "++", "--", "->", "=>", "::", "==", "!=", "<>",
+        "<=", ">=", "&&", "||", "??", "+=", "-=", "*=", "/=", ".=", "%=", "&=", "|=", "^=", "<<", ">>", "**",
+    ] {
+        if rest.starts_with(operator) {
+            return format!("token \"{operator}\"");
+        }
+    }
+    format!("token \"{first}\"")
+}
+
 /// Parses a literal eval fragment and applies call-site magic-constant metadata when available.
 pub(crate) fn parse_literal_fragment_with_source_path(
     fragment: &str,

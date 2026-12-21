@@ -7,7 +7,7 @@
 //!   `crate::linker::asm_split`.
 //!
 //! Key details:
-//! - The key is the FNV-1a of the RENDERED slice text, not of a byte range of the
+//! - The key is the SHA-256 of the RENDERED slice text, not of a byte range of the
 //!   input. A rendered slice already carries its section replay, its promoted
 //!   renames and its own visibility footer, so it is self-contained: two runs that
 //!   render the same string must assemble to the same object.
@@ -18,8 +18,10 @@
 //!   directory, so `runtime_cache::storage`'s canonical-name matcher can never
 //!   match a slice object and the runtime cache's bound of eight entries can never
 //!   evict one.
-//! - Publication is atomic (unique temporary, then rename) and an FNV integrity
+//! - Publication is atomic (unique temporary, then rename) and a SHA-256 integrity
 //!   sidecar is verified before any reuse, the same shape as `runtime_cache`.
+//! - The directory is per-user and vetted (`crate::private_cache`): no shared temporary-directory
+//!   fallback, `0700`, owned by the current user, temporaries created `O_EXCL | O_NOFOLLOW`.
 //! - Every failure here is silent and falls back to assembling. A cache that
 //!   cannot be read or written must make the next build slower, never wrong.
 
@@ -29,12 +31,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use sha2::{Digest, Sha256};
+
 /// Bumped whenever the splitter's rendering or this module's naming changes.
 ///
 /// The slice text is hashed, so a rendering change is already visible in the key.
 /// A change to the NAME format, or to what the assembler is invoked with, is not,
 /// and this is what retires those entries.
-const ASM_CACHE_FORMAT_VERSION: u32 = 1;
+const ASM_CACHE_FORMAT_VERSION: u32 = 2;
 
 /// Maximum published slice objects retained before the oldest are pruned.
 ///
@@ -44,10 +48,8 @@ const ASM_CACHE_FORMAT_VERSION: u32 = 1;
 /// still be there when they come back.
 const MAX_ASM_CACHE_OBJECTS: usize = 256;
 
-/// FNV-1a offset basis.
-const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
-/// FNV-1a prime.
-const FNV_PRIME: u64 = 0x100000001b3;
+/// The cache key of one slice: a SHA-256 digest, chained as the slice's chunks are rendered.
+pub(super) type SliceKey = [u8; 32];
 
 /// Returns whether the slice cache may be consulted and published to.
 ///
@@ -68,24 +70,21 @@ fn enabled_from_env(value: Option<&str>) -> bool {
 }
 
 /// Cache directory for slice objects, beside the runtime cache but never inside it.
-fn asm_cache_dir() -> PathBuf {
-    if let Some(path) = std::env::var_os("XDG_CACHE_HOME") {
-        PathBuf::from(path).join("elephc").join("asm")
-    } else if let Some(home) = std::env::var_os("HOME") {
-        PathBuf::from(home).join(".cache").join("elephc").join("asm")
-    } else {
-        std::env::temp_dir().join("elephc-cache").join("asm")
-    }
+///
+/// `None` when no per-user cache root exists: the cache is then off instead of living in a
+/// shared temporary directory another user could pre-create.
+fn asm_cache_dir() -> Option<PathBuf> {
+    crate::private_cache::user_cache_root().map(|root| root.join("asm"))
 }
 
-/// Computes a 64-bit FNV-1a hash over `bytes`, continuing from `seed`.
-fn fnv1a(seed: u64, bytes: &[u8]) -> u64 {
-    let mut hash = seed;
-    for &byte in bytes {
-        hash ^= byte as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
+/// SHA-256 of `bytes`, as lowercase hex.
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+/// Lowercase hex of a byte string.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Identity of the assembler this build will invoke.
@@ -143,13 +142,13 @@ fn tool_stamp(program: &OsStr) -> String {
 
 /// Returns the cache key for one rendered slice under one assembler.
 #[cfg(test)]
-pub(super) fn slice_key(slice: &str, identity: &str) -> u64 {
+pub(super) fn slice_key(slice: &str, identity: &str) -> SliceKey {
     extend_slice_key(slice_key_seed(identity), slice.as_bytes())
 }
 
 /// The key of an empty slice under one assembler: what `extend_slice_key` starts from.
-pub(super) fn slice_key_seed(identity: &str) -> u64 {
-    fnv1a(FNV_OFFSET_BASIS, identity.as_bytes())
+pub(super) fn slice_key_seed(identity: &str) -> SliceKey {
+    extend_slice_key([0; 32], identity.as_bytes())
 }
 
 /// The keys of the slices the in-tree assembler cut out of one whole listing, one per slice.
@@ -157,7 +156,7 @@ pub(super) fn slice_key_seed(identity: &str) -> u64 {
 /// The cuts follow `parts` (the number of targets searched), not `count` (the cuts found: a
 /// target with no legal cut is dropped), so two job counts that yield the same slice count still
 /// cut at different offsets and must not share entries.
-pub(super) fn listing_slice_keys(identity: &str, source: &str, count: usize, parts: usize) -> Vec<u64> {
+pub(super) fn listing_slice_keys(identity: &str, source: &str, count: usize, parts: usize) -> Vec<SliceKey> {
     let seed = extend_slice_key(slice_key_seed(identity), b"inhouse-listing\n");
     let whole = extend_slice_key(seed, source.as_bytes());
     (0..count)
@@ -165,12 +164,17 @@ pub(super) fn listing_slice_keys(identity: &str, source: &str, count: usize, par
         .collect()
 }
 
-/// Extends a slice key with the slice's next bytes.
+/// Extends a slice key with the slice's next bytes: `SHA-256(key || length || bytes)`.
 ///
-/// FNV-1a folds one byte at a time, so a slice keyed chunk by chunk as it is written gets the
-/// key the whole text would: a slice no longer has to exist in memory to be looked up.
-pub(super) fn extend_slice_key(key: u64, bytes: &[u8]) -> u64 {
-    fnv1a(key, bytes)
+/// The length frames each chunk, so two different chunkings of the same bytes cannot be
+/// confused with one another and a slice is keyed chunk by chunk as it is written, never held
+/// whole in memory. The chunking is deterministic for one rendered slice.
+pub(super) fn extend_slice_key(key: SliceKey, bytes: &[u8]) -> SliceKey {
+    let mut hasher = Sha256::new();
+    hasher.update(key);
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+    hasher.finalize().into()
 }
 
 /// The bytes that fold a promotion decision into a directly assembled slice's key.
@@ -197,8 +201,8 @@ pub(super) fn promotion_key_bytes<'a>(promoted: impl Iterator<Item = (&'a str, &
 /// The shape deliberately shares no prefix with the runtime cache's
 /// `runtime-v<version>-...-heap<n>.o`, so that even if the two ever landed in one
 /// directory neither module's name matcher could claim the other's entries.
-fn cache_name(key: u64) -> String {
-    format!("asmslice-v{}-a{key:016x}.o", env!("CARGO_PKG_VERSION"))
+fn cache_name(key: SliceKey) -> String {
+    format!("asmslice-v{}-a{}.o", env!("CARGO_PKG_VERSION"), hex(&key))
 }
 
 /// Returns whether a cached object still matches its integrity sidecar.
@@ -209,7 +213,7 @@ fn is_intact(object: &Path, integrity: &Path) -> bool {
     let Ok(expected) = fs::read_to_string(integrity) else {
         return false;
     };
-    expected.trim() == format!("{:016x}", fnv1a(FNV_OFFSET_BASIS, &bytes))
+    expected.trim() == sha256_hex(&bytes)
 }
 
 /// Materializes a cached slice object at `destination`, if one is published and intact.
@@ -219,13 +223,22 @@ fn is_intact(object: &Path, integrity: &Path) -> bool {
 /// a cache on another filesystem. The destination is removed first so a hardlink
 /// cannot fail merely because the previous build left a file there, and so a miss never leaves a
 /// stale hard link behind for the assembler to write through.
-pub(super) fn reuse(key: u64, destination: &Path) -> bool {
-    reuse_in(&asm_cache_dir(), key, destination)
+pub(super) fn reuse(key: SliceKey, destination: &Path) -> bool {
+    match asm_cache_dir() {
+        Some(directory) if crate::private_cache::is_private_dir(&directory) => {
+            reuse_in(&directory, key, destination)
+        }
+        // The destination is still unlinked: see `reuse_in`.
+        _ => {
+            let _ = fs::remove_file(destination);
+            false
+        }
+    }
 }
 
 /// `reuse`, against an explicit directory, so the storage can be tested without
 /// mutating the process environment under a threaded test harness.
-fn reuse_in(directory: &Path, key: u64, destination: &Path) -> bool {
+fn reuse_in(directory: &Path, key: SliceKey, destination: &Path) -> bool {
     let name = cache_name(key);
     let object = directory.join(&name);
     let integrity = directory.join(format!("{name}.integrity"));
@@ -247,16 +260,17 @@ fn reuse_in(directory: &Path, key: u64, destination: &Path) -> bool {
 /// renamed, so a reader can never observe a partial object under the canonical name;
 /// the sidecar is written the same way and only after the object is in place, so an
 /// entry is never advertised as intact before it is.
-pub(super) fn publish(key: u64, object: &Path) {
-    publish_in(&asm_cache_dir(), key, object);
+pub(super) fn publish(key: SliceKey, object: &Path) {
+    if let Some(directory) = asm_cache_dir() {
+        if crate::private_cache::ensure_private_dir(&directory) {
+            publish_in(&directory, key, object);
+        }
+    }
 }
 
 /// `publish`, against an explicit directory, so the storage can be tested without
 /// mutating the process environment under a threaded test harness.
-fn publish_in(directory: &Path, key: u64, object: &Path) {
-    if fs::create_dir_all(directory).is_err() {
-        return;
-    }
+fn publish_in(directory: &Path, key: SliceKey, object: &Path) {
     let name = cache_name(key);
     let canonical = directory.join(&name);
     // An entry that no longer matches its sidecar is replaced, not kept: refusing it forever
@@ -267,9 +281,9 @@ fn publish_in(directory: &Path, key: u64, object: &Path) {
     let Ok(bytes) = fs::read(object) else {
         return;
     };
-    let unique = format!("{}_{key:016x}", std::process::id());
+    let unique = format!("{}_{}", std::process::id(), &hex(&key)[..16]);
     let temporary = directory.join(format!("{name}.{unique}.tmp"));
-    if fs::write(&temporary, &bytes).is_err() {
+    if crate::private_cache::write_new(&temporary, &bytes).is_err() {
         let _ = fs::remove_file(&temporary);
         return;
     }
@@ -278,8 +292,8 @@ fn publish_in(directory: &Path, key: u64, object: &Path) {
         return;
     }
     let integrity_temporary = directory.join(format!("{name}.integrity.{unique}.tmp"));
-    let digest = format!("{:016x}\n", fnv1a(FNV_OFFSET_BASIS, &bytes));
-    if fs::write(&integrity_temporary, digest).is_err() {
+    let digest = format!("{}\n", sha256_hex(&bytes));
+    if crate::private_cache::write_new(&integrity_temporary, digest.as_bytes()).is_err() {
         let _ = fs::remove_file(&integrity_temporary);
         return;
     }
@@ -294,12 +308,16 @@ fn publish_in(directory: &Path, key: u64, object: &Path) {
 /// Only this module's canonical names are considered, so an unrelated file sharing
 /// the directory is never removed, and the entries this build just used are kept
 /// whatever their age.
-pub(super) fn prune(keep: &[u64]) {
-    prune_in(&asm_cache_dir(), keep);
+pub(super) fn prune(keep: &[SliceKey]) {
+    if let Some(directory) = asm_cache_dir() {
+        if crate::private_cache::is_private_dir(&directory) {
+            prune_in(&directory, keep);
+        }
+    }
 }
 
 /// `prune`, against an explicit directory, so it can be tested directly.
-fn prune_in(directory: &Path, keep: &[u64]) {
+fn prune_in(directory: &Path, keep: &[SliceKey]) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
@@ -351,7 +369,7 @@ fn name_is_canonical(name: &str) -> bool {
         return false;
     };
     !version.is_empty()
-        && key.len() == 16
+        && key.len() == 64
         && key.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -368,7 +386,7 @@ mod tests {
         let reordered = promotion_key_bytes([("Lb", "_x_Lb"), ("La", "_x_La")].into_iter());
         let wider = promotion_key_bytes([("La", "_x_La"), ("Lb", "_x_Lb"), ("Lc", "_x_Lc")].into_iter());
         assert_eq!(one, reordered);
-        assert_ne!(extend_slice_key(1, &one), extend_slice_key(1, &wider));
+        assert_ne!(extend_slice_key([1; 32], &one), extend_slice_key([1; 32], &wider));
     }
 
     /// The in-tree assembler lives in the elephc executable, so its identity must differ from the
@@ -411,6 +429,37 @@ mod tests {
         );
     }
 
+    /// A key is a 256-bit SHA-256 chain, so its published name carries 64 hex digits and no two
+    /// keys of the 64-bit FNV era can alias it.
+    #[test]
+    fn a_key_is_a_sha256_digest() {
+        let key = slice_key("        ret\n", "v1:as:-arch:arm64");
+        assert_eq!(key.len(), 32);
+        let name = cache_name(key);
+        let digits = name.rsplit_once("-a").unwrap().1.trim_end_matches(".o");
+        assert_eq!(digits.len(), 64);
+        // Chunk framing: moving a byte across a chunk boundary changes the key.
+        let seed = slice_key_seed("id");
+        assert_ne!(
+            extend_slice_key(extend_slice_key(seed, b"ab"), b"c"),
+            extend_slice_key(extend_slice_key(seed, b"a"), b"bc")
+        );
+    }
+
+    /// The integrity sidecar is the SHA-256 of the object, not a 64-bit FNV.
+    #[test]
+    fn the_integrity_sidecar_is_a_sha256_of_the_object() {
+        let directory = scratch("sidecar");
+        let source = directory.join("slice0.o");
+        fs::write(&source, b"OBJECTBYTES").expect("write source object");
+        let key = slice_key("        ret\n", "v1:as:-arch:arm64");
+        publish_in(&directory, key, &source);
+        let sidecar = fs::read_to_string(directory.join(format!("{}.integrity", cache_name(key)))).unwrap();
+        assert_eq!(sidecar.trim(), sha256_hex(b"OBJECTBYTES"));
+        assert_eq!(sidecar.trim().len(), 64);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
     /// A key must depend on the assembler, not only on the text.
     #[test]
     fn the_same_slice_under_a_different_assembler_takes_a_different_key() {
@@ -431,12 +480,14 @@ mod tests {
     /// The published name must be recognisable, and nothing else may be.
     #[test]
     fn only_a_published_object_name_is_canonical() {
-        let name = cache_name(0x0123456789abcdef);
+        let name = cache_name([0x01; 32]);
         assert!(name_is_canonical(&name), "{name} should be canonical");
         assert!(!name_is_canonical(&format!("{name}.integrity")));
         assert!(!name_is_canonical(&format!("{name}.4242_0123456789abcdef.tmp")));
-        assert!(!name_is_canonical("asmslice-v0.1.0-aZZZZZZZZZZZZZZZ.o"));
+        assert!(!name_is_canonical(&format!("asmslice-v0.1.0-a{}.o", "Z".repeat(64))));
         assert!(!name_is_canonical("asmslice-v0.1.0-a0123.o"));
+        // the 64-bit names of the previous FNV format are never matched, hence never reused
+        assert!(!name_is_canonical("asmslice-v0.1.0-a0123456789abcdef.o"));
     }
 
     /// A slice object must never be mistaken for a runtime cache object.
@@ -446,7 +497,7 @@ mod tests {
     /// one cache to evict the other's entries.
     #[test]
     fn a_slice_object_name_is_not_a_runtime_cache_object_name() {
-        let name = cache_name(0xfeedfacecafebeef);
+        let name = cache_name([0xfe; 32]);
         assert!(!name.starts_with("runtime-v"));
         assert!(!name.contains("-heap"));
         assert!(!name.contains("-rt"));
@@ -598,7 +649,7 @@ mod tests {
             keys.push(key);
         }
         // Keep the last eight, which stand for the slices this build just used.
-        let active: Vec<u64> = keys[keys.len() - 8..].to_vec();
+        let active: Vec<SliceKey> = keys[keys.len() - 8..].to_vec();
         prune_in(&directory, &active);
 
         let remaining = fs::read_dir(&directory)

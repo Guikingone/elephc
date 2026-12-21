@@ -193,6 +193,7 @@ fn emit_release(emitter: &mut Emitter) {
             emitter.instruction("mov DWORD PTR [rax - 12], 1");                 // let the ordinary final-owner path release this cell once
         }
     }
+    abi::emit_jump(emitter, "__rt_reference_cell_release");
     emitter.label_global("__rt_reference_cell_release");
     abi::emit_reg_move(emitter, abi::int_arg_reg_name(emitter.target, 1), abi::int_result_reg(emitter));
     abi::emit_load_int_immediate(emitter, abi::int_arg_reg_name(emitter.target, 0), 0);
@@ -532,7 +533,6 @@ fn emit_reference_error_allocator(
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x9");                            // borrow the fixed diagnostic message
             abi::emit_load_int_immediate(emitter, "x9", length);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x9");                           // publish the complete message pair
-            emitter.instruction("str xzr, [x0, #24]");                          // exception code defaults to zero
             emit_throwable_creation_line_unknown(emitter, "x0");
             emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                          // previous defaults to null
         }
@@ -545,7 +545,6 @@ fn emit_reference_error_allocator(
             abi::emit_symbol_address(emitter, "r10", message);
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                // borrow the fixed diagnostic message
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", &length.to_string()); // publish the message byte length
-            emitter.instruction("mov QWORD PTR [rax + 24], 0");                 // exception code defaults to zero
             emit_throwable_creation_line_unknown(emitter, "rax");
             emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                 // previous defaults to null
         }

@@ -258,7 +258,12 @@ fn bind_property_reference_cell(
                             && info.visible_property(property).is_none()))
             }
         }
-        _ => false,
+        // An `array_unshift` receiver known only at run time, when the property is one every candidate class
+        // promotes to a heap reference cell, hands out a cell the alias must own: the object may
+        // die (`$object = new Other` inside a later argument) while the reference lives on.
+        _ => dynamic_receiver
+            && ctx.own_dynamic_property_cell
+            && owns_dynamic_receiver_cell(ctx, property),
     };
     // An alias of a declared typed property's own cell: later stores of another static type are
     // judged by the cell's typed-reference guard (php's `ZEND_REF_HAS_TYPE_SOURCES`).
@@ -348,6 +353,22 @@ fn bind_property_reference_cell(
         );
     }
     ctx.mark_property_cell_local(target);
+}
+
+/// Reports whether every class that declares `$property` stores it as a heap reference cell the
+/// object owns, so a run-time-selected receiver always yields a cell the alias can retain.
+fn owns_dynamic_receiver_cell(ctx: &LoweringContext<'_, '_>, property: &str) -> bool {
+    let mut declared = false;
+    for info in ctx.classes.values() {
+        if info.visible_property_index(property).is_none() {
+            continue;
+        }
+        if !info.reference_properties.contains(property) {
+            return false;
+        }
+        declared = true;
+    }
+    declared
 }
 
 /// Returns the payload type every class's reference cell for `$property` stores, when they agree.
@@ -1282,6 +1303,16 @@ fn lower_property_get_without_runtime_hooks(
     if ctx.compound_self_read.as_ref() == Some(expr) {
         ctx.builder.tag_last_instruction(crate::ir::PassOrigin::CompoundSelfRead);
     }
+    // A name php answers from `__get` (an undeclared name on a class with no per-instance hash)
+    // comes back as the accessor's OWNED value; left `maybe_owned`, nothing released it and every
+    // such string read leaked once. The recursion-guarded path answers a persistent or empty value,
+    // which the release leaves alone.
+    if op == Op::PropGet
+        && Ownership::php_type_needs_lifetime_tracking(&ctx.builder.value_php_type(result.value))
+        && undeclared_name_answered_by_magic_get(ctx, object.value, property)
+    {
+        ctx.builder.set_value_ownership(result.value, Ownership::Owned);
+    }
     if reads_extern_cstr {
         // A C `char*` field reads as a borrowed view of C memory the program may free or
         // rewrite at any time, so the value PHP keeps is an owned copy taken right here.
@@ -1316,6 +1347,28 @@ fn magic_get_answers_declared_property(
     class_info.properties.iter().any(|(name, _)| name == property)
         && class_info.methods.contains_key(&php_symbol_key("__get"))
         && !super::native_isset::property_is_accessible_for_ir(ctx, class_name, class_info, property)
+}
+
+/// Whether `property` is a name the receiver's one known class does not declare, on a class that
+/// declares `__get` and keeps no per-instance hash of undeclared names: php answers it from
+/// `__get`, the backend's `class_routes_to_magic_get`.
+fn undeclared_name_answered_by_magic_get(
+    ctx: &LoweringContext<'_, '_>,
+    object: crate::ir::ValueId,
+    property: &str,
+) -> bool {
+    let object_type = ctx.builder.value_php_type(object);
+    let Some((class_name, _)) = singular_object_class(&object_type) else {
+        return false;
+    };
+    let class_name = class_name.trim_start_matches('\\');
+    let Some(class_info) = ctx.classes.get(class_name) else {
+        return false;
+    };
+    class_info.methods.contains_key(&php_symbol_key("__get"))
+        && !class_info.properties.iter().any(|(name, _)| name == property)
+        && !class_info.dynamic_property_hash_is_name_addressable()
+        && !is_builtin_stdclass_name(class_name)
 }
 
 /// Returns whether a nominal object type has no declaration metadata in this compilation unit.

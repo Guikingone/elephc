@@ -18,10 +18,14 @@ $xml = new SimpleXMLElement('<r id="1"/>'); var_dump(erasedDimensionIsset($xml))
 "#, std::path::Path::new("main.php"), std::path::Path::new("."),
         crate::codegen::platform::Target::parse(target).unwrap());
     let function = module.functions.iter().find(|function| function.name == "erasedDimensionIsset").unwrap();
-    let probes = function.instructions.iter().filter(|inst| inst.op == Op::MethodCall
-        && matches!(inst.immediate, Some(Immediate::Data(data))
-            if module.data.strings[data.as_raw() as usize] == "__elephc_dimension_isset")).count();
-    assert_eq!(probes, 2, "{target}: a presence probe must not materialize XML children");
+    // Each isset dispatches through a selected-method call and its dynamic fallback, so the
+    // presence probe appears once per arm (two arms per isset). What matters is that EVERY
+    // method call the function makes is the presence probe: a child read would be another name.
+    let calls: Vec<_> = function.instructions.iter().filter(|inst| inst.op == Op::MethodCall).collect();
+    assert!(calls.iter().all(|inst| matches!(inst.immediate, Some(Immediate::Data(data))
+            if module.data.strings[data.as_raw() as usize] == "__elephc_dimension_isset")),
+        "{target}: a presence probe must not materialize XML children");
+    assert_eq!(calls.len(), 4, "{target}: two isset operations, a selected and a fallback arm each");
     assert!(function.instructions.iter().any(|inst| inst.op == Op::InstanceOf),
         "{target}: non-XML values retain the ordinary silent read");
 }

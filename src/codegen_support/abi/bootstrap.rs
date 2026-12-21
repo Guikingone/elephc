@@ -252,6 +252,33 @@ pub fn emit_exit_hook(emitter: &mut Emitter) {
     }
 }
 
+/// Hands a fatal error to the application worker's armed request hook, when there is one.
+///
+/// The hook (`_web_fatal_unwind_slot`, armed at each request begin) raises the request-ending
+/// unwind and never returns; with no request in flight the slot is zero and control falls
+/// through to the caller's process exit. Used by the fatal paths that exit without the shared
+/// [`EXIT_CODE_HELPER`] tail.
+pub fn emit_fatal_unwind_hook(emitter: &mut Emitter) {
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            super::emit_load_symbol_to_reg(emitter, "x12", "_web_fatal_unwind_slot", 0); // the armed fatal hook, if any
+            emitter.instruction("cbz x12, 1f");                                 // no request in flight: exit the process
+            super::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0); // disarm: a fatal inside the hook must exit
+            emitter.instruction("blr x12");                                     // unwind to the request boundary
+            emitter.label("1");
+        }
+        Arch::X86_64 => {
+            emitter.instruction("and rsp, -16");                                // the hook is an ordinary compiled function
+            super::emit_load_symbol_to_reg(emitter, "rcx", "_web_fatal_unwind_slot", 0); // the armed fatal hook, if any
+            emitter.instruction("test rcx, rcx");                               // is a request in flight?
+            emitter.instruction("jz 1f");                                       // no request in flight: exit the process
+            super::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0); // disarm: a fatal inside the hook must exit
+            emitter.instruction("call rcx");                                    // unwind to the request boundary
+            emitter.label("1");
+        }
+    }
+}
+
 /// Emits [`EXIT_CODE_HELPER`]: drain the output buffers, then exit with the code in the argument
 /// register.
 ///
@@ -279,6 +306,17 @@ pub fn emit_exit_code_helper(emitter: &mut Emitter) {
         (super::super::platform::Platform::MacOS, Arch::AArch64)
         | (super::super::platform::Platform::Linux, Arch::AArch64) => {
             emitter.instruction("mov x19, x0");                                 // stash the exit code in a callee-saved register (this path never returns)
+            // -- an application worker's fatal error ends the request, not the process: the hook
+            // (armed at each request begin) raises the request-ending unwind and does not return;
+            // with no request in flight the slot is zero and the process exits as before --
+            emitter.instruction("cbz x0, 1f");                                  // status zero is an ordinary end, never a fatal error
+            super::emit_load_symbol_to_reg(emitter, "x12", "_web_fatal_unwind_slot", 0); // the armed fatal hook, if any
+            emitter.instruction("cbz x12, 1f");                                 // no request in flight: exit the process
+            super::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0); // disarm: a fatal inside the hook must exit
+            emitter.instruction("blr x12");                                     // unwind to the request boundary (returns only without a handler)
+            emitter.label("1");
+            emitter.instruction("mov x0, #0");                                  // do not force a drain already in progress
+            emitter.instruction("bl __rt_shutdown_hook");                       // run the register_shutdown_function() callbacks once, before the output buffers flush
             emitter.instruction("bl __rt_ob_flush_all");                        // drain still-active output buffers to stdout before terminating
             emitter.instruction("mov x0, x19");                                 // the exit hook is told the exit status (review: it was told whatever the flush left)
             emitter.instruction("bl __rt_run_exit_hook");                       // the hook the program's entry published, if any: this helper lives in a runtime object shared by programs with and without hosted extensions
@@ -288,6 +326,18 @@ pub fn emit_exit_code_helper(emitter: &mut Emitter) {
         (super::super::platform::Platform::Linux, Arch::X86_64) => {
             emitter.instruction("mov rbx, rdi");                                // stash the exit code in a callee-saved register (this path never returns)
             emitter.instruction("and rsp, -16");                                // realign the stack for the flush call (this path never returns)
+            // -- an application worker's fatal error ends the request, not the process (see the
+            // AArch64 tail): the armed hook unwinds to the request boundary and does not return --
+            emitter.instruction("test rdi, rdi");                               // status zero is an ordinary end, never a fatal error
+            emitter.instruction("jz 1f");                                       // ordinary end: exit the process
+            super::emit_load_symbol_to_reg(emitter, "rcx", "_web_fatal_unwind_slot", 0); // the armed fatal hook, if any
+            emitter.instruction("test rcx, rcx");                               // is a request in flight?
+            emitter.instruction("jz 1f");                                       // no request in flight: exit the process
+            super::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0); // disarm: a fatal inside the hook must exit
+            emitter.instruction("call rcx");                                    // unwind to the request boundary (returns only without a handler)
+            emitter.label("1");
+            emitter.instruction("xor edi, edi");                                // do not force a drain already in progress
+            emitter.instruction("call __rt_shutdown_hook");                     // run the register_shutdown_function() callbacks once, before the output buffers flush
             emitter.instruction("call __rt_ob_flush_all");                      // drain still-active output buffers to stdout before terminating
             emitter.instruction("mov edi, ebx");                                // the exit hook is told the exit status (review: it was told whatever the flush left)
             emitter.instruction("call __rt_run_exit_hook");                     // the hook the program's entry published, if any: this helper lives in a runtime object shared by programs with and without hosted extensions

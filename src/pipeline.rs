@@ -191,6 +191,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         no_interpreter,
         web_isolation,
         web_application,
+        web_handler,
+        confine_includes,
         with_crates,
         apm_collector,
         apm_transactions,
@@ -202,6 +204,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // A REPL host evaluates what the user types: it always links the interpreter.
     let no_interpreter = no_interpreter && !entry.is_repl_host();
     crate::no_interpreter::set_enabled(no_interpreter);
+    crate::resolver::confinement::set_root(confine_includes.as_deref());
     let filename = filename.as_str();
     crate::progress::init(quiet);
     // ext/uri ships with PHP 8.5. Force-linking its bridge on an older profile would make
@@ -290,7 +293,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     ] {
         if !entry.is_virtual() && same_file(produced, Path::new(filename)) {
             eprintln!(
-                "error: the {label} output would overwrite the input {}; \
+                "error: the {label} output would overwrite the input source file {}; \
                  give the build its own directory with --output-dir DIR",
                 produced.display()
             );
@@ -544,6 +547,15 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // injects when `force || detect(...)`, so `force = pdo_used` reproduces the
     // exact decision without a second AST walk (the injected PDO prelude would
     // otherwise be re-scanned by the mysqli detection below too).
+    // The sqlite3 surface wraps PDO's SQLite driver, so using it forces the PDO prelude.
+    // Injected BEFORE the PDO decision so the ordinary usage scan sees its `new PDO(...)` and
+    // the driver set stays the usage-detected one, not the forced every-driver surface.
+    let sqlite3_used = crate::sqlite3_prelude::program_uses_sqlite3(&ast);
+    let ast = if sqlite3_used {
+        crate::sqlite3_prelude::inject(ast, &mut prelude_inventory)
+    } else {
+        ast
+    };
     let pdo_used = pdo_force || autoloaded("pdo") || pdo_prelude::program_uses_pdo(&ast);
     let ast = if php_version == crate::web_prelude::PhpVersion::default() {
         pdo_prelude::inject_if_used(ast, pdo_used, &mut prelude_inventory)
@@ -575,6 +587,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         mysqli_prelude::inject_if_used(ast, mysqli_used, php_version, &mut prelude_inventory);
     if mysqli_used {
         linked_php_surfaces.push("mysqli".to_string());
+    }
+    if sqlite3_used {
+        linked_php_surfaces.push("sqlite3".to_string());
     }
     timings.record_since("mysqli-prelude", phase_started);
 
@@ -799,10 +814,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     let ast = crate::parse_ini_prelude::inject_if_used(ast, &mut prelude_inventory);
-    // php 8.5's `array_first()`/`array_last()`; the late gate below covers autoloaded callers.
-    let ast = crate::array_edge_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     // Inject the DOM HTML subset (`DOMDocument` family, built as AST so it participates in name
     // resolution, type checking, EIR lowering and no-interpreter pruning like user classes) only
     // when the program names a DOM class. Runs after Core so the weak-cache dependency
@@ -1031,6 +1043,22 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                 registers_exception_handler: autoloaded(web_prelude::EXCEPTION_HANDLER_GROUP),
             },
         )
+    };
+    // A declared handler (`--web-handler`, `[web] handler`) in an application worker: its calls
+    // are recorded during the bootstrap and replayed per request. Nothing is added without one.
+    let web_handler_spec = web_handler.as_deref().filter(|_| web_application).map(web_prelude::handler_worker::HandlerSpec::parse);
+    let ast = match &web_handler_spec {
+        Some(spec) => {
+            let ast = web_prelude::handler_worker::inject(ast, spec);
+            // The freshness check the debug and test builds add to the rebuilt handler's
+            // arguments remembers objects through `WeakReference`.
+            if cfg!(debug_assertions) {
+                crate::core_prelude::ensure_weak_reference(ast, &mut prelude_inventory)
+            } else {
+                ast
+            }
+        }
+        None => ast,
     };
     timings.record_since("web-prelude", phase_started);
     // The web bootstrap calls `parse_str()` for `$_GET` and `$_POST`; the early injection ran
@@ -1340,9 +1368,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // gates saw only the entry program, and symfony/demo's `PDO::connect()` became a static call
     // to a class the build without the interpreter does not define. Both preludes carry `namespace`/`use`
     // statements, and name resolution already ran: they are built alone and resolved first.
-    let late_pdo = !pdo_used && pdo_prelude::program_uses_pdo(&ast);
+    let late_sqlite3 = !sqlite3_used && crate::sqlite3_prelude::program_uses_sqlite3(&ast);
+    let late_pdo = !pdo_used && (late_sqlite3 || pdo_prelude::program_uses_pdo(&ast));
     let late_mysqli = !mysqli_used && mysqli_prelude::program_uses_mysqli(&ast);
-    let ast = if late_pdo || late_mysqli {
+    let ast = if late_pdo || late_mysqli || late_sqlite3 {
         let mut prelude = Vec::new();
         if late_pdo {
             linked_php_surfaces.push("PDO".to_string());
@@ -1354,6 +1383,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             linked_php_surfaces.push("mysqli".to_string());
             prelude =
                 mysqli_prelude::inject_if_used(prelude, true, php_version, &mut prelude_inventory);
+        }
+        if late_sqlite3 {
+            linked_php_surfaces.push("sqlite3".to_string());
+            prelude = crate::sqlite3_prelude::inject(prelude, &mut prelude_inventory);
         }
         let prelude = match name_resolver::resolve(prelude) {
             Ok(resolved) => resolved,
@@ -1408,9 +1441,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // `random_bytes()` first named by an autoloaded file (Symfony's `FilesystemCommonTrait` in a
     // `--web` build) is likewise only visible here.
     let ast = crate::random_prelude::inject_late_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_edge_prelude::inject_if_used(ast, &mut prelude_inventory);
     let ast = crate::array_gradual_prelude::inject_if_used(ast, &mut prelude_inventory);
-    let ast = crate::array_ucompare_prelude::inject_if_used(ast, &mut prelude_inventory);
     // Discover DOM use inside newly loaded classes, resolving only injected declarations (an
     // autoloaded vendor class such as Symfony's `XmlDescriptor` or Termwind's `HtmlRenderer` is
     // usually the first to name them).
@@ -1433,6 +1464,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     if prelude_inventory.groups.contains_key(crate::dom_modern_prelude::GROUP) {
         // eval()-interpreted vendor code reaches these classes through the native-class bridge.
         forced_groups.insert(crate::dom_modern_prelude::GROUP.to_string());
+    }
+    // Symfony's `XmlUtils` and Doctrine's requirement checks gate on `extension_loaded('dom')`: the
+    // extension is present exactly when one of the DOM surfaces above was injected for this
+    // program (its classes are a pay-for-use prelude, so the link manifest is the fact).
+    if prelude_inventory.groups.contains_key(crate::dom_html_prelude::GROUP)
+        || prelude_inventory.groups.contains_key(crate::dom_modern_prelude::GROUP)
+    {
+        linked_php_surfaces.push("dom".to_string());
     }
     // `Attribute`'s TARGET_* constants are named by every attribute class declaration, including
     // ones only the interpreter reads at run time.
@@ -1629,6 +1668,17 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     decl_trace("after manifest-bake", &ast);
 
     let ast = if web_application {
+        let ast = match &web_handler_spec {
+            Some(spec) => match web_prelude::handler_worker::intercept_calls(ast, spec) {
+                Ok(ast) => ast,
+                Err(error) => {
+                    crate::progress::clear();
+                    errors::report(&error);
+                    process::exit(1);
+                }
+            },
+            None => ast,
+        };
         web_prelude::application::wrap_bootstrap(ast)
     } else { ast };
 
@@ -2175,6 +2225,11 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         // An adopted PHPDoc generic must not refuse php-valid code: before any file is handed to
         // the runtime, the files whose annotations the refusal implicates are compiled again
         // with their written types (`docblock::erasure`). Returns only when no re-run happened.
+        // A diagnostic raised by an inlined literal eval fragment becomes the throw php performs
+        // when that statement runs; the program is checked again with it in place.
+        if crate::literal_eval_inline::contain_in_program(&mut ast, &e) {
+            continue;
+        }
         crate::docblock::erasure::rerun_erasing(
             &crate::docblock::erasure::implicated_files(&e, &deferral_class_files),
             &e,
@@ -2547,6 +2602,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             web_prelude::application::REQUEST,
             web_prelude::application::SHUTDOWN,
             web_prelude::application::CONTEXT_OPTION,
+            web_prelude::application::FATAL,
         ].map(str::to_string));
     }
     // A generic instantiation is reachable by construction — it exists only because a call

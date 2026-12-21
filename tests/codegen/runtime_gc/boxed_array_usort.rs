@@ -60,6 +60,24 @@ unset($items, $copy, $sort);
     assert_clean_sort(source, "1,2:0,1|2,1|stop|1,2:0,1");
 }
 
+/// A throwing comparator must leave the published array owned once: freeing the exception, which
+/// keeps the sort frames' arguments, used to release the working array a second time.
+#[test]
+fn test_core_boxed_usort_throw_then_unset_exception_keeps_published_array() {
+    let source = r#"<?php
+$w = ['b' => 2, 'a' => 1];
+try {
+    usort($w, function($a, $b) { throw new Exception('s'); });
+} catch (Exception $e) {
+    echo 'c|';
+}
+unset($e);
+echo count($w), '|', implode(',', $w);
+unset($w);
+"#;
+    assert_clean_sort(source, "c|2|2,1");
+}
+
 /// Declared arrays keep comparator parameter declarations instead of inventing integer elements.
 #[test]
 fn test_core_boxed_usort_array_contract_keeps_typed_string_callback() {
@@ -226,6 +244,7 @@ fn assert_clean_sort(source: &str, expected: &str) {
 /// only once the helper has returned. Reviewed on #893.
 #[test]
 fn test_boxed_array_usort_throwing_static_comparator_leaks_nothing_on_a_mixed_widened_local() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function cmpThrows(int $x, int $y): int { throw new RuntimeException("cmp"); }
 function cmpOk(int $x, int $y): int { return $x <=> $y; }

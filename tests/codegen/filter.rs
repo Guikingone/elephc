@@ -183,7 +183,7 @@ eval($code);
     )
     .expect("write fixture");
     let output = elephc_cli_command(&dir)
-        .args(["--php-version", "8.5", "main.php"])
+        .args(["--with-eval", "--php-version", "8.5", "main.php"])
         .output()
         .expect("run elephc");
     assert!(
@@ -1397,6 +1397,7 @@ function weak_filter(mixed $filter): mixed {
 /// Verifies function_exists, extension_loaded and literal eval see the filter surface.
 #[test]
 fn test_filter_surface_visibility_and_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 var_dump(function_exists("filter_var"));

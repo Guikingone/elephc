@@ -67,6 +67,10 @@ struct ScopeDynamicMutationSite {
 #[derive(Debug, Default, Clone)]
 pub struct ScopeDynamicMutationTargets {
     sites: BTreeSet<ScopeDynamicMutationSite>,
+    /// The static-name sites grouped by property name, for the readability questions: both ask
+    /// "is there a site for exactly this name", and scanning every site (101 745 on the Symfony
+    /// skeleton) per property read was a few percent of the whole check. Filled with `sites`.
+    named_sites: crate::fast_hash::FastMap<String, Vec<ScopeDynamicMutationSite>>,
     /// The `(scope, property)` pairs whose mixed-receiver sites are already recorded, with the
     /// `classes.len()` they were recorded at: the recorded classes depend on nothing else, and
     /// every such write scanned the whole class table again.
@@ -223,7 +227,8 @@ pub(in crate::types::checker) fn created_property_is_readable(
     property: &str,
 ) -> bool {
     let class_name = class_name.trim_start_matches('\\');
-    checker.scope_dynamic_mutation_targets.sites.iter().any(|site| {
+    let named = checker.scope_dynamic_mutation_targets.named_sites.get(property);
+    named.into_iter().flatten().any(|site| {
         !site.same_pair_set_reentry
             && site.property.as_deref() == Some(property)
             && (site.class_name == class_name
@@ -250,7 +255,13 @@ fn record_site(
         scope: checker.current_class.clone(),
         same_pair_set_reentry,
     };
-    checker.scope_dynamic_mutation_targets.sites.insert(site);
+    let targets = &mut checker.scope_dynamic_mutation_targets;
+    if let Some(property) = site.property.clone() {
+        if !targets.sites.contains(&site) {
+            targets.named_sites.entry(property).or_default().push(site.clone());
+        }
+    }
+    targets.sites.insert(site);
 }
 
 /// Records one RUNTIME-name mutation site (`$o->{$name} = v`) on a statically known class.
@@ -430,7 +441,8 @@ pub(in crate::types::checker) fn magic_set_reentry_property_is_readable(
         .get(class_name)
         .is_some_and(|info| info.scope_dynamic_property_storage);
 
-    checker.scope_dynamic_mutation_targets.sites.iter().any(|site| {
+    let named = checker.scope_dynamic_mutation_targets.named_sites.get(property);
+    named.into_iter().flatten().any(|site| {
         site.same_pair_set_reentry
             && site.property.as_deref() == Some(property)
             && (site.class_name == class_name
@@ -757,5 +769,27 @@ mod tests {
         assert!(catalog_class_owns_physical_layout("ArrayObject"));
         assert!(catalog_class_owns_physical_layout("Closure"));
         assert!(!catalog_class_owns_physical_layout("UserClass"));
+    }
+
+    /// The by-name site index answers exactly what the full scan answered: a created name is
+    /// readable on its class (and on a relative), another name is not, and a repeated site is
+    /// indexed once.
+    #[test]
+    fn named_site_index_answers_readability_by_exact_name() {
+        let mut checker = super::Checker::new(
+            crate::codegen_support::platform::Target::parse("macos-aarch64").unwrap(),
+        );
+        for _ in 0..3 {
+            super::record_site(&mut checker, "A", Some("extra".to_string()), "__set", false);
+        }
+        super::record_site(&mut checker, "A", Some("other".to_string()), "__set", false);
+        super::record_site(&mut checker, "B", None, "__set", false);
+        let targets = &checker.scope_dynamic_mutation_targets;
+        assert_eq!(targets.named_sites.get("extra").map(Vec::len), Some(1));
+        assert_eq!(targets.named_sites.len(), 2, "a nameless site is not indexed");
+        assert!(super::created_property_is_readable(&checker, "A", "extra"));
+        assert!(super::created_property_is_readable(&checker, "\\A", "other"));
+        assert!(!super::created_property_is_readable(&checker, "A", "missing"));
+        assert!(!super::created_property_is_readable(&checker, "C", "extra"));
     }
 }

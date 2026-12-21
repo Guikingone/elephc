@@ -1221,8 +1221,8 @@ fn open_callback_program(methods: usize) -> String {
 fn test_open_callable_dispatch_stays_shared_in_parallel_codegen_workers() {
     for target in ["macos-aarch64", "linux-x86_64"] {
         let mut sizes = Vec::new();
-        for jobs in ["1", "4"] {
-            let env = [("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), ("ELEPHC_CODEGEN_JOBS", jobs)];
+        for jobs in ["serial", "4"] {
+            let env = [("ELEPHC_CODEGEN_PARALLEL_MIN", "1"), if jobs == "serial" { ("ELEPHC_CODEGEN_SERIAL", "1") } else { ("ELEPHC_CODEGEN_JOBS", jobs) }];
             let large = emit_asm_with_env("elephc_open_cb_large", &open_callback_program(40), target, &env);
             let calls = large
                 .lines()
@@ -1736,6 +1736,22 @@ fn test_dynamic_class_exists_sites_do_not_grow_with_the_class_count() {
             assert_eq!(before, after, "{target}: {function} grew with the class count ({before} -> {after})");
         }
     }
+    // A long class list is probed through the hash table: the same answers as the short list's walk.
+    let out = compile_and_run_with_heap_debug(&class_exists_program(40));
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        concat!(
+            "K1: true false false false\n",
+            r"\k1: true false false false",
+            "\nK1X: false false false false\n",
+            r"\\K1: false false false false",
+            "\nShape: false true false false\nnamed: false false true false\nSUIT: true false false true\n: false false false false\nException: true false false false\n",
+            r"\ArrayObject: true false false false",
+            "\nClosure: true false false false\nnope: false false false false\n",
+            "Root Root Root LogicException TypeError TypeError Root\n",
+        )
+    );
     let out = compile_and_run_with_heap_debug(&class_exists_program(3));
     assert!(out.success, "{}", out.stderr);
     assert_eq!(
@@ -2105,6 +2121,37 @@ fn test_dynamic_new_size_and_data_only_internal_class_names() {
 
 /// Upper bound, in asm lines, of the five-line dynamic-new program.
 const SIZE_LIMIT_LINES: usize = 1_400_000;
+
+/// A statically resolved `unset()` of a readonly property follows php: an initialised one throws
+/// `Cannot unset readonly property`, from the class, a subclass and the global scope alike, and an
+/// uninitialised one may be unset from inside the class scope only (`protected(set)` refusal
+/// from the global scope). Expected text is `php -n`'s own output.
+#[test]
+fn test_static_unset_of_a_readonly_property_follows_php() {
+    let out = compile_and_run(
+        r#"<?php
+class A {
+    public readonly int $pub;
+    private readonly int $priv;
+    public function __construct(bool $init) { if ($init) { $this->pub = 1; $this->priv = 2; } }
+    public function inPub() { try { unset($this->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } }
+    public function inPriv() { try { unset($this->priv); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } }
+}
+class B extends A { public function sub() { try { unset($this->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; } } }
+foreach ([true, false] as $init) {
+    echo $init ? "init:" : "uninit:";
+    $a = new A($init); $a->inPub(); $a->inPriv();
+    $a = new A($init); try { unset($a->pub); echo "ok;"; } catch (Error $e) { echo $e->getMessage(), ";"; }
+    $b = new B($init); $b->sub();
+    echo "\n";
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "init:Cannot unset readonly property A::$pub;Cannot unset readonly property A::$priv;Cannot unset readonly property A::$pub;Cannot unset readonly property A::$pub;\nuninit:ok;ok;Cannot unset protected(set) readonly property A::$pub from global scope;ok;\n"
+    );
+}
 
 /// `ReflectionObject` and `ReflectionEnum` inherit the `ReflectionClass` method bodies instead of
 /// carrying copies; their own getters, enum accessors and instantiation refusal must still work.

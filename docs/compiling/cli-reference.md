@@ -426,6 +426,8 @@ services. See [Profiling](../beyond-php/profiling.md) for both in full.
 | `--web` | — | off | Compile a prefork HTTP server binary instead of a CLI executable. See [Web Server](../beyond-php/web.md). |
 | `--web-isolation MODE` / `--web-isolation=MODE` | `worker`, `pool`, `request` | `worker` | Bake the web handler process model into the produced binary. Requires `--web`; plain `--web` is exactly `worker`. |
 | `--web-lifecycle MODE` / `--web-lifecycle=MODE` | `request`, `application` | `request` | Select PHP state lifetime. `application` bootstraps one typed application after fork and requires worker isolation. See [Persistent Web Applications](../beyond-php/web-application.md). |
+| `--web-handler Class::method` / `--web-handler=Class::method` | a class or interface name and a method | none | Declare the method an application worker replays per request. Requires `--web --web-lifecycle=application`. The same key lives in `elephc.toml` as `[web] handler = "Class::method"`; the flag wins. See [Persistent Web Applications](../beyond-php/web-application.md#declared-handler). |
+| `--confine-includes DIR` / `--confine-includes=DIR` | a directory | off | Refuse every compile-time `include`/`require` (and autoloaded class file) whose canonical target lies outside `DIR`; symlinks and `..` chains that leave it are refused too. Meant for pipelines that compile a project they do not trust, so an absolute path cannot embed another application's PHP file in the binary. Off by default, as php reads any path. The same key lives in `elephc.toml` as `[build] confine_includes = "dir"` (relative to the manifest); the flag wins. |
 
 `--emit ir`, `--emit asm`, `--emit-ir`, `--emit-asm`, and `--check` are mutually
 exclusive. `--web` cannot be combined with `--check`, a library emit kind
@@ -575,7 +577,8 @@ runtime arguments (not elephc compiler flags):
 | `--max-body-size N` | No | `8388608` (8 MiB) | Max request body in bytes; oversized bodies get `413`. `0` removes the cap in `worker` only — `pool` and `request` still refuse a body over the 64 MiB the broker protocol carries to the handler process. |
 | `--max-file-uploads N` | No | `20` | Non-empty file parts accepted per `multipart/form-data` request (PHP's `max_file_uploads`); later parts are skipped before they are written. `0` accepts none. |
 | `--max-requests N` | No | `0` (never) | Recycle each worker after N completed requests; stop accepting, drain active HTTP connections, then respawn it. |
-| `--max-execution-time N` | No | `0` (no limit) | Kill/respawn the web worker in `worker`; kill only the handler process in `pool`/`request`. |
+| `--max-execution-time N` | No | `30` | Wall-clock limit in seconds for one handler run (php's web default for `max_execution_time`); `0` = no limit. Kill/respawn the web worker in `worker`; kill only the handler process in `pool`/`request`. php-fpm on Linux/macOS counts CPU time (`ITIMER_PROF`), so a handler that sleeps or waits on I/O is not stopped there; the server bounds wall time instead, because one stuck handler pins a whole worker. |
+| `--max-connections N` | No | `1024` | Open connections one worker serves at once (`0` = unlimited); further clients wait in the kernel backlog. Bounds the memory held by slow uploads to about N x `--max-body-size` per worker. |
 | `--handler-concurrency N` | No | `1` | Handler processes per web worker; `pool`/`request` only. |
 | `--max-handler-requests N` | No | `1000` | Replace a persistent handler after N requests (`0` = never); `pool` only. |
 | `--body-read-timeout N` | No | `30` | Request-body receive deadline in seconds (`0` = unlimited). Enforced in every isolation mode. |
@@ -583,6 +586,8 @@ runtime arguments (not elephc compiler flags):
 | `--gzip` | No | off | Compress responses when the client sends `Accept-Encoding: gzip`. |
 | `--access-log` | No | off | Log one line per request to stderr. |
 | `--help` (`-h`), `--version` (`-V`) | No | — | Print usage / version and exit. |
+
+Unknown arguments and unparsable values (`--max-body-size 8M`) are usage errors (exit 2). Both `--flag value` and `--flag=value` are accepted.
 
 ```bash
 elephc build --web app.php

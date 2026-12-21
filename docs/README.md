@@ -82,6 +82,7 @@ Standard PHP features supported by elephc. Implemented PHP syntax is intended to
 - [PostgreSQL](php/pgsql.md) - procedural queries, parameter binding, results and the managed libpq client
 - [PDO (Databases)](php/pdo.md) — PDO connections, prepared statements, fetch modes, transactions, and PDOException for SQLite, PostgreSQL, and MySQL/MariaDB drivers
 - [mysqli (MySQL / MariaDB)](php/mysqli.md): connections, TLS, streamed and buffered results, reference-bound prepared statements, asynchronous queries, statistics, and the documented differences from mysqlnd
+- [SQLite3](php/sqlite3.md): the sqlite3 extension classes over the PDO SQLite driver, and what differs from php
 - [Date and Time](php/datetime.md) — `DateTime`, `DateTimeImmutable`, `DateTimeZone`, `DateInterval`: construct, format, setters, `add`/`sub`, `diff`
 - [Intl (ICU)](php/intl.md) — the managed ICU-backed `ext/intl` surface: locale, normalizer, grapheme, date/number/message formatting, collation, timezone, calendar, and the Intl class family
 - [Calendar](php/calendar.md) — `ext/calendar`: Julian Day conversions for the Gregorian, Julian, French Republican and Jewish calendars, Easter, day/month names, `cal_*` dispatch

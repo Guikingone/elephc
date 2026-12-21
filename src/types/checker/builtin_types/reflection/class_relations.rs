@@ -476,11 +476,29 @@ pub(super) fn concat_expr(left: Expr, right: Expr, span: crate::span::Span) -> E
 
 /// Builds `throw new ReflectionException($message)`.
 pub(super) fn throw_new_reflection_exception(message: Expr, span: crate::span::Span) -> Stmt {
+    throw_new_reflection_exception_args(vec![message], span)
+}
+
+/// Builds `throw new ReflectionException($message, $code)`.
+///
+/// php-src raises the "Class ... does not exist" of the class constructors with code `-1` and
+/// every other reflection failure with `0`; Symfony logs that code in its console debug lines.
+pub(super) fn throw_new_reflection_exception_with_code(
+    message: Expr,
+    code: i64,
+    span: crate::span::Span,
+) -> Stmt {
+    let code = Expr::new(ExprKind::IntLiteral(code), span);
+    throw_new_reflection_exception_args(vec![message, code], span)
+}
+
+/// Builds `throw new ReflectionException(...$args)` from already-built arguments.
+fn throw_new_reflection_exception_args(args: Vec<Expr>, span: crate::span::Span) -> Stmt {
     Stmt::new(
         StmtKind::Throw(Expr::new(
             ExprKind::NewObject {
                 class_name: Name::unqualified("ReflectionException"),
-                args: vec![message],
+                args,
             },
             span,
         )),

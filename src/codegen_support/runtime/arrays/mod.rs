@@ -13,6 +13,8 @@
 #[cfg(test)]
 mod incref_register_tests;
 #[cfg(test)]
+mod incref_saturation_tests;
+#[cfg(test)]
 mod gc_incoming_cache_tests;
 #[cfg(test)]
 mod overwrite_order_tests;
@@ -579,7 +581,7 @@ pub use ref_cell::{
     emit_ref_cell_store,
 };
 /// Emit managed PHP reference-cell ownership and dereference helpers.
-pub use hash_bytes::emit_hash_bytes;
+pub use hash_bytes::{emit_hash_bytes, emit_hash_seed_init};
 /// Emit FNV-1a hash helper.
 pub use hash_free_deep::emit_hash_free_deep;
 /// Emit deep hash free helper.

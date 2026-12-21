@@ -78,25 +78,22 @@ pub(crate) fn emit_preg_replace(emitter: &mut Emitter) {
     emitter.instruction("tbnz x3, #30, __rt_preg_replace_bad_pattern");         // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("str x3, [sp, #{}]", flags_off));              // save flags
 
-    // -- materialize the PCRE pattern as a C string --
-    emitter.instruction("bl __rt_pcre_to_posix");                               // materialize PCRE pattern as a C string
-    emitter.instruction(&format!("str x0, [sp, #{}]", pattern_cstr_off));       // save pattern C string
+    // -- compile the stripped pattern body by length --
 
     // -- prepare locale state for regex helpers --
     super::emit_prepare_regex_locale(emitter);
 
     // -- compile regex --
     emitter.instruction(&format!("add x0, sp, #{}", handle_off));               // pass opaque-handle output storage
-    emitter.instruction(&format!("ldr x1, [sp, #{}]", pattern_cstr_off));       // pass null-terminated pattern
-    emitter.instruction(&format!("ldr x2, [sp, #{}]", flags_off));              // pass PCRE2 POSIX compile flags from delimiter parsing
-    emitter.instruction(&format!("add x3, sp, #{}", match_slot_count_off));     // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction(&format!("ldr x3, [sp, #{}]", flags_off));              // pass PCRE2 POSIX compile flags from delimiter parsing
+    emitter.instruction(&format!("add x4, sp, #{}", match_slot_count_off));     // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved
     emitter.instruction("cbnz x0, __rt_preg_replace_fail");                     // fail → return original
 
     // -- null-terminate subject --
     emitter.instruction(&format!("ldr x1, [sp, #{}]", subject_ptr_off));        // subject ptr
     emitter.instruction(&format!("ldr x2, [sp, #{}]", subject_len_off));        // subject len
-    emitter.instruction("bl __rt_cstr2");                                       // → x0=subject C string
+    emitter.instruction("mov x0, x1");                                          // the subject is read in place: REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_cstr_off));       // save subject C string
     super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("str x0, [sp, #{}]", subject_end_off));        // save the subject end offset for every exec range
@@ -310,12 +307,16 @@ pub(crate) fn emit_preg_replace(emitter: &mut Emitter) {
     emitter.instruction(&format!("ldr x9, [sp, #{}]", current_pos_off));        // load the previous match end offset
     emitter.instruction("add x10, x10, x9");                                    // the tail starts at the previous match end
     emitter.instruction(&format!("ldr x11, [sp, #{}]", output_write_off));      // output write pos
+    emitter.instruction(&format!("ldr x14, [sp, #{}]", subject_cstr_off));      // load the subject start again
+    emitter.instruction(&format!("ldr x15, [sp, #{}]", subject_end_off));       // load the subject byte length
+    emitter.instruction("add x14, x14, x15");                                   // the tail ends at the subject's last byte, not at a NUL
     emitter.label("__rt_preg_replace_tail_loop");
     emitter.instruction(&format!("ldr x13, [sp, #{}]", output_end_off));        // reload the output guard
     emitter.instruction("cmp x11, x13");                                        // is there room for one tail byte?
     emitter.instruction("b.hs __rt_preg_replace_overflow");                     // fail closed instead of writing past the arena
+    emitter.instruction("cmp x10, x14");                                        // has the tail copy reached the subject end?
+    emitter.instruction("b.hs __rt_preg_replace_done");                         // the whole subject is copied
     emitter.instruction("ldrb w9, [x10]");                                      // load byte
-    emitter.instruction("cbz w9, __rt_preg_replace_done");                      // null terminator = done
     emitter.instruction("strb w9, [x11]");                                      // write byte
     emitter.instruction("add x10, x10, #1");                                    // advance source
     emitter.instruction("add x11, x11, #1");                                    // advance output
@@ -417,19 +418,17 @@ fn emit_preg_replace_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("bt rcx, 30");                                          // did delimiter parsing reject the pattern?
     emitter.instruction("jc __rt_preg_replace_bad_pattern_linux_x86_64");       // PHP rejects this pattern before compiling it
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rcx", flags_off));  // preserve the delimiter-strip helper flags for the later regcomp() call
-    emitter.instruction("call __rt_pcre_to_posix");                             // materialize PCRE pattern as a null-terminated C string
-    emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", pattern_cstr_off)); // preserve the null-terminated PCRE pattern C string across compilation and replacement
     super::emit_prepare_regex_locale(emitter);
     emitter.instruction(&format!("lea rdi, [rsp + {}]", handle_off));           // pass opaque-handle output storage
-    emitter.instruction(&format!("mov rsi, QWORD PTR [rsp + {}]", pattern_cstr_off)); // pass the null-terminated PCRE pattern C string as the second regcomp() argument
-    emitter.instruction(&format!("mov edx, DWORD PTR [rsp + {}]", flags_off));  // pass PCRE2 POSIX compile flags from delimiter parsing
-    emitter.instruction(&format!("lea rcx, [rsp + {}]", match_slot_count_off)); // receive the compiled match-slot count
-    emitter.bl_c("elephc_pcre2_v1_compile");                                    // compile without exposing PCRE2-owned layouts
+    emitter.instruction("mov rsi, rax");                                        // pass the stripped pattern body pointer
+    emitter.instruction(&format!("mov ecx, DWORD PTR [rsp + {}]", flags_off));  // pass PCRE2 POSIX compile flags from delimiter parsing
+    emitter.instruction(&format!("lea r8, [rsp + {}]", match_slot_count_off)); // receive the compiled match-slot count
+    emitter.bl_c("elephc_pcre2_v1_compile_len");                                // compile by length so embedded NULs are preserved
     emitter.instruction("test eax, eax");                                       // did regcomp() succeed and produce a compiled regex object?
     emitter.instruction("jnz __rt_preg_replace_fail_linux_x86_64");             // failed regex compilation maps to returning the original subject unchanged
     emitter.instruction(&format!("mov rax, QWORD PTR [rsp + {}]", subject_ptr_off)); // reload the elephc subject pointer before null-terminating it in the secondary scratch buffer
     emitter.instruction(&format!("mov rdx, QWORD PTR [rsp + {}]", subject_len_off)); // reload the elephc subject length before null-terminating it in the secondary scratch buffer
-    emitter.instruction("call __rt_cstr2");                                     // materialize a null-terminated subject C string for repeated PCRE2 regex execution probes
+    // the subject is read in place (rax already holds it): REG_STARTEND carries its length, so no NUL-terminated copy
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_cstr_off)); // preserve the subject C string pointer across the full replacement loop
     super::preg_error_state::emit_load_saved_subject_len(emitter, subject_len_off);                 // the subject end is its byte length, never the first NUL
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], rax", subject_end_off)); // save the subject end offset for every exec range
@@ -625,14 +624,16 @@ fn emit_preg_replace_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov r10, QWORD PTR [rsp + {}]", subject_cstr_off)); // load the subject start
     emitter.instruction(&format!("add r10, QWORD PTR [rsp + {}]", current_pos_off)); // the tail starts at the previous match end
     emitter.instruction(&format!("mov r11, QWORD PTR [rsp + {}]", output_write_off)); // reload the replacement output write cursor before appending the unmatched tail
+    emitter.instruction(&format!("mov rcx, QWORD PTR [rsp + {}]", subject_cstr_off)); // load the subject start again
+    emitter.instruction(&format!("add rcx, QWORD PTR [rsp + {}]", subject_end_off)); // the tail ends at the subject's last byte, not at a NUL
 
     emitter.label("__rt_preg_replace_tail_loop_linux_x86_64");
     emitter.instruction(&format!("mov r9, QWORD PTR [rsp + {}]", output_end_off)); // reload the output guard
     emitter.instruction("cmp r11, r9");                                         // is there room for one tail byte?
     emitter.instruction("jae __rt_preg_replace_overflow_linux_x86_64");         // fail closed instead of writing past the arena
+    emitter.instruction("cmp r10, rcx");                                        // has the tail copy reached the subject end?
+    emitter.instruction("jae __rt_preg_replace_done_linux_x86_64");             // the whole subject is copied
     emitter.instruction("mov r8b, BYTE PTR [r10]");                             // load the next unmatched tail byte from the current subject cursor
-    emitter.instruction("test r8b, r8b");                                       // stop once the tail copy reaches the subject's trailing null terminator
-    emitter.instruction("jz __rt_preg_replace_done_linux_x86_64");              // finish replacement after copying the final unmatched tail byte
     emitter.instruction("mov BYTE PTR [r11], r8b");                             // append the unmatched tail byte into the replacement output buffer
     emitter.instruction("add r10, 1");                                          // advance the current subject cursor to the next tail byte
     emitter.instruction("add r11, 1");                                          // advance the replacement output write cursor after appending one tail byte

@@ -38,6 +38,24 @@ unset($box, $root, $error);
     assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
 }
 
+/// A boxed value a typed static slot rejects (php's TypeError) releases the box it was held in.
+#[test]
+fn test_rejected_boxed_static_iterable_store_releases_the_box() {
+    let output = compile_and_run_with_heap_debug(r#"<?php
+class RejectedBoxedStatic { public static iterable $items; }
+function rejectedBoxedValue(): mixed { return $GLOBALS['argc'] > 5 ? [1] : null; }
+RejectedBoxedStatic::$items = [];
+$caught = 0;
+for ($index = 0; $index < 4; $index++) {
+    try { RejectedBoxedStatic::$items = rejectedBoxedValue(); } catch (TypeError $error) { $caught++; }
+}
+echo $caught;
+"#);
+    assert!(output.success, "stdout={} stderr={}", output.stdout, output.stderr);
+    assert_eq!(output.stdout, "4");
+    assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
+}
+
 /// Typed static stores preserve guarded Mixed payloads through replacement and source cleanup.
 #[test]
 fn test_static_typed_object_store_retires_mixed_source_cells() {

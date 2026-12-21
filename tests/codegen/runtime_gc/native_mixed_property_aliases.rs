@@ -140,6 +140,7 @@ exercisePureNativeMixedProjection();
 /// Collector snapshot owners do not keep a singleton inner PHP reference shared during clone.
 #[test]
 fn test_native_mixed_reference_clone_ignores_collector_wrapper_pin_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class CollectorPinnedMixedClone {
     public mixed $value = 'old';
@@ -177,6 +178,7 @@ gc_collect_cycles();
 /// Mixed constructor properties retain live caller bindings across frame retirement and eval.
 #[test]
 fn test_promoted_mixed_constructor_owned_reference_lifetimes_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class OwnedPromotedMixed {
     public function __construct(public mixed &$value = 'default') {}
@@ -295,6 +297,7 @@ exerciseOwnedPromotedMixed($argc > 0);
 /// AOT and eval writes, nested mutations, clone and unset preserve one escaping Mixed alias.
 #[test]
 fn test_native_mixed_property_escaping_eval_aliases_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class PersistentNativeMixedParent {
     public mixed $value = ['stage' => 'old'];
@@ -361,6 +364,7 @@ exercisePersistentNativeMixed($argc > 0);
 /// Physical private slots and authorized protected exports retain distinct escaping aliases.
 #[test]
 fn test_native_mixed_reference_hidden_slots_and_eval_scope_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeHiddenMixedParent {
     private mixed $value = 'parent';
@@ -433,6 +437,7 @@ exerciseNativeMixedScopes($argc > 0);
 /// Serialization and hydration preserve native cells, persistent wrappers and low-word sentinels.
 #[test]
 fn test_native_reference_property_serialization_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class SerializedNativeMixed {
     public mixed $value = ['key' => 'old'];
@@ -487,6 +492,7 @@ exerciseNativeReferenceSerialization($argc > 0);
 /// Native static symbols and escaped eval references publish into one persistent Mixed wrapper.
 #[test]
 fn test_native_mixed_static_property_escaping_eval_aliases_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class PersistentNativeMixedStatic {
     public static mixed $value = ['stage' => 'old'];
@@ -554,6 +560,7 @@ exerciseNativeMixedStatics($argc > 0);
 /// Committed static stores relinquish operand pins before an old destructor retires the replacement.
 #[test]
 fn test_native_mixed_static_reference_reentrant_throwing_store_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeStaticTransferTarget { public static mixed $value; }
 class NativeStaticTransferNew {
@@ -596,6 +603,7 @@ exerciseNativeStaticTransfer($argc > 0);
 /// Value walkers follow native cells while array projections preserve real PHP references and COW.
 #[test]
 fn test_native_reference_property_renderers_and_projection_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class RenderedNativeReference {
     public mixed $value = ['key' => 'value'];

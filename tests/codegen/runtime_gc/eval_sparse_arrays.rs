@@ -155,6 +155,7 @@ echo $reversed[0]["value"], ":", $reversed[1]["value"];
 /// Eval passes sparse arrays into a native reversal method and receives the complete boxed result.
 #[test]
 fn test_core_eval_sparse_native_array_reverse_round_trip() {
+    let _eval = with_eval();
     let source = r#"<?php
 class EvalPhpArrayReverse {
     public function reverse(array $items, bool $preserve): array {
@@ -381,6 +382,7 @@ echo implode(",", array_keys($hash)), ":", implode(",", $hash);
 /// Eval constructor and by-reference method calls share the unrestricted PHP array ABI.
 #[test]
 fn test_core_eval_sparse_native_array_constructor_and_reference_parameter() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeSparseArrayConstructor {
     public array $items;
@@ -402,6 +404,7 @@ eval($source);
 /// Native array parameters and returns preserve eval hash ordering and copy-on-write ownership.
 #[test]
 fn test_core_eval_sparse_native_array_parameters_and_returns() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeSparseArrayBoundary {
     public function describe(array $items): string {
@@ -427,6 +430,7 @@ eval($source);
 /// Declared array properties retain sparse keys across eval writes and subsequent native reads.
 #[test]
 fn test_core_eval_sparse_declared_array_properties_preserve_native_reads() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeSparseArrayProperties {
     public array $items = [10, 20, 30];
@@ -450,6 +454,7 @@ eval($source);
 /// Unset retains sparse keys, distinguishes missing from null, and leaves copied arrays intact.
 #[test]
 fn test_core_eval_unset_preserves_sparse_keys_and_cow() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = '$array = [10, 20, 30]; $copy = $array;
 unset($array[1]);
@@ -467,6 +472,7 @@ eval($source);
 /// Sparse writes do not allocate dense gaps, including through native Mixed property writeback.
 #[test]
 fn test_core_eval_sparse_array_writeback_preserves_property_owners() {
+    let _eval = with_eval();
     let source = r#"<?php
 class SparseNativeOwner { public mixed $items = null; }
 $source = '$owner = new SparseNativeOwner();

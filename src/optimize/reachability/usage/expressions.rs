@@ -177,7 +177,7 @@ impl Scanner<'_> {
                 // `Closure::fromCallable('f')` invokes what it names, like `call_user_func`.
                 if classes.contains(&php_symbol_key("Closure"))
                     && (php_symbol_key(method) == php_symbol_key("fromCallable")
-                        || method == crate::parser::ast::DYNAMIC_CALLABLE_FACTORY)
+                        || crate::parser::ast::is_dynamic_callable_factory(method))
                 {
                     self.callable_or_hazard(args.first().map(unwrap_named_arg));
                 }
@@ -449,7 +449,12 @@ impl Scanner<'_> {
             // session prelude's interpreter calls among them, and so linked the eval bridge.
             "eval" if crate::prelude_prune::usage::transparent_literal_eval(args).is_some() => {
                 if let Some(fragment) = crate::prelude_prune::usage::transparent_literal_eval(args) {
+                    // The fragment's calls are made with arguments the checker never saw, so
+                    // the functions it names count as reached from unseen code: a `callable`
+                    // parameter's record cannot be narrowed to the compiled callers' closures.
+                    let outer = std::mem::replace(&mut self.in_eval_fragment, true);
                     self.scan_nested(&fragment, false);
+                    self.in_eval_fragment = outer;
                 }
             }
             "__elephc_simplexml_allocate" => {
@@ -1851,6 +1856,7 @@ mod tests {
         "call_user_func_array",
         "forward_static_call",
         "forward_static_call_array",
+        "header_register_callback",
         "iterator_apply",
         "mb_ereg_replace_callback",
         "ob_start",

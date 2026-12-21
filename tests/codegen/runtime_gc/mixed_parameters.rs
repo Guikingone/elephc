@@ -36,6 +36,7 @@ for ($i = 0; $i < 6; $i++) {
 /// Native Mixed and untyped identity results outlive eval argument cells and preserve array COW.
 #[test]
 fn test_core_eval_native_mixed_parameter_results_own_their_cells() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeOwnedMixed {
     public function identity(mixed $value): mixed { return $value; }
@@ -77,6 +78,7 @@ echo count($original), ":", $original[0], ":", count($result), ":", $result[1];
 /// Resource-valued parameter shadows retain shared identity instead of duplicating the handle.
 #[test]
 fn test_core_owned_mixed_parameter_resource_returns_keep_alias_identity() {
+    let _eval = with_eval();
     let source = r#"<?php
 function ownedResource(mixed $value): mixed { return $value; }
 class OwnedResourceMethod {
@@ -104,6 +106,7 @@ fn test_core_aot_owned_mixed_parameters_release_each_activation() {
 /// Repeated eval-to-native calls do not leak source cells, shadow cells, or returned arrays.
 #[test]
 fn test_core_eval_owned_mixed_parameters_release_each_activation() {
+    let _eval = with_eval();
     assert_mixed_parameter_cleanup(true);
 }
 

@@ -415,7 +415,9 @@ mod tests {
             let release = asm.find("L_wide_release_replacement_owner:").unwrap();
             let compare = asm[release..].find("cmp x9, x10").unwrap() + release;
             let setup = &asm[release..compare];
-            let base = setup.find("sub x9, x29, #256").unwrap();
+            // The saved owner base is addressed from the frame pointer into x10 before the count
+            // symbol load reuses x9.
+            let base = setup.find("sub x10, x29, #256").unwrap();
             let count = setup.find(PHPEXT_REPLACEMENT_OWNER_COUNT).unwrap();
             assert!(base < count, "{target:?}: {asm}");
         }

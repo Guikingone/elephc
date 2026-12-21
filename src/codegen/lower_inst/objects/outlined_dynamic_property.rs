@@ -1362,6 +1362,12 @@ pub(super) const NAMED_GET_PREFIX: &str = "named_prop_get";
 /// the call sequence plus a helper of its own.
 const NAMED_GET_MIN_ARMS: usize = 3;
 
+/// Smallest ladder, in class arms, for which a rebindable closure's read goes through the shared
+/// helper. The helper call costs a frame (about 50 retired instructions per read on aarch64) that
+/// the inline table-dispatched ladder does not: measured per read against the inline form, the
+/// helper is +52 at 24 classes, +33 at 48 and -183 at 200, so it only pays from about 100 arms.
+const CLOSURE_NAMED_GET_MIN_ARMS: usize = 96;
+
 /// Lowers `$mixed->name` (a declared name, a `Mixed` result) through a helper shared by every
 /// site that reads that name from the same scope.
 ///
@@ -1391,7 +1397,11 @@ pub(super) fn try_lower_outlined_named_mixed_prop_get(
         || super::property_resolution::is_compound_self_read(inst)
         || arm_count.is_some_and(|count| count < NAMED_GET_MIN_ARMS)
         || inside_function_helper(ctx, NAMED_GET_PREFIX)
-        || ctx.local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL).is_some()
+        // A closure whose class scope is rebound at run time reads the name from that scope, which
+        // the helper cannot see: only a name every scope reads alike may share a helper.
+        || (ctx.local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL).is_some()
+            && (!arm_count.is_some_and(|count| count >= CLOSURE_NAMED_GET_MIN_ARMS)
+                || !named_helper_scope_is_insensitive(ctx, property, false)))
         || inst.result_php_type.codegen_repr() != PhpType::Mixed
         || inst.result_ownership != Ownership::Owned
         || ctx.value_php_type(object)?.codegen_repr() != PhpType::Mixed
@@ -1731,6 +1741,16 @@ fn pending_named_get_ops(
 /// scope (engine storage and `ReflectionProperty`), a write to a name some class declares
 /// readonly or with an asymmetric `set` visibility (the scope is in the refusal), and a program
 /// that can run eval (the eval bridge receives the scope by name).
+/// Whether every scope of the program reads `property` alike, so a body whose scope is only known
+/// at run time (a rebindable closure) can still call the module-wide helper.
+fn named_helper_scope_is_insensitive(ctx: &FunctionContext<'_>, property: &str, write: bool) -> bool {
+    let module = ctx.module;
+    let scopes = ctx
+        .shared
+        .named_helper_scopes(property, write, || named_helper_scope_groups(module, property, write));
+    matches!(&*scopes, NamedHelperScopes::Insensitive)
+}
+
 fn named_helper_scope(ctx: &FunctionContext<'_>, property: &str, write: bool) -> Option<String> {
     let module = ctx.module;
     let scopes = ctx

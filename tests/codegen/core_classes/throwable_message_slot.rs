@@ -133,6 +133,7 @@ throw new RuntimeException("raw");
 /// that links the eval bridge boxes both slots, so the write reads back as php reads it.
 #[test]
 fn test_eval_writes_any_value_into_a_compiled_throwable_message_and_code() {
+    let _eval = with_eval();
     let source = r#"<?php
 class E extends Exception {
     function setIt() { eval('$this->message = 5; $this->code = "abc";'); }

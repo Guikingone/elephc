@@ -297,6 +297,27 @@ pub extern "C" fn elephc_web_exit_begin(_status: i64) -> i64 {
     1
 }
 
+/// Set by the compiled fatal-error path just before it raises the request-ending unwind: the
+/// unwind that follows is a PHP fatal error, not an `exit()`.
+static mut REQUEST_FATAL: bool = false;
+
+/// Set when a fatal error ended a request: the worker finishes this response and every other
+/// in-flight connection, then recycles (the heap a fatal abandoned is not reusable).
+static mut FATAL_RECYCLE: bool = false;
+
+/// Marks the request about to unwind as ended by a PHP fatal error.
+#[no_mangle]
+pub extern "C" fn elephc_web_fatal_begin() {
+    // SAFETY: single-threaded per worker; reached only through raw pointers.
+    unsafe { core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), true) };
+}
+
+/// Returns and clears whether a fatal error ended the request that just returned.
+pub(crate) fn take_fatal_recycle() -> bool {
+    // SAFETY: single-threaded per worker; reached only through raw pointers.
+    unsafe { core::mem::replace(&mut *core::ptr::addr_of_mut!(FATAL_RECYCLE), false) }
+}
+
 /// The process serving the current request, recorded when the request starts; 0 before any.
 static mut REQUEST_PID: libc::pid_t = 0;
 
@@ -319,6 +340,17 @@ pub unsafe extern "C" fn elephc_web_handle_uncaught_exception() {
     // failure, so the status and headers the script set stand and the response is sent as is.
     if *core::ptr::addr_of!(REQUEST_EXITING) {
         core::ptr::write(core::ptr::addr_of_mut!(REQUEST_EXITING), false);
+        if *core::ptr::addr_of!(REQUEST_FATAL) {
+            // A PHP fatal error unwound the request (`elephc_web_fatal_begin`): php-fpm answers
+            // it with a 500 when no header went out yet, and the worker is replaced afterwards.
+            core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), false);
+            core::ptr::write(core::ptr::addr_of_mut!(FATAL_RECYCLE), true);
+            if *core::ptr::addr_of!(RESPONSE_COMMITTED) {
+                core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_HANDLER_FAILED), true);
+            } else {
+                core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_STATUS), 500);
+            }
+        }
         return;
     }
     if *core::ptr::addr_of!(RESPONSE_COMMITTED) {
@@ -342,9 +374,28 @@ pub unsafe extern "C" fn elephc_web_set_status(code: i64) -> i64 {
             // The runtime raises php's warning; a negative answer tells it the set was refused.
             return -1;
         }
+        // A code the HTTP stack cannot carry (below 100, above 999, or wider than 16 bits)
+        // is ignored: truncating it to 16 bits changed 65939 into 403, and an unrepresentable
+        // status made the response builder fail and the server answer an empty 200.
+        if !(100..=999).contains(&code) {
+            return prev;
+        }
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_STATUS), code as u16);
     }
     prev
+}
+
+/// Returns whether `name` is an RFC 9110 token, the only shape the HTTP stack can send.
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+        })
+}
+
+/// Returns whether `value` holds only bytes a header value may carry (no controls but tab).
+fn valid_header_value(value: &str) -> bool {
+    value.bytes().all(|b| b == b'\t' || (b >= 0x20 && b != 0x7f))
 }
 
 /// Parses the status code from an `"HTTP/x.y NNN reason"` line (the 2nd token).
@@ -393,7 +444,10 @@ pub unsafe extern "C" fn elephc_web_header(
     };
     let name = line[..idx].trim().to_string();
     let value = line[idx + 1..].trim().to_string();
-    if name.is_empty() {
+    // A name or value the HTTP stack cannot send is dropped on its own: keeping it made the
+    // response builder fail later and replaced the WHOLE response (status, every other header,
+    // cookies) with an empty 200.
+    if !valid_header_name(&name) || !valid_header_value(&value) {
         return 0;
     }
 
@@ -583,6 +637,16 @@ pub unsafe extern "C" fn elephc_web_output_buffering(compiled: i64) -> i64 {
     env.unwrap_or(compiled)
 }
 
+/// php's `expose_php`: whether every response opens with `X-Powered-By`. On by default, as in
+/// php; `--ini expose_php=0` turns it off through [`elephc_web_expose_php`].
+static EXPOSE_PHP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Applies the startup `expose_php` ini value (`0` = no `X-Powered-By`).
+#[no_mangle]
+pub extern "C" fn elephc_web_expose_php(on: i64) {
+    EXPOSE_PHP.store(on != 0, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Resets the response status (200) and clears the response headers. Called by
 /// the worker before each request's handler runs.
 pub fn reset_response() {
@@ -593,11 +657,14 @@ pub fn reset_response() {
         headers.clear();
         // php's SAPI layer opens every response with this header (`expose_php` is On unless an
         // ini file says otherwise), so `headers_list()` shows it and `header_remove()` drops it.
-        headers.push(("X-Powered-By".to_string(), powered_by()));
+        if EXPOSE_PHP.load(std::sync::atomic::Ordering::Relaxed) {
+            headers.push(("X-Powered-By".to_string(), powered_by()));
+        }
         core::ptr::write(core::ptr::addr_of_mut!(SEND_DEFAULT_CONTENT_TYPE), true);
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_COMMITTED), false);
         core::ptr::write(core::ptr::addr_of_mut!(HEAD_LOCKED), false);
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_HANDLER_FAILED), false);
+        core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), false);
         core::ptr::write(core::ptr::addr_of_mut!(REQUEST_EXITING), false);
         core::ptr::write(core::ptr::addr_of_mut!(REQUEST_PID), libc::getpid());
         (*core::ptr::addr_of_mut!(OUTPUT_ORIGIN)).clear();
@@ -1130,6 +1197,32 @@ pub unsafe extern "C" fn elephc_web_files_depth() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression (L1): an unrepresentable status is ignored instead of truncated to 16 bits
+    /// or left to break the response, and a header the HTTP stack cannot send is dropped alone.
+    #[test]
+    fn invalid_status_and_header_are_dropped_not_fatal() {
+        reset_response();
+        unsafe {
+            elephc_web_set_status(403);
+            for bad in [99, 1000, 65939, i64::MAX] {
+                elephc_web_set_status(bad);
+                assert_eq!(elephc_web_set_status(0), 403, "status {bad} must be ignored");
+            }
+            for line in ["X Bad: v", "X-Ok: a\u{1}b", ": empty"] {
+                elephc_web_header(line.as_ptr(), line.len(), 1, 0);
+            }
+            let ok = "X-Fine: yes";
+            elephc_web_header(ok.as_ptr(), ok.len(), 1, 0);
+        }
+        let headers = take_headers_for_send();
+        assert!(headers.iter().any(|(n, v)| n == "X-Fine" && v == "yes"));
+        assert!(
+            headers.iter().all(|(n, _)| n == "X-Fine" || n.eq_ignore_ascii_case("content-type") || n.eq_ignore_ascii_case("x-powered-by")),
+            "{headers:?}"
+        );
+        reset_response();
+    }
 
     /// An exit in flight is not an uncaught exception: the catch-all keeps the status the script
     /// set, clears the flag, and a later real failure is a 500 again.

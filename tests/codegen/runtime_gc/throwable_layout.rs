@@ -148,6 +148,7 @@ echo 'ok';
 /// file's `__FILE__` and `__LINE__`. PHP outputs "file:line".
 #[test]
 fn test_throwable_layout_runtime_include_records_creation_site() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             ("main.php", "<?php $file = 'runtime'; include __DIR__.'/'.$file.'.php';"),
@@ -184,4 +185,22 @@ echo $exception->getMessage(), ':', $exception->getFile(), ':', $exception->getL
         "main.php",
     );
     assert_eq!(out, "custom:custom.php:88");
+}
+
+/// A discarded `getPrevious()` result must hand back exactly the reference it retained: boxing
+/// the retained previous used to retain it a second time and leak the whole previous chain.
+#[test]
+fn test_throwable_layout_discarded_get_previous_is_heap_clean() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function exercise(): void {
+    $previous = new Exception('inner');
+    $exception = new Exception('outer', 1, $previous);
+    $exception->getPrevious();
+}
+exercise();
+echo 'ok';
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "ok");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }

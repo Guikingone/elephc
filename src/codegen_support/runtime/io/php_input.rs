@@ -23,7 +23,7 @@ use crate::codegen_support::platform::Arch;
 /// Emits the `__rt_php_input` runtime helper for the active target.
 ///
 /// When `web` is true, returns the captured request body as an owned PHP string
-/// (empty body → null pointer → `false`, a tolerable edge case). When `web` is
+/// (an empty body is a one-byte allocation with length 0, i.e. `""`, as php answers). When `web` is
 /// false, returns a null pointer so `file_get_contents('php://input')` boxes to
 /// `false` in a non-web binary without referencing the bridge.
 pub fn emit_php_input(emitter: &mut Emitter, web: bool) {
@@ -41,10 +41,21 @@ pub fn emit_php_input(emitter: &mut Emitter, web: bool) {
 
     if web {
         emitter.bl_c("elephc_web_body_len");                                    // x0 = request body length (i64) from the bridge
+        emitter.instruction("cbnz x0, __rt_php_input_nonempty");                // a non-empty body takes the copying path below
+        // -- a body-less request reads as the empty string, never false --
+        emitter.instruction("mov x0, #1");                                      // allocate one byte so the empty string has a non-null pointer
+        emitter.instruction("bl __rt_heap_alloc");                              // allocate the owned payload storage on the elephc heap
+        emitter.instruction("mov x3, #1");                                      // heap kind 1 = owned elephc string payload
+        emitter.instruction("str x3, [x0, #-8]");                               // stamp the allocation as a string
+        emitter.instruction("mov x1, x0");                                      // x1 = non-null payload pointer (null would box to false)
+        emitter.instruction("mov x2, #0");                                      // zero byte length: the empty string
+        emitter.instruction("b __rt_php_input_done");                           // skip the copy path
+        emitter.label("__rt_php_input_nonempty");
         emitter.instruction("str x0, [sp, #8]");                                // spill the length across the body-pointer call
         emitter.bl_c("elephc_web_body_ptr");                                    // x0 = pointer to the request body bytes from the bridge
         emitter.instruction("ldr x1, [sp, #8]");                                // reload the body length into the ptr_read_string length argument
         emitter.instruction("bl __rt_ptr_read_string");                         // copy the body into an owned PHP string (x1=ptr, x2=len out)
+        emitter.label("__rt_php_input_done");
     } else {
         emitter.instruction("mov x1, #0");                                      // non-web: null string pointer so the caller boxes PHP false
     }
@@ -66,10 +77,22 @@ fn emit_php_input_x86_64(emitter: &mut Emitter, web: bool) {
 
     if web {
         emitter.bl_c("elephc_web_body_len");                                    // rax = request body length (i64) from the bridge
+        emitter.instruction("test rax, rax");                                   // is the request body empty?
+        emitter.instruction("jnz __rt_php_input_nonempty_x86");                 // a non-empty body takes the copying path below
+        // -- a body-less request reads as the empty string, never false --
+        emitter.instruction("mov eax, 1");                                      // allocate one byte so the empty string has a non-null pointer
+        emitter.instruction("call __rt_heap_alloc");                            // allocate the owned payload storage on the elephc heap
+        let kind_instr = format!("mov r10, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(1));
+        emitter.instruction(&kind_instr);                                       // materialize the x86_64 owned-string heap kind word
+        emitter.instruction("mov QWORD PTR [rax - 8], r10");                    // stamp the allocation as a string
+        emitter.instruction("xor edx, edx");                                    // zero byte length: the empty string
+        emitter.instruction("jmp __rt_php_input_done_x86");                     // skip the copy path
+        emitter.label("__rt_php_input_nonempty_x86");
         emitter.instruction("mov QWORD PTR [rbp - 8], rax");                    // spill the length across the body-pointer call
         emitter.bl_c("elephc_web_body_ptr");                                    // rax = pointer to the request body bytes from the bridge
         emitter.instruction("mov rdx, QWORD PTR [rbp - 8]");                    // reload the body length into the ptr_read_string length argument
         emitter.instruction("call __rt_ptr_read_string");                       // copy the body into an owned PHP string (rax=ptr, rdx=len out)
+        emitter.label("__rt_php_input_done_x86");
     } else {
         emitter.instruction("xor eax, eax");                                    // non-web: null string pointer so the caller boxes PHP false
     }

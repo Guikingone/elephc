@@ -13,6 +13,7 @@ use crate::support::*;
 /// Releases main-scope process argument boxes when eval reuses the local scope as globals.
 #[test]
 fn test_eval_noop_scope_sync_releases_main_process_arguments() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 $source = $argc > 0 ? '' : 'echo "unreachable";';
@@ -32,6 +33,7 @@ echo $argc, ":", count($argv);
 /// Releases the previous Mixed owner when eval replaces and then unsets a caller local.
 #[test]
 fn test_eval_scope_reassignment_unset_heap_discriminant() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 $value = "before";
@@ -52,6 +54,7 @@ echo isset($value) ? $value : "unset";
 /// Balances unchanged, replaced, and aliased Mixed eval reloads.
 #[test]
 fn test_eval_scope_reload_balances_mixed_owner_transitions() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 $value = "before";
@@ -79,6 +82,7 @@ echo $value, ":", $alias;
 /// Gives eval-owned replacements to by-value and by-reference Mixed parameter storage.
 #[test]
 fn test_eval_scope_reload_balances_mixed_parameter_transitions() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 function update_eval_parameters(mixed $parameter, mixed &$reference, string $code): string {
@@ -110,6 +114,7 @@ echo update_eval_parameters(
 /// The destructor reads the replacement, proving publication precedes release of the old owner.
 #[test]
 fn test_eval_function_global_reload_balances_mixed_managed_values() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 $managed = $argc > 0 ? ["seed"] : [];
@@ -153,6 +158,7 @@ unset($managed);
 /// The replacement remains published and readable after the throwable is caught.
 #[test]
 fn test_eval_function_global_reload_finishes_throwing_destructor_cleanup() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 $managed = null;
@@ -187,6 +193,7 @@ unset($managed);
 /// Borrows native method arguments through normal returns and throws without retaining lookup cells.
 #[test]
 fn test_mbstring_eval_native_method_argument_ownership() {
+    let _eval = with_eval();
     let calls = r#"
 echo $owner->identity($text, 11), ":", NativeArgumentOwner::identityStatic($text, 12), "\n";
 try { $owner->fail($text, 13); } catch (Throwable $error) { echo $error->getMessage(), "\n"; }
@@ -213,6 +220,7 @@ eval($source);
 /// Retains returned strings while consuming literal arguments across ordinary, dynamic, and nullsafe methods.
 #[test]
 fn test_mbstring_eval_native_method_literal_argument_ownership() {
+    let _eval = with_eval();
     let calls = r#"
 echo $owner->identity("literal", 11), ":", NativeLiteralOwner::identityStatic("literal", 12), ":";
 echo $owner?->identity("literal", 13), ":", $owner->$method("literal", 14), ":";
@@ -239,6 +247,7 @@ eval($source);
 /// Keeps caller and staging owners distinct when native methods keep, replace, or throw after replacing Mixed refs.
 #[test]
 fn test_mbstring_eval_native_method_mixed_reference_ownership() {
+    let _eval = with_eval();
     let calls = r#"
 $owner->keep($value); NativeMixedOwner::replace($value);
 try { $owner->fail($value); } catch (Throwable $error) { echo $error->getMessage(), ":", $value, "\n"; }
@@ -265,6 +274,7 @@ eval($source);
 /// Releases native argument conversions, including ledger growth, while preserving returned aliases.
 #[test]
 fn test_mbstring_eval_native_argument_conversion_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 function native_argument_select(string $a, string $b, string $c, string $d, string $e, string $f): string {
     if (strlen($a) + strlen($b) + strlen($c) + strlen($d) + strlen($e) + strlen($f) != 9) {
@@ -291,6 +301,7 @@ for ($i = 0; $i < 8; $i++) {
 /// Unwinds native string conversion owners before eval catches a thrown native exception.
 #[test]
 fn test_mbstring_eval_native_argument_conversion_throw_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 function native_argument_throw(string $message): void { throw new Exception($message); }
 function exercise_native_arguments(string $code): void { eval($code); }
@@ -308,6 +319,7 @@ for ($i = 0; $i < 8; $i++) {
 /// Releases temporary argument-array indices for direct and first-class native eval calls.
 #[test]
 fn test_mbstring_eval_native_argument_array_key_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "native_key_result($value); $callback($value);\n".repeat(count);
@@ -332,6 +344,7 @@ eval($source);
 /// Balances native object results, borrowed identity returns, and echo temporaries across eval entries.
 #[test]
 fn test_mbstring_eval_native_object_return_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeReturnObject {
     public function __construct(public string $name) {}
@@ -365,6 +378,7 @@ echo "done\n";
 /// Releases output literals and converted Stringable temporaries without consuming a borrowed caller object.
 #[test]
 fn test_mbstring_eval_echo_print_temporary_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = r#"
@@ -404,6 +418,7 @@ eval($source);
 /// (up to five blocks per statement), where the statement forms they replaced did not.
 #[test]
 fn test_eval_property_and_element_writes_release_their_operands() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 class EvalWriteOperands { public $n = 1; public $s = "a"; public $a = [1, [2, 3]]; public $z = null; }
@@ -436,6 +451,7 @@ echo $o->n, ":", strlen($o->s), ":", $o->a[0], ":", $o->a[1][0], ":", $o->a[1][1
 /// does not.
 #[test]
 fn test_eval_stored_argument_shared_with_constructed_object_stays_live() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [2, 12] {
         let source = format!(r#"<?php
@@ -465,6 +481,7 @@ echo $out;
 /// Native string casts dispatch eval-declared methods and preserve their throwing result owners.
 #[test]
 fn test_eval_declared_stringable_crosses_native_string_contexts() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r###"<?php
 function nativeMixedEvalString(mixed $value): string { return (string)$value; }
 function nativeObjectEvalString(object $value): string { return (string)$value; }

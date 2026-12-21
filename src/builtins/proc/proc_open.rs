@@ -60,7 +60,11 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
 /// (`$this->processPipes->pipes` in Symfony's Process) writes back through the property cell
 /// exactly like a plain variable; the generic reference-place lowering handles both.
 fn require_variable(cx: &mut BuiltinCheckCtx, value: &Expr) -> Result<(), CompileError> {
-    if cx.checker.is_by_ref_argument_lvalue(value, cx.env)? {
+    // An array element is a by-reference place for php, but the lowering stores the pipes array
+    // only into a variable or a property cell: refuse it here rather than at lowering.
+    if !matches!(value.kind, ExprKind::ArrayAccess { .. })
+        && cx.checker.is_by_ref_argument_lvalue(value, cx.env)?
+    {
         return Ok(());
     }
     Err(CompileError::new(value.span, "proc_open() parameter $pipes must be passed a variable"))

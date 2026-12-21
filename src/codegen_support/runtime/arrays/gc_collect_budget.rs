@@ -10,7 +10,8 @@
 //! - Heaps within one credit still collect at every safe point; larger heaps collect once
 //!   per `_heap_off / credit` safe points, so the amortized scan per unset stays bounded.
 //! - Stranded garbage counts as live bytes, so a safe point also collects once `_gc_live`
-//!   reaches `_gc_safe_point_live_limit`: twice the live bytes after the last automatic
+//!   reaches `_gc_safe_point_live_limit` (first limit: the larger of 1 MiB and a sixteenth of the
+//!   arena, so a 256 MiB web arena does not collect at the first MiB of every request): twice the live bytes after the last automatic
 //!   collection, capped at half of `_heap_max`. Garbage can therefore never outgrow the
 //!   reachable heap or crowd a nearly full arena, whatever each removal strands.
 //! - A disabled or nested collector would return without scanning, so those calls defer,
@@ -72,11 +73,19 @@ pub(super) fn emit_gc_collect_budget(emitter: &mut Emitter) {
     match emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_load_int_immediate(emitter, "x13", GC_LIVE_LIMIT_FLOOR);
+            super::gc_candidates::load(emitter, "x14", "rcx", "_heap_max");
+            emitter.instruction("lsr x14, x14, #4");                            // a sixteenth of the arena: php has no byte trigger, a big arena can hold more stranded garbage
+            emitter.instruction("cmp x14, x13");                                // is that above the fixed floor?
+            emitter.instruction("csel x13, x14, x13, hi");                      // the first limit is the larger of the two
             emitter.instruction("cmp x12, #0");                                 // is the live-byte limit still unset?
             emitter.instruction("csel x12, x13, x12, eq");                      // an unset limit starts at the floor
         }
         Arch::X86_64 => {
             emitter.instruction(&format!("mov rdx, {GC_LIVE_LIMIT_FLOOR}"));    // the floor an unset live-byte limit starts at
+            super::gc_candidates::load(emitter, "x14", "rcx", "_heap_max");
+            emitter.instruction("shr rcx, 4");                                  // a sixteenth of the arena: php has no byte trigger, a big arena can hold more stranded garbage
+            emitter.instruction("cmp rcx, rdx");                                // is that above the fixed floor?
+            emitter.instruction("cmova rdx, rcx");                              // the first limit is the larger of the two
             emitter.instruction("test r11, r11");                               // is the live-byte limit still unset?
             emitter.instruction("cmove r11, rdx");                              // an unset limit starts at the floor
         }

@@ -1158,25 +1158,18 @@ fn emit_exit_strict_status_error(ctx: &mut FunctionContext<'_>, actual: &str) {
 pub(super) fn lower_exit(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     ensure_arg_count_between(inst, "exit", 0, 1)?;
     crate::codegen::frame::emit_php_shutdown_drain(ctx);
-    if ctx.web {
-        // A web worker invokes the compiled top level once per HTTP request. PHP `exit` ends
-        // that request, not the prefork worker: flush captured output and return to
-        // `elephc_web_run` so it can construct the response and serve the next request.
+    if ctx.web && ctx.module.web_application {
+        // An application worker's bootstrap and requests run in one retained frame, with no
+        // exit landing: `exit` ends the current phase and returns to `elephc_web_run`. The
+        // epilogue destructs the request's objects and then flushes the output buffers (php's
+        // order, so a destructor's echo lands inside the buffer), so no flush happens here.
         if let Some(status) = inst.operands.first().copied() {
             emit_exit_status(ctx, status)?;
         }
-        abi::emit_call_label(ctx.emitter, "__rt_ob_flush_all");
         crate::codegen::frame::emit_web_handler_epilogue(ctx);
         return Ok(());
     }
     let Some(status) = inst.operands.first().copied() else {
-        if ctx.shared.instrument.is_on() && !ctx.module.web {
-            // Shutdown functions and output handlers are PHP calls and must finish
-            // inside the still-open exact stack before the termination hook closes it.
-            abi::emit_shutdown_functions_call(ctx.emitter, false);
-            abi::emit_call_label(ctx.emitter, "__rt_ob_flush_all");
-            crate::codegen::frame::emit_instr_terminate(ctx);
-        }
         emit_exit_zero(ctx);
         return Ok(());
     };
@@ -1510,13 +1503,13 @@ fn emit_empty_string_result(ctx: &mut FunctionContext<'_>) {
 
 /// Ends the program with status zero: the exit a string, null or object status takes after it
 /// has printed what it prints.
+///
+/// Goes through the same sequence as an integer status, so the functions
+/// `register_shutdown_function()` queued run (and, under `--instrument`, finish inside the
+/// still-open exact stack before the termination hook closes it); a bare `exit;` used to skip them.
 pub(in crate::codegen) fn emit_exit_zero(ctx: &mut FunctionContext<'_>) {
-    if ctx.module.web {
-        abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
-        emit_dynamic_exit(ctx);
-    } else {
-        abi::emit_exit(ctx.emitter, 0);
-    }
+    abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
+    emit_dynamic_exit(ctx);
 }
 
 /// Raises the request-ending unwind of a `--web` handler's `exit()`/`die()`.

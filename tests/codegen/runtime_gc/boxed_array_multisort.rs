@@ -37,6 +37,7 @@ unset($source);
 /// Concrete reads from eval-widened slots retire both the old box and every detached lease.
 #[test]
 fn test_core_array_multisort_post_eval_same_and_distinct_receivers_keep_heap_clean() {
+    let _eval = with_eval();
     let expected = "1,2,3:3,1,2|1,2,2:2,1,3:2,1,2:3,2,1|".repeat(3);
     let (out, assembly) = compile_and_run_with_heap_debug_and_asm(POST_EVAL_RECEIVERS);
     assert!(out.success, "stdout={:?}\nstderr={}\n{assembly}", out.stdout, out.stderr);
@@ -47,6 +48,7 @@ fn test_core_array_multisort_post_eval_same_and_distinct_receivers_keep_heap_cle
 /// Tagged-null execution preserves the same eval-widened receiver and snapshot results.
 #[test]
 fn test_core_array_multisort_post_eval_same_and_distinct_receivers_tagged() {
+    let _eval = with_eval();
     let expected = "1,2,3:3,1,2|1,2,2:2,1,3:2,1,2:3,2,1|".repeat(3);
     assert_eq!(compile_and_run_tagged(POST_EVAL_RECEIVERS), expected);
 }
