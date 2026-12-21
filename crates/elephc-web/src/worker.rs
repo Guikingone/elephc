@@ -593,7 +593,15 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     let mut response = builder
                         .body(Full::new(Bytes::from(resp_body)))
-                        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b""))));
+                        .unwrap_or_else(|_| {
+                            // A response the HTTP stack cannot encode is a server error, never
+                            // an empty 200 that would also drop its security headers.
+                            let mut failed = Response::new(Full::new(Bytes::from_static(
+                                b"Internal Server Error",
+                            )));
+                            *failed.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
+                            failed
+                        });
                     if *request_recycle.borrow() {
                         response.headers_mut().insert(
                             hyper::header::CONNECTION,

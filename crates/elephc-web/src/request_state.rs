@@ -342,9 +342,28 @@ pub unsafe extern "C" fn elephc_web_set_status(code: i64) -> i64 {
             // The runtime raises php's warning; a negative answer tells it the set was refused.
             return -1;
         }
+        // A code the HTTP stack cannot carry (below 100, above 999, or wider than 16 bits)
+        // is ignored: truncating it to 16 bits changed 65939 into 403, and an unrepresentable
+        // status made the response builder fail and the server answer an empty 200.
+        if !(100..=999).contains(&code) {
+            return prev;
+        }
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_STATUS), code as u16);
     }
     prev
+}
+
+/// Returns whether `name` is an RFC 9110 token, the only shape the HTTP stack can send.
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+        })
+}
+
+/// Returns whether `value` holds only bytes a header value may carry (no controls but tab).
+fn valid_header_value(value: &str) -> bool {
+    value.bytes().all(|b| b == b'\t' || (b >= 0x20 && b != 0x7f))
 }
 
 /// Parses the status code from an `"HTTP/x.y NNN reason"` line (the 2nd token).
@@ -393,7 +412,10 @@ pub unsafe extern "C" fn elephc_web_header(
     };
     let name = line[..idx].trim().to_string();
     let value = line[idx + 1..].trim().to_string();
-    if name.is_empty() {
+    // A name or value the HTTP stack cannot send is dropped on its own: keeping it made the
+    // response builder fail later and replaced the WHOLE response (status, every other header,
+    // cookies) with an empty 200.
+    if !valid_header_name(&name) || !valid_header_value(&value) {
         return 0;
     }
 
@@ -1130,6 +1152,29 @@ pub unsafe extern "C" fn elephc_web_files_depth() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression (L1): an unrepresentable status is ignored instead of truncated to 16 bits
+    /// or left to break the response, and a header the HTTP stack cannot send is dropped alone.
+    #[test]
+    fn invalid_status_and_header_are_dropped_not_fatal() {
+        reset_response();
+        unsafe {
+            elephc_web_set_status(403);
+            for bad in [99, 1000, 65939, i64::MAX] {
+                elephc_web_set_status(bad);
+                assert_eq!(elephc_web_set_status(0), 403, "status {bad} must be ignored");
+            }
+            for line in ["X Bad: v", "X-Ok: a\u{1}b", ": empty"] {
+                elephc_web_header(line.as_ptr(), line.len(), 1, 0);
+            }
+            let ok = "X-Fine: yes";
+            elephc_web_header(ok.as_ptr(), ok.len(), 1, 0);
+        }
+        let headers = take_headers_for_send();
+        assert!(headers.iter().any(|(n, v)| n == "X-Fine" && v == "yes"));
+        assert!(headers.iter().all(|(n, _)| n == "X-Fine" || n.eq_ignore_ascii_case("content-type")), "{headers:?}");
+        reset_response();
+    }
 
     /// An exit in flight is not an uncaught exception: the catch-all keeps the status the script
     /// set, clears the flag, and a later real failure is a 500 again.
