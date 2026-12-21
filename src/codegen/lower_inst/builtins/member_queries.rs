@@ -1286,4 +1286,49 @@ mod name_list_hash_tests {
         assert_eq!(probe(&list, &table, ""), -1);
         assert!(name_list_hash_table(&packed_name_list(&names[..NAME_LIST_HASH_MIN_ENTRIES - 1])).is_none());
     }
+
+    /// Counts the slots `__rt_name_list_find_hashed` inspects for `name` (hits and misses).
+    fn probes(table: &[u8], list: &[u8], name: &str) -> usize {
+        let slots = u32::from_le_bytes(table[0..4].try_into().unwrap()) as usize;
+        let mut slot = name_list_hash(name.as_bytes()) as usize & (slots - 1);
+        let mut count = 1;
+        loop {
+            let held = u64::from_le_bytes(table[8 + slot * 8..16 + slot * 8].try_into().unwrap());
+            if held == 0 {
+                return count;
+            }
+            let offset = (held & 0xffff_ffff) as usize - 1;
+            let len = usize::from(u16::from_le_bytes([list[offset], list[offset + 1]]));
+            if list[offset + 2..offset + 2 + len].eq_ignore_ascii_case(name.as_bytes()) {
+                return count;
+            }
+            slot = (slot + 1) & (slots - 1);
+            count += 1;
+        }
+    }
+
+    /// The lookup cost does not grow with the class count: the mean number of slots inspected
+    /// per lookup (every name, plus misses) stays under 3.5 from 64 to 8192 classes, where the
+    /// linear walk it replaced inspected half the list on average.
+    #[test]
+    fn lookup_cost_stays_flat_as_the_class_count_grows() {
+        let mut means = Vec::new();
+        for count in [64usize, 256, 1024, 4096, 8192] {
+            let names: Vec<String> = (0..count).map(|i| format!("Vendor\\Package{}\\Sub\\Class{i}", i % 13)).collect();
+            let list = packed_name_list(&names);
+            let table = name_list_hash_table(&list).expect("hashed");
+            let mut total = 0usize;
+            let mut lookups = 0usize;
+            for name in &names {
+                total += probes(&table, &list, name);
+                total += probes(&table, &list, &format!("{name}Missing"));
+                lookups += 2;
+            }
+            let mean = total as f64 / lookups as f64;
+            assert!(mean < 3.5, "{count} classes: {mean} probes per lookup");
+            means.push(mean);
+        }
+        let spread = means.iter().cloned().fold(f64::MIN, f64::max) - means.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(spread < 1.0, "probe cost drifts with the class count: {means:?}");
+    }
 }
