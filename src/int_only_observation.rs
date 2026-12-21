@@ -30,6 +30,9 @@ pub(crate) enum Observation {
     IntCast,
     /// A declared-return `int` boundary, which throws php's own `TypeError` on a float.
     ReturnBoundary,
+    /// A declared-`int` typed local's narrowing boundary, which throws php's own `TypeError`
+    /// (`Op::TypedLocalCheckedToInt`); the producer binds its overflow to that message.
+    TypedLocalBoundary,
     /// A store into concrete int storage (a raw local, static or reference cell).
     IntStore,
     /// Ownership traffic around a value, with no observation of its own.
@@ -53,6 +56,7 @@ impl Observation {
         match self {
             Self::IntCast
             | Self::ReturnBoundary
+            | Self::TypedLocalBoundary
             | Self::IntStore
             | Self::Scaffold
             | Self::StatementIncDec
@@ -71,6 +75,7 @@ impl Observation {
         match op {
             Op::Cast => Self::IntCast,
             Op::ReturnBoundaryMixedToInt => Self::ReturnBoundary,
+            Op::TypedLocalCheckedToInt => Self::TypedLocalBoundary,
             Op::StoreLocal | Op::StoreStaticLocal | Op::InitStaticLocal | Op::StoreRefCell => {
                 Self::IntStore
             }
