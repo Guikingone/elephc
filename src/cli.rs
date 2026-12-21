@@ -443,6 +443,9 @@ pub(crate) struct CliConfig {
     /// `Class::method` replayed per request by an application worker (`--web-handler`, or the
     /// `[web] handler` key of `elephc.toml`): the bootstrap records the call instead of running it.
     pub(crate) web_handler: Option<String>,
+    /// Root every compile-time include must stay under (`--confine-includes <root>`, or
+    /// `[build] confine_includes` in `elephc.toml`); `None` leaves includes unconfined, as php.
+    pub(crate) confine_includes: Option<std::path::PathBuf>,
     /// Optional capabilities the user force-enabled with `--with-<name>` (short
     /// names such as `"pdo"` or `"regex"`). Bridge names force-link their
     /// staticlib; runtime capabilities enable their helper/native requirements.
@@ -847,6 +850,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     let mut web_isolation_explicit = false;
     let mut web_application = false;
     let mut web_handler: Option<String> = None;
+    let mut confine_includes: Option<std::path::PathBuf> = None;
     let mut web_lifecycle_explicit = false;
     let mut quiet = false;
     let mut with_crates: HashSet<String> = HashSet::default();
@@ -1092,6 +1096,13 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         } else if let Some(value) = arg.strip_prefix("--web-lifecycle=") {
             web_application = parse_web_lifecycle(value);
             web_lifecycle_explicit = true;
+        } else if arg == "--confine-includes" {
+            i += 1;
+            confine_includes = Some(parse_confine_root(&required_value(
+                &args, i, "Missing directory after --confine-includes",
+            )));
+        } else if let Some(value) = arg.strip_prefix("--confine-includes=") {
+            confine_includes = Some(parse_confine_root(value));
         } else if arg == "--web-handler" {
             i += 1;
             web_handler = Some(parse_web_handler(&required_value(
@@ -1264,6 +1275,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         web_isolation,
         web_application,
         web_handler,
+        confine_includes,
         with_crates,
         apm_collector,
         apm_transactions,
@@ -1929,6 +1941,15 @@ fn parse_web_lifecycle(value: &str) -> bool {
         "application" => true,
         _ => fail("Unknown --web-lifecycle value (expected request|application)"),
     }
+}
+
+/// Parses a `--confine-includes` root: any non-empty directory spelling (it is canonicalized when
+/// the compile starts, so a missing directory simply confines every include out).
+pub(crate) fn parse_confine_root(value: &str) -> std::path::PathBuf {
+    if value.is_empty() {
+        fail("Invalid --confine-includes: the root directory cannot be empty");
+    }
+    std::path::PathBuf::from(value)
 }
 
 /// Validates a `Class::method` handler spelling and returns it without a leading separator.

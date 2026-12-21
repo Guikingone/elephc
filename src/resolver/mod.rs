@@ -14,6 +14,7 @@
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::path::{Path, PathBuf};
 
+pub(crate) mod confinement;
 mod contains;
 mod declarations;
 mod discovery;

@@ -59,6 +59,12 @@ pub(super) fn parse_file_with_source(
 
     let file = path.display().to_string();
 
+    // `--confine-includes`: refuse a target that canonicalizes outside the project root.
+    let confined = crate::source::canonical(&path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(message) = super::confinement::violation(&confined) {
+        return Err(CompileError::new(include_span, &message));
+    }
+
     let mode = SourceMode::from_path(path);
     let source_id = Span::fresh_source_id();
     // php names a frame, a warning and a Throwable by the file its code came from, resolved. The

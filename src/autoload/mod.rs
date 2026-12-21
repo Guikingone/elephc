@@ -1321,6 +1321,11 @@ fn parse_autoloaded_file(
             &format!("Autoload: cannot read '{}': {}", path.display(), e),
         )
     })?;
+    if let Some(message) = crate::resolver::confinement::violation(
+        &crate::source::canonical(&path).unwrap_or_else(|_| path.to_path_buf()),
+    ) {
+        return Err(CompileError::new(Span::dummy(), &message).into());
+    }
     let file_label = path.display().to_string();
     let source_mode = crate::source::SourceMode::from_path(path);
     // Its own source identity, continuing the compile's counter. Lexed with the entry file's
