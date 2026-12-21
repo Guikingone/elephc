@@ -449,7 +449,7 @@ pub(super) fn lower_subscript_receiver_silently(
         return value;
     }
     if let Some(value) =
-        super::lazy_branches::lower_initialized_property_null_coalesce_probe(ctx, array)
+        super::lazy_branches::lower_initialized_property_null_coalesce_probe(ctx, array, true)
     {
         return value;
     }

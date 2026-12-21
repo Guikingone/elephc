@@ -38,6 +38,17 @@ pub(super) fn expr_is_quiet_fetch_chain(expr: &Expr) -> bool {
     }
 }
 
+/// Reports whether every property in the chain is an instance property read directly off `$this`.
+fn expr_chain_reads_only_this_properties(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::PropertyAccess { object, .. } => matches!(object.kind, ExprKind::This),
+        ExprKind::ArrayAccess { array, index } => {
+            expr_chain_reads_only_this_properties(array) && !expr_chain_fetches_a_property(index)
+        }
+        _ => false,
+    }
+}
+
 /// Reports whether a quiet-fetch chain reads an instance or static property anywhere in it.
 fn expr_chain_fetches_a_property(expr: &Expr) -> bool {
     match &expr.kind {
@@ -87,6 +98,14 @@ where
     // (`isset($x)`, `$a['k'] ?? null`) reads nothing the bridge could refuse, and wrapping it
     // cost two bridge crossings per evaluation -- about 2,000 per Symfony request.
     if !expr_is_quiet_fetch_chain(operand) || !expr_chain_fetches_a_property(operand) {
+        return lower_operand(ctx);
+    }
+    // A chain whose every property is read straight off `$this` touches compiled storage only: a
+    // method body is compiled code, so its receiver is never an eval-owned object whose bridge
+    // read could raise for an uninitialized typed property. Skipping the scope keeps
+    // `empty($this->bytes[$i])` a plain property read instead of two runtime calls and a
+    // generic boxed dimension fetch.
+    if expr_chain_reads_only_this_properties(operand) {
         return lower_operand(ctx);
     }
     emit_quiet_property_fetch(ctx, true, operand.span);
