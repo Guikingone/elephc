@@ -353,6 +353,57 @@ echo "after\n";
     assert_eq!(out, "before\nError: Class \"Nope\" not found\nafter\n");
 }
 
+/// Shapes that bind or mention a variable besides its one literal assignment and `eval($code)`:
+/// each disqualifies the inline `eval($code)`, which then needs the interpreter.
+#[test]
+fn test_eval_of_a_local_with_another_binding_or_use_is_not_inlined() {
+    let shapes: &[(&str, &str)] = &[
+        ("parameter", "function f($code) {} "),
+        ("global statement", "function g() { global $code; } "),
+        ("static variable", "function h() { static $code = 1; } "),
+        ("foreach value", "foreach ([1] as $code) {} "),
+        ("foreach key", "foreach ([1] as $code => $v) {} "),
+        ("closure use", "$f = function () use ($code) {}; "),
+        ("closure parameter", "$f = function ($code) {}; "),
+        ("list destructuring", "[$code] = ['echo 2;']; "),
+        ("by-reference argument", "preg_match('/x/', 'x', $code); "),
+        ("catch variable", "try { } catch (Exception $code) { } "),
+        ("increment", "$code++; "),
+        ("variable variable", "$n = 'c' . 'ode'; $$n = 'echo 2;'; "),
+        ("compact", "$all = compact('code'); "),
+        ("extract", "extract(['code' => 'echo 2;']); "),
+        ("array key", "$all = ['code' => 1]; "),
+        ("second assignment", "$code = 'echo 3;'; "),
+    ];
+    for (shape, extra) in shapes {
+        let source = format!("<?php\n$code = 'echo 1;';\n{extra}\neval($code);\n");
+        let refused = std::panic::catch_unwind(|| compile_and_run(&source));
+        let payload = refused.expect_err(&format!("{shape}: must not compile without the interpreter"));
+        let err = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
+            .unwrap_or_default();
+        assert!(err.contains("interpreter"), "{shape}: {err}");
+    }
+}
+
+/// A diagnostic raised inside an eval fragment that is NOT a php run-time error (an elephc refusal)
+/// stays a build error: turning it into a throw would change a program php may run fine.
+#[test]
+fn test_unmapped_fragment_diagnostic_still_fails_the_build() {
+    let refused = std::panic::catch_unwind(|| {
+        compile_and_run("<?php\necho \"before\\n\";\neval('echo buffer_len(1);');\n")
+    });
+    let payload = refused.expect_err("an elephc-only refusal inside a fragment must not compile");
+    let err = payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
+        .unwrap_or_default();
+    assert!(err.contains("buffer_len"), "{err}");
+}
+
 /// Emits the optimized EIR module text of `source`.
 fn emitted_ir(source: &str) -> String {
     let dir = make_cli_test_dir("elephc_callable_param_merge_ir");

@@ -44,7 +44,8 @@ static FRAGMENT_IDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// php binds an eval at run time: code before the failing statement (in the fragment and around
 /// it) has already run, and the failure is a catchable throw. `error` is a refusal of `program`;
 /// each diagnostic raised by an inlined fragment replaces the innermost fragment statement
-/// holding it by a `throw` of the mapped class (`Error`, `ArgumentCountError`, ...). Returns
+/// holding it by a `throw` of the class php raises there (`Error`, `ArgumentCountError`), but only
+/// for a diagnostic that IS a php run-time error with a known class and message. Returns
 /// whether anything was replaced, in which case the caller checks the program again; diagnostics
 /// of the surrounding program are left alone and still fail the build.
 pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileError) -> bool {
@@ -79,7 +80,7 @@ pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileE
             }
         });
         let Some(span) = innermost else { continue };
-        let (class, message) = php_exception_for(&diagnostic.message, given);
+        let Some((class, message)) = php_exception_for(&diagnostic.message, given) else { continue };
         replacements.push((span, class, message));
     }
     let mut replaced = false;
@@ -102,12 +103,12 @@ pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileE
 /// Maps a checker diagnostic raised inside an eval fragment to the exception php throws when the
 /// fragment runs: its class and message. `given` is the argument count of the failing call, which
 /// an arity diagnostic words (`strlen() expects exactly 1 argument, 0 given`).
-fn php_exception_for(message: &str, given: usize) -> (&'static str, String) {
+fn php_exception_for(message: &str, given: usize) -> Option<(&'static str, String)> {
     if let Some(class) = message.strip_prefix("Undefined class: ") {
-        return ("\\Error", format!("Class \"{}\" not found", class.trim_start_matches('\\')));
+        return Some(("\\Error", format!("Class \"{}\" not found", class.trim_start_matches('\\'))));
     }
     if let Some(function) = message.strip_prefix("Undefined function: ") {
-        return ("\\Error", format!("Call to undefined function {}()", function.trim_start_matches('\\')));
+        return Some(("\\Error", format!("Call to undefined function {}()", function.trim_start_matches('\\'))));
     }
     // `f() takes exactly 1 argument` / `at least N` / `at most N`.
     if let Some((function, rest)) = message.split_once("() takes ") {
@@ -118,16 +119,18 @@ fn php_exception_for(message: &str, given: usize) -> (&'static str, String) {
         } else if let Some(n) = rest.strip_prefix("at most ") {
             ("at most", n)
         } else {
-            return ("\\Error", message.to_string());
+            return None;
         };
         let expected: usize = count.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0);
         let plural = if expected == 1 { "" } else { "s" };
-        return (
+        return Some((
             "\\ArgumentCountError",
             format!("{function}() expects {bound} {expected} argument{plural}, {given} given"),
-        );
+        ));
     }
-    ("\\Error", message.to_string())
+    // Every other diagnostic is an elephc refusal of a program php may run fine: it stays a
+    // build error rather than becoming a throw that changes what the program does.
+    None
 }
 
 /// The statement that throws `class(message)` where an eval that cannot run stood.
@@ -212,69 +215,151 @@ impl InlineEval {
     }
 }
 
-/// Finds the assignments `eval($var)` may treat as the variable's only value.
-///
-/// A candidate is `$name = '<literal>';` directly in the program or a function body. It is kept
-/// only when, over the whole parsed program, the name occurs exactly as that assignment plus
-/// `eval($name)` arguments: the program's debug rendering carries every position that can bind or
-/// name a variable (parameters, `global`, `static`, `foreach` targets, `use` lists, array keys),
-/// so any extra occurrence disqualifies it. A program that reads or writes variables by name
-/// (`compact`, `extract`, `get_defined_vars`, `parse_str`, `$$`, an include) disqualifies every
-/// candidate. A variable no other code touches holds the literal on every path that gets past the
-/// assignment, and the pass only reads it in the same scope after the assignment.
-fn eligible_assignments(program: &Program) -> HashSet<(u32, u32)> {
-    let mut found = HashSet::new();
-    let mut blocked = false;
-    let mut eval_uses: HashMap<String, usize> = HashMap::new();
-    crate::parser::ast::visit::walk_nodes(program, &mut |node| match node {
-        crate::parser::ast::visit::Node::Stmt(stmt) => {
-            if matches!(stmt.kind, StmtKind::Include { .. }) {
-                blocked = true;
-            }
+/// How often each variable name is bound or used across a program, and whether the program
+/// reaches variables by a computed name.
+#[derive(Default)]
+struct NameUses {
+    /// Occurrences per name: every binding position (assignment target, parameter, `global`,
+    /// `static`, `foreach` key and value, closure `use`, `catch` variable, list target,
+    /// increment, by-reference bind) and every read, plus each string literal equal to the name
+    /// (an array key or a `compact()` argument may stand for the variable).
+    counts: HashMap<String, usize>,
+    /// `eval($name)` uses per name, a subset of `counts`.
+    eval_uses: HashMap<String, usize>,
+    /// A construct that reads or writes variables by a name the AST does not show.
+    blocked: bool,
+}
+
+impl NameUses {
+    /// Counts one occurrence of `name`.
+    fn bump(&mut self, name: &str) {
+        *self.counts.entry(name.to_string()).or_default() += 1;
+    }
+
+    /// Counts the parameters of a function, method or closure.
+    fn params(&mut self, params: &[(String, Option<crate::parser::ast::TypeExpr>, Option<Expr>, bool)], variadic: &Option<String>) {
+        for (name, ..) in params {
+            self.bump(name);
         }
-        crate::parser::ast::visit::Node::Expr(expr) => match &expr.kind {
+        if let Some(name) = variadic {
+            self.bump(name);
+        }
+    }
+
+    /// Counts the parameters of every method of a class-like declaration.
+    fn methods(&mut self, methods: &[crate::parser::ast::ClassMethod]) {
+        for method in methods {
+            self.params(&method.params, &method.variadic);
+        }
+    }
+
+    /// Reads one statement.
+    fn stmt(&mut self, stmt: &Stmt) {
+        match &stmt.kind {
+            StmtKind::Assign { name, .. } | StmtKind::TypedAssign { name, .. } | StmtKind::StaticVar { name, .. } => {
+                self.bump(name)
+            }
+            StmtKind::RefAssign { target, .. } => self.bump(target),
+            StmtKind::ArrayAssign { array, .. } | StmtKind::ArrayPush { array, .. } => self.bump(array),
+            StmtKind::Foreach { key_var, value_var, .. } => {
+                if let Some(key) = key_var {
+                    self.bump(key);
+                }
+                self.bump(value_var);
+            }
+            StmtKind::ListUnpack { vars, .. } | StmtKind::Global { vars } => {
+                for var in vars {
+                    self.bump(var);
+                }
+            }
+            StmtKind::Try { catches, .. } => {
+                for variable in catches.iter().filter_map(|catch| catch.variable.as_ref()) {
+                    self.bump(variable);
+                }
+            }
+            StmtKind::FunctionDecl { params, variadic, .. } => self.params(params, variadic),
+            StmtKind::ClassDecl { methods, .. }
+            | StmtKind::EnumDecl { methods, .. }
+            | StmtKind::TraitDecl { methods, .. }
+            | StmtKind::InterfaceDecl { methods, .. } => self.methods(methods),
+            StmtKind::Include { .. } => self.blocked = true,
+            _ => {}
+        }
+    }
+
+    /// Reads one expression.
+    fn expr(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::Variable(name)
+            | ExprKind::PreIncrement(name)
+            | ExprKind::PostIncrement(name)
+            | ExprKind::PreDecrement(name)
+            | ExprKind::PostDecrement(name)
+            | ExprKind::StringLiteral(name) => self.bump(name),
+            ExprKind::ClosureCall { var, .. } => self.bump(var),
+            ExprKind::Closure { params, variadic, captures, capture_refs, .. } => {
+                self.params(params, variadic);
+                for name in captures.iter().chain(capture_refs) {
+                    self.bump(name);
+                }
+            }
+            ExprKind::Runtime(runtime) => {
+                if matches!(**runtime, crate::parser::ast::RuntimeExpr::VariableVariable(_)) {
+                    self.blocked = true;
+                }
+            }
+            ExprKind::IncludeValue { .. } => self.blocked = true,
             ExprKind::FunctionCall { name, args } => {
                 let called = name.as_str().trim_start_matches('\\').to_ascii_lowercase();
                 if matches!(called.as_str(), "compact" | "extract" | "get_defined_vars" | "parse_str") {
-                    blocked = true;
+                    self.blocked = true;
                 }
                 if called == "eval" {
                     if let [Expr { kind: ExprKind::Variable(variable), .. }] = args.as_slice() {
-                        *eval_uses.entry(variable.clone()).or_default() += 1;
+                        *self.eval_uses.entry(variable.clone()).or_default() += 1;
                     }
                 }
             }
-            ExprKind::IncludeValue { .. } => blocked = true,
             _ => {}
-        },
+        }
+    }
+}
+
+/// Finds the assignments `eval($var)` may treat as the variable's only value.
+///
+/// A candidate is `$name = '<literal>';` directly in the program or a function body. It is kept
+/// only when the program's name occurrences (`NameUses`) are exactly that assignment plus the
+/// `eval($name)` arguments, and the program reads or writes no variable by computed name
+/// (`compact`, `extract`, `get_defined_vars`, `parse_str`, `$$`, an include). A variable no other
+/// code binds or mentions holds the literal on every path that gets past the assignment, and the
+/// pass only reads it in the same scope after the assignment.
+fn eligible_assignments(program: &Program) -> HashSet<(u32, u32)> {
+    let mut found = HashSet::new();
+    let mut uses = NameUses::default();
+    crate::parser::ast::visit::walk_nodes(program, &mut |node| match node {
+        crate::parser::ast::visit::Node::Stmt(stmt) => uses.stmt(stmt),
+        crate::parser::ast::visit::Node::Expr(expr) => uses.expr(expr),
     });
-    if blocked {
+    if uses.blocked {
         return found;
     }
-    let rendering = format!("{program:?}");
-    fn scan(
-        list: &[Stmt],
-        rendering: &str,
-        eval_uses: &HashMap<String, usize>,
-        found: &mut HashSet<(u32, u32)>,
-    ) {
+    fn scan(list: &[Stmt], uses: &NameUses, found: &mut HashSet<(u32, u32)>) {
         for stmt in list {
             match &stmt.kind {
                 StmtKind::Assign { name, value } if matches!(value.kind, ExprKind::StringLiteral(_)) => {
-                    let evals = eval_uses.get(name).copied().unwrap_or(0);
-                    let occurrences = rendering.matches(&format!("{name:?}")).count();
-                    if evals > 0 && occurrences == 1 + evals {
+                    let evals = uses.eval_uses.get(name).copied().unwrap_or(0);
+                    // The assigned literal is itself a string occurrence of its own text only when
+                    // it equals the name, which counts against the candidate.
+                    if evals > 0 && uses.counts.get(name).copied().unwrap_or(0) == 1 + evals {
                         found.insert((stmt.span.line, stmt.span.col));
                     }
                 }
-                StmtKind::NamespaceBlock { body, .. } | StmtKind::FunctionDecl { body, .. } => {
-                    scan(body, rendering, eval_uses, found)
-                }
+                StmtKind::NamespaceBlock { body, .. } | StmtKind::FunctionDecl { body, .. } => scan(body, uses, found),
                 _ => {}
             }
         }
     }
-    scan(program, &rendering, &eval_uses, &mut found);
+    scan(program, &uses, &mut found);
     found
 }
 
