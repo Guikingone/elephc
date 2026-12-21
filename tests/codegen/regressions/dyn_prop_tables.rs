@@ -2105,7 +2105,7 @@ fn test_dynamic_new_size_and_data_only_internal_class_names() {
 }
 
 /// Upper bound, in asm lines, of the five-line dynamic-new program.
-const SIZE_LIMIT_LINES: usize = 1_600_000;
+const SIZE_LIMIT_LINES: usize = 1_400_000;
 
 /// `ReflectionObject` and `ReflectionEnum` inherit the `ReflectionClass` method bodies instead of
 /// carrying copies; their own getters, enum accessors and instantiation refusal must still work.

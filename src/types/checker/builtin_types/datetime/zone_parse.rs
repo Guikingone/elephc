@@ -439,6 +439,86 @@ pub(super) fn datetime_split_trailing_zone() -> crate::parser::ast::ClassMethod 
             vec![],
             None,
         ),
+        // php reads `+HH` with an hour past 24 as an offset of that many hours, and `+HHYYYY` as that
+        // offset followed by a four-digit year (`2020-01-01 00:00:00 +999999` is 9999-01-01 at +99:00).
+        s_assign("tlen", call("strlen", vec![var("token")])),
+        s_if(
+            e_binop(
+                e_binop(
+                    e_binop(var("tlen"), BinOp::StrictEq, e_int(3)),
+                    BinOp::Or,
+                    e_binop(var("tlen"), BinOp::StrictEq, e_int(7)),
+                ),
+                BinOp::And,
+                e_binop(
+                    e_binop(
+                        e_binop(char_at("token", e_int(0)), BinOp::StrictEq, e_str("+")),
+                        BinOp::Or,
+                        e_binop(char_at("token", e_int(0)), BinOp::StrictEq, e_str("-")),
+                    ),
+                    BinOp::And,
+                    e_binop(
+                        call("ctype_digit", vec![call("substr", vec![var("token"), e_int(1)])]),
+                        BinOp::StrictEq,
+                        e_bool(true),
+                    ),
+                ),
+            ),
+            vec![s_if(
+                e_binop(
+                    e_cast(CastType::Int, call("substr", vec![var("token"), e_int(1), e_int(2)])),
+                    BinOp::Gt,
+                    e_int(24),
+                ),
+                vec![
+                    s_assign(
+                        "zone",
+                        static_call(
+                            "__elephc_parse_zone_token",
+                            vec![call("substr", vec![var("token"), e_int(0), e_int(3)]), e_bool(true)],
+                        ),
+                    ),
+                    s_if(
+                        e_binop(var("zone"), BinOp::StrictNotEq, e_bool(false)),
+                        vec![s_return(e_array(vec![
+                            e_ternary(
+                                e_binop(var("tlen"), BinOp::StrictEq, e_int(7)),
+                                e_ternary(
+                                    // The four-digit year replaces the year of an ISO date prefix.
+                                    e_binop(
+                                        call("ctype_digit", vec![call("substr", vec![var("before"), e_int(0), e_int(4)])]),
+                                        BinOp::And,
+                                        e_binop(
+                                            call("substr", vec![var("before"), e_int(4), e_int(1)]),
+                                            BinOp::StrictEq,
+                                            e_str("-"),
+                                        ),
+                                    ),
+                                    e_concat(
+                                        call("substr", vec![var("token"), e_int(3)]),
+                                        call("rtrim", vec![call("substr", vec![var("before"), e_int(4)])]),
+                                    ),
+                                    e_concat(
+                                        e_concat(call("rtrim", vec![var("before")]), e_str(" ")),
+                                        call("substr", vec![var("token"), e_int(3)]),
+                                    ),
+                                ),
+                                call("rtrim", vec![var("before")]),
+                            ),
+                            e_index(var("zone"), e_int(0)),
+                            e_index(var("zone"), e_int(1)),
+                            e_index(var("zone"), e_int(2)),
+                        ]))],
+                        vec![],
+                        None,
+                    ),
+                ],
+                vec![],
+                None,
+            )],
+            vec![],
+            None,
+        ),
         s_assign("sign", e_bool(false)),
         s_assign("plus", call("strrpos", vec![var("token"), e_str("+")])),
         s_assign("minus", call("strrpos", vec![var("token"), e_str("-")])),
@@ -799,6 +879,7 @@ pub(super) fn datetime_zone_offset_parts() -> crate::parser::ast::ClassMethod {
         s_assign("body", call("substr", vec![var("text"), e_int(1)])),
         s_assign("blen", len_call("body")),
         s_assign("colon", call("strpos", vec![var("body"), e_str(":")])),
+        s_assign("sec", e_str("0")),
         s_if(
             e_binop(var("colon"), BinOp::StrictNotEq, e_bool(false)),
             vec![
@@ -813,9 +894,41 @@ pub(super) fn datetime_zone_offset_parts() -> crate::parser::ast::ClassMethod {
                         vec![var("body"), e_binop(var("colon"), BinOp::Add, e_int(1))],
                     ),
                 ),
+                // `±HH:MM:SS`: a second colon splits the seconds off the minutes.
+                s_assign("colon2", call("strpos", vec![var("m"), e_str(":")])),
+                s_if(
+                    e_binop(var("colon2"), BinOp::StrictNotEq, e_bool(false)),
+                    vec![
+                        s_assign(
+                            "sec",
+                            call("substr", vec![var("m"), e_binop(var("colon2"), BinOp::Add, e_int(1))]),
+                        ),
+                        s_assign("m", call("substr", vec![var("m"), e_int(0), var("colon2")])),
+                        s_if(
+                            e_binop(
+                                e_binop(len_call("sec"), BinOp::StrictNotEq, e_int(2)),
+                                BinOp::Or,
+                                e_binop(
+                                    call("ctype_digit", vec![var("sec")]),
+                                    BinOp::StrictEq,
+                                    e_bool(false),
+                                ),
+                            ),
+                            vec![s_return(e_bool(false))],
+                            vec![],
+                            None,
+                        ),
+                    ],
+                    vec![],
+                    None,
+                ),
                 s_if(
                     e_binop(
-                        e_binop(len_call("m"), BinOp::StrictNotEq, e_int(2)),
+                        e_binop(
+                            e_binop(len_call("m"), BinOp::Lt, e_int(1)),
+                            BinOp::Or,
+                            e_binop(len_call("m"), BinOp::Gt, e_int(2)),
+                        ),
                         BinOp::Or,
                         e_binop(
                             call("ctype_digit", vec![var("h")]),
@@ -895,7 +1008,32 @@ pub(super) fn datetime_zone_offset_parts() -> crate::parser::ast::ClassMethod {
                                         ),
                                     ],
                                     vec![],
-                                    Some(vec![s_return(e_bool(false))]),
+                                    Some(vec![
+                                        // `±HMMSS` and `±HHMMSS`.
+                                        s_if(
+                                            e_binop(var("blen"), BinOp::StrictEq, e_int(6)),
+                                            vec![
+                                                s_assign("hl", e_int(2)),
+                                                s_assign(
+                                                    "h",
+                                                    call("substr", vec![var("body"), e_int(0), var("hl")]),
+                                                ),
+                                                s_assign(
+                                                    "m",
+                                                    call("substr", vec![var("body"), var("hl"), e_int(2)]),
+                                                ),
+                                                s_assign(
+                                                    "sec",
+                                                    call(
+                                                        "substr",
+                                                        vec![var("body"), e_binop(var("hl"), BinOp::Add, e_int(2)), e_int(2)],
+                                                    ),
+                                                ),
+                                            ],
+                                            vec![],
+                                            Some(vec![s_return(e_bool(false))]),
+                                        ),
+                                    ]),
                                 ),
                             ]),
                         ),
@@ -905,9 +1043,14 @@ pub(super) fn datetime_zone_offset_parts() -> crate::parser::ast::ClassMethod {
         ),
         s_assign("hours", e_cast(CastType::Int, var("h"))),
         s_assign("minutes", e_cast(CastType::Int, var("m"))),
+        s_assign("seconds", e_cast(CastType::Int, var("sec"))),
         s_if(
             e_binop(
-                e_binop(var("minutes"), BinOp::Gt, e_int(59)),
+                e_binop(
+                    e_binop(var("minutes"), BinOp::Gt, e_int(59)),
+                    BinOp::Or,
+                    e_binop(var("seconds"), BinOp::Gt, e_int(59)),
+                ),
                 BinOp::Or,
                 e_binop(
                     e_binop(
@@ -937,7 +1080,11 @@ pub(super) fn datetime_zone_offset_parts() -> crate::parser::ast::ClassMethod {
                 e_binop(
                     e_binop(var("hours"), BinOp::Mul, e_int(3600)),
                     BinOp::Add,
-                    e_binop(var("minutes"), BinOp::Mul, e_int(60)),
+                    e_binop(
+                        e_binop(var("minutes"), BinOp::Mul, e_int(60)),
+                        BinOp::Add,
+                        var("seconds"),
+                    ),
                 ),
                 BinOp::Mul,
                 e_ternary(
@@ -961,13 +1108,26 @@ pub(super) fn datetime_zone_offset_parts() -> crate::parser::ast::ClassMethod {
             vec![],
             None,
         ),
-        s_return(e_array(vec![
-            var("offset"),
+        s_assign(
+            "label",
             e_concat(
                 e_concat(e_concat(var("sign"), var("hs")), e_str(":")),
                 var("ms"),
             ),
-        ])),
+        ),
+        s_if(
+            e_binop(var("seconds"), BinOp::Gt, e_int(0)),
+            vec![s_assign(
+                "label",
+                e_concat(
+                    e_concat(var("label"), e_str(":")),
+                    call("sprintf", vec![e_str("%02d"), var("seconds")]),
+                ),
+            )],
+            vec![],
+            None,
+        ),
+        s_return(e_array(vec![var("offset"), var("label")])),
     ];
     let mut built = method(
         "__elephc_zone_offset_parts",
