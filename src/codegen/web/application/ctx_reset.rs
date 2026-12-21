@@ -11,13 +11,15 @@
 //! - Setters raise bits in `_web_ctx_dirty` with one store; an unchanged request costs one load
 //!   and one branch for the dirty word and one compare for `error_reporting`.
 
+use crate::codegen::data_section::DataSection;
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch, runtime::replace_reporting_mask};
+use crate::ir::Module;
 
 /// Handler kinds and their dirty bits.
 const HANDLERS: [(&str, u32); 2] = [("error", 8), ("exception", 16)];
 
 /// Emits the snapshot-or-restore sequence inside the request-begin frame.
-pub(super) fn emit(emitter: &mut Emitter) {
+pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     let result = abi::int_result_reg(emitter);
     let arg0 = abi::int_arg_reg_name(emitter.target, 0);
     let restore = emitter.target.extern_symbol("elephc_web_ctx_restore");
@@ -119,7 +121,51 @@ pub(super) fn emit(emitter: &mut Emitter) {
         abi::emit_jump(emitter, &top);
         emitter.label(&skip);
     }
+    emit_define_resets(emitter, module, data);
     emitter.label("__rt_web_ctx_clear");
     abi::emit_store_imm_to_symbol(emitter, "_web_ctx_dirty", 0, 0);
     emitter.label("__rt_web_ctx_done");
+}
+
+/// Forgets the constants a request defined: a `define()` flag a request raised holds 2 (the
+/// bootstrap's hold 1), and clearing it lets the next request test and define the name afresh.
+fn emit_define_resets(emitter: &mut Emitter, module: &Module, data: &DataSection) {
+    let result = abi::int_result_reg(emitter);
+    let flags: Vec<String> = module
+        .runtime_define_names
+        .iter()
+        .map(|name| crate::names::define_seen_symbol(name))
+        .filter(|label| data.has_comm(label))
+        .collect();
+    if flags.is_empty() {
+        return;
+    }
+    abi::emit_load_symbol_to_reg(emitter, result, "_web_ctx_dirty", 0);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("tst x0, #64");                                 // did a request define a constant?
+            emitter.instruction("b.eq __rt_web_ctx_defines_done");              // no: every flag is the bootstrap's
+        }
+        Arch::X86_64 => {
+            emitter.instruction("test rax, 64");                                // did a request define a constant?
+            emitter.instruction("jz __rt_web_ctx_defines_done");                // no: every flag is the bootstrap's
+        }
+    }
+    for (index, label) in flags.iter().enumerate() {
+        let next = format!("__rt_web_ctx_define_{index}");
+        abi::emit_load_symbol_to_reg(emitter, result, label, 0);
+        match emitter.target.arch {
+            Arch::AArch64 => {
+                emitter.instruction("cmp x0, #2");                              // was the constant defined while serving a request?
+                emitter.instruction(&format!("b.ne {next}"));                   // no: undefined or defined by the bootstrap
+            }
+            Arch::X86_64 => {
+                emitter.instruction("cmp rax, 2");                              // was the constant defined while serving a request?
+                emitter.instruction(&format!("jne {next}"));                    // no: undefined or defined by the bootstrap
+            }
+        }
+        abi::emit_store_zero_to_symbol(emitter, label, 0);
+        emitter.label(&next);
+    }
+    emitter.label("__rt_web_ctx_defines_done");
 }

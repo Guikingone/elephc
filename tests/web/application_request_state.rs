@@ -142,3 +142,34 @@ Elephc\Web\Worker::register(new IniBootApplication());
     assert_eq!(body("/mutate"), "mutated");
     assert_eq!(body("/state"), "77|4242");
 }
+
+/// A constant a request defines is gone for the next request (which may define it again with
+/// another value), while a constant the bootstrap defined stays.
+#[test]
+fn web_application_request_forgets_request_time_constants() {
+    let dir = make_test_dir("web_app_state_define");
+    let source = r#"<?php
+class DefineApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $seen = defined('REQUEST_ONLY') ? 'yes' : 'no';
+        $boot = defined('BOOT_CONST') ? BOOT_CONST : 'missing';
+        if ($request->path === '/first') {
+            define('REQUEST_ONLY', 'first');
+        } else {
+            define('REQUEST_ONLY', 'second');
+        }
+        echo $seen, '|', REQUEST_ONLY, '|', $boot;
+    }
+    public function shutdown(): void {}
+}
+if ($argc > 0) { define('BOOT_CONST', 'boot'); }
+Elephc\Web\Worker::register(new DefineApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "define", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    assert_eq!(body("/first"), "no|first|boot");
+    assert_eq!(body("/second"), "no|second|boot");
+    assert_eq!(body("/first"), "no|first|boot");
+}

@@ -224,9 +224,9 @@ working directory (`chdir()`), the default timezone, the values `ini_set()` / `i
 `ini_set()` wrapper, replayed before the request runs) and the `set_error_handler()` /
 `set_exception_handler()` stacks (a request's registrations are unwound to what the bootstrap
 left; a request that pops a handler the bootstrap registered is not reinstated). The restore is flag-driven and costs one load and one
-branch when nothing changed. **Not yet restored and still persisting across requests on the
-same worker**: constants created at request time with `define()` (a later
-request that defines the same name sees the first value). Set those once in the bootstrap.
+branch when nothing changed. Constants a request creates with a literal-name `define()` are forgotten too (the bootstrap's stay), so a later
+request can test and define the same name afresh. **Not yet restored and still persisting across requests on the
+same worker**: constants created with a computed-name `define()` or published to an `eval()` context. Set those once in the bootstrap.
 
 A worker that dies after it started serving (a PHP fatal in one request) is respawned by the
 supervisor after a short backoff and re-runs the bootstrap; only a worker that dies before it

@@ -53,7 +53,7 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     emitter.label_global(&begin);
     abi::emit_frame_prologue(emitter, RESET_FRAME_SIZE);
     abi::emit_call_label(emitter, "__rt_web_ambient_reset");
-    ctx_reset::emit(emitter);
+    ctx_reset::emit(emitter, module, data);
     // -- every request starts at the startup include_path, max_execution_time and assertion
     // directives, as the mbstring settings below do; an application lifecycle never arms the
     // time limit's timer --
