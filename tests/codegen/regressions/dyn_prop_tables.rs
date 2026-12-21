@@ -2434,3 +2434,68 @@ $w = 1; $f($w); $c = pick("Q"); $n = new $c($w); echo $w, "\n";
     );
     assert_eq!(out, "6:5:4:15:6:4:15\n");
 }
+
+/// The throwable allocation of a `new X(...)`, the dynamic-message throws and the
+/// non-object member-call errors live in shared helpers: every message, code, line and file must
+/// stay what each site raised on its own, and nothing may leak. The receivers cover each runtime
+/// tag of the non-object ladder, `Closure` included.
+#[test]
+fn test_shared_cold_tail_helpers_keep_messages_lines_and_heap() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class MyErr extends RuntimeException {}
+function pick($c) { return $c; }
+function thrower($a) {
+    throw new MyErr("boom " . $a, 7);
+}
+try { thrower(3); } catch (MyErr $e) { echo get_class($e), " ", $e->getMessage(), " ", $e->getCode(), " ", $e->getLine(), "\n"; }
+foreach ([42, "str", 1.5, true, false, null, [1], function () {}] as $v) {
+    $o = pick($v);
+    try {
+        $o->nothing();
+    } catch (Error $e) {
+        echo $e->getMessage(), " @", $e->getLine(), "\n";
+    }
+}
+echo "done\n";
+"#,
+    );
+    assert_eq!(
+        out.stdout,
+        "MyErr boom 3 7 5\n\
+Call to a member function nothing() on int @11\n\
+Call to a member function nothing() on string @11\n\
+Call to a member function nothing() on float @11\n\
+Call to a member function nothing() on true @11\n\
+Call to a member function nothing() on false @11\n\
+Call to a member function nothing() on null @11\n\
+Call to a member function nothing() on array @11\n\
+Call to undefined method Closure::nothing() @11\n\
+done\n"
+    );
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
+/// A dynamic `new $c($var)` binds a variable argument through the argument container: the
+/// selected constructor's by-reference parameter writes back, a by-value one reads it, an
+/// undefined variable is created, and an omitted by-reference default is left alone.
+#[test]
+fn test_dynamic_new_container_binds_variable_arguments_by_reference() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class A { public function __construct(int &$x = 1) { $x = 6; } }
+class B { public function __construct(&$x) { $x = 7; } }
+class D { public $v; public function __construct($a) { $this->v = $a; } }
+function pick($c) { return $c; }
+function f() { $c = pick("B"); $o = new $c($fresh); echo $fresh, ":"; }
+$c = pick("D"); $w = 5; $o = new $c($w); echo $o->v, $w, ":";
+$c = pick("A"); $w = 1; $o = new $c($w); echo $w, ":"; $o = new $c(); echo "ok:";
+f();
+$n = null; $c = pick("B"); $o = new $c($n); echo $n, ":";
+$s = "abc"; $c = pick("D"); $o = new $c($s); echo $o->v, $s, ":";
+$arr = [1, 2]; $c = pick("D"); $o = new $c($arr); echo count($o->v), count($arr), "\n";
+"#,
+    );
+    assert_eq!(out.stdout, "55:6:ok:7:7:abcabc:22\n");
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}

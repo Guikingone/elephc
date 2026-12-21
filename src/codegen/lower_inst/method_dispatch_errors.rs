@@ -49,46 +49,112 @@ pub(super) fn emit_static_non_object_method_error(
 ///
 /// The unboxed tag is still in the integer result and the payload is still in the mixed
 /// payload register. Tag 8 stays `on null`. A bool payload selects `on true` or `on false`.
+///
+/// The tag-to-type-name ladder is ONE shared leaf (`non_object_type_name_helper`); the site only
+/// builds `Call to a member function m() on <type>` and raises it through the shared dynamic
+/// throw, instead of carrying eleven compare arms and eleven static raises. A zero-length name
+/// marks a `Closure`, whose message is the undefined-method one.
 pub(super) fn emit_mixed_non_object_method_fatal(
     ctx: &mut FunctionContext<'_>,
     method_name: &str,
 ) {
-    let tag_reg = abi::int_result_reg(ctx.emitter);
-    let bool_arm = ctx.next_label("mixed_method_bool");
-    let mut arms = Vec::new();
-    for (tag, type_name) in super::objects::RUNTIME_TAGS
-        .iter()
-        .filter(|(tag, _)| *tag != super::objects::BOOL_TAG)
-    {
-        arms.push((
-            *tag,
-            (*type_name).to_string(),
-            ctx.next_label(&format!("mixed_method_on_{type_name}")),
-        ));
-    }
-    for (tag, _, label) in &arms {
-        super::enums::emit_mixed_tag_branch(ctx, tag_reg, i64::from(*tag), label);
-    }
-    super::enums::emit_mixed_tag_branch(
-        ctx,
-        tag_reg,
-        i64::from(super::objects::BOOL_TAG),
-        &bool_arm,
-    );
-    // A tag outside the table is not produced by the unbox helper. Name it as null.
-    emit_member_function_error(ctx, method_name, "null");
-    for (_, type_name, label) in &arms {
-        ctx.emitter.label(label);
-        if type_name == "Closure" {
-            super::exceptions::emit_error(ctx, &format!("Call to undefined method Closure::{method_name}()"));
-        } else {
-            emit_member_function_error(ctx, method_name, type_name);
+    let helper = non_object_type_name_helper(ctx);
+    abi::emit_call_label(ctx.emitter, &helper);
+    let (_, len_reg) = abi::string_result_regs(ctx.emitter);
+    let closure_label = ctx.next_label("mixed_method_on_closure");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbz {len_reg}, {closure_label}")); // a zero-length name marks a Closure receiver
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {len_reg}, {len_reg}"));     // a zero-length name marks a Closure receiver
+            ctx.emitter.instruction(&format!("jz {closure_label}"));            // Closure receivers raise the undefined-method message
         }
     }
-    ctx.emitter.label(&bool_arm);
-    let payload = crate::codegen_support::mixed_unbox_payload_reg(ctx.emitter.target);
-    abi::emit_reg_move(ctx.emitter, tag_reg, payload);
-    emit_bool_member_error(ctx, method_name, "mixed_method_on_false");
+    super::runtime_class_messages::emit_concat_static_prefix(
+        ctx,
+        &format!("Call to a member function {method_name}() on "),
+    );
+    abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    super::exceptions::emit_error_from_string_result(ctx);
+    ctx.emitter.label(&closure_label);
+    super::exceptions::emit_error(ctx, &format!("Call to undefined method Closure::{method_name}()"));
+}
+
+/// Returns the entry of the shared leaf that names the PHP type of a non-object boxed receiver.
+///
+/// In: the unbox tag in the integer result register and the payload in the payload register.
+/// Out: the type name in the string-result registers; a zero length marks a `Closure`. A tag
+/// outside the table (never produced by the unbox helper) is named `null`; a bool payload picks
+/// `true` or `false`, as PHP words it.
+fn non_object_type_name_helper(ctx: &mut FunctionContext<'_>) -> String {
+    let key = "non_object_type_name".to_string();
+    let label = ctx.keyed_global_label(&key, "non_object_type_name");
+    if !ctx.shared.first_keyed_helper_emission(&key) {
+        return label;
+    }
+    let frame_slot_base = ctx.emitter.frame_slot_base.take();
+    let scope = ctx.emitter.begin_out_of_line();
+    ctx.emit_keyed_helper(&key, |ctx| {
+        let target = ctx.emitter.target;
+        let tag_reg = abi::int_result_reg(ctx.emitter);
+        let payload = crate::codegen_support::mixed_unbox_payload_reg(target);
+        let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+        let compare_reg = abi::temp_int_reg(target);
+        ctx.emitter.label_global(&label);
+        let mut arms = Vec::new();
+        for (tag, type_name) in super::objects::RUNTIME_TAGS
+            .iter()
+            .filter(|(tag, _)| *tag != super::objects::BOOL_TAG)
+        {
+            let arm = ctx.next_label(&format!("non_object_type_{type_name}"));
+            abi::emit_load_int_immediate(ctx.emitter, compare_reg, i64::from(*tag));
+            emit_cmp_regs(ctx, tag_reg, compare_reg);
+            abi::emit_branch_if_equal_wide(ctx.emitter, &arm);
+            arms.push((*type_name, arm));
+        }
+        let bool_arm = ctx.next_label("non_object_type_bool");
+        abi::emit_load_int_immediate(ctx.emitter, compare_reg, i64::from(super::objects::BOOL_TAG));
+        emit_cmp_regs(ctx, tag_reg, compare_reg);
+        abi::emit_branch_if_equal_wide(ctx.emitter, &bool_arm);
+        // A tag outside the table is not produced by the unbox helper. Name it as null.
+        emit_type_name_return(ctx, "null", ptr_reg, len_reg);
+        for (type_name, arm) in &arms {
+            ctx.emitter.label(arm);
+            if *type_name == "Closure" {
+                abi::emit_load_int_immediate(ctx.emitter, ptr_reg, 0);
+                abi::emit_load_int_immediate(ctx.emitter, len_reg, 0);
+                abi::emit_return(ctx.emitter);
+            } else {
+                emit_type_name_return(ctx, type_name, ptr_reg, len_reg);
+            }
+        }
+        ctx.emitter.label(&bool_arm);
+        let false_arm = ctx.next_label("non_object_type_false");
+        match target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("cbz {payload}, {false_arm}")); // a zero payload is false
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("test {payload}, {payload}")); // a zero payload is false
+                ctx.emitter.instruction(&format!("jz {false_arm}"));            // the false arm
+            }
+        }
+        emit_type_name_return(ctx, "true", ptr_reg, len_reg);
+        ctx.emitter.label(&false_arm);
+        emit_type_name_return(ctx, "false", ptr_reg, len_reg);
+    });
+    ctx.emitter.end_out_of_line(scope);
+    ctx.emitter.frame_slot_base = frame_slot_base;
+    label
+}
+
+/// Loads a static type name into the string-result registers and returns.
+fn emit_type_name_return(ctx: &mut FunctionContext<'_>, name: &str, ptr_reg: &str, len_reg: &str) {
+    let (data_label, len) = ctx.data.add_string(name.as_bytes());
+    abi::emit_symbol_address(ctx.emitter, ptr_reg, &data_label);
+    abi::emit_load_int_immediate(ctx.emitter, len_reg, len as i64);
+    abi::emit_return(ctx.emitter);
 }
 
 /// Throws an arity error for a declared native method, or names the missing runtime method.
