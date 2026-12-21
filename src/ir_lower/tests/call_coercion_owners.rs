@@ -871,10 +871,13 @@ echo coercionCaller($argc);
             (line.starts_with("bl ") || line.starts_with("call ")) && line.contains("coercionTarget")
         }).unwrap_or_else(|| panic!("{target}: missing native call in {body}"));
         let (before, after) = body.split_once(invoke).unwrap();
-        // One evaluation root protects the earlier source argument, two final EIR roots span
-        // the call, and two backend roots protect the implicit Mixed boxes.
-        assert_eq!(before.matches("publish temporary call operand owner").count(), 5, "{target}: {body}");
-        assert_eq!(after.matches("detach temporary call operand owner").count(), 4, "{target}: {body}");
+        // One evaluation root protects the earlier source argument and two final EIR roots span
+        // the call. The implicit Mixed boxes are EIR values (`mixed_box`) that those roots own
+        // directly, so the backend publishes no extra records for them (the array-to-`array`
+        // binding cannot throw, hence is not deferred and not pinned a second time). Only the two
+        // final roots outlive the call; the evaluation root is detached before it.
+        assert_eq!(before.matches("publish temporary call operand owner").count(), 3, "{target}: {body}");
+        assert_eq!(after.matches("detach temporary call operand owner").count(), 2, "{target}: {body}");
         assert!(!after.contains("publish temporary call operand owner"),
             "{target}: every temporary owner must already be published before the call");
     }
