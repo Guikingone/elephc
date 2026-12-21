@@ -97,6 +97,7 @@ fn generate_project_asm(
     )
     .expect("EIR backend codegen failed for project fixture");
     let mut runtime_features = ir_module.required_runtime_features;
+    runtime_features.heap_debug = heap_debug;
     runtime_features.handler_state |= generated_user_asm.handler_state;
     runtime_features.object_clone |= generated_user_asm.object_clone;
     let user_asm = generated_user_asm.asm.into_string();

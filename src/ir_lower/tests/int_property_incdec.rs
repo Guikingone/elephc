@@ -33,8 +33,8 @@ final class Counter {
         .expect("Counter::reserve");
     let text = crate::ir::print_function(function);
     assert!(
-        text.contains("property_boundary_checked_to_int"),
-        "int property increment must narrow at the property boundary:\n{text}"
+        text.contains("incdec.overflow.rejected") && text.contains("iadd"),
+        "int property increment must be an inline overflow-checked integer add on the typed slot:\n{text}"
     );
     assert!(
         !text.contains("mixed_clone"),

@@ -330,3 +330,68 @@ fn test_exit_weak_scalar_statuses() {
         null.stderr
     );
 }
+
+/// A `mixed` null or array reaching a builtin `string` parameter raises php's argument-coercion
+/// diagnostics: the null deprecation (the call still runs on `""`) and the array `TypeError`.
+/// The expected text is `php -n` 8.5 output for the same program (paths and lines normalized).
+#[test]
+fn test_mixed_null_and_array_reach_a_builtin_string_parameter_like_php() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function pick(bool $null): mixed { return $null ? null : [1]; }
+$n = pick(true);
+$a = pick(false);
+echo "[", substr($n, 0, 1), "]";
+echo "[", strpos($n, "a") === false ? "F" : "T", "]";
+echo "[", strlen($n), "]";
+class Box { public $value = null; public $list = [1]; }
+$box = new Box;
+echo "[", substr($box->value, 0, 1), "]";
+foreach (['substr' => fn() => substr($a, 0, 1), 'strpos' => fn() => strpos($a, "x"),
+    'strlen' => fn() => strlen($a)] as $name => $call) {
+    try { $call(); } catch (TypeError $e) { echo "\n", $e->getMessage(); }
+}
+try { echo substr($box->list, 0, 1); } catch (TypeError $e) { echo "\n", $e->getMessage(), "\n"; }
+"#);
+    assert!(out.success, "{}", out.stderr);
+    // stdout carries the program's output; the deprecations are diagnostics on stderr.
+    assert_eq!(out.stdout, "[][F][0][]\n\
+substr(): Argument #1 ($string) must be of type string, array given\n\
+strpos(): Argument #1 ($haystack) must be of type string, array given\n\
+strlen(): Argument #1 ($string) must be of type string, array given\n\
+substr(): Argument #1 ($string) must be of type string, array given\n");
+    for (function, parameter) in [("substr", "$string"), ("strpos", "$haystack"), ("strlen", "$string")] {
+        let needle = format!(
+            "Deprecated: {function}(): Passing null to parameter #1 ({parameter}) of type string is deprecated in ");
+        assert_eq!(out.stderr.matches(&needle).count(), if function == "substr" { 2 } else { 1 },
+            "{function}: {}", out.stderr);
+    }
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A user function's `mixed` / `?string` result and an empty string reaching `ord()` raise php's
+/// null deprecation, `TypeError` and php 8.5 empty-string deprecation (php -n output, clean heap).
+#[test]
+fn test_call_result_string_argument_and_ord_empty_string_diagnostics_like_php() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function pick(bool $null): mixed { return $null ? null : [1]; }
+function name(): ?string { return null; }
+$s = "";
+echo "[", strlen(pick(true)), "]";
+echo "[", strlen(name()), "]";
+echo "[", ord(""), "]";
+echo "[", ord($s), "]";
+$t = "A";
+echo "[", ord($t), "]";
+try { echo strlen(pick(false)); } catch (TypeError $e) { echo $e->getMessage(); }
+echo "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "[0][0][0][0][65]strlen(): Argument #1 ($string) must be of type string, array given\n");
+    for (needle, count) in [
+        ("Deprecated: strlen(): Passing null to parameter #1 ($string) of type string is deprecated in ", 2),
+        ("Deprecated: ord(): Providing an empty string is deprecated in ", 2),
+    ] {
+        assert_eq!(out.stderr.matches(needle).count(), count, "{needle}: {}", out.stderr);
+    }
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

@@ -284,7 +284,8 @@ pub(super) fn dynamic_new_mixed_refusals(
                 class_id: class_info.class_id,
                 message: too_few_arguments_message(
                     &ctx.module.class_infos,
-                    constructor_class_name,
+                    constructor_class_info.method_impl_classes.get(&constructor_key)
+                        .map_or(constructor_class_name, String::as_str),
                     ctx.module.source_path.as_deref().unwrap_or(""),
                     line,
                     arg_count,

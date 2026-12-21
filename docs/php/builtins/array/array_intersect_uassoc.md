@@ -6,7 +6,7 @@ description: "Computes the intersection of arrays with additional index check, c
 ## array_intersect_uassoc()
 
 ```php
-function array_intersect_uassoc(mixed $array, mixed $array2, mixed $key_compare_func): array
+function array_intersect_uassoc(mixed $array, mixed $array2, mixed $key_compare_func, ...$rest): array
 ```
 
 Computes the intersection of arrays with additional index check, comparing indexes by a callback function.
@@ -15,6 +15,7 @@ Computes the intersection of arrays with additional index check, comparing index
 - `$array` (`mixed`)
 - `$array2` (`mixed`)
 - `$key_compare_func` (`mixed`)
+- `...$rest` - variadic: collects excess arguments into `$rest`.
 
 **Returns**: `array`
 

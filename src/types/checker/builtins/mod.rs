@@ -517,6 +517,13 @@ impl Checker {
                 for arg in args {
                     self.infer_type(arg, env)?;
                 }
+                // `array_push($object->items, ...$generator)` skips the registry hook below, which
+                // is the only place the property receiver's plan (its class, readonly/visibility
+                // rejection and live addressability) is recorded. Without the plan lowering cannot
+                // bind the property live, and the unpack landed as ONE appended array element.
+                if builtin_key == "array_push" && !args.is_empty() {
+                    self.record_array_push_reference_place(&args[0], env)?;
+                }
                 // `array_map(...$params)`, `range(...explode('-', $s))`: the operand count is a
                 // run-time value, and `crate::array_gradual_prelude` carries a helper that
                 // dispatches on it, so these are answered with the declared (`mixed`) type

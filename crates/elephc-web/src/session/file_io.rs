@@ -160,6 +160,22 @@ pub(super) fn lock_exclusive(fd: i32) -> bool {
     }
 }
 
+/// Tries the exclusive advisory lock without waiting; `false` when another process holds it.
+///
+/// Used by the upload-progress tracker, which runs on the worker's event loop: waiting there
+/// for a lock held by a slow request elsewhere would stall every connection of this worker.
+pub(super) fn try_lock_exclusive(fd: i32) -> bool {
+    loop {
+        let result = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        if result == 0 {
+            return true;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
 /// Reads the session file for `id` under `save_path`. Opens with
 /// `O_RDWR | O_CREAT`, acquires `flock(LOCK_EX)`, reads the content, and stores
 /// the fd (held for later `session_write`/`session_destroy`/`session_abort`).
@@ -1174,5 +1190,20 @@ mod tests {
             let _ = fs::remove_dir_all(&tmp);
             elephc_web_session_reset();
         }
+    }
+
+    /// Regression (L5): the non-blocking lock reports contention at once instead of waiting
+    /// for the holder, and succeeds on a free file.
+    #[test]
+    fn try_lock_exclusive_does_not_wait_for_a_holder() {
+        use std::os::unix::io::AsRawFd;
+        let path = std::env::temp_dir().join(format!("elephc_trylock_{}", std::process::id()));
+        let holder = std::fs::File::create(&path).unwrap();
+        let other = std::fs::File::open(&path).unwrap();
+        assert!(try_lock_exclusive(holder.as_raw_fd()));
+        assert!(!try_lock_exclusive(other.as_raw_fd()), "a held lock must not be waited for");
+        drop(holder);
+        assert!(try_lock_exclusive(other.as_raw_fd()));
+        let _ = std::fs::remove_file(&path);
     }
 }

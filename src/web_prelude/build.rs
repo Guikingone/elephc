@@ -270,6 +270,23 @@ fn decl_extern_elephc_web_input_nesting() -> Stmt {
         .build()
 }
 
+/// `elephc_web_expose_php` — tells the bridge whether responses open with `X-Powered-By`.
+fn decl_extern_elephc_web_expose_php() -> Stmt {
+    extern_fn("elephc_web_expose_php", "elephc_web")
+        .param("on", CType::Int)
+        .returns(CType::Void)
+        .build()
+}
+
+/// Returns the startup `expose_php` call when `--ini expose_php=...` was given, using php's
+/// boolean spellings; without an override the bridge keeps php's default (On) and no call runs.
+fn expose_php_stmt(ini_overrides: &[(String, String)]) -> Option<Stmt> {
+    let (_, value) = ini_overrides.iter().rev().find(|(key, _)| key.eq_ignore_ascii_case("expose_php"))?;
+    let off = matches!(value.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false" | "no" | "none")
+        || value.trim().parse::<i64>().is_ok_and(|n| n == 0);
+    Some(s_expr(e_call("elephc_web_expose_php", vec![e_int(i64::from(!off))])))
+}
+
 /// `elephc_web_files_json` — the request's whole `$_FILES` array as JSON (empty when none).
 fn decl_extern_elephc_web_files_json() -> Stmt {
     extern_fn("elephc_web_files_json", "elephc_web")
@@ -6017,6 +6034,7 @@ pub(crate) fn web_declarations_with_environment(
             decl_extern_elephc_web_cookie_query(),
             decl_extern_elephc_web_input_exceeded(),
             decl_extern_elephc_web_input_nesting(),
+            decl_extern_elephc_web_expose_php(),
             decl_extern_elephc_web_files_json(),
         decl_extern_elephc_web_files_depth(),
             decl_extern_elephc_web_session_reset(),
@@ -6151,6 +6169,7 @@ pub(crate) fn web_declarations_with_environment(
             decl_stmt_bootstrap_32(populate_request),
             decl_stmt_bootstrap_33(populate_environment),
         ];
+        declarations.extend(expose_php_stmt(ini_overrides));
         declarations.extend([
             decl_fn_elephc_emit_cookie(),
             decl_fn_setcookie(),

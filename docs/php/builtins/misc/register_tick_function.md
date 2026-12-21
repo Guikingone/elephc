@@ -21,7 +21,7 @@ Registers a callback, with its arguments, to run on each tick of declare(ticks=N
 
 | Compiled (AOT) | Magician (eval) |
 |---|---|
-| Available | Not available yet |
+| Available | Available |
 
 _No examples yet. Check `examples/` and `showcases/` for usage patterns._
 

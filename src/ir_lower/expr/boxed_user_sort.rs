@@ -53,6 +53,12 @@ pub(super) fn lower_boxed_usort(
         }
         _ => return None,
     };
+    // A main-scope variable that a function declares `global` lives in program-global storage:
+    // the reference alias below binds the main frame's (empty) slot, so `usort($a, ...)` saw a
+    // non-array and threw. The ordinary lowering reads and writes the global correctly.
+    if matches!(&array.kind, ExprKind::Variable(name) if ctx.is_main_global_storage_variable(name)) {
+        return None;
+    }
     let boxed_local = if let ExprKind::Variable(name) = &array.kind {
         ctx.local_slots.get(name).filter(|slot|
             ctx.builder.local_php_type(**slot).codegen_repr() == PhpType::Mixed)

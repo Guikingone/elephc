@@ -30,6 +30,15 @@ const TICK_REGISTRATION: CallbackRegistration = CallbackRegistration {
     named_argument_error: "register_tick_function() does not accept unknown named parameters",
 };
 
+/// `header_register_callback()`: stores the one callback the output path fires.
+const HEADER_CALLBACK_REGISTRATION: CallbackRegistration = CallbackRegistration {
+    function: "header_register_callback",
+    operation: crate::ir::CoreBuiltinOp::HeaderRegisterCallback,
+    result: PhpType::Bool,
+    // The function takes exactly one parameter; the checker rejects any other argument.
+    named_argument_error: "header_register_callback() does not accept unknown named parameters",
+};
+
 /// php-src's error for unregistering the tick function that is running.
 const RUNNING_ERROR: &str = "Registered tick function cannot be unregistered while it is being executed";
 
@@ -46,6 +55,20 @@ pub(super) fn lower_register_tick_function(
         return None;
     }
     lower_callback_registration(ctx, &TICK_REGISTRATION, args, expr)
+}
+
+/// Lowers `header_register_callback($callback)` when the callback is its positional or `callback:`
+/// named argument. A callback taken from a spread declines, and builtin lowering reports it.
+pub(super) fn lower_header_register_callback(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    if php_symbol_key(name.trim_start_matches('\\')) != HEADER_CALLBACK_REGISTRATION.function {
+        return None;
+    }
+    lower_callback_registration(ctx, &HEADER_CALLBACK_REGISTRATION, args, expr)
 }
 
 /// Lowers `unregister_tick_function($callback)` when the callback is its one positional or

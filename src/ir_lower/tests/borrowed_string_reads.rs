@@ -10,7 +10,7 @@
 /// Raw offsets avoid copies while final Mixed receivers keep their provisional cleanup.
 #[test]
 fn borrowed_string_offsets_follow_final_storage_on_all_targets() {
-    use crate::ir::{Immediate, Op, ValueDef};
+    use crate::ir::{Op, ValueDef};
     let source = r#"<?php
 function rawOffset(string $s, int $i): int { return ord($s[$i]); }
 function offsetBytes(): string { return str_repeat("ab", 32); }
@@ -36,15 +36,20 @@ echo rawOffset("ab", $argc), widenedOffset($argc);
             })
         }), "{target}: raw ord offsets must avoid byte copies");
         let widened = module.functions.iter().find(|f| f.name == "widenedOffset").unwrap();
+        // `$c` may be undefined after the loop, so the read boxes its string into a Mixed receiver
+        // slot (`var.defined` / `var.undefined` join). That box is the provisional copy: the
+        // release of the loaded box after the offset fetch retires it
+        // (`test_string_offset_read_of_conditionally_assigned_local_stays_clean` proves the heap
+        // ends clean with and without the loop body executing).
         assert!(widened.instructions.iter().any(|inst| {
             if inst.op != Op::Release { return false; }
             let value = widened.value(inst.operands[0]).unwrap();
             let ValueDef::Instruction { inst, .. } = value.def else { return false; };
             let load = widened.instruction(inst).unwrap();
-            let Some(Immediate::LocalSlot(slot)) = load.immediate else { return false; };
-            load.op == Op::LoadLocal && value.php_type == crate::types::PhpType::Str
+            let Some(crate::ir::Immediate::LocalSlot(slot)) = load.immediate else { return false; };
+            load.op == Op::LoadLocal
                 && widened.locals[slot.as_raw() as usize].php_type.codegen_repr() == crate::types::PhpType::Mixed
-        }), "{target}: widened offset receiver must retire its detached string copy");
+        }), "{target}: widened offset receiver must retire its boxed string copy");
         crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     }
 }
@@ -98,7 +103,18 @@ echo (new ReadScopeBase())->blockedScope(new ReadScopeChild());
             ))) { continue; }
             reads += 1;
             let crate::ir::ValueDef::Instruction { inst, .. } = function.value(call.operands[0]).unwrap().def else { panic!("source producer"); };
-            assert_eq!(function.instruction(inst).unwrap().op, Op::Acquire,
+            let producer = function.instruction(inst).unwrap().op;
+            if function.name.ends_with("::blockedScope") {
+                // A plain declared slot read from a scope that may not borrow it: the ordinary
+                // lowering reads the slot as `maybe_owned` (a view of storage the object keeps, which
+                // the builtin never outlives), not the `Borrowed` view the fast path marks.
+                let source = function.value(call.operands[0]).unwrap();
+                assert_eq!(producer, Op::PropGet, "{}: ordinary slot read", function.name);
+                assert_ne!(source.ownership, crate::ir::Ownership::Borrowed,
+                    "{}: the borrowed fast path must stay off", function.name);
+                continue;
+            }
+            assert_eq!(producer, Op::Acquire,
                 "{}: retain ordinary operand stabilization", function.name);
         }
     }
@@ -158,7 +174,22 @@ echo $r->byteAt($argc), $r->findAt($argc), $r->findLast($argc), $r->findCase($ar
                 ))) { continue; }
                 reads += 1;
                 let source = function.value(call.operands[0]).unwrap();
-                let crate::ir::ValueDef::Instruction { inst, .. } = source.def else { panic!("{target}: source producer"); };
+                let crate::ir::ValueDef::Instruction { inst, .. } = source.def else {
+                    // The untyped `$bytes` slot is read through the tag-guarded diamond: the merged
+                    // operand is a block parameter whose string arm unboxes the cell's payload
+                    // without an acquire; every other cell state takes the ordinary read.
+                    assert!(function.name.contains("BorrowedRead::"), "{target} {}: source producer", function.name);
+                    assert!(function.instructions.iter().any(|inst| inst.op == Op::MixedUnbox),
+                        "{target} {}: the guarded read borrows the string payload", function.name);
+                    assert!(function.instructions.iter().any(|inst| inst.op == Op::PropInitialized),
+                        "{target} {}: an unset slot takes the ordinary read", function.name);
+                    assert!(!function.instructions.iter().any(|inst| inst.op == Op::Acquire
+                        && function.value(inst.operands[0]).is_some_and(|value| matches!(value.def,
+                            crate::ir::ValueDef::Instruction { inst, .. }
+                                if function.instruction(inst).unwrap().op == Op::MixedUnbox))),
+                        "{target} {}: the borrowed payload is never acquired", function.name);
+                    continue;
+                };
                 assert!(matches!(function.instruction(inst).unwrap().op, Op::LoadLocal | Op::LoadRefCell | Op::PropGet),
                     "{target} {}: the read must borrow the subject without a full-string acquire (producer {:?})",
                     function.name, function.instruction(inst).unwrap().op);

@@ -63,20 +63,36 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("bl __rt_throw_unsupported_operands_by_code");          // throws, never returns
+    emitter.instruction("bl __rt_throw_unsupported_operands_by_code_pinned");   // throws, never returns
     emitter.label("__rt_mixed_numeric_left_is_string");
     emitter.instruction("bl __rt_cstr");                                        // copy the bounded left string into numeric scratch storage
     emitter.instruction("bl __rt_php_num_scan");                                // classify integer-like versus decimal/exponent syntax
     emitter.instruction("cbnz x1, __rt_mixed_numeric_left_warn_skip");          // a fully numeric string never warns
     emitter.instruction("ldrb w9, [x0]");                                       // first byte of the numeric run
     emitter.instruction("cbz w9, __rt_mixed_numeric_left_nonnumeric");          // no prefix: php's TypeError
+    emitter.instruction("str x2, [sp, #40]");                                   // keep the decimal flag across the pins
+    emitter.instruction("ldr x9, [sp, #48]");                                   // is this operand's box already pinned?
+    emitter.instruction("cbnz x9, __rt_mixed_numeric_pin_l_a");                 // yes: keep that one pin
+    emitter.instruction("ldr x0, [sp, #0]");                                    // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("bl __rt_incref");                                      // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("ldr x0, [sp, #0]");                                    // the pinned box
+    emitter.instruction("str x0, [sp, #48]");                                   // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_l_a");
+    emitter.instruction("ldr x9, [sp, #56]");                                   // is this operand's box already pinned?
+    emitter.instruction("cbnz x9, __rt_mixed_numeric_pin_r_a");                 // yes: keep that one pin
+    emitter.instruction("ldr x0, [sp, #8]");                                    // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("bl __rt_incref");                                      // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("ldr x0, [sp, #8]");                                    // the pinned box
+    emitter.instruction("str x0, [sp, #56]");                                   // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_r_a");
+    emitter.instruction("ldr x2, [sp, #40]");                                   // restore the decimal flag
     emitter.instruction("bl __rt_arith_scan_warn");                             // report php's `A non-numeric value encountered`, keeping x0 and x2
     emitter.instruction("b __rt_mixed_numeric_left_warn_skip");                 // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_left_nonnumeric");
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("bl __rt_throw_unsupported_operands_by_code");          // throws, never returns
+    emitter.instruction("bl __rt_throw_unsupported_operands_by_code_pinned");   // throws, never returns
     emitter.label("__rt_mixed_numeric_left_warn_skip");
     emitter.instruction("cbz x2, __rt_mixed_numeric_left_string_int");           // integer-like strings stay on the checked integer path
     emitter.instruction("mov x0, #2");                                          // decimal/exponent strings force floating-point arithmetic
@@ -94,23 +110,41 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("cmp x0, #6");                                          // tags 4 and 5 are the indexed and associative arrays
     emitter.instruction("b.hs __rt_mixed_numeric_right_classified");            // keep the other runtime tags unchanged
     emitter.label("__rt_mixed_numeric_right_array");
+    emitter.instruction("ldp x4, x5, [sp, #48]");                               // the boxes pinned across the warning: the thrower releases them in its own frame
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("bl __rt_throw_unsupported_operands_by_code");          // throws, never returns
+    emitter.instruction("bl __rt_throw_unsupported_operands_by_code_pinned");   // throws, never returns
     emitter.label("__rt_mixed_numeric_right_is_string");
     emitter.instruction("bl __rt_cstr");                                        // copy the bounded right string into numeric scratch storage
     emitter.instruction("bl __rt_php_num_scan");                                // classify integer-like versus decimal/exponent syntax
     emitter.instruction("cbnz x1, __rt_mixed_numeric_right_warn_skip");         // a fully numeric string never warns
     emitter.instruction("ldrb w9, [x0]");                                       // first byte of the numeric run
     emitter.instruction("cbz w9, __rt_mixed_numeric_right_nonnumeric");         // no prefix: php's TypeError
+    emitter.instruction("str x2, [sp, #40]");                                   // keep the decimal flag across the pins
+    emitter.instruction("ldr x9, [sp, #48]");                                   // is this operand's box already pinned?
+    emitter.instruction("cbnz x9, __rt_mixed_numeric_pin_l_b");                 // yes: keep that one pin
+    emitter.instruction("ldr x0, [sp, #0]");                                    // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("bl __rt_incref");                                      // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("ldr x0, [sp, #0]");                                    // the pinned box
+    emitter.instruction("str x0, [sp, #48]");                                   // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_l_b");
+    emitter.instruction("ldr x9, [sp, #56]");                                   // is this operand's box already pinned?
+    emitter.instruction("cbnz x9, __rt_mixed_numeric_pin_r_b");                 // yes: keep that one pin
+    emitter.instruction("ldr x0, [sp, #8]");                                    // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("bl __rt_incref");                                      // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("ldr x0, [sp, #8]");                                    // the pinned box
+    emitter.instruction("str x0, [sp, #56]");                                   // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_r_b");
+    emitter.instruction("ldr x2, [sp, #40]");                                   // restore the decimal flag
     emitter.instruction("bl __rt_arith_scan_warn");                             // report php's `A non-numeric value encountered`, keeping x0 and x2
     emitter.instruction("b __rt_mixed_numeric_right_warn_skip");                // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_right_nonnumeric");
+    emitter.instruction("ldp x4, x5, [sp, #48]");                               // the boxes pinned across the warning: the thrower releases them in its own frame
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("bl __rt_throw_unsupported_operands_by_code");          // throws, never returns
+    emitter.instruction("bl __rt_throw_unsupported_operands_by_code_pinned");   // throws, never returns
     emitter.label("__rt_mixed_numeric_right_warn_skip");
     emitter.instruction("cbz x2, __rt_mixed_numeric_right_string_int");          // integer-like strings stay on the checked integer path
     emitter.instruction("mov x0, #2");                                          // decimal/exponent strings force floating-point arithmetic
@@ -193,11 +227,11 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.label("__rt_mixed_numeric_float_path");
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the boxed left operand before casting to double
     emitter.instruction("bl __rt_mixed_cast_float");                            // coerce the left operand to double
-    emitter.instruction("str d0, [sp, #48]");                                   // save the left double across the right cast
+    emitter.instruction("str d0, [sp, #40]");                                   // save the left double across the right cast
     emitter.instruction("ldr x0, [sp, #8]");                                    // reload the boxed right operand before casting to double
     emitter.instruction("bl __rt_mixed_cast_float");                            // coerce the right operand to double
     emitter.instruction("fmov d1, d0");                                         // keep the right double operand in d1
-    emitter.instruction("ldr d0, [sp, #48]");                                   // reload the left double operand into d0
+    emitter.instruction("ldr d0, [sp, #40]");                                   // reload the left double operand into d0
     emitter.instruction("ldr x9, [sp, #16]");                                   // reload the selected arithmetic opcode for double arithmetic
     emitter.instruction("cmp x9, #1");                                          // is this helper handling subtraction?
     emitter.instruction("b.eq __rt_mixed_numeric_float_sub_loaded");            // branch to the floating-point subtraction sequence
@@ -222,6 +256,20 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_mixed_from_value");                            // box the double result into a Mixed cell
 
     emitter.label("__rt_mixed_numeric_done");
+    emitter.instruction("ldp x9, x10, [sp, #48]");                              // the boxes pinned across a user-handler warning
+    emitter.instruction("orr x9, x9, x10");                                     // any pin?
+    emitter.instruction("cbz x9, __rt_mixed_numeric_unpinned");                 // the common case pinned nothing
+    emitter.instruction("str x0, [sp, #40]");                                   // keep the boxed result across the releases
+    emitter.instruction("ldr x0, [sp, #48]");                                   // the left pin
+    emitter.instruction("cbz x0, __rt_mixed_numeric_left_unpin_done");          // none
+    emitter.instruction("bl __rt_decref_mixed");                                // release the left pin
+    emitter.label("__rt_mixed_numeric_left_unpin_done");
+    emitter.instruction("ldr x0, [sp, #56]");                                   // the right pin
+    emitter.instruction("cbz x0, __rt_mixed_numeric_right_unpin_done");         // none
+    emitter.instruction("bl __rt_decref_mixed");                                // release the right pin
+    emitter.label("__rt_mixed_numeric_right_unpin_done");
+    emitter.instruction("ldr x0, [sp, #40]");                                   // the boxed result
+    emitter.label("__rt_mixed_numeric_unpinned");
     emitter.instruction("ldp x29, x30, [sp, #64]");                             // restore frame pointer and return address
     emitter.instruction("add sp, sp, #80");                                     // release the helper stack frame
     emitter.instruction("ret");                                                 // return to generated code with boxed Mixed result in x0
@@ -242,6 +290,7 @@ fn emit_aarch64_entry(emitter: &mut Emitter, label: &str, opcode: i64) {
     emitter.instruction("sub sp, sp, #80");                                     // allocate a helper frame for operands, tags, and saved FP state
     emitter.instruction("stp x29, x30, [sp, #64]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #64");                                    // establish a stable helper frame pointer
+    emitter.instruction("stp xzr, xzr, [sp, #48]");                             // no operand box is pinned yet (left, right)
     abi::emit_load_int_immediate(emitter, "x9", opcode);
     emitter.instruction("b __rt_mixed_numeric_common");                         // enter the shared mixed numeric implementation
 }
@@ -393,7 +442,7 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("call __rt_throw_unsupported_operands_by_code");        // throws, never returns
+    emitter.instruction("call __rt_throw_unsupported_operands_by_code_pinned");  // throws, never returns
     emitter.label("__rt_mixed_numeric_left_is_string_linux_x86_64");
     emitter.instruction("mov rax, rdi");                                        // move the left string pointer into the C-string ABI
     emitter.instruction("call __rt_cstr");                                      // copy the bounded left string into numeric scratch storage
@@ -403,13 +452,29 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jnz __rt_mixed_numeric_left_warn_skip_linux_x86_64");  // a fully numeric string never warns
     emitter.instruction("cmp BYTE PTR [rax], 0");                               // is there any numeric prefix to coerce?
     emitter.instruction("je __rt_mixed_numeric_left_nonnumeric_linux_x86_64");  // no prefix: php's TypeError
+    emitter.instruction("mov QWORD PTR [rbp - 80], rdi");                       // keep the decimal flag across the pins
+    emitter.instruction("cmp QWORD PTR [rbp - 64], 0");                         // is this operand's box already pinned?
+    emitter.instruction("jne __rt_mixed_numeric_pin_l_a_linux_x86_64");         // yes: keep that one pin
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("call __rt_incref");                                    // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the pinned box
+    emitter.instruction("mov QWORD PTR [rbp - 64], rax");                       // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_l_a_linux_x86_64");
+    emitter.instruction("cmp QWORD PTR [rbp - 72], 0");                         // is this operand's box already pinned?
+    emitter.instruction("jne __rt_mixed_numeric_pin_r_a_linux_x86_64");         // yes: keep that one pin
+    emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("call __rt_incref");                                    // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // the pinned box
+    emitter.instruction("mov QWORD PTR [rbp - 72], rax");                       // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_r_a_linux_x86_64");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 80]");                       // restore the decimal flag
     emitter.instruction("call __rt_arith_scan_warn");                           // report php's `A non-numeric value encountered`, keeping rax and rdi
     emitter.instruction("jmp __rt_mixed_numeric_left_warn_skip_linux_x86_64");  // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_left_nonnumeric_linux_x86_64");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("call __rt_throw_unsupported_operands_by_code");        // throws, never returns
+    emitter.instruction("call __rt_throw_unsupported_operands_by_code_pinned");  // throws, never returns
     emitter.label("__rt_mixed_numeric_left_warn_skip_linux_x86_64");
     emitter.instruction("test rdi, rdi");                                       // did the string use decimal or exponent syntax?
     emitter.instruction("jz __rt_mixed_numeric_left_string_int_linux_x86_64");   // integer-like strings stay on the checked integer path
@@ -428,10 +493,12 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp rax, 6");                                          // tags 4 and 5 are the indexed and associative arrays
     emitter.instruction("jae __rt_mixed_numeric_right_classified_linux_x86_64"); // keep the other runtime tags unchanged
     emitter.label("__rt_mixed_numeric_right_array_linux_x86_64");
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 64]");                       // the left box pinned across the warning: the thrower releases it in its own frame
+    emitter.instruction("mov r8, QWORD PTR [rbp - 72]");                        // the right box pinned across the warning
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("call __rt_throw_unsupported_operands_by_code");        // throws, never returns
+    emitter.instruction("call __rt_throw_unsupported_operands_by_code_pinned");  // throws, never returns
     emitter.label("__rt_mixed_numeric_right_is_string_linux_x86_64");
     emitter.instruction("mov rax, rdi");                                        // move the right string pointer into the C-string ABI
     emitter.instruction("call __rt_cstr");                                      // copy the bounded right string into numeric scratch storage
@@ -441,13 +508,31 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jnz __rt_mixed_numeric_right_warn_skip_linux_x86_64"); // a fully numeric string never warns
     emitter.instruction("cmp BYTE PTR [rax], 0");                               // is there any numeric prefix to coerce?
     emitter.instruction("je __rt_mixed_numeric_right_nonnumeric_linux_x86_64"); // no prefix: php's TypeError
+    emitter.instruction("mov QWORD PTR [rbp - 80], rdi");                       // keep the decimal flag across the pins
+    emitter.instruction("cmp QWORD PTR [rbp - 64], 0");                         // is this operand's box already pinned?
+    emitter.instruction("jne __rt_mixed_numeric_pin_l_b_linux_x86_64");         // yes: keep that one pin
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("call __rt_incref");                                    // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the pinned box
+    emitter.instruction("mov QWORD PTR [rbp - 64], rax");                       // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_l_b_linux_x86_64");
+    emitter.instruction("cmp QWORD PTR [rbp - 72], 0");                         // is this operand's box already pinned?
+    emitter.instruction("jne __rt_mixed_numeric_pin_r_b_linux_x86_64");         // yes: keep that one pin
+    emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // the operand box (a headerless stack cell is outside the heap: incref skips it)
+    emitter.instruction("call __rt_incref");                                    // pin it: the user error handler may drop the owner of either operand
+    emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // the pinned box
+    emitter.instruction("mov QWORD PTR [rbp - 72], rax");                       // remember the pin so the helper releases it before returning
+    emitter.label("__rt_mixed_numeric_pin_r_b_linux_x86_64");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 80]");                       // restore the decimal flag
     emitter.instruction("call __rt_arith_scan_warn");                           // report php's `A non-numeric value encountered`, keeping rax and rdi
     emitter.instruction("jmp __rt_mixed_numeric_right_warn_skip_linux_x86_64"); // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_right_nonnumeric_linux_x86_64");
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 64]");                       // the left box pinned across the warning: the thrower releases it in its own frame
+    emitter.instruction("mov r8, QWORD PTR [rbp - 72]");                        // the right box pinned across the warning
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)
-    emitter.instruction("call __rt_throw_unsupported_operands_by_code");        // throws, never returns
+    emitter.instruction("call __rt_throw_unsupported_operands_by_code_pinned");  // throws, never returns
     emitter.label("__rt_mixed_numeric_right_warn_skip_linux_x86_64");
     emitter.instruction("test rdi, rdi");                                       // did the string use decimal or exponent syntax?
     emitter.instruction("jz __rt_mixed_numeric_right_string_int_linux_x86_64");  // integer-like strings stay on the checked integer path
@@ -557,6 +642,22 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_mixed_from_value");                          // box the double result into a Mixed cell
 
     emitter.label("__rt_mixed_numeric_done_linux_x86_64");
+    emitter.instruction("mov r10, QWORD PTR [rbp - 64]");                       // the boxes pinned across a user-handler warning
+    emitter.instruction("or r10, QWORD PTR [rbp - 72]");                        // any pin?
+    emitter.instruction("jz __rt_mixed_numeric_unpinned_linux_x86_64");         // the common case pinned nothing
+    emitter.instruction("mov QWORD PTR [rbp - 80], rax");                       // keep the boxed result across the releases
+    emitter.instruction("mov rax, QWORD PTR [rbp - 64]");                       // the left pin
+    emitter.instruction("test rax, rax");                                       // pinned?
+    emitter.instruction("jz __rt_mixed_numeric_left_unpin_done_linux_x86_64");  // none
+    emitter.instruction("call __rt_decref_mixed");                              // release the left pin
+    emitter.label("__rt_mixed_numeric_left_unpin_done_linux_x86_64");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                       // the right pin
+    emitter.instruction("test rax, rax");                                       // pinned?
+    emitter.instruction("jz __rt_mixed_numeric_right_unpin_done_linux_x86_64"); // none
+    emitter.instruction("call __rt_decref_mixed");                              // release the right pin
+    emitter.label("__rt_mixed_numeric_right_unpin_done_linux_x86_64");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 80]");                       // the boxed result
+    emitter.label("__rt_mixed_numeric_unpinned_linux_x86_64");
     emitter.instruction("add rsp, 80");                                         // release the helper stack frame
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
     emitter.instruction("ret");                                                 // return to generated code with boxed Mixed result in rax
@@ -578,6 +679,8 @@ fn emit_x86_64_entry(emitter: &mut Emitter, label: &str, opcode: i64) {
     emitter.instruction("push rbp");                                            // save the caller frame pointer before nested runtime calls
     emitter.instruction("mov rbp, rsp");                                        // establish a stable helper frame pointer
     emitter.instruction("sub rsp, 80");                                         // allocate aligned helper slots for operands, tags, and FP state
+    emitter.instruction("mov QWORD PTR [rbp - 64], 0");                         // no left operand box is pinned yet
+    emitter.instruction("mov QWORD PTR [rbp - 72], 0");                         // no right operand box is pinned yet
     abi::emit_load_int_immediate(emitter, "r10", opcode);
     emitter.instruction("jmp __rt_mixed_numeric_common_linux_x86_64");          // enter the shared mixed numeric implementation
 }

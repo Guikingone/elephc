@@ -365,7 +365,9 @@ pub const PRELOAD_STARTUP_FN: &str = "__elephc_opcache_run_preload";
 pub mod application;
 
 /// Hands a declared `Class::method` handler to the application worker as its per-request entry.
+pub(crate) mod handler_sites;
 pub(crate) mod handler_worker;
+pub(crate) mod request_dependence;
 
 /// Moves `opcache.preload`'s inlined body out of the per-request handler.
 ///

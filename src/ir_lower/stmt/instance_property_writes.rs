@@ -298,6 +298,7 @@ pub(super) fn lower_property_assign(
         return lower_property_assign(ctx, object, property, &rewritten, span);
     }
     let value_expr = value;
+    let mut receiver_lease: Option<LocalSlotId> = None;
     let (mut receiver, lowered_value, deferred_value_owner) = if crate::ir_lower::expr::is_static_property_write_chain(object)
         || (!property.starts_with("__elephc_") && crate::ir_lower::expr::defer_native_property_write_receiver(ctx, object)) {
         let rhs = lower_expr(ctx, value_expr);
@@ -307,6 +308,16 @@ pub(super) fn lower_property_assign(
     } else {
         let object = crate::ir_lower::expr::lower_property_write_receiver(ctx, object);
         let object = crate::ir_lower::expr::refine_member_receiver_at_span(ctx, object, span);
+        // A receiver another variable lends keeps no reference of its own, and a right-hand side
+        // that can warn or call user code (`$o->q .= ...` reads the undefined `q` first) runs an
+        // error handler that may drop the variable's last owner before the write lands.
+        let (object, lease) = if plain_write && rhs_may_run_user_code(ctx, value_expr)
+            && !ctx.value_is_owning_temporary(object)
+            && !ctx.value_is_owned_unboxed_local_load(object.value)
+        {
+            lease_borrowed_write_receiver(ctx, object, span)
+        } else { (object, None) };
+        receiver_lease = lease;
         let receiver = property_write_receiver::PropertyWriteReceiver::new(ctx, object, span);
         let rhs = match object_property_type(ctx, object.value, property) {
             Some(property_ty) => {
@@ -395,6 +406,9 @@ pub(super) fn lower_property_assign(
                 crate::ir_lower::ownership::release_if_owned(ctx, lowered_value, Some(span));
             }
             receiver.finish(ctx, span);
+            if let Some(lease) = receiver_lease {
+                crate::ir_lower::expr::retire_owned_call_operand(ctx, lease, span);
+            }
             if let Some(owner) = deferred_value_owner {
                 crate::ir_lower::expr::retire_owned_call_operand(ctx, owner, span);
             }
@@ -427,9 +441,101 @@ pub(super) fn lower_property_assign(
         lower_property_assign_value(ctx, object, property, value_expr, lowered_value, false, span);
     }
     receiver.finish(ctx, span);
+    if let Some(lease) = receiver_lease {
+        crate::ir_lower::expr::retire_owned_call_operand(ctx, lease, span);
+    }
     if let Some(owner) = deferred_value_owner {
         crate::ir_lower::expr::retire_owned_call_operand(ctx, owner, span);
     }
+}
+
+/// Whether evaluating `value` can warn or run user code before a property write lands.
+///
+/// Literals, plain variables and operators over them cannot; any call, `new`, include, property
+/// or element read can (an undefined property or key raises a warning that reaches the user
+/// error handler), so the write takes a lease on its receiver first.
+fn rhs_may_run_user_code(ctx: &LoweringContext<'_, '_>, value: &Expr) -> bool {
+    !expr_cannot_warn(ctx, value)
+}
+
+/// Whether reading local `name` cannot raise "Undefined variable": it is a frame-local slot that
+/// the current path definitely assigned (parameters and earlier stores count).
+fn local_read_cannot_warn(ctx: &LoweringContext<'_, '_>, name: &str) -> bool {
+    ctx.variable_read_is_frame_local(name) && ctx.local_slot_is_initialized_here(name)
+}
+
+/// Whether `expr` is a number whose arithmetic cannot warn: a numeric literal, a local typed
+/// `int`/`float`, or arithmetic over such operands. With `allow_string`, string literals and
+/// `string`-typed locals also qualify (concatenation never warns on them).
+fn operand_cannot_warn(ctx: &LoweringContext<'_, '_>, expr: &Expr, allow_string: bool) -> bool {
+    match &expr.kind {
+        ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) => true,
+        ExprKind::StringLiteral(_) => allow_string,
+        ExprKind::Variable(name) => local_read_cannot_warn(ctx, name) && (matches!(
+            ctx.local_type(name).codegen_repr(),
+            PhpType::Int | PhpType::Float
+        ) || (allow_string && matches!(ctx.local_type(name).codegen_repr(), PhpType::Str))),
+        ExprKind::Negate(inner) => operand_cannot_warn(ctx, inner, false),
+        ExprKind::BinaryOp { left, op, right } => match op {
+            crate::parser::ast::BinOp::Add | crate::parser::ast::BinOp::Sub | crate::parser::ast::BinOp::Mul => {
+                operand_cannot_warn(ctx, left, false) && operand_cannot_warn(ctx, right, false)
+            }
+            crate::parser::ast::BinOp::Concat if allow_string => {
+                operand_cannot_warn(ctx, left, true) && operand_cannot_warn(ctx, right, true)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether evaluating `expr` can neither warn nor run user code: literals, plain locals,
+/// comparisons and logic over such values, and arithmetic or concatenation only when every
+/// operand is provably a number (or, for `.`, a string) so no conversion warning can fire.
+fn expr_cannot_warn(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
+        | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::This
+        | ExprKind::ConstRef(_) | ExprKind::ClassConstant { .. } => true,
+        ExprKind::Variable(name) => local_read_cannot_warn(ctx, name),
+        ExprKind::Not(inner) => expr_cannot_warn(ctx, inner),
+        ExprKind::Ternary { condition, then_expr, else_expr } => {
+            expr_cannot_warn(ctx, condition) && expr_cannot_warn(ctx, then_expr)
+                && expr_cannot_warn(ctx, else_expr)
+        }
+        ExprKind::BinaryOp { left, op, right } => match op {
+            crate::parser::ast::BinOp::StrictEq | crate::parser::ast::BinOp::StrictNotEq | crate::parser::ast::BinOp::And | crate::parser::ast::BinOp::Or => {
+                expr_cannot_warn(ctx, left) && expr_cannot_warn(ctx, right)
+            }
+            // A loose comparison of an object with a string calls `__toString`, so only
+            // provably scalar operands qualify.
+            crate::parser::ast::BinOp::Eq | crate::parser::ast::BinOp::NotEq | crate::parser::ast::BinOp::Lt | crate::parser::ast::BinOp::Gt | crate::parser::ast::BinOp::LtEq | crate::parser::ast::BinOp::GtEq => {
+                operand_cannot_warn(ctx, left, true) && operand_cannot_warn(ctx, right, true)
+            }
+            _ => operand_cannot_warn(ctx, expr, true),
+        },
+        _ => operand_cannot_warn(ctx, expr, true),
+    }
+}
+
+/// Pins a borrowed write receiver in an unwind-visible slot and hands the write a borrowed view.
+///
+/// The slot owns the extra reference, so the receiver outlives a handler that drops every other
+/// owner; the caller retires it with `retire_owned_call_operand` once the store is done, and a
+/// throw in between releases it through the unwinder. `$this` is already held by its caller.
+fn lease_borrowed_write_receiver(
+    ctx: &mut LoweringContext<'_, '_>,
+    object: LoweredValue,
+    span: Span,
+) -> (LoweredValue, Option<LocalSlotId>) {
+    let (pinned, slot) = crate::ir_lower::expr::call_operand_owners::root_method_receiver(ctx, object, span);
+    let Some(slot) = slot else { return (object, None); };
+    let ty = ctx.builder.value_php_type(pinned.value);
+    let borrowed = ctx.emit_value(
+        Op::Borrow, vec![pinned.value], None, ty, Op::Borrow.default_effects(), Some(span),
+    );
+    ctx.builder.set_value_ownership(borrowed.value, Ownership::Borrowed);
+    (borrowed, Some(slot))
 }
 
 /// Publishes a deferred RHS below the receiver chain and lends the writer a borrowed view.

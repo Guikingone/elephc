@@ -141,6 +141,7 @@ pub fn emit_hash_unset(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_hash_unset_after_key");                      // integer keys own no heap storage
     emitter.instruction("ldr x0, [x12, #8]");                                   // load the persisted key pointer
     emitter.instruction("ldr w15, [x0, #-12]");                                 // load the key refcount from the heap header
+    emitter.instruction("tbnz w15, #30, __rt_hash_unset_after_key");            // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("subs w15, w15, #1");                                   // drop this table's ownership of the key
     emitter.instruction("str w15, [x0, #-12]");                                 // store the decremented key refcount
     emitter.instruction("b.ne __rt_hash_unset_after_key");                      // key still shared: keep it alive
@@ -349,6 +350,8 @@ fn emit_hash_unset_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("cmp r9d, 0x{:x}", crate::codegen_support::sentinels::X86_64_HEAP_MAGIC_HI32)); // elephc-owned key?
     emitter.instruction("jne __rt_hash_unset_after_key");                       // skip foreign key pointers
     emitter.instruction("mov r9d, DWORD PTR [rax - 12]");                       // load the key refcount from the header
+    emitter.instruction("test r9d, 0x40000000");                                // is the key count saturated? (bit 30 set)
+    emitter.instruction("jnz __rt_hash_unset_after_key");                       // a saturated count (bit 30 set) is sticky: never decrement it
     emitter.instruction("sub r9d, 1");                                          // drop this table's ownership of the key
     emitter.instruction("mov DWORD PTR [rax - 12], r9d");                       // store the decremented key refcount
     emitter.instruction("jnz __rt_hash_unset_after_key");                       // key still shared: keep it alive

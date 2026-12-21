@@ -38,7 +38,7 @@ use std::os::unix::io::AsRawFd;
 use std::time::Instant;
 
 use super::file_io::{
-    configured_session_file_path, lock_exclusive, open_session_file, parse_save_path,
+    configured_session_file_path, open_session_file, parse_save_path, try_lock_exclusive,
 };
 use crate::multipart::extract_quoted;
 
@@ -514,7 +514,9 @@ fn resume_index(part_start: usize, scanned: usize, delim_len: usize) -> usize {
         let fd = file.as_raw_fd();
         // SAFETY: fd is valid for the lifetime of `file`; flock is advisory and
         // serializes this transient writer against concurrent poll requests.
-        if !lock_exclusive(fd) {
+        // Never wait: this runs on the event loop before PHP. A contended file skips this
+        // snapshot; the next update retries.
+        if !try_lock_exclusive(fd) {
             return false;
         }
         let mut data = Vec::new();
@@ -546,7 +548,6 @@ fn resume_index(part_start: usize, scanned: usize, delim_len: usize) -> usize {
                         ok = false;
                     }
                 }
-                ok = ok && libc::fsync(fd) == 0;
             }
         }
         // SAFETY: release the advisory lock before the fd is closed by `drop`.

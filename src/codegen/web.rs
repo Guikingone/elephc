@@ -341,19 +341,17 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     // reached a top-level local.
     super::enum_singletons::emit_enum_slot_resets(emitter, module);
 
-    // Every root of the previous request is released above, so an object that only a
-    // reference cycle keeps alive is garbage. PHP destructs it at request shutdown; a
-    // collection here runs its destructor (a PDO connection closes) before the arena
-    // wipe, instead of leaking its native resources into the next request.
     // A shutdown function registered after the request's run (by a destructor) never runs, as in
     // php-src; drop its owners while their destructors can still run, and rearm the queue.
     abi::emit_call_label(emitter, "__rt_shutdown_release");
+    // A header callback that never fired (no output, no flush) belongs to the finished request.
+    abi::emit_call_label(emitter, "__rt_header_callback_release");
     // php-src drops the tick functions and resets the tick counter at the end of each request.
     // The handler epilogue does so inside the request; this is the backstop for the paths that
     // skip it.
     abi::emit_call_label(emitter, "__rt_tick_release");
-    emitter.comment("collect the previous request's cycles so their destructors run");
-    abi::emit_call_label(emitter, "__rt_gc_collect_cycles_explicit");
+    // php_request_shutdown runs no cycle collection: the handler epilogue already destructed every
+    // object (`emit_shutdown_destructor_order`), and the heap is discarded below without a walk.
 
     emit_request_scoped_flag_resets(emitter);
     emit_define_flag_resets(emitter, module, data);
@@ -869,6 +867,10 @@ fn emit_heap_arena_reset(emitter: &mut Emitter) {
     abi::emit_store_zero_to_symbol(emitter, "_heap_discard_frees", 0);
     emit_heap_arena_poison(emitter);
     emit_object_handle_index_reset(emitter);
+    // Every granule is unbound now, so php's numbering restarts: the next request's first object is
+    // #1 again and the shutdown walk visits only that request's handles.
+    abi::emit_store_imm_to_symbol(emitter, "_obj_handle_next", 0, 1);
+    abi::emit_store_zero_to_symbol(emitter, "_obj_handle_free_top", 0);
     crate::codegen_support::runtime::emit_heap_live_bases_reset(emitter);
     abi::emit_store_zero_to_symbol(emitter, "_heap_off", 0);
     // `_gc_live` is the LIVE-BYTE counter, and dropping the arena leaves nothing live. The
@@ -1152,15 +1154,9 @@ fn emit_request_scoped_flag_resets(emitter: &mut Emitter) {
 /// OS resources (stream, directory and process handles) are deliberately absent: those have to be
 /// CLOSED at the request boundary, not blanked, which is a separate change.
 ///
-/// `_obj_handle_next` is absent for a sharper reason, and putting it back would be a bug.
-/// `_obj_handle_index` binds a handle to a heap GRANULE and is not cleared by the arena wipe, so
-/// a granule that held an object last request still reads back that object's handle. Today the
-/// cursor only climbs, so such a stale handle is always below it and re-minting it is harmless.
-/// Restart the cursor at 1 and it stops being harmless: the next block to land on that granule
-/// pushes the stale handle onto the free stack when it is freed, and a handle this request has
-/// already handed to a live object gets handed out a second time. Restarting the numbering means
-/// clearing `_obj_handle_index` too -- one `u32` per 16 heap bytes, so 128MB of stores for a
-/// 512MB heap, every request -- which is why `spl_object_id()` still climbs across requests here.
+/// `_obj_handle_next` is absent because `emit_heap_arena_reset` restarts it: the arena wipe clears
+/// `_obj_handle_index` (every granule unbound), so numbering restarts at 1 with the free stack
+/// emptied, as in php, and the shutdown destructor walk costs only the request's own handles.
 const REQUEST_SCOPED_RUNTIME_FLAGS: &[&str] = &[
     // Raised by `__rt_stdout_write` once bytes reach the response sink.
     "_headers_sent",

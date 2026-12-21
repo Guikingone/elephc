@@ -228,8 +228,10 @@ debug_print_backtrace();
         "{target}: a trait requirement must not replace the synthesized factory");
     assert_eq!(crate::types::signatures::variadic_source_element_type_expr(variadic),
         Some(&crate::parser::ast::TypeExpr::Int));
+    // The variadic ABI keeps its declared element type (`int ...$rest` is `array<int>`); named
+    // extras still reach the callee as string keys (checked against `php -n` end to end).
     assert_eq!(variadic.params.last().unwrap().1,
-        crate::types::PhpType::Array(Box::new(crate::types::PhpType::Mixed)));
+        crate::types::PhpType::Array(Box::new(crate::types::PhpType::Int)));
     let transported = &module.class_infos["EnumReview\\TransportValue"];
     let transport_signature = &transported.methods["f"];
     assert_eq!(crate::types::signatures::variadic_source_element_type_expr(transport_signature),

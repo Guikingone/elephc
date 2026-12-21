@@ -6,7 +6,7 @@ description: "Alias of fwrite()."
 ## fputs()
 
 ```php
-function fputs(mixed $stream, string $data): mixed
+function fputs(mixed $stream, string $data, int $length = null): mixed
 ```
 
 Alias of fwrite().
@@ -14,6 +14,7 @@ Alias of fwrite().
 **Parameters**:
 - `$stream` (`mixed`)
 - `$data` (`string`)
+- `$length` (`int`), default `null`, optional
 
 **Returns**: `mixed`
 

@@ -28,9 +28,11 @@ use crate::ir::Op;
 pub(crate) enum Observation {
     /// `(int)$x`: php converts a promoted float back to an int itself.
     IntCast,
-    /// A declared-return `int` boundary, or a typed `int` local's narrowing: both throw php's own
-    /// `TypeError` on a float.
+    /// A declared-return `int` boundary, which throws php's own `TypeError` on a float.
     ReturnBoundary,
+    /// A declared-`int` typed local's narrowing boundary, which throws php's own `TypeError`
+    /// (`Op::TypedLocalCheckedToInt`); the producer binds its overflow to that message.
+    TypedLocalBoundary,
     /// A store into concrete int storage (a raw local, static or reference cell).
     IntStore,
     /// Ownership traffic around a value, with no observation of its own.
@@ -54,6 +56,7 @@ impl Observation {
         match self {
             Self::IntCast
             | Self::ReturnBoundary
+            | Self::TypedLocalBoundary
             | Self::IntStore
             | Self::Scaffold
             | Self::StatementIncDec
@@ -71,7 +74,8 @@ impl Observation {
     pub(crate) fn of_ir_use(op: Op) -> Self {
         match op {
             Op::Cast => Self::IntCast,
-            Op::ReturnBoundaryMixedToInt | Op::TypedLocalCheckedToInt => Self::ReturnBoundary,
+            Op::ReturnBoundaryMixedToInt => Self::ReturnBoundary,
+            Op::TypedLocalCheckedToInt => Self::TypedLocalBoundary,
             Op::StoreLocal | Op::StoreStaticLocal | Op::InitStaticLocal | Op::StoreRefCell => {
                 Self::IntStore
             }

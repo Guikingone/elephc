@@ -3239,3 +3239,25 @@ B::run(1);
          Error: Unknown named parameter $extra\n"
     );
 }
+
+/// `usort()` on a main-scope array that a function also declares `global` sorted nothing and
+/// threw a TypeError: the boxed sort aliased the empty main-frame slot instead of the global's
+/// storage. The comparator may even replace or grow the array while it is being sorted; php
+/// sorts a private copy and publishes the result. Expected output is `php -n` 8.5's.
+#[test]
+fn test_usort_on_a_global_bound_variable_sorts_and_publishes() {
+    let out = compile_and_run(r#"<?php
+$a = ["b", "c", "a"];
+usort($a, function ($x, $y) { global $a; return strcmp($x, $y); });
+echo implode($a), "\n";
+$b = [];
+for ($i = 0; $i < 20; $i++) { $b[] = str_repeat(chr(65 + ($i * 7) % 26), 20); }
+usort($b, function ($x, $y) { global $b; $b = [1]; return strcmp($x, $y); });
+echo count($b), "\n";
+$c = ["z", "y", "x"];
+function grow($x, $y) { global $c; $c[] = "n"; return strcmp($x, $y); }
+usort($c, 'grow');
+echo count($c), implode($c), "\n";
+"#);
+    assert_eq!(out, "abc\n20\n3xyz\n");
+}

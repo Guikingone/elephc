@@ -4022,6 +4022,11 @@ pub(in crate::codegen::lower_inst) fn lower_prop_unset(ctx: &mut FunctionContext
     lower_named_prop_unset(ctx, object, &property, inst)
 }
 
+/// Whether an unset instruction skips php's readonly refusal (the web handler's per-request reset).
+fn unset_skips_readonly(inst: &Instruction) -> bool {
+    matches!(inst.immediate, Some(Immediate::PropUnsetUnchecked(_)))
+}
+
 /// Removes ONE named property from a receiver, shared by the direct-name `unset()` and by the
 /// runtime-name form whose name folded to a literal.
 ///
@@ -4033,6 +4038,7 @@ pub(super) fn lower_named_prop_unset(
     property: &str,
     inst: &Instruction,
 ) -> Result<()> {
+    let unchecked = unset_skips_readonly(inst);
     if let Some(plan) = dynamic_property_runtime_plan_for_object(
         ctx,
         object,
@@ -4046,7 +4052,7 @@ pub(super) fn lower_named_prop_unset(
             &plan,
             "prop_unset_dynamic",
             DispatchStackCleanup::NONE,
-            |ctx, arm| emit_dynamic_plan_unset(ctx, object, property, arm),
+            |ctx, arm| emit_dynamic_plan_unset(ctx, object, property, arm, unchecked),
         );
     }
     // A name php resolves to a DYNAMIC property has no physical slot to clear, and the slot the
@@ -4062,6 +4068,15 @@ pub(super) fn lower_named_prop_unset(
             "unset() of {} {}::${}",
             reason, slot.class_name, slot.property
         )));
+    }
+    if !unchecked {
+        super::readonly_guard::emit_readonly_slot_guard(
+            ctx,
+            &slot,
+            true,
+            super::readonly_guard::GuardReceiver::Value(object),
+            0,
+        )?;
     }
     let base_reg = abi::symbol_scratch_reg(ctx.emitter);
     ctx.load_value_to_reg(object, base_reg)?;
@@ -4081,6 +4096,7 @@ pub(super) fn emit_dynamic_plan_unset(
     object: ValueId,
     property: &str,
     arm: &PropertyRuntimeArm,
+    unchecked: bool,
 ) -> Result<()> {
     match &arm.action {
         PropertyRuntimeAction::Slot(slot) => {
@@ -4090,13 +4106,15 @@ pub(super) fn emit_dynamic_plan_unset(
                     reason, slot.class_name, slot.property
                 )));
             }
-            super::readonly_guard::emit_readonly_slot_guard(
-                ctx,
-                slot,
-                true,
-                super::readonly_guard::GuardReceiver::Value(object),
-                0,
-            )?;
+            if !unchecked {
+                super::readonly_guard::emit_readonly_slot_guard(
+                    ctx,
+                    slot,
+                    true,
+                    super::readonly_guard::GuardReceiver::Value(object),
+                    0,
+                )?;
+            }
             let base_reg = abi::symbol_scratch_reg(ctx.emitter);
             ctx.load_value_to_reg(object, base_reg)?;
             detach_and_release_unset_property_value(ctx, slot, base_reg);
@@ -4255,7 +4273,7 @@ fn emit_runtime_name_unset_arm(
                     return Ok(());
                 }
                 abi::emit_release_temporary_stack(ctx.emitter, 32);
-                emit_dynamic_plan_unset(ctx, object, property, arm)
+                emit_dynamic_plan_unset(ctx, object, property, arm, false)
             },
         );
     }
@@ -4266,7 +4284,7 @@ fn emit_runtime_name_unset_arm(
         &plan,
         &format!("dyn_prop_unset_{}", label_fragment(property)),
         DispatchStackCleanup::NONE,
-        |ctx, arm| emit_dynamic_plan_unset(ctx, object, property, arm),
+        |ctx, arm| emit_dynamic_plan_unset(ctx, object, property, arm, false),
     )
 }
 

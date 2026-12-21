@@ -1,6 +1,6 @@
 ---
 title: "html_entity_decode()"
-description: "Converts HTML entities in a string back into their corresponding characters. Compiled code supports the HTML 4.01 doctype and UTF-8 only: a constant HTML5, XML or XHTML doctype flag or any other encoding argument is a compile error, and an HTML5, XML or XHTML flag in a variable throws at run time."
+description: "Converts HTML entities in a string back into their corresponding characters. The decoder applies the caller's quote policy and named-entity table (HTML 4.01, HTML 5, XHTML, or the five XML names for ENT_XML1) and accepts UTF-8 and the Latin-1 spellings; any other encoding is rejected at compile time."
 ---
 
 ## html_entity_decode()
@@ -9,7 +9,7 @@ description: "Converts HTML entities in a string back into their corresponding c
 function html_entity_decode(string $string, int $flags = 11, ?string $encoding = null): string
 ```
 
-Converts HTML entities in a string back into their corresponding characters. Compiled code supports the HTML 4.01 doctype and UTF-8 only: a constant HTML5, XML or XHTML doctype flag or any other encoding argument is a compile error, and an HTML5, XML or XHTML flag in a variable throws at run time.
+Converts HTML entities in a string back into their corresponding characters. The decoder applies the caller's quote policy and named-entity table (HTML 4.01, HTML 5, XHTML, or the five XML names for ENT_XML1) and accepts UTF-8 and the Latin-1 spellings; any other encoding is rejected at compile time.
 
 **Parameters**:
 - `$string` (`string`)

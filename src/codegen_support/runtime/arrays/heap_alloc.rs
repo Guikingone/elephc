@@ -15,6 +15,8 @@ use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
 #[cfg(test)]
+mod size_clamp_tests;
+#[cfg(test)]
 mod split_remainder_tests;
 
 
@@ -56,8 +58,14 @@ pub fn emit_heap_alloc(emitter: &mut Emitter) {
     emitter.label_global("__rt_heap_alloc");
 
     // -- enforce minimum allocation of 8 bytes (free payload needs space for next ptr) --
+    // A request with any of bits 32..63 set (a size computation that wrapped negative, or one the
+    // 32-bit header cannot hold) is rejected BEFORE the clamp and the rounding below can turn it
+    // into a small valid block: a signed compare rounded every negative size up to 8 bytes, and
+    // adding 7 wrapped the top eight values to zero.
+    emitter.instruction("lsr x9, x0, #32");                                     // isolate the bits the 32-bit block-size header cannot represent
+    emitter.instruction("cbnz x9, __rt_heap_alloc_size_overflow");              // reject a wrapped or oversized request before it is clamped or rounded
     emitter.instruction("cmp x0, #8");                                          // is requested size < 8?
-    emitter.instruction("b.ge __rt_heap_alloc_start");                          // skip if already >= 8
+    emitter.instruction("b.hs __rt_heap_alloc_start");                          // skip if already >= 8 (unsigned compare)
     emitter.instruction("mov x0, #8");                                          // round up to minimum 8 bytes
     emitter.label("__rt_heap_alloc_start");
     // -- keep every payload 8-byte aligned --
@@ -483,8 +491,13 @@ fn emit_heap_alloc_linux_x86_64(emitter: &mut Emitter) {
     emitter.label_global("__rt_heap_alloc");
 
     // -- enforce minimum allocation of 8 bytes (free payload needs space for next ptr) --
+    // A request with any of bits 32..63 set is rejected BEFORE the clamp and the rounding below
+    // (see the aarch64 emitter): a signed compare would round a negative size up to 8 bytes.
+    emitter.instruction("mov r10, rax");                                        // copy the requested size so the width test leaves the request intact
+    emitter.instruction("shr r10, 32");                                         // isolate the bits the 32-bit block-size header cannot represent
+    emitter.instruction("jnz __rt_heap_alloc_size_overflow");                   // reject a wrapped or oversized request before it is clamped or rounded
     emitter.instruction("cmp rax, 8");                                          // is the requested payload smaller than the minimum reusable block size?
-    emitter.instruction("jge __rt_heap_alloc_start");                           // keep the original request when it already satisfies the minimum payload size
+    emitter.instruction("jae __rt_heap_alloc_start");                           // keep the original request when it already satisfies the minimum payload size (unsigned compare)
     emitter.instruction("mov rax, 8");                                          // round tiny allocations up so free blocks can still carry a next pointer
     emitter.label("__rt_heap_alloc_start");
     // -- keep every payload 8-byte aligned --
