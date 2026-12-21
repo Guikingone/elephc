@@ -173,3 +173,27 @@ echo eval('return SUNFUNCS_RET_DOUBLE;'), "\n";
         "[8192] Constant E_STRICT is deprecated since 8.4, the error level was removed\n2048\n[8192] Constant SUNFUNCS_RET_DOUBLE is deprecated since 8.4, as date_sunrise() and date_sunset() were deprecated in 8.1\n2\n"
     );
 }
+
+/// `get_defined_constants()` fills its hash from a static row table: every scalar kind keeps its
+/// type and value, a constant that is not a plain literal (an array) still interleaves in name
+/// order, and the core inventory answers the same PHP values.
+#[test]
+fn test_get_defined_constants_static_rows_keep_scalar_types_and_order() {
+    let out = compile_and_run(
+        "<?php\nconst B_INT = 5; const C_STR = \"hi\"; const D_FLT = 1.5; const E_BOOL = true; const F_NULL = null; const G_ARR = [1, 2]; const H_NEG = -3;\n$u = get_defined_constants(true)['user'];\nforeach ($u as $k => $v) { echo $k, '=', var_export($v, true), \"\\n\"; }\n$a = get_defined_constants();\necho var_export($a['PHP_INT_MAX'], true), ' ', var_export($a['M_PI'], true), ' ', var_export($a['DIRECTORY_SEPARATOR'], true), ' ', var_export($a['PHP_EOL'], true), \"\\n\";\n",
+    );
+    assert_eq!(
+        out,
+        "B_INT=5\nC_STR='hi'\nD_FLT=1.5\nE_BOOL=true\nF_NULL=NULL\nG_ARR=array (\n  0 => 1,\n  1 => 2,\n)\nH_NEG=-3\n9223372036854775807 3.141592653589793 '/' '\n'\n"
+    );
+}
+
+/// The canonical timezone lookup is one string search: a name carrying the record separators is
+/// refused instead of matching across two records, and a known alias still resolves.
+#[test]
+fn test_timezone_identifier_lookup_refuses_record_separators() {
+    let out = compile_and_run(
+        "<?php\nforeach (['US/Eastern', 'europe/paris', \"europe/paris=x\", \"europe/paris\\nafrica/accra\", 'Nope/Zone'] as $n) {\n  try { echo (new DateTimeZone($n))->getName(), \"\\n\"; } catch (Exception $e) { echo \"bad\\n\"; }\n}\n",
+    );
+    assert_eq!(out, "US/Eastern\neurope/paris\nbad\nbad\nbad\n");
+}

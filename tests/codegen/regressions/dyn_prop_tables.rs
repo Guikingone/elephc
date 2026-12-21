@@ -2085,3 +2085,24 @@ fn test_typed_receiver_dynamic_property_write_through_the_tail_matches_php() {
     let out = compile_and_run(&object_tail_program());
     assert_eq!(out, "float(1.5)\n");
 }
+
+/// A dynamic `new $c(...)` keeps every internal class reachable through a data-only name (php
+/// parity), and the program that does so stays within a measured size: a five-line program with
+/// one dynamic site was 1.68M asm lines when every optional surface was compiled in as code.
+/// The threshold is the honest current number with headroom; lower it as sharing lands.
+#[test]
+fn test_dynamic_new_size_and_data_only_internal_class_names() {
+    let program = "<?php\nclass K1 { public function __construct(public string $s = 'k1') {} }\nfunction build($c, $a) { return new $c($a); }\n$o = build('K1', 'x');\necho get_class($o), $o->s, \"\\n\";\n";
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let asm = emit_asm_with_env("elephc_dyn_new_size", program, target, &[]);
+        assert!(asm.lines().count() < SIZE_LIMIT_LINES, "{target}: {} asm lines", asm.lines().count());
+    }
+    // The class name only exists in runtime data (`$argc` keeps it from folding): php builds it.
+    let out = compile_and_run(
+        "<?php\nclass K { public $v = 3; }\n$names = ['ReflectionClass', 'ArrayObject', 'WeakMap'];\n$c = $names[$argc - 1];\n$r = new $c('K'); echo $r->getName(), \"\\n\";\n$d = $names[$argc]; $o = new $d([1, 2]); echo count($o), \"\\n\";\n$e = $names[$argc + 1]; $m = new $e(); echo count($m), \"\\n\";\n",
+    );
+    assert_eq!(out, "K\n2\n0\n");
+}
+
+/// Upper bound, in asm lines, of the five-line dynamic-new program.
+const SIZE_LIMIT_LINES: usize = 1_800_000;
