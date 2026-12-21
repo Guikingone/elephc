@@ -4462,6 +4462,23 @@ fn web_runtime_fatals_do_not_shut_the_server_down() {
     );
 }
 
+/// Regression: `file_get_contents('php://input')` on a request without a body is the empty
+/// string, as in php, not `false`.
+#[test]
+fn web_php_input_is_empty_string_without_a_body() {
+    let dir = make_test_dir("web_php_input_empty");
+    let bin = compile_web(
+        &dir,
+        "<?php var_dump(file_get_contents('php://input'));",
+        "app",
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let server = spawn_server(&bin, &addr, "1");
+    let response = http_get(&addr, "/");
+    assert!(response.contains("string(0) \"\""), "{response}");
+    drop(server);
+}
+
 /// SIGTERM during --max-requests respawn churn must exit the master.
 ///
 /// A worker inherits the master's flag-only SIGTERM handler across `fork` until
