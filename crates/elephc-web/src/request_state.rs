@@ -605,6 +605,16 @@ pub unsafe extern "C" fn elephc_web_output_buffering(compiled: i64) -> i64 {
     env.unwrap_or(compiled)
 }
 
+/// php's `expose_php`: whether every response opens with `X-Powered-By`. On by default, as in
+/// php; `--ini expose_php=0` turns it off through [`elephc_web_expose_php`].
+static EXPOSE_PHP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Applies the startup `expose_php` ini value (`0` = no `X-Powered-By`).
+#[no_mangle]
+pub extern "C" fn elephc_web_expose_php(on: i64) {
+    EXPOSE_PHP.store(on != 0, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Resets the response status (200) and clears the response headers. Called by
 /// the worker before each request's handler runs.
 pub fn reset_response() {
@@ -615,7 +625,9 @@ pub fn reset_response() {
         headers.clear();
         // php's SAPI layer opens every response with this header (`expose_php` is On unless an
         // ini file says otherwise), so `headers_list()` shows it and `header_remove()` drops it.
-        headers.push(("X-Powered-By".to_string(), powered_by()));
+        if EXPOSE_PHP.load(std::sync::atomic::Ordering::Relaxed) {
+            headers.push(("X-Powered-By".to_string(), powered_by()));
+        }
         core::ptr::write(core::ptr::addr_of_mut!(SEND_DEFAULT_CONTENT_TYPE), true);
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_COMMITTED), false);
         core::ptr::write(core::ptr::addr_of_mut!(HEAD_LOCKED), false);
