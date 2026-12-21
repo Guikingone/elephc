@@ -192,8 +192,13 @@ pub(super) fn guard_ord_empty_string(
 /// block. The value is only inspected; its owner is released on every branch.
 fn emit_string_arg_guard(
     ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, function: &str, index: usize,
-    parameter: &str, span: Span,
+    parameter: &str, span: Span, borrowed: bool,
 ) {
+    // A hidden temp keeps its reference until `release_evaluated_once`, and the pass that prunes
+    // borrowed loads only knows PHP locals, so releasing its load here would drop it twice.
+    let release = |ctx: &mut LoweringContext<'_, '_>| if !borrowed {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    };
     let is_null = ctx.emit_value(Op::IsNull, vec![value.value], None, PhpType::Bool,
         Op::IsNull.default_effects(), Some(span));
     let null_block = ctx.builder.create_named_block("string.arg.null", Vec::new());
@@ -214,7 +219,7 @@ fn emit_string_arg_guard(
     let data = ctx.intern_string(&message);
     ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
         Op::Warn.default_effects(), Some(span));
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release(ctx);
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(typed_block);
     ctx.restore_initialized_slots(initialized.clone());
@@ -228,11 +233,11 @@ fn emit_string_arg_guard(
     });
     ctx.builder.position_at_end(clean_block);
     ctx.restore_initialized_slots(initialized.clone());
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release(ctx);
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(array_block);
     ctx.restore_initialized_slots(initialized.clone());
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release(ctx);
     let exception = super::lower_expr(ctx, &Expr::new(
         ExprKind::NewObject {
             class_name: Name::unqualified("TypeError"),
@@ -268,13 +273,26 @@ pub(super) fn lower_call_result_string_arg(
     }
     let def = elephc_builtin_contract::lookup(&canonical)?;
     let index = args.iter().enumerate().find_map(|(index, arg)| {
-        let ExprKind::FunctionCall { name: callee, args: call_args } = &arg.kind else { return None };
         let param = def.params.get(index)?;
-        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
-            || call_args.iter().any(is_spread_arg)
-        {
+        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str) {
             return None;
         }
+        // A method or static-method result is judged by the type the call will materialize.
+        if let ExprKind::MethodCall { args: call_args, .. }
+            | ExprKind::StaticMethodCall { args: call_args, .. } = &arg.kind
+        {
+            if call_args.iter().any(is_spread_arg) { return None; }
+            let predicted = super::merge_temps::materialized_expr_type_for_merge(ctx, arg);
+            let may_be_null_or_array = match predicted.codegen_repr() {
+                PhpType::Mixed => true,
+                PhpType::Union(members) => members.iter().any(|member| matches!(member,
+                    PhpType::Void | PhpType::Mixed | PhpType::Array(_) | PhpType::AssocArray { .. })),
+                _ => false,
+            };
+            return may_be_null_or_array.then_some(index);
+        }
+        let ExprKind::FunctionCall { name: callee, args: call_args } = &arg.kind else { return None };
+        if call_args.iter().any(is_spread_arg) { return None; }
         let sig = ctx.functions.get(php_symbol_key(callee.as_str().trim_start_matches('\\')).as_str())?;
         let may_be_null_or_array = match sig.return_type.codegen_repr() {
             PhpType::Mixed => true,
@@ -302,8 +320,6 @@ pub(super) fn lower_call_result_string_arg(
     }
     let temp = ctx.declare_hidden_temp(PhpType::Mixed);
     super::merge_temps::store_value_into_temp(ctx, &temp, PhpType::Mixed, value, args[index].span);
-    let reread = super::lower_expr(ctx, &Expr::new(ExprKind::Variable(temp.clone()), args[index].span));
-    emit_string_arg_guard(ctx, reread, def.name, index, def.params[index].name, args[index].span);
     let mut rewritten = args.to_vec();
     rewritten[index] = Expr::new(ExprKind::Variable(temp.clone()), args[index].span);
     let result = super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr);
@@ -349,8 +365,57 @@ pub(super) fn guard_mixed_string_builtin_args(
     }
     for index in guarded {
         let arg = &args[index];
+        let borrowed = matches!(&arg.kind, ExprKind::Variable(name) if ctx.is_hidden_temp(name));
         let value = super::lower_expr(ctx, arg);
-        emit_string_arg_guard(ctx, value, def.name, index, def.params[index].name, arg.span);
+        emit_string_arg_guard(ctx, value, def.name, index, def.params[index].name, arg.span, borrowed);
+    }
+}
+
+/// Throws php's `TypeError` for an object that has no string conversion reaching a builtin
+/// `string` parameter (`strlen(new Plain)`), instead of the compile-time refusal the checker
+/// used to raise. Only a repeatable-read argument of a known class is judged, so nothing is
+/// evaluated twice; the code after the throw lowers into an unreachable block.
+pub(super) fn guard_object_without_string_conversion(
+    ctx: &mut LoweringContext<'_, '_>, name: &str, args: &[Expr], span: Span,
+) {
+    if span.line == 0 || args.is_empty() || crate::types::call_args::has_named_args(args)
+        || args.iter().any(is_spread_arg)
+    {
+        return;
+    }
+    let canonical = php_symbol_key(name.trim_start_matches('\\'));
+    if ctx.functions.contains_key(canonical.as_str()) {
+        return;
+    }
+    let Some(def) = elephc_builtin_contract::lookup(&canonical) else { return };
+    for (index, arg) in args.iter().enumerate() {
+        let Some(param) = def.params.get(index) else { break };
+        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
+            || !matches!(arg.kind, ExprKind::Variable(_) | ExprKind::PropertyAccess { .. })
+        { continue; }
+        let Some(PhpType::Object(class_name)) =
+            ref_place_args::static_place_type(ctx, arg).map(|ty| ty.codegen_repr())
+        else { continue };
+        let class_name = class_name.trim_start_matches('\\').to_string();
+        let stringable = !class_name.is_empty() && ctx.classes.get(class_name.as_str()).is_none_or(|info| {
+            info.methods.contains_key(&php_symbol_key("__toString"))
+                || info.interfaces.iter().any(|interface| interface.eq_ignore_ascii_case("Stringable"))
+        });
+        if stringable || !args.iter().all(|other| is_repeatable_read(ctx, other)) { continue; }
+        let exception = super::lower_expr(ctx, &Expr::new(
+            ExprKind::NewObject {
+                class_name: Name::unqualified("TypeError"),
+                args: vec![Expr::new(ExprKind::StringLiteral(format!(
+                    "{}(): Argument #{} (${}) must be of type string, {} given",
+                    def.name, index + 1, param.name, class_name,
+                )), span)],
+            },
+            span,
+        ));
+        ctx.builder.terminate(Terminator::Throw { value: exception.value });
+        let after = ctx.builder.create_named_block("string.arg.object.unreachable", Vec::new());
+        ctx.builder.position_at_end(after);
+        return;
     }
 }
 

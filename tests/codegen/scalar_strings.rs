@@ -395,3 +395,29 @@ echo "\n";
     }
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Method and static-method results, and an object without a string conversion, reaching a builtin
+/// `string` parameter follow php: null deprecation, array `TypeError`, object `TypeError` (not a
+/// compile error), while a `Stringable` object still converts (php -n output, clean heap).
+#[test]
+fn test_method_call_result_and_plain_object_string_arguments_follow_php() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class H {
+    public function m(bool $null): mixed { return $null ? null : [1]; }
+    public static function s(): ?string { return null; }
+}
+class NoStr {}
+class WithStr { public function __toString(): string { return "abc"; } }
+$h = new H();
+echo "[", strlen($h->m(true)), "]";
+echo "[", strlen(H::s()), "]";
+try { echo strlen($h->m(false)); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+$o = new NoStr();
+try { echo strlen($o); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+echo strlen(new WithStr()), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "[0][0]strlen(): Argument #1 ($string) must be of type string, array given\nstrlen(): Argument #1 ($string) must be of type string, NoStr given\n3\n");
+    assert_eq!(out.stderr.matches("Deprecated: strlen(): Passing null to parameter #1 ($string) of type string is deprecated in ").count(), 2, "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
