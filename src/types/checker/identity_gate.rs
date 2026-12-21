@@ -28,10 +28,11 @@ pub(super) fn enabled() -> bool {
         }
     }
     match std::env::var("ELEPHC_CHECK_GATE") {
-        // A debug build compares the warm restart with the full one on every check, until the
-        // corpus has proven them equal; `ELEPHC_CHECK_GATE=0` turns that off.
+        // The gate doubles the check, which costs about a quarter more CPU on a codegen subset:
+        // it is opt-in (`ELEPHC_CHECK_GATE=1`), and `warm_restart_gate_tests` always runs it over
+        // the examples and the exception-heavy fixtures.
         Ok(value) => value != "0",
-        Err(_) => cfg!(debug_assertions),
+        Err(_) => false,
     }
 }
 
@@ -71,6 +72,9 @@ fn comparable_text(result: &CheckResult) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+// Table entries the last rescue dropped (active plus reference), for the verbose report.
+static RESCUED_ENTRIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // Number of gate comparisons made on this thread, so tests can see that the gate really ran.
 #[cfg(test)]
@@ -124,7 +128,8 @@ pub(super) fn assert_identical(
         if let (Ok(left), Ok(right)) = (active, reference) {
             if equal_without_walk_local_entries(left, right, program) {
                 if std::env::var_os("ELEPHC_CHECK_GATE_VERBOSE").is_some() {
-                    eprintln!("[elephc-check-gate] equal once the entries keyed by spans a walk minted are dropped: {difference}");
+                    eprintln!("[elephc-check-gate] rescued: equal once {} entries keyed by spans a walk minted are dropped: {difference}",
+                        RESCUED_ENTRIES.load(std::sync::atomic::Ordering::Relaxed));
                 }
                 return;
             }
@@ -166,8 +171,9 @@ fn program_synthetic_lines(program: &crate::parser::ast::Program) -> std::collec
 fn text_without_walk_local_entries(
     result: &CheckResult,
     program_lines: &std::collections::HashSet<u64>,
-) -> Vec<String> {
+) -> (Vec<String>, usize) {
     let text = format!("{result:#?}");
+    let mut dropped = 0usize;
     let mut out: Vec<String> = Vec::new();
     let mut block: Vec<String> = Vec::new();
     let mut in_block = false;
@@ -197,6 +203,8 @@ fn text_without_walk_local_entries(
                 in_block = false;
                 if !walk_local {
                     out.append(&mut block);
+                } else {
+                    dropped += 1;
                 }
                 block.clear();
             }
@@ -205,7 +213,7 @@ fn text_without_walk_local_entries(
         out.push(line);
     }
     out.append(&mut block);
-    out
+    (out, dropped)
 }
 
 /// Whether two results differ only in table entries keyed by spans a walk minted.
@@ -215,8 +223,9 @@ fn equal_without_walk_local_entries(
     program: &crate::parser::ast::Program,
 ) -> bool {
     let program_lines = program_synthetic_lines(program);
-    let mut left_lines = text_without_walk_local_entries(left, &program_lines);
-    let mut right_lines = text_without_walk_local_entries(right, &program_lines);
+    let (mut left_lines, left_dropped) = text_without_walk_local_entries(left, &program_lines);
+    let (mut right_lines, right_dropped) = text_without_walk_local_entries(right, &program_lines);
+    RESCUED_ENTRIES.store(left_dropped + right_dropped, std::sync::atomic::Ordering::Relaxed);
     left_lines.sort_unstable();
     right_lines.sort_unstable();
     left_lines == right_lines

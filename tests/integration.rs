@@ -32,6 +32,8 @@ mod compiler_security_limits_tests;
 mod error_class_hierarchy_tests;
 #[path = "error_tests.rs"]
 mod error_tests;
+#[path = "warm_restart_gate_tests.rs"]
+mod warm_restart_gate_tests;
 #[path = "eval_argument_count_tests.rs"]
 mod eval_argument_count_tests;
 #[path = "eval_include_template_tests.rs"]

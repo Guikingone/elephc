@@ -125,8 +125,8 @@ impl RestartStrategy {
 /// does not discard the pass: it installs the new seed in place, rebuilds the summaries and
 /// walks again only the bodies whose recorded probes depend on the change (`warm_restart`). A
 /// function the first walks reached before the methods settled is walked against the class table
-/// those walks saw. Debug builds run the full restart next to it and compare the complete
-/// `CheckResult` (`identity_gate`, `ELEPHC_CHECK_GATE=0` turns that off).
+/// those walks saw. The opt-in gate runs the full restart next to it and compare the complete
+/// `CheckResult` (`identity_gate`, opt-in through `ELEPHC_CHECK_GATE=1`).
 pub(super) fn check_types_impl(
     program: &Program,
     target: Target,
