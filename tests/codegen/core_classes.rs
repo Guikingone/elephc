@@ -704,3 +704,29 @@ if ($argc > 5) { debug_print_backtrace(); }
 "#);
     assert_eq!(out, "2");
 }
+
+/// `isset($this->typedArray[$k])` answers false for an uninitialized or unset typed property and
+/// probes the live table otherwise, for indexed and keyed arrays and a computed receiver.
+#[test]
+fn test_isset_of_typed_array_property_element_guards_uninitialized_slot() {
+    let out = compile_and_run(r#"<?php
+class Reg {
+    public array $late;
+    public array<string, int> $map = ['a' => 1];
+    public array<int> $list = [5, 6];
+    public function probe(string $k): string {
+        return (isset($this->map[$k]) ? 'M' : 'm') . (isset($this->list[$k === 'a' ? 1 : 9]) ? 'L' : 'l')
+            . (isset($this->late[$k]) ? 'T' : 't');
+    }
+    public function drop(): void { unset($this->map); }
+}
+function make(): Reg { return new Reg(); }
+$r = new Reg();
+echo $r->probe('a'), $r->probe('z'), "|";
+$r->late = ['a' => 0];
+echo $r->probe('a'), "|", isset(make()->map['a']) ? 'Y' : 'n', "|";
+$r->drop();
+echo isset($r->map['a']) ? 'Y' : 'n';
+"#);
+    assert_eq!(out, "MLtmlt|MLT|Y|n");
+}

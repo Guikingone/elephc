@@ -230,6 +230,9 @@ pub(super) fn lower_lazy_isset_operand(
                     return None;
                 }
             }
+            if let Some(value) = lower_guarded_property_native_isset(ctx, array, index, arg) {
+                return Some(value);
+            }
             Some(lower_native_isset_offset_probe(ctx, array, index, arg))
         }
         ExprKind::PropertyAccess { object, property }
@@ -882,4 +885,99 @@ pub(super) fn property_existence_magic_class(
         return None;
     }
     class_method_signature(ctx, &class_name, &php_symbol_key(magic)).map(|_| class_name)
+}
+
+/// Lowers `isset($obj->typedArray[$k])` on a declared, non-nullable native array/hash property.
+///
+/// The property may be uninitialized (`isset()` answers false there), so it is probed with
+/// `PropInitialized`; the initialized arm then reads the slot TYPED and takes the native
+/// `ArrayIsset`/`HashIsset` probe. Routing the receiver through the null-coalesce probe boxed the
+/// whole table into `Mixed` and ran the runtime-typed probe on every call, which is the hot
+/// `isset($this->items[$key])` of every cache/registry class.
+fn lower_guarded_property_native_isset(
+    ctx: &mut LoweringContext<'_, '_>,
+    array: &Expr,
+    index: &Expr,
+    arg: &Expr,
+) -> Option<LoweredValue> {
+    let ExprKind::PropertyAccess { object, property } = &array.kind else { return None; };
+    if matches!(object.kind, ExprKind::ArrayAccess { .. }) { return None; }
+    if !super::lazy_branches::property_probe_receiver_uses_native_object_storage(ctx, object)
+        || super::lazy_branches::receiver_class_has_native_xml_children(ctx, object)
+    {
+        return None;
+    }
+    if !matches!(
+        super::native_isset::property_isset_action(ctx, object, property, array),
+        Some(super::native_isset::IssetPropertyAction::Initialized)
+    ) {
+        return None;
+    }
+    let (class, nullable) = instance_callable_object_class_and_nullability(ctx, object)?;
+    if nullable { return None; }
+    let class_info = ctx.classes.get(class.trim_start_matches('\\'))?;
+    let (slot, (_, slot_ty)) = class_info.visible_property(property)?;
+    if !class_info.property_slot_is_declared(slot, property)
+        || class_info.property_slot_is_reference(slot, property)
+        || !matches!(slot_ty, PhpType::Array(_) | PhpType::AssocArray { .. })
+    {
+        return None;
+    }
+    let object_value = lower_subscript_receiver_silently(ctx, object);
+    if singular_object_class(&ctx.builder.value_php_type(object_value.value)).is_none() {
+        return None;
+    }
+    let object_is_owned = ctx.value_is_owning_temporary(object_value);
+    let data = ctx.intern_string(property);
+    let initialized = ctx.emit_value(
+        Op::PropInitialized,
+        vec![object_value.value],
+        Some(Immediate::Data(data)),
+        PhpType::Bool,
+        Op::PropInitialized.default_effects(),
+        Some(arg.span),
+    );
+    let temp_name = ctx.declare_hidden_temp(PhpType::Bool);
+    let split_initialized = ctx.initialized_slots_snapshot();
+    let missing = ctx.builder.create_named_block("isset.property.uninitialized", Vec::new());
+    let read = ctx.builder.create_named_block("isset.property.read", Vec::new());
+    let merge = ctx.builder.create_named_block("isset.property.merge", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: initialized.value,
+        then_target: read,
+        then_args: Vec::new(),
+        else_target: missing,
+        else_args: Vec::new(),
+    });
+
+    ctx.builder.position_at_end(missing);
+    ctx.restore_initialized_slots(split_initialized.clone());
+    if object_is_owned {
+        crate::ir_lower::ownership::release_if_owned(ctx, object_value, Some(arg.span));
+    }
+    let false_value = lower_bool_literal(ctx, false, arg);
+    store_value_into_temp(ctx, &temp_name, PhpType::Bool, false_value, arg.span);
+    let missing_reachable = !ctx.builder.insertion_block_is_terminated();
+    let missing_initialized = ctx.initialized_slots_snapshot();
+    branch_to(ctx, merge);
+
+    ctx.builder.position_at_end(read);
+    ctx.restore_initialized_slots(split_initialized.clone());
+    let array_value =
+        super::property_access::lower_guarded_coalesce_read(ctx, object_value, property, array);
+    let checked = lower_native_isset_offset_probe_from_value(ctx, array_value, index, arg);
+    store_value_into_temp(ctx, &temp_name, PhpType::Bool, checked, arg.span);
+    let read_reachable = !ctx.builder.insertion_block_is_terminated();
+    let read_initialized = ctx.initialized_slots_snapshot();
+    branch_to(ctx, merge);
+
+    ctx.builder.position_at_end(merge);
+    ctx.restore_initialized_slots(merge_initialized_slots_for_expr(
+        &split_initialized,
+        missing_initialized,
+        missing_reachable,
+        read_initialized,
+        read_reachable,
+    ));
+    Some(take_owned_temp(ctx, &temp_name, arg.span))
 }

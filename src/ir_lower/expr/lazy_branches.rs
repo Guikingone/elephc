@@ -545,7 +545,7 @@ pub(super) fn lower_magic_property_null_coalesce_probe(
 }
 
 /// Returns whether a property receiver has a known native class, including nullable storage.
-fn property_probe_receiver_uses_native_object_storage(
+pub(super) fn property_probe_receiver_uses_native_object_storage(
     ctx: &LoweringContext<'_, '_>,
     object: &Expr,
 ) -> bool {
@@ -553,7 +553,7 @@ fn property_probe_receiver_uses_native_object_storage(
 }
 
 /// Whether the receiver's statically known class is a native XML class (SimpleXML or a subclass).
-fn receiver_class_has_native_xml_children(ctx: &LoweringContext<'_, '_>, object: &Expr) -> bool {
+pub(super) fn receiver_class_has_native_xml_children(ctx: &LoweringContext<'_, '_>, object: &Expr) -> bool {
     instance_callable_object_class(ctx, object).is_some_and(|class_name| {
         crate::types::builtin_classes::has_native_dimensions(
             class_name.trim_start_matches('\\'),
