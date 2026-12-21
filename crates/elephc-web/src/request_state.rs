@@ -297,6 +297,27 @@ pub extern "C" fn elephc_web_exit_begin(_status: i64) -> i64 {
     1
 }
 
+/// Set by the compiled fatal-error path just before it raises the request-ending unwind: the
+/// unwind that follows is a PHP fatal error, not an `exit()`.
+static mut REQUEST_FATAL: bool = false;
+
+/// Set when a fatal error ended a request: the worker finishes this response and every other
+/// in-flight connection, then recycles (the heap a fatal abandoned is not reusable).
+static mut FATAL_RECYCLE: bool = false;
+
+/// Marks the request about to unwind as ended by a PHP fatal error.
+#[no_mangle]
+pub extern "C" fn elephc_web_fatal_begin() {
+    // SAFETY: single-threaded per worker; reached only through raw pointers.
+    unsafe { core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), true) };
+}
+
+/// Returns and clears whether a fatal error ended the request that just returned.
+pub(crate) fn take_fatal_recycle() -> bool {
+    // SAFETY: single-threaded per worker; reached only through raw pointers.
+    unsafe { core::mem::replace(&mut *core::ptr::addr_of_mut!(FATAL_RECYCLE), false) }
+}
+
 /// The process serving the current request, recorded when the request starts; 0 before any.
 static mut REQUEST_PID: libc::pid_t = 0;
 
@@ -319,6 +340,17 @@ pub unsafe extern "C" fn elephc_web_handle_uncaught_exception() {
     // failure, so the status and headers the script set stand and the response is sent as is.
     if *core::ptr::addr_of!(REQUEST_EXITING) {
         core::ptr::write(core::ptr::addr_of_mut!(REQUEST_EXITING), false);
+        if *core::ptr::addr_of!(REQUEST_FATAL) {
+            // A PHP fatal error unwound the request (`elephc_web_fatal_begin`): php-fpm answers
+            // it with a 500 when no header went out yet, and the worker is replaced afterwards.
+            core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), false);
+            core::ptr::write(core::ptr::addr_of_mut!(FATAL_RECYCLE), true);
+            if *core::ptr::addr_of!(RESPONSE_COMMITTED) {
+                core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_HANDLER_FAILED), true);
+            } else {
+                core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_STATUS), 500);
+            }
+        }
         return;
     }
     if *core::ptr::addr_of!(RESPONSE_COMMITTED) {
@@ -632,6 +664,7 @@ pub fn reset_response() {
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_COMMITTED), false);
         core::ptr::write(core::ptr::addr_of_mut!(HEAD_LOCKED), false);
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_HANDLER_FAILED), false);
+        core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), false);
         core::ptr::write(core::ptr::addr_of_mut!(REQUEST_EXITING), false);
         core::ptr::write(core::ptr::addr_of_mut!(REQUEST_PID), libc::getpid());
         (*core::ptr::addr_of_mut!(OUTPUT_ORIGIN)).clear();

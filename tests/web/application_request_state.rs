@@ -173,3 +173,88 @@ Elephc\Web\Worker::register(new DefineApplication());
     assert_eq!(body("/second"), "no|second|boot");
     assert_eq!(body("/first"), "no|first|boot");
 }
+
+/// A PHP fatal error in a request is answered (status 500, the displayed message in the body
+/// while `display_errors` is on, nothing when it is off) and the worker keeps serving: the
+/// following request is answered, by a fresh worker the master starts after the recycle.
+fn assert_fatal_is_contained(stem: &str, display_errors: &str, trigger: &str, message: &str, expect_message: bool) {
+    let dir = make_test_dir(&format!("web_app_fatal_{stem}"));
+    let source = format!(r#"<?php
+class FatalApplication implements Elephc\Web\WorkerApplication {{
+    public function handle(Elephc\Web\Request $request): void {{
+        ini_set('display_errors', '{display_errors}');
+        if ($request->path === '/fatal') {{
+            {trigger}
+            echo 'unreachable';
+            return;
+        }}
+        echo 'ok';
+    }}
+    public function shutdown(): void {{}}
+}}
+Elephc\Web\Worker::register(new FatalApplication());
+"#);
+    let binary = compile_web_with_flags(&dir, &source, stem, &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
+    let response = http_get(&addr, "/fatal");
+    assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+    let body = raw_response_body(&response);
+    assert_eq!(body.contains(message), expect_message, "{response}");
+    assert!(!body.contains("unreachable"), "{response}");
+    let mut served = false;
+    for _ in 0..40 {
+        if http_get_with_timeout(&addr, "/ok", Duration::from_secs(2))
+            .is_ok_and(|reply| raw_response_body(&reply).trim() == "ok")
+        {
+            served = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(served, "the server must keep answering after a fatal error");
+}
+
+/// With `display_errors` on the fatal message is part of the 500 response.
+#[test]
+fn web_application_fatal_error_is_answered_with_its_message() {
+    assert_fatal_is_contained("fatal_on", "1", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", true);
+}
+
+/// With `display_errors` off the 500 response carries no message.
+#[test]
+fn web_application_fatal_error_is_answered_without_message_when_display_errors_is_off() {
+    assert_fatal_is_contained("fatal_off", "0", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", false);
+}
+
+/// A memory-limit fatal error is answered like any other fatal error.
+#[test]
+fn web_application_memory_limit_fatal_error_is_answered() {
+    assert_fatal_is_contained(
+        "fatal_memory", "1",
+        "ini_set('memory_limit', '16M'); $big = str_repeat('x', 100000000);",
+        "Allowed memory size of", true,
+    );
+}
+
+/// An uncaught exception is answered with a 500 and the worker keeps serving.
+#[test]
+fn web_application_uncaught_exception_is_answered_with_500() {
+    let dir = make_test_dir("web_app_uncaught");
+    let source = r#"<?php
+class ThrowApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/throw') { throw new RuntimeException('boom'); }
+        echo 'ok';
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new ThrowApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "uncaught", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    assert!(http_get(&addr, "/throw").starts_with("HTTP/1.1 500"));
+    assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
+}

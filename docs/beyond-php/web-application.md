@@ -228,9 +228,13 @@ branch when nothing changed. Constants a request creates with a literal-name `de
 request can test and define the same name afresh. **Not yet restored and still persisting across requests on the
 same worker**: constants created with a computed-name `define()` or published to an `eval()` context. Set those once in the bootstrap.
 
-A worker that dies after it started serving (a PHP fatal in one request) is respawned by the
-supervisor after a short backoff and re-runs the bootstrap; only a worker that dies before it
-is ready counts toward the give-up limit, and a master that gives up exits non-zero.
+A PHP fatal error in one request (`E_USER_ERROR`, a `memory_limit` exhaustion) is contained: the
+failing request gets its `500` response, carrying the fatal message when `display_errors` shows it,
+and the worker then recycles gracefully (the response says `Connection: close`, the worker stops
+accepting and the supervisor starts a fresh one that re-runs the bootstrap). Other requests are not
+dropped. A worker that dies outside a request, or before it is ready, is respawned after a short
+backoff; only a worker that dies before it is ready counts toward the give-up limit, and a master
+that gives up exits non-zero.
 
 ## Failure, shutdown, and recycling
 

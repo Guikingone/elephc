@@ -1157,6 +1157,10 @@ pub(crate) fn emit_runtime_data_fixed(
     // Application-worker request state: the boot snapshot flag, the dirty bits the process-level
     // setters (`chdir`, `umask`, ...) raise, and the boot `error_reporting` mask.
     out.push_str(&comm_directive("_web_ctx_snapshotted", 8, target));
+    // Entry of the compiled fatal-error hook (`__elephc_web_application_fatal`): an application
+    // worker arms it at every request begin, and `__rt_exit_code` takes it (clearing the slot)
+    // so a fatal error ends the request instead of the process. Zero outside a request.
+    out.push_str(&comm_directive("_web_fatal_unwind_slot", 8, target));
     out.push_str(&comm_directive("_web_ctx_dirty", 8, target));
     out.push_str(&comm_directive("_web_boot_error_reporting", 8, target));
     out.push_str(&comm_directive("_web_boot_tz_len", 8, target));

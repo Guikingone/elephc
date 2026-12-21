@@ -2579,6 +2579,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             web_prelude::application::REQUEST,
             web_prelude::application::SHUTDOWN,
             web_prelude::application::CONTEXT_OPTION,
+            web_prelude::application::FATAL,
         ].map(str::to_string));
     }
     // A generic instantiation is reachable by construction — it exists only because a call

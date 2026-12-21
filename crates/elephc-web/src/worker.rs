@@ -579,6 +579,10 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                             *failed.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
                             failed
                         });
+                    if request_state::take_fatal_recycle() {
+                        // A fatal error ended this request: answer it, then recycle the worker.
+                        let _ = request_recycle.send(true);
+                    }
                     if *request_recycle.borrow() {
                         response.headers_mut().insert(
                             hyper::header::CONNECTION,

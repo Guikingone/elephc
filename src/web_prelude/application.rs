@@ -12,7 +12,7 @@
 
 use crate::parser::ast::{CType, Expr, ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    e_bool, e_call, e_not, e_str, e_static_call, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
+    e_bool, e_call, e_int, e_not, e_str, e_static_call, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
 };
 use super::PhpVersion;
 
@@ -20,6 +20,9 @@ use super::PhpVersion;
 pub(crate) const READY: &str = "__elephc_web_application_ready";
 pub(crate) const REQUEST: &str = "__elephc_web_application_request";
 pub(crate) const SHUTDOWN: &str = "__elephc_web_application_shutdown";
+/// Hook the runtime's process-exit tail calls when a PHP fatal error ends a request: it marks the
+/// request fatal and raises the request-ending unwind, so the response is still sent.
+pub(crate) const FATAL: &str = "__elephc_web_application_fatal";
 /// Roots the ordinary PHP options update called by the native four-argument adapter.
 pub(crate) const CONTEXT_OPTION: &str = "__elephc_web_application_context_option";
 
@@ -171,6 +174,16 @@ fn inject_on_compiler_stack(
         declarations_only.push(extern_fn(name, "elephc_web").returns(CType::Void).build());
     }
     declarations_only.push(extern_fn("elephc_web_application_phase", "elephc_web").returns(CType::Int).build());
+    declarations_only.push(extern_fn("elephc_web_fatal_begin", "elephc_web").returns(CType::Void).build());
+    declarations_only.push(
+        function(FATAL)
+            .returns(crate::parser::ast::TypeExpr::Void)
+            .body(vec![
+                s_expr(e_call("elephc_web_fatal_begin", vec![])),
+                s_expr(e_call("exit", vec![e_int(255)])),
+            ])
+            .build(),
+    );
     declarations_only.push(extern_fn("elephc_web_application_commit_bootstrap", "elephc_web").returns(CType::Void).build());
     declarations_only.extend(program);
     declarations_only
