@@ -180,8 +180,47 @@ pub(super) fn lower_array_fill_assoc_call(
         }
     }
     emit_array_fill_count_guard(ctx, true);
+    emit_array_fill_key_overflow_guard(ctx);
     abi::emit_call_label(ctx.emitter, "__rt_array_fill_assoc");
     Ok(())
+}
+
+/// Throws PHP's `Error` when a non-negative `$start_index` leaves no room for `$count` keys.
+///
+/// php-src refuses `array_fill(PHP_INT_MAX - 1, 3, 1)` before filling anything, because the
+/// third key would be `PHP_INT_MAX + 1`: "Cannot add element to the array as the next element is
+/// already occupied". The check reads the staged `(start, count)` ABI registers; an empty fill
+/// and a negative start never overflow.
+fn emit_array_fill_key_overflow_guard(ctx: &mut FunctionContext<'_>) {
+    let ok_label = ctx.next_label("array_fill_keys_ok");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("cmp x0, #0");                              // is the first key negative?
+            ctx.emitter.instruction(&format!("b.lt {ok_label}"));               // negative starts count upward from below zero, which cannot overflow
+            ctx.emitter.instruction("cmp x1, #0");                              // is the fill empty?
+            ctx.emitter.instruction(&format!("b.eq {ok_label}"));               // no key is written, so none can collide
+            abi::emit_load_int_immediate(ctx.emitter, "x9", i64::MAX);
+            ctx.emitter.instruction("sub x9, x9, x1");                          // PHP_INT_MAX - count
+            ctx.emitter.instruction("add x9, x9, #1");                          // the highest first key that still fits every element
+            ctx.emitter.instruction("cmp x0, x9");                              // does the first key leave room for the whole fill?
+            ctx.emitter.instruction(&format!("b.le {ok_label}"));               // yes: every key stays representable
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("test rdi, rdi");                           // is the first key negative?
+            ctx.emitter.instruction(&format!("js {ok_label}"));                 // negative starts count upward from below zero, which cannot overflow
+            ctx.emitter.instruction("test rsi, rsi");                           // is the fill empty?
+            ctx.emitter.instruction(&format!("jz {ok_label}"));                 // no key is written, so none can collide
+            abi::emit_load_int_immediate(ctx.emitter, "r10", i64::MAX);
+            ctx.emitter.instruction("sub r10, rsi");                            // PHP_INT_MAX - count
+            ctx.emitter.instruction("add r10, 1");                              // the highest first key that still fits every element
+            ctx.emitter.instruction("cmp rdi, r10");                            // does the first key leave room for the whole fill?
+            ctx.emitter.instruction(&format!("jle {ok_label}"));                // yes: every key stays representable
+        }
+    }
+    crate::codegen::lower_inst::exceptions::emit_error(
+        ctx, "Cannot add element to the array as the next element is already occupied",
+    );
+    ctx.emitter.label(&ok_label);
 }
 
 /// Materializes a fill payload as the low/high words consumed by `__rt_array_fill_assoc`.
