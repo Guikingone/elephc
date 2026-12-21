@@ -730,3 +730,30 @@ echo isset($r->map['a']) ? 'Y' : 'n';
 "#);
     assert_eq!(out, "MLtmlt|MLT|Y|n");
 }
+
+/// A base-class method reading, writing and compounding a private property on a child object that
+/// redeclares the same name public addresses the BASE slot (php 7.4 removed shadow properties):
+/// `php -n` prints `basebaseba` / `written-by-base|child|6|100`. The name-keyed visible slot of
+/// the receiver's static class used to answer the child's value.
+#[test]
+fn test_base_scope_private_slot_wins_over_a_descendant_redeclaration() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class ReadScopeBase {
+    private string $bytes = "base";
+    private int $n = 1;
+    public function a(ReadScopeChild $r): string { return $r->bytes; }
+    public function b(ReadScopeChild $r): string { $x = $r->bytes; return $x; }
+    public function w(ReadScopeChild $r): void { $r->bytes = "written-by-base"; $r->n += 5; }
+    public function n(ReadScopeChild $r): int { return $r->n; }
+    public function s(ReadScopeChild $r): string { return substr($r->bytes, 0, 2); }
+}
+class ReadScopeChild extends ReadScopeBase { public string $bytes = "child"; public int $n = 100; }
+$o = new ReadScopeChild; $b = new ReadScopeBase;
+echo $b->a($o), $b->b($o), $b->s($o), "\n";
+$b->w($o);
+echo $b->a($o), "|", $o->bytes, "|", $b->n($o), "|", $o->n, "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "basebaseba\nwritten-by-base|child|6|100\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

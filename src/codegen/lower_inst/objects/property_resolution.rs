@@ -1740,6 +1740,14 @@ pub(super) fn resolve_property_slot_for_class(
         .class_infos
         .get(normalized)
         .ok_or_else(|| CodegenIrError::unsupported(format!("unknown class {}", normalized)))?;
+    // A private slot the CURRENT scope declares and this receiver inherits wins over a same-named
+    // slot a descendant redeclares (php 7.4 removed shadow properties): `Base::read(Child $c)`
+    // reads Base's slot, not the name-keyed visible one.
+    if let PropertyNameResolution::ScopePrivate { scope, index } =
+        resolve_property_name_in_current_scope(ctx, normalized, property)
+    {
+        return resolve_scope_private_property_slot(ctx, &scope, index, property, inst);
+    }
     let Some((index, (_, php_type))) = class_info.visible_property(property) else {
         return Err(CodegenIrError::unsupported(format!(
             "{} for dynamic or missing property {}::${}",
