@@ -71,4 +71,5 @@ pub(super) fn emit(emitter: &mut Emitter) {
         emitter.instruction("mov edi, 1");                                      // terminate on an unrecoverable callback protocol failure
     }
     emitter.bl_c("exit");
+    emitter.instruction(if emitter.target.arch == Arch::X86_64 { "ud2" } else { "brk #0" }); // exit never returns; trap instead of falling into the next helper
 }

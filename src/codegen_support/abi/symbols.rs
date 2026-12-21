@@ -666,6 +666,8 @@ fn symbol_is_8_byte_aligned(symbol: &str) -> bool {
             | "_exc_value"
             | "_concat_off"
             | "_stack_limit"
+            | "_heap_off"
+            | "_heap_debug_enabled"
     ) || symbol.starts_with("_eir_global_")
 }
 

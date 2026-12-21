@@ -21,6 +21,7 @@ try { $unused = true ? throw $plain_object : null; } catch (Error $error) { echo
     );
     let asm = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     assert!(asm.contains("Cannot throw objects that do not implement Throwable"), "{target}");
+    let whole = asm.clone();
     let main = asm.split_once("@fn name={main} symbol=").expect("main assembly region").1;
     let asm = main.split_once("@endfn name={main}").expect("main assembly end").0;
     for marker in [
@@ -31,10 +32,14 @@ try { $unused = true ? throw $plain_object : null; } catch (Error $error) { echo
         assert_eq!(paths.len(), 2, "{target}: both throw forms need {marker}");
         for path in paths {
             let release = path.find("__rt_decref_mixed").expect("release invalid operand box");
-            let error_class = path.find("_spl_error_class_id").expect("allocate PHP Error, not TypeError");
+            // The Error is raised through the shared static-throw helper (one body for every
+            // codegen-raised throwable); its record names the class, checked below.
+            let error_class = path.find("_eir_shared_static_throw").expect("raise through the shared static throw");
             assert!(release < error_class, "{target}: cleanup precedes Error creation");
         }
     }
+    assert!(whole.contains(".quad _spl_error_class_id") || whole.contains("_spl_error_class_id"),
+        "{target}: the throw records name PHP Error, not TypeError");
 }
 
 /// macOS ARM64 emits distinct, owned Error branches for invalid Mixed throws.

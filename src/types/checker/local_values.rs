@@ -76,4 +76,32 @@ impl Checker {
         self.local_value_read_types.insert(key, read);
         proven
     }
+
+    /// Records the array type a local holds at an append statement, for EIR lowering.
+    ///
+    /// A local the checker stores boxed (`by_ref_local_storage_types`) is a `Mixed` slot to the
+    /// lowering, which then guards every append against string/scalar parents and detaches the
+    /// box first. The flow type proves the parent is an array at this point, so the lowering
+    /// appends to the box directly, exactly as it does once the final storage is known.
+    pub(crate) fn record_array_push_flow(&mut self, name: &str, span: Span, flow: Option<&PhpType>) {
+        let Some(flow) = flow else { return };
+        if !span.identifies_a_node()
+            || !matches!(flow.codegen_repr(), PhpType::Array(_) | PhpType::AssocArray { .. })
+            || self.member_receiver_analysis_scopes.iter().any(|(function, scope)| {
+                function == &self.current_function
+                    && crate::types::loop_storage_scope_is_within(&self.current_loop_storage_scope, scope)
+            })
+        {
+            return;
+        }
+        let key = (self.current_loop_storage_scope.clone(), span, array_push_flow_name(name));
+        let read = self.local_value_read_types.get(&key).map_or_else(|| flow.clone(),
+            |previous| self.join_flow_views(previous, flow));
+        self.local_value_read_types.insert(key, read);
+    }
+}
+
+/// Table name under which an append statement's flow type is filed beside the variable reads.
+pub(crate) fn array_push_flow_name(name: &str) -> String {
+    format!("\u{3}push\u{3}{name}")
 }

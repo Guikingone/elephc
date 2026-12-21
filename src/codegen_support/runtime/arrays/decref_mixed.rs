@@ -41,17 +41,17 @@ pub fn emit_decref_mixed(emitter: &mut Emitter) {
     emitter.instruction("cbz x0, __rt_decref_mixed_skip");                      // skip null mixed pointers immediately
     crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
     emitter.instruction("sub x10, x0, x9");                                     // unsigned offset; below-base values wrap above the extent
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_off");
-    emitter.instruction("ldr x9, [x9]");                                        // load the current live arena extent
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_off", 0);                     // load the current live arena extent
     emitter.instruction("cmp x10, x9");                                         // is the pointer outside the live heap window?
     emitter.instruction("b.hs __rt_decref_mixed_skip");                         // non-heap pointers need no ownership update
 
-    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_debug_enabled");
-    emitter.instruction("ldr x9, [x9]");                                        // load the heap-debug enabled flag
-    emitter.instruction("cbz x9, __rt_decref_mixed_checked");                   // skip debug validation when heap-debug mode is disabled
-    emitter.instruction("str x30, [sp, #-16]!");                                // preserve return address before nested validation
-    emitter.instruction("bl __rt_heap_debug_check_live");                       // ensure the mixed cell is still live
-    emitter.instruction("ldr x30, [sp], #16");                                  // restore return address after validation
+    if emitter.heap_debug_checks {
+        crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_debug_enabled", 0);       // load the heap-debug enabled flag
+        emitter.instruction("cbz x9, __rt_decref_mixed_checked");               // skip debug validation when heap-debug mode is disabled
+        emitter.instruction("str x30, [sp, #-16]!");                            // preserve return address before nested validation
+        emitter.instruction("bl __rt_heap_debug_check_live");                   // ensure the mixed cell is still live
+        emitter.instruction("ldr x30, [sp], #16");                              // restore return address after validation
+    }
     emitter.label("__rt_decref_mixed_checked");
 
     emitter.instruction("ldr w9, [x0, #-12]");                                  // load the mixed cell refcount from the uniform header

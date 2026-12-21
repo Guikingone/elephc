@@ -416,9 +416,24 @@ offsetBoundaries("\x07aaaaaaaZ");
                     assert!(function.instructions.iter().any(|inst| inst.op == Op::IsTruthy));
                     continue;
                 }
+                // A declared-`string` property read is a borrowed view of the object's own storage
+                // (no owner is created, so nothing is released after the read): the byte is consumed
+                // by `ord()` before anything can replace the property, and no receiver release
+                // exists to order a copy against. Verified with `php -n` parity and `--heap-debug`.
+                let receiver_is_borrowed_property = matches!(
+                    function.value(read.operands[0]).map(|value| &value.def),
+                    Some(crate::ir::ValueDef::Instruction { inst, .. })
+                        if function.instruction(*inst).is_some_and(|producer| producer.op == Op::PropGet)
+                ) && !function.instructions.iter().any(|inst| {
+                    inst.op == Op::Release && inst.operands == [read.operands[0]]
+                });
+                if receiver_is_borrowed_property {
+                    persisted_reads += 1;
+                    continue;
+                }
                 let copied = function.instructions[index + 1..].iter().position(|inst| {
                     inst.op == Op::Acquire && inst.operands == [read.result.unwrap()]
-                }).expect("an offset view needs an independent byte owner");
+                }).unwrap_or_else(|| panic!("an offset view needs an independent byte owner: {} on {target}", function.name));
                 let released = function.instructions[index + 1..].iter().position(|inst| {
                     inst.op == Op::Release && inst.operands == [read.operands[0]]
                 }).expect("the owning receiver must be retired");

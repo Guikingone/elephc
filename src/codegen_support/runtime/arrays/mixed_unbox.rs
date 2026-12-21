@@ -119,11 +119,12 @@ pub fn emit_mixed_unbox(emitter: &mut Emitter) {
 
     // -- the buffer-tolerant entry: gettype()/get_debug_type()/empty() answer for a boxed buffer --
     emitter.label_global("__rt_mixed_unbox_lenient");
-    emitter.instruction("cbz x0, __rt_mixed_unbox_null");                       // a null box is null
+    emitter.instruction("cbz x0, __rt_mixed_unbox_lenient_plain");              // a null box unboxes as null through the ordinary entry
     emitter.instruction("ldr x9, [x0]");                                        // the box's own tag
     emitter.instruction("sub x10, x9, #15");                                    // a boxed buffer handle (15) or packed record reference (16)?
     emitter.instruction("cmp x10, #1");                                         // both report their own tag
     emitter.instruction("b.ls __rt_mixed_unbox_lenient_buffer");                // instead of being refused
+    emitter.label("__rt_mixed_unbox_lenient_plain");
     emitter.instruction("b __rt_mixed_unbox");                                  // everything else unboxes exactly as before
     emitter.label("__rt_mixed_unbox_lenient_buffer");
     emitter.instruction("ldr x1, [x0, #8]");                                    // the handle
@@ -227,11 +228,12 @@ fn emit_mixed_unbox_linux_x86_64(emitter: &mut Emitter) {
     // -- the buffer-tolerant entry: gettype()/get_debug_type()/empty() answer for a boxed buffer --
     emitter.label_global("__rt_mixed_unbox_lenient");
     emitter.instruction("test rax, rax");                                       // a null box is null
-    emitter.instruction("je __rt_mixed_unbox_null");                            // normalize it to the null runtime tag
+    emitter.instruction("je __rt_mixed_unbox_lenient_plain");                   // a null box unboxes as null through the ordinary entry
     emitter.instruction("mov r11, QWORD PTR [rax]");                            // the box's own tag
     emitter.instruction("lea r10, [r11 - 15]");                                 // a boxed buffer handle (15) or packed record reference (16)?
     emitter.instruction("cmp r10, 1");                                          // both report their own tag
     emitter.instruction("jbe __rt_mixed_unbox_lenient_buffer");                 // instead of being refused
+    emitter.label("__rt_mixed_unbox_lenient_plain");
     emitter.instruction("jmp __rt_mixed_unbox");                                // everything else unboxes exactly as before
     emitter.label("__rt_mixed_unbox_lenient_buffer");
     emitter.instruction("mov rdi, QWORD PTR [rax + 8]");                        // the handle

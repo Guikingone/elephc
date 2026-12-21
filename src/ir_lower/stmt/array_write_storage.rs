@@ -156,6 +156,28 @@ pub(super) fn publish_current_auto_vivified_container(
     publish_auto_vivified_container(ctx, name, current, current_ty, span)
 }
 
+/// Returns the array type the checker proved for a boxed (`Mixed`) local at this append, when the
+/// append may treat the box as an array without the scalar-parent guards and the detaching clone.
+///
+/// Only an ordinary boxed local qualifies: reference-bound names and `append_update_cell_aliases`
+/// keep the general path.
+fn boxed_local_array_flow(ctx: &LoweringContext<'_, '_>, name: &str, span: Span) -> Option<PhpType> {
+    if ctx.append_update_cell_aliases.contains(name) || ctx.is_ref_bound_local(name) {
+        return None;
+    }
+    let slot = ctx.local_slots.get(name)?;
+    let local = &ctx.builder.function().locals[slot.as_raw() as usize];
+    if local.kind != crate::ir::LocalKind::PhpLocal || local.php_type.codegen_repr() != PhpType::Mixed {
+        return None;
+    }
+    let key = (ctx.loop_storage_scope.clone(), span, crate::types::checker::array_push_flow_name(name));
+    let flow = ctx.local_value_read_types.get(&key)?.clone();
+    match flow.codegen_repr() {
+        PhpType::Array(_) | PhpType::AssocArray { .. } => Some(flow),
+        _ => None,
+    }
+}
+
 /// Lowers `$array[] = value`.
 pub(super) fn lower_array_push(ctx: &mut LoweringContext<'_, '_>, array: &str, value: &Expr, span: Span) {
     if super::native_reference_mutations::lower(ctx, array, span,
@@ -202,15 +224,35 @@ fn lower_array_push_inner(ctx: &mut LoweringContext<'_, '_>, array: &str, value:
         );
         ctx.store_local(array, empty, array_ty, Some(span));
     }
+    let mut flow_view: Option<PhpType> = None;
     let array_value = if let Some(ty) = auto_vivified_array_type(ctx, array) {
         let empty = empty_auto_vivified_container(ctx, array, &ty, span);
         publish_auto_vivified_container(ctx, array, empty, ty, span)
     } else if ctx.is_ref_bound_local(array) {
         ctx.load_local_for_mutation(array, Some(span))
+    } else if let Some(flow) = boxed_local_array_flow(ctx, array, span) {
+        // The slot is boxed (a later by-reference call needs a cell) but the checker proved the
+        // parent is an array here: append to the box directly, like the final-storage form.
+        flow_view = Some(flow);
+        let boxed = ctx.load_local_for_mutation(array, Some(span));
+        // The append mutates the local's own box and never owns it.
+        ctx.builder.set_value_ownership(boxed.value, crate::ir::Ownership::Borrowed);
+        boxed
     } else {
         load_array_local_for_write(ctx, array, span)
     };
-    let array_ty = ctx.builder.value_php_type(array_value.value);
+    // An empty-literal flow (`array<never>`) says nothing about the element layout, so the box is
+    // viewed as an array of whatever the appended operand already is.
+    if let Some(PhpType::Array(element)) = &flow_view {
+        if matches!(element.codegen_repr(), PhpType::Never | PhpType::Void) {
+            let appended = ctx.builder.value_php_type(value.value);
+            flow_view = Some(PhpType::Array(Box::new(match appended.codegen_repr() {
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str => appended,
+                _ => PhpType::Mixed,
+            })));
+        }
+    }
+    let array_ty = flow_view.clone().unwrap_or_else(|| ctx.builder.value_php_type(array_value.value));
     let value = ctx.retype_value_for_container_element(&array_ty, value, Some(span));
     // A boxed operand the checker typed as the payload this container stores is appended as
     // that payload; widening here is a storage change no checked consumer was compiled for.
@@ -226,7 +268,7 @@ fn lower_array_push_inner(ctx: &mut LoweringContext<'_, '_>, array: &str, value:
         &[array_value.value, value.value],
         span,
     );
-    if !super::nested_write_guards::guard_array_push_parent(
+    if flow_view.is_none() && !super::nested_write_guards::guard_array_push_parent(
         ctx,
         array_value,
         value,

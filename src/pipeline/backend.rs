@@ -203,6 +203,7 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
     // program, so the runtime cache (keyed on the generated assembly hash) keeps the
     // web and non-web runtime objects distinct automatically.
     runtime_features.web = web;
+    runtime_features.heap_debug = heap_debug;
 
     let runtime_link_requirements =
         codegen::link_requirements_for_runtime_features(runtime_features);

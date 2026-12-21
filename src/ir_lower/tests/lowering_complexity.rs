@@ -942,14 +942,33 @@ fn merged_ladder_arms(source: &str) -> usize {
         .count()
 }
 
+/// Full (non-jump) ladder arm bodies of the program: labelled arms whose next line is not a bare
+/// branch to an earlier arm. Counted in the emitted text for the same reason as the merged count.
+fn full_ladder_arms(source: &str) -> usize {
+    let module = lower_source(source);
+    let asm = crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+    let lines: Vec<&str> = asm.lines().collect();
+    lines
+        .windows(2)
+        .filter(|pair| {
+            pair[0].contains("_mixed_method_H") && pair[0].ends_with(':')
+                && !matches!(pair[1].split_whitespace().next(), Some("b" | "jmp"))
+        })
+        .count()
+}
+
 /// A class ladder emits one arm per DISTINCT arm body: the Symfony build carried 145 copies of
 /// the same `has()` arm in one helper, because each class got its own copy of class-independent
-/// code. Every class beyond the first now shares the first arm.
+/// code. A small ladder routes each extra class through a jump to the first arm; a ladder past the
+/// jump-table threshold maps every extra class to the first arm in a table entry, with no arm of
+/// its own. Either way the number of full arm bodies stays one however many classes there are.
 #[test]
 fn identical_mixed_method_arms_are_emitted_once() {
-    let small = merged_ladder_arms(&identical_has_ladder(4));
-    let large = merged_ladder_arms(&identical_has_ladder(40));
-    assert_eq!(large - small, 36, "each extra class reuses the shared arm: {small} for 4, {large} for 40");
+    let small = full_ladder_arms(&identical_has_ladder(4));
+    let large = full_ladder_arms(&identical_has_ladder(40));
+    assert_eq!(small, 1, "a small ladder keeps one full arm and jumps for the rest");
+    assert_eq!(large, 1, "a table-dispatched ladder keeps one full arm: {small} for 4, {large} for 40");
+    assert_eq!(merged_ladder_arms(&identical_has_ladder(4)), 3, "each extra small-ladder class jumps to the shared arm");
 }
 
 /// A suspended frame's owner visitor is an interned slot table plus a tail call into

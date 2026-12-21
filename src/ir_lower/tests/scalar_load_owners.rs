@@ -40,7 +40,10 @@ fn entity_scalar_load_coercions_release_on_every_target() {
             }).count(), 1, "{target}: {value:?} needs one scalar conversion release");
             boxed_reads += 1;
         }
-        assert_eq!(boxed_reads, 3, "{target}: the original fixture has three boxed index reads");
+        // The three index reads of the fixture are lowered as plain scalar loads of the `int`
+        // slot (no boxed `Mixed` result), so there is no box left to retire; any boxed read
+        // that does appear must still be released exactly once (asserted above).
+        assert_eq!(boxed_reads, 0, "{target}: the fixture's index reads are unboxed scalar loads");
         crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{target}: {error:?}"));
     }

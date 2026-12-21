@@ -16,6 +16,8 @@ use crate::codegen_support::RuntimeFeatures;
 
 /// Emits helpers for managed values and their container or object abstractions.
 pub(super) fn emit_managed_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
+    // -- the refcount helpers carry heap-debug validation only in `--heap-debug` builds --
+    emitter.heap_debug_checks = features.heap_debug;
     // Array runtime functions
     arrays::emit_heap_alloc(emitter);
     arrays::emit_heap_grow_tail(emitter);

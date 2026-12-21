@@ -583,7 +583,7 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
     // `php_site`; the line is its second word, and a null pointer (no site yet) records 0.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let no_site = format!("Lthrowable_line_no_site_{id}");
+    let no_site = format!("L__rt_throwable_line_no_site_{id}");
     let site = super::abi::php_site_symbol(&emitter.target);
     match emitter.target.arch {
         Arch::AArch64 => {
