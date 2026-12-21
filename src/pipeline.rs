@@ -2223,6 +2223,11 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         // An adopted PHPDoc generic must not refuse php-valid code: before any file is handed to
         // the runtime, the files whose annotations the refusal implicates are compiled again
         // with their written types (`docblock::erasure`). Returns only when no re-run happened.
+        // A diagnostic raised by an inlined literal eval fragment becomes the throw php performs
+        // when that statement runs; the program is checked again with it in place.
+        if crate::literal_eval_inline::contain_in_program(&mut ast, &e) {
+            continue;
+        }
         crate::docblock::erasure::rerun_erasing(
             &crate::docblock::erasure::implicated_files(&e, &deferral_class_files),
             &e,

@@ -9,7 +9,7 @@
 //! Key details:
 //! - Only builds without the interpreter use it; `--with-eval` keeps `eval` interpreted.
 //! - `eval($source)` also compiles when `$source` is a local assigned once, by a statement
-//!   directly in its scope body (the program or a function), to a literal, and the file never
+//!   directly in its scope body (the program or a function), to a literal, and the parsed program never
 //!   mentions the variable anywhere else (see `eligible_assignments`): its value cannot differ
 //!   on any path that reaches the eval.
 //! - Only the statement shapes whose value has a home are inlined: `eval(...);`,
@@ -28,10 +28,115 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use crate::magic_constants::walker::{walk_program, Pass};
 use crate::parser::ast::{Expr, ExprKind, MagicConstant, Program, Stmt, StmtKind};
 use crate::span::Span;
+
+/// Source identity of every inlined fragment: a diagnostic whose span carries one of these was
+/// raised by the fragment itself, not by the program around it.
+static FRAGMENT_IDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Compiles each statement a fragment's own diagnostic points at as the exception php throws when
+/// that statement runs, so one eval that cannot run no longer fails the whole build.
+///
+/// php binds an eval at run time: code before the failing statement (in the fragment and around
+/// it) has already run, and the failure is a catchable throw. `error` is a refusal of `program`;
+/// each diagnostic raised by an inlined fragment replaces the innermost fragment statement
+/// holding it by a `throw` of the mapped class (`Error`, `ArgumentCountError`, ...). Returns
+/// whether anything was replaced, in which case the caller checks the program again; diagnostics
+/// of the surrounding program are left alone and still fail the build.
+pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileError) -> bool {
+    let ids = FRAGMENT_IDS.lock().map(|ids| ids.clone()).unwrap_or_default();
+    if ids.is_empty() {
+        return false;
+    }
+    let mut replacements: Vec<(Span, &'static str, String)> = Vec::new();
+    for diagnostic in error.flatten() {
+        let id = diagnostic.span.source_id();
+        if id == 0 || !ids.contains(&id) {
+            continue;
+        }
+        let at = (diagnostic.span.line, diagnostic.span.col);
+        let mut innermost: Option<Span> = None;
+        let mut given = 0;
+        crate::parser::ast::visit::walk_nodes(program, &mut |node| match node {
+            crate::parser::ast::visit::Node::Stmt(stmt) => {
+                let span = stmt.span;
+                // A statement's span marks where it starts, so the statement holding the position
+                // is the last one, in source order, that starts at or before it.
+                if span.source_id() == id && (span.line, span.col) <= at {
+                    innermost = Some(span);
+                }
+            }
+            crate::parser::ast::visit::Node::Expr(expr) => {
+                if let ExprKind::FunctionCall { args, .. } = &expr.kind {
+                    if expr.span.source_id() == id && (expr.span.line, expr.span.col) == at {
+                        given = args.len();
+                    }
+                }
+            }
+        });
+        let Some(span) = innermost else { continue };
+        let (class, message) = php_exception_for(&diagnostic.message, given);
+        replacements.push((span, class, message));
+    }
+    let mut replaced = false;
+    for (span, class, message) in replacements {
+        crate::parser::ast::visit::walk_nodes_mut(program, &mut |node| {
+            if let crate::parser::ast::visit::NodeMut::Stmt(stmt) = node {
+                if stmt.span == span && !matches!(stmt.kind, StmtKind::Throw(_)) {
+                    let mut stub = throw_stub(class, &message, span);
+                    stub.source_mode = stmt.source_mode;
+                    stub.strict_types = stmt.strict_types;
+                    *stmt = stub;
+                    replaced = true;
+                }
+            }
+        });
+    }
+    replaced
+}
+
+/// Maps a checker diagnostic raised inside an eval fragment to the exception php throws when the
+/// fragment runs: its class and message. `given` is the argument count of the failing call, which
+/// an arity diagnostic words (`strlen() expects exactly 1 argument, 0 given`).
+fn php_exception_for(message: &str, given: usize) -> (&'static str, String) {
+    if let Some(class) = message.strip_prefix("Undefined class: ") {
+        return ("\\Error", format!("Class \"{}\" not found", class.trim_start_matches('\\')));
+    }
+    if let Some(function) = message.strip_prefix("Undefined function: ") {
+        return ("\\Error", format!("Call to undefined function {}()", function.trim_start_matches('\\')));
+    }
+    // `f() takes exactly 1 argument` / `at least N` / `at most N`.
+    if let Some((function, rest)) = message.split_once("() takes ") {
+        let (bound, count) = if let Some(n) = rest.strip_prefix("exactly ") {
+            ("exactly", n)
+        } else if let Some(n) = rest.strip_prefix("at least ") {
+            ("at least", n)
+        } else if let Some(n) = rest.strip_prefix("at most ") {
+            ("at most", n)
+        } else {
+            return ("\\Error", message.to_string());
+        };
+        let expected: usize = count.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let plural = if expected == 1 { "" } else { "s" };
+        return (
+            "\\ArgumentCountError",
+            format!("{function}() expects {bound} {expected} argument{plural}, {given} given"),
+        );
+    }
+    ("\\Error", message.to_string())
+}
+
+/// The statement that throws `class(message)` where an eval that cannot run stood.
+fn throw_stub(class: &str, message: &str, span: Span) -> Stmt {
+    use crate::synthetic_class::{e_new_fq, e_str, s_throw};
+    let mut stub = s_throw(e_new_fq(class, vec![e_str(message)]));
+    stub.span = span;
+    stub
+}
 
 /// Numbers the hidden temporaries that carry a fragment's value.
 static EVAL_TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -49,7 +154,7 @@ pub fn apply(program: Program, path: &Path, source: &str) -> Program {
         return program;
     }
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let eligible = eligible_assignments(&program, source);
+    let eligible = eligible_assignments(&program);
     let mut pass = InlineEval::new(
         canonical.display().to_string(),
         canonical.parent().map(|dir| dir.display().to_string()).unwrap_or_default(),
@@ -110,79 +215,67 @@ impl InlineEval {
 /// Finds the assignments `eval($var)` may treat as the variable's only value.
 ///
 /// A candidate is `$name = '<literal>';` directly in the program or a function body. It is kept
-/// only when every occurrence of `$name` in the file is that assignment or an `eval($name)`
-/// argument, and the file names no construct that reads or writes variables by name
-/// (`compact`, `extract`, `get_defined_vars`, `$$`, `${`, a quoted `'name'`). A variable no
-/// other code touches holds the literal on every path that gets past the assignment, and the
-/// pass only reads it in the same scope after the assignment.
-fn eligible_assignments(program: &Program, source: &str) -> HashSet<(u32, u32)> {
-    let lower = source.to_ascii_lowercase();
-    if ["compact(", "extract(", "get_defined_vars", "$$", "${", "parse_str(", "include", "require"]
-        .iter()
-        .any(|needle| lower.contains(needle))
-    {
-        return HashSet::new();
-    }
+/// only when, over the whole parsed program, the name occurs exactly as that assignment plus
+/// `eval($name)` arguments: the program's debug rendering carries every position that can bind or
+/// name a variable (parameters, `global`, `static`, `foreach` targets, `use` lists, array keys),
+/// so any extra occurrence disqualifies it. A program that reads or writes variables by name
+/// (`compact`, `extract`, `get_defined_vars`, `parse_str`, `$$`, an include) disqualifies every
+/// candidate. A variable no other code touches holds the literal on every path that gets past the
+/// assignment, and the pass only reads it in the same scope after the assignment.
+fn eligible_assignments(program: &Program) -> HashSet<(u32, u32)> {
     let mut found = HashSet::new();
-    fn scan(list: &[Stmt], source: &str, found: &mut HashSet<(u32, u32)>) {
+    let mut blocked = false;
+    let mut eval_uses: HashMap<String, usize> = HashMap::new();
+    crate::parser::ast::visit::walk_nodes(program, &mut |node| match node {
+        crate::parser::ast::visit::Node::Stmt(stmt) => {
+            if matches!(stmt.kind, StmtKind::Include { .. }) {
+                blocked = true;
+            }
+        }
+        crate::parser::ast::visit::Node::Expr(expr) => match &expr.kind {
+            ExprKind::FunctionCall { name, args } => {
+                let called = name.as_str().trim_start_matches('\\').to_ascii_lowercase();
+                if matches!(called.as_str(), "compact" | "extract" | "get_defined_vars" | "parse_str") {
+                    blocked = true;
+                }
+                if called == "eval" {
+                    if let [Expr { kind: ExprKind::Variable(variable), .. }] = args.as_slice() {
+                        *eval_uses.entry(variable.clone()).or_default() += 1;
+                    }
+                }
+            }
+            ExprKind::IncludeValue { .. } => blocked = true,
+            _ => {}
+        },
+    });
+    if blocked {
+        return found;
+    }
+    let rendering = format!("{program:?}");
+    fn scan(
+        list: &[Stmt],
+        rendering: &str,
+        eval_uses: &HashMap<String, usize>,
+        found: &mut HashSet<(u32, u32)>,
+    ) {
         for stmt in list {
             match &stmt.kind {
                 StmtKind::Assign { name, value } if matches!(value.kind, ExprKind::StringLiteral(_)) => {
-                    let evals = count_occurrences_matching(source, name);
-                    if let Some(evals) = evals {
-                        let mentions = count_text(source, &format!("${name}"));
-                        if mentions == 1 + evals {
-                            found.insert((stmt.span.line, stmt.span.col));
-                        }
+                    let evals = eval_uses.get(name).copied().unwrap_or(0);
+                    let occurrences = rendering.matches(&format!("{name:?}")).count();
+                    if evals > 0 && occurrences == 1 + evals {
+                        found.insert((stmt.span.line, stmt.span.col));
                     }
                 }
-                StmtKind::NamespaceBlock { body, .. } => scan(body, source, found),
-                StmtKind::FunctionDecl { body, .. } => scan(body, source, found),
+                StmtKind::NamespaceBlock { body, .. } | StmtKind::FunctionDecl { body, .. } => {
+                    scan(body, rendering, eval_uses, found)
+                }
                 _ => {}
             }
         }
     }
-    scan(program, source, &mut found);
+    scan(program, &rendering, &eval_uses, &mut found);
     found
-}
-
-/// Counts the `eval($name)` uses of `name` in `source`, or `None` when the name also appears
-/// quoted (`compact('name')`, an array key) where it could stand for the variable.
-fn count_occurrences_matching(source: &str, name: &str) -> Option<usize> {
-    if source.contains(&format!("'{name}'")) || source.contains(&format!("\"{name}\"")) {
-        return None;
-    }
-    let mut count = 0;
-    let lower = source.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(at) = lower[from..].find("eval") {
-        let rest = lower[from + at + 4..].trim_start();
-        if let Some(inner) = rest.strip_prefix('(') {
-            let inner = inner.trim_start();
-            if let Some(after) = inner.strip_prefix(&format!("${}", name.to_ascii_lowercase())) {
-                if after.trim_start().starts_with(')') {
-                    count += 1;
-                }
-            }
-        }
-        from += at + 4;
-    }
-    Some(count)
-}
-
-/// Counts whole-name occurrences of `needle` (`$name`, not `$name2`) in `source`.
-fn count_text(source: &str, needle: &str) -> usize {
-    let mut count = 0;
-    let mut from = 0;
-    while let Some(at) = source[from..].find(needle) {
-        let end = from + at + needle.len();
-        let next = source[end..].chars().next();
-        if !next.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            count += 1;
-        }
-        from = end;
-    }
-    count
 }
 
 impl Pass for InlineEval {
@@ -241,10 +334,17 @@ impl Pass for InlineEval {
         let Some(fragment) = self.eval_source(call) else {
             return stmt;
         };
+        let span = stmt.span;
         let Some(body) = self.fragment_body(&fragment, call.span) else {
+            // A fragment that does not parse throws ParseError where it runs, as in php.
+            if let Some(message) = crate::eval_aot::literal_fragment_syntax_error(&fragment, crate::strict_php::is_enabled()) {
+                let mut replacement = Stmt::new(StmtKind::Synthetic(vec![throw_stub("\\ParseError", &message, span)]), span);
+                replacement.source_mode = stmt.source_mode;
+                replacement.strict_types = stmt.strict_types;
+                return replacement;
+            }
             return stmt;
         };
-        let span = stmt.span;
         // Marked generated, so `get_defined_vars()` and eval scope sync never report the temporary.
         let temp = crate::names::generated_local_name(&format!(
             "__elephc_eval_{}",
@@ -270,6 +370,11 @@ impl InlineEval {
     /// a runtime `eval`.
     fn fragment_body(&self, fragment: &str, call_span: Span) -> Option<Program> {
         let program = crate::eval_aot::parse_literal_fragment(fragment, crate::strict_php::is_enabled())?;
+        if let Some(first) = program.first() {
+            if let Ok(mut ids) = FRAGMENT_IDS.lock() {
+                ids.push(first.span.source_id());
+            }
+        }
         let file = format!("{}({}) : eval()'d code", self.file, call_span.line);
         let program = crate::magic_constants::substitute_literal_file_constants(
             program,

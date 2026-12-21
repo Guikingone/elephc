@@ -258,6 +258,101 @@ eval($code);
     assert!(err.contains("interpreter"), "{err}");
 }
 
+/// A literal `eval()` that fails when it runs throws at the eval, with php's class and message
+/// (`php -n`: `ParseError: syntax error, unexpected token ";"`), after the code before it has printed; the rest of the program compiles.
+#[test]
+fn test_literal_eval_parse_error_throws_at_the_eval_site() {
+    let out = compile_and_run(
+        r#"<?php
+echo "before\n";
+try {
+    eval('echo ;');
+    echo "not reached\n";
+} catch (Throwable $e) {
+    echo get_class($e), ": ", $e->getMessage(), "\n";
+}
+echo "after\n";
+"#,
+    );
+    assert_eq!(out, "before\nParseError: syntax error, unexpected token \";\"\nafter\n");
+}
+
+/// A literal `eval()` that fails when it runs throws at the eval, with php's class and message
+/// (`php -n`: `Error: Call to undefined function nope()`), after the code before it has printed; the rest of the program compiles.
+#[test]
+fn test_literal_eval_undefined_function_throws_at_the_eval_site() {
+    let out = compile_and_run(
+        r#"<?php
+echo "before\n";
+try {
+    eval('nope(1);');
+    echo "not reached\n";
+} catch (Throwable $e) {
+    echo get_class($e), ": ", $e->getMessage(), "\n";
+}
+echo "after\n";
+"#,
+    );
+    assert_eq!(out, "before\nError: Call to undefined function nope()\nafter\n");
+}
+
+/// A literal `eval()` that fails when it runs throws at the eval, with php's class and message
+/// (`php -n`: `TypeError: strlen(): Argument #1 ($string) must be of type string, array given`), after the code before it has printed; the rest of the program compiles.
+#[test]
+fn test_literal_eval_wrong_argument_type_throws_at_the_eval_site() {
+    let out = compile_and_run(
+        r#"<?php
+echo "before\n";
+try {
+    eval('echo strlen([1]);');
+    echo "not reached\n";
+} catch (Throwable $e) {
+    echo get_class($e), ": ", $e->getMessage(), "\n";
+}
+echo "after\n";
+"#,
+    );
+    assert_eq!(out, "before\nTypeError: strlen(): Argument #1 ($string) must be of type string, array given\nafter\n");
+}
+
+/// A literal `eval()` that fails when it runs throws at the eval, with php's class and message
+/// (`php -n`: `ArgumentCountError: strlen() expects exactly 1 argument, 0 given`), after the code before it has printed; the rest of the program compiles.
+#[test]
+fn test_literal_eval_wrong_argument_count_throws_at_the_eval_site() {
+    let out = compile_and_run(
+        r#"<?php
+echo "before\n";
+try {
+    eval('echo strlen();');
+    echo "not reached\n";
+} catch (Throwable $e) {
+    echo get_class($e), ": ", $e->getMessage(), "\n";
+}
+echo "after\n";
+"#,
+    );
+    assert_eq!(out, "before\nArgumentCountError: strlen() expects exactly 1 argument, 0 given\nafter\n");
+}
+
+/// A literal `eval()` that fails when it runs throws at the eval, with php's class and message
+/// (`php -n`: `Error: Class "Nope" not found`), after the code before it has printed; the rest of the program compiles.
+#[test]
+fn test_literal_eval_undefined_class_throws_at_the_eval_site() {
+    let out = compile_and_run(
+        r#"<?php
+echo "before\n";
+try {
+    eval('$x = new Nope();');
+    echo "not reached\n";
+} catch (Throwable $e) {
+    echo get_class($e), ": ", $e->getMessage(), "\n";
+}
+echo "after\n";
+"#,
+    );
+    assert_eq!(out, "before\nError: Class \"Nope\" not found\nafter\n");
+}
+
 /// Emits the optimized EIR module text of `source`.
 fn emitted_ir(source: &str) -> String {
     let dir = make_cli_test_dir("elephc_callable_param_merge_ir");
