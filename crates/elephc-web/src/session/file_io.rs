@@ -160,6 +160,22 @@ pub(super) fn lock_exclusive(fd: i32) -> bool {
     }
 }
 
+/// Tries the exclusive advisory lock without waiting; `false` when another process holds it.
+///
+/// Used by the upload-progress tracker, which runs on the worker's event loop: waiting there
+/// for a lock held by a slow request elsewhere would stall every connection of this worker.
+pub(super) fn try_lock_exclusive(fd: i32) -> bool {
+    loop {
+        let result = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        if result == 0 {
+            return true;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
 /// Reads the session file for `id` under `save_path`. Opens with
 /// `O_RDWR | O_CREAT`, acquires `flock(LOCK_EX)`, reads the content, and stores
 /// the fd (held for later `session_write`/`session_destroy`/`session_abort`).
