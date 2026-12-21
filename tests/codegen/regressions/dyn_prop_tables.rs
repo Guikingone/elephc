@@ -2123,3 +2123,127 @@ try { $e->newInstance(); } catch (Error $x) { echo $x->getMessage(), "\n"; }
     );
     assert_eq!(out, "K1\nE1bm\nCannot instantiate enum E\n");
 }
+
+/// `classes` classes with the same four slots and runtime-name reads, writes and removals, so the
+/// read, write and removal helpers each carry a table over the same `(class, name)` slots.
+fn shared_slot_tables_program(classes: usize) -> String {
+    let mut source = String::from("<?php\n");
+    for index in 0..classes {
+        source.push_str(&format!(
+            "class R{index} {{ public $a = {index}; public ?int $n = null; public int $i = {index}; public string $s = \"s\"; }}\n"
+        ));
+    }
+    source.push_str(
+        "function getp($o, $k) { return $o->$k; }\nfunction setp($o, $k, $v) { $o->$k = $v; }\nfunction setn($o, $v) { $o->n = $v; $o->i = $v; $o->s = \"x$v\"; $o->a = $v; }\nfunction unsetp($o, $k) { unset($o->$k); }\n$objs = [];\n",
+    );
+    for index in 0..classes {
+        source.push_str(&format!("$objs[] = new R{index};\n"));
+    }
+    source.push_str("foreach ($objs as $ix => $o) { setn($o, $ix); setp($o, 'a', $ix + 1); echo getp($o, 'a'), getp($o, 'i'); unsetp($o, 'a'); }\n");
+    source
+}
+
+/// The tables of the runtime-name helpers hold row ADDRESSES and every row is interned on its
+/// own, so helpers that describe the same slots point at one record instead of carrying a private
+/// copy each (Symfony had ~120 tables of ~7 000 rows with 97 000 distinct rows between them).
+#[test]
+fn test_runtime_name_tables_share_their_rows_across_helpers() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let asm = emit_asm_with_env("elephc_row_pool", &shared_slot_tables_program(320), target, &[]);
+        let mut tables = 0usize;
+        let mut slots = 0usize;
+        let mut distinct = std::collections::HashSet::new();
+        let mut current: Option<Vec<String>> = None;
+        let mut flush = |entries: Option<Vec<String>>| {
+            let Some(entries) = entries else { return };
+            // A table of row addresses: more than fifty symbol words and a zero slot at the end.
+            if entries.len() > 50
+                && entries[..entries.len() - 1].iter().all(|entry| entry.starts_with("_data_"))
+                && entries.last().is_some_and(|entry| entry == "0x0000000000000000")
+            {
+                tables += 1;
+                slots += entries.len() - 1;
+                distinct.extend(entries[..entries.len() - 1].iter().cloned());
+            }
+        };
+        for line in asm.lines() {
+            let text = line.trim();
+            if let Some(entry) = text.strip_prefix(".quad ") {
+                if let Some(entries) = current.as_mut() {
+                    entries.push(entry.to_string());
+                }
+                continue;
+            }
+            if text.starts_with(".zero") {
+                current = None;
+                continue;
+            }
+            flush(current.take());
+            if text.starts_with("_data_") && text.ends_with(':') {
+                current = Some(Vec::new());
+            }
+        }
+        flush(current.take());
+        assert!(tables >= 2, "{target}: expected row-pointer tables in the asm, found {tables}");
+        assert!(
+            distinct.len() < slots,
+            "{target}: {tables} tables carry {slots} slots but {} distinct rows: nothing is shared",
+            distinct.len()
+        );
+    }
+}
+
+/// Classes that grow a dynamic array property through an erased receiver (`$m->table[] = $v`).
+fn dynamic_append_program(classes: usize) -> String {
+    let mut source = String::from("<?php\n");
+    for index in 0..classes {
+        source.push_str(&format!("class D{index} {{ public $a = {index}; }}\n"));
+    }
+    source.push_str("#[AllowDynamicProperties] class Dyn { public $a = 1; }\nfunction add(mixed $m, $v) { $m->table[] = $v; }\n");
+    for index in 0..classes {
+        source.push_str(&format!("$d{index} = new D{index}; $d{index}->zz = 1;\n"));
+    }
+    source.push_str("$dd = new Dyn; $dd->zz = 1; $ss = new stdClass; $ss->zz = 1;\n$objs = [");
+    for index in 0..classes {
+        source.push_str(&format!("$d{index}, "));
+    }
+    source.push_str("$dd, $ss];\nforeach ($objs as $ix => $o) { add($o, $ix); add($o, 7); echo get_class($o), count($o->table), \"\\n\"; }\n");
+    source
+}
+
+/// A dynamic array property written through an erased receiver costs one fetch per hash layout,
+/// not one per class: the notice names the runtime class, so classes with the same layout run the
+/// same arm (Symfony: 2 200 classes made the 112-line fetch repeat 2 200 times per site).
+#[test]
+fn test_dynamic_property_append_fetch_does_not_grow_with_the_class_count() {
+    for target in ["macos-aarch64", "linux-x86_64"] {
+        let small = emit_asm_with_env("elephc_append_small", &dynamic_append_program(20), target, &[]);
+        let large = emit_asm_with_env("elephc_append_large", &dynamic_append_program(120), target, &[]);
+        let prefix = "_fn__u__u_eir_u_erased_u_write_x40_pushm";
+        let before = instructions_in_functions(&small, prefix);
+        let after = instructions_in_functions(&large, prefix);
+        assert!(before > 0, "{target}: no erased-write helper in the 20-class program");
+        assert!(
+            after <= before + 600,
+            "{target}: the dynamic append helper grew with the class count ({before} -> {after})"
+        );
+    }
+}
+
+/// The merged append arms still behave like php: a notice naming each class, `stdClass` and an
+/// `#[AllowDynamicProperties]` class silent, and the appended values readable afterwards.
+#[test]
+fn test_dynamic_property_append_through_an_erased_receiver_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+class A { public $a = 1; }
+class B { public $x; public $y; }
+#[AllowDynamicProperties] class C { public $a = 1; }
+function add(mixed $m, $v) { $m->table[] = $v; }
+$a = new A; $a->zz = 1; $b = new B; $b->zz = 1; $c = new C; $c->zz = 1; $s = new stdClass; $s->zz = 1;
+foreach ([$a, $b, $c, $s] as $o) { add($o, 1); add($o, 2); echo get_class($o), count($o->table), "\n"; }
+"#,
+    );
+    assert_eq!(out, "A2\nB2\nC2\nstdClass2\n");
+}
