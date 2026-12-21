@@ -168,6 +168,11 @@ fn inject_on_compiler_stack(
     if ini_journal::is_present(&declarations_only) {
         prepare.insert(0, s_expr(e_call(ini_journal::JOURNAL, vec![e_str(""), e_str("")])));
     }
+    if program.iter().any(|stmt| crate::ast_usage::collect_stmt(stmt).dynamic_define) {
+        // A request's `define($name, ...)` is forgotten with the request, as the literal-name
+        // defines are: the table goes back to what the bootstrap left in it.
+        prepare.insert(0, dynamic_constants_call(crate::dynamic_define_prelude::OP_RESTORE));
+    }
     prepare.insert(0, s_static(INPUT_LIMITS_READY, e_bool(false)));
     inventory.record_program("web", &declarations_only);
     declarations_only.push(function("__elephc_web_prepare_request").body(prepare).build());
@@ -278,6 +283,14 @@ fn report_uncaught_function() -> Stmt {
         .build()
 }
 
+/// `__elephc_dynamic_constants(<op>, "", null);` as a statement.
+fn dynamic_constants_call(op: i64) -> Stmt {
+    s_expr(e_call(
+        crate::dynamic_define_prelude::DYNAMIC_CONSTANTS_NAME,
+        vec![e_int(op), e_str(""), crate::synthetic_class::e_null()],
+    ))
+}
+
 /// Function-static flag: the input limits were already handed to the bridge by an earlier request.
 const INPUT_LIMITS_READY: &str = "__elephc_input_limits_ready";
 
@@ -315,6 +328,10 @@ pub fn wrap_bootstrap(program: Program) -> Program {
         if super::is_hoistable_decl(&statement.kind) { declarations.push(statement); }
         else { executable.push(statement); }
     }
+    let uses_dynamic_define = declarations
+        .iter()
+        .chain(executable.iter())
+        .any(|stmt| crate::ast_usage::collect_stmt(stmt).dynamic_define);
     executable.insert(0, s_expr(e_static_call("Elephc\\Web\\Worker", "beginBootstrap", vec![])));
     executable.insert(0, s_expr(e_call("__elephc_web_application_bootstrap_prepare", vec![])));
     if super::handler_worker::is_injected(&declarations) {
@@ -322,6 +339,9 @@ pub fn wrap_bootstrap(program: Program) -> Program {
         executable.push(s_expr(e_call(super::handler_worker::COMMIT, vec![])));
     } else {
         executable.push(s_expr(e_call("elephc_web_application_commit_bootstrap", vec![])));
+        if uses_dynamic_define {
+            executable.push(dynamic_constants_call(crate::dynamic_define_prelude::OP_COMMIT));
+        }
         executable.push(s_expr(e_static_call("Elephc\\Web\\Worker", "completeBootstrap", vec![])));
         executable.push(s_expr(e_call("elephc_web_application_cache_roots", vec![])));
         // Capture the boot-time process environment (entry `putenv()` calls included) as the

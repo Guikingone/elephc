@@ -174,6 +174,69 @@ Elephc\Web\Worker::register(new DefineApplication());
     assert_eq!(body("/first"), "no|first|boot");
 }
 
+/// A constant a request defines with a computed name is forgotten with the request, like a
+/// literal-name one; the bootstrap's computed-name constants stay.
+#[test]
+fn web_application_request_forgets_computed_name_constants() {
+    let dir = make_test_dir("web_app_state_dynamic_define");
+    let source = r#"<?php
+class DynamicDefineApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $name = strtoupper(substr($request->path, 1));
+        $seen = defined($name) ? 'yes' : 'no';
+        $boot = defined('DYN_BOOT') ? DYN_BOOT : 'missing';
+        $defined = define($name, $request->path) ? 'defined' : 'refused';
+        echo $seen, '|', $defined, '|', constant($name), '|', $boot;
+    }
+    public function shutdown(): void {}
+}
+$boot_name = strtoupper($argc > 0 ? 'dyn_boot' : 'x');
+define($boot_name, 'boot');
+Elephc\Web\Worker::register(new DynamicDefineApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "dynamic_define", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    assert_eq!(body("/alpha"), "no|defined|/alpha|boot");
+    assert_eq!(body("/alpha"), "no|defined|/alpha|boot", "the constant outlived its request");
+    assert_eq!(body("/beta"), "no|defined|/beta|boot");
+    let refused = body("/dyn_boot");
+    assert!(
+        refused.starts_with("Warning: Constant DYN_BOOT already defined in ") && refused.ends_with("\nyes|refused|boot|boot"),
+        "the bootstrap's constant must stay, and redefining it warns as php does: {refused}"
+    );
+}
+
+/// A request-time `define()` of a string constant does not leak the previous request's value:
+/// the worker's live heap stays flat over many requests.
+#[test]
+fn web_application_request_time_define_does_not_leak_the_old_value() {
+    let dir = make_test_dir("web_app_state_define_leak");
+    let source = r#"<?php
+class LeakApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        define('LEAKY_CONST', str_repeat('x', 4000 + strlen($request->path)));
+        echo strlen(LEAKY_CONST), '|', memory_get_usage();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new LeakApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "define_leak", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let usage = |path: &str| -> i64 {
+        let body = raw_response_body(&http_get(&addr, path)).trim().to_owned();
+        body.split('|').nth(1).unwrap().parse().unwrap()
+    };
+    for _ in 0..20 { usage("/warm"); }
+    let before = usage("/warm");
+    for _ in 0..300 { usage("/warm"); }
+    let after = usage("/warm");
+    assert!(after - before < 300_000, "300 requests grew the heap by {} bytes (4000 each leaked would be 1.2 MB)", after - before);
+}
+
 /// A PHP fatal error in a request is answered (status 500, the displayed message in the body
 /// while `display_errors` is on, nothing when it is off) and the worker keeps serving: the
 /// following request is answered, by a fresh worker the master starts after the recycle.

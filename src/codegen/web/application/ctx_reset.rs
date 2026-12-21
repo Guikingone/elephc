@@ -131,11 +131,18 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
 /// bootstrap's hold 1), and clearing it lets the next request test and define the name afresh.
 fn emit_define_resets(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     let result = abi::int_result_reg(emitter);
-    let flags: Vec<String> = module
+    let flags: Vec<(String, Option<String>, crate::types::PhpType)> = module
         .runtime_define_names
         .iter()
-        .map(|name| crate::names::define_seen_symbol(name))
-        .filter(|label| data.has_comm(label))
+        .map(|name| {
+            let ty = module
+                .runtime_define_types
+                .get(name)
+                .map(|ty| ty.codegen_repr())
+                .unwrap_or(crate::types::PhpType::Int);
+            (crate::names::define_seen_symbol(name), Some(crate::names::ir_global_symbol(name)), ty)
+        })
+        .filter(|(label, _, _)| data.has_comm(label))
         .collect();
     if flags.is_empty() {
         return;
@@ -151,7 +158,7 @@ fn emit_define_resets(emitter: &mut Emitter, module: &Module, data: &DataSection
             emitter.instruction("jz __rt_web_ctx_defines_done");                // no: every flag is the bootstrap's
         }
     }
-    for (index, label) in flags.iter().enumerate() {
+    for (index, (label, slot, ty)) in flags.iter().enumerate() {
         let next = format!("__rt_web_ctx_define_{index}");
         abi::emit_load_symbol_to_reg(emitter, result, label, 0);
         match emitter.target.arch {
@@ -165,7 +172,31 @@ fn emit_define_resets(emitter: &mut Emitter, module: &Module, data: &DataSection
             }
         }
         abi::emit_store_zero_to_symbol(emitter, label, 0);
+        if let Some(slot) = slot {
+            emit_release_define_slot(emitter, slot, ty);
+        }
         emitter.label(&next);
     }
     emitter.label("__rt_web_ctx_defines_done");
+}
+
+/// Releases the value a request's `define()` left in the constant's slot, which the define owns
+/// (a persisted string, a retained array or object, a boxed Mixed). The slot is emptied before
+/// the release, as the process epilogue does, so a destructor that reads the constant sees none.
+fn emit_release_define_slot(emitter: &mut Emitter, slot: &str, ty: &crate::types::PhpType) {
+    use crate::types::PhpType;
+    match ty {
+        PhpType::Str => {
+            abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), slot, 0);
+            abi::emit_store_zero_to_symbol(emitter, slot, 0);
+            abi::emit_store_zero_to_symbol(emitter, slot, 8);
+            abi::emit_call_label(emitter, "__rt_heap_free_safe");
+        }
+        other if other.is_refcounted() => {
+            abi::emit_load_symbol_to_result(emitter, slot, other);
+            abi::emit_store_zero_to_symbol(emitter, slot, 0);
+            abi::emit_decref_if_refcounted(emitter, other);
+        }
+        _ => {}
+    }
 }
