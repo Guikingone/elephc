@@ -1454,6 +1454,20 @@ struct InternIndex {
 }
 
 impl DataPool {
+    /// The length of every literal and name vector, in a fixed order: two equal shapes of one pool
+    /// mean nothing was interned in between (the vectors only grow).
+    pub fn shape(&self) -> [usize; 7] {
+        [
+            self.strings.len(),
+            self.float_literals.len(),
+            self.global_names.len(),
+            self.function_names.len(),
+            self.class_names.len(),
+            self.method_names.len(),
+            self.property_names.len(),
+        ]
+    }
+
     /// Interns a string literal and returns its stable data identifier.
     pub fn intern_string(&mut self, value: &str) -> DataId {
         intern_indexed(&mut self.strings, &mut self.index.strings, value)

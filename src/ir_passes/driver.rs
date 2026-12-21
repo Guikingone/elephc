@@ -145,7 +145,7 @@ fn per_pass_validation_from_env(value: Option<&str>) -> bool {
 }
 
 /// A mutating EIR transformation pass over a single function.
-pub trait IrPass {
+pub trait IrPass: Sync {
     /// Returns the stable, human-readable pass name used in diagnostics. Only
     /// consumed by the debug-build validation/non-convergence panics, so it is
     /// dead in `--release` where those guards compile out.
@@ -418,12 +418,34 @@ fn run_module_function_passes(module: &mut Module, passes: &[Box<dyn IrPass>]) -
     for_each_function(module, |function, data| run_function_passes(function, passes, data))
 }
 
+/// Fewest function-like bodies a module needs before its passes run on worker threads.
+const PARALLEL_MIN_FUNCTIONS: usize = 64;
+
+/// Ceiling on the optimizer's worker threads: past it the phase only uses more memory.
+const MAX_IR_JOBS: usize = 12;
+
+/// Worker threads for the per-function passes; `ELEPHC_IR_JOBS=1` runs them on the compiling thread.
+fn ir_jobs() -> usize {
+    if let Ok(value) = std::env::var("ELEPHC_IR_JOBS") {
+        return value.trim().parse::<usize>().unwrap_or(1).clamp(1, 64);
+    }
+    std::thread::available_parallelism().map(|count| count.get()).unwrap_or(1).clamp(1, MAX_IR_JOBS)
+}
+
 /// Calls `visit` on every function-like body of the module with the shared literal pool.
 ///
 /// Returns true when any call did.
+///
+/// The bodies are independent of each other; only the literal pool is shared. With enough bodies
+/// the calls run on worker threads, each against a private copy of the pool and a private copy of
+/// the body. A body whose visit interned nothing new takes the result back, which is exactly what
+/// the serial visit leaves (a lookup of an interned value is the same on any copy). A body that
+/// did intern is discarded, and visited again on the real pool in body order after the workers
+/// finish, so the ids the pool hands out are the ones the serial order hands out, whatever the
+/// thread count: the output does not depend on it.
 fn for_each_function(
     module: &mut Module,
-    mut visit: impl FnMut(&mut Function, &mut DataPool) -> bool,
+    visit: impl Fn(&mut Function, &mut DataPool) -> bool + Sync,
 ) -> bool {
     let Module {
         functions,
@@ -443,9 +465,70 @@ fn for_each_function(
         .chain(callback_wrappers.iter_mut())
         .chain(extern_callback_trampolines.iter_mut())
         .chain(runtime_callable_invokers.iter_mut());
+    let jobs = ir_jobs();
     let mut changed = false;
-    for function in all_functions {
-        changed |= visit(function, data);
+    if jobs <= 1 {
+        for function in all_functions {
+            changed |= visit(function, data);
+        }
+        return changed;
+    }
+    let all: Vec<&mut Function> = all_functions.collect();
+    if all.len() < PARALLEL_MIN_FUNCTIONS {
+        for function in all {
+            changed |= visit(function, data);
+        }
+        return changed;
+    }
+    use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
+    const UNCHANGED: u8 = 0;
+    const CHANGED: u8 = 1;
+    const INTERNED: u8 = 2;
+    let slots: Vec<std::sync::Mutex<&mut Function>> = all.into_iter().map(std::sync::Mutex::new).collect();
+    let outcomes: Vec<AtomicU8> = (0..slots.len()).map(|_| AtomicU8::new(UNCHANGED)).collect();
+    let next = AtomicUsize::new(0);
+    let context = crate::compile_thread_context::CompileThreadContext::capture();
+    let base: &DataPool = data;
+    let shape = base.shape();
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(slots.len()) {
+            let (slots, outcomes, next, context, visit) = (&slots, &outcomes, &next, &context, &visit);
+            std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(scope, move || {
+                    context.install();
+                    let mut local = base.clone();
+                    loop {
+                        let index = next.fetch_add(1, Relaxed);
+                        let Some(slot) = slots.get(index) else { break };
+                        let mut guard = slot.lock().expect("function slot poisoned");
+                        let mut working = (**guard).clone();
+                        let did_change = visit(&mut working, &mut local);
+                        if local.shape() == shape {
+                            **guard = working;
+                            outcomes[index].store(if did_change { CHANGED } else { UNCHANGED }, Relaxed);
+                        } else {
+                            local = base.clone();
+                            outcomes[index].store(INTERNED, Relaxed);
+                        }
+                    }
+                })
+                .expect("failed to start an optimizer worker");
+        }
+    });
+    if std::env::var_os("ELEPHC_IR_TRACE").is_some() {
+        let interned = outcomes.iter().filter(|outcome| outcome.load(Relaxed) == INTERNED).count();
+        eprintln!("ir-trace: {} bodies on {jobs} workers, {interned} interned and revisited serially", outcomes.len());
+    }
+    let bodies: Vec<&mut Function> = slots.into_iter()
+        .map(|slot| slot.into_inner().expect("function slot poisoned"))
+        .collect();
+    for (index, function) in bodies.into_iter().enumerate() {
+        match outcomes[index].load(Relaxed) {
+            CHANGED => changed = true,
+            INTERNED => changed |= visit(function, data),
+            _ => {}
+        }
     }
     changed
 }
