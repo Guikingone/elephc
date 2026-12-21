@@ -394,6 +394,7 @@ mod dynamic_first_class;
 mod closure_factory_storage;
 #[path = "runtime_gc/deep_release.rs"]
 mod deep_release;
+mod numeric_warning_handler_pin;
 mod throwing_destructor_overwrite;
 #[path = "runtime_gc/property_receiver_arguments.rs"]
 mod property_receiver_arguments;
