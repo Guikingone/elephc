@@ -220,10 +220,11 @@ An application worker keeps PHP object and static state (the point of the lifecy
 resets request input and output: superglobals, headers, status, output buffers, sessions.
 Engine settings a request changes are restored to their bootstrap values before the next
 request, as php-fpm would start each request fresh: `error_reporting()`, `umask()` and the
-working directory (`chdir()`) today. The restore is flag-driven and costs one load and one
+working directory (`chdir()`), the default timezone and the `set_error_handler()` /
+`set_exception_handler()` stacks (a request's registrations are unwound to what the bootstrap
+left; a request that pops a handler the bootstrap registered is not reinstated). The restore is flag-driven and costs one load and one
 branch when nothing changed. **Not yet restored and still persisting across requests on the
-same worker**: values set with `ini_set()`, `set_error_handler()` / `set_exception_handler()`,
-`date_default_timezone_set()`, and constants created at request time with `define()` (a later
+same worker**: values set with `ini_set()` and constants created at request time with `define()` (a later
 request that defines the same name sees the first value). Set those once in the bootstrap.
 
 A worker that dies after it started serving (a PHP fatal in one request) is respawned by the

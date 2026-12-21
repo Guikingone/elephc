@@ -56,3 +56,45 @@ fn web_application_request_restores_umask() {
 fn web_application_request_restores_cwd() {
     assert_state_restored("cwd", "chdir('/');", "getcwd()");
 }
+
+/// The default timezone returns to its boot identifier.
+#[test]
+fn web_application_request_restores_default_timezone() {
+    assert_state_restored("tz", "date_default_timezone_set('Asia/Tokyo');", "date_default_timezone_get() . date('H:i', 0)");
+}
+
+/// An error handler and an exception handler a request registers are gone for the next request.
+#[test]
+fn web_application_request_restores_handler_stacks() {
+    assert_state_restored(
+        "handlers",
+        "set_error_handler(fn() => true); set_exception_handler(fn() => null);",
+        "var_export(set_error_handler(fn() => true) === null, true) . var_export(set_exception_handler(fn() => null) === null, true)",
+    );
+}
+
+/// Handlers registered during the bootstrap survive: the request's own registrations unwind to them.
+#[test]
+fn web_application_request_unwinds_to_the_boot_handler() {
+    let dir = make_test_dir("web_app_state_boot_handler");
+    let source = r#"<?php
+class BootHandlerApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/mutate') { set_error_handler(fn() => false); set_error_handler(fn() => false); echo 'mutated'; return; }
+        $current = set_error_handler(fn() => false);
+        restore_error_handler();
+        echo $current instanceof Closure ? 'boot-handler' : 'none';
+    }
+    public function shutdown(): void {}
+}
+set_error_handler(static fn() => true);
+Elephc\Web\Worker::register(new BootHandlerApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "boot_handler", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    assert_eq!(body("/state"), "boot-handler");
+    assert_eq!(body("/mutate"), "mutated");
+    assert_eq!(body("/state"), "boot-handler");
+}

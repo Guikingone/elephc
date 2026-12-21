@@ -1159,6 +1159,11 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_web_ctx_snapshotted", 8, target));
     out.push_str(&comm_directive("_web_ctx_dirty", 8, target));
     out.push_str(&comm_directive("_web_boot_error_reporting", 8, target));
+    out.push_str(&comm_directive("_web_boot_tz_len", 8, target));
+    out.push_str(&comm_directive("_web_boot_error_stack", 8, target));
+    out.push_str(&comm_directive("_web_boot_error_value", 8, target));
+    out.push_str(&comm_directive("_web_boot_exception_stack", 8, target));
+    out.push_str(&comm_directive("_web_boot_exception_value", 8, target));
     // Where the first real output byte was produced (php's "output started at FILE:LINE"),
     // recorded once by `__rt_note_output_start`; read by `headers_sent()` and the late-header
     // warnings. A zero line means no site was published.

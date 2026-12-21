@@ -7,7 +7,8 @@
 //!   restore the items whose dirty bit the `chdir()` / `umask()` setters raised).
 //!
 //! Key details:
-//! - Bit 0 = cwd, bit 1 = umask; `SNAPSHOT` records the boot values instead of restoring.
+//! - Bit 0 = cwd, bit 1 = umask, bits 4, 8 and 16 (default timezone, error and exception handler stacks) are
+//!   restored by the generated code itself; the timezone identifier it restores is kept here; `SNAPSHOT` records the boot values instead of restoring.
 //! - Nothing changed means the generated code never calls in: one load and one branch.
 
 use std::sync::Mutex;
@@ -26,6 +27,8 @@ struct Boot {
 }
 
 static BOOT: Mutex<Option<Boot>> = Mutex::new(None);
+/// The boot default-timezone identifier (the generated code saves it at the snapshot).
+static BOOT_TZ: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 /// Reads the live umask without changing it.
 fn current_umask() -> libc::mode_t {
@@ -54,6 +57,22 @@ pub(crate) fn apply(mask: u64) {
     }
 }
 
+/// Records the boot default-timezone identifier (`ptr`/`len` from `date_default_timezone_get`).
+#[no_mangle]
+pub extern "C" fn elephc_web_ctx_save_tz(ptr: *const u8, len: u64) {
+    let bytes = if ptr.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec() };
+    *BOOT_TZ.lock().unwrap_or_else(|e| e.into_inner()) = bytes;
+}
+
+/// Returns the boot timezone bytes and stores their length through `out_len`. The buffer lives
+/// as long as the worker (the snapshot is taken once), so the pointer stays valid.
+#[no_mangle]
+pub extern "C" fn elephc_web_ctx_boot_tz(out_len: *mut u64) -> *const u8 {
+    let guard = BOOT_TZ.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe { *out_len = guard.len() as u64 };
+    guard.as_ptr()
+}
+
 /// Entry point for the generated request-begin code.
 #[no_mangle]
 pub extern "C" fn elephc_web_ctx_restore(mask: u64) {
@@ -67,6 +86,11 @@ mod tests {
     /// A changed cwd and umask return to their snapshot values, and an unflagged item is left alone.
     #[test]
     fn restores_only_the_flagged_items() {
+        let tz = b"Europe/Paris";
+        elephc_web_ctx_save_tz(tz.as_ptr(), tz.len() as u64);
+        let mut len = 0u64;
+        let ptr = elephc_web_ctx_boot_tz(&mut len);
+        assert_eq!(unsafe { std::slice::from_raw_parts(ptr, len as usize) }, tz);
         let dir = std::env::temp_dir();
         apply(SNAPSHOT);
         let boot_cwd = std::env::current_dir().unwrap();

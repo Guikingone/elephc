@@ -44,7 +44,7 @@ pub use input::{
 // Re-exported so the compiled `--web` runtime's `__rt_stdout_write` capture
 // branch links against the real per-request output sink (defined in
 // `request_state`), which replaced the Phase-1 no-op stub.
-pub use ctx_state::elephc_web_ctx_restore;
+pub use ctx_state::{elephc_web_ctx_boot_tz, elephc_web_ctx_restore, elephc_web_ctx_save_tz};
 pub use request_state::{elephc_web_expose_php, elephc_web_write};
 
 // Re-exported so the compiled `--web` web prelude can link against all
