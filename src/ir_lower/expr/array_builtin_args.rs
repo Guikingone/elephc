@@ -130,6 +130,187 @@ fn is_repeatable_read(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
     }
 }
 
+/// Raises php 8.5's `ord(): Providing an empty string is deprecated` for an empty literal, and for
+/// a plain string variable or declared property that is empty at run time.
+///
+/// Only a repeatable read can be checked ahead of the call without evaluating it twice; an
+/// arbitrary expression keeps the unguarded call (`ord($s[$i])` is never empty, it throws on its
+/// own).
+pub(super) fn guard_ord_empty_string(
+    ctx: &mut LoweringContext<'_, '_>, name: &str, args: &[Expr], span: Span,
+) {
+    if span.line == 0 || args.len() != 1 || crate::types::call_args::has_named_args(args)
+        || args.iter().any(is_spread_arg)
+        || php_symbol_key(name.trim_start_matches('\\')) != "ord"
+        || ctx.functions.contains_key("ord")
+    {
+        return;
+    }
+    let arg = &args[0];
+    let message = "Deprecated: ord(): Providing an empty string is deprecated\n";
+    match &arg.kind {
+        ExprKind::StringLiteral(text) if text.is_empty() => {
+            let data = ctx.intern_string(message);
+            ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
+                Op::Warn.default_effects(), Some(arg.span));
+        }
+        ExprKind::Variable(_) | ExprKind::PropertyAccess { .. }
+            if is_repeatable_read(ctx, arg)
+                && ref_place_args::static_place_type(ctx, arg)
+                    .is_some_and(|ty| ty.codegen_repr() == PhpType::Str) =>
+        {
+            let value = super::lower_expr(ctx, arg);
+            let length = ctx.emit_value(Op::StrLen, vec![value.value], None, PhpType::Int,
+                Op::StrLen.default_effects(), Some(arg.span));
+            let zero = ctx.builder.emit_const_i64(0);
+            let empty = ctx.emit_value(Op::ICmp, vec![length.value, zero],
+                Some(Immediate::CmpPredicate(crate::ir::CmpPredicate::Eq)), PhpType::Bool,
+                Op::ICmp.default_effects(), Some(arg.span));
+            let warn = ctx.builder.create_named_block("ord.empty", Vec::new());
+            let done = ctx.builder.create_named_block("ord.checked", Vec::new());
+            let initialized = ctx.initialized_slots_snapshot();
+            ctx.builder.terminate(Terminator::CondBr {
+                cond: empty.value, then_target: warn, then_args: Vec::new(),
+                else_target: done, else_args: Vec::new(),
+            });
+            ctx.builder.position_at_end(warn);
+            ctx.restore_initialized_slots(initialized.clone());
+            let data = ctx.intern_string(message);
+            ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
+                Op::Warn.default_effects(), Some(arg.span));
+            ctx.builder.terminate(Terminator::Br { target: done, args: Vec::new() });
+            ctx.builder.position_at_end(done);
+            ctx.restore_initialized_slots(initialized);
+            crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
+        }
+        _ => {}
+    }
+}
+
+/// Emits the null deprecation and array `TypeError` checks for one lowered `mixed` argument that
+/// reaches parameter `index` (`$parameter`) of builtin `function`, then rejoins at an accepted
+/// block. The value is only inspected; its owner is released on every branch.
+fn emit_string_arg_guard(
+    ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, function: &str, index: usize,
+    parameter: &str, span: Span,
+) {
+    let is_null = ctx.emit_value(Op::IsNull, vec![value.value], None, PhpType::Bool,
+        Op::IsNull.default_effects(), Some(span));
+    let null_block = ctx.builder.create_named_block("string.arg.null", Vec::new());
+    let typed_block = ctx.builder.create_named_block("string.arg.typed", Vec::new());
+    let array_block = ctx.builder.create_named_block("string.arg.array", Vec::new());
+    let accepted = ctx.builder.create_named_block("string.arg.accepted", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_null.value, then_target: null_block, then_args: Vec::new(),
+        else_target: typed_block, else_args: Vec::new(),
+    });
+    let initialized = ctx.initialized_slots_snapshot();
+    ctx.builder.position_at_end(null_block);
+    ctx.restore_initialized_slots(initialized.clone());
+    let message = format!(
+        "Deprecated: {}(): Passing null to parameter #{} (${}) of type string is deprecated\n",
+        function, index + 1, parameter,
+    );
+    let data = ctx.intern_string(&message);
+    ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
+        Op::Warn.default_effects(), Some(span));
+    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+    ctx.builder.position_at_end(typed_block);
+    ctx.restore_initialized_slots(initialized.clone());
+    let is_array = ctx.emit_value(Op::TypePredicate, vec![value.value],
+        Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::Array)), PhpType::Bool,
+        Op::TypePredicate.default_effects(), Some(span));
+    let clean_block = ctx.builder.create_named_block("string.arg.clean", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_array.value, then_target: array_block, then_args: Vec::new(),
+        else_target: clean_block, else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(clean_block);
+    ctx.restore_initialized_slots(initialized.clone());
+    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+    ctx.builder.position_at_end(array_block);
+    ctx.restore_initialized_slots(initialized.clone());
+    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    let exception = super::lower_expr(ctx, &Expr::new(
+        ExprKind::NewObject {
+            class_name: Name::unqualified("TypeError"),
+            args: vec![Expr::new(ExprKind::StringLiteral(format!(
+                "{}(): Argument #{} (${}) must be of type string, array given",
+                function, index + 1, parameter,
+            )), span)],
+        },
+        span,
+    ));
+    ctx.builder.terminate(Terminator::Throw { value: exception.value });
+    ctx.builder.position_at_end(accepted);
+    ctx.restore_initialized_slots(initialized);
+}
+
+/// Lowers a builtin call whose string argument is the result of a user function that may return
+/// `null` or an array, so that argument gets the same diagnostics as a `mixed` variable.
+///
+/// The call result is evaluated ONCE into a hidden local, checked, and the builtin is then
+/// lowered over that local; every other argument must be a repeatable read, so no side effect
+/// is reordered. Returns `None` (nothing emitted) when the call does not have that shape.
+pub(super) fn lower_call_result_string_arg(
+    ctx: &mut LoweringContext<'_, '_>, name: &Name, args: &[Expr], expr: &Expr,
+) -> Option<LoweredValue> {
+    if expr.span.line == 0 || args.is_empty() || crate::types::call_args::has_named_args(args)
+        || args.iter().any(is_spread_arg)
+    {
+        return None;
+    }
+    let canonical = php_symbol_key(name.as_str().trim_start_matches('\\'));
+    if ctx.functions.contains_key(canonical.as_str()) {
+        return None;
+    }
+    let def = elephc_builtin_contract::lookup(&canonical)?;
+    let index = args.iter().enumerate().find_map(|(index, arg)| {
+        let ExprKind::FunctionCall { name: callee, args: call_args } = &arg.kind else { return None };
+        let param = def.params.get(index)?;
+        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
+            || call_args.iter().any(is_spread_arg)
+        {
+            return None;
+        }
+        let sig = ctx.functions.get(php_symbol_key(callee.as_str().trim_start_matches('\\')).as_str())?;
+        let may_be_null_or_array = match sig.return_type.codegen_repr() {
+            PhpType::Mixed => true,
+            PhpType::Union(members) => members.iter().any(|member| matches!(member,
+                PhpType::Void | PhpType::Mixed | PhpType::Array(_) | PhpType::AssocArray { .. })),
+            _ => false,
+        };
+        may_be_null_or_array.then_some(index)
+    })?;
+    if !args.iter().enumerate().all(|(position, arg)| position == index || is_repeatable_read(ctx, arg)) {
+        return None;
+    }
+    let value = super::lower_expr(ctx, &args[index]);
+    let value_type = ctx.builder.value_php_type(value.value);
+    if value_type.codegen_repr() != PhpType::Mixed {
+        // The call's actual result is a concrete type: nothing to check, but it is already
+        // evaluated, so bind it exactly like the hoisted case below.
+        let temp = ctx.declare_hidden_temp(value_type.clone());
+        super::merge_temps::store_value_into_temp(ctx, &temp, value_type, value, args[index].span);
+        let mut rewritten = args.to_vec();
+        rewritten[index] = Expr::new(ExprKind::Variable(temp.clone()), args[index].span);
+        let result = super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr);
+        super::lazy_isset::release_evaluated_once(ctx, Some(temp), expr.span);
+        return Some(result);
+    }
+    let temp = ctx.declare_hidden_temp(PhpType::Mixed);
+    super::merge_temps::store_value_into_temp(ctx, &temp, PhpType::Mixed, value, args[index].span);
+    let reread = super::lower_expr(ctx, &Expr::new(ExprKind::Variable(temp.clone()), args[index].span));
+    emit_string_arg_guard(ctx, reread, def.name, index, def.params[index].name, args[index].span);
+    let mut rewritten = args.to_vec();
+    rewritten[index] = Expr::new(ExprKind::Variable(temp.clone()), args[index].span);
+    let result = super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr);
+    super::lazy_isset::release_evaluated_once(ctx, Some(temp), expr.span);
+    Some(result)
+}
+
 /// Applies php's argument-coercion diagnostics to a `mixed` value reaching a `string` parameter.
 ///
 /// php raises `f(): Passing null to parameter #N ($x) of type string is deprecated` for a null
@@ -168,60 +349,8 @@ pub(super) fn guard_mixed_string_builtin_args(
     }
     for index in guarded {
         let arg = &args[index];
-        let param = &def.params[index];
         let value = super::lower_expr(ctx, arg);
-        let is_null = ctx.emit_value(Op::IsNull, vec![value.value], None, PhpType::Bool,
-            Op::IsNull.default_effects(), Some(arg.span));
-        let null_block = ctx.builder.create_named_block("string.arg.null", Vec::new());
-        let typed_block = ctx.builder.create_named_block("string.arg.typed", Vec::new());
-        let array_block = ctx.builder.create_named_block("string.arg.array", Vec::new());
-        let accepted = ctx.builder.create_named_block("string.arg.accepted", Vec::new());
-        ctx.builder.terminate(Terminator::CondBr {
-            cond: is_null.value, then_target: null_block, then_args: Vec::new(),
-            else_target: typed_block, else_args: Vec::new(),
-        });
-        let initialized = ctx.initialized_slots_snapshot();
-        ctx.builder.position_at_end(null_block);
-        ctx.restore_initialized_slots(initialized.clone());
-        let message = format!(
-            "Deprecated: {}(): Passing null to parameter #{} (${}) of type string is deprecated\n",
-            def.name, index + 1, param.name,
-        );
-        let data = ctx.intern_string(&message);
-        ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
-            Op::Warn.default_effects(), Some(arg.span));
-        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
-        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
-        ctx.builder.position_at_end(typed_block);
-        ctx.restore_initialized_slots(initialized.clone());
-        let is_array = ctx.emit_value(Op::TypePredicate, vec![value.value],
-            Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::Array)), PhpType::Bool,
-            Op::TypePredicate.default_effects(), Some(arg.span));
-        let clean_block = ctx.builder.create_named_block("string.arg.clean", Vec::new());
-        ctx.builder.terminate(Terminator::CondBr {
-            cond: is_array.value, then_target: array_block, then_args: Vec::new(),
-            else_target: clean_block, else_args: Vec::new(),
-        });
-        ctx.builder.position_at_end(clean_block);
-        ctx.restore_initialized_slots(initialized.clone());
-        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
-        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
-        ctx.builder.position_at_end(array_block);
-        ctx.restore_initialized_slots(initialized.clone());
-        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
-        let exception = super::lower_expr(ctx, &Expr::new(
-            ExprKind::NewObject {
-                class_name: Name::unqualified("TypeError"),
-                args: vec![Expr::new(ExprKind::StringLiteral(format!(
-                    "{}(): Argument #{} (${}) must be of type string, array given",
-                    def.name, index + 1, param.name,
-                )), arg.span)],
-            },
-            arg.span,
-        ));
-        ctx.builder.terminate(Terminator::Throw { value: exception.value });
-        ctx.builder.position_at_end(accepted);
-        ctx.restore_initialized_slots(initialized);
+        emit_string_arg_guard(ctx, value, def.name, index, def.params[index].name, arg.span);
     }
 }
 
