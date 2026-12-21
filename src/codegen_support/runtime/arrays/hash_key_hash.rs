@@ -8,6 +8,7 @@
 //! Key details:
 //! - Hash helpers must normalize PHP keys and preserve bucket layout, ownership, and iteration conventions.
 
+use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
@@ -49,7 +50,8 @@ pub fn emit_hash_key_hash(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // return the string hash to the caller
 
     emitter.label("__rt_hash_key_hash_int");
-    emitter.instruction("mov x0, x1");                                          // seed the hash from the signed integer key payload
+    abi::emit_load_symbol_to_reg(emitter, "x10", "_hash_seed", 0);              // x10 = the per-process secret chosen at startup (0 in a library)
+    emitter.instruction("eor x0, x1, x10");                                     // seed the hash from the integer key payload XOR the secret
     emitter.instruction("eor x0, x0, x0, lsr #33");                             // mix high integer bits into low bits before multiplication
     emitter.instruction("movz x9, #0x7c15");                                    // materialize the low 16 bits of the integer hash multiplier
     emitter.instruction("movk x9, #0x7f4a, lsl #16");                           // materialize multiplier bits 31:16
@@ -83,7 +85,9 @@ fn emit_hash_key_hash_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // return the string hash to the caller
 
     emitter.label("__rt_hash_key_hash_int");
+    abi::emit_load_symbol_to_reg(emitter, "rcx", "_hash_seed", 0);              // rcx = the per-process secret chosen at startup (0 in a library)
     emitter.instruction("mov rax, rdi");                                        // seed the hash from the signed integer key payload
+    emitter.instruction("xor rax, rcx");                                        // XOR the secret in so crafted integer keys cannot share a slot across processes
     emitter.instruction("mov rcx, rax");                                        // copy the key so high bits can be mixed into the running hash
     emitter.instruction("shr rcx, 33");                                         // isolate high integer bits for the xor-mix step
     emitter.instruction("xor rax, rcx");                                        // mix high integer bits into low bits before multiplication

@@ -3,6 +3,7 @@
 //!
 //! Called from:
 //! - `crate::codegen_support::runtime::emitters::emit_runtime()` via `crate::codegen_support::runtime::arrays`.
+//! - `crate::codegen::frame::emit_main_prologue()` calls `__rt_hash_seed_init` once at startup.
 //! - `__rt_hash_key_hash`, its only caller, for every string key a hash operation looks up.
 //!
 //! Key details:
@@ -13,6 +14,7 @@
 //!   AArch64, `rax`/`rdi`/`rsi`/`rcx`/`r8` on x86_64 -- which the byte-wise FNV-1a it replaced
 //!   defined, so the body stays inside that set.
 
+use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
@@ -40,14 +42,16 @@ pub fn emit_hash_bytes(emitter: &mut Emitter) {
     emitter.comment("--- runtime: hash_bytes ---");
     emitter.label_global("__rt_hash_bytes");
 
+    abi::emit_load_symbol_to_reg(emitter, "x0", "_hash_seed", 0);               // x0 = the per-process secret chosen at startup (0 in a library)
+    emitter.instruction("movz x10, #0x08d3");                                   // fixed part of the seed = 0x243F6A8885A308D3
+    emitter.instruction("movk x10, #0x85a3, lsl #16");
+    emitter.instruction("movk x10, #0x6a88, lsl #32");
+    emitter.instruction("movk x10, #0x243f, lsl #48");
+    emitter.instruction("eor x0, x0, x10");                                     // secret ^ fixed part: attacker-chosen keys no longer collide predictably
     emitter.instruction("movz x9, #0x7c15");                                    // K = 0x9E3779B97F4A7C15, the odd golden-ratio multiplier
     emitter.instruction("movk x9, #0x7f4a, lsl #16");
     emitter.instruction("movk x9, #0x79b9, lsl #32");
     emitter.instruction("movk x9, #0x9e37, lsl #48");
-    emitter.instruction("movz x0, #0x08d3");                                    // seed = 0x243F6A8885A308D3
-    emitter.instruction("movk x0, #0x85a3, lsl #16");
-    emitter.instruction("movk x0, #0x6a88, lsl #32");
-    emitter.instruction("movk x0, #0x243f, lsl #48");
     emitter.instruction("eor x0, x0, x2");                                      // the length separates keys that share a prefix
     emitter.instruction("mul x0, x0, x9");
 
@@ -94,8 +98,10 @@ fn emit_hash_bytes_linux_x86_64(emitter: &mut Emitter) {
     emitter.comment("--- runtime: hash_bytes ---");
     emitter.label_global("__rt_hash_bytes");
 
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_hash_seed", 0);              // rax = the per-process secret chosen at startup (0 in a library)
+    emitter.instruction("mov rcx, 2611923443488327891");                        // fixed part of the seed = 0x243F6A8885A308D3
+    emitter.instruction("xor rax, rcx");                                        // secret ^ fixed part: attacker-chosen keys no longer collide predictably
     emitter.instruction("mov r8, 11400714819323198485");                        // K = 0x9E3779B97F4A7C15, the odd golden-ratio multiplier
-    emitter.instruction("mov rax, 2611923443488327891");                         // seed = 0x243F6A8885A308D3
     emitter.instruction("xor rax, rsi");                                        // the length separates keys that share a prefix
     emitter.instruction("imul rax, r8");
 
@@ -144,4 +150,45 @@ fn emit_hash_bytes_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("shr rcx, 29");
     emitter.instruction("xor rax, rcx");
     emitter.instruction("ret");
+}
+
+/// Emits `__rt_hash_seed_init`: fills `_hash_seed` with 64 random bits from the OS.
+///
+/// Runs once in the process entry, before any hash is built, and before a `--web` master forks
+/// its workers (they share the seed of their master). A program that never reaches it, such as a
+/// host-consumed library, keeps the zero seed and the previous fixed hash. Bucket choice never
+/// shows in PHP's iteration order, which follows the insertion links, so seeding is invisible
+/// except to an attacker precomputing colliding keys.
+pub fn emit_hash_seed_init(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: hash_seed_init ---");
+    emitter.label_global("__rt_hash_seed_init");
+    if emitter.target.arch == Arch::X86_64 {
+        emitter.instruction("push rbp");                                        // preserve the caller frame pointer
+        emitter.instruction("mov rbp, rsp");                                    // establish a frame for the spill slot
+        emitter.instruction("sub rsp, 16");                                     // reserve an aligned spill slot for the high half
+        emitter.instruction("call __rt_random_u32");                            // rax = first 32 random bits
+        emitter.instruction("mov QWORD PTR [rbp - 8], rax");                    // spill them across the second call
+        emitter.instruction("call __rt_random_u32");                            // rax = second 32 random bits
+        emitter.instruction("mov eax, eax");                                    // zero-extend the low half
+        emitter.instruction("mov rcx, QWORD PTR [rbp - 8]");                    // reload the first half
+        emitter.instruction("shl rcx, 32");                                     // move it into the high half
+        emitter.instruction("or rax, rcx");                                     // rax = 64 random bits
+        abi::emit_store_reg_to_symbol(emitter, "rax", "_hash_seed", 0);
+        emitter.instruction("add rsp, 16");                                     // release the spill slot
+        emitter.instruction("pop rbp");                                         // restore the caller frame pointer
+        emitter.instruction("ret");                                             // return to the process entry
+        return;
+    }
+    emitter.instruction("stp x29, x30, [sp, #-32]!");                           // save the frame pointer and return address, reserve a spill slot
+    emitter.instruction("mov x29, sp");                                         // establish a frame
+    emitter.instruction("bl __rt_random_u32");                                  // x0 = first 32 random bits
+    emitter.instruction("str x0, [sp, #16]");                                   // spill them across the second call
+    emitter.instruction("bl __rt_random_u32");                                  // x0 = second 32 random bits
+    emitter.instruction("ldr x10, [sp, #16]");                                  // reload the first half
+    emitter.instruction("lsl x10, x10, #32");                                   // move it into the high half
+    emitter.instruction("orr x0, x0, x10");                                     // x0 = 64 random bits
+    abi::emit_store_reg_to_symbol(emitter, "x0", "_hash_seed", 0);
+    emitter.instruction("ldp x29, x30, [sp], #32");                             // restore the frame pointer and return address
+    emitter.instruction("ret");                                                 // return to the process entry
 }

@@ -271,6 +271,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     system::emit_time_limit(emitter);
     system::emit_assertions(emitter);
     system::emit_shutdown_functions(emitter);
+    system::emit_header_callback(emitter);
     system::emit_tick_functions(emitter);
     system::emit_localtime(emitter);
     system::emit_hrtime(emitter);
@@ -290,6 +291,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     system::emit_json_throw_error(emitter);
     system::emit_json_recursion_helpers(emitter);
     system::emit_json_depth_enter(emitter);
+    system::emit_json_decode_depth_enter(emitter);
     system::emit_json_depth_exit(emitter);
     system::emit_json_integer_tree(emitter);
     system::emit_json_encode_array_dynamic(emitter);

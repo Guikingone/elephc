@@ -344,6 +344,8 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     // A shutdown function registered after the request's run (by a destructor) never runs, as in
     // php-src; drop its owners while their destructors can still run, and rearm the queue.
     abi::emit_call_label(emitter, "__rt_shutdown_release");
+    // A header callback that never fired (no output, no flush) belongs to the finished request.
+    abi::emit_call_label(emitter, "__rt_header_callback_release");
     // php-src drops the tick functions and resets the tick counter at the end of each request.
     // The handler epilogue does so inside the request; this is the backstop for the paths that
     // skip it.

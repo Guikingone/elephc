@@ -269,6 +269,28 @@ application-wide singleton (a service locator read through a global, say): then 
 not request state, and the fix is to stop that value reaching a request-dependent source (a
 superglobal read, a call through a variable) in the code the site's argument runs.
 
+## What persists between requests
+
+An application worker keeps PHP object and static state (the point of the lifecycle) and
+resets request input and output: superglobals, headers, status, output buffers, sessions.
+Engine settings a request changes are restored to their bootstrap values before the next
+request, as php-fpm would start each request fresh: `error_reporting()`, `umask()` and the
+working directory (`chdir()`), the default timezone, the values `ini_set()` / `ini_restore()` changed (journalled by the
+`ini_set()` wrapper, replayed before the request runs) and the `set_error_handler()` /
+`set_exception_handler()` stacks (a request's registrations are unwound to what the bootstrap
+left; a request that pops a handler the bootstrap registered is not reinstated). The restore is flag-driven and costs one load and one
+branch when nothing changed. Constants a request creates with a literal-name `define()` are forgotten too (the bootstrap's stay), so a later
+request can test and define the same name afresh. **Not yet restored and still persisting across requests on the
+same worker**: constants created with a computed-name `define()` or published to an `eval()` context. Set those once in the bootstrap.
+
+A PHP fatal error in one request (`E_USER_ERROR`, a `memory_limit` exhaustion) is contained: the
+failing request gets its `500` response, carrying the fatal message when `display_errors` shows it,
+and the worker then recycles gracefully (the response says `Connection: close`, the worker stops
+accepting and the supervisor starts a fresh one that re-runs the bootstrap). Other requests are not
+dropped. A worker that dies outside a request, or before it is ready, is respawned after a short
+backoff; only a worker that dies before it is ready counts toward the give-up limit, and a master
+that gives up exits non-zero.
+
 ## Failure, shutdown, and recycling
 
 - An uncaught PHP `Throwable` produces a 500 before response commitment, or

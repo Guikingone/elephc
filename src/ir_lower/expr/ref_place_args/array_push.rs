@@ -95,7 +95,8 @@ fn addressable(ctx: &LoweringContext<'_, '_>, place: &Expr) -> bool {
         // `by_ref_foreach_property_source_is_addressable`, which refuses an untyped/Mixed slot.
         ExprKind::PropertyAccess { object, property } => reference_getter_method(ctx, place).is_some()
             || (property_plan(ctx, place).is_some_and(|plan| plan.live_addressable)
-                && super::super::by_ref_foreach_property_source_is_addressable(ctx, object, property)),
+                && (super::super::by_ref_foreach_property_source_is_addressable(ctx, object, property)
+                    || erased_receiver_slot_is_addressable(ctx, place, object, property))),
         ExprKind::StaticPropertyAccess { .. } => static_place_type(ctx, place)
             .is_some_and(|ty| ty.supports_live_array_push_place()),
         ExprKind::ArrayAccess { array, .. } => {
@@ -105,6 +106,21 @@ fn addressable(ctx: &LoweringContext<'_, '_>, place: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Admits a plain-variable receiver whose EIR class fact an opaque closure effect erased.
+///
+/// The checker recorded the receiver class before the erasure, so the plan's class decides the
+/// slot layout; the variable itself is stable backing storage. Without this the call fell back to
+/// a copy-and-write-back adapter that loses the values appended before a mid-call `Error`.
+fn erased_receiver_slot_is_addressable(
+    ctx: &LoweringContext<'_, '_>, place: &Expr, object: &Expr, property: &str,
+) -> bool {
+    matches!(object.kind, ExprKind::Variable(_))
+        && property_plan(ctx, place)
+            .and_then(|plan| plan.class_name.as_deref())
+            .is_some_and(|class| super::super::class_property_slot_is_addressable(
+                ctx, class, false, property))
 }
 
 /// Returns whether this indexed place or one of its parents uses native packed-array storage.

@@ -12,7 +12,7 @@
 
 use crate::parser::ast::{CType, Expr, ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    e_bool, e_call, e_not, e_static_call, e_str, s_array_assign, e_var, extern_fn, function, s_assign, s_expr, s_if, s_static,
+    e_bool, e_call, e_int, e_not, e_static_call, e_str, e_var, extern_fn, function, s_array_assign, s_assign, s_expr, s_if, s_static,
 };
 use super::PhpVersion;
 
@@ -20,6 +20,12 @@ use super::PhpVersion;
 pub(crate) const READY: &str = "__elephc_web_application_ready";
 pub(crate) const REQUEST: &str = "__elephc_web_application_request";
 pub(crate) const SHUTDOWN: &str = "__elephc_web_application_shutdown";
+/// Hook the runtime's process-exit tail calls when a PHP fatal error ends a request: it marks the
+/// request fatal and raises the request-ending unwind, so the response is still sent.
+pub(crate) const FATAL: &str = "__elephc_web_application_fatal";
+/// Prints php's uncaught-exception report for the request's escaping Throwable. The request's
+/// exit landing calls it with the exception in the first argument register, before the `500`.
+pub(crate) const REPORT_UNCAUGHT: &str = "__elephc_web_application_report_uncaught";
 /// Roots the ordinary PHP options update called by the native four-argument adapter.
 pub(crate) const CONTEXT_OPTION: &str = "__elephc_web_application_context_option";
 
@@ -28,6 +34,7 @@ pub(crate) const CONTRACT_SOURCE: &str = include_str!("application/contract.php"
 /// Native adapter source, also consumed directly by the prelude signature audit.
 pub(crate) const ADAPTER_SOURCE: &str = include_str!("application/adapter.php");
 
+mod ini_journal;
 #[cfg(test)]
 mod tests;
 
@@ -42,7 +49,29 @@ pub(crate) fn declarations() -> Program {
         });
         program.extend(parsed.expect("valid application prelude"));
     }
+    report_uncaught_in_request_catch(&mut program);
     program
+}
+
+/// Makes the request function's catch-all print php's uncaught-exception report before the
+/// `500`: the adapter's `catch (\Throwable)` is parsed text, so the variable and the call are
+/// added to its AST here.
+fn report_uncaught_in_request_catch(program: &mut [Stmt]) {
+    for statement in program {
+        match &mut statement.kind {
+            StmtKind::FunctionDecl { name, body, .. } if name == REQUEST => {
+                for inner in body {
+                    let StmtKind::Try { catches, .. } = &mut inner.kind else { continue };
+                    let Some(first) = catches.first_mut() else { continue };
+                    first.variable = Some("__elephc_request_exc".to_string());
+                    first.body.insert(0, s_expr(e_call(REPORT_UNCAUGHT, vec![e_var("__elephc_request_exc")])));
+                }
+            }
+            StmtKind::Synthetic(inner) => report_uncaught_in_request_catch(inner),
+            StmtKind::NamespaceBlock { body, .. } => report_uncaught_in_request_catch(body),
+            _ => {}
+        }
+    }
 }
 
 /// Installs declarations and moves request preparation into its own ordinary PHP function.
@@ -111,6 +140,16 @@ fn inject_on_compiler_stack(
         ),
         entry_path,
     );
+    // A request must not leave its `ini_set()` / `ini_restore()` changes to the next one.
+    let journals_ini = usage.references("ini_set")
+        || usage.references("ini_alter")
+        || usage.references("ini_restore")
+        || usage.dynamic_function_call;
+    let request_declarations = if journals_ini {
+        ini_journal::rewrite(request_declarations)
+    } else {
+        request_declarations
+    };
     for statement in request_declarations {
         if !needs_callable_session_handler && super::is_callable_session_handler_decl(&statement.kind) {
             continue;
@@ -125,6 +164,9 @@ fn inject_on_compiler_stack(
             if last { prepare.push(s_if(e_not(e_var(INPUT_LIMITS_READY)), vec![s_assign(INPUT_LIMITS_READY, e_bool(true))], vec![], None)); }
         }
         else { prepare.push(statement); }
+    }
+    if ini_journal::is_present(&declarations_only) {
+        prepare.insert(0, s_expr(e_call(ini_journal::JOURNAL, vec![e_str(""), e_str("")])));
     }
     prepare.insert(0, s_static(INPUT_LIMITS_READY, e_bool(false)));
     inventory.record_program("web", &declarations_only);
@@ -158,6 +200,18 @@ fn inject_on_compiler_stack(
         declarations_only.push(extern_fn(name, "elephc_web").returns(CType::Void).build());
     }
     declarations_only.push(extern_fn("elephc_web_application_phase", "elephc_web").returns(CType::Int).build());
+    declarations_only.push(extern_fn("elephc_web_fatal_begin", "elephc_web").returns(CType::Void).build());
+    declarations_only.push(
+        function(FATAL)
+            .returns(crate::parser::ast::TypeExpr::Void)
+            .body(vec![
+                s_expr(e_call("elephc_web_fatal_begin", vec![])),
+                s_expr(e_call("exit", vec![e_int(255)])),
+            ])
+            .build(),
+    );
+    declarations_only.push(extern_fn("elephc_web_exit_pending", "elephc_web").returns(CType::Int).build());
+    declarations_only.push(report_uncaught_function());
     declarations_only.push(extern_fn("elephc_web_application_commit_bootstrap", "elephc_web").returns(CType::Void).build());
     declarations_only.extend(program);
     declarations_only
@@ -180,6 +234,68 @@ fn bootstrap_script_function() -> Stmt {
 
 /// Global function declaring the bootstrap's script description.
 const BOOTSTRAP_SCRIPT: &str = "__elephc_web_application_bootstrap_script";
+
+/// Builds `__elephc_web_application_report_uncaught(\Throwable $e)`: php's "Fatal error: Uncaught"
+/// report as php-fpm shows it, written where `display_errors` says (`1`/`on`/`stdout` into the
+/// response, `stderr` to the error stream, anything else nowhere) and only while `E_ERROR` is
+/// reported. It never throws: the landing that calls it is the handler of last resort.
+fn report_uncaught_function() -> Stmt {
+    use crate::parser::ast::{BinOp, CastType, TypeExpr};
+    use crate::synthetic_class::{
+        e_array, e_binop, e_cast, e_concat_all, e_const, e_method_call, s_echo, s_try, t_class,
+    };
+    let displayed = e_call("in_array", vec![
+        e_var("__elephc_mode"),
+        e_array(["1", "on", "yes", "true", "stdout", "stderr"].iter().map(|mode| e_str(mode)).collect()),
+        e_bool(true),
+    ]);
+    let reported = e_binop(
+        e_binop(e_call("error_reporting", vec![]), BinOp::BitAnd, e_int(1)),
+        BinOp::NotEq,
+        e_int(0),
+    );
+    function(REPORT_UNCAUGHT)
+        .param("__elephc_exc", t_class("Throwable"))
+        .returns(TypeExpr::Void)
+        .body(vec![
+            // An `exit()` and a fatal error unwind through the same catch: they are not reports.
+            s_if(
+                e_binop(e_call("elephc_web_exit_pending", vec![]), BinOp::NotEq, e_int(0)),
+                vec![crate::synthetic_class::s_return_void()],
+                vec![],
+                None,
+            ),
+            s_try(
+            vec![
+                s_assign("__elephc_mode", e_call("strtolower", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("display_errors")]))])),
+                s_if(
+                    e_binop(displayed, BinOp::And, reported),
+                    vec![
+                        s_assign("__elephc_report", e_concat_all(vec![
+                            e_str("\nFatal error: Uncaught "),
+                            e_cast(CastType::String, e_var("__elephc_exc")),
+                            e_str("\n  thrown in "),
+                            e_method_call(e_var("__elephc_exc"), "getFile", vec![]),
+                            e_str(" on line "),
+                            e_method_call(e_var("__elephc_exc"), "getLine", vec![]),
+                            e_str("\n"),
+                        ])),
+                        s_if(
+                            e_binop(e_var("__elephc_mode"), BinOp::StrictEq, e_str("stderr")),
+                            vec![s_expr(e_call("fwrite", vec![e_const("STDERR"), e_var("__elephc_report")]))],
+                            vec![],
+                            Some(vec![s_echo(e_var("__elephc_report"))]),
+                        ),
+                    ],
+                    vec![],
+                    None,
+                ),
+            ],
+            vec![(vec!["\\Throwable"], Some("__elephc_failed"), vec![])],
+            None,
+        )])
+        .build()
+}
 
 /// Function-static flag: the input limits were already handed to the bridge by an earlier request.
 const INPUT_LIMITS_READY: &str = "__elephc_input_limits_ready";

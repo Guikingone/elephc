@@ -429,6 +429,9 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
     if let Some(value) = lower_register_tick_function(ctx, canonical, args, expr) {
         return value;
     }
+    if let Some(value) = lower_header_register_callback(ctx, canonical, args, expr) {
+        return value;
+    }
     if let Some(value) = lower_unregister_tick_function(ctx, canonical, args, expr) {
         return value;
     }
