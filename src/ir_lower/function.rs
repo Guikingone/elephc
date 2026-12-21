@@ -2591,16 +2591,16 @@ fn lower_body_into_function(
     // conversion splits at refcount two and the caller keeps its value (php passes arrays by value).
     let by_ref_iterated = by_ref_foreach_sources(body);
     for (index, (name, php_type)) in params.iter().enumerate() {
-        if exposes_scope {
-            continue;
-        }
         if name == "this" {
-            if function_is_instance_method && !exposes_scope
+            if function_is_instance_method
                 && implicit_dispatch_needs_receiver_lease(&ctx, &ctx.owner_name().to_string())
                 && !implicit_accessor_body_cannot_run_user_code(body)
             {
                 ctx.privatize_container_param(name, php_type, None);
             }
+            continue;
+        }
+        if exposes_scope {
             continue;
         }
         // An outlined property-write helper only borrows its operands and never writes one: the
@@ -2700,6 +2700,9 @@ fn implicit_dispatch_needs_receiver_lease(ctx: &LoweringContext<'_, '_>, owner: 
         "__get" | "__set" | "__isset" | "__unset" | "__tostring" | "__debuginfo"
         | "__serialize" | "__sleep" | "__wakeup" | "__unserialize" => true,
         "count" => crate::ir_lower::expr::array_access_types::class_implements_interface_for_ir(ctx, class, "Countable"),
+        "serialize" | "unserialize" => {
+            crate::ir_lower::expr::array_access_types::class_implements_interface_for_ir(ctx, class, "Serializable")
+        }
         "jsonserialize" => {
             crate::ir_lower::expr::array_access_types::class_implements_interface_for_ir(ctx, class, "JsonSerializable")
         }

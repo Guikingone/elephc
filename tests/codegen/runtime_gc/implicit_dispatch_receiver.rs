@@ -261,3 +261,24 @@ echo "ok\n";
 "#;
     check_receiver_lease(source, "O:1:\"A\":1:{s:1:\"d\";s:40:\"origorigorigorigorigorigorigorigorigorig\";}\nok\n");
 }
+
+/// `Serializable::serialize()` is dispatched implicitly by `serialize()` on a borrowed receiver.
+/// (php additionally prints its Serializable deprecation notice at class declaration, which the
+/// compiler does not; only the dispatch is under test.)
+#[test]
+fn test_implicit_dispatch_serializable_serialize_drops_last_owner() {
+    let source = r#"<?php
+class S implements Serializable {
+  public $d = "";
+  function serialize() { global $obj; $obj = null; $junk = str_repeat("J", 40); return $this->d; }
+  function unserialize($s) { }
+}
+$obj = new S; $obj->d = str_repeat("orig", 10);
+echo serialize($obj), "\n";
+echo "ok\n";
+"#;
+    check_receiver_lease(
+        source,
+        "C:1:\"S\":40:{origorigorigorigorigorigorigorigorigorig}\nok\n",
+    );
+}
