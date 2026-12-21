@@ -458,6 +458,12 @@ fn rhs_may_run_user_code(ctx: &LoweringContext<'_, '_>, value: &Expr) -> bool {
     !expr_cannot_warn(ctx, value)
 }
 
+/// Whether reading local `name` cannot raise "Undefined variable": it is a frame-local slot that
+/// the current path definitely assigned (parameters and earlier stores count).
+fn local_read_cannot_warn(ctx: &LoweringContext<'_, '_>, name: &str) -> bool {
+    ctx.variable_read_is_frame_local(name) && ctx.local_slot_is_initialized_here(name)
+}
+
 /// Whether `expr` is a number whose arithmetic cannot warn: a numeric literal, a local typed
 /// `int`/`float`, or arithmetic over such operands. With `allow_string`, string literals and
 /// `string`-typed locals also qualify (concatenation never warns on them).
@@ -465,10 +471,10 @@ fn operand_cannot_warn(ctx: &LoweringContext<'_, '_>, expr: &Expr, allow_string:
     match &expr.kind {
         ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) => true,
         ExprKind::StringLiteral(_) => allow_string,
-        ExprKind::Variable(name) => matches!(
+        ExprKind::Variable(name) => local_read_cannot_warn(ctx, name) && (matches!(
             ctx.local_type(name).codegen_repr(),
             PhpType::Int | PhpType::Float
-        ) || (allow_string && matches!(ctx.local_type(name).codegen_repr(), PhpType::Str)),
+        ) || (allow_string && matches!(ctx.local_type(name).codegen_repr(), PhpType::Str))),
         ExprKind::Negate(inner) => operand_cannot_warn(ctx, inner, false),
         ExprKind::BinaryOp { left, op, right } => match op {
             crate::parser::ast::BinOp::Add | crate::parser::ast::BinOp::Sub | crate::parser::ast::BinOp::Mul => {
@@ -489,8 +495,9 @@ fn operand_cannot_warn(ctx: &LoweringContext<'_, '_>, expr: &Expr, allow_string:
 fn expr_cannot_warn(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
-        | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::Variable(_) | ExprKind::This
+        | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::This
         | ExprKind::ConstRef(_) | ExprKind::ClassConstant { .. } => true,
+        ExprKind::Variable(name) => local_read_cannot_warn(ctx, name),
         ExprKind::Not(inner) => expr_cannot_warn(ctx, inner),
         ExprKind::Ternary { condition, then_expr, else_expr } => {
             expr_cannot_warn(ctx, condition) && expr_cannot_warn(ctx, then_expr)

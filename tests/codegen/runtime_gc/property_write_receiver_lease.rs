@@ -89,3 +89,22 @@ echo "ok\n";
 "#;
     check_write_lease(source, "H: A non-numeric value encountered\nNULL\nok\n");
 }
+
+/// Reading a variable that may be undefined warns, so the write must keep its receiver leased.
+#[test]
+fn test_property_write_receiver_lease_undefined_variable_read() {
+    let source = r#"<?php
+set_error_handler(function ($no, $msg) { global $o; $o = null; $x = []; for ($i=0;$i<6;$i++) $x[] = str_repeat("J", 40); $GLOBALS['keep'][] = $x; echo "H: ", $msg, "\n"; return true; });
+function f() {
+    global $o;
+    $o = new stdClass; $o->p = str_repeat("p", 40);
+    if ($GLOBALS['argc'] > 5) { $v = 1; }
+    $o->q = $v;
+}
+f();
+var_dump($o);
+restore_error_handler();
+echo "ok\n";
+"#;
+    check_write_lease(source, "H: Undefined variable $v\nNULL\nok\n");
+}
