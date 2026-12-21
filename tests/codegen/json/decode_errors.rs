@@ -416,3 +416,21 @@ fn test_json_decode_empty_container_at_depth_limit_location() {
         "1|Maximum stack depth exceeded near location 1:1\n1|Maximum stack depth exceeded near location 1:1\n0"
     );
 }
+
+/// Regression (M4): php's parser stack caps nesting at 4998 arrays or 2499 objects even when
+/// `$depth` is huge, answering a syntax error; a deeper document must never overflow the native
+/// stack (it used to crash the worker at ~20000 levels), and must decode in bounded time.
+#[test]
+fn test_json_decode_huge_depth_follows_php_parser_stack_limit() {
+    let out = compile_and_run(
+        r#"<?php
+            foreach ([[4998, "[", "]"], [4999, "[", "]"], [100000, "[", "]"],
+                      [2499, '{"a":', "}"], [2500, '{"a":', "}"]] as [$n, $open, $close]) {
+                $s = str_repeat($open, $n) . ($close === "}" ? "1" : "") . str_repeat($close, $n);
+                json_decode($s, true, 100000000);
+                echo $n, ":", json_last_error(), "|";
+            }
+        "#,
+    );
+    assert_eq!(out, "4998:0|4999:4|100000:4|2499:0|2500:4|");
+}
