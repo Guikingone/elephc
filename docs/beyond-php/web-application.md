@@ -242,6 +242,32 @@ answer every client with the bootstrap's request, so elephc derives the rule fro
   method is called. Constructors of such handlers are expected to be cheap.
 - A site with no request-dependent argument, or with named or spread arguments, is left alone:
   the object built at bootstrap serves every request.
+- A runtime that caches the request in application-scoped storage (`$this->request ??= ...`, a
+  static property, a `static` variable) would hand the next request the previous one. The slots
+  written from a request-dependent value on the rebuild path are reset before the arguments are
+  re-evaluated: a property with a default returns to it, an untyped one to `null`, a typed one
+  without a default (readonly included) is emptied back to uninitialized and the old value is
+  released, so its destructor runs once. Only the generated factory may empty a readonly
+  property; a user's `unset()` of an initialised one still throws, as in php.
+
+#### The freshness check of debug builds
+
+A compiler built with debug assertions (the one the test suite uses) also checks that every
+request-dependent argument is a new object for each request. If an argument evaluates to the
+very object an earlier request, or the bootstrap, was served, the request fails with:
+
+```
+web handler: argument #2 of `App\Runner` is the very object an earlier request was served:
+the request-derived value is cached where the per-request reset does not reach
+```
+
+Read it as: argument number 2 (counting from 1) of the constructor call of that class was
+cached somewhere the reset above cannot see, for instance behind a closure or `call_user_func`
+that the analysis does not follow. Release builds skip the check. It can also fire on an argument
+the analysis only conservatively treats as request-dependent but that really is an
+application-wide singleton (a service locator read through a global, say): then the argument is
+not request state, and the fix is to stop that value reaching a request-dependent source (a
+superglobal read, a call through a variable) in the code the site's argument runs.
 
 ## Failure, shutdown, and recycling
 
