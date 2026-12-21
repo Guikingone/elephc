@@ -215,6 +215,49 @@ eval('ev("pi");');
     assert_eq!(out, "7\n3.141592653589793\n");
 }
 
+/// `eval($source)` of a local assigned once to a literal (a string or a nowdoc) compiles inline,
+/// at the program level and inside a function, with no interpreter linked.
+#[test]
+fn test_eval_of_a_single_assignment_literal_local_compiles_without_the_interpreter() {
+    let out = compile_and_run(
+        r#"<?php
+$code = <<<'PHPCODE'
+echo "top:", 1 + 2, "\n";
+PHPCODE;
+eval($code);
+function inside(): int {
+    $source = 'return 40 + 2;';
+    $v = eval($source);
+    return $v;
+}
+echo inside(), "\n";
+"#,
+    );
+    assert_eq!(out, "top:3\n42\n");
+}
+
+/// A local that is assigned twice, or touched by anything but its assignment and `eval`, is not
+/// proven constant: such an `eval($var)` is not inlined and, without the interpreter, refuses.
+#[test]
+fn test_eval_of_a_reassigned_local_still_needs_the_interpreter() {
+    let refused = std::panic::catch_unwind(|| {
+        compile_and_run(
+            r#"<?php
+$code = 'echo 1;';
+if ($argc > 5) { $code = 'echo 2;'; }
+eval($code);
+"#,
+        )
+    });
+    let payload = refused.expect_err("an eval of a reassigned local must not compile without the interpreter");
+    let err = payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
+        .unwrap_or_default();
+    assert!(err.contains("interpreter"), "{err}");
+}
+
 /// Emits the optimized EIR module text of `source`.
 fn emitted_ir(source: &str) -> String {
     let dir = make_cli_test_dir("elephc_callable_param_merge_ir");
