@@ -590,16 +590,12 @@ fn eval_reflection_owner_object_silently(
 /// Returns the class scope that reaches a class-metadata owner's `__constants`,
 /// `__default_properties` and `__default_error` slots.
 ///
-/// `ReflectionObject` and `ReflectionEnum` redeclare every `ReflectionClass` slot, so each of
-/// their objects carries two same-named private slots: the parent's, hidden, and their own,
-/// which their compiled getters read. The eval property writer picks the slot by scope, so the
-/// write must come from the object's own class; the parent's scope lands in the hidden slot.
-fn eval_reflection_class_owner_scope(owner_kind: u64) -> &'static str {
-    match owner_kind {
-        EVAL_REFLECTION_OWNER_OBJECT => "ReflectionObject",
-        EVAL_REFLECTION_OWNER_ENUM => "ReflectionEnum",
-        _ => "ReflectionClass",
-    }
+/// `ReflectionObject` and `ReflectionEnum` inherit every `ReflectionClass` slot (their compiled
+/// getters are the inherited `ReflectionClass` bodies, emitted once), so each object carries ONE
+/// private slot of each name, declared by `ReflectionClass`: the write comes from that scope for
+/// every owner kind.
+fn eval_reflection_class_owner_scope(_owner_kind: u64) -> &'static str {
+    "ReflectionClass"
 }
 
 /// Stores the constant map the compiled `getConstants()` getter reads from a class reflector's

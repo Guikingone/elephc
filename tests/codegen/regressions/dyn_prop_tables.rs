@@ -2105,4 +2105,21 @@ fn test_dynamic_new_size_and_data_only_internal_class_names() {
 }
 
 /// Upper bound, in asm lines, of the five-line dynamic-new program.
-const SIZE_LIMIT_LINES: usize = 1_800_000;
+const SIZE_LIMIT_LINES: usize = 1_600_000;
+
+/// `ReflectionObject` and `ReflectionEnum` inherit the `ReflectionClass` method bodies instead of
+/// carrying copies; their own getters, enum accessors and instantiation refusal must still work.
+/// Expected output taken from `php -n` 8.5.10.
+#[test]
+fn test_reflection_object_and_enum_share_reflection_class_bodies() {
+    let out = compile_and_run(
+        r#"<?php
+enum E: string { case A = 'a'; }
+class K { public $p = 1; }
+$o = new ReflectionObject(new K); echo $o->getName(), count($o->getProperties()), "\n";
+$e = new ReflectionEnum('E'); echo $e->getName(), count($e->getCases()), $e->isBacked() ? 'b' : 'n', count($e->getMethods()) > 0 ? 'm' : '', "\n";
+try { $e->newInstance(); } catch (Error $x) { echo $x->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, "K1\nE1bm\nCannot instantiate enum E\n");
+}
