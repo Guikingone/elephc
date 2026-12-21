@@ -2319,3 +2319,22 @@ echo json_encode($a->table), json_encode($b->table), json_encode($a->keyed), jso
     );
     assert_eq!(out, "[10,11][20,21]{\"k\":10}{\"k\":20}\n");
 }
+
+/// The runtime constructor descriptor of `new $c(...)` lives on the caller's frame and borrows the
+/// object under construction: a constructor that throws, one that runs and the destructor order
+/// all match php, and no block is left behind (the descriptor used to be a heap block whose
+/// release also dropped a second reference to the object).
+#[test]
+fn test_dynamic_new_frame_descriptor_matches_php_and_leaks_nothing() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class A { public function __construct(public int $a = 0) { if ($a < 0) throw new Exception("neg"); } public function __destruct() { echo "d"; } }
+$c = 'A';
+for ($i = -2; $i < 3; $i++) { try { $o = new $c($i); echo "ok$i "; } catch (Exception $e) { echo "ex$i "; } }
+echo "\n";
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "ex-2 ex-1 ok0 dok1 dok2 \nd");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

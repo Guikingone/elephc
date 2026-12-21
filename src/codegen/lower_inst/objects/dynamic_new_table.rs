@@ -752,19 +752,18 @@ fn emit_table_constructor_call(
     let receiver_ty = PhpType::Object(String::new());
     let result_reg = abi::int_result_reg(ctx.emitter).to_string();
     let descriptor_reg = abi::nested_call_reg(ctx.emitter).to_string();
-    let total_bytes = callable_descriptor::CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET + 16;
-    abi::emit_load_temporary_stack_slot(ctx.emitter, &result_reg, object_stack_offset);
-    abi::emit_incref_if_refcounted(ctx.emitter, &receiver_ty);
-    abi::emit_push_reg(ctx.emitter, &result_reg);
-    abi::emit_load_int_immediate(ctx.emitter, &result_reg, total_bytes as i64);
-    abi::emit_call_label(ctx.emitter, "__rt_heap_alloc");
-    ctx.emitter
-        .instruction(&format!("mov {}, {}", descriptor_reg, result_reg)); // preserve the runtime constructor descriptor while copying its header
+    // The runtime descriptor never outlives the call: it lives on the caller's frame, borrows the
+    // receiver the unconstructed-object guard already owns (no retain, no release), and is passed
+    // to the borrowing invoker entry, so the call costs no heap allocation, no descriptor release
+    // and no extra receiver reference count.
+    let total_bytes = (callable_descriptor::CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET + 16 + 15) & !15;
+    abi::emit_reserve_temporary_stack(ctx.emitter, total_bytes);
+    abi::emit_temporary_stack_address(ctx.emitter, &descriptor_reg, 0);
     let source_reg = abi::symbol_scratch_reg(ctx.emitter).to_string();
-    abi::emit_load_temporary_stack_slot(ctx.emitter, &source_reg, record_stack_offset + 16);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, &source_reg, record_stack_offset + total_bytes);
     abi::emit_load_from_address(ctx.emitter, &source_reg, &source_reg, 24);
     callable_descriptor::emit_copy_descriptor_template_to_runtime(ctx.emitter, &descriptor_reg, &source_reg);
-    abi::emit_pop_reg(ctx.emitter, &result_reg);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, &result_reg, object_stack_offset + total_bytes);
     callable_descriptor::emit_store_current_result_to_runtime_capture(
         ctx.emitter,
         &descriptor_reg,
@@ -776,9 +775,10 @@ fn emit_table_constructor_call(
         &descriptor_reg,
         arg_container,
         "dynamic_constructor",
-        true,
+        false,
         true,
     )?;
+    abi::emit_release_temporary_stack(ctx.emitter, total_bytes);
     abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
     Ok(())
 }
