@@ -203,6 +203,7 @@ fn emit_throw(emitter: &mut Emitter) {
     if emitter.target.arch == Arch::X86_64 {
         emitter.instruction("xor ecx, ecx");                                    // no left pin to release
         emitter.instruction("xor r8d, r8d");                                    // no right pin to release
+        emitter.instruction("jmp __rt_throw_unsupported_operands_pinned");      // a label owned by a global is never entered by fallthrough
         emitter.label_global("__rt_throw_unsupported_operands_pinned");
         emitter.instruction("push rbp");                                        // keep the stack 16-byte aligned for the nested calls
         emitter.instruction("mov rbp, rsp");                                    // establish a stable helper frame pointer
@@ -258,6 +259,7 @@ fn emit_throw(emitter: &mut Emitter) {
     }
     emitter.instruction("mov x4, xzr");                                         // no left pin to release
     emitter.instruction("mov x5, xzr");                                         // no right pin to release
+    emitter.instruction("b __rt_throw_unsupported_operands_pinned");            // a label owned by a global is never entered by fallthrough
     emitter.label_global("__rt_throw_unsupported_operands_pinned");
     emitter.instruction("sub sp, sp, #96");                                     // frame for the boxes, the operator, both type names and the two pins
     emitter.instruction("stp x29, x30, [sp, #80]");                             // save frame pointer and return address
@@ -310,9 +312,11 @@ fn emit_by_code(emitter: &mut Emitter) {
     if emitter.target.arch == Arch::X86_64 {
         emitter.instruction("xor ecx, ecx");                                    // no left pin
         emitter.instruction("xor r8d, r8d");                                    // no right pin
+        emitter.instruction("jmp __rt_throw_unsupported_operands_by_code_pinned"); // enter the pinned form
     } else {
         emitter.instruction("mov x4, xzr");                                     // no left pin
         emitter.instruction("mov x5, xzr");                                     // no right pin
+        emitter.instruction("b __rt_throw_unsupported_operands_by_code_pinned"); // enter the pinned form
     }
     emitter.label_global(pinned_entry);
     let x86 = emitter.target.arch == Arch::X86_64;
