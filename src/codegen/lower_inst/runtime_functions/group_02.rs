@@ -140,7 +140,10 @@ pub(super) fn lower(
             crate::codegen::lower_inst::builtins::io::lower_basename(ctx, inst)
         }),
         RuntimeFnId::Chdir => Some({
+            {
+            super::mark_request_state_dirty(ctx, 1);
             crate::codegen::lower_inst::builtins::io::lower_chdir(ctx, inst)
+        }
         }),
         RuntimeFnId::Chgrp => Some({
             crate::codegen::lower_inst::builtins::io::lower_chgrp(ctx, inst)

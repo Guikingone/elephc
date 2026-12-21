@@ -1154,6 +1154,11 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_json_error_scan_bytes", 8, target));
     // Set only when bytes leave the output-buffering stack for the real response sink.
     out.push_str(&comm_directive("_headers_sent", 8, target));
+    // Application-worker request state: the boot snapshot flag, the dirty bits the process-level
+    // setters (`chdir`, `umask`, ...) raise, and the boot `error_reporting` mask.
+    out.push_str(&comm_directive("_web_ctx_snapshotted", 8, target));
+    out.push_str(&comm_directive("_web_ctx_dirty", 8, target));
+    out.push_str(&comm_directive("_web_boot_error_reporting", 8, target));
     // Where the first real output byte was produced (php's "output started at FILE:LINE"),
     // recorded once by `__rt_note_output_start`; read by `headers_sent()` and the late-header
     // warnings. A zero line means no site was published.

@@ -577,3 +577,6 @@ Elephc\Web\Worker::register(new Application());
         assert_eq!(body(&addr, "/"), "4:4:[]:{\"http\":{\"x\":1}}");
     }
 }
+
+#[path = "application_request_state.rs"]
+mod request_state;

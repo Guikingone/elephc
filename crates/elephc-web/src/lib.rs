@@ -13,6 +13,7 @@
 //! - Every handler-owning process executes PHP serially, so request/response
 //!   data lives in process statics without cross-thread mutation.
 
+mod ctx_state;
 mod files_tree;
 mod forwarded;
 mod handler_broker;
@@ -43,6 +44,7 @@ pub use input::{
 // Re-exported so the compiled `--web` runtime's `__rt_stdout_write` capture
 // branch links against the real per-request output sink (defined in
 // `request_state`), which replaced the Phase-1 no-op stub.
+pub use ctx_state::elephc_web_ctx_restore;
 pub use request_state::{elephc_web_expose_php, elephc_web_write};
 
 // Re-exported so the compiled `--web` web prelude can link against all
