@@ -31,6 +31,15 @@ pub(super) fn datetime_date_malformed_message() -> crate::parser::ast::ClassMeth
     let var = e_var;
     let call = |name: &str, args: Vec<crate::parser::ast::Expr>| e_call(name, args);
     let body = vec![
+        // The bridge reproduces php's exact message (position, character and reason); the
+        // classification below only backs failures the date grammar itself accepts.
+        s_assign("message", call("__elephc_strtotime_error", vec![var("datetime")])),
+        s_if(
+            e_binop(var("message"), BinOp::StrictNotEq, e_str("")),
+            vec![s_return(var("message"))],
+            vec![],
+            None,
+        ),
         s_assign(
             "message",
             e_concat_all(vec![

@@ -748,6 +748,9 @@ fn emit_strtotime_marshal(
     ensure_arg_count_between(inst, name, 1, 2)?;
     let datetime = expect_operand(inst, 0)?;
     let base = inst.operands.get(1).copied();
+    // Publish the bridge entries before any argument register is materialized: the stores
+    // clobber scratch registers only.
+    crate::codegen::strtotime_bridge::publish_elephc_strtotime_function_pointers(ctx.emitter);
     load_date_string_arg(ctx, datetime, name)?;
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
@@ -769,6 +772,23 @@ fn emit_strtotime_marshal(
     }
     abi::emit_call_label(ctx.emitter, "__rt_strtotime");
     Ok(())
+}
+
+/// Lowers the internal `__elephc_strtotime_error(datetime)` builtin.
+///
+/// Returns php's `Failed to parse time string (...) at position N (c): message` text for the first
+/// parse error of the string, or `""` when it parses. The `__rt_strtotime_error` helper calls the
+/// elephc-tz bridge and copies its thread-local C message into an owned string.
+pub(crate) fn lower_elephc_strtotime_error(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    super::ensure_arg_count(inst, "__elephc_strtotime_error", 1)?;
+    let datetime = expect_operand(inst, 0)?;
+    crate::codegen::strtotime_bridge::publish_elephc_strtotime_function_pointers(ctx.emitter);
+    load_date_string_arg(ctx, datetime, "__elephc_strtotime_error")?;
+    abi::emit_call_label(ctx.emitter, "__rt_strtotime_error");
+    store_if_result(ctx, inst)
 }
 
 /// Maps a failed `__rt_strtotime` parse (success flag clear) to `-1` in the integer result.

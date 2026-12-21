@@ -311,12 +311,15 @@ pub(super) fn make_add_sub(name: &str, mutable: bool, is_add: bool) -> ClassMeth
 pub(super) const MODIFY_PREAMBLE_SRC: &str = r#"<?php
 $__md = DateTime::__elephc_extract_modify_micros($modifier);
 $__rest = DateTime::__elephc_strip_modify_micros($modifier);
+if (trim($modifier) === "") {
+    throw new DateMalformedStringException("DateTime::modify(): " . DateTime::__elephc_date_malformed_message($modifier));
+}
 if ($__rest === "") {
     $__ts = $this->timestamp;
 } else {
     $__ts = strtotime($__rest, $this->timestamp);
     if ($__ts === false) {
-        throw new DateMalformedStringException("Failed to parse time string (" . $modifier . ")");
+        throw new DateMalformedStringException("DateTime::modify(): " . DateTime::__elephc_date_malformed_message($modifier));
     }
 }
 $__micro = $this->microsecond + $__md;
@@ -335,7 +338,7 @@ pub(super) fn make_modify(mutable: bool) -> ClassMethod {
     // small): pull any `<±N> microsecond[s]|usec[s]` clauses out of the modifier,
     // strtotime() the remainder, then apply the microsecond delta with a carry into
     // the whole-second timestamp. result_tail_micro emits the new instant.
-    let mut body = super::bodies::modify_preamble();
+    let mut body = super::bodies::modify_preamble(if mutable { "DateTime" } else { "DateTimeImmutable" });
     body.extend(result_tail_micro(
         Expr::new(ExprKind::Variable("__ts".to_string()), dummy()),
         Some(Expr::new(ExprKind::Variable("__micro".to_string()), dummy())),

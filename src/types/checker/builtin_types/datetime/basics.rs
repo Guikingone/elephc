@@ -224,36 +224,11 @@ if ($__sec !== 0) {
 return [$__rest, $__sign . $__zt, 0, 0, ""];
 "#;
 
-/// PHP source for `DateTime::__elephc_strtotime($s, $base)`: `strtotime()` plus the
-/// `first|last day of <date>` phrases the native parser only knows with a `this|next|last|previous
-/// month` modifier (`last day of february 2021`): the date is parsed from the first of the base month
-/// and the day is then forced, keeping the time of day, as php does.
+/// PHP source for `DateTime::__elephc_strtotime($s, $base)`: plain `strtotime()`, since the runtime
+/// parser (a port of timelib, see `elephc-tz`) accepts every `first|last day of <date>` phrase.
 #[cfg(test)]
 pub(super) const STRTOTIME_SRC: &str = r#"<?php
-$__l = strtolower(trim($s));
-$__first = strncmp($__l, "first day of ", 13) === 0;
-$__last = strncmp($__l, "last day of ", 12) === 0;
-if (!$__first && !$__last) {
-    return strtotime($s, $base);
-}
-$__rest = trim(substr($__l, $__first ? 13 : 12));
-$__parts = explode(" ", $__rest);
-if (count($__parts) >= 2 && $__parts[1] === "month" && ($__parts[0] === "this" || $__parts[0] === "next" || $__parts[0] === "last" || $__parts[0] === "previous")) {
-    return strtotime($s, $base);
-}
-$__b1 = mktime(intval(date("G", $base)), intval(date("i", $base)), intval(date("s", $base)), intval(date("n", $base)), 1, intval(date("Y", $base)));
-$__t = strtotime($__rest, $__b1);
-if ($__t === false) {
-    $__t = strtotime("1 " . $__rest, $__b1);
-}
-if ($__t === false) {
-    return false;
-}
-$__d = 1;
-if ($__last) {
-    $__d = intval(date("t", $__t));
-}
-return mktime(intval(date("G", $__t)), intval(date("i", $__t)), intval(date("s", $__t)), intval(date("n", $__t)), $__d, intval(date("Y", $__t)));
+return strtotime($s, $base);
 "#;
 
 /// `DateTime`/`DateTimeImmutable::__construct(string $datetime = "now", ?DateTimeZone $timezone = null)`

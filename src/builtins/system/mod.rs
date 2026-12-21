@@ -82,6 +82,7 @@ pub mod __elephc_preg_compile;
 pub mod __elephc_preg_free;
 pub mod __elephc_preg_match_compiled;
 pub mod __elephc_simplexml_warning;
+pub mod __elephc_strtotime_error;
 pub mod __elephc_strtotime_raw;
 pub mod __elephc_tokenizer_error_location;
 pub mod assert;

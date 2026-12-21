@@ -487,59 +487,10 @@ pub(super) fn split_zone() -> Vec<Stmt> {
     ]
 }
 
-/// Reproduces `STRTOTIME_SRC`.
+/// Reproduces `STRTOTIME_SRC`: the plain `strtotime()` call, now that the runtime parser knows
+/// php's whole grammar (`first|last day of <date>` included).
 pub(super) fn strtotime_helper() -> Vec<Stmt> {
-    vec![
-            s_assign("__l", e_call("strtolower", vec![e_call("trim", vec![e_var("s")])])),
-            s_assign("__first", e_binop(e_call("strncmp", vec![e_var("__l"), e_str("first day of "), e_int(13)]), BinOp::StrictEq, e_int(0))),
-            s_assign("__last", e_binop(e_call("strncmp", vec![e_var("__l"), e_str("last day of "), e_int(12)]), BinOp::StrictEq, e_int(0))),
-            s_if(
-                e_binop(e_not(e_var("__first")), BinOp::And, e_not(e_var("__last"))),
-                vec![
-                    s_return(e_call("strtotime", vec![e_var("s"), e_var("base")])),
-                ],
-                vec![],
-                None,
-            ),
-            s_assign("__rest", e_call("trim", vec![e_call("substr", vec![e_var("__l"), e_ternary(e_var("__first"), e_int(13), e_int(12))])])),
-            s_assign("__parts", e_call("explode", vec![e_str(" "), e_var("__rest")])),
-            s_if(
-                e_binop(e_binop(e_binop(e_call("count", vec![e_var("__parts")]), BinOp::GtEq, e_int(2)), BinOp::And, e_binop(e_index(e_var("__parts"), e_int(1)), BinOp::StrictEq, e_str("month"))), BinOp::And, e_binop(e_binop(e_binop(e_binop(e_index(e_var("__parts"), e_int(0)), BinOp::StrictEq, e_str("this")), BinOp::Or, e_binop(e_index(e_var("__parts"), e_int(0)), BinOp::StrictEq, e_str("next"))), BinOp::Or, e_binop(e_index(e_var("__parts"), e_int(0)), BinOp::StrictEq, e_str("last"))), BinOp::Or, e_binop(e_index(e_var("__parts"), e_int(0)), BinOp::StrictEq, e_str("previous")))),
-                vec![
-                    s_return(e_call("strtotime", vec![e_var("s"), e_var("base")])),
-                ],
-                vec![],
-                None,
-            ),
-            s_assign("__b1", e_call("mktime", vec![e_call("intval", vec![e_call("date", vec![e_str("G"), e_var("base")])]), e_call("intval", vec![e_call("date", vec![e_str("i"), e_var("base")])]), e_call("intval", vec![e_call("date", vec![e_str("s"), e_var("base")])]), e_call("intval", vec![e_call("date", vec![e_str("n"), e_var("base")])]), e_int(1), e_call("intval", vec![e_call("date", vec![e_str("Y"), e_var("base")])])])),
-            s_assign("__t", e_call("strtotime", vec![e_var("__rest"), e_var("__b1")])),
-            s_if(
-                e_binop(e_var("__t"), BinOp::StrictEq, e_bool(false)),
-                vec![
-                    s_assign("__t", e_call("strtotime", vec![e_binop(e_str("1 "), BinOp::Concat, e_var("__rest")), e_var("__b1")])),
-                ],
-                vec![],
-                None,
-            ),
-            s_if(
-                e_binop(e_var("__t"), BinOp::StrictEq, e_bool(false)),
-                vec![
-                    s_return(e_bool(false)),
-                ],
-                vec![],
-                None,
-            ),
-            s_assign("__d", e_int(1)),
-            s_if(
-                e_var("__last"),
-                vec![
-                    s_assign("__d", e_call("intval", vec![e_call("date", vec![e_str("t"), e_var("__t")])])),
-                ],
-                vec![],
-                None,
-            ),
-            s_return(e_call("mktime", vec![e_call("intval", vec![e_call("date", vec![e_str("G"), e_var("__t")])]), e_call("intval", vec![e_call("date", vec![e_str("i"), e_var("__t")])]), e_call("intval", vec![e_call("date", vec![e_str("s"), e_var("__t")])]), e_call("intval", vec![e_call("date", vec![e_str("n"), e_var("__t")])]), e_var("__d"), e_call("intval", vec![e_call("date", vec![e_str("Y"), e_var("__t")])])])),
-    ]
+    vec![s_return(e_call("strtotime", vec![e_var("s"), e_var("base")]))]
 }
 
 
@@ -621,7 +572,7 @@ pub(super) fn restore_timezone(
                     e_binop(e_var("__ts"), BinOp::StrictEq, e_bool(false)),
                     vec![
                         s_expr(e_call("date_default_timezone_set", vec![e_var("saved")])),
-                        s_throw(e_new("DateMalformedStringException", vec![e_binop(e_binop(e_str("Failed to parse time string ("), BinOp::Concat, e_var(datetime_var)), BinOp::Concat, e_str(")"))])),
+                        s_throw(e_new("DateMalformedStringException", vec![e_static_call("DateTime", "__elephc_date_malformed_message", vec![e_var(datetime_var)])])),
                     ],
                     vec![],
                     None,
@@ -710,15 +661,7 @@ pub(super) fn restore_offset(datetime_var: &str, zone_var: &str) -> Vec<Stmt> {
             invalid_offset,
             vec![s_throw(e_new(
                 "DateMalformedStringException",
-                vec![e_binop(
-                    e_binop(
-                        e_str("Failed to parse time string ("),
-                        BinOp::Concat,
-                        e_var(datetime_var),
-                    ),
-                    BinOp::Concat,
-                    e_str(")"),
-                )],
+                vec![e_static_call("DateTime", "__elephc_date_malformed_message", vec![e_var(datetime_var)])],
             ))],
             Vec::new(),
             None,
@@ -745,15 +688,7 @@ pub(super) fn restore_offset(datetime_var: &str, zone_var: &str) -> Vec<Stmt> {
             e_binop(e_var("__ts"), BinOp::StrictEq, e_bool(false)),
             vec![s_throw(e_new(
                 "DateMalformedStringException",
-                vec![e_binop(
-                    e_binop(
-                        e_str("Failed to parse time string ("),
-                        BinOp::Concat,
-                        e_var(datetime_var),
-                    ),
-                    BinOp::Concat,
-                    e_str(")"),
-                )],
+                vec![e_static_call("DateTime", "__elephc_date_malformed_message", vec![e_var(datetime_var)])],
             ))],
             vec![],
             None,
@@ -1343,15 +1278,7 @@ pub(super) fn restore_abbreviation(datetime_var: &str, zone_var: &str) -> Vec<St
             e_binop(e_var("__ts"), BinOp::StrictEq, e_bool(false)),
             vec![s_throw(e_new(
                 "DateMalformedStringException",
-                vec![e_binop(
-                    e_binop(
-                        e_str("Failed to parse time string ("),
-                        BinOp::Concat,
-                        e_var(datetime_var),
-                    ),
-                    BinOp::Concat,
-                    e_str(")"),
-                )],
+                vec![e_static_call("DateTime", "__elephc_date_malformed_message", vec![e_var(datetime_var)])],
             ))],
             Vec::new(),
             None,
@@ -5257,10 +5184,18 @@ pub(super) fn create_from_format(class_name: &str) -> Vec<Stmt> {
 }
 
 /// Reproduces `MODIFY_PREAMBLE_SRC` — the parsed preamble of `modify()`, to which `result_tail_micro` is appended by the caller.
-pub(super) fn modify_preamble() -> Vec<Stmt> {
+pub(super) fn modify_preamble(class_label: &str) -> Vec<Stmt> {
     vec![
         s_assign("__md", e_static_call("DateTime", "__elephc_extract_modify_micros", vec![e_var("modifier")])),
         s_assign("__rest", e_static_call("DateTime", "__elephc_strip_modify_micros", vec![e_var("modifier")])),
+        // php rejects a blank modifier ("Empty string"); a modifier made only of microsecond
+        // clauses strips to "" too but is valid, so test the original text.
+        s_if(
+            e_binop(e_call("trim", vec![e_var("modifier")]), BinOp::StrictEq, e_str("")),
+            vec![s_throw(e_new("DateMalformedStringException", vec![e_binop(e_str(&format!("{class_label}::modify(): ")), BinOp::Concat, e_static_call("DateTime", "__elephc_date_malformed_message", vec![e_var("modifier")]))]))],
+            vec![],
+            None,
+        ),
         s_if(
             e_binop(e_var("__rest"), BinOp::StrictEq, e_str("")),
             vec![
@@ -5272,7 +5207,7 @@ pub(super) fn modify_preamble() -> Vec<Stmt> {
             s_if(
                 e_binop(e_var("__ts"), BinOp::StrictEq, e_bool(false)),
                 vec![
-                    s_throw(e_new("DateMalformedStringException", vec![e_binop(e_binop(e_str("Failed to parse time string ("), BinOp::Concat, e_var("modifier")), BinOp::Concat, e_str(")"))])),
+                    s_throw(e_new("DateMalformedStringException", vec![e_binop(e_str(&format!("{class_label}::modify(): ")), BinOp::Concat, e_static_call("DateTime", "__elephc_date_malformed_message", vec![e_var("modifier")]))])),
                 ],
                 vec![],
                 None,

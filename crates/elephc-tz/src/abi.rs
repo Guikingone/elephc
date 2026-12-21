@@ -211,7 +211,11 @@ pub unsafe extern "C" fn elephc_strtotime(
             *out = ts;
             1
         }
-        _ => 0,
+        _ => {
+            // The runtime trampoline hands this sentinel back for a false result.
+            *out = i64::MIN;
+            0
+        }
     }
 }
 
@@ -340,5 +344,33 @@ mod tests {
         let a_line = lines.iter().find(|l| l.starts_with("a\t")).expect("abbr 'a'");
         assert!(a_line.contains(":NULL"), "null id must use the NULL marker: {a_line}");
         assert!(!a_line.ends_with(':'), "no trailing empty field: {a_line}");
+    }
+
+    /// The strtotime C ABI reports success through its flag, writes the `i64::MIN` sentinel on a
+    /// parse failure, and keeps each thread's diagnostic string in that thread's own cell.
+    #[test]
+    fn strtotime_abi_flag_sentinel_and_thread_local_error() {
+        let mut out = 7_i64;
+        let ok = unsafe { elephc_strtotime(b"@86400".as_ptr(), 6, 0, 0, &mut out) };
+        assert_eq!((ok, out), (1, 86_400));
+        let bad = unsafe { elephc_strtotime(b"foo bar".as_ptr(), 7, 0, 0, &mut out) };
+        assert_eq!((bad, out), (0, i64::MIN));
+        let handles: Vec<_> = (0..4)
+            .map(|i| {
+                std::thread::spawn(move || {
+                    let text = format!("zzz{i}");
+                    for _ in 0..200 {
+                        let ptr = unsafe { elephc_strtotime_error(text.as_ptr(), text.len()) };
+                        let got = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().unwrap();
+                        assert!(got.starts_with(&format!("Failed to parse time string ({text})")), "{got}");
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let ptr = unsafe { elephc_strtotime_error(b"now".as_ptr(), 3) };
+        assert_eq!(unsafe { std::ffi::CStr::from_ptr(ptr) }.to_bytes(), b"");
     }
 }

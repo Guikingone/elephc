@@ -1006,6 +1006,8 @@ pub enum RuntimeFnId {
     ElephcGmmktimeRaw,
     ElephcMktimeRaw,
     ElephcStrtotimeRaw,
+    /// INTERNAL: php's `Failed to parse time string (...)` diagnostic for a date string.
+    ElephcStrtotimeError,
     ElephcDisplayErrorsSet,
     ElephcLastErrorInt,
     /// INTERNAL: native descriptor behind a stream resource (`proc_open()` prelude).
@@ -2741,7 +2743,10 @@ impl RuntimeFnId {
             RuntimeFnId::MtRand
             | RuntimeFnId::Rand
             | RuntimeFnId::Shuffle
-            | RuntimeFnId::StrShuffle => MonitoringPolicy::GenericTiming,
+            | RuntimeFnId::StrShuffle
+            | RuntimeFnId::Strtotime
+            | RuntimeFnId::ElephcStrtotimeRaw
+            | RuntimeFnId::ElephcStrtotimeError => MonitoringPolicy::GenericTiming,
             RuntimeFnId::MbSendMail => MonitoringPolicy::Io {
                 kind: IoKind::Network,
                 wait: WaitPolicy::Measured,
@@ -2958,6 +2963,10 @@ impl RuntimeFnId {
             | RuntimeFnId::Rand
             | RuntimeFnId::Shuffle
             | RuntimeFnId::StrShuffle => &[BuiltinRequirement::Bridge("elephc_random")],
+            // `strtotime` and its diagnostic run php's date grammar, ported to Rust in elephc-tz.
+            RuntimeFnId::Strtotime
+            | RuntimeFnId::ElephcStrtotimeRaw
+            | RuntimeFnId::ElephcStrtotimeError => &[BuiltinRequirement::Bridge("elephc_tz")],
             RuntimeFnId::ElephcPharBzip2Archive => &[BuiltinRequirement::Bridge("elephc_phar")],
             RuntimeFnId::ElephcPharDecompressArchive => &[BuiltinRequirement::Bridge("elephc_phar")],
             RuntimeFnId::ElephcPharGetFileMetadata => &[BuiltinRequirement::Bridge("elephc_phar")],
@@ -4253,6 +4262,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::Range
                 | RuntimeFnId::StrSplit
                 | RuntimeFnId::Strtotime
+                | RuntimeFnId::ElephcStrtotimeError
                 // Every `str_word_count()` shape allocates its own result: format 0 is a plain
                 // integer, format 1 pushes persisted copies into a brand-new indexed array, and
                 // format 2 persists each word before inserting it into a brand-new hash. Nothing
@@ -5140,6 +5150,7 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcGmmktimeRaw => "__elephc_gmmktime_raw",
             RuntimeFnId::ElephcMktimeRaw => "__elephc_mktime_raw",
             RuntimeFnId::ElephcStrtotimeRaw => "__elephc_strtotime_raw",
+            RuntimeFnId::ElephcStrtotimeError => "__elephc_strtotime_error",
             RuntimeFnId::ElephcDisplayErrorsSet => "__elephc_display_errors_set",
             RuntimeFnId::ElephcLastErrorInt => "__elephc_last_error_int",
             RuntimeFnId::ElephcStreamFd => "__elephc_stream_fd",
