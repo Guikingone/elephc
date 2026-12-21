@@ -275,20 +275,20 @@ pub fn emit_retire_slot(emitter: &mut Emitter) {
                     abi::emit_load_int_immediate(emitter, "x10", crate::codegen_support::sentinels::NULL_SENTINEL);
                     emitter.instruction("cmp x9, x10");                                // the in-band null container owns nothing
                     emitter.instruction(&format!("b.eq {fast_zero}"));
-                    emitter.instruction("ldr x10, [x9]");                              // the boxed payload's tag
-                    emitter.instruction("cmp x10, #3");                                // int, string, float and bool payloads
-                    emitter.instruction(&format!("b.ls {fast_direct}"));               // cannot run a destructor
-                    emitter.instruction("cmp x10, #8");                                // nor can the canonical null
-                    emitter.instruction(&format!("b.eq {fast_direct}"));
                     abi::emit_symbol_address(emitter, "x10", "_heap_buf");
                     emitter.instruction("add x11, x10, #16");                          // first valid heap payload
                     emitter.instruction("cmp x9, x11");                                // non-heap values need the ordinary boundary
-                    emitter.instruction(&format!("b.lo {slow}"));
+                    emitter.instruction(&format!("b.lo {slow}"));                      // checked BEFORE the tag read: a foreign word must not be dereferenced
                     abi::emit_symbol_address(emitter, "x11", "_heap_off");
                     emitter.instruction("ldr x11, [x11]");                             // current heap bump offset
                     emitter.instruction("add x11, x10, x11");                          // current heap end
                     emitter.instruction("cmp x9, x11");                                // addresses beyond the heap need the boundary
                     emitter.instruction(&format!("b.hs {slow}"));
+                    emitter.instruction("ldr x10, [x9]");                              // the boxed payload's tag
+                    emitter.instruction("cmp x10, #3");                                // int, string, float and bool payloads
+                    emitter.instruction(&format!("b.ls {fast_direct}"));               // cannot run a destructor
+                    emitter.instruction("cmp x10, #8");                                // nor can the canonical null
+                    emitter.instruction(&format!("b.eq {fast_direct}"));
                     emitter.instruction("ldr w10, [x9, #-12]");                        // the boxed cell owner count
                     emitter.instruction("cmp w10, #2");                                // a shared cell cannot run a destructor
                     emitter.instruction(&format!("b.lo {slow}"));
@@ -320,19 +320,19 @@ pub fn emit_retire_slot(emitter: &mut Emitter) {
                     abi::emit_load_int_immediate(emitter, "r10", crate::codegen_support::sentinels::NULL_SENTINEL);
                     emitter.instruction("cmp rax, r10");                               // the in-band null container owns nothing
                     emitter.instruction(&format!("je {fast_zero}"));
+                    abi::emit_symbol_address(emitter, "r9", "_heap_buf");
+                    emitter.instruction("lea r10, [r9 + 16]");                         // first valid heap payload
+                    emitter.instruction("cmp rax, r10");                               // non-heap values need the ordinary boundary
+                    emitter.instruction(&format!("jb {slow}"));                        // checked BEFORE the tag read: a foreign word must not be dereferenced
+                    abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_off", 0);
+                    emitter.instruction("add r10, r9");                                // current heap end
+                    emitter.instruction("cmp rax, r10");                               // addresses beyond the heap need the boundary
+                    emitter.instruction(&format!("jae {slow}"));
                     emitter.instruction("mov r10, QWORD PTR [rax]");                   // the boxed payload's tag
                     emitter.instruction("cmp r10, 3");                                 // int, string, float and bool payloads
                     emitter.instruction(&format!("jbe {fast_direct}"));                // cannot run a destructor
                     emitter.instruction("cmp r10, 8");                                 // nor can the canonical null
                     emitter.instruction(&format!("je {fast_direct}"));
-                    abi::emit_symbol_address(emitter, "r9", "_heap_buf");
-                    emitter.instruction("lea r10, [r9 + 16]");                         // first valid heap payload
-                    emitter.instruction("cmp rax, r10");                               // non-heap values need the ordinary boundary
-                    emitter.instruction(&format!("jb {slow}"));
-                    abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_off", 0);
-                    emitter.instruction("add r10, r9");                                // current heap end
-                    emitter.instruction("cmp rax, r10");                               // addresses beyond the heap need the boundary
-                    emitter.instruction(&format!("jae {slow}"));
                     emitter.instruction("cmp DWORD PTR [rax - 12], 2");                // a shared cell cannot run a destructor
                     emitter.instruction(&format!("jb {slow}"));
                     emitter.instruction("mov r10, QWORD PTR [rax - 8]");               // stamped kind word

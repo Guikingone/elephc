@@ -13,6 +13,8 @@
 #[cfg(test)]
 mod incref_register_tests;
 #[cfg(test)]
+mod incref_saturation_tests;
+#[cfg(test)]
 mod gc_incoming_cache_tests;
 #[cfg(test)]
 mod overwrite_order_tests;

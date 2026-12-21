@@ -26,7 +26,8 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.label_global("__rt_global_ref_cell_incref");
     emitter.instruction("cbz x0, __rt_global_ref_cell_incref_done");            // a missing cell has no ownership share to retain
     emitter.instruction("ldr w9, [x0, #-12]");                                 // load the allocator-header refcount
-    emitter.instruction("add w9, w9, #1");                                     // retain one array-marker share
+    emitter.instruction("adds w9, w9, #1");                                    // retain one array-marker share, carry set on a 32-bit wrap
+    emitter.instruction("csinv w9, w9, wzr, cc");                              // saturate at 0xFFFFFFFF instead of wrapping to zero
     emitter.instruction("str w9, [x0, #-12]");                                 // publish the incremented cell refcount
     emitter.label("__rt_global_ref_cell_incref_done");
     emitter.instruction("ret");                                                // return the unchanged cell pointer in x0
@@ -175,6 +176,7 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("test rax, rax");                                      // a missing cell has no ownership share to retain
     emitter.instruction("jz __rt_global_ref_cell_incref_done");
     emitter.instruction("add DWORD PTR [rax - 12], 1");                        // retain one array-marker share in the allocator header
+    emitter.instruction("sbb DWORD PTR [rax - 12], 0");                        // a wrap to zero set carry: step back so the count saturates at 0xFFFFFFFF
     emitter.label("__rt_global_ref_cell_incref_done");
     emitter.instruction("ret");                                                // return the unchanged cell pointer in rax
 

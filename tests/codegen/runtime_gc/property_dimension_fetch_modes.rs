@@ -24,6 +24,7 @@ fn test_property_dimension_xml_fetch_modes_bundle() {
 
 /// Compiles independent capability variants so XML detection cannot mask the ordinary path.
 fn verify_fetch_modes(xml: bool) {
+    let _eval = with_eval();
     let source = r#"<?php
 set_error_handler(function(int $level, string $message): bool { echo 'unexpected-warning|'; return true; });
 class GuardFetchNull { public ?ArrayObject $items = null; }
