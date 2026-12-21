@@ -2,7 +2,7 @@
 //! Builds static PCRE2 10.47 libraries and the Elephc-owned opaque ABI shim.
 //!
 //! Called from:
-//! - `crate::native_deps::recipe::CuratedRecipes` for PCRE2 recipe revision 18.
+//! - `crate::native_deps::recipe::CuratedRecipes` for PCRE2 recipe revision 19.
 //!
 //! Key details:
 //! - Uses explicit static/PIC/8-bit/Unicode flags and only the two required Make targets.
@@ -117,6 +117,26 @@ mod tests {
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_locale_changed"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_pairs_acquire"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_pairs_release"));
+        // L3: the exit destructor frees what its ARGUMENT names, never `__thread` storage that a
+        // Darwin key destructor may already have released, and frees the handle pool too.
+        let destructor = SHIM_SOURCE
+            .split("static void elephc_pcre2_v1_cache_clear(void *argument) {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("exit destructor");
+        assert!(destructor.contains("(elephc_pcre2_v1_owned *)argument"));
+        assert!(destructor.contains("handle_pool"));
+        assert!(!destructor.contains("elephc_pcre2_v1_tls"));
+        assert!(!destructor.contains("elephc_pcre2_v1_cache_state"));
+        // L4: a lent vector is identified by its header tag, never by the releasing thread's buffer.
+        let release = SHIM_SOURCE
+            .split("void elephc_pcre2_v1_pairs_release(void *pairs) {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("pairs release");
+        assert!(release.contains("ELEPHC_PCRE2_PAIRS_POOLED"));
+        assert!(release.contains("ELEPHC_PCRE2_PAIRS_MALLOCED"));
+        assert!(!release.contains("pairs_buf"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_lookup"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_strip_store"));
         assert!(SHIM_SOURCE.contains("elephc_pcre2_v1_mime_compile"));

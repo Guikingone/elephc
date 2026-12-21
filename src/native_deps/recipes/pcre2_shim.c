@@ -255,21 +255,43 @@ typedef struct elephc_pcre2_v1_strip_slot {
 /* Every per-thread word of the shim lives in ONE thread-local struct. A thread-local access
  * costs a `_tlv_get_addr` call on Darwin, so a call that touches a dozen variables paid a dozen
  * of them; with one struct the compiler resolves the address once per function. */
+/* The heap-resource members of a thread's state: the compiled-pattern cache, the match context
+ * and its JIT stack, the idle-handle pool and the lent offset-pair buffer. They live in ONE
+ * heap block per thread, not in the `__thread` struct, because the thread-exit destructor must
+ * free them from its ARGUMENT: on Darwin a thread's `__thread` block is itself released by a
+ * pthread-key destructor that may run first, leaving this shim's destructor a zeroed block and
+ * the memory leaked. The block is never freed (about 700 bytes per thread that used a preg_*
+ * function), so a pair vector still lent to another thread can always be given back, and a
+ * preg_* call made by a later key destructor finds an empty, valid state instead of a stale one.
+ *
+ * `pairs_tag` and `pairs_owner` sit directly before `pairs_buf`: a lent vector carries a
+ * 16-byte header either way, so pairs_release() identifies what it is handed by its tag, never
+ * by comparing with the releasing thread's own buffer. */
+typedef struct elephc_pcre2_v1_owned {
+    elephc_pcre2_v1_cache cache_state;
+    pcre2_match_context *match_context;
+    pcre2_jit_stack *jit_stack;
+    elephc_pcre2_v1_handle *handle_pool[ELEPHC_PCRE2_HANDLE_POOL];
+    int handle_pool_count;
+    int pairs_busy;                                   /* atomic: released by any thread */
+    uint64_t pairs_tag;                               /* ELEPHC_PCRE2_PAIRS_POOLED */
+    struct elephc_pcre2_v1_owned *pairs_owner;        /* this block */
+    int64_t pairs_buf[ELEPHC_PCRE2_PAIRS_SLOTS * 2];
+} elephc_pcre2_v1_owned;
+
+/* Header tags of a lent offset-pair vector. */
+#define ELEPHC_PCRE2_PAIRS_MALLOCED 0x70616972734d414cULL
+#define ELEPHC_PCRE2_PAIRS_POOLED 0x7061697273504f4cULL
+
 typedef struct elephc_pcre2_v1_tls_state {
-    int elephc_pcre2_v1_pairs_busy;
-    int64_t elephc_pcre2_v1_pairs_buf[ELEPHC_PCRE2_PAIRS_SLOTS * 2];
-    pcre2_match_context *elephc_pcre2_v1_match_context;
-    pcre2_jit_stack *elephc_pcre2_v1_jit_stack;
-    elephc_pcre2_v1_handle *elephc_pcre2_v1_handle_pool[ELEPHC_PCRE2_HANDLE_POOL];
+    elephc_pcre2_v1_owned *elephc_pcre2_v1_owned_block;
     elephc_pcre2_v1_ini_values elephc_pcre2_v1_ini_current;
-    elephc_pcre2_v1_cache elephc_pcre2_v1_cache_state;
     int elephc_pcre2_v1_match_context_ready;
     uint64_t elephc_pcre2_v1_locale_seen;
     int elephc_pcre2_v1_locale_known;
     char elephc_pcre2_v1_locale_name[256];
     elephc_pcre2_v1_strip_slot elephc_pcre2_v1_strip_memo[ELEPHC_PCRE2_STRIP_SLOTS];
     int32_t elephc_pcre2_v1_error;
-    int elephc_pcre2_v1_handle_pool_count;
     int elephc_pcre2_v1_compile_failed;
     int elephc_pcre2_v1_compile_errorcode;
     PCRE2_SIZE elephc_pcre2_v1_compile_erroffset;
@@ -282,14 +304,14 @@ typedef struct elephc_pcre2_v1_tls_state {
 
 static ELEPHC_TLS elephc_pcre2_v1_tls_state elephc_pcre2_v1_tls = { .elephc_pcre2_v1_ini_current = {1, 1000000, 100000}, .elephc_pcre2_v1_locale_seen = UINT64_MAX };
 #define elephc_pcre2_v1_ini_current (elephc_pcre2_v1_tls.elephc_pcre2_v1_ini_current)
-#define elephc_pcre2_v1_cache_state (elephc_pcre2_v1_tls.elephc_pcre2_v1_cache_state)
+#define elephc_pcre2_v1_cache_state (elephc_pcre2_v1_owned_get()->cache_state)
 #define elephc_pcre2_v1_match_context_ready (elephc_pcre2_v1_tls.elephc_pcre2_v1_match_context_ready)
 #define elephc_pcre2_v1_locale_seen (elephc_pcre2_v1_tls.elephc_pcre2_v1_locale_seen)
 #define elephc_pcre2_v1_locale_known (elephc_pcre2_v1_tls.elephc_pcre2_v1_locale_known)
 #define elephc_pcre2_v1_locale_name (elephc_pcre2_v1_tls.elephc_pcre2_v1_locale_name)
 #define elephc_pcre2_v1_strip_memo (elephc_pcre2_v1_tls.elephc_pcre2_v1_strip_memo)
 #define elephc_pcre2_v1_error (elephc_pcre2_v1_tls.elephc_pcre2_v1_error)
-#define elephc_pcre2_v1_handle_pool_count (elephc_pcre2_v1_tls.elephc_pcre2_v1_handle_pool_count)
+#define elephc_pcre2_v1_handle_pool_count (elephc_pcre2_v1_owned_get()->handle_pool_count)
 #define elephc_pcre2_v1_compile_failed (elephc_pcre2_v1_tls.elephc_pcre2_v1_compile_failed)
 #define elephc_pcre2_v1_compile_errorcode (elephc_pcre2_v1_tls.elephc_pcre2_v1_compile_errorcode)
 #define elephc_pcre2_v1_compile_erroffset (elephc_pcre2_v1_tls.elephc_pcre2_v1_compile_erroffset)
@@ -298,15 +320,43 @@ static ELEPHC_TLS elephc_pcre2_v1_tls_state elephc_pcre2_v1_tls = { .elephc_pcre
 #define elephc_pcre2_v1_pending_byte (elephc_pcre2_v1_tls.elephc_pcre2_v1_pending_byte)
 #define elephc_pcre2_v1_failure_kind (elephc_pcre2_v1_tls.elephc_pcre2_v1_failure_kind)
 #define elephc_pcre2_v1_failure_byte (elephc_pcre2_v1_tls.elephc_pcre2_v1_failure_byte)
-#define elephc_pcre2_v1_match_context (elephc_pcre2_v1_tls.elephc_pcre2_v1_match_context)
-#define elephc_pcre2_v1_jit_stack (elephc_pcre2_v1_tls.elephc_pcre2_v1_jit_stack)
-#define elephc_pcre2_v1_handle_pool (elephc_pcre2_v1_tls.elephc_pcre2_v1_handle_pool)
-#define elephc_pcre2_v1_pairs_busy (elephc_pcre2_v1_tls.elephc_pcre2_v1_pairs_busy)
-#define elephc_pcre2_v1_pairs_buf (elephc_pcre2_v1_tls.elephc_pcre2_v1_pairs_buf)
+#define elephc_pcre2_v1_match_context (elephc_pcre2_v1_owned_get()->match_context)
+#define elephc_pcre2_v1_jit_stack (elephc_pcre2_v1_owned_get()->jit_stack)
+#define elephc_pcre2_v1_handle_pool (elephc_pcre2_v1_owned_get()->handle_pool)
 #define elephc_pcre2_v1_jit_enabled (elephc_pcre2_v1_ini_current.jit)
 
 static pthread_key_t elephc_pcre2_v1_exit_key;
 static pthread_once_t elephc_pcre2_v1_exit_once = PTHREAD_ONCE_INIT;
+
+static void elephc_pcre2_v1_cache_clear(void *owned);
+
+static void elephc_pcre2_v1_make_exit_key(void) {
+    (void)pthread_key_create(&elephc_pcre2_v1_exit_key, elephc_pcre2_v1_cache_clear);
+}
+
+/* Builds the calling thread's heap block and registers it as the exit destructor's argument.
+ * Out of memory here is unrecoverable for a regex call, so it aborts like a failed malloc in
+ * libc would. */
+static elephc_pcre2_v1_owned *elephc_pcre2_v1_owned_create(void) {
+    elephc_pcre2_v1_owned *owned = (elephc_pcre2_v1_owned *)calloc(1, sizeof(*owned));
+
+    if (owned == NULL) {
+        abort();
+    }
+    owned->pairs_tag = ELEPHC_PCRE2_PAIRS_POOLED;
+    owned->pairs_owner = owned;
+    elephc_pcre2_v1_tls.elephc_pcre2_v1_owned_block = owned;
+    (void)pthread_once(&elephc_pcre2_v1_exit_once, elephc_pcre2_v1_make_exit_key);
+    (void)pthread_setspecific(elephc_pcre2_v1_exit_key, owned);
+    return owned;
+}
+
+/* The calling thread's heap block, created on first use. */
+static inline elephc_pcre2_v1_owned *elephc_pcre2_v1_owned_get(void) {
+    elephc_pcre2_v1_owned *owned = elephc_pcre2_v1_tls.elephc_pcre2_v1_owned_block;
+
+    return __builtin_expect(owned != NULL, 1) ? owned : elephc_pcre2_v1_owned_create();
+}
 
 /* Drops one reference; the last one frees the compiled code and the key. */
 static void elephc_pcre2_v1_entry_unref(elephc_pcre2_v1_entry *entry) {
@@ -382,28 +432,37 @@ static void elephc_pcre2_v1_cache_touch(elephc_pcre2_v1_cache *cache, elephc_pcr
     cache->head = entry;
 }
 
-/* Frees every entry the thread's cache holds (thread exit); live handles keep theirs alive. */
-static void elephc_pcre2_v1_cache_clear(void *unused) {
-    (void)unused;
-    while (elephc_pcre2_v1_cache_state.tail != NULL) {
-        elephc_pcre2_v1_cache_remove(&elephc_pcre2_v1_cache_state, elephc_pcre2_v1_cache_state.tail);
+/* Thread-exit destructor: frees every resource of the exiting thread's heap block, which is its
+ * ARGUMENT (the `__thread` storage may already be gone). Live handles keep their cache entries
+ * alive through the entry reference count. It touches no thread-local word, and leaves the block
+ * itself allocated and empty (see elephc_pcre2_v1_owned). */
+static void elephc_pcre2_v1_cache_clear(void *argument) {
+    elephc_pcre2_v1_owned *owned = (elephc_pcre2_v1_owned *)argument;
+    int index;
+
+    if (owned == NULL) {
+        return;
     }
-    free(elephc_pcre2_v1_cache_state.buckets);
-    elephc_pcre2_v1_cache_state.buckets = NULL;
-    if (elephc_pcre2_v1_match_context != NULL) {
-        pcre2_match_context_free(elephc_pcre2_v1_match_context);
-        elephc_pcre2_v1_match_context = NULL;
+    while (owned->cache_state.tail != NULL) {
+        elephc_pcre2_v1_cache_remove(&owned->cache_state, owned->cache_state.tail);
+    }
+    free(owned->cache_state.buckets);
+    owned->cache_state.buckets = NULL;
+    if (owned->match_context != NULL) {
+        pcre2_match_context_free(owned->match_context);
+        owned->match_context = NULL;
     }
 #if ELEPHC_PCRE2_JIT_ALLOWED
-    if (elephc_pcre2_v1_jit_stack != NULL) {
-        pcre2_jit_stack_free(elephc_pcre2_v1_jit_stack);
-        elephc_pcre2_v1_jit_stack = NULL;
+    if (owned->jit_stack != NULL) {
+        pcre2_jit_stack_free(owned->jit_stack);
+        owned->jit_stack = NULL;
     }
 #endif
-}
-
-static void elephc_pcre2_v1_make_exit_key(void) {
-    (void)pthread_key_create(&elephc_pcre2_v1_exit_key, elephc_pcre2_v1_cache_clear);
+    for (index = 0; index < owned->handle_pool_count; ++index) {
+        free(owned->handle_pool[index]);
+        owned->handle_pool[index] = NULL;
+    }
+    owned->handle_pool_count = 0;
 }
 
 /* Looks a pattern up; on a hit returns the entry with one reference taken for the caller's
@@ -458,8 +517,6 @@ static elephc_pcre2_v1_entry *elephc_pcre2_v1_cache_insert(
         if (cache->buckets == NULL) {
             return NULL;
         }
-        (void)pthread_once(&elephc_pcre2_v1_exit_once, elephc_pcre2_v1_make_exit_key);
-        (void)pthread_setspecific(elephc_pcre2_v1_exit_key, cache);
     }
     entry = (elephc_pcre2_v1_entry *)calloc(1, sizeof(*entry));
     if (entry == NULL) {
@@ -689,8 +746,6 @@ static pcre2_match_context *elephc_pcre2_v1_context(void) {
             }
 #endif
             elephc_pcre2_v1_match_context = context;
-            (void)pthread_once(&elephc_pcre2_v1_exit_once, elephc_pcre2_v1_make_exit_key);
-            (void)pthread_setspecific(elephc_pcre2_v1_exit_key, &elephc_pcre2_v1_cache_state);
         }
     }
     return elephc_pcre2_v1_match_context;
@@ -1539,20 +1594,48 @@ int32_t elephc_pcre2_v1_error_message(int32_t error, uint8_t *buffer, uint64_t c
 /* Lends the capture runtime an offset-pair vector of `bytes` bytes. A pattern with up to 16
  * slots (nearly every pattern) uses the thread's own buffer, so a preg_match with captures no
  * longer pays a malloc and a free; a nested call while the buffer is out (a callback running
- * another preg_*), or a bigger pattern, gets a malloc'd block. Returns NULL when malloc fails. */
+ * another preg_*), or a bigger pattern, gets a malloc'd block. Returns NULL when malloc fails.
+ *
+ * Every vector is preceded by a 16-byte header {tag, owner}: the thread's own buffer carries
+ * ELEPHC_PCRE2_PAIRS_POOLED and its owning block, a malloc'd one carries ELEPHC_PCRE2_PAIRS_MALLOCED,
+ * so elephc_pcre2_v1_pairs_release() decides from the vector itself, on whichever thread it runs. */
 void *elephc_pcre2_v1_pairs_acquire(uint64_t bytes) {
-    if (bytes <= sizeof(elephc_pcre2_v1_pairs_buf) && !elephc_pcre2_v1_pairs_busy) {
-        elephc_pcre2_v1_pairs_busy = 1;
-        return elephc_pcre2_v1_pairs_buf;
+    elephc_pcre2_v1_owned *owned = elephc_pcre2_v1_owned_get();
+
+    if (bytes <= sizeof(owned->pairs_buf)
+        && __atomic_exchange_n(&owned->pairs_busy, 1, __ATOMIC_ACQUIRE) == 0) {
+        return owned->pairs_buf;
     }
-    return malloc((size_t)bytes);
+    if (bytes > SIZE_MAX - 2U * sizeof(uint64_t)) {
+        return NULL;
+    }
+    {
+        uint64_t *block = (uint64_t *)malloc((size_t)bytes + 2U * sizeof(uint64_t));
+
+        if (block == NULL) {
+            return NULL;
+        }
+        block[0] = ELEPHC_PCRE2_PAIRS_MALLOCED;
+        block[1] = 0;
+        return block + 2;
+    }
 }
 
-/* Takes back a vector from elephc_pcre2_v1_pairs_acquire (NULL is accepted). */
+/* Takes back a vector from elephc_pcre2_v1_pairs_acquire (NULL is accepted). The header tag, not
+ * the calling thread's buffer, says what the vector is: a vector lent from one thread's buffer
+ * and given back on another thread frees that buffer's busy flag instead of reaching free() on a
+ * heap-block interior pointer. */
 void elephc_pcre2_v1_pairs_release(void *pairs) {
-    if (pairs == (void *)elephc_pcre2_v1_pairs_buf) {
-        elephc_pcre2_v1_pairs_busy = 0;
-    } else {
-        free(pairs);
+    uint64_t *header;
+
+    if (pairs == NULL) {
+        return;
+    }
+    header = (uint64_t *)pairs - 2;
+    if (header[0] == ELEPHC_PCRE2_PAIRS_POOLED) {
+        __atomic_store_n(&((elephc_pcre2_v1_owned *)(uintptr_t)header[1])->pairs_busy, 0, __ATOMIC_RELEASE);
+    } else if (header[0] == ELEPHC_PCRE2_PAIRS_MALLOCED) {
+        header[0] = 0;
+        free(header);
     }
 }
