@@ -42,19 +42,20 @@ pub fn emit_mixed_array_loose_eq(emitter: &mut Emitter) {
 
 /// Emits the AArch64 array comparison walker.
 ///
-/// Frame (192 bytes): `[sp,#0]` left cell, `[sp,#8]` right cell, `[sp,#16]` depth,
+/// Frame (208 bytes): `[sp,#0]` left cell, `[sp,#8]` right cell, `[sp,#16]` depth,
 /// `[sp,#24]` shared element count, `[sp,#32]`/`[sp,#40]` right tag and payload,
 /// `[sp,#48]` index-or-cursor, `[sp,#56]`/`[sp,#64]` left tag and payload,
 /// `[sp,#72]`/`[sp,#80]` the current key pair, `[sp,#88]`/`[sp,#96]` the two owned
 /// value cells, `[sp,#104]` the comparison result, `[sp,#112]` saved `x29`/`x30`,
-/// and `[sp,#128]`/`[sp,#160]` owned-cell exception guards.
+/// `[sp,#128]`/`[sp,#160]` owned-cell exception guards, and `[sp,#192]` the cycle-guard owner flag.
 fn emit_mixed_array_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: mixed_array_loose_eq ---");
     emitter.label_global("__rt_mixed_array_loose_eq");
     emit_peel_nested_mixed_operands(emitter);
 
-    emitter.instruction("sub sp, sp, #192");                                    // allocate the array comparison frame
+    emitter.instruction("sub sp, sp, #208");                                    // allocate the array comparison frame
+    emitter.instruction("str xzr, [sp, #192]");                                 // this frame has not seeded the cycle guard yet
     emitter.instruction("stp x29, x30, [sp, #112]");                            // save frame pointer and return address
     emitter.instruction("add x29, sp, #112");                                   // establish the array comparison frame pointer
     emitter.instruction("stp x0, x1, [sp, #0]");                                // save both boxed array operands
@@ -79,6 +80,10 @@ fn emit_mixed_array_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [sp, #64]");                                   // reload the left container payload pointer
     emitter.instruction("cmp x9, x1");                                          // identical array pointers are loosely equal
     emitter.instruction("b.eq __rt_male_true");                                 // PHP $a == $a is true even for a recursive array
+    // -- meeting this left array again further down the same path means a cyclic pair --
+    emitter.instruction("ldr x9, [sp, #64]");                                   // the left container this level walks
+    emitter.instruction("ldr x12, [sp, #16]");                                  // the recursion depth of this level
+    super::stack_error::emit_guard_enter(emitter, "x9", "x12", "[sp, #192]", "__rt_male");
     emitter.instruction("mov x11, #0");                                         // the index/cursor starts at the first entry
     emitter.instruction("str x11, [sp, #48]");                                  // save the initial index/cursor
     emitter.instruction("ldr x9, [sp, #56]");                                   // reload the left container tag
@@ -180,8 +185,9 @@ fn emit_mixed_array_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x0, #0");                                          // report that the two arrays differ
 
     emitter.label("__rt_male_done");
+    super::stack_error::emit_guard_leave(emitter, "[sp, #192]", "[sp, #64]", "__rt_male");
     emitter.instruction("ldp x29, x30, [sp, #112]");                            // restore frame pointer and return address
-    emitter.instruction("add sp, sp, #192");                                    // release the array comparison frame
+    emitter.instruction("add sp, sp, #208");                                    // release the array comparison frame
     emitter.instruction("ret");                                                 // return the array loose-equality boolean
 }
 
@@ -230,11 +236,11 @@ fn emit_peel_nested_mixed_operands(emitter: &mut Emitter) {
 
 /// Emits the x86_64 array comparison walker.
 ///
-/// Frame (176 bytes below `rbp`): `[rbp-8]` left cell, `[rbp-16]` right cell,
+/// Frame (192 bytes below `rbp`): `[rbp-8]` left cell, `[rbp-16]` right cell,
 /// `[rbp-24]` depth, `[rbp-32]` shared element count, `[rbp-40]`/`[rbp-48]` right
 /// tag and payload, `[rbp-56]` index-or-cursor, `[rbp-64]`/`[rbp-72]` left tag and
 /// payload, `[rbp-80]`/`[rbp-88]` the current key pair, `[rbp-96]`/`[rbp-104]` the
-/// two owned value cells, `[rbp-112]` the comparison result; the bottom 64 bytes
+/// two owned value cells, `[rbp-112]` the comparison result, `[rbp-120]` the cycle-guard owner flag; the bottom 64 bytes
 /// hold two owned-cell exception guards.
 fn emit_mixed_array_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.blank();
@@ -244,7 +250,8 @@ fn emit_mixed_array_loose_eq_x86_64(emitter: &mut Emitter) {
 
     emitter.instruction("push rbp");                                            // save the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the array comparison frame pointer
-    emitter.instruction("sub rsp, 176");                                        // allocate the aligned array comparison frame
+    emitter.instruction("sub rsp, 192");                                        // allocate the aligned array comparison frame
+    emitter.instruction("mov QWORD PTR [rbp - 120], 0");                        // this frame has not seeded the cycle guard yet
     emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // save the left boxed array operand
     emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                       // save the right boxed array operand
     emitter.instruction("mov QWORD PTR [rbp - 24], rdx");                       // save the current recursion depth
@@ -270,6 +277,10 @@ fn emit_mixed_array_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10, QWORD PTR [rbp - 72]");                       // reload the left container payload pointer
     emitter.instruction("cmp r10, rdi");                                        // identical array pointers are loosely equal
     emitter.instruction("je __rt_male_true");                                   // PHP $a == $a is true even for a recursive array
+    // -- meeting this left array again further down the same path means a cyclic pair --
+    emitter.instruction("mov r11, QWORD PTR [rbp - 72]");                       // the left container this level walks
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 24]");                       // the recursion depth of this level
+    super::stack_error::emit_guard_enter(emitter, "r11", "rcx", "QWORD PTR [rbp - 120]", "__rt_male");
     emitter.instruction("mov QWORD PTR [rbp - 56], 0");                         // the index/cursor starts at the first entry
     emitter.instruction("cmp QWORD PTR [rbp - 64], 4");                         // is the left container an indexed array?
     emitter.instruction("jne __rt_male_hash_loop");                             // hashes enumerate through the iterator protocol
@@ -364,7 +375,8 @@ fn emit_mixed_array_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor rax, rax");                                        // report that the two arrays differ
 
     emitter.label("__rt_male_done");
-    emitter.instruction("add rsp, 176");                                        // release the array comparison frame
+    super::stack_error::emit_guard_leave(emitter, "QWORD PTR [rbp - 120]", "QWORD PTR [rbp - 72]", "__rt_male");
+    emitter.instruction("add rsp, 192");                                        // release the array comparison frame
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
     emitter.instruction("ret");                                                 // return the array loose-equality boolean
 }
