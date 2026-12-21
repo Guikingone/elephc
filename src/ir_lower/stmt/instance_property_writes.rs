@@ -298,6 +298,7 @@ pub(super) fn lower_property_assign(
         return lower_property_assign(ctx, object, property, &rewritten, span);
     }
     let value_expr = value;
+    let mut receiver_lease: Option<LocalSlotId> = None;
     let (mut receiver, lowered_value, deferred_value_owner) = if crate::ir_lower::expr::is_static_property_write_chain(object)
         || (!property.starts_with("__elephc_") && crate::ir_lower::expr::defer_native_property_write_receiver(ctx, object)) {
         let rhs = lower_expr(ctx, value_expr);
@@ -307,6 +308,16 @@ pub(super) fn lower_property_assign(
     } else {
         let object = crate::ir_lower::expr::lower_property_write_receiver(ctx, object);
         let object = crate::ir_lower::expr::refine_member_receiver_at_span(ctx, object, span);
+        // A receiver another variable lends keeps no reference of its own, and a right-hand side
+        // that can warn or call user code (`$o->q .= ...` reads the undefined `q` first) runs an
+        // error handler that may drop the variable's last owner before the write lands.
+        let (object, lease) = if plain_write && rhs_may_run_user_code(value_expr)
+            && !ctx.value_is_owning_temporary(object)
+            && !ctx.value_is_owned_unboxed_local_load(object.value)
+        {
+            lease_borrowed_write_receiver(ctx, object, span)
+        } else { (object, None) };
+        receiver_lease = lease;
         let receiver = property_write_receiver::PropertyWriteReceiver::new(ctx, object, span);
         let rhs = match object_property_type(ctx, object.value, property) {
             Some(property_ty) => {
@@ -395,6 +406,9 @@ pub(super) fn lower_property_assign(
                 crate::ir_lower::ownership::release_if_owned(ctx, lowered_value, Some(span));
             }
             receiver.finish(ctx, span);
+            if let Some(lease) = receiver_lease {
+                crate::ir_lower::expr::retire_owned_call_operand(ctx, lease, span);
+            }
             if let Some(owner) = deferred_value_owner {
                 crate::ir_lower::expr::retire_owned_call_operand(ctx, owner, span);
             }
@@ -427,9 +441,53 @@ pub(super) fn lower_property_assign(
         lower_property_assign_value(ctx, object, property, value_expr, lowered_value, false, span);
     }
     receiver.finish(ctx, span);
+    if let Some(lease) = receiver_lease {
+        crate::ir_lower::expr::retire_owned_call_operand(ctx, lease, span);
+    }
     if let Some(owner) = deferred_value_owner {
         crate::ir_lower::expr::retire_owned_call_operand(ctx, owner, span);
     }
+}
+
+/// Whether evaluating `value` can warn or run user code before a property write lands.
+///
+/// Literals, plain variables and operators over them cannot; any call, `new`, include, property
+/// or element read can (an undefined property or key raises a warning that reaches the user
+/// error handler), so the write takes a lease on its receiver first.
+fn rhs_may_run_user_code(value: &Expr) -> bool {
+    let mut risky = false;
+    crate::parser::ast::visit::walk_expr_nodes(value, &mut |node| {
+        let crate::parser::ast::visit::Node::Expr(expr) = node else { return; };
+        risky |= !matches!(
+            expr.kind,
+            ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
+                | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::Variable(_) | ExprKind::This
+                | ExprKind::BinaryOp { .. } | ExprKind::Negate(_) | ExprKind::Not(_)
+                | ExprKind::BitNot(_) | ExprKind::Ternary { .. } | ExprKind::ShortTernary { .. }
+                | ExprKind::ConstRef(_) | ExprKind::ClassConstant { .. }
+        );
+    });
+    risky
+}
+
+/// Pins a borrowed write receiver in an unwind-visible slot and hands the write a borrowed view.
+///
+/// The slot owns the extra reference, so the receiver outlives a handler that drops every other
+/// owner; the caller retires it with `retire_owned_call_operand` once the store is done, and a
+/// throw in between releases it through the unwinder. `$this` is already held by its caller.
+fn lease_borrowed_write_receiver(
+    ctx: &mut LoweringContext<'_, '_>,
+    object: LoweredValue,
+    span: Span,
+) -> (LoweredValue, Option<LocalSlotId>) {
+    let (pinned, slot) = crate::ir_lower::expr::call_operand_owners::root_method_receiver(ctx, object, span);
+    let Some(slot) = slot else { return (object, None); };
+    let ty = ctx.builder.value_php_type(pinned.value);
+    let borrowed = ctx.emit_value(
+        Op::Borrow, vec![pinned.value], None, ty, Op::Borrow.default_effects(), Some(span),
+    );
+    ctx.builder.set_value_ownership(borrowed.value, Ownership::Borrowed);
+    (borrowed, Some(slot))
 }
 
 /// Publishes a deferred RHS below the receiver chain and lends the writer a borrowed view.

@@ -21,6 +21,7 @@ mod case_transform_owners;
 #[path = "runtime_gc/borrowed_numeric.rs"]
 mod borrowed_numeric;
 mod implicit_dispatch_receiver;
+mod property_write_receiver_lease;
 #[path = "runtime_gc/print_r_capture.rs"]
 mod print_r_capture;
 #[path = "runtime_gc/owned_tostring.rs"]
