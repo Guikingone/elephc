@@ -617,6 +617,10 @@ fn lower_method_call_native(
         && throw_access_message.is_none()
     {
         if let Some(class_name) = statically_undefined_method_class(ctx, object.value, method) {
+            // A null receiver of a nullable class is php's "on null" error, not this one.
+            if !super::nullsafe_chain::guard_regular_method_receiver(ctx, object, method, expr) {
+                return lower_boxed_null(ctx, expr);
+            }
             release_owning_receiver_temporary(ctx, object, expr.span);
             return crate::ir_lower::stmt::lower_throw_access_error_expr(
                 ctx,

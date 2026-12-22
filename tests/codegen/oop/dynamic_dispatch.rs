@@ -369,3 +369,32 @@ Error: Call to undefined method A::nope()\n\
 ARG\ncall zed\n"
     );
 }
+
+/// A null receiver of a nullable class raises php's "on null" error, not the undefined-method one,
+/// and neither evaluates an argument. Expected output is `php -n` 8.5's.
+#[test]
+fn test_undefined_method_on_null_receiver_reports_the_null_receiver() {
+    let out = compile_and_run(r#"<?php
+class A {}
+class H { public ?A $b = null; }
+function e() { echo "ARG\n"; return 1; }
+function nu(?A $x) { $x->nope(e()); }
+function mk(bool $n): ?A { return $n ? null : new A; }
+function t($f) { try { $f(); } catch (Error $x) { echo $x->getMessage(), "\n"; } }
+t(fn() => nu(null));
+t(fn() => nu(new A));
+t(function() { $h = new H; $h->b->nope(e()); });
+t(function() use ($argc) { $x = $argc > 5 ? new A : null; $x->nope(e()); });
+t(fn() => mk(true)->nope(e()));
+t(fn() => mk(false)?->nope(e()));
+"#);
+    assert_eq!(
+        out,
+        "Call to a member function nope() on null\n\
+Call to undefined method A::nope()\n\
+Call to a member function nope() on null\n\
+Call to a member function nope() on null\n\
+Call to a member function nope() on null\n\
+Call to undefined method A::nope()\n"
+    );
+}
