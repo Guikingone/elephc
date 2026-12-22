@@ -4293,3 +4293,18 @@ for ($i = 0; $i < 3; $i++) { $v = str_repeat("v", $i + 1); $w = &$v; $w .= "!"; 
     assert_eq!(out.stdout, "[[1,2],[1,2],null]\n[[1,2,3],[1,2,3],null]\n[1,2,3,4]\n[[1,2,3,4],[9,8],[9,8]]\n[[1,2,3,4],[9,8,7],[9,8,7]]\n022\n2.|2.\nvvv!vvv!\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A function's reference to a global whose symbol also takes part in a top-level rebind holds its
+/// own share of the cell: writes reach the global and `unset` of the global leaves the alias.
+#[test]
+fn test_function_reference_to_a_shared_cell_global() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+$x = [1];
+function z() { global $x; $z = &$x; $z[] = 2; unset($GLOBALS['x']); $z[] = 3; echo json_encode($z), var_export(isset($GLOBALS['x']), true), "\n"; }
+$r = &$x; z(); echo json_encode($r), "\n";
+function loop() { global $n; for ($i = 0; $i < 3; $i++) { $a = &$n; $a++; } echo $n, "\n"; }
+$n = 0; $m = &$n; loop(); echo $m, "\n";
+"#);
+    assert_eq!(out.stdout, "[1,2,3]false\n[1,2,3]\n3\n3\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
