@@ -32,6 +32,23 @@ pub(crate) fn copy_assignment_value(
     copied
 }
 
+/// Snapshots a by-value read of a variable whose Mixed box is mutated in place.
+///
+/// A variable in global storage or bound by reference keeps one box that appends and element
+/// writes rewrite, so a holder of that box (a closure capture, a literal element) would see them.
+/// Other reads are returned unchanged.
+pub(crate) fn snapshot_shared_box_read(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    value: LoweredValue,
+    span: Option<Span>,
+) -> LoweredValue {
+    if !ctx.local_uses_global_storage(name) && !ctx.is_ref_bound_local(name) {
+        return value;
+    }
+    copy_assignment_value(ctx, value, span)
+}
+
 /// Emits an acquire operation when the value can carry runtime lifetime state.
 pub(crate) fn acquire_if_refcounted(
     ctx: &mut LoweringContext<'_, '_>,

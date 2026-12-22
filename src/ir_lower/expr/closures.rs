@@ -489,7 +489,8 @@ pub(super) fn lower_closure_with_context(
                 ctx.load_local(capture, Some(expr.span))
             } else {
                 let arrow = matches!(expr.kind, ExprKind::Closure { is_arrow: true, .. });
-                crate::ir_lower::local_definedness::lower_capture_read(ctx, capture, arrow, expr.span)
+                let read = crate::ir_lower::local_definedness::lower_capture_read(ctx, capture, arrow, expr.span);
+                crate::ir_lower::ownership::snapshot_shared_box_read(ctx, capture, read, Some(expr.span))
             };
             let php_type = php_type_override
                 .unwrap_or_else(|| ctx.builder.value_php_type(captured.value));

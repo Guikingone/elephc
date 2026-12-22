@@ -4188,3 +4188,21 @@ echo $u, "\n";
     assert_eq!(out.stdout, format!("{call}zzz\n{later}zzz\nint(1)\n{later}new\n{later}A\n"));
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// reference storage does not see later writes to it. Expected output is `php -n` 8.5's.
+#[test]
+fn test_by_value_reads_of_global_storage_are_snapshots() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function g($x) { global $a; $a[] = 'm'; return count($x); }
+function t() { global $a; $a = [1, 2]; echo g($a), count($a), "\n"; $b = $a; $a[] = 3; echo count($b), count($a), "\n";
+  $r = [$a]; $a[] = 4; echo count($r[0]), "\n"; static $st = []; $st[] = 1; $f = fn() => count($st); $st[] = 2; echo $f(), count($st), "\n";
+  $l = [1]; $p = &$l; $h = function () use ($l) { return count($l); }; $p[] = 2; echo $h(), count($l), "\n";
+  $y = $a; $q = function() use ($y) { return count($y); }; $y[] = 1; echo $q(), count($y), "\n"; }
+t();
+$s = [1]; function w() { global $s; $z = fn() => count($s); $s[] = 2; return $z() . count($s); } echo w(), "\n";
+$m = ['k' => [1]]; $h = function () use ($m) { return count($m['k']) . count($m); }; $m['k'][] = 2; $m['z'] = 1; echo $h(), "\n";
+function u() { return count($GLOBALS['s']); } echo u(), "\n";
+"#);
+    assert_eq!(out.stdout, "23\n34\n4\n12\n12\n56\n12\n11\n2\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
