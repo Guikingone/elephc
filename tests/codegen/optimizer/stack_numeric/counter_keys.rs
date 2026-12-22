@@ -89,13 +89,25 @@ echo cmpNullable($argc + 3), "\n", floatKeys($argc + 2), "\n", shiftRight($argc 
         // `run` moves php-formatted diagnostics from stdout to the second stream.
         let (stdout, stderr) = run(source, optimized);
         assert_eq!(stdout, expected);
-        assert!(stderr.contains("Warning: Undefined array key 3 in "), "{stderr}");
-        assert!(stderr.contains("/main.php on line 6\n"), "{stderr}");
-        for float in ["3.5", "2.5", "1.5", "0.5"] {
-            let message = format!("Deprecated: Implicit conversion from float {float} to int loses precision in ");
-            assert_eq!(stderr.matches(&message).count(), 1, "{stderr}");
-        }
-        assert_eq!(stderr.matches("/main.php on line 15\n").count(), 4, "{stderr}");
+        // The whole report, in order, without the allocation counters and the temporary path.
+        let report: String = stderr
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("GC: ") && !line.starts_with("HEAP DEBUG: "))
+            .map(|line| match line.find("/main.php on line") {
+                Some(end) => {
+                    let start = line[..end].rfind(' ').map_or(0, |space| space + 1);
+                    format!("{}DIR{}", &line[..start], &line[end..])
+                }
+                None => line.to_string(),
+            })
+            .collect();
+        assert_eq!(report, "\
+Warning: Undefined array key 3 in DIR/main.php on line 6
+Deprecated: Implicit conversion from float 3.5 to int loses precision in DIR/main.php on line 15
+Deprecated: Implicit conversion from float 2.5 to int loses precision in DIR/main.php on line 15
+Deprecated: Implicit conversion from float 1.5 to int loses precision in DIR/main.php on line 15
+Deprecated: Implicit conversion from float 0.5 to int loses precision in DIR/main.php on line 15
+");
     }
 }
 

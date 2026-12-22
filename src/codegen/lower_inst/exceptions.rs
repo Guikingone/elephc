@@ -385,6 +385,72 @@ fn emit_static_exception(
     emit_static_exception_at(ctx, class_name, class_id_symbol, message, location);
 }
 
+/// The uncaught report baked for a codegen-raised throwable, as a data label and its length.
+fn static_throw_report(
+    ctx: &mut FunctionContext<'_>,
+    class_name: &str,
+    message: &str,
+    location: Option<&(String, u32)>,
+) -> (String, usize) {
+    // With frame readers live the unwinder writes the report, `Stack trace:` included, and this
+    // text is never read: 54 MB of the Symfony Demo's data, one rendering per raise site.
+    if ctx.backtrace_enabled {
+        return ctx.data.add_string(b"");
+    }
+    let suffix = match location {
+        Some((file, line)) => format!(" in {}:{}", file, line),
+        None => String::new(),
+    };
+    let fatal_message = format!("\nFatal error: Uncaught {}: {}{}\n", class_name, message, suffix);
+    ctx.data.add_string(fatal_message.as_bytes())
+}
+
+/// The data record the shared raise helper reads for one codegen-raised throwable.
+fn static_throw_record(
+    ctx: &mut FunctionContext<'_>,
+    class_name: &str,
+    class_id_symbol: &str,
+    message: &str,
+    location: Option<(String, u32)>,
+) -> String {
+    let (fatal_label, fatal_len) = static_throw_report(ctx, class_name, message, location.as_ref());
+    let (message_label, message_len) = ctx.data.add_string(message.as_bytes());
+    let on_calling_site = location.is_none()
+        && crate::codegen::shared_static_throw::raises_on_calling_site(ctx);
+    // The file of the raising code, when it is not the entry script: php attributes the error
+    // to the file whose statement raised it, and a shared helper body takes the caller's.
+    let throw_file = if on_calling_site {
+        None
+    } else {
+        ctx.span_source_file(ctx.current_instruction_span())
+            .map(str::to_string)
+            .map(|path| ctx.data.add_string(path.as_bytes()))
+    };
+    let record_line = if on_calling_site {
+        crate::codegen::shared_static_throw::LINE_OF_CALLING_SITE
+    } else {
+        location.as_ref().map_or(0, |(_, line)| *line)
+    };
+    crate::codegen::shared_static_throw::throw_descriptor(
+        ctx.data,
+        class_id_symbol,
+        &message_label,
+        message_len,
+        record_line,
+        &fatal_label,
+        fatal_len,
+        throw_file.as_ref().map(|(label, len)| (label.as_str(), *len)),
+    )
+}
+
+/// The shared-raise record of an `Error` with a static message at the current instruction, when
+/// the module has the shared raise.
+pub(in crate::codegen) fn error_record(ctx: &mut FunctionContext<'_>, message: &str) -> Option<String> {
+    crate::codegen::shared_static_throw::shared_throw_label(ctx)?;
+    let location = ctx.current_source_location();
+    Some(static_throw_record(ctx, "Error", "_spl_error_class_id", message, location))
+}
+
 /// Same, for an emitter that KNOWS the source location the throwable belongs to.
 ///
 /// Most codegen-raised throwables have no user `new` behind them — an `ArithmeticError` from a
@@ -403,57 +469,14 @@ fn emit_static_exception_at(
     message: &str,
     location: Option<(String, u32)>,
 ) {
-    let suffix = match &location {
-        Some((file, line)) => format!(" in {}:{}", file, line),
-        None => String::new(),
-    };
-    let creation_line = location.as_ref().map_or(0, |(_, line)| *line);
-    // With frame readers live the unwinder writes the report, `Stack trace:` included, and this
-    // text is never read: 54 MB of the Symfony Demo's data, one rendering per raise site.
-    let (fatal_label, fatal_len) = if ctx.backtrace_enabled {
-        ctx.data.add_string(b"")
-    } else {
-        let fatal_message =
-            format!("\nFatal error: Uncaught {}: {}{}\n", class_name, message, suffix);
-        ctx.data.add_string(fatal_message.as_bytes())
-    };
-    let (message_label, message_len) = ctx.data.add_string(message.as_bytes());
-
-    // Fifty-odd lines of this sequence are the same at every raise in the program; only the five
-    // values below differ. They become one interned record and the site becomes its address plus
-    // a call — `--counters` and `--instrument` keep the inlined form, and are what still tests it.
     if let Some(helper) = crate::codegen::shared_static_throw::shared_throw_label(ctx) {
-        // The file of the raising code, when it is not the entry script: php attributes the error
-        // to the file whose statement raised it, and a shared helper body takes the caller's.
-        let throw_file = if location.is_none() && crate::codegen::shared_static_throw::raises_on_calling_site(ctx) {
-            None
-        } else {
-            ctx.span_source_file(ctx.current_instruction_span())
-                .map(str::to_string)
-                .map(|path| ctx.data.add_string(path.as_bytes()))
-        };
-        let record_line = if location.is_none()
-            && crate::codegen::shared_static_throw::raises_on_calling_site(ctx)
-        {
-            crate::codegen::shared_static_throw::LINE_OF_CALLING_SITE
-        } else {
-            creation_line
-        };
-        let record = crate::codegen::shared_static_throw::throw_descriptor(
-            ctx.data,
-            class_id_symbol,
-            &message_label,
-            message_len,
-            record_line,
-            &fatal_label,
-            fatal_len,
-            crate::codegen::shared_static_throw::REPORT_UNCAUGHT,
-            throw_file.as_ref().map(|(label, len)| (label.as_str(), *len)),
-        );
+        let record = static_throw_record(ctx, class_name, class_id_symbol, message, location);
         abi::emit_symbol_address(ctx.emitter, abi::int_result_reg(ctx.emitter), &record);
         abi::emit_call_label(ctx.emitter, helper);
         return;
     }
+    let creation_line = location.as_ref().map_or(0, |(_, line)| *line);
+    let (fatal_label, fatal_len) = static_throw_report(ctx, class_name, message, location.as_ref());
 
     // With frame readers live the standard unwinder reaches the full uncaught report (PHP's
     // `Stack trace:`), so only the profile is published here; the short report is for modules
