@@ -104,7 +104,7 @@ pub(crate) fn strtotime_known(input: &[u8], base: Option<i64>, default_is_utc: b
     }
     let base = base.unwrap_or_else(zone::now);
     // "now" is the base itself in UTC (php's default zone). Elsewhere the full path is needed:
-    // in the repeated hour after a fall-back php answers the first occurrence.
+    // in the repeated hour after a fall-back php can answer the other occurrence of the base.
     if input.eq_ignore_ascii_case(b"now") && default_is_utc {
         return Some(base);
     }

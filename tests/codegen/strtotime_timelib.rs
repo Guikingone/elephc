@@ -416,22 +416,23 @@ CET 0 CET +01:00
 }
 
 /// `strtotime("now")` answers from the zone recorded when it was last set: the base itself in UTC,
-/// the first occurrence of a repeated hour elsewhere, and UTC again once UTC is set back.
+/// and elsewhere the full resolution, which in a repeated hour can name the other occurrence of the
+/// base, as php does (1729989000 is 02:30 CEST; Paris answers 02:30 CET).
 #[test]
 fn test_strtotime_now_after_the_zone_changes() {
     let out = compile_and_run(
         r#"<?php
 $check = fn() => abs(strtotime('now') - time()) <= 1 ? 'ok' : 'bad';
-echo $check(), ' ', strtotime('now', 1729992600);
+echo $check(), ' ', strtotime('now', 1729989000);
 date_default_timezone_set('Europe/Paris');
-echo ' ', $check(), ' ', strtotime('now', 1729992600);
+echo ' ', $check(), ' ', strtotime('now', 1729989000);
 date_default_timezone_set('UTC');
-echo ' ', $check(), ' ', strtotime('now', 1729992600);
+echo ' ', $check(), ' ', strtotime('now', 1729989000);
 putenv('TZ=Europe/Paris');
 echo ' ', $check();
 putenv('TZ');
 echo ' ', $check();
 "#,
     );
-    assert_eq!(out, "ok 1729992600 ok 1729989000 ok 1729992600 ok ok");
+    assert_eq!(out, "ok 1729989000 ok 1729992600 ok 1729989000 ok ok");
 }
