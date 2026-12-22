@@ -224,3 +224,19 @@ fn test_programs_without_date_parsing_do_not_link_the_tz_bridge() {
     );
     assert!(requirements.iter().any(|name| name == "elephc_tz"), "{:?}", &*requirements);
 }
+
+/// `strtotime("now", $base)` is `$base` in UTC, and what php picks in the repeated hour
+/// after a fall-back elsewhere, as in php.
+#[test]
+fn test_strtotime_now_keeps_phps_answer_in_the_repeated_hour() {
+    let out = compile_and_run(
+        r#"<?php
+$now = $argc > 0 ? "now" : "x";
+echo strtotime($now, 1698539400), "\n";
+date_default_timezone_set('Europe/Paris');
+echo strtotime($now, 1698539400), "\n";
+echo strtotime($now, 1700000000), "\n";
+"#,
+    );
+    assert_eq!(out, "1698539400\n1698543000\n1700000000\n");
+}

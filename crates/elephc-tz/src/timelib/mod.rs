@@ -93,6 +93,11 @@ pub fn strtotime(input: &[u8], base: Option<i64>) -> Option<i64> {
         return None;
     }
     let base = base.unwrap_or_else(zone::now);
+    // "now" is the base itself in UTC (php's default zone). Elsewhere the full path is needed:
+    // in the repeated hour after a fall-back php answers the first occurrence.
+    if input.eq_ignore_ascii_case(b"now") && zone::default_is_utc() {
+        return Some(base);
+    }
     resolve(input, base, &ZoneRef::Default).ok()
 }
 

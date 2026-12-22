@@ -272,6 +272,13 @@ mod tests {
         }
     }
 
+    /// The end-of-parse warnings sit one past the terminating NUL, as in timelib.
+    #[test]
+    fn end_of_parse_warnings_are_positioned_past_the_input() {
+        let out = fields(answer_request(b"C\x010\x010\x010\x01UTC\x012021-02-30"));
+        assert_eq!(out[5], "11\x02The parsed date was invalid");
+    }
+
     /// `@ts` moves a modified object to UTC, and a failed modify reports php's message.
     #[test]
     fn modify_resets_the_zone_for_timestamps_and_reports_errors() {

@@ -1168,6 +1168,9 @@ pub(crate) fn scan(input: &[u8]) -> Scanned {
         }
         s.action(rule, text);
     }
+    // timelib's last scan consumes the terminating NUL and starts over, so the two checks
+    // below report one past it.
+    s.tok = input.len() + 1;
     // do funky checking whether the parsed time was valid time
     if s.time.have_time != 0 && !valid_time(s.time.h, s.time.i, s.time.s) {
         s.add_warning("The parsed time was invalid");

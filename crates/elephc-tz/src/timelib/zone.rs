@@ -37,12 +37,22 @@ struct Tm {
 extern "C" {
     fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
     fn time(t: *mut i64) -> i64;
+    fn getenv(name: *const c_char) -> *const c_char;
 }
 
 /// Current Unix time from libc.
 pub(crate) fn now() -> i64 {
     // SAFETY: `time(NULL)` has no preconditions.
     unsafe { time(std::ptr::null_mut()) }
+}
+
+/// Whether libc's current `TZ` is literally UTC, which has no transitions.
+pub(crate) fn default_is_utc() -> bool {
+    // SAFETY: the name is NUL-terminated; the value is compared before any call can move it.
+    unsafe {
+        let value = getenv(b"TZ\0".as_ptr().cast());
+        !value.is_null() && std::ffi::CStr::from_ptr(value).to_bytes() == b"UTC"
+    }
 }
 
 /// One transition row: effective timestamp, offset from UTC, DST flag.
