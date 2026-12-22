@@ -8,7 +8,7 @@
 //! Key details:
 //! - Expected output was produced by php 8.5 on the same source.
 
-use super::*;
+use crate::support::*;
 
 /// A callable array or `"Class::method"` string keeps `&$v` elements, so the method writes the
 /// caller's variable without a by-value warning.
