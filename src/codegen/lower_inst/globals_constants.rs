@@ -130,8 +130,11 @@ pub(super) fn lower_unset_global(ctx: &mut FunctionContext<'_>, inst: &Instructi
 /// binding: the shared global-cell decref.
 pub(super) fn lower_rebind_global_ref_cell(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     let data = expect_global_name(inst)?;
-    let symbol = ir_global_symbol(ctx.global_name_data(data)?);
+    let name = ctx.global_name_data(data)?.to_string();
+    let symbol = ir_global_symbol(&name);
     ctx.data.add_comm(symbol.clone(), 8);
+    // The rebound name exists, also when `unset` had removed it.
+    emit_global_written_marker(ctx, &name, 1);
     let cell = expect_operand(inst, 0)?;
     ctx.load_value_to_result(cell)?;
     let result = abi::int_result_reg(ctx.emitter);
@@ -157,6 +160,8 @@ pub(super) fn lower_retain_ref_cell_share(ctx: &mut FunctionContext<'_>, inst: &
 pub(in crate::codegen) fn unset_global_name(ctx: &mut FunctionContext<'_>, name: &str) {
     let symbol = ir_global_symbol(name);
     ctx.data.add_comm(symbol.clone(), 8);
+    // The key is gone, not merely null: `array_key_exists` and `$GLOBALS` read this marker.
+    emit_global_written_marker(ctx, name, 0);
     abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), &symbol, 0);
     abi::emit_store_zero_to_symbol(ctx.emitter, &symbol, 0);
     let release = if ctx.shared.uses_shared_ref_cell(ctx.module, name) {
@@ -199,6 +204,8 @@ fn emit_global_ref_cell_retained(ctx: &mut FunctionContext<'_>, name: &str) -> R
         lower_store_shared_global(ctx, &symbol, &PhpType::Mixed)?;
     }
     ctx.emitter.label(&ready);
+    // php creates the key when a reference is taken, so the name exists before any write.
+    emit_global_written_marker(ctx, name, 1);
     abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), &symbol, 0);
     abi::emit_call_label(ctx.emitter, "__rt_global_ref_cell_incref");
     Ok(())

@@ -93,11 +93,6 @@ const ALLOWED_MISALIGNED_CALLS: &[(&str, &str)] = &[
         "private frameless subroutines (__rt_date_write_num -> __rt_date_write_2digit and \
          friends) call each other while sharing __rt_date's rbp frame; all integer-only",
     ),
-    (
-        "__rt_strtotime",
-        "private frameless subroutines (-> __rt_strtotime_lc_cursor_linux_x86_64) call each \
-         other while sharing __rt_strtotime's rbp frame; all integer-only",
-    ),
     // -- A real frame that lands on the wrong parity because the pushes and the `sub` do not
     //    add up to a 16-byte multiple. Mechanically fixable the same way the seven already
     //    corrected helpers were, but each needs its spill-slot offsets re-read first.

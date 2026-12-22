@@ -232,6 +232,12 @@ pub(super) fn lower_function_call(ctx: &mut LoweringContext<'_, '_>, name: &Name
         crate::ir_lower::ownership::release_if_owned(ctx, name_value, Some(expr.span));
         return pending;
     }
+    // `array_key_exists('<name>', $GLOBALS)`: the written marker, so a null global is present.
+    if name.as_str().trim_start_matches('\\') == crate::globals_array::WRITTEN_FUNCTION {
+        if let Some(ExprKind::StringLiteral(global)) = args.first().map(|arg| &arg.kind) {
+            return ctx.global_written(global, expr.span);
+        }
+    }
     // An int-keyed hash read positionally (`...$a`, `vsprintf($f, $a)`) passes its values.
     let rewritten = super::int_keyed_hash_adapters::rewrite_function_call_args(ctx, name.as_str(), args);
     let args = rewritten.as_deref().unwrap_or(args);
@@ -1298,9 +1304,9 @@ fn printf_spread_as_values_call(
         return None;
     }
     let (values_name, fixed) = match php_symbol_key(canonical.trim_start_matches('\\')).as_str() {
-        "sprintf" => ("vsprintf", 1),
-        "printf" => ("vprintf", 1),
-        "fprintf" => ("vfprintf", 2),
+        "sprintf" => ("__elephc_sprintf_values", 1),
+        "printf" => ("__elephc_printf_values", 1),
+        "fprintf" => ("__elephc_fprintf_values", 2),
         _ => return None,
     };
     if args.len() < fixed || args[..fixed].iter().any(is_spread_arg) {
@@ -1335,9 +1341,9 @@ fn printf_leading_spread_as_values_call(
         return None;
     }
     let (values_name, fixed) = match php_symbol_key(canonical.trim_start_matches('\\')).as_str() {
-        "sprintf" => ("vsprintf", 1usize),
-        "printf" => ("vprintf", 1),
-        "fprintf" => ("vfprintf", 2),
+        "sprintf" => ("__elephc_sprintf_values", 1usize),
+        "printf" => ("__elephc_printf_values", 1),
+        "fprintf" => ("__elephc_fprintf_values", 2),
         _ => return None,
     };
     // Exactly one unpack, last, starting inside the fixed parameters.
@@ -1406,8 +1412,8 @@ fn vsprintf_listed_values_args(
         return None;
     }
     let index = match php_symbol_key(canonical.trim_start_matches('\\')).as_str() {
-        "vsprintf" | "vprintf" => 1,
-        "vfprintf" => 2,
+        "vsprintf" | "vprintf" | "__elephc_sprintf_values" | "__elephc_printf_values" => 1,
+        "vfprintf" | "__elephc_fprintf_values" => 2,
         _ => return None,
     };
     if args.len() != index + 1

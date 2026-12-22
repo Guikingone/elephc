@@ -32,6 +32,23 @@ pub(crate) fn copy_assignment_value(
     copied
 }
 
+/// Snapshots a by-value read of a variable whose Mixed box is mutated in place.
+///
+/// A variable in global storage or bound by reference keeps one box that appends and element
+/// writes rewrite, so a holder of that box (a closure capture, a literal element) would see them.
+/// Other reads are returned unchanged.
+pub(crate) fn snapshot_shared_box_read(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    value: LoweredValue,
+    span: Option<Span>,
+) -> LoweredValue {
+    if !ctx.local_uses_global_storage(name) && !ctx.is_ref_bound_local(name) {
+        return value;
+    }
+    copy_assignment_value(ctx, value, span)
+}
+
 /// Emits an acquire operation when the value can carry runtime lifetime state.
 pub(crate) fn acquire_if_refcounted(
     ctx: &mut LoweringContext<'_, '_>,
@@ -136,6 +153,11 @@ pub(crate) fn release_marked_normalized_cast_copies(
 
 /// Emits a type-gated release; the backend filters the value's ownership state.
 pub(crate) fn release_if_owned(ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, span: Option<Span>) {
+    // A `global` load lends the symbol's own payload whatever view it takes of it; only
+    // `store_global` and `unset` retire that reference.
+    if ctx.builder.value_defining_op(value.value) == Some(Op::LoadGlobal) {
+        return;
+    }
     let php_type = ctx.builder.value_php_type(value.value);
     if Ownership::php_type_needs_lifetime_tracking(&php_type)
         && !matches!(php_type, crate::types::PhpType::Void)

@@ -971,10 +971,15 @@ fn lower_guarded_property_native_isset(
 
     ctx.builder.position_at_end(missing);
     ctx.restore_initialized_slots(split_initialized.clone());
-    if object_is_owned {
-        crate::ir_lower::ownership::release_if_owned(ctx, object_value, Some(arg.span));
-    }
-    let false_value = lower_bool_literal(ctx, false, arg);
+    let false_value = if super::native_isset::unset_slot_answers_to_isset(ctx, object_value, property) {
+        let value = super::native_isset::lower_unset_slot_magic_value(ctx, object_value, property, array);
+        lower_native_isset_offset_probe_from_value(ctx, value, index, arg)
+    } else {
+        if object_is_owned {
+            crate::ir_lower::ownership::release_if_owned(ctx, object_value, Some(arg.span));
+        }
+        lower_bool_literal(ctx, false, arg)
+    };
     store_value_into_temp(ctx, &temp_name, PhpType::Bool, false_value, arg.span);
     let missing_reachable = !ctx.builder.insertion_block_is_terminated();
     let missing_initialized = ctx.initialized_slots_snapshot();

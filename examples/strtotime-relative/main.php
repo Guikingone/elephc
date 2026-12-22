@@ -51,3 +51,18 @@ echo "first day of next month = " . date("Y-m-d", strtotime("first day of next m
 echo "last day of this month  = " . date("Y-m-d", strtotime("last day of this month", $base)) . "\n";
 echo "first monday of next month = " . date("Y-m-d", strtotime("first monday of next month", $base)) . "\n";
 echo "last friday of this month  = " . date("Y-m-d", strtotime("last friday of this month", $base)) . "\n";
+
+// The whole grammar is php's: ISO weeks, weeks and weekdays, ordinals across months.
+echo "last day of february     = " . date("Y-m-d", strtotime("last day of february", $base)) . "\n";
+echo "monday next week         = " . date("Y-m-d", strtotime("monday next week", $base)) . "\n";
+echo "first monday of jan 2027 = " . date("Y-m-d", strtotime("first monday of january 2027", $base)) . "\n";
+echo "ISO week 2024W10-3       = " . date("Y-m-d", strtotime("2024W10-3", $base)) . "\n";
+
+// DateTime reads the same strings, and reports the ones it cannot read.
+$date = new DateTimeImmutable("2024-06-15 12:00 Europe/Paris");
+echo "modify = " . $date->modify("last weekday")->format("Y-m-d H:i T") . "\n";
+try {
+    new DateTime("next someday");
+} catch (Exception $e) {
+    echo $e->getMessage() . "\n";
+}

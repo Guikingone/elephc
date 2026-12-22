@@ -5273,6 +5273,40 @@ fn web_uncaught_exception_reaches_the_registered_exception_handler() {
     assert_eq!(raw_response_body(&after), "before;ok");
 }
 
+/// `exit()` unwinds through the request's catch-all, which must answer it as the request ending
+/// and not hand it to the `set_exception_handler()` handler as an `Error` (a framework runtime
+/// ends every request with `exit()`, so its error page was appended to every response). Covers
+/// the flat and the namespaced wrap. Bodies from php 8.5 `php -S`.
+#[test]
+fn web_exit_does_not_reach_the_registered_exception_handler() {
+    for (dir_name, opening) in [("web_exit_handler", ""), ("web_exit_handler_ns", "namespace App; ")] {
+        let dir = make_test_dir(dir_name);
+        let src = format!(
+            "<?php {opening}\
+            \\set_exception_handler(function ($e) {{ echo 'handled:', $e->getMessage(); }}); \
+            \\register_shutdown_function(function () {{ echo 'bye'; }}); \
+            echo 'a;'; \
+            $x = $_GET['x'] ?? ''; \
+            if ($x === 'i') {{ exit(3); }} \
+            if ($x === 's') {{ exit('s;'); }} \
+            if ($x === 'n') {{ try {{ exit; }} finally {{ echo 'finally'; }} }} \
+            if ($x === 't') {{ throw new \\Exception('boom'); }} \
+            echo 'end;';"
+        );
+        let bin = compile_web(&dir, &src, "app");
+        let addr = format!("127.0.0.1:{}", free_port());
+        let mut child = spawn_server(&bin, &addr, "1");
+        let responses = ["/?x=i", "/?x=s", "/?x=n", "/?x=t", "/"]
+            .map(|path| http_request(&addr, "GET", path, &[], ""));
+        let _ = child.kill();
+        let _ = child.wait();
+        for (response, body) in responses.iter().zip(["a;bye", "a;s;bye", "a;bye", "a;handled:boombye", "a;end;bye"]) {
+            assert!(response.starts_with("HTTP/1.1 200"), "{dir_name}: {response:?}");
+            assert_eq!(raw_response_body(response), body, "{dir_name}");
+        }
+    }
+}
+
 /// A namespaced program gets the same catch-all, wrapped run by run where the code stands: the
 /// worker survives an uncaught Throwable (it used to `exit`, losing the response), the handler
 /// receives it, and the statements after the throw, in a later namespace block too, do not

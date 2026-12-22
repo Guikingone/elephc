@@ -414,6 +414,12 @@ pub enum RuntimeFnId {
     /// `debug_zval_dump()`: the var_dump renderer with reference-count annotations.
     DebugZvalDump,
     Vfprintf,
+    /// Internal `sprintf(...$values)` over an array: `vsprintf()`'s lowering with `sprintf()`'s errors.
+    SprintfValues,
+    /// Internal `printf(...$values)` over an array: `vprintf()`'s lowering with `printf()`'s errors.
+    PrintfValues,
+    /// Internal `fprintf($stream, ...$values)` over an array: `vfprintf()`'s lowering with `fprintf()`'s errors.
+    FprintfValues,
     Abs,
     /// Raw integer absolute value observed only through an `(int)` cast.
     AbsInt,
@@ -1010,6 +1016,8 @@ pub enum RuntimeFnId {
     ElephcGmmktimeRaw,
     ElephcMktimeRaw,
     ElephcStrtotimeRaw,
+    /// INTERNAL: php's `Failed to parse time string (...)` diagnostic for a date string.
+    ElephcDateResolve,
     ElephcDisplayErrorsSet,
     ElephcLastErrorInt,
     /// INTERNAL: native descriptor behind a stream resource (`proc_open()` prelude).
@@ -2486,7 +2494,10 @@ impl RuntimeFnId {
             | RuntimeFnId::Sprintf
             | RuntimeFnId::Vfprintf
             | RuntimeFnId::Vprintf
-            | RuntimeFnId::Vsprintf => {
+            | RuntimeFnId::Vsprintf
+            | RuntimeFnId::SprintfValues
+            | RuntimeFnId::PrintfValues
+            | RuntimeFnId::FprintfValues => {
                 crate::ir::Effects::from_bits_retain(
                     crate::ir::Effects::READS_HEAP.bits()
                         | crate::ir::Effects::WRITES_HEAP.bits()
@@ -2750,7 +2761,10 @@ impl RuntimeFnId {
             RuntimeFnId::MtRand
             | RuntimeFnId::Rand
             | RuntimeFnId::Shuffle
-            | RuntimeFnId::StrShuffle => MonitoringPolicy::GenericTiming,
+            | RuntimeFnId::StrShuffle
+            | RuntimeFnId::Strtotime
+            | RuntimeFnId::ElephcStrtotimeRaw
+            | RuntimeFnId::ElephcDateResolve => MonitoringPolicy::GenericTiming,
             RuntimeFnId::MbSendMail => MonitoringPolicy::Io {
                 kind: IoKind::Network,
                 wait: WaitPolicy::Measured,
@@ -2967,6 +2981,10 @@ impl RuntimeFnId {
             | RuntimeFnId::Rand
             | RuntimeFnId::Shuffle
             | RuntimeFnId::StrShuffle => &[BuiltinRequirement::Bridge("elephc_random")],
+            // `strtotime` and its diagnostic run php's date grammar, ported to Rust in elephc-tz.
+            RuntimeFnId::Strtotime
+            | RuntimeFnId::ElephcStrtotimeRaw
+            | RuntimeFnId::ElephcDateResolve => &[BuiltinRequirement::Bridge("elephc_tz")],
             RuntimeFnId::ElephcPharBzip2Archive => &[BuiltinRequirement::Bridge("elephc_phar")],
             RuntimeFnId::ElephcPharDecompressArchive => &[BuiltinRequirement::Bridge("elephc_phar")],
             RuntimeFnId::ElephcPharGetFileMetadata => &[BuiltinRequirement::Bridge("elephc_phar")],
@@ -3727,7 +3745,7 @@ impl RuntimeFnId {
         // block, never handing an argument back, so the `(string)` copy cast from a Mixed
         // format was kept alive by a presumed alias: one leaked block per call, and Symfony's
         // `resolveEnvPlaceholders()` formats one per configuration value.
-        if matches!(self, RuntimeFnId::Sprintf | RuntimeFnId::Vsprintf) {
+        if matches!(self, RuntimeFnId::Sprintf | RuntimeFnId::Vsprintf | RuntimeFnId::SprintfValues) {
             return BuiltinResultOwnership::Independent;
         }
         // `get_class_methods()` builds a fresh array of static names; nothing in it is the argument.
@@ -4262,6 +4280,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::Range
                 | RuntimeFnId::StrSplit
                 | RuntimeFnId::Strtotime
+                | RuntimeFnId::ElephcDateResolve
                 // Every `str_word_count()` shape allocates its own result: format 0 is a plain
                 // integer, format 1 pushes persisted copies into a brand-new indexed array, and
                 // format 2 persists each word before inserting it into a brand-new hash. Nothing
@@ -4702,6 +4721,9 @@ impl RuntimeFnId {
             RuntimeFnId::VarDump => "var_dump",
             RuntimeFnId::DebugZvalDump => "debug_zval_dump",
             RuntimeFnId::Vfprintf => "vfprintf",
+            RuntimeFnId::SprintfValues => "__elephc_sprintf_values",
+            RuntimeFnId::PrintfValues => "__elephc_printf_values",
+            RuntimeFnId::FprintfValues => "__elephc_fprintf_values",
             RuntimeFnId::Abs => "abs",
             RuntimeFnId::AbsInt => "abs_int",
             RuntimeFnId::Base64EncodedLen => "base64_encoded_len",
@@ -5154,6 +5176,7 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcGmmktimeRaw => "__elephc_gmmktime_raw",
             RuntimeFnId::ElephcMktimeRaw => "__elephc_mktime_raw",
             RuntimeFnId::ElephcStrtotimeRaw => "__elephc_strtotime_raw",
+            RuntimeFnId::ElephcDateResolve => "__elephc_date_resolve",
             RuntimeFnId::ElephcDisplayErrorsSet => "__elephc_display_errors_set",
             RuntimeFnId::ElephcLastErrorInt => "__elephc_last_error_int",
             RuntimeFnId::ElephcStreamFd => "__elephc_stream_fd",
