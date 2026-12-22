@@ -14,6 +14,7 @@ use crate::support::*;
 /// Validates cast warnings, native return representations, resource bytes and throwing handlers.
 #[test]
 fn test_fileinfo_stream_cast_callbacks() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_stream_cast_callbacks") { return; }
     let source = r#"<?php
 class FileinfoCastMissing {

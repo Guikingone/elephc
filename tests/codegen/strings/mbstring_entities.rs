@@ -76,6 +76,7 @@ try { mb_encode_numericentity("A", [0, 100, [], 255]); } catch (ValueError $e) {
 /// Uses map integer-conversion warnings in strict native callers and weak eval callers alike.
 #[test]
 fn test_mbstring_entities_map_warnings() {
+    let _eval = with_eval();
     let body = r#"
 echo mb_encode_numericentity("A", [null, "100", true, -1]), "\n";
 echo mb_encode_numericentity("A", [0, 100, "12bad", 255]), "\n";

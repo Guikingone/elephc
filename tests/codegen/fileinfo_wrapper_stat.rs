@@ -13,6 +13,7 @@ use crate::support::*;
 /// Distinguishes absent, failed, directory and regular stream stat across public URL entry points.
 #[test]
 fn test_fileinfo_user_wrapper_stat_results() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_user_wrapper_stat_results") { return; }
     let (out, _) = compile_and_run_with_heap_debug_and_asm(r#"<?php
 class FileinfoNoStat {

@@ -101,6 +101,7 @@ restore_error_handler();
 /// Native writable offset selection retains eval's PHP-visible warning activation.
 #[test]
 fn test_simplexml_eval_dimension_selection_warning_caller_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_eval_dimension_selection_warning_caller_bundle") { return; }
     let source = r#"<?php
 class WarningCallerXmlCapability extends SimpleXMLElement {}
