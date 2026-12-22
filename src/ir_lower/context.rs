@@ -6281,7 +6281,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             && self.global_alias_type(source) == PhpType::Mixed
             && !self.should_load_from_eval_scope(source)
         {
-            let global = self.intern_global_name(source);
+            let global = self.intern_global_storage_name(source);
             let address = self.emit_value(
                 Op::LoadGlobalRefCell, Vec::new(), Some(Immediate::GlobalName(global)),
                 PhpType::Pointer(None), Op::LoadGlobalRefCell.default_effects(), span,
