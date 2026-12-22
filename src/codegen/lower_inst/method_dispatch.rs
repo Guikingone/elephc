@@ -8,6 +8,9 @@
 //! - Preserves EIR ownership, ABI ordering, runtime symbols, and target-aware lowering.
 
 use super::*;
+use crate::codegen::stageable_defaults::{
+    literalize_default, omitted_default_is_materializable, param_default_helper_name,
+};
 
 /// Reports whether the receiver's static class or interface declares the method, or a class
 /// handles undeclared calls through `__call`.
@@ -822,6 +825,7 @@ pub(super) fn lower_mixed_method_candidate_call(
         &ref_params,
         crate::codegen::lower_inst::RefArgCellLifetime::for_callee(ctx, method_name),
         &candidate.defaults,
+        &candidate.default_helpers,
         variadic_tail,
         // A site that packed the tail itself wrote the count; otherwise every operand after the
         // receiver is an argument the caller passed.
@@ -1354,14 +1358,27 @@ fn method_candidates(
         let defaults: Vec<Option<crate::parser::ast::Expr>> = signature
             .defaults
             .iter()
-            .map(|default| literalize_default(ctx, class_name, default.as_ref()))
+            .map(|default| literalize_default(ctx.module, class_name, default.as_ref()))
             .collect();
-        if (provided..fixed).any(|index| {
-            !omitted_default_is_materializable(
+        // An omitted argument without a literal default is evaluated by the helper lowered for
+        // it. Without either, the candidate cannot be called and stays out of the dispatch.
+        let mut default_helpers = vec![None; fixed];
+        let mut unstageable = false;
+        for index in provided..fixed {
+            if omitted_default_is_materializable(
                 defaults.get(index).and_then(|default| default.as_ref()),
                 &signature.params[index].1,
-            )
-        }) {
+            ) {
+                continue;
+            }
+            match default_helper_for(ctx, class_name, class_info, &method_key, index, &signature.params[index].1) {
+                Some(helper) if !signature.ref_params.get(index).copied().unwrap_or(false) => {
+                    default_helpers[index] = Some(helper);
+                }
+                _ => unstageable = true,
+            }
+        }
+        if unstageable {
             continue;
         }
         let target = match resolve_method_call_target(
@@ -1385,6 +1402,7 @@ fn method_candidates(
             class_name,
             target,
             defaults,
+            default_helpers,
             variadic_last,
             tail_counts_args: variadic_last
                 && crate::func_args::sig_collects_optional_arg_count(signature),
@@ -1394,43 +1412,21 @@ fn method_candidates(
     Ok(candidates)
 }
 
-/// Folds a constant-expression default to the literal it names, when that literal is one the
-/// call staging can materialize; any other default is returned as written.
-fn literalize_default(
+/// The lowered helper evaluating one default of the implementation `class_name` runs, when its
+/// result has the parameter's storage type.
+fn default_helper_for(
     ctx: &FunctionContext<'_>,
     class_name: &str,
-    default: Option<&crate::parser::ast::Expr>,
-) -> Option<crate::parser::ast::Expr> {
-    use crate::codegen::const_default_values::{
-        resolve_const_default, ConstDefaultContext, ConstDefaultValue, CONST_DEFAULT_BOOL,
-        CONST_DEFAULT_EMPTY_ARRAY, CONST_DEFAULT_FLOAT, CONST_DEFAULT_INT, CONST_DEFAULT_NULL,
-    };
-    use crate::parser::ast::{Expr, ExprKind};
-    let expr = default?;
-    if matches!(
-        expr.kind,
-        ExprKind::Null
-            | ExprKind::BoolLiteral(_)
-            | ExprKind::IntLiteral(_)
-            | ExprKind::StringLiteral(_)
-            | ExprKind::ArrayLiteral(_)
-    ) {
-        return Some(expr.clone());
-    }
-    let context = ConstDefaultContext::for_class(ctx.module, class_name.trim_start_matches('\\'));
-    let kind = match resolve_const_default(expr, &context)? {
-        ConstDefaultValue::Scalar { kind, payload } => match kind {
-            CONST_DEFAULT_NULL => ExprKind::Null,
-            CONST_DEFAULT_BOOL => ExprKind::BoolLiteral(payload != 0),
-            CONST_DEFAULT_INT => ExprKind::IntLiteral(payload),
-            CONST_DEFAULT_FLOAT => ExprKind::FloatLiteral(f64::from_bits(payload as u64)),
-            CONST_DEFAULT_EMPTY_ARRAY => ExprKind::ArrayLiteral(Vec::new()),
-            _ => return Some(expr.clone()),
-        },
-        ConstDefaultValue::String(value) => ExprKind::StringLiteral(value),
-        _ => return Some(expr.clone()),
-    };
-    Some(Expr::new(kind, expr.span))
+    class_info: &crate::types::ClassInfo,
+    method_key: &str,
+    index: usize,
+    param_ty: &PhpType,
+) -> Option<String> {
+    let declaring = class_info.method_impl_classes.get(method_key).map_or(class_name, String::as_str);
+    let class_id = ctx.module.class_infos.get(declaring)?.class_id;
+    let name = param_default_helper_name(class_id, method_key, index);
+    let helper = ctx.module.functions.iter().find(|function| function.name == name)?;
+    (helper.return_php_type.codegen_repr() == param_ty.codegen_repr()).then_some(name)
 }
 
 /// Preserves the unboxed object payload or routes non-object `Mixed` receivers to fatal.

@@ -1740,17 +1740,20 @@ pub(crate) fn lower_eval_native_default_helpers(
         .collect();
     let specs: Vec<_> = specs
         .into_iter()
-        .map(|(name, scope, default)| (name, scope, default, false))
-        .chain(reflection_specs.into_iter().map(|(name, scope, default)| (name, scope, default, true)))
+        .map(|(name, scope, default)| (name, scope, default, false, PhpType::Mixed))
+        .chain(reflection_specs.into_iter().map(|(name, scope, default)| (name, scope, default, true, PhpType::Mixed)))
+        .chain(super::dispatch_defaults::param_default_specs(module)
+            .into_iter()
+            .map(|(name, scope, default, result)| (name, scope, default, false, result)))
         .collect();
-    for (function_name, default_scope, default, for_reflection) in specs {
+    for (function_name, default_scope, default, for_reflection, result_ty) in specs {
         if module.functions.iter().any(|function| function.name == function_name) {
             continue;
         }
         let mut function = Function::new(
             function_name.clone(),
-            value_ir_type(&PhpType::Mixed),
-            PhpType::Mixed,
+            value_ir_type(&result_ty),
+            result_ty.clone(),
         );
         function.flags.is_synthetic = true;
         function.lexical_class = default_scope.clone();
@@ -1760,7 +1763,7 @@ pub(crate) fn lower_eval_native_default_helpers(
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
             defaults: Vec::new(),
-            return_type: PhpType::Mixed,
+            return_type: result_ty.clone(),
             declared_return: true,
             by_ref_return: false,
             ref_params: Vec::new(),
@@ -1836,7 +1839,7 @@ pub(crate) fn lower_eval_native_default_helpers(
             function_name.clone(),
             constants,
             default_scope,
-            PhpType::Mixed,
+            result_ty.clone(),
             true,
             &[],
             None,
