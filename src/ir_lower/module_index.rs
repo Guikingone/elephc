@@ -44,6 +44,10 @@ struct ModuleIndex {
     /// Address and size of the class, extern-function and loop-storage tables this was built for.
     identity: [usize; 6],
     related: RefCell<FastMap<String, Rc<Vec<String>>>>,
+    /// Lowercased class name to the classes whose parent chain (itself included) names it, and
+    /// lowercased interface key to the classes listing it: one walk of the class table answers
+    /// every `related_classes` question.
+    families: OnceCell<(FastMap<String, Vec<String>>, FastMap<String, Vec<String>>)>,
     declarers: RefCell<FastMap<String, Rc<Vec<String>>>>,
     externs: OnceCell<FastSet<String>>,
     /// `(scope, local)` to the codegen representation of every contract recorded for it.
@@ -78,6 +82,7 @@ fn index(ctx: &LoweringContext<'_, '_>) -> Rc<ModuleIndex> {
         let fresh = Rc::new(ModuleIndex {
             identity,
             related: RefCell::default(),
+            families: OnceCell::new(),
             declarers: RefCell::default(),
             externs: OnceCell::new(),
             loop_contracts: OnceCell::new(),
@@ -101,21 +106,44 @@ pub(crate) fn related_classes(ctx: &LoweringContext<'_, '_>, declaring: &str) ->
     if let Some(found) = index.related.borrow().get(&declaring_key) {
         return found.clone();
     }
-    let is_declaring = |class: &str| php_symbol_key(class) == declaring_key;
-    let mut names: Vec<String> = ctx
-        .classes
-        .iter()
-        .filter(|(class_name, info)| {
-            probe();
-            crate::ir_lower::expr::class_extends_class(ctx, class_name, declaring)
-                || info.interfaces.iter().any(|interface| is_declaring(interface))
-        })
-        .map(|(class_name, _)| class_name.clone())
+    let (descendants, implementers) = index.families.get_or_init(|| families(ctx));
+    // `class_extends_class` compares names case-insensitively, without folding a leading `\`.
+    let mut names: Vec<String> = descendants
+        .get(&declaring.to_ascii_lowercase())
+        .into_iter()
+        .chain(implementers.get(&declaring_key))
+        .flatten()
+        .cloned()
         .collect();
     names.sort();
+    names.dedup();
     let names = Rc::new(names);
     index.related.borrow_mut().insert(declaring_key, names.clone());
     names
+}
+
+/// Builds the two tables of `ModuleIndex::families`, walking each class's parent chain as
+/// `class_extends_class` does (bounded by the class count, so a malformed cycle ends it).
+fn families(
+    ctx: &LoweringContext<'_, '_>,
+) -> (FastMap<String, Vec<String>>, FastMap<String, Vec<String>>) {
+    let mut descendants: FastMap<String, Vec<String>> = FastMap::default();
+    let mut implementers: FastMap<String, Vec<String>> = FastMap::default();
+    for (class_name, info) in ctx.classes {
+        probe();
+        let mut name = class_name.trim_start_matches('\\');
+        for _ in 0..=ctx.classes.len() {
+            descendants.entry(name.to_ascii_lowercase()).or_default().push(class_name.clone());
+            match ctx.classes.get(name).and_then(|class_info| class_info.parent.as_deref()) {
+                Some(parent) => name = parent,
+                None => break,
+            }
+        }
+        for interface in &info.interfaces {
+            implementers.entry(php_symbol_key(interface)).or_default().push(class_name.clone());
+        }
+    }
+    (descendants, implementers)
 }
 
 /// The classes whose own method table holds `method_key` (already case-folded), sorted, from one
@@ -138,6 +166,7 @@ pub(crate) fn classes_declaring_method(
         .map(|(class_name, _)| class_name.clone())
         .collect();
     names.sort();
+    names.dedup();
     let names = Rc::new(names);
     index.declarers.borrow_mut().insert(method_key.to_string(), names.clone());
     names
