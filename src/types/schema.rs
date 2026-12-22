@@ -1468,6 +1468,10 @@ pub struct ClassBindingFacts {
     /// compile time: not top level, implementing an interface, using a trait, or extending a
     /// class not bound before them.
     pub runtime_bound: crate::fast_hash::FastSet<String>,
+    /// Classes whose conditional declaration was hoisted and left an activation event where php
+    /// runs the statement: what their binding reports is raised at that event, not at the hoisted
+    /// declaration. Keys are lowercased names without a leading backslash.
+    pub activated_by_event: crate::fast_hash::FastSet<String>,
     /// Classes and traits whose binding effects run elsewhere than at their (hoisted)
     /// declaration: those of an included file, at their class-binding mark, and anonymous
     /// classes, at their first `new`. Keys are lowercased names without a leading backslash.

@@ -1397,3 +1397,25 @@ echo "end\n";
     }
     assert!(out.stdout.starts_with("start\n") && out.stdout.ends_with("end\n"), "{}", out.stdout);
 }
+
+/// A conditionally declared `Serializable` class reports its deprecation when the branch runs, and
+/// a branch that never runs reports nothing. Expected output is `php -n` 8.5's.
+#[test]
+fn test_conditional_serializable_class_is_deprecated_when_its_branch_runs() {
+    let out = compile_and_run_capture(r#"<?php
+echo "a\n";
+if ($argc > 5) { class W implements Serializable { function serialize() { return ""; } function unserialize($d) {} } }
+echo "b\n";
+if ($argc > 0) { class X implements Serializable { function serialize() { return ""; } function unserialize($d) {} } }
+echo "c\n";
+if ($argc > 5) { new W; }
+new X;
+"#);
+    let all = format!("{}{}", out.stdout, out.stderr);
+    assert!(!all.contains("Deprecated: W "), "{all}");
+    assert_eq!(all.matches("Deprecated: X implements").count(), 1, "{all}");
+    let b = out.stdout.find("b\n").expect("b");
+    let x = out.stdout.find("Deprecated: X").expect("deprecation on stdout");
+    let c = out.stdout.find("c\n").expect("c");
+    assert!(b < x && x < c && out.stdout.starts_with("a\n"), "{}", out.stdout);
+}

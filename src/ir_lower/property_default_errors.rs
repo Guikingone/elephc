@@ -200,6 +200,19 @@ fn emit_serializable_deprecation(ctx: &mut LoweringContext<'_, '_>, class_name: 
         ctx, &message, statement, super::initializer_evaluation::LineSource::Static(statement));
 }
 
+/// Raises what binding a conditionally declared class reports, at the event standing where php
+/// runs its statement. A class of an included file reports at its class-binding mark instead.
+pub(crate) fn emit_class_activation_deprecations(
+    ctx: &mut LoweringContext<'_, '_>,
+    class_name: &str,
+    statement: Span,
+) {
+    let class_name = class_name.trim_start_matches('\\');
+    if !super::initializer_reads::is_bound_elsewhere(class_name) {
+        emit_serializable_deprecation(ctx, class_name, statement);
+    }
+}
+
 /// Raises the deprecations php-src reports when execution reaches the class (or trait)
 /// statement `class_name`: the defaults it evaluates to check that a property compatibly
 /// redeclares one of a used trait (the redeclaring default, then the trait's).
@@ -210,7 +223,11 @@ pub(crate) fn emit_class_statement_deprecations(
 ) {
     use super::initializer_evaluation::{InitializerFrame, LineSource};
     let class_name = class_name.trim_start_matches('\\');
-    emit_serializable_deprecation(ctx, class_name, statement);
+    // A hoisted conditional declaration reports at its activation event instead: here it would
+    // report a class php may never declare.
+    if !super::initializer_reads::is_activated_by_event(class_name) {
+        emit_serializable_deprecation(ctx, class_name, statement);
+    }
     let defaults = ctx
         .classes
         .get(class_name)
