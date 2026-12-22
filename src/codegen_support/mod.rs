@@ -54,7 +54,7 @@ mod wrappers;
 
 pub(crate) use arrays::{array_entry_runtime_tag, emit_array_value_type_stamp};
 pub(crate) use compilation_context::{
-    compile_is_web_sapi, compile_php_version, compile_target, fatal_error_backtraces_enabled, html_errors_enabled,
+    compile_is_web_sapi, compile_php_version, compile_target, fatal_error_backtraces_enabled, html_errors_enabled, web_html_errors_enabled,
     linked_extensions, loaded_extension_names, memory_limit_bytes, open_basedir_roots,
     opcache_api_restricted, opcache_manifest_len, throwable_message_boxed,
 };
@@ -66,7 +66,7 @@ pub use compilation_context::{
 };
 pub(crate) use compilation_context::{
     assertion_startup_diagnostics, startup_assertion_texts, startup_assertion_values,
-    ASSERT_DIRECTIVES, startup_include_path, startup_max_execution_time, startup_pcre_ini, has_pcre_ini_override, startup_memory_limit_value, startup_time_limit_seconds,
+    ASSERT_DIRECTIVES, startup_include_path, startup_precision, startup_max_execution_time, startup_pcre_ini, has_pcre_ini_override, startup_memory_limit_value, startup_time_limit_seconds,
 };
 pub(crate) use declaration_order::{
     declared_class_names, declared_interface_names, declared_trait_names,

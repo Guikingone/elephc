@@ -356,6 +356,10 @@ pub(super) fn lower_initialized_property_null_coalesce_probe(
     };
     let object = lower_subscript_receiver_silently(ctx, object);
     let object_is_owned = ctx.value_is_owning_temporary(object);
+    // An emptied slot can answer any type through `__get`.
+    let magic = !string_receiver
+        && super::native_isset::unset_slot_answers_to_isset(ctx, object, property);
+    let result_type = if magic { PhpType::Mixed } else { result_type };
     let property_data = ctx.intern_string(property);
     let initialized = ctx.emit_value(
         Op::PropInitialized,
@@ -388,11 +392,13 @@ pub(super) fn lower_initialized_property_null_coalesce_probe(
     ctx.restore_initialized_slots(split_initialized.clone());
     let null = if string_receiver {
         lower_expr(ctx, &Expr::new(ExprKind::StringLiteral(String::new()), value.span))
+    } else if magic {
+        super::native_isset::lower_unset_slot_magic_value(ctx, object, property, value)
     } else {
         lower_boxed_null(ctx, value)
     };
     store_value_into_temp(ctx, &temp_name, result_type.clone(), null, value.span);
-    if object_is_owned {
+    if object_is_owned && !magic {
         crate::ir_lower::ownership::release_if_owned(ctx, object, Some(value.span));
     }
     let missing_reachable = !ctx.builder.insertion_block_is_terminated();

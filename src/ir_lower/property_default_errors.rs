@@ -174,6 +174,45 @@ fn emit_binding_snapshot(ctx: &mut LoweringContext<'_, '_>, name: &str, statemen
     }
 }
 
+/// Raises php 8.5's `X implements the Serializable interface, which is deprecated` when execution
+/// reaches the statement of a concrete class that implements `Serializable` (directly, through a
+/// parent or through an interface) without both `__serialize()` and `__unserialize()`; php-src
+/// reports it while binding the class, once per class and never for an abstract one.
+fn emit_serializable_deprecation(ctx: &mut LoweringContext<'_, '_>, class_name: &str, statement: Span) {
+    let Some(class) = ctx.classes.get(class_name) else { return };
+    if class.is_abstract
+        || class.is_internal
+        || class_name.contains("@anonymous")
+        || !class.interfaces.iter().any(|name| {
+            crate::names::php_symbol_key(name.trim_start_matches('\\')) == "serializable"
+        })
+        || (class.methods.contains_key("__serialize") && class.methods.contains_key("__unserialize"))
+    {
+        return;
+    }
+    let shown = class.php_name.clone().unwrap_or_else(|| class_name.to_string());
+    let message = format!(
+        "{shown} implements the Serializable interface, which is deprecated. Implement \
+         __serialize() and __unserialize() instead (or in addition, if support for old PHP \
+         versions is necessary)"
+    );
+    super::initializer_evaluation::emit_deprecation_at(
+        ctx, &message, statement, super::initializer_evaluation::LineSource::Static(statement));
+}
+
+/// Raises what binding a conditionally declared class reports, at the event standing where php
+/// runs its statement. A class of an included file reports at its class-binding mark instead.
+pub(crate) fn emit_class_activation_deprecations(
+    ctx: &mut LoweringContext<'_, '_>,
+    class_name: &str,
+    statement: Span,
+) {
+    let class_name = class_name.trim_start_matches('\\');
+    if !super::initializer_reads::is_bound_elsewhere(class_name) {
+        emit_serializable_deprecation(ctx, class_name, statement);
+    }
+}
+
 /// Raises the deprecations php-src reports when execution reaches the class (or trait)
 /// statement `class_name`: the defaults it evaluates to check that a property compatibly
 /// redeclares one of a used trait (the redeclaring default, then the trait's).
@@ -184,6 +223,11 @@ pub(crate) fn emit_class_statement_deprecations(
 ) {
     use super::initializer_evaluation::{InitializerFrame, LineSource};
     let class_name = class_name.trim_start_matches('\\');
+    // A hoisted conditional declaration reports at its activation event instead: here it would
+    // report a class php may never declare.
+    if !super::initializer_reads::is_activated_by_event(class_name) {
+        emit_serializable_deprecation(ctx, class_name, statement);
+    }
     let defaults = ctx
         .classes
         .get(class_name)

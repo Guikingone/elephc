@@ -82,16 +82,12 @@ boom2 b,a,d,c\n\
     );
 }
 
-/// The comparator is called O(n log n) times whatever the input order, so sorted, reversed,
-/// all-equal and random arrays of 20,000 elements need no more than 350,000 calls where the former
-/// bubble sort needed up to 200,000,000. Counted, never timed.
-///
-/// The bound is php's own: `php -n` on this exact program makes 291297, 231884, 334951 and 231884
-/// calls (random, sorted, reversed, equal) because the sort is zend_sort's hybrid insertion sort;
-/// the reversed input exceeds `n * ceil(log2 n)` = 300,000 in php itself, and elephc's counts are
-/// identical to php's.
+/// The comparator is called exactly as often as php calls it on the same input, so sorted,
+/// reversed, all-equal and random arrays of 20,000 elements cost O(n log n) calls where the former
+/// bubble sort needed up to 200,000,000. Counted, never timed: the expected numbers are `php -n`
+/// 8.5's on this program (zend_sort's hybrid insertion sort).
 #[test]
-fn test_usort_comparator_calls_stay_within_n_log_n() {
+fn test_usort_comparator_call_counts_match_php() {
     let out = compile_and_run(
         r#"<?php
 function nxt(int $x): int { return ($x * 1103515245 + 12345) % 2147483648; }
@@ -99,10 +95,9 @@ function run(string $label, array $a): void {
     $calls = 0;
     usort($a, function ($x, $y) use (&$calls) { $calls++; return $x <=> $y; });
     $n = count($a);
-    $bound = 350000;
     $sorted = true;
     for ($i = 1; $i < $n; $i++) { if ($a[$i - 1] > $a[$i]) { $sorted = false; } }
-    echo $label, ":", $calls <= $bound ? "within" : "OVER($calls)", ":", $sorted ? "sorted" : "UNSORTED", "\n";
+    echo $label, ":", $calls, ":", $sorted ? "sorted" : "UNSORTED", "\n";
 }
 $seed = 99 * $argc;
 $random = []; $sorted = []; $reversed = []; $equal = [];
@@ -121,14 +116,14 @@ run("equal", $equal);
     );
     assert_eq!(
         out,
-        "random:within:sorted\nsorted:within:sorted\nreversed:within:sorted\nequal:within:sorted\n"
+        "random:291297:sorted\nsorted:231884:sorted\nreversed:334951:sorted\nequal:231884:sorted\n"
     );
 }
 
 /// `sort()` and `rsort()` of 50,000 integers and 20,000 strings finish and are ordered (sizes
 /// that fit the 8 MiB heap the test harness gives programs). The insertion sort they used before
 /// was quadratic here too (36 seconds for 300,000 integers, 55 seconds for 100,000 strings); the
-/// comparison-count bound lives in `test_usort_comparator_calls_stay_within_n_log_n`.
+/// comparison-count bound lives in `test_usort_comparator_call_counts_match_php`.
 #[test]
 fn test_sort_and_rsort_scale_to_large_arrays() {
     let out = compile_and_run(

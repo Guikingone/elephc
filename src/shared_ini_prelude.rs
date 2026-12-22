@@ -116,9 +116,11 @@ pub(crate) fn directive(operation: u32) -> Stmt {
             s_assign("__elephc_shared_ini_previous", call),
             open_basedir_sync_arm(),
             pcre_sync_arm(),
+            precision_sync_arm("precision"),
+            precision_sync_arm("serialize_precision"),
             s_return(e_var("__elephc_shared_ini_previous")),
         ],
-        INI_RESTORE => vec![s_expr(call), open_basedir_sync_arm(), pcre_sync_arm(), s_return_void()],
+        INI_RESTORE => vec![s_expr(call), open_basedir_sync_arm(), pcre_sync_arm(), precision_sync_arm("precision"), precision_sync_arm("serialize_precision"), s_return_void()],
         _ => unreachable!("single-directive INI operation"),
     };
     s_if(
@@ -363,6 +365,24 @@ fn pcre_sync_arm() -> Stmt {
             "__elephc_ini_pcre_sync",
             vec![e_binop(e_binop(e_var("option"), BinOp::Concat, e_str("=")), BinOp::Concat, current)],
         ))],
+        vec![],
+        None,
+    )
+}
+
+/// Mirrors a changed `precision` or `serialize_precision` from the shared store into the runtime cell the float-to-string
+/// conversions read. The store keeps the raw text (`ini_get()` answers it as given); the cell
+/// takes the integer php's `atoi` reads from it, after the store moved, so a refused value (php
+/// rejects anything below -1) leaves both untouched and `ini_restore()` reinstalls the startup text.
+fn precision_sync_arm(directive: &str) -> Stmt {
+    let setter = if directive == "precision" { "__elephc_set_float_precision" } else { "__elephc_set_serialize_precision" };
+    let current = e_cast(CastType::Int, e_call(
+        "__elephc_shared_ini",
+        vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+    ));
+    s_if(
+        e_binop(e_var("option"), BinOp::StrictEq, e_str(directive)),
+        vec![s_expr(e_call(setter, vec![current]))],
         vec![],
         None,
     )

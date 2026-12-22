@@ -168,6 +168,9 @@ fn collect_runtime_bound(
                     runtime.insert(name.clone());
                 }
             }
+            StmtKind::ClassLikeActivate { name, .. } => {
+                binding.activated_by_event.insert(php_symbol_key(name.trim_start_matches('\\')));
+            }
             StmtKind::TraitDecl { name, trait_uses, .. } => {
                 if top_level && trait_uses.is_empty() {
                     bound.insert(php_symbol_key(name));

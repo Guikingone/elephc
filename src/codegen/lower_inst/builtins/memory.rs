@@ -155,6 +155,48 @@ pub(crate) fn lower_set_display_errors(
     store_if_result(ctx, inst)
 }
 
+/// Lowers `__elephc_set_float_precision(precision)`: installs php's `precision` for every
+/// float-to-string conversion (`__rt_set_float_precision` rewrites the shared `%.<n>G` format).
+pub(crate) fn lower_set_float_precision(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    shared::ensure_arg_count(inst, "__elephc_set_float_precision", 1)?;
+    ctx.load_value_to_result(expect_operand(inst, 0)?)?;
+    ctx.emitter.comment("__elephc_set_float_precision()");
+    let result = abi::int_result_reg(ctx.emitter);
+    let argument = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    if result != argument {
+        abi::emit_reg_move(ctx.emitter, argument, result);
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_set_float_precision");
+    store_if_result(ctx, inst)
+}
+
+/// Lowers `__elephc_set_serialize_precision(precision)`: stores php's `serialize_precision`,
+/// which `__rt_json_ftoa` reads on every serialization. The directive's own check has already
+/// refused anything below -1.
+pub(crate) fn lower_set_serialize_precision(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    shared::ensure_arg_count(inst, "__elephc_set_serialize_precision", 1)?;
+    ctx.load_value_to_result(expect_operand(inst, 0)?)?;
+    ctx.emitter.comment("__elephc_set_serialize_precision()");
+    let result = abi::int_result_reg(ctx.emitter);
+    abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_serialize_precision", 0);
+    store_if_result(ctx, inst)
+}
+
+/// Lowers `__elephc_float_repr(value)`: `var_dump`'s float text as a string.
+pub(crate) fn lower_float_repr(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    shared::ensure_arg_count(inst, "__elephc_float_repr", 1)?;
+    ctx.load_value_to_result(expect_operand(inst, 0)?)?;
+    ctx.emitter.comment("__elephc_float_repr()");
+    abi::emit_call_label(ctx.emitter, "__rt_ftoa_repr");
+    store_if_result(ctx, inst)
+}
+
 /// Lowers `__elephc_set_memory_limit(bytes)` by publishing a request that the fixed arena can
 /// honor as the allocator's live ceiling.
 ///
