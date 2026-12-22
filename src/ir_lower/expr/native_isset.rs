@@ -664,6 +664,115 @@ pub(super) fn same_php_class_name(left: &str, right: &str) -> bool {
     php_symbol_key(left.trim_start_matches('\\')) == php_symbol_key(right.trim_start_matches('\\'))
 }
 
+/// Returns whether `property` of this receiver's class can be emptied by `unset()` and then
+/// answers through `__isset`, php's lazy-initialization idiom.
+pub(super) fn unset_slot_answers_to_isset(
+    ctx: &LoweringContext<'_, '_>,
+    object: LoweredValue,
+    property: &str,
+) -> bool {
+    let object_type = ctx.builder.value_php_type(object.value);
+    singular_object_class(&object_type).is_some_and(|(class_name, _)| {
+        ctx.classes.get(class_name.trim_start_matches('\\')).is_some_and(|info| {
+            info.lazily_unset_properties.contains(property) && info.methods.contains_key("__isset")
+        })
+    })
+}
+
+/// Emits the runtime test that `unset()` never emptied this slot: a typed property nothing
+/// initialized yet passes, and php asks no accessor about it.
+pub(super) fn emit_slot_not_unset(
+    ctx: &mut LoweringContext<'_, '_>,
+    object: LoweredValue,
+    property: &str,
+    arg: &Expr,
+) -> LoweredValue {
+    let data = ctx.intern_string(property);
+    ctx.emit_value(
+        Op::PropInitialized,
+        vec![object.value],
+        Some(Immediate::PropNotUnset(data)),
+        PhpType::Bool,
+        Op::PropInitialized.default_effects(),
+        Some(arg.span),
+    )
+}
+
+/// The value `??` and `empty()` see in a slot that holds nothing, for a class
+/// [`unset_slot_answers_to_isset`] accepts: `__isset` then `__get` when `unset()` emptied it,
+/// null otherwise. Consumes an owning receiver and returns an owned boxed value.
+pub(super) fn lower_unset_slot_magic_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    object: LoweredValue,
+    property: &str,
+    arg: &Expr,
+) -> LoweredValue {
+    let object_type = ctx.builder.value_php_type(object.value);
+    let has_get = singular_object_class(&object_type).is_some_and(|(class_name, _)| {
+        ctx.classes
+            .get(class_name.trim_start_matches('\\'))
+            .is_some_and(|info| info.methods.contains_key("__get"))
+    });
+    let temp_name = ctx.declare_owned_hidden_temp(PhpType::Mixed);
+    // An accessor may drop the receiver's last other owner: hold it across both calls.
+    let receiver = if ctx.value_is_owning_temporary(object) {
+        object
+    } else {
+        crate::ir_lower::ownership::acquire_lifetime_pin_if_refcounted(ctx, object, Some(arg.span))
+    };
+    let probe = ctx.builder.create_named_block("unset.slot.probe", Vec::new());
+    let get = ctx.builder.create_named_block("unset.slot.get", Vec::new());
+    let missing = ctx.builder.create_named_block("unset.slot.missing", Vec::new());
+    let merge = ctx.builder.create_named_block("unset.slot.merge", Vec::new());
+    let not_unset = emit_slot_not_unset(ctx, receiver, property, arg);
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: not_unset.value,
+        then_target: missing,
+        then_args: Vec::new(),
+        else_target: probe,
+        else_args: Vec::new(),
+    });
+
+    ctx.builder.position_at_end(probe);
+    let borrowed = ctx.emit_value(
+        Op::Borrow,
+        vec![receiver.value],
+        None,
+        ctx.builder.value_php_type(receiver.value),
+        Op::Borrow.default_effects(),
+        Some(arg.span),
+    );
+    ctx.builder.set_value_ownership(borrowed.value, Ownership::Borrowed);
+    let answered = lower_magic_property_isset(ctx, borrowed, property, arg);
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: answered.value,
+        then_target: if has_get { get } else { missing },
+        then_args: Vec::new(),
+        else_target: missing,
+        else_args: Vec::new(),
+    });
+
+    ctx.builder.position_at_end(get);
+    if has_get {
+        let name = [Expr::new(ExprKind::StringLiteral(property.to_string()), arg.span)];
+        let value =
+            lower_method_call_with_receiver(ctx, receiver, "__get", &name, Op::MethodCall, arg);
+        store_value_into_temp(ctx, &temp_name, PhpType::Mixed, value, arg.span);
+        branch_to(ctx, merge);
+    } else {
+        ctx.builder.terminate(Terminator::Unreachable);
+    }
+
+    ctx.builder.position_at_end(missing);
+    let null = lower_boxed_null(ctx, arg);
+    store_value_into_temp(ctx, &temp_name, PhpType::Mixed, null, arg.span);
+    crate::ir_lower::ownership::release_if_owned(ctx, receiver, Some(arg.span));
+    branch_to(ctx, merge);
+
+    ctx.builder.position_at_end(merge);
+    take_owned_temp(ctx, &temp_name, arg.span)
+}
+
 /// Lowers a magic `__isset($name)` call and coerces the result to PHP boolean semantics.
 pub(super) fn lower_magic_property_isset(
     ctx: &mut LoweringContext<'_, '_>,

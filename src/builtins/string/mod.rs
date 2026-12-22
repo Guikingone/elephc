@@ -230,5 +230,7 @@ pub mod utf8_decode;
 pub mod utf8_encode;
 pub mod version_compare;
 pub mod vprintf;
+pub mod __elephc_printf_values;
+pub mod __elephc_sprintf_values;
 pub mod vsprintf;
 pub mod wordwrap;

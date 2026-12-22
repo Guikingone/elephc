@@ -285,6 +285,9 @@ fn printf_family_effects_cover_userland_string_conversion() {
         RuntimeFnId::Vfprintf,
         RuntimeFnId::Vprintf,
         RuntimeFnId::Vsprintf,
+        RuntimeFnId::SprintfValues,
+        RuntimeFnId::PrintfValues,
+        RuntimeFnId::FprintfValues,
     ] {
         let effects = target.effects();
         assert!(effects.contains(Effects::MAY_THROW), "{target:?}");

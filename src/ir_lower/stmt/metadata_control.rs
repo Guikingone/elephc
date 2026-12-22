@@ -28,6 +28,9 @@ pub(super) fn lower_class_like_activation(
     };
     ctx.emit_void(Op::ClassLikeActivate, Vec::new(), Some(immediate),
         Op::ClassLikeActivate.default_effects(), Some(span));
+    if !starts_inactive && kind == crate::parser::ast::ClassLikeKind::Class {
+        crate::ir_lower::property_default_errors::emit_class_activation_deprecations(ctx, name, span);
+    }
 }
 
 /// Emits a no-op marker for declaration-only or frontend-only statements.

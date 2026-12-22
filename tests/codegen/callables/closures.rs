@@ -4165,3 +4165,26 @@ var_dump($f instanceof Closure, get_class($f) === 'Closure', $f(5));
     assert!(out.success, "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A by-value capture of a variable that lives in global storage borrows the global's box: the
+/// capture must not release it (`$GLOBALS['z']` then read freed memory). Expected output is
+/// `php -n` 8.5's.
+#[test]
+fn test_closure_capture_of_a_global_keeps_the_global_alive() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+$z = str_repeat("z", 3);
+$g = function () use ($z) { echo $z, "\n"; };
+$c = function () use ($argc) { var_dump($argc); };
+function k() { var_dump($GLOBALS["z"], $GLOBALS["argc"]); }
+k(); $g(); $z = "new"; k(); $g(); $c(); k();
+$a = fn() => $z;
+echo $a(), "\n";
+k();
+$u = $GLOBALS["argc"] > 5 ? "P" : "A";
+echo $u, "\n";
+"#);
+    let call = "string(3) \"zzz\"\nint(1)\n";
+    let later = "string(3) \"new\"\nint(1)\n";
+    assert_eq!(out.stdout, format!("{call}zzz\n{later}zzz\nint(1)\n{later}new\n{later}A\n"));
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

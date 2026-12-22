@@ -763,6 +763,36 @@ echo strlen($n), "|", substr($n, -12);
     assert_eq!(out, "65412|1,234,567.89");
 }
 
+/// `number_format()` prints php's exact digits for any `$decimals`: the binary expansion of the
+/// double up to 1074 places, then zeros, with the integer part grouped as usual. Expected values
+/// come from `php -n` 8.5 (lengths and md5 of the long forms).
+#[test]
+fn test_number_format_prints_exact_digits_beyond_40_decimals() {
+    let out = compile_and_run(
+        r#"<?php
+$a = $argc > 0 ? 45 : 0;
+echo number_format(1.5, $a), "\n";
+echo number_format(0.1, $a + 15), "\n";
+echo number_format(-1234567.891, $a - 42), "|", number_format(1234.5678, -2), "\n";
+foreach ([1100, 100000] as $d) {
+    $s = number_format(-1234567.1, $d, ',', '.');
+    echo $d, " ", strlen($s), " ", substr($s, 0, 40), " ", md5($s), "\n";
+}
+$t = number_format(1e300, $a, ',', '.');
+echo strlen($t), " ", md5($t), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "1.500000000000000000000000000000000000000000000\n\
+0.100000000000000005551115123125782702118158340454101562500000\n\
+-1,234,567.891|1,200\n\
+1100 1111 -1.234.567,10000000009313225746154785156 96abe602b59dba350008aae7687625ef\n\
+100000 100011 -1.234.567,10000000009313225746154785156 a7baa1c8b68be3a831662de6b992119b\n\
+447 84e096dcfc21cf055b81f6bd19d266de\n"
+    );
+}
+
 /// Verifies `join()` behaves as `implode()`'s alias for the two-argument call form.
 /// Fixture and expectation come from `LC_ALL=C php`: `join(", ", ["a","b","c"])` is `"a, b, c"`.
 #[test]
