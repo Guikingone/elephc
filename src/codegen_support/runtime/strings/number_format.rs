@@ -26,6 +26,7 @@
 //!   and that clamp, a wide number read past the old 48-byte buffer into the adjacent frame
 //!   slots and rendered the trailing digits from whatever was there.
 
+use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
@@ -207,6 +208,12 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     emitter.instruction("b.le __rt_nf_presize_noextra");                        // no zeros past the snprintf cap
     emitter.instruction("add x0, x0, x9");                                      // add the zeros the helper appends itself
     emitter.label("__rt_nf_presize_noextra");
+    abi::emit_symbol_address(emitter, "x9", "_heap_max");
+    emitter.instruction("ldr x9, [x9]");                                        // load the configured heap capacity
+    emitter.instruction("cmp x0, x9");                                          // can the allocator ever hold the formatted result?
+    emitter.instruction("b.ls __rt_nf_reserve_fits");                           // yes: take the ordinary reservation
+    emitter.instruction("bl __rt_heap_alloc");                                  // no: the allocator raises php's "Allowed memory size" fatal and does not return
+    emitter.label("__rt_nf_reserve_fits");
     emitter.instruction("bl __rt_concat_reserve");                              // reserve scratch or heap storage for the grouped number
     emitter.instruction("mov x10, x0");                                         // compute destination pointer
     emitter.instruction("str x10, [sp, #72]");                                  // save result start pointer
@@ -438,6 +445,11 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add r8, rcx");                                         // add the zeros the helper appends itself
     emitter.label("__rt_nf_presize_noextra_linux_x86_64");
     emitter.instruction("mov rax, r8");                                         // reserve EXACTLY the final length
+    abi::emit_symbol_address(emitter, "r9", "_heap_max");
+    emitter.instruction("cmp rax, QWORD PTR [r9]");                             // can the allocator ever hold the formatted result?
+    emitter.instruction("jbe __rt_nf_reserve_fits_linux_x86_64");               // yes: take the ordinary reservation
+    emitter.instruction("call __rt_heap_alloc");                                // no: the allocator raises php's "Allowed memory size" fatal and does not return
+    emitter.label("__rt_nf_reserve_fits_linux_x86_64");
     emitter.instruction("call __rt_concat_reserve");                            // reserve scratch or heap storage for the grouped number
     emitter.instruction("mov rbx, rax");                                        // compute the destination cursor where the formatted output will begin
     emitter.instruction("mov r12, rbx");                                        // preserve the reserved start pointer for the final x86_64 string return pair
