@@ -977,7 +977,8 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         mode: elephc::source::SourceMode::Php,
         source: std::sync::Arc::from(source),
     }).chain(included_sources.source_units.into_values())
-      .chain(declaration_source_files.source_units.into_values()))
+      .chain(declaration_source_files.source_units.into_values())
+      .chain(fragment_source_units()))
         .expect("source snapshot merge failed");
     let mut ir_module = lower_and_validate_ir_for_codegen_fixture(
         &optimized, &check_result, &synthetic_main, source_catalog,
@@ -2231,4 +2232,20 @@ mod exit_harness_tests {
             "    mov edi, 0\n    jmp __rt_exit_code"
         );
     }
+}
+
+/// The units of the literal `eval` fragments inlined on this thread: like the pipeline's, they
+/// name code that is no file, so they carry no text.
+pub(crate) fn fragment_source_units() -> Vec<elephc::resolver::SourceUnit> {
+    let mut seen = std::collections::HashSet::new();
+    elephc::span::Span::registered_source_paths()
+        .into_iter()
+        .map(|(_, path)| std::path::PathBuf::from(path))
+        .filter(|path| elephc::literal_eval_inline::is_fragment_path(path) && seen.insert(path.clone()))
+        .map(|canonical_path| elephc::resolver::SourceUnit {
+            canonical_path,
+            mode: elephc::source::SourceMode::Php,
+            source: std::sync::Arc::from(""),
+        })
+        .collect()
 }
