@@ -709,7 +709,11 @@ fn emit_throwable_file_and_code(ctx: &mut FunctionContext<'_>) {
 /// `class_id_symbol` selects the built-in class the object reports (`_spl_error_class_id`,
 /// `_spl_value_error_class_id`, …). The message pointer/length come from the 16-byte temporary
 /// the caller pushed, which is released once both words have been copied into the object.
-fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol: &str, line_reg: Option<&str>) {
+///
+/// `from_caller` is set inside the shared helper: the register holding the throwing statement's line,
+/// and the stack offset, counted with the message temporary, of the pointer to its
+/// `{file ptr, file len}` record (zero keeps the module path the allocation stamped).
+fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol: &str, from_caller: Option<(&str, usize)>) {
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             crate::codegen_support::throwable_layout::emit_allocate(ctx.emitter, crate::codegen_support::throwable_layout::PAYLOAD_SIZE);
@@ -722,7 +726,7 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                        // store the runtime exception message pointer
             abi::emit_load_temporary_stack_slot(ctx.emitter, "x9", 8);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                       // store the runtime exception message length
-            if let Some(line_reg) = line_reg {
+            if let Some((line_reg, _)) = from_caller {
                 // The shared helper's caller passed the throwing statement's line.
                 abi::emit_store_to_address(ctx.emitter, line_reg, "x0", crate::codegen_support::throwable_layout::LINE_OFFSET);
             } else if crate::codegen::shared_static_throw::raises_on_calling_site(ctx) {
@@ -740,7 +744,10 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
             }
             ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
-            emit_throwable_file_and_code(ctx);
+            match from_caller {
+                Some((_, record_offset)) => emit_store_file_from_record(ctx, "x9", "x10", record_offset),
+                None => emit_throwable_file_and_code(ctx),
+            }
             abi::emit_release_temporary_stack(ctx.emitter, 16);
             abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
             abi::emit_call_label(ctx.emitter, "__rt_throw_current");
@@ -758,7 +765,7 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");            // store the runtime exception message pointer
             abi::emit_load_temporary_stack_slot(ctx.emitter, "r10", 8);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", "r10");           // store the runtime exception message length
-            if let Some(line_reg) = line_reg {
+            if let Some((line_reg, _)) = from_caller {
                 // The shared helper's caller passed the throwing statement's line.
                 abi::emit_store_to_address(ctx.emitter, line_reg, "rax", crate::codegen_support::throwable_layout::LINE_OFFSET);
             } else if crate::codegen::shared_static_throw::raises_on_calling_site(ctx) {
@@ -773,7 +780,10 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
             }
             ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
-            emit_throwable_file_and_code(ctx);
+            match from_caller {
+                Some((_, record_offset)) => emit_store_file_from_record(ctx, "r10", "r11", record_offset),
+                None => emit_throwable_file_and_code(ctx),
+            }
             abi::emit_release_temporary_stack(ctx.emitter, 16);
             abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
             abi::emit_call_label(ctx.emitter, "__rt_throw_current");
@@ -781,11 +791,54 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
     }
 }
 
+/// The argument register, clear of both targets' string-result registers, that carries the file
+/// record into the shared dynamic-throw helper.
+pub(super) const DYNAMIC_THROW_FILE_ARG: usize = 3;
+
+/// Loads into `reg` the address of the `{file ptr, file len}` record of the current instruction's
+/// included file, or zero when it belongs to the module's own path.
+pub(super) fn emit_load_source_file_record(ctx: &mut FunctionContext<'_>, reg: &str) {
+    match ctx.span_source_file(ctx.current_instruction_span()).map(str::to_string) {
+        Some(path) => {
+            let (label, len) = ctx.data.add_string(path.as_bytes());
+            let record = ctx.data.add_words(vec![
+                crate::codegen::data_section::DataWord::Symbol(label),
+                crate::codegen::data_section::DataWord::U64(len as u64),
+            ]);
+            abi::emit_symbol_address(ctx.emitter, reg, &record);
+        }
+        None => abi::emit_load_int_immediate(ctx.emitter, reg, 0),
+    }
+}
+
+/// Stamps the file of a `{file ptr, file len}` record on the Throwable in the result register.
+///
+/// `record_offset` locates the record pointer on the temporary stack; a zero pointer keeps the
+/// module path. `record_reg` and `word_reg` are scratch.
+fn emit_store_file_from_record(
+    ctx: &mut FunctionContext<'_>,
+    record_reg: &str,
+    word_reg: &str,
+    record_offset: usize,
+) {
+    use crate::codegen_support::throwable_layout::FILE_OFFSET;
+    let keep = ctx.next_label("throwable_keep_module_file");
+    let object = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, record_reg, record_offset);
+    abi::emit_branch_if_zero_wide(ctx.emitter, record_reg, &keep);
+    abi::emit_load_from_address(ctx.emitter, word_reg, record_reg, 0);
+    abi::emit_store_to_address(ctx.emitter, word_reg, object, FILE_OFFSET);
+    abi::emit_load_from_address(ctx.emitter, word_reg, record_reg, 8);
+    abi::emit_store_to_address(ctx.emitter, word_reg, object, FILE_OFFSET + 8);
+    ctx.emitter.label(&keep);
+}
+
 /// Routes a runtime-message throwable through the per-class shared helper; `false` keeps the
 /// inline sequence (inside another shared helper, or in a `--counters`/`--instrument` build).
 ///
 /// In: the message in the string-result registers. The site adds the throwing statement's line
-/// (zero when unknown) in the first argument register and calls the helper, which never returns:
+/// (zero when unknown) in the first argument register and its included file's record (zero for the
+/// module path) in the fourth, and calls the helper, which never returns:
 /// it writes the uncaught report or allocates the throwable and unwinds. The sequence it holds is
 /// the one that used to follow every site, with the line read from the callee-saved nested-call
 /// register instead of an immediate.
@@ -801,6 +854,7 @@ fn emit_dynamic_throw_through_helper(
     let label = ensure_dynamic_throw_helper(ctx, class_name, class_id_symbol);
     let line_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
     abi::emit_load_int_immediate(ctx.emitter, line_arg, i64::from(line));
+    emit_load_source_file_record(ctx, abi::int_arg_reg_name(ctx.emitter.target, DYNAMIC_THROW_FILE_ARG));
     abi::emit_call_label(ctx.emitter, &label);
     true
 }
@@ -817,8 +871,8 @@ pub(super) fn shares_dynamic_throw(ctx: &mut FunctionContext<'_>) -> bool {
 /// Emits (once per module) and returns the shared helper that raises `class_name` from a runtime
 /// message.
 ///
-/// In: the message in the string-result registers and the throwing statement's line in the first
-/// argument register.
+/// In: the message in the string-result registers, the throwing statement's line in the first
+/// argument register and its file record in argument register `DYNAMIC_THROW_FILE_ARG`.
 pub(super) fn ensure_dynamic_throw_helper(
     ctx: &mut FunctionContext<'_>,
     class_name: &str,
@@ -835,10 +889,12 @@ pub(super) fn ensure_dynamic_throw_helper(
             ctx.emitter.label_global(&label);
             crate::codegen::shared_helper::emit_helper_entry(ctx);
             abi::emit_reg_move(ctx.emitter, nested, line_arg);
+            let file_arg = abi::int_arg_reg_name(ctx.emitter.target, DYNAMIC_THROW_FILE_ARG);
+            abi::emit_push_reg(ctx.emitter, file_arg);
             let (message_ptr_reg, message_len_reg) = abi::string_result_regs(ctx.emitter);
             abi::emit_push_reg_pair(ctx.emitter, message_ptr_reg, message_len_reg);
             emit_uncaught_dynamic_throwable_fatal_if_no_handler(ctx, class_name);
-            emit_dynamic_throwable_object(ctx, class_id_symbol, Some(nested));
+            emit_dynamic_throwable_object(ctx, class_id_symbol, Some((nested, 16)));
         });
         ctx.emitter.end_out_of_line(scope);
         ctx.emitter.frame_slot_base = frame_slot_base;

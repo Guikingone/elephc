@@ -88,7 +88,7 @@ pub(super) fn emit_mixed_non_object_method_fatal(
 /// Calls the per-method helper that raises the non-object member-call `Error`; it never returns.
 ///
 /// In: the unbox tag and payload where `__rt_mixed_unbox` left them. The line travels in the
-/// fourth argument register, which the payload does not occupy.
+/// fourth argument register and the file record in the fifth, which the payload does not occupy.
 fn emit_non_object_tail_call(ctx: &mut FunctionContext<'_>, method_name: &str) {
     let helper = non_object_type_name_helper(ctx);
     let throw = super::exceptions::ensure_dynamic_throw_helper(ctx, "Error", "_spl_error_class_id");
@@ -103,6 +103,7 @@ fn emit_non_object_tail_call(ctx: &mut FunctionContext<'_>, method_name: &str) {
             ctx.emitter.label_global(&label);
             crate::codegen::shared_helper::emit_helper_entry(ctx);
             abi::emit_reg_move(ctx.emitter, nested, line_arg);
+            abi::emit_push_reg(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 4));
             abi::emit_call_label(ctx.emitter, &helper);
             let (_, len_reg) = abi::string_result_regs(ctx.emitter);
             let closure_label = ctx.next_label("mixed_method_on_closure");
@@ -132,6 +133,8 @@ fn emit_non_object_tail_call(ctx: &mut FunctionContext<'_>, method_name: &str) {
             abi::emit_call_label(ctx.emitter, "__rt_str_persist");
             let throw_line = abi::int_arg_reg_name(ctx.emitter.target, 0);
             abi::emit_reg_move(ctx.emitter, throw_line, nested);
+            let file_arg = abi::int_arg_reg_name(ctx.emitter.target, super::exceptions::DYNAMIC_THROW_FILE_ARG);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, file_arg, 0);
             abi::emit_call_label(ctx.emitter, &throw);
         });
         ctx.emitter.end_out_of_line(scope);
@@ -140,6 +143,7 @@ fn emit_non_object_tail_call(ctx: &mut FunctionContext<'_>, method_name: &str) {
     let line = ctx.current_source_location().map_or(0, |(_, line)| line);
     let line_arg = abi::int_arg_reg_name(ctx.emitter.target, 3);
     abi::emit_load_int_immediate(ctx.emitter, line_arg, i64::from(line));
+    super::exceptions::emit_load_source_file_record(ctx, abi::int_arg_reg_name(ctx.emitter.target, 4));
     abi::emit_call_label(ctx.emitter, &label);
 }
 
@@ -286,8 +290,11 @@ fn emit_undefined_tail_call(
             ctx.emitter.label_global(&label);
             crate::codegen::shared_helper::emit_helper_entry(ctx);
             abi::emit_reg_move(ctx.emitter, nested, abi::int_arg_reg_name(target, 1));
+            // Below the receiver: the receiver stays at offset 0 and the file record at 16.
+            abi::emit_push_reg(ctx.emitter, abi::int_arg_reg_name(target, 2));
             let object_arg = abi::int_arg_reg_name(target, 0);
             abi::emit_push_reg(ctx.emitter, object_arg);
+            let file_arg = abi::int_arg_reg_name(target, super::exceptions::DYNAMIC_THROW_FILE_ARG);
             abi::emit_call_label(ctx.emitter, arity_helper);
             let undefined = ctx.next_label("mixed_method_undefined");
             let (ptr_reg, _) = abi::string_result_regs(ctx.emitter);
@@ -302,6 +309,7 @@ fn emit_undefined_tail_call(
             }
             let throw_line = abi::int_arg_reg_name(target, 0);
             abi::emit_reg_move(ctx.emitter, throw_line, nested);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, file_arg, 16);
             abi::emit_call_label(ctx.emitter, &count_error);
             ctx.emitter.label(&undefined);
             let receiver = abi::int_result_reg(ctx.emitter);
@@ -319,6 +327,7 @@ fn emit_undefined_tail_call(
             );
             abi::emit_call_label(ctx.emitter, "__rt_str_persist");
             abi::emit_reg_move(ctx.emitter, throw_line, nested);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, file_arg, 16);
             abi::emit_call_label(ctx.emitter, &error);
         });
         ctx.emitter.end_out_of_line(scope);
@@ -328,6 +337,7 @@ fn emit_undefined_tail_call(
     let target = ctx.emitter.target;
     abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(target, 0), receiver_reg);
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 1), i64::from(line));
+    super::exceptions::emit_load_source_file_record(ctx, abi::int_arg_reg_name(target, 2));
     abi::emit_call_label(ctx.emitter, &label);
 }
 
