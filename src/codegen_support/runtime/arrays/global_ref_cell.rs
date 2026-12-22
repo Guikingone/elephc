@@ -91,8 +91,8 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str xzr, [x0]");                                      // the cell reads as empty while the payload is destroyed
     emitter.instruction("mov x0, x10");                                        // hand the payload to the release helper
     emitter.instruction("cbz x0, __rt_global_ref_cell_clear_return");          // nothing left to release
-    emitter.instruction("cmp x9, #7");                                         // representation tag 7 denotes a boxed Mixed payload
-    emitter.instruction("b.eq __rt_global_ref_cell_clear_mixed");              // dispatch ordinary PHP globals to boxed-value cleanup
+    emitter.instruction("cmp x9, #5");                                         // tag 5 is a superglobal cell holding a bare hash
+    emitter.instruction("b.ne __rt_global_ref_cell_clear_mixed");              // everything else, promoted local cells (tag 0) included, is a box
     emitter.instruction("bl __rt_decref_hash");                                // release the hash payload
     emitter.instruction("b __rt_global_ref_cell_clear_return");                // join after the release
     emitter.label("__rt_global_ref_cell_clear_mixed");
@@ -248,8 +248,8 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, r11");                                       // hand the payload to the release helper
     emitter.instruction("test rax, rax");                                      // nothing left to release
     emitter.instruction("jz __rt_global_ref_cell_clear_return");
-    emitter.instruction("cmp r10, 7");                                         // representation tag 7 denotes a boxed Mixed payload
-    emitter.instruction("je __rt_global_ref_cell_clear_mixed");                // dispatch ordinary PHP globals to boxed-value cleanup
+    emitter.instruction("cmp r10, 5");                                         // tag 5 is a superglobal cell holding a bare hash
+    emitter.instruction("jne __rt_global_ref_cell_clear_mixed");               // everything else, promoted local cells (tag 0) included, is a box
     emitter.instruction("call __rt_decref_hash");                              // release the hash payload
     emitter.instruction("jmp __rt_global_ref_cell_clear_return");              // join after the release
     emitter.label("__rt_global_ref_cell_clear_mixed");

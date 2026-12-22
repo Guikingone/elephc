@@ -75,6 +75,10 @@ pub(super) fn lower_assoc_array_literal_as(
             lower_reference_literal_value(ctx, value_expr)
                 .unwrap_or_else(|| lower_expr(ctx, value_expr))
         };
+        let value_operand = match reference_source {
+            Some(_) => value_operand,
+            None => super::indexed_array_literals::snapshot_literal_element(ctx, value, value_operand),
+        };
         // A packed record address or `null` stored as a pointer value is the pointer word.
         let value_operand = match &hash_ty {
             PhpType::AssocArray { value: value_ty, .. } => {
@@ -133,7 +137,9 @@ fn lower_assoc_array_literal_direct(
     for (key, value) in pairs {
         let key = lower_expr(ctx, key);
         let value_span = value.span;
+        let item = value;
         let value = lower_expr(ctx, value);
+        let value = super::indexed_array_literals::snapshot_literal_element(ctx, item, value);
         // A packed record address or `null` stored as a pointer value is the pointer word.
         let value = match &hash_ty {
             PhpType::AssocArray { value: value_ty, .. } => {
