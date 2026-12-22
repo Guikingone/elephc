@@ -138,6 +138,7 @@ impl Checker {
             final_abstract_binding_failures: HashMap::default(),
             trait_property_origins: Default::default(),
             current_class: None,
+            resolving_constants: Vec::new(),
             current_method: None,
             current_function: None,
             tolerate_runtime_faults: false,
