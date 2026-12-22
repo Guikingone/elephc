@@ -2345,3 +2345,25 @@ try { (new Loud())->add(9); } catch (RuntimeException $e) { echo $e->getMessage(
         "9-23\ninstance\nstatic\nfunction\nUnknown named parameter $other\nbig\n"
     );
 }
+
+/// A call that cannot bind a NON-int parameter keeps its `catch`, beside `int` parameters that do:
+/// positional, named, nullable, static and instance calls.
+#[test]
+fn test_non_int_parameter_binding_errors_stay_catchable_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+function two(int $a, string $b): string { return $a . $b; }
+function nullable(int $a, ?array $b = null): int { return $a; }
+class M { public static function s(int $a, string $b): string { return $b; } public function i(int $a, float $f): float { return $f; } }
+function pick(int $n): mixed { return $n > 0 ? [1] : "s"; }
+$v = pick($argc);
+try { echo two(1, $v), "\n"; } catch (TypeError $e) { echo "1 ", get_class($e), "\n"; }
+try { echo two(1, b: $v), "\n"; } catch (TypeError $e) { echo "2 ", get_class($e), "\n"; }
+try { echo nullable(1, pick(0)), "\n"; } catch (TypeError $e) { echo "3 ", get_class($e), "\n"; }
+try { echo M::s(1, $v), "\n"; } catch (TypeError $e) { echo "4 ", get_class($e), "\n"; }
+$m = new M;
+try { echo $m->i(1, $v), "\n"; } catch (TypeError $e) { echo "5 ", get_class($e), "\n"; }
+"#,
+    );
+    assert_eq!(out, "1 TypeError\n2 TypeError\n3 TypeError\n4 TypeError\n5 TypeError\n");
+}
