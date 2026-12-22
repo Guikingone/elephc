@@ -125,6 +125,7 @@ fn native_hash_owned_growth_preserves_identity_and_entries() {
     }
     emitter.instruction("ret");                                                 // return the borrowed matching entry
     emitter.raw(&crate::codegen_support::data_section::comm_directive("_exc_value", 8, target));
+    emitter.raw(&crate::codegen_support::data_section::comm_directive("_hash_seed", 8, target));
     if target.platform == Platform::Linux { emitter.raw(".section .note.GNU-stack,\"\",@progbits"); }
     std::fs::write(directory.join("hash.s"), emitter.output()).unwrap();
     std::fs::write(directory.join("fixture.c"), include_str!("native_growth.c")).unwrap();

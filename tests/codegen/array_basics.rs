@@ -3294,6 +3294,107 @@ try {
     );
 }
 
+/// A nested array compared with `==` is not a cycle: the walker's cycle test once received the
+/// left container in a register the symbol loads clobber, and reported recursion on plain lists
+/// and hashes two levels deep. Real cycles still raise, and later comparisons are unaffected.
+#[test]
+fn test_nested_loose_equality_is_not_reported_as_recursion() {
+    let out = compile_and_run(
+        r#"<?php
+function lists(mixed $leaf): array { return [1, [2, [3, [4, $leaf]]]]; }
+function hashes(mixed $leaf): array { return ['a' => 1, 'b' => ['c' => 2, 'd' => ['e' => 3, 'f' => ['g' => $leaf]]]]; }
+function mixedshape(mixed $leaf): array { return [[1, 2], ['k' => [[$leaf], [$leaf]]], []]; }
+class Node { public array $items = []; }
+function node(mixed $leaf): Node { $n = new Node; $n->items = [1, [2, [3, $leaf]]]; return $n; }
+for ($i = 0; $i < 3; $i++) {
+    var_dump(lists("x") == lists("x"), lists("x") == lists("y"), lists("x") != lists("x"));
+    var_dump(hashes("x") == hashes("x"), hashes("x") == hashes("y"));
+    var_dump(mixedshape(1) == mixedshape("1"), mixedshape(1) == mixedshape(2));
+    var_dump(node("x") == node("x"), node("x") == node("y"), [node(1)] == [node(1)]);
+}
+var_dump(in_array(lists("x"), [1, lists("y"), lists("x")]), array_search(hashes("x"), ['p' => hashes("y"), 'q' => hashes("x")]));
+$a = [1, [2]]; $a[1][] = &$a; $b = [1, [2]]; $b[1][] = &$b;
+for ($i = 0; $i < 2; $i++) {
+    try { var_dump($a == $b); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+    var_dump(lists("x") == lists("x"), hashes("x") == hashes("y"));
+}
+$h = ['k' => 1]; $h['self'] = &$h; $j = ['k' => 1]; $j['self'] = &$j;
+try { var_dump($h == $j); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+var_dump(hashes("x") == hashes("x"));
+"#,
+    );
+    let pass = concat!(
+        "bool(true)\nbool(false)\nbool(false)\n", "bool(true)\nbool(false)\n",
+        "bool(true)\nbool(false)\n", "bool(true)\nbool(false)\nbool(true)\n",
+    );
+    let cycle = "Nesting level too deep - recursive dependency?\n";
+    let expected = format!(
+        "{}bool(true)\nstring(1) \"q\"\n{}{cycle}bool(true)\n",
+        pass.repeat(3),
+        format!("{cycle}bool(true)\nbool(false)\n").repeat(2),
+    );
+    assert_eq!(out, expected);
+}
+
+/// An exception unwinding through the array walker leaves no remembered container behind: the same
+/// comparison runs again and raises the handler's exception again, not a recursion Error.
+#[test]
+fn test_loose_equality_forgets_its_path_when_an_exception_unwinds() {
+    let out = compile_and_run(
+        r#"<?php
+class Obj {}
+function mk(mixed $leaf): array { return [1, ['a' => [2, [$leaf]]]]; }
+set_error_handler(function (int $no, string $msg): bool { throw new RuntimeException($msg); });
+$l = mk(new Obj); $r = mk(1);
+for ($i = 0; $i < 3; $i++) {
+    try { var_dump($l == $r); } catch (RuntimeException $e) { echo $e->getMessage(), "\n"; }
+}
+restore_error_handler();
+var_dump(mk("x") == mk("x"), $l == $l);
+"#,
+    );
+    let thrown = "Object of class Obj could not be converted to int\n";
+    assert_eq!(out, format!("{}bool(true)\nbool(true)\n", thrown.repeat(3)));
+}
+
+/// `==` between an object and a string converts through `__toString`, compared as strings, also
+/// inside arrays and `in_array`; a `__toString` that throws propagates, every time, and an object
+/// without one equals no string.
+#[test]
+fn test_loose_equality_of_objects_and_strings_follows_php() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class T { public function __construct(private string $s) {} public function __toString(): string { return $this->s; } }
+class Boom { public function __toString(): string { throw new Exception("boom"); } }
+class None_ {}
+function eq(mixed $a, mixed $b): void { var_dump($a == $b, $a != $b); }
+for ($i = 0; $i < 3; $i++) {
+    eq(new T("x"), "x"); eq("x", new T("x")); eq(new T("x"), "y"); eq(new T("1e1"), "10"); eq(new None_, "x"); eq("", new None_);
+}
+var_dump([1, [2, new T("x")]] == [1, [2, "x"]], ['k' => ["x"]] == ['k' => [new T("x")]], [new T("x")] != ["y"]);
+var_dump(in_array("x", [1, new T("x")]), array_search(new T("b"), ["a", "b"]));
+$l = [1, [2, new Boom]]; $r = [1, [2, "x"]];
+for ($i = 0; $i < 3; $i++) {
+    try { var_dump($l == $r); } catch (Throwable $e) { echo get_class($e), " ", $e->getMessage(), "\n"; }
+    try { var_dump($r == $l); } catch (Throwable $e) { echo get_class($e), " ", $e->getMessage(), "\n"; }
+}
+try { var_dump(in_array("x", [new Boom])); } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+var_dump($r == $r);
+"#,
+    );
+    let yes = "bool(true)\nbool(false)\n";
+    let no = "bool(false)\nbool(true)\n";
+    let pass = [yes, yes, no, yes, no, no].concat();
+    let expected = format!(
+        "{}{}int(1)\n{}boom\nbool(true)\n",
+        pass.repeat(3),
+        "bool(true)\n".repeat(4),
+        "Exception boom\n".repeat(6),
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, expected);
+}
+
 /// Loose and strict equality on recursive arrays and objects follows PHP through boxed `mixed`
 /// parameters too: identical values compare equal while distinct cyclic graphs raise the Error.
 #[test]
@@ -3335,4 +3436,75 @@ var_dump($node === $peer);
             "bool(false)\n",
         )
     );
+}
+
+/// Appends to a local that is also passed to an untyped by-reference parameter go straight into
+/// its box under the statement's flow type; the elements stay readable as strings and ints.
+#[test]
+fn test_append_over_by_ref_local_flow_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+function touchUnknown(&$items): void { $items[0] = 7; }
+function j(int $flag): void {
+    $items = ["b", "a"];
+    if ($flag < 0) { touchUnknown($items); }
+    $items[] = "c";
+    foreach ($items as $v) { echo $v, ","; }
+    echo count($items), strtoupper($items[2]), implode("-", $items), "\n";
+    sort($items);
+    echo implode("", $items), "\n";
+}
+class AppendTarget {
+    public function build(int $n): void {
+        $items = [];
+        for ($i = 0; $i < $n; $i++) { $items[] = $i * $n; }
+        $this->touch($items);
+        for ($i = $n; $i < $n + 1; $i++) { $items[] = $i; }
+        echo count($items), json_encode($items), "\n";
+    }
+    public function touch(&$items): void { $items[0] = 9; }
+}
+j($argc);
+(new AppendTarget())->build(4);
+"#,
+    );
+    assert_eq!(out, "b,a,c,3Cb-a-c\nabc\n5[9,4,8,12,4]\n");
+}
+
+/// A write through an array element bound to a local by reference retypes the cell without the
+/// local's flow type knowing, so later reads must dispatch on what the cell holds.
+#[test]
+fn test_reads_after_an_array_element_alias_write_follow_php() {
+    let out = compile_and_run(
+        r#"<?php
+class AliasedCell { public int $n = 4; }
+function touchCell(&$x): void {}
+function aliasedString(): void {
+    $s = "lit";
+    $arr = [&$s];
+    $arr[0] = 9;
+    echo $s, "|", gettype($s), "\n";
+    touchCell($s);
+}
+function aliasedObject(): void {
+    $o = new AliasedCell;
+    $arr = [&$o];
+    $arr[0] = 3;
+    echo gettype($o), "|", $o, "\n";
+    touchCell($o);
+}
+function keepIterable(iterable $i): iterable { return $i; }
+function aliasedIterable(): void {
+    $items = keepIterable([1, 2]);
+    $arr = [&$items];
+    $arr[0] = "gone";
+    var_dump($items);
+    touchCell($items);
+}
+aliasedString();
+aliasedObject();
+aliasedIterable();
+"#,
+    );
+    assert_eq!(out, "9|integer\ninteger|3\nstring(4) \"gone\"\n");
 }
