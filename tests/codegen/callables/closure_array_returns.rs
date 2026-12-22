@@ -207,3 +207,23 @@ var_dump($b(true));
          array(1) {\n  [0]=>\n  bool(true)\n}\n"
     );
 }
+
+/// Closures of different arities stored under different keys of one array are each callable:
+/// the checker records an element's signature under the array's name, so it cannot refuse an
+/// argument count (Symfony's generated JsonStreamer readers keep a `$providers` map). A count
+/// the called closure really lacks is php's `ArgumentCountError`.
+#[test]
+fn test_array_elements_of_different_arity_are_each_callable() {
+    let out = compile_and_run(
+        r#"<?php
+function run(int $n): void {
+    $p['a'] = static function ($x) { return "1:$x"; };
+    $p['b'] = static function ($x, $y, $z) { return "3:$x$y$z"; };
+    echo $p['a']($n), "|", $p['b'](1, 2, 3), "\n";
+    try { echo $p['b'](1); } catch (ArgumentCountError $e) { echo "ArgumentCountError\n"; }
+}
+run($argc);
+"#,
+    );
+    assert_eq!(out, "1:1|3:123\nArgumentCountError\n");
+}
