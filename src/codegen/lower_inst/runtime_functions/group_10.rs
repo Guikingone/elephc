@@ -516,8 +516,8 @@ pub(super) fn lower(
         RuntimeFnId::ElephcStrtotimeRaw => Some({
             crate::codegen::lower_inst::builtins::system::lower_elephc_strtotime_raw(ctx, inst)
         }),
-        RuntimeFnId::ElephcStrtotimeError => Some({
-            crate::codegen::lower_inst::builtins::system::lower_elephc_strtotime_error(ctx, inst)
+        RuntimeFnId::ElephcDateResolve => Some({
+            crate::codegen::lower_inst::builtins::system::lower_elephc_date_resolve(ctx, inst)
         }),
         RuntimeFnId::ElephcDisplayErrorsSet => Some({
             crate::codegen::lower_inst::builtins::system::lower_elephc_display_errors_set(ctx, inst)

@@ -176,7 +176,7 @@ pub extern "C" fn elephc_tz_abbreviations() -> *const c_char {
 }
 
 /// Returns the calling thread's buffer cell for `strtotime` diagnostics.
-fn strtotime_error_cell() -> &'static LocalKey<RefCell<CString>> {
+fn date_resolve_cell() -> &'static LocalKey<RefCell<CString>> {
     thread_local! {
         static CELL: RefCell<CString> = RefCell::new(CString::default());
     }
@@ -219,26 +219,25 @@ pub unsafe extern "C" fn elephc_strtotime(
     }
 }
 
-/// C ABI: php's `DateTime::__construct` diagnostic for `input`
-/// (`Failed to parse time string (...) at position N (c): message`), or an empty string when the
-/// string parses. The pointer is owned by a per-thread cell and valid until the next call on that
-/// thread.
+/// C ABI: answers one `DateTime` construction or `modify()` request (the record format of
+/// `timelib::object`). The pointer is owned by a per-thread cell and valid until the next call on
+/// that thread; a panic caught at the boundary yields an empty answer.
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes (or be null with `len == 0`).
 #[no_mangle]
-pub unsafe extern "C" fn elephc_strtotime_error(ptr: *const u8, len: usize) -> *const c_char {
-    let input: &[u8] = if ptr.is_null() || len == 0 {
+pub unsafe extern "C" fn elephc_date_resolve(ptr: *const u8, len: usize) -> *const c_char {
+    let request: &[u8] = if ptr.is_null() || len == 0 {
         &[]
     } else {
         std::slice::from_raw_parts(ptr, len)
     };
-    let msg = std::panic::catch_unwind(|| crate::failed_to_parse_message(input))
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    let value = CString::new(msg).unwrap_or_default();
-    strtotime_error_cell().with(|slot| {
+    let answer = std::panic::catch_unwind(|| crate::timelib::answer_request(request)).unwrap_or_default();
+    // A NUL ends the C string; only the trailing message can contain one, and php's message is
+    // already cut at the input's first NUL.
+    let end = answer.iter().position(|&c| c == 0).unwrap_or(answer.len());
+    let value = CString::new(&answer[..end]).unwrap_or_default();
+    date_resolve_cell().with(|slot| {
         let mut slot = slot.borrow_mut();
         *slot = value;
         slot.as_ptr()
@@ -359,10 +358,12 @@ mod tests {
             .map(|i| {
                 std::thread::spawn(move || {
                     let text = format!("zzz{i}");
+                    let request = format!("C\x010\x010\x010\x01UTC\x01{text}");
                     for _ in 0..200 {
-                        let ptr = unsafe { elephc_strtotime_error(text.as_ptr(), text.len()) };
+                        let ptr = unsafe { elephc_date_resolve(request.as_ptr(), request.len()) };
                         let got = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().unwrap();
-                        assert!(got.starts_with(&format!("Failed to parse time string ({text})")), "{got}");
+                        assert!(got.starts_with("0\x01"), "{got}");
+                        assert!(got.contains(&format!("Failed to parse time string ({text})")), "{got}");
                     }
                 })
             })
@@ -370,7 +371,11 @@ mod tests {
         for handle in handles {
             handle.join().unwrap();
         }
-        let ptr = unsafe { elephc_strtotime_error(b"now".as_ptr(), 3) };
-        assert_eq!(unsafe { std::ffi::CStr::from_ptr(ptr) }.to_bytes(), b"");
+        let request = b"C\x011\x010\x010\x01+02:00\x01@86400";
+        let ptr = unsafe { elephc_date_resolve(request.as_ptr(), request.len()) };
+        assert_eq!(
+            unsafe { std::ffi::CStr::from_ptr(ptr) }.to_bytes(),
+            b"1\x0186400\x010\x01+00:00\x011\x01\x01\x01",
+        );
     }
 }

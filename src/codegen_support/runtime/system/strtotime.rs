@@ -1,5 +1,5 @@
 //! Purpose:
-//! Emits the `__rt_strtotime` and `__rt_strtotime_error` runtime entries. Both are thin, aligned
+//! Emits the `__rt_strtotime` and `__rt_date_resolve` runtime entries. Both are thin, aligned
 //! trampolines into the `elephc-tz` bridge, which owns php's whole date-string grammar (a Rust
 //! port of timelib); no parsing happens in generated assembly any more.
 //!
@@ -11,10 +11,10 @@
 //!   (x86_64: `rdi=ptr, rsi=len, rdx=base, rcx=has_base → rax, rdx=success flag`). The flag is `1`
 //!   on success and `0` on a parse failure, which leaves the `i64::MIN` sentinel in the value; callers
 //!   decide on the flag, never on the value (`i64::MIN` is itself a timestamp php returns).
-//! - `__rt_strtotime_error`: `x1=ptr, x2=len → x1/x2 = php's "Failed to parse time string (...)"
+//! - `__rt_date_resolve`: `x1=ptr, x2=len → x1/x2 = php's "Failed to parse time string (...)"
 //!   message` (empty when the string parses); x86_64 `rdi/rsi → rax/rdx`.
 //! - The bridge entries are late-bound through the `_elephc_strtotime_fn` /
-//!   `_elephc_strtotime_error_fn` slots that the call sites publish (see
+//!   `_elephc_date_resolve_fn` slots that the call sites publish (see
 //!   `crate::codegen_support::strtotime_bridge`), so a program that never parses a date never
 //!   references the bridge symbols.
 //! - `__rt_tz_init_utc` runs first so an unset default zone is UTC, exactly like php.
@@ -87,34 +87,34 @@ fn emit_strtotime_x86_64(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // rax = timestamp, rdx = success flag
 }
 
-/// AArch64 `__rt_strtotime_error`: bridge call returning a C string, copied into an owned string.
+/// AArch64 `__rt_date_resolve`: request in, the bridge's C answer copied into an owned string.
 fn emit_error_aarch64(emitter: &mut Emitter) {
     emitter.blank();
-    emitter.comment("--- runtime: strtotime_error (php's DateTime parse diagnostic) ---");
-    emitter.label_global("__rt_strtotime_error");
+    emitter.comment("--- runtime: date_resolve (php's DateTime parse diagnostic) ---");
+    emitter.label_global("__rt_date_resolve");
     emitter.instruction("sub sp, sp, #16");                                     // allocate the frame
     emitter.instruction("stp x29, x30, [sp]");                                  // save frame pointer and return address
     emitter.instruction("mov x29, sp");                                         // new frame pointer
     emitter.instruction("mov x0, x1");                                          // C arg 0: string pointer
     emitter.instruction("mov x1, x2");                                          // C arg 1: string length
-    abi::emit_load_symbol_to_reg(emitter, "x9", "_elephc_strtotime_error_fn", 0);
-    emitter.instruction("blr x9");                                              // call elephc_strtotime_error through the published slot
-    emitter.instruction("bl __rt_cstr_to_str");                                 // copy the thread-local C message into an owned elephc string
+    abi::emit_load_symbol_to_reg(emitter, "x9", "_elephc_date_resolve_fn", 0);
+    emitter.instruction("blr x9");                                              // call elephc_date_resolve through the published slot
+    emitter.instruction("bl __rt_cstr_to_str");                                 // copy the thread-local C answer into an owned elephc string
     emitter.instruction("ldp x29, x30, [sp]");                                  // restore frame pointer and return address
     emitter.instruction("add sp, sp, #16");                                     // release the frame
-    emitter.instruction("ret");                                                 // x1 = message pointer, x2 = message length
+    emitter.instruction("ret");                                                 // x1 = answer pointer, x2 = answer length
 }
 
-/// x86_64 `__rt_strtotime_error`.
+/// x86_64 `__rt_date_resolve`.
 fn emit_error_x86_64(emitter: &mut Emitter) {
     emitter.blank();
-    emitter.comment("--- runtime: strtotime_error (php's DateTime parse diagnostic) ---");
-    emitter.label_global("__rt_strtotime_error");
+    emitter.comment("--- runtime: date_resolve (php's DateTime parse diagnostic) ---");
+    emitter.label_global("__rt_date_resolve");
     emitter.instruction("push rbp");                                            // save caller frame pointer (also 16-aligns rsp for the calls)
     emitter.instruction("mov rbp, rsp");                                        // establish frame pointer
-    abi::emit_load_symbol_to_reg(emitter, "rax", "_elephc_strtotime_error_fn", 0);
-    emitter.instruction("call rax");                                            // call elephc_strtotime_error through the published slot (rdi/rsi already hold ptr/len)
-    emitter.instruction("call __rt_cstr_to_str");                               // copy the thread-local C message into an owned elephc string
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_elephc_date_resolve_fn", 0);
+    emitter.instruction("call rax");                                            // call elephc_date_resolve through the published slot (rdi/rsi already hold ptr/len)
+    emitter.instruction("call __rt_cstr_to_str");                               // copy the thread-local C answer into an owned elephc string
     emitter.instruction("pop rbp");                                             // restore caller frame pointer
-    emitter.instruction("ret");                                                 // rax = message pointer, rdx = message length
+    emitter.instruction("ret");                                                 // rax = answer pointer, rdx = answer length
 }

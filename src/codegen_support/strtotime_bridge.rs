@@ -1,9 +1,9 @@
 //! Purpose:
 //! Publishes the elephc-tz date-parser C ABI into the late-bound runtime function-pointer slots
-//! read by `__rt_strtotime` / `__rt_strtotime_error`.
+//! read by `__rt_strtotime` / `__rt_date_resolve`.
 //!
 //! Called from:
-//! - The `strtotime`, `__elephc_strtotime_raw` and `__elephc_strtotime_error` EIR lowerers,
+//! - The `strtotime`, `__elephc_strtotime_raw` and `__elephc_date_resolve` EIR lowerers,
 //!   immediately before they call the shared runtime helper.
 //!
 //! Key details:
@@ -14,11 +14,11 @@ use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
-/// Publishes `elephc_strtotime` and `elephc_strtotime_error` into their runtime slots.
+/// Publishes `elephc_strtotime` and `elephc_date_resolve` into their runtime slots.
 pub(crate) fn publish_elephc_strtotime_function_pointers(emitter: &mut Emitter) {
     const ENTRIES: &[(&str, &str)] = &[
         ("elephc_strtotime", "_elephc_strtotime_fn"),
-        ("elephc_strtotime_error", "_elephc_strtotime_error_fn"),
+        ("elephc_date_resolve", "_elephc_date_resolve_fn"),
     ];
     match emitter.target.arch {
         Arch::AArch64 => {

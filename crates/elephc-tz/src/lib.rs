@@ -28,7 +28,9 @@ use std::sync::OnceLock;
 mod abi;
 mod timelib;
 
-pub use timelib::{failed_to_parse_message, first_error, strtotime, strtotime_in, Message as ParseMessage};
+pub use timelib::{
+    answer_request, failed_to_parse_message, first_error, strtotime, strtotime_in, Message as ParseMessage,
+};
 
 /// Embedded transition table: one line per zone, `<zone>\t<field>` where field is
 /// `F` (false), `=<canonical>` (alias), or `ts,off,dst,abbr;...`.

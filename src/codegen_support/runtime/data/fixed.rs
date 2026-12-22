@@ -483,7 +483,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_unser_values", 524288, target));
     // Late-bound elephc-tz date-parser entries, published by the strtotime call sites.
     out.push_str(&comm_directive("_elephc_strtotime_fn", 8, target));
-    out.push_str(&comm_directive("_elephc_strtotime_error_fn", 8, target));
+    out.push_str(&comm_directive("_elephc_date_resolve_fn", 8, target));
     // Default-timezone state: the "TZ=<id>" env buffer (kept alive for putenv), the stored
     // identifier length (0 = none set → date_default_timezone_get returns "UTC"), and the
     // "UTC" literal returned in that default case.

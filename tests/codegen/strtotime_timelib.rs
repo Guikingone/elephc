@@ -88,6 +88,116 @@ DateTime::modify(): Failed to parse time string (+1 day foo) at position 7 (f): 
     );
 }
 
+/// Object construction, `modify()`, zone handling and `getLastErrors()` answer what `php -n`
+/// printed for the same program: offset-only strings, `DateTimeZone` offsets, `@timestamp`
+/// modification, partial times, and positioned warnings and errors.
+#[test]
+fn test_datetime_zones_modify_and_last_errors_match_php() {
+    let out = compile_and_run(
+        r#"<?php
+date_default_timezone_set('UTC');
+foreach (['+0130', 'EST', '2021-01-01 00:00 +03:00:30', '2021-07-01 12:00 Europe/Paris', '@-1.5'] as $s) {
+    $d = new DateTime($s);
+    echo $d->getTimezone()->getName(), ' ', (str_starts_with($s, '20') || str_starts_with($s, '@')) ? $d->format('Y-m-d H:i:s.u P') : $d->format('P'), "\n";
+}
+var_dump(DateTime::getLastErrors());
+$d = date_create('2021-02-30 25:00 EST EST');
+var_dump($d);
+print_r(date_get_last_errors());
+$d = new DateTime('2021-02-30');
+print_r(DateTime::getLastErrors());
+$m = new DateTime('2024-03-30 12:34:56.789012');
+foreach (['tomorrow', "\t2021-12-25\t", '+0800', '+5 microseconds', '-1 usec', 'noon', '@86400.25', 'first monday of next month', '10:11:12.5'] as $mod) {
+    $c = clone $m;
+    $c->modify($mod);
+    echo $c->format('Y-m-d H:i:s.u P T e'), "\n";
+}
+$i = new DateTimeImmutable('2021-01-01 00:00:00', new DateTimeZone('+02:00'));
+echo $i->format('c e'), "\n";
+echo $i->modify('+1 day')->format('c e'), ' ', $i->format('c'), "\n";
+$p = new DateTime('2024-03-31 00:30', new DateTimeZone('Europe/Paris'));
+echo $p->modify('+2 hours')->format('c e'), "\n";
+$a = new DateTime('2024-01-01', new DateTimeZone('cest'));
+echo $a->format('c T e'), "\n";
+try { $m->modify(''); } catch (DateMalformedStringException $e) { echo $e->getMessage(), "\n"; }
+print_r(DateTime::getLastErrors());
+var_dump(DateTime::createFromFormat('Y-m-d', 'nope'));
+echo DateTime::getLastErrors()['error_count'] > 0 ? "failed\n" : "ok\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        r#"+01:30 +01:30
+EST -05:00
++03:00:30 2021-01-01 00:00:00.000000 +03:00
+Europe/Paris 2021-07-01 12:00:00.000000 +02:00
++00:00 1969-12-31 23:59:58.500000 +00:00
+bool(false)
+bool(false)
+Array
+(
+    [warning_count] => 2
+    [warnings] => Array
+        (
+            [21] => Double timezone specification
+            [25] => The parsed date was invalid
+        )
+
+    [error_count] => 1
+    [errors] => Array
+        (
+            [11] => Unexpected character
+        )
+
+)
+Array
+(
+    [warning_count] => 1
+    [warnings] => Array
+        (
+            [11] => The parsed date was invalid
+        )
+
+    [error_count] => 0
+    [errors] => Array
+        (
+        )
+
+)
+2024-03-31 00:00:00.000000 +00:00 UTC UTC
+2021-12-25 12:34:56.789012 +00:00 UTC UTC
+2024-03-30 12:34:56.789012 +00:00 UTC UTC
+2024-03-30 12:34:56.789017 +00:00 UTC UTC
+2024-03-30 12:34:56.789011 +00:00 UTC UTC
+2024-03-30 12:00:00.000000 +00:00 UTC UTC
+1970-01-02 00:00:00.250000 +00:00 GMT+0000 +00:00
+2024-04-01 00:00:00.000000 +00:00 UTC UTC
+2024-03-30 10:11:12.500000 +00:00 UTC UTC
+2021-01-01T00:00:00+02:00 +02:00
+2021-01-02T00:00:00+02:00 +02:00 2021-01-01T00:00:00+02:00
+2024-03-31T03:30:00+02:00 Europe/Paris
+2024-01-01T00:00:00+02:00 CEST CEST
+DateTime::modify(): Failed to parse time string () at position 0 ( ): Empty string
+Array
+(
+    [warning_count] => 0
+    [warnings] => Array
+        (
+        )
+
+    [error_count] => 1
+    [errors] => Array
+        (
+            [0] => Empty string
+        )
+
+)
+bool(false)
+failed
+"#
+    );
+}
+
 /// A program that never parses a date does not reference or link the bridge entries.
 #[test]
 fn test_programs_without_date_parsing_do_not_link_the_tz_bridge() {

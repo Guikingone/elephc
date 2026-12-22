@@ -18,6 +18,7 @@ mod re;
 mod calc;
 mod dfa;
 mod model;
+mod object;
 mod rules;
 mod scan;
 mod zone;
@@ -25,12 +26,14 @@ mod zone;
 mod tests;
 
 pub use model::Message;
+pub use object::answer_request;
 use model::{Time, ZoneRef};
 
 /// Outcome of `parse`.
 pub(crate) struct Parsed {
     pub time: Time,
     pub errors: Vec<Message>,
+    pub warnings: Vec<Message>,
 }
 
 /// `timelib_strtotime`: trims, tokenizes and validates `input`.
@@ -54,12 +57,14 @@ pub(crate) fn parse(input: &[u8]) -> Parsed {
                 character: 0,
                 message: "Empty string",
             }],
+            warnings: Vec::new(),
         };
     }
     let scanned = scan::scan(trimmed);
     Parsed {
         time: scanned.time,
         errors: scanned.errors,
+        warnings: scanned.warnings,
     }
 }
 
@@ -111,6 +116,11 @@ pub fn first_error(input: &[u8]) -> Option<Message> {
 /// `Failed to parse time string (%s) at position %d (%c): %s`.
 pub fn failed_to_parse_message(input: &[u8]) -> Option<Vec<u8>> {
     let e = first_error(input)?;
+    Some(format_failure(input, &e))
+}
+
+/// Formats one parse error of `input` the way php's `DateTime` does.
+fn format_failure(input: &[u8], e: &Message) -> Vec<u8> {
     let shown: &[u8] = &input[..input.iter().position(|&c| c == 0).unwrap_or(input.len())];
     let mut out = b"Failed to parse time string (".to_vec();
     out.extend_from_slice(shown);
@@ -120,5 +130,5 @@ pub fn failed_to_parse_message(input: &[u8]) -> Option<Vec<u8>> {
     out.push(if e.character != 0 { e.character } else { b' ' });
     out.extend_from_slice(b"): ");
     out.extend_from_slice(e.message.as_bytes());
-    Some(out)
+    out
 }

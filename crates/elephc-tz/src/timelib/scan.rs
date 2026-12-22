@@ -177,7 +177,6 @@ fn month_table(word: &[u8]) -> i64 {
 pub(crate) struct Scanned {
     pub time: Time,
     pub errors: Vec<Message>,
-    #[allow(dead_code)]
     pub warnings: Vec<Message>,
 }
 
