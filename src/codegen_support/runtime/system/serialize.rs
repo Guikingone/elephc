@@ -348,7 +348,8 @@ fn emit_serialize_aarch64(emitter: &mut Emitter) {
     emitter.instruction("strb w12, [x11, #2]");                                 // write 'F'
     emitter.instruction("add x11, x11, #3");                                    // advance past "INF"
     emitter.instruction("str x11, [sp, #8]");                                   // save the write pointer
-    emitter.instruction("b __rt_serialize_float_semi");                         // append the terminating semicolon
+    emitter.instruction("mov x13, #3");                                         // length of the literal just written
+    emitter.instruction("b __rt_serialize_float_literal");                      // cut it to serialize_precision, then terminate
     emitter.label("__rt_serialize_float_neginf");
     emitter.instruction("ldr x11, [sp, #8]");                                   // reload the write pointer for the literal
     emitter.instruction("mov w12, #45");                                        // ASCII '-'
@@ -361,7 +362,8 @@ fn emit_serialize_aarch64(emitter: &mut Emitter) {
     emitter.instruction("strb w12, [x11, #3]");                                 // write 'F'
     emitter.instruction("add x11, x11, #4");                                    // advance past "-INF"
     emitter.instruction("str x11, [sp, #8]");                                   // save the write pointer
-    emitter.instruction("b __rt_serialize_float_semi");                         // append the terminating semicolon
+    emitter.instruction("mov x13, #4");                                         // length of the literal just written
+    emitter.instruction("b __rt_serialize_float_literal");                      // cut it to serialize_precision, then terminate
     emitter.label("__rt_serialize_float_nan");
     emitter.instruction("ldr x11, [sp, #8]");                                   // reload the write pointer for the literal
     emitter.instruction("mov w12, #78");                                        // ASCII 'N'
@@ -372,7 +374,8 @@ fn emit_serialize_aarch64(emitter: &mut Emitter) {
     emitter.instruction("strb w12, [x11, #2]");                                 // write 'N'
     emitter.instruction("add x11, x11, #3");                                    // advance past "NAN"
     emitter.instruction("str x11, [sp, #8]");                                   // save the write pointer
-    emitter.instruction("b __rt_serialize_float_semi");                         // append the terminating semicolon
+    emitter.instruction("mov x13, #3");                                         // length of the literal just written
+    emitter.instruction("b __rt_serialize_float_literal");                      // cut it to serialize_precision, then terminate
     emitter.label("__rt_serialize_float_finite");
     // The formatter writes at `_concat_off`, so commit "d:" and point that offset past the
     // stream first (or at its opening offset once the stream lives on the heap).
@@ -386,6 +389,16 @@ fn emit_serialize_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_json_ftoa");                                   // format the shortest round-trip digits -> x1/x2
     emit_serialize_copy_run_aarch64(emitter, "__rt_serialize_float"); // copy the digits to the write pos
     emitter.instruction("str x11, [sp, #8]");                                   // save the write pointer
+    emitter.instruction("b __rt_serialize_float_semi");                         // finite digits are never cut
+    // php cuts a non-finite spelling to serialize_precision characters (0 leaves "d:;").
+    emitter.label("__rt_serialize_float_literal");
+    abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_serialize_precision", 0);
+    emitter.instruction("tbnz x9, #63, __rt_serialize_float_semi");             // -1 keeps the whole spelling
+    emitter.instruction("subs x10, x13, x9");                                   // how many characters are over the precision
+    emitter.instruction("b.le __rt_serialize_float_semi");                      // the spelling already fits
+    emitter.instruction("ldr x11, [sp, #8]");                                   // reload the write pointer
+    emitter.instruction("sub x11, x11, x10");                                   // drop the excess characters
+    emitter.instruction("str x11, [sp, #8]");                                   // save the shortened write pointer
     emitter.label("__rt_serialize_float_semi");
     emitter.instruction("ldr x11, [sp, #8]");                                   // reload the write pointer for the semicolon
     emitter.instruction("mov w12, #59");                                        // ASCII ';'
@@ -1422,7 +1435,8 @@ fn emit_serialize_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov BYTE PTR [r11 + 2], 70");                          // ASCII 'F'
     emitter.instruction("add r11, 3");                                          // advance past "INF"
     emitter.instruction("mov QWORD PTR [rbp - 16], r11");                       // save the write pointer
-    emitter.instruction("jmp __rt_serialize_float_semi");                       // append the terminating semicolon
+    emitter.instruction("mov ecx, 3");                                          // length of the literal just written
+    emitter.instruction("jmp __rt_serialize_float_literal");                    // cut it to serialize_precision, then terminate
     emitter.label("__rt_serialize_float_neginf");
     emitter.instruction("mov r11, QWORD PTR [rbp - 16]");                       // reload the write pointer for the literal
     emitter.instruction("mov BYTE PTR [r11], 45");                              // ASCII '-'
@@ -1431,7 +1445,8 @@ fn emit_serialize_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov BYTE PTR [r11 + 3], 70");                          // ASCII 'F'
     emitter.instruction("add r11, 4");                                          // advance past "-INF"
     emitter.instruction("mov QWORD PTR [rbp - 16], r11");                       // save the write pointer
-    emitter.instruction("jmp __rt_serialize_float_semi");                       // append the terminating semicolon
+    emitter.instruction("mov ecx, 4");                                          // length of the literal just written
+    emitter.instruction("jmp __rt_serialize_float_literal");                    // cut it to serialize_precision, then terminate
     emitter.label("__rt_serialize_float_nan");
     emitter.instruction("mov r11, QWORD PTR [rbp - 16]");                       // reload the write pointer for the literal
     emitter.instruction("mov BYTE PTR [r11], 78");                              // ASCII 'N'
@@ -1439,7 +1454,8 @@ fn emit_serialize_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov BYTE PTR [r11 + 2], 78");                          // ASCII 'N'
     emitter.instruction("add r11, 3");                                          // advance past "NAN"
     emitter.instruction("mov QWORD PTR [rbp - 16], r11");                       // save the write pointer
-    emitter.instruction("jmp __rt_serialize_float_semi");                       // append the terminating semicolon
+    emitter.instruction("mov ecx, 3");                                          // length of the literal just written
+    emitter.instruction("jmp __rt_serialize_float_literal");                    // cut it to serialize_precision, then terminate
     emitter.label("__rt_serialize_float_finite");
     // The formatter writes at `_concat_off`, so commit "d:" and point that offset past the
     // stream first (or at its opening offset once the stream lives on the heap).
@@ -1453,6 +1469,15 @@ fn emit_serialize_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_json_ftoa");                                 // format the shortest round-trip digits -> rax/rdx
     emit_serialize_copy_run_x86_64(emitter, "__rt_serialize_float"); // copy the digits to the write pos
     emitter.instruction("mov QWORD PTR [rbp - 16], r11");                       // save the write pointer
+    emitter.instruction("jmp __rt_serialize_float_semi");                       // finite digits are never cut
+    // php cuts a non-finite spelling to serialize_precision characters (0 leaves "d:;").
+    emitter.label("__rt_serialize_float_literal");
+    abi::emit_load_symbol_to_reg(emitter, "r9", "_rt_serialize_precision", 0);
+    emitter.instruction("test r9, r9");                                         // does -1 ask for the whole spelling?
+    emitter.instruction("js __rt_serialize_float_semi");                        // yes: keep it
+    emitter.instruction("sub rcx, r9");                                         // how many characters are over the precision
+    emitter.instruction("jle __rt_serialize_float_semi");                       // the spelling already fits
+    emitter.instruction("sub QWORD PTR [rbp - 16], rcx");                       // drop the excess characters
     emitter.label("__rt_serialize_float_semi");
     emitter.instruction("mov r11, QWORD PTR [rbp - 16]");                       // reload the write pointer for the semicolon
     emitter.instruction("mov BYTE PTR [r11], 59");                              // ASCII ';'

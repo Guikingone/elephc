@@ -188,12 +188,42 @@ pub(crate) fn lower_set_serialize_precision(
     store_if_result(ctx, inst)
 }
 
-/// Lowers `__elephc_float_repr(value)`: `var_dump`'s float text as a string.
+/// Lowers `__elephc_float_repr(value)`: `var_export`'s float text as a string.
+///
+/// A finite value is `var_dump`'s `%.*H` rendering. `INF`, `-INF` and `NAN` are cut to
+/// `max(serialize_precision, 1)` characters unless the directive is -1, as php-src does.
 pub(crate) fn lower_float_repr(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     shared::ensure_arg_count(inst, "__elephc_float_repr", 1)?;
     ctx.load_value_to_result(expect_operand(inst, 0)?)?;
     ctx.emitter.comment("__elephc_float_repr()");
     abi::emit_call_label(ctx.emitter, "__rt_ftoa_repr");
+    let done = ctx.next_label("float_repr_done");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("add x9, x1, x2");                          // one past the last byte
+            ctx.emitter.instruction("ldrb w9, [x9, #-1]");                      // a finite spelling ends in a digit
+            ctx.emitter.instruction("cmp w9, #65");                             // a letter means INF, -INF or NAN
+            ctx.emitter.instruction(&format!("b.lt {done}"));                          // keep a finite spelling whole
+            abi::emit_load_symbol_to_reg(ctx.emitter, "x9", "_rt_serialize_precision", 0);
+            ctx.emitter.instruction(&format!("tbnz x9, #63, {done}"));                  // -1 keeps the whole spelling
+            ctx.emitter.instruction("cmp x9, #0");                              // php reads a precision of 0 as 1
+            ctx.emitter.instruction("csinc x9, x9, xzr, ne");                   // so the cut length is at least one
+            ctx.emitter.instruction("cmp x2, x9");                              // is the spelling longer than that?
+            ctx.emitter.instruction("csel x2, x9, x2, gt");                     // keep that many characters
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("cmp BYTE PTR [rax + rdx - 1], 65");        // a letter means INF, -INF or NAN
+            ctx.emitter.instruction(&format!("jl {done}"));                             // keep a finite spelling whole
+            abi::emit_load_symbol_to_reg(ctx.emitter, "r9", "_rt_serialize_precision", 0);
+            ctx.emitter.instruction("test r9, r9");                             // does -1 ask for the whole spelling?
+            ctx.emitter.instruction(&format!("js {done}"));                             // yes: keep it
+            ctx.emitter.instruction("mov r10d, 1");                             // php reads a precision of 0 as 1
+            ctx.emitter.instruction("cmovz r9, r10");                           // so the cut length is at least one
+            ctx.emitter.instruction("cmp rdx, r9");                             // is the spelling longer than that?
+            ctx.emitter.instruction("cmovg rdx, r9");                           // keep that many characters
+        }
+    }
+    ctx.emitter.label(&done);
     store_if_result(ctx, inst)
 }
 

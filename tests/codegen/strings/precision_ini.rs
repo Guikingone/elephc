@@ -111,3 +111,22 @@ foreach (['1e3', '0x10', ' 7', '+3', '-1', '3.9', 'abc', '', '1e1', '   -1x', '4
     );
     assert_eq!(out, include_str!("precision_atoi.out"));
 }
+
+/// `var_export()` and `serialize()` cut `INF`, `-INF` and `NAN` to `serialize_precision`
+/// characters as php does, while `var_dump()` prints them whole.
+#[test]
+fn test_non_finite_floats_follow_serialize_precision() {
+    let out = compile_and_run(
+        r#"<?php
+$inf = $argc > 0 ? INF : 0.0;
+foreach (['-1', '0', '1', '2', '3', '4', '17'] as $precision) {
+    ini_set('serialize_precision', $precision);
+    echo $precision, ": ", var_export($inf, true), " ", var_export(-$inf, true), " ", var_export(NAN, true), " ", serialize([$inf, -$inf, NAN]), " ";
+    var_export([NAN, -$inf]);
+    echo "\n";
+    var_dump($inf, -$inf, NAN);
+}
+"#,
+    );
+    assert_eq!(out, include_str!("nonfinite_precision.out"));
+}
