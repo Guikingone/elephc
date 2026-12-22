@@ -1,7 +1,7 @@
 //! Purpose:
-//! Emits the `__rt_json_ftoa` runtime helper: formats a finite double at
-//! `serialize_precision = -1` (the shortest decimal string that round-trips
-//! back to the same `double`), with a `d.d` mantissa in exponential form, an
+//! Emits the `__rt_json_ftoa` runtime helper: formats a finite double at php's live
+//! `serialize_precision` (`_rt_serialize_precision`; -1, the default, is the shortest decimal
+//! string that round-trips back to the same `double`), with a `d.d` mantissa in exponential form, an
 //! exponent with no leading zeros, and NO trailing `.0` for integer-valued
 //! floats (`100`, not `100.0`). The exponent marker is a caller-supplied
 //! parameter: `'e'` (lowercase) for PHP's `json_encode` layout, `'E'`
@@ -16,6 +16,9 @@
 //!   `var_dump` float renderer) pass `'E'`.
 //!
 //! Key details:
+//! - The exponent-marker argument carries two flags: 0x100 forces the shortest digits (`echo` at
+//!   `precision = -1`) and 0x200 reads a precision of 0 as 1 (printf's `%H`: `var_dump`,
+//!   `var_export`), where `json_encode`/`serialize` keep 0.
 //! - The shortest precision is found by probing `snprintf("%.*e", p, x)` for
 //!   `p` in `[0, 16]` and stopping at the first `p` whose `strtod` re-parse
 //!   equals `x` (17 significant digits always round-trip, so `p = 16` is the
@@ -68,9 +71,32 @@ pub(crate) fn emit_json_ftoa(emitter: &mut Emitter) {
     emitter.instruction("str x21, [sp, #88]");                                  // save callee-saved register x21
     emitter.instruction("str d0, [sp, #80]");                                   // save the input double for re-formatting and compare
     emitter.instruction("strb w0, [sp, #136]");                                 // stash exponent char param ('e' json / 'E' serialize)
+    // -- pick the digit count: 255 = shortest round-trip, else serialize_precision --
+    abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_serialize_precision", 0);
+    emitter.instruction("tst w0, #0x100");                                      // echo at precision=-1 always asks for the shortest digits
+    emitter.instruction("b.ne __rt_json_ftoa_shortest");                        // shortest entry
+    emitter.instruction("cmp x9, #0");                                          // serialize_precision = -1 is the shortest rendering too
+    emitter.instruction("b.lt __rt_json_ftoa_shortest");                        // negative: shortest
+    emitter.instruction("cmp x9, #40");                                         // clamp to what the scratch and the window hold
+    emitter.instruction("b.le __rt_json_ftoa_fixed");                           // already in range
+    emitter.instruction("mov x9, #40");                                         // clamp
+    emitter.label("__rt_json_ftoa_fixed");
+    emitter.instruction("cbnz x9, __rt_json_ftoa_digits");                      // a positive precision is used as is
+    emitter.instruction("tst w0, #0x200");                                      // printf's %H (var_dump, var_export) reads 0 as 1; json/serialize keep 0
+    emitter.instruction("b.eq __rt_json_ftoa_digits");                          // keep 0
+    emitter.instruction("mov x9, #1");                                          // %H reads 0 as 1
+    emitter.instruction("b __rt_json_ftoa_digits");                             // store the digit count
+    emitter.label("__rt_json_ftoa_shortest");
+    emitter.instruction("mov x9, #255");                                        // marker for the shortest round-trip probe
+    emitter.label("__rt_json_ftoa_digits");
+    emitter.instruction("strb w9, [sp, #137]");                                 // keep the digit count for the probe, trim and layout steps
 
     // -- probe for the shortest precision p in [0,16] that round-trips --
     emitter.instruction("mov x19, #0");                                         // p = 0 (precision passed to "%.*e")
+    emitter.instruction("cmp x9, #255");                                        // shortest probing starts at p = 0
+    emitter.instruction("b.eq __rt_json_ftoa_probe");                           // probe
+    emitter.instruction("subs x19, x9, #1");                                    // a fixed precision of n digits is p = n - 1
+    emitter.instruction("csel x19, xzr, x19, lt");                              // n = 0 still prints one digit
     emitter.label("__rt_json_ftoa_probe");
     emitter.instruction("add x0, sp, #16");                                     // snprintf buffer = scratch area
     emitter.instruction("mov x1, #64");                                         // scratch buffer size
@@ -85,6 +111,9 @@ pub(crate) fn emit_json_ftoa(emitter: &mut Emitter) {
     emitter.instruction("add x0, sp, #16");                                     // strtod source = formatted scratch string
     emitter.instruction("mov x1, #0");                                          // strtod endptr = NULL
     abi::emit_call_label(emitter, "__rt_locale_strtod");
+    emitter.instruction("ldrb w9, [sp, #137]");                                 // fixed precision formats once, without the round-trip test
+    emitter.instruction("cmp w9, #255");                                        // shortest?
+    emitter.instruction("b.ne __rt_json_ftoa_probe_done");                      // fixed: done
     emitter.instruction("ldr d1, [sp, #80]");                                   // reload the original input double
     emitter.instruction("fcmp d0, d1");                                         // did the formatted string round-trip exactly?
     emitter.instruction("b.eq __rt_json_ftoa_probe_done");                      // shortest precision found
@@ -111,11 +140,31 @@ pub(crate) fn emit_json_ftoa(emitter: &mut Emitter) {
     emitter.bl_c("strtol");                                                     // E = parsed decimal exponent
     emitter.instruction("mov x21, x0");                                         // keep E in a callee-saved register
 
+    // -- a fixed precision drops the trailing zero digits, as zend_dtoa does --
+    emitter.instruction("ldrb w9, [sp, #137]");                                 // digit count marker
+    emitter.instruction("cmp w9, #255");                                        // the shortest digits have no trailing zeros
+    emitter.instruction("b.eq __rt_json_ftoa_trimmed");                         // nothing to trim
+    emitter.label("__rt_json_ftoa_trim");
+    emitter.instruction("cbz x19, __rt_json_ftoa_trimmed");                     // no fraction digits left
+    emitter.instruction("add x10, sp, #16");                                    // base of the scratch string
+    emitter.instruction("add x10, x10, x20");                                   // skip the optional sign
+    emitter.instruction("add x10, x10, x19");                                   // one before the last fraction digit
+    emitter.instruction("ldrb w11, [x10, #1]");                                 // last fraction digit
+    emitter.instruction("cmp w11, #48");                                        // is it '0'?
+    emitter.instruction("b.ne __rt_json_ftoa_trimmed");                         // significant digit reached
+    emitter.instruction("sub x19, x19, #1");                                    // drop it
+    emitter.instruction("b __rt_json_ftoa_trim");                               // look at the next one
+    emitter.label("__rt_json_ftoa_trimmed");
+
     // -- choose decimal vs exponential layout by decimal-point position --
     emitter.instruction("add x9, x21, #1");                                     // decpt = E + 1
     emitter.instruction("cmn x9, #3");                                          // compare decpt against -3
     emitter.instruction("b.lt __rt_json_ftoa_exp");                             // decpt < -3 -> exponential form
-    emitter.instruction("cmp x9, #17");                                         // compare decpt against 17
+    emitter.instruction("ldrb w10, [sp, #137]");                                // digit count marker
+    emitter.instruction("mov x11, #17");                                        // the shortest rendering switches to exponential past 17 digits
+    emitter.instruction("cmp w10, #255");                                       // shortest?
+    emitter.instruction("csel x10, x11, x10, eq");                              // a fixed precision switches past its own digit count
+    emitter.instruction("cmp x9, x10");                                         // compare decpt against that limit
     emitter.instruction("b.gt __rt_json_ftoa_exp");                             // decpt > 17 -> exponential form
 
     // -- decimal form: snprintf("%.*f", p - E, x) into concat_buf --
@@ -275,7 +324,31 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("sub rsp, 96");                                         // reserve scratch buffer, saved-double slot, exp char
     emitter.instruction("mov DWORD PTR [rsp + 80], edi");                       // stash exponent char param ('e' json / 'E' serialize)
     emitter.instruction("movsd QWORD PTR [rsp + 64], xmm0");                    // save the input double for re-formatting and compare
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_rt_serialize_precision", 0);
+    emitter.instruction("test edi, 0x100");                                     // echo at precision=-1 always asks for the shortest digits
+    emitter.instruction("jnz __rt_json_ftoa_shortest_x");                       // shortest entry
+    emitter.instruction("test rax, rax");                                       // serialize_precision = -1 is the shortest rendering too
+    emitter.instruction("js __rt_json_ftoa_shortest_x");                        // negative: shortest
+    emitter.instruction("cmp rax, 40");                                         // clamp to what the scratch and the window hold
+    emitter.instruction("jle __rt_json_ftoa_fixed_x");                          // already in range
+    emitter.instruction("mov eax, 40");                                         // clamp
+    emitter.label("__rt_json_ftoa_fixed_x");
+    emitter.instruction("test rax, rax");                                       // a positive precision is used as is
+    emitter.instruction("jnz __rt_json_ftoa_digits_x");                         // store it
+    emitter.instruction("test edi, 0x200");                                     // printf's %H (var_dump, var_export) reads 0 as 1; json/serialize keep 0
+    emitter.instruction("jz __rt_json_ftoa_digits_x");                          // keep 0
+    emitter.instruction("mov eax, 1");                                          // %H reads 0 as 1
+    emitter.instruction("jmp __rt_json_ftoa_digits_x");                         // store the digit count
+    emitter.label("__rt_json_ftoa_shortest_x");
+    emitter.instruction("mov eax, 255");                                        // marker for the shortest round-trip probe
+    emitter.label("__rt_json_ftoa_digits_x");
+    emitter.instruction("mov BYTE PTR [rsp + 84], al");                         // keep the digit count for the probe, trim and layout steps
     emitter.instruction("xor ebx, ebx");                                        // p = 0 (precision passed to "%.*e")
+    emitter.instruction("cmp eax, 255");                                        // shortest probing starts at p = 0
+    emitter.instruction("je __rt_json_ftoa_probe_x");                           // probe
+    emitter.instruction("test eax, eax");                                       // n = 0 still prints one digit
+    emitter.instruction("jz __rt_json_ftoa_probe_x");                           // p = 0
+    emitter.instruction("lea ebx, [rax - 1]");                                  // a fixed precision of n digits is p = n - 1
 
     emitter.label("__rt_json_ftoa_probe_x");
     emitter.instruction("lea rdi, [rsp]");                                      // snprintf buffer = scratch area
@@ -290,6 +363,8 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("lea rdi, [rsp]");                                      // strtod source = formatted scratch
     emitter.instruction("xor esi, esi");                                        // strtod endptr = NULL
     abi::emit_call_label(emitter, "__rt_locale_strtod");
+    emitter.instruction("cmp BYTE PTR [rsp + 84], 255");                        // fixed precision formats once, without the round-trip test
+    emitter.instruction("jne __rt_json_ftoa_probe_done_x");                     // fixed: done
     emitter.instruction("movsd xmm1, QWORD PTR [rsp + 64]");                    // reload the original input double
     emitter.instruction("ucomisd xmm0, xmm1");                                  // did the formatted string round-trip exactly?
     emitter.instruction("je __rt_json_ftoa_probe_done_x");                      // shortest precision found
@@ -314,11 +389,27 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov edx, 10");                                         // base 10
     emitter.instruction("call strtol");                                         // E = parsed decimal exponent
     emitter.instruction("mov r13, rax");                                        // keep E in a callee-saved register
+    emitter.instruction("cmp BYTE PTR [rsp + 84], 255");                        // the shortest digits have no trailing zeros
+    emitter.instruction("je __rt_json_ftoa_trimmed_x");                         // nothing to trim
+    emitter.label("__rt_json_ftoa_trim_x");
+    emitter.instruction("test rbx, rbx");                                       // no fraction digits left?
+    emitter.instruction("jz __rt_json_ftoa_trimmed_x");                         // done
+    emitter.instruction("lea rax, [r12 + rbx]");                                // one before the last fraction digit
+    emitter.instruction("cmp BYTE PTR [rsp + rax + 1], 48");                    // is the last fraction digit '0'?
+    emitter.instruction("jne __rt_json_ftoa_trimmed_x");                        // significant digit reached
+    emitter.instruction("dec rbx");                                             // drop it
+    emitter.instruction("jmp __rt_json_ftoa_trim_x");                           // look at the next one
+    emitter.label("__rt_json_ftoa_trimmed_x");
 
     emitter.instruction("lea rax, [r13 + 1]");                                  // decpt = E + 1
     emitter.instruction("cmp rax, -3");                                         // compare decpt against -3
     emitter.instruction("jl __rt_json_ftoa_exp_x");                             // decpt < -3 -> exponential form
-    emitter.instruction("cmp rax, 17");                                         // compare decpt against 17
+    emitter.instruction("movzx ecx, BYTE PTR [rsp + 84]");                      // digit count marker
+    emitter.instruction("cmp ecx, 255");                                        // shortest?
+    emitter.instruction("jne __rt_json_ftoa_limit_x");                          // a fixed precision switches past its own digit count
+    emitter.instruction("mov ecx, 17");                                         // the shortest rendering switches to exponential past 17 digits
+    emitter.label("__rt_json_ftoa_limit_x");
+    emitter.instruction("cmp rax, rcx");                                        // compare decpt against that limit
     emitter.instruction("jg __rt_json_ftoa_exp_x");                             // decpt > 17 -> exponential form
 
     emitter.instruction("mov rcx, rbx");                                        // fracdigits = p ...

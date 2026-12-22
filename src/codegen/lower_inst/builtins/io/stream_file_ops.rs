@@ -329,7 +329,19 @@ pub(crate) fn lower_fprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction) -
 
 /// Lowers `vfprintf(stream, format, values)` through `__rt_vsprintf` then fwrite.
 pub(crate) fn lower_vfprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    super::super::ensure_arg_count(inst, "vfprintf", 3)?;
+    emit_vfprintf(ctx, inst, "vfprintf", super::super::strings::VSPRINTF_MODE_VALUES)
+}
+
+/// Lowers the internal `__elephc_fprintf_values(stream, format, values)`: `fprintf(...$values)`
+/// over an array, formatted with `fprintf()`'s own error contract rather than `vfprintf()`'s.
+pub(crate) fn lower_fprintf_values(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    emit_vfprintf(ctx, inst, "fprintf", super::super::strings::VSPRINTF_MODE_FPRINTF)
+}
+
+/// Shared body of `vfprintf()` and the internal spread `fprintf()`; `mode` selects the formatter's
+/// error contract.
+fn emit_vfprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction, name: &str, mode: i64) -> Result<()> {
+    super::super::ensure_arg_count(inst, name, 3)?;
     let stream = expect_operand(inst, 0)?;
     let format = expect_operand(inst, 1)?;
     let values = expect_operand(inst, 2)?;
@@ -343,6 +355,7 @@ pub(crate) fn lower_vfprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction) 
             ctx.load_value_to_result(values)?;
             ctx.emitter.instruction("ldp x1, x2, [sp, #8]");                    // restore the format pointer and length
             super::super::strings::load_optional_sprintf_eval_context(ctx, 3)?;
+            ctx.emitter.instruction(&format!("mov x4, #{mode}"));               // pass the formatter mode: which error contract a short values array follows
             abi::emit_call_label(ctx.emitter, "__rt_vsprintf");
             ctx.emitter.instruction("ldr x0, [sp, #0]");                        // reload the destination descriptor
             abi::emit_call_label(ctx.emitter, "__rt_fwrite");
@@ -359,6 +372,7 @@ pub(crate) fn lower_vfprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction) 
             ctx.emitter.instruction("mov rax, QWORD PTR [rsp + 8]");            // restore the format pointer
             ctx.emitter.instruction("mov rdx, QWORD PTR [rsp + 16]");           // restore the format byte length
             super::super::strings::load_optional_sprintf_eval_context(ctx, 1)?;
+            ctx.emitter.instruction(&format!("mov ecx, {mode}"));               // pass the formatter mode: which error contract a short values array follows
             abi::emit_call_label(ctx.emitter, "__rt_vsprintf");
             ctx.emitter.instruction("mov rsi, rax");                            // pass the formatted string pointer to fwrite
             ctx.emitter.instruction("mov rdi, QWORD PTR [rsp]");                // reload the destination descriptor

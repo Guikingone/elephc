@@ -27,6 +27,7 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     abi::emit_load_symbol_to_reg(emitter, result, "_web_ctx_snapshotted", 0);
     abi::emit_branch_if_int_result_nonzero(emitter, "__rt_web_ctx_restore");
     abi::emit_store_imm_to_symbol(emitter, "_web_ctx_snapshotted", 0, 1);
+    emit_eval_constants(emitter, module, 0);
     abi::emit_load_symbol_to_reg(emitter, result, "_php_error_reporting", 0);
     abi::emit_store_reg_to_symbol(emitter, result, "_web_boot_error_reporting", 0);
     abi::emit_load_int_immediate(emitter, arg0, 0x100);
@@ -54,6 +55,7 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     }
     abi::emit_jump(emitter, "__rt_web_ctx_done");
     emitter.label("__rt_web_ctx_restore");
+    emit_eval_constants(emitter, module, 1);
     abi::emit_load_symbol_to_reg(emitter, result, "_web_boot_error_reporting", 0);
     replace_reporting_mask(emitter, result, "__rt_web_ctx_reporting_same");
     emitter.label("__rt_web_ctx_reporting_same");
@@ -127,15 +129,34 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     emitter.label("__rt_web_ctx_done");
 }
 
+/// Records (`restore` 0) or forgets (1) the constants interpreted code and compiled `define()`
+/// published to the eval registry; programs without the eval bridge have none.
+fn emit_eval_constants(emitter: &mut Emitter, module: &Module, restore: i64) {
+    if !module.required_runtime_features.eval_bridge {
+        return;
+    }
+    let argument = abi::int_arg_reg_name(emitter.target, 0);
+    abi::emit_load_int_immediate(emitter, argument, restore);
+    let symbol = emitter.target.extern_symbol("__elephc_eval_application_constants");
+    abi::emit_call_label(emitter, &symbol);
+}
+
 /// Forgets the constants a request defined: a `define()` flag a request raised holds 2 (the
 /// bootstrap's hold 1), and clearing it lets the next request test and define the name afresh.
 fn emit_define_resets(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     let result = abi::int_result_reg(emitter);
-    let flags: Vec<String> = module
+    let flags: Vec<(String, Option<String>, crate::types::PhpType)> = module
         .runtime_define_names
         .iter()
-        .map(|name| crate::names::define_seen_symbol(name))
-        .filter(|label| data.has_comm(label))
+        .map(|name| {
+            let ty = module
+                .runtime_define_types
+                .get(name)
+                .map(|ty| ty.codegen_repr())
+                .unwrap_or(crate::types::PhpType::Int);
+            (crate::names::define_seen_symbol(name), Some(crate::names::ir_global_symbol(name)), ty)
+        })
+        .filter(|(label, _, _)| data.has_comm(label))
         .collect();
     if flags.is_empty() {
         return;
@@ -151,7 +172,7 @@ fn emit_define_resets(emitter: &mut Emitter, module: &Module, data: &DataSection
             emitter.instruction("jz __rt_web_ctx_defines_done");                // no: every flag is the bootstrap's
         }
     }
-    for (index, label) in flags.iter().enumerate() {
+    for (index, (label, slot, ty)) in flags.iter().enumerate() {
         let next = format!("__rt_web_ctx_define_{index}");
         abi::emit_load_symbol_to_reg(emitter, result, label, 0);
         match emitter.target.arch {
@@ -165,7 +186,31 @@ fn emit_define_resets(emitter: &mut Emitter, module: &Module, data: &DataSection
             }
         }
         abi::emit_store_zero_to_symbol(emitter, label, 0);
+        if let Some(slot) = slot {
+            emit_release_define_slot(emitter, slot, ty);
+        }
         emitter.label(&next);
     }
     emitter.label("__rt_web_ctx_defines_done");
+}
+
+/// Releases the value a request's `define()` left in the constant's slot, which the define owns
+/// (a persisted string, a retained array or object, a boxed Mixed). The slot is emptied before
+/// the release, as the process epilogue does, so a destructor that reads the constant sees none.
+fn emit_release_define_slot(emitter: &mut Emitter, slot: &str, ty: &crate::types::PhpType) {
+    use crate::types::PhpType;
+    match ty {
+        PhpType::Str => {
+            abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), slot, 0);
+            abi::emit_store_zero_to_symbol(emitter, slot, 0);
+            abi::emit_store_zero_to_symbol(emitter, slot, 8);
+            abi::emit_call_label(emitter, "__rt_heap_free_safe");
+        }
+        other if other.is_refcounted() => {
+            abi::emit_load_symbol_to_result(emitter, slot, other);
+            abi::emit_store_zero_to_symbol(emitter, slot, 0);
+            abi::emit_decref_if_refcounted(emitter, other);
+        }
+        _ => {}
+    }
 }

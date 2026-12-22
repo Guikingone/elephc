@@ -77,7 +77,10 @@ pub(crate) use mbstring::{lower_mb_chr_len, lower_mb_convert_encoding_len, lower
 pub(crate) use network::{lower_inet, lower_inet_pton_len, lower_ip2long, lower_ip2long_int, lower_long2ip};
 pub(crate) use sodium::{lower_sodium_box, lower_sodium_status};
 pub(crate) use parse_url::{lower_parse_url, lower_parse_url_count};
-pub(crate) use printf::{lower_printf, lower_sprintf, lower_vprintf, lower_vsprintf};
+pub(crate) use printf::{
+    lower_printf, lower_printf_values, lower_sprintf, lower_sprintf_values, lower_vprintf,
+    lower_vsprintf, VSPRINTF_MODE_FPRINTF, VSPRINTF_MODE_VALUES,
+};
 pub(crate) use replace_wrap::{lower_str_pad, lower_string_replace, lower_wordwrap};
 pub(crate) use scalar::{
     emit_explicit_float_result_to_int, emit_float_result_int_coercion_diagnostics,

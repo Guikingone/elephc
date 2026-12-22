@@ -27,7 +27,7 @@ use super::{
     PHP_UNAME_MODE_LEN_MSG, PHP_UNAME_MODE_VALUE_MSG, SPRINTF_ARGC_MID_MSG, SPRINTF_ARGNUM_MSG, SPRINTF_GIVEN_MSG,
     SPRINTF_ARRAY_TO_STRING_WARNING, SPRINTF_OBJECT_NUMERIC_WARNING_PREFIX,
     SPRINTF_OBJECT_TO_FLOAT_WARNING_SUFFIX, SPRINTF_OBJECT_TO_INT_WARNING_SUFFIX,
-    SPRINTF_UNKNOWN_PRE_MSG, SPRINTF_VARR_MID_MSG, SPRINTF_VARR_PRE_MSG, SPRINTF_WIDTH_MSG,
+    SPRINTF_PRECISION_MSG, SPRINTF_UNKNOWN_PRE_MSG, SPRINTF_VARR_MID_MSG, SPRINTF_VARR_PRE_MSG, SPRINTF_WIDTH_MSG,
     STR_REPEAT_TIMES_MSG, UNSER_ALLOWED_CLASSES_ENTRY_PREFIX,
     UNSER_ALLOWED_CLASSES_POLICY_PREFIX, UNSER_OBJECT_STRING_ERROR_PREFIX,
     UNSER_OBJECT_STRING_ERROR_SUFFIX, UNSER_OPTIONS_TYPE_PREFIX, UNSER_PROPERTY_ASSIGN_PREFIX,
@@ -1336,6 +1336,7 @@ pub(crate) fn emit_runtime_data_fixed(
     ));
     for (symbol, text) in [
         ("_sprintf_argnum_msg", SPRINTF_ARGNUM_MSG),
+        ("_sprintf_precision_msg", SPRINTF_PRECISION_MSG),
         ("_sprintf_argc_mid_msg", SPRINTF_ARGC_MID_MSG),
         ("_sprintf_given_msg", SPRINTF_GIVEN_MSG),
         ("_sprintf_varr_pre_msg", SPRINTF_VARR_PRE_MSG),
@@ -2534,7 +2535,10 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _resource_debug_type_stream_context\n_resource_debug_type_stream_context:\n    .ascii \"resource (stream-context)\"\n");
     out.push_str(".globl _resource_debug_type_stream_filter\n_resource_debug_type_stream_filter:\n    .ascii \"resource (stream filter)\"\n");
     out.push_str(".globl _resource_debug_type_closed\n_resource_debug_type_closed:\n    .ascii \"resource (closed)\"\n");
-    out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n");
+    // `__rt_set_float_precision` rewrites this format with one eight-byte store, so it owns eight bytes.
+    out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n    .zero 2\n");
+    out.push_str(".globl _rt_precision\n    .p2align 3\n_rt_precision:\n    .quad 14\n");
+    out.push_str(".globl _rt_serialize_precision\n    .p2align 3\n_rt_serialize_precision:\n    .quad -1\n");
     out.push_str(".globl _fmt_star_e\n_fmt_star_e:\n    .asciz \"%.*e\"\n");
     out.push_str(".globl _fmt_star_f\n_fmt_star_f:\n    .asciz \"%.*f\"\n");
     // PHP's own default `ucwords()` separator set, `" \t\r\n\f\v"`. It is a byte SET rather

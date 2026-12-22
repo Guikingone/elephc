@@ -257,17 +257,13 @@ fn error_log_type_zero_always_appends_a_newline() {
     );
 }
 
-/// THE TWO KNOWN DIVERGENCES, pinned rather than hidden.
+/// A core directive and the one KNOWN DIVERGENCE left beside it, pinned rather than hidden.
 ///
-/// elephc's CLI INI table is the compile-time `opcache.*` directive set and nothing else, so a
-/// core directive is simply absent, and every directive is baked into the binary, so nothing is
-/// settable. php 8.5.10 prints `precision=14` and `set=14`; elephc prints `precision=` (the
-/// `false` return) and `set=` (likewise). Neither is caused by the injection gate — both were
-/// already true for a program that named `ini_get` in its entry file — and both become wrong
-/// assertions the day elephc grows a core INI table, which is when this test should be
-/// rewritten rather than deleted.
+/// `precision` is in the core INI table, so `ini_get()` answers php's `14` and `ini_set()` hands
+/// back a previous value, as php does, including from an autoloaded file. `opcache.enable` is still
+/// baked into the binary, so it cannot be set; when it can, rewrite that assertion.
 #[test]
-fn a_core_ini_directive_is_not_in_the_table_yet() {
+fn a_core_ini_directive_is_settable_from_an_autoloaded_file() {
     let (_dir, bin) = compile_autoloaded(
         "inisurface_core_divergence",
         // `var_export()` is deliberately NOT used to render these: it is supplied by
@@ -282,7 +278,7 @@ fn a_core_ini_directive_is_not_in_the_table_yet() {
     let (stdout, _stderr) = run_binary(&bin);
     assert_eq!(
         stdout,
-        "precision=false\nset=false\nset-opcache=false\n",
+        "precision=14\nset=other\nset-opcache=false\n",
         "the known divergences must stay exactly this shape: {stdout:?}"
     );
 }
