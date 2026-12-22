@@ -96,6 +96,13 @@ pub(crate) fn is_runtime_bound(name: &str) -> bool {
     CLASS_BINDING.with(|slot| slot.borrow().runtime_bound.iter().any(|bound| bound.eq_ignore_ascii_case(name)))
 }
 
+/// Reports whether an activation event declares class `name` where php runs its statement (see
+/// `crate::types::ClassBindingFacts::activated_by_event`).
+pub(crate) fn is_activated_by_event(name: &str) -> bool {
+    let name = name.trim_start_matches('\\');
+    CLASS_BINDING.with(|slot| slot.borrow().activated_by_event.iter().any(|activated| activated.eq_ignore_ascii_case(name)))
+}
+
 /// Reports whether class or trait `name` binds elsewhere than at its hoisted declaration (see
 /// `crate::types::ClassBindingFacts::bound_elsewhere`).
 pub(crate) fn is_bound_elsewhere(name: &str) -> bool {

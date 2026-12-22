@@ -187,6 +187,27 @@ pub(super) fn guard_ord_empty_string(
     }
 }
 
+/// Releases the reference an inspected string argument carries, if it carries one.
+///
+/// A read of a hidden or owned temporary is a borrow of the temporary's reference: releasing it
+/// frees the cell while the temporary still names it, and the builtin lowered next reads freed
+/// memory. A read of a PHP local is released here as well, and
+/// `prune_borrowed_local_load_release_ops` removes that release when the load stayed borrowed.
+fn release_inspected_string_arg(
+    ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, span: Span,
+) {
+    let borrowed_temp_read = ctx.builder.value_ownership(value.value) != Ownership::Owned
+        && ctx.builder.value_defining_instruction(value.value).is_some_and(|inst| {
+            matches!(inst.op, Op::LoadLocal | Op::LoadRefCell)
+                && matches!(inst.immediate, Some(Immediate::LocalSlot(slot))
+                    if !matches!(ctx.builder.local_kind(slot),
+                        LocalKind::PhpLocal | LocalKind::StaticLocal))
+        });
+    if !borrowed_temp_read {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    }
+}
+
 /// Emits the null deprecation and array `TypeError` checks for one lowered `mixed` argument that
 /// reaches parameter `index` (`$parameter`) of builtin `function`, then rejoins at an accepted
 /// block. The value is only inspected; its owner is released on every branch.
@@ -214,7 +235,7 @@ fn emit_string_arg_guard(
     let data = ctx.intern_string(&message);
     ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
         Op::Warn.default_effects(), Some(span));
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release_inspected_string_arg(ctx, value, span);
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(typed_block);
     ctx.restore_initialized_slots(initialized.clone());
@@ -228,11 +249,11 @@ fn emit_string_arg_guard(
     });
     ctx.builder.position_at_end(clean_block);
     ctx.restore_initialized_slots(initialized.clone());
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release_inspected_string_arg(ctx, value, span);
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(array_block);
     ctx.restore_initialized_slots(initialized.clone());
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release_inspected_string_arg(ctx, value, span);
     let exception = super::lower_expr(ctx, &Expr::new(
         ExprKind::NewObject {
             class_name: Name::unqualified("TypeError"),
@@ -302,8 +323,9 @@ pub(super) fn lower_call_result_string_arg(
     }
     let temp = ctx.declare_hidden_temp(PhpType::Mixed);
     super::merge_temps::store_value_into_temp(ctx, &temp, PhpType::Mixed, value, args[index].span);
-    let reread = super::lower_expr(ctx, &Expr::new(ExprKind::Variable(temp.clone()), args[index].span));
-    emit_string_arg_guard(ctx, reread, def.name, index, def.params[index].name, args[index].span);
+    // The call below reads the temporary as a `mixed` variable, so
+    // `guard_mixed_string_builtin_args` emits the diagnostics; guarding here too reported them
+    // twice.
     let mut rewritten = args.to_vec();
     rewritten[index] = Expr::new(ExprKind::Variable(temp.clone()), args[index].span);
     let result = super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr);

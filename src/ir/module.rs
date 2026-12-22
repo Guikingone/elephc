@@ -261,6 +261,11 @@ pub struct Module {
     /// from `--ini display_errors=...`. `None` keeps php CLI's default, stdout. Stored into the
     /// runtime cell at every entry (once per CLI run, once per `--web` request).
     pub display_errors_startup: Option<u8>,
+    /// The startup `precision` baked from `--ini precision=...`; `None` keeps php's 14. Stored
+    /// into the runtime cell at every entry (once per CLI run, once per `--web` request).
+    pub precision_startup: Option<i64>,
+    /// The startup `serialize_precision` baked from `--ini`; `None` keeps php's -1.
+    pub serialize_precision_startup: Option<i64>,
     /// Canonical PHP source paths compiled into this binary, in include order.
     pub included_files: Vec<String>,
     /// Literal `$GLOBALS['name']` keys written anywhere in the program AST.
@@ -704,6 +709,8 @@ impl Module {
             mbstring_startup: None,
             typed_static_reference_guards: false,
             display_errors_startup: None,
+            precision_startup: None,
+            serialize_precision_startup: None,
             included_files: Vec::new(),
             program_global_write_names: Default::default(),
             probe_key: None,

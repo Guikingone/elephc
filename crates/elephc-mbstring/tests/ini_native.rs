@@ -55,7 +55,8 @@ fn ini_native_lazy_origins_survive_prebinding_aliases_and_pointer_reuse() {
     let replacement = unsafe { elephc_mbstring_native_string_resolve_v1(pointer(&copy), 5) };
     assert_ne!(replacement, id, "equal bytes after replacement must not reuse the previous identity");
     assert_eq!(elephc_mbstring_native_string_lookup_v1(pointer(&fourth), 5), id);
-    assert_eq!(unsafe { elephc_mbstring_native_string_resolve_v1(pointer(&fourth), 4) }, 0);
+    let shorter = unsafe { elephc_mbstring_native_string_resolve_v1(pointer(&fourth), 4) };
+    assert!(shorter != 0 && shorter != id, "another length at a tracked start is a stale record");
     assert_eq!(elephc_mbstring_native_string_reset_v1(), 0);
     for identity in [id, other, replacement] { assert_eq!(elephc_mbstring_ini_string_retain_v1(identity), 1); }
 }
@@ -160,7 +161,7 @@ fn ini_native_refresh_resolves_current_length_and_preserves_rejected_updates() {
     }
     assert_eq!(elephc_mbstring_native_string_fresh_v1(owner, u64::MAX), 1);
     assert_eq!(elephc_mbstring_native_string_fresh_v1(0, 5), 1);
-    assert_eq!(unsafe { elephc_mbstring_native_string_resolve_v1(owner, 7) }, 0);
+    assert_ne!(unsafe { elephc_mbstring_native_string_resolve_v1(owner, 7) }, 0, "an untracked allocation gets an origin");
     let first = unsafe { elephc_mbstring_native_string_resolve_v1(owner, 5) };
     assert_ne!(first, 0);
     assert_eq!(elephc_mbstring_native_string_bind_v1(0x100, 4, first), 1);
@@ -240,7 +241,8 @@ fn ini_native_unknown_copy_and_persist_retire_previous_destination() {
     let original = unsafe { elephc_mbstring_native_string_resolve_v1(b, 5) };
     assert_ne!(original, 0);
     assert_eq!(elephc_mbstring_native_string_copy_v1(b, a, 5), 0);
-    assert_eq!(unsafe { elephc_mbstring_native_string_resolve_v1(b, 5) }, 0);
+    let untracked = unsafe { elephc_mbstring_native_string_resolve_v1(b, 5) };
+    assert!(untracked != 0 && untracked != original, "a copy of an untracked source is a fresh value");
     assert_eq!(elephc_mbstring_ini_string_retain_v1(original), 1);
     assert_eq!(elephc_mbstring_native_string_persist_v1(b, a, 5), 0);
     let persisted = unsafe { elephc_mbstring_native_string_resolve_v1(b, 5) };
@@ -251,14 +253,15 @@ fn ini_native_unknown_copy_and_persist_retire_previous_destination() {
     let replacement = unsafe { elephc_mbstring_native_string_resolve_v1(b, 5) };
     assert_ne!(replacement, 0);
     assert_ne!(replacement, persisted);
-    assert_eq!(unsafe { elephc_mbstring_native_string_resolve_v1(a, 5) }, 0);
+    let source_origin = unsafe { elephc_mbstring_native_string_resolve_v1(a, 5) };
+    assert!(source_origin != 0 && source_origin != replacement, "persisting never tracked the source");
     assert_eq!(elephc_mbstring_native_string_reset_v1(), 0);
     assert_eq!(elephc_mbstring_ini_string_retain_v1(replacement), 1);
 }
 
 /// The host records no origin before the first INI input, so INI resolution meets strings the
-/// registry never saw: each untracked allocation gets its own fresh identity, while one tracked
-/// under another length is still refused.
+/// registry never saw: each untracked allocation gets its own fresh identity, and one tracked
+/// under another length is a stale record that a fresh origin replaces.
 #[test]
 fn ini_native_resolution_gives_untracked_strings_a_fresh_origin() {
     assert_eq!(elephc_mbstring_native_string_reset_v1(), 0);
@@ -271,7 +274,8 @@ fn ini_native_resolution_gives_untracked_strings_a_fresh_origin() {
     assert_ne!(two, 0);
     assert_ne!(one, two, "separate untracked allocations are separate logical values");
     assert_eq!(unsafe { elephc_mbstring_native_string_resolve_v1(pointer(&first), 5) }, one);
-    assert_eq!(unsafe { elephc_mbstring_native_string_resolve_v1(pointer(&first), 4) }, 0);
+    let shorter = unsafe { elephc_mbstring_native_string_resolve_v1(pointer(&first), 4) };
+    assert!(shorter != 0 && shorter != one, "a record under another length is stale and replaced");
     assert_eq!(elephc_mbstring_native_string_reset_v1(), 0);
     for id in [one, two] { assert_eq!(elephc_mbstring_ini_string_retain_v1(id), 1); }
 }

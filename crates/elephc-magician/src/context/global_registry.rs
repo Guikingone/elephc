@@ -765,6 +765,62 @@ pub(crate) fn adopt_dying_context_constants(context: &mut ElephcEvalContext) {
     }
 }
 
+/// Names defined when the application bootstrap finished (`--web-lifecycle=application`).
+#[cfg(not(test))]
+fn boot_eval_constants() -> &'static Mutex<std::collections::HashSet<String>> {
+    static BOOT: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    BOOT.get_or_init(Default::default)
+}
+
+/// Records the constants the bootstrap left behind; they outlive every request.
+#[cfg(not(test))]
+pub(crate) fn commit_boot_eval_constants() {
+    let Ok(mut boot) = boot_eval_constants().lock() else {
+        return;
+    };
+    boot.clear();
+    if let Ok(constants) = global_eval_constants().lock() {
+        boot.extend(constants.keys().cloned());
+    }
+    if let Ok(orphans) = global_eval_orphan_constants().lock() {
+        boot.extend(orphans.keys().cloned());
+    }
+}
+
+/// Forgets every constant defined since [`commit_boot_eval_constants`] and returns the values
+/// the registry owned, for the caller to release: an application worker keeps its heap across
+/// requests, so a request's `define()` must be both invisible and freed afterwards.
+#[cfg(not(test))]
+pub(crate) fn forget_request_eval_constants() -> Vec<RuntimeCellHandle> {
+    let mut released = Vec::new();
+    let Ok(boot) = boot_eval_constants().lock() else {
+        return released;
+    };
+    if let Ok(mut constants) = global_eval_constants().lock() {
+        constants.retain(|name, owner| {
+            if boot.contains(name) {
+                return true;
+            }
+            // SAFETY: a context leaves this map (`adopt_dying_context_constants`) before it dies.
+            if let Some(context) = unsafe { (*owner as *mut ElephcEvalContext).as_mut() } {
+                released.extend(context.constants.remove(name));
+                context.constant_names.remove(name);
+            }
+            false
+        });
+    }
+    if let Ok(mut orphans) = global_eval_orphan_constants().lock() {
+        orphans.retain(|name, handle| {
+            let keep = boot.contains(name);
+            if !keep {
+                released.push(RuntimeCellHandle::from_raw(*handle as *mut crate::value::RuntimeCell));
+            }
+            keep
+        });
+    }
+    released
+}
+
 /// Publishes a constant the COMPILED program defined (`define('NAME', ...)`) to interpreted code.
 ///
 /// php constants are one request-wide namespace, but a compiled `define()` stores its value in a

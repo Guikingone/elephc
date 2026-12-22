@@ -33,6 +33,7 @@ mod last_error;
 mod assertions;
 mod ini_config;
 mod time_limit;
+mod float_precision;
 mod header_callback;
 mod shutdown_functions;
 mod tick_functions;
@@ -121,6 +122,7 @@ pub(crate) use getopt::{emit_getopt, GETOPT_REST_INDEX};
 pub(crate) use last_error::{emit_last_error, LAST_ERROR_TEXTS, LAST_ERROR_WORDS};
 pub(crate) use assertions::{emit_assertions, emit_assertions_data, DESCRIPTION_STRICT};
 pub(crate) use ini_config::{emit_ini_config, emit_ini_config_data};
+pub(crate) use float_precision::emit_float_precision;
 pub(crate) use time_limit::{
     emit_time_limit, emit_time_limit_data, MAX_TIMEOUT_SECONDS, MODE_PROF, MODE_VIRTUAL, TIME_LIMIT_WORDS,
 };

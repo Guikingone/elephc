@@ -418,6 +418,8 @@ pub(crate) const UNSER_PROPERTY_ASSIGN_PREFIX: &str = "Cannot assign ";
 /// `ValueError` message when a `printf`-family conversion requests a field width outside
 /// PHP's accepted range (`__rt_sprintf` throws it with this static text).
 pub(crate) const SPRINTF_WIDTH_MSG: &str = "Width must be between 0 and 2147483647";
+/// `ValueError` message when a `printf`-family conversion requests a precision of `INT_MAX` or more.
+pub(crate) const SPRINTF_PRECISION_MSG: &str = "Precision must be between 0 and 2147483647";
 /// `ValueError` message for a `printf`-family argument number of zero or `INT_MAX` and above.
 pub(crate) const SPRINTF_ARGNUM_MSG: &str =
     "Argument number specifier must be greater than zero and less than 2147483647";

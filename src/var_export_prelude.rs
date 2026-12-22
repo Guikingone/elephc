@@ -18,13 +18,9 @@
 //!   call or a `"var_export"` string (covering `function_exists`/callable forms), and
 //!   never when the program already declares its own `var_export` (so user
 //!   definitions win and there is no redeclaration conflict).
-//! - Floats render with the interpreter's `serialize_precision = -1` semantics: the
-//!   shortest decimal string that round-trips back to the same `double`, formatted
-//!   with PHP's decimal/scientific layout (`1.0`, `0.3333333333333333`, `1.0E+17`,
-//!   `1.0E-6`). `__elephc_var_export_float` finds the shortest precision by probing
-//!   `sprintf("%.{p}e", ...)` until `(float)` of the result equals the input, then
-//!   rebuilds the digit string per PHP's exponent thresholds — independent of the
-//!   default `(string)`/`echo` precision used elsewhere.
+//! - Floats render with `var_dump`'s formatter (`__elephc_float_repr`: the live
+//!   `serialize_precision`), plus `.0` on an integral spelling (`1.0`, `1.0E+17`, `1.0E-6`),
+//!   independent of the `precision` used by `(string)`/`echo`.
 //! - Objects use `\Class::__set_state(...)`; native XML objects export their
 //!   property projection instead of the prelude's private storage.
 //! - The `$return` flag is FLAG-AWARE at the call site, mirroring `print_r`: `name_resolver`
@@ -34,8 +30,8 @@
 
 use crate::parser::ast::{BinOp, CastType, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
-    e_array, e_binop, e_bool, e_call, e_cast, e_float, e_index, e_int, e_method_call, e_neg, e_null,
-    e_post_inc, e_str, e_ternary, e_var, function, internal_declarations, s_array_push, s_assign, s_break,
+    e_array, e_binop, e_bool, e_call, e_cast, e_int, e_method_call, e_null,
+    e_post_inc, e_str, e_ternary, e_var, function, internal_declarations, s_array_push, s_assign,
     s_continue, s_echo, s_expr, s_for, s_foreach, s_if, s_return, t_mixed,
 };
 
@@ -43,7 +39,7 @@ mod detect;
 
 /// Builds the `var_export` prelude: the public entry point plus the internal helpers that
 /// render a value to parsable text, single-quote-escape a string, render a float at
-/// `serialize_precision = -1`, and render one object property. The helpers are prefixed so
+/// `serialize_precision`, and render one object property. The helpers are prefixed so
 /// they cannot collide with user code, and `var_export` itself is injected only when the
 /// user does not define their own.
 ///
@@ -68,121 +64,29 @@ fn decl_fn_elephc_var_export_float() -> Stmt {
         .param("f", TypeExpr::Float)
         .returns(TypeExpr::Str)
         .body(vec![
+            // A non-finite value takes no ".0"; the formatter cuts it to `serialize_precision`.
             s_if(
-                e_call("is_nan", vec![e_var("f")]),
+                e_binop(e_call("is_nan", vec![e_var("f")]), BinOp::Or, e_call("is_infinite", vec![e_var("f")])),
                 vec![
-                    s_return(e_str("NAN")),
+                    s_return(e_call("__elephc_float_repr", vec![e_var("f")])),
                 ],
                 vec![],
                 None,
             ),
+            // `var_dump`'s own formatter (`%.*H` at `serialize_precision`); var_export then keeps
+            // a float recognizable by appending ".0" to an integral spelling.
+            s_assign("s", e_call("__elephc_float_repr", vec![e_var("f")])),
             s_if(
-                e_call("is_infinite", vec![e_var("f")]),
-                vec![
-                    s_return(e_ternary(e_binop(e_var("f"), BinOp::Lt, e_int(0)), e_str("-INF"), e_str("INF"))),
-                ],
-                vec![],
-                None,
-            ),
-            s_if(
-                e_binop(e_var("f"), BinOp::StrictEq, e_float(0.0)),
-                vec![
-                    s_return(e_ternary(e_binop(e_index(e_cast(CastType::String, e_var("f")), e_int(0)), BinOp::StrictEq, e_str("-")), e_str("-0.0"), e_str("0.0"))),
-                ],
-                vec![],
-                None,
-            ),
-
-            // The seventeen probe formats as LITERALS, indexed by precision, rather than
-            // `"%." . $p . "e"` built per iteration.
-            //
-            // A concatenation result lives in the shared 64 KiB `_concat_buf` scratch, and
-            // handing a scratch pointer to `sprintf` as its FORMAT is not safe: sprintf stages
-            // its own packed arguments through that same arena, and the statement-boundary
-            // concat reset rewinds it to the frame base. Whether the format survives long
-            // enough to be read therefore depends on where the frame base happens to sit —
-            // i.e. on how much output the caller has already accumulated. That is why the
-            // failure looked like a size threshold rather than a type bug: `var_export()` of
-            // an array containing floats returned a nine-byte string once the result passed
-            // roughly a kilobyte, and fatalled with `Unknown format specifier` or
-            // `sprintf(): formatted result exceeds the 65536-byte string buffer` past that.
-            // `opcache_get_configuration()`, whose directives array carries two floats among
-            // fifty-four entries, hit it exactly.
-            //
-            // A literal never moves: these live in rodata and the array holds pointers to
-            // them, so the format sprintf reads is the format that was written.
-            s_assign("fmts", e_array((0..=16).map(|p| e_str(&format!("%.{p}e"))).collect())),
-            // The probe keeps only the winning PRECISION, and formats once afterwards.
-            //
-            // Assigning the candidate string to `$s` inside the loop kept every one of the up
-            // to seventeen attempts alive: `$s` is read after the loop, so the
-            // statement-boundary reset can never rewind `_concat_off` below the newest one,
-            // and each attempt sits above the last. That is about 2 KB of the shared 64 KiB
-            // arena per float — two dozen floats in one `var_export()` exhausted it and the
-            // next `sprintf` fatalled with `formatted result exceeds the 65536-byte string
-            // buffer`, which reads as an absurd error for a 1 KB result.
-            //
-            // A candidate consumed by `(float)` in the same statement is dead at the end of
-            // it, so the reset reclaims each attempt and only the final result survives.
-            s_assign("p", e_int(16)),
-            s_for(Some(s_assign("q", e_int(0))), Some(e_binop(e_var("q"), BinOp::LtEq, e_int(16))), Some(s_expr(e_post_inc("q"))), vec![
-                s_if(
-                    e_binop(
-                        e_cast(
-                            CastType::Float,
-                            e_call("sprintf", vec![e_index(e_var("fmts"), e_var("q")), e_var("f")]),
-                        ),
-                        BinOp::StrictEq,
-                        e_var("f"),
-                    ),
-                    vec![
-                        s_assign("p", e_var("q")),
-                        s_break(1),
-                    ],
-                    vec![],
-                    None,
+                e_binop(
+                    e_binop(e_call("strpos", vec![e_var("s"), e_str(".")]), BinOp::StrictEq, e_bool(false)),
+                    BinOp::And,
+                    e_binop(e_call("strpos", vec![e_var("s"), e_str("E")]), BinOp::StrictEq, e_bool(false)),
                 ),
-            ]),
-            s_assign("s", e_call("sprintf", vec![e_index(e_var("fmts"), e_var("p")), e_var("f")])),
-            s_assign("start", e_ternary(e_binop(e_index(e_var("s"), e_int(0)), BinOp::StrictEq, e_str("-")), e_int(1), e_int(0))),
-            s_assign("neg", e_binop(e_var("start"), BinOp::StrictEq, e_int(1))),
-            s_assign("epos", e_call("strpos", vec![e_var("s"), e_str("e")])),
-            s_assign("exp", e_cast(CastType::Int, e_call("substr", vec![e_var("s"), e_binop(e_var("epos"), BinOp::Add, e_int(1))]))),
-            s_assign("digits", e_call("str_replace", vec![e_str("."), e_str(""), e_call("substr", vec![e_var("s"), e_var("start"), e_binop(e_var("epos"), BinOp::Sub, e_var("start"))])])),
-            s_assign("ndigits", e_call("strlen", vec![e_var("digits")])),
-            s_assign("decpt", e_binop(e_var("exp"), BinOp::Add, e_int(1))),
-            s_if(
-                e_binop(e_binop(e_var("decpt"), BinOp::Lt, e_neg(e_int(3))), BinOp::Or, e_binop(e_var("decpt"), BinOp::Gt, e_int(17))),
-                vec![
-                    s_assign("out", e_index(e_var("digits"), e_int(0))),
-                    s_assign("out", e_binop(e_var("out"), BinOp::Concat, e_ternary(e_binop(e_var("ndigits"), BinOp::Gt, e_int(1)), e_binop(e_str("."), BinOp::Concat, e_call("substr", vec![e_var("digits"), e_int(1)])), e_str(".0")))),
-                    s_assign("e", e_binop(e_var("decpt"), BinOp::Sub, e_int(1))),
-                    s_assign("out", e_binop(e_binop(e_binop(e_var("out"), BinOp::Concat, e_str("E")), BinOp::Concat, e_ternary(e_binop(e_var("e"), BinOp::GtEq, e_int(0)), e_str("+"), e_str("-"))), BinOp::Concat, e_call("abs", vec![e_var("e")]))),
-                ],
+                vec![s_return(e_binop(e_var("s"), BinOp::Concat, e_str(".0")))],
                 vec![],
-                Some(vec![
-                s_if(
-                    e_binop(e_var("decpt"), BinOp::LtEq, e_int(0)),
-                    vec![
-                        s_assign("out", e_binop(e_binop(e_str("0."), BinOp::Concat, e_call("str_repeat", vec![e_str("0"), e_neg(e_var("decpt"))])), BinOp::Concat, e_var("digits"))),
-                    ],
-                    vec![],
-                    Some(vec![
-                    s_if(
-                        e_binop(e_var("decpt"), BinOp::GtEq, e_var("ndigits")),
-                        vec![
-                            s_assign("out", e_binop(e_binop(e_var("digits"), BinOp::Concat, e_call("str_repeat", vec![e_str("0"), e_binop(e_var("decpt"), BinOp::Sub, e_var("ndigits"))])), BinOp::Concat, e_str(".0"))),
-                        ],
-                        vec![],
-                        Some(vec![
-                        s_assign("out", e_binop(e_binop(e_call("substr", vec![e_var("digits"), e_int(0), e_var("decpt")]), BinOp::Concat, e_str(".")), BinOp::Concat, e_call("substr", vec![e_var("digits"), e_var("decpt")]))),
-                    ]),
-                    ),
-                ]),
-                ),
-            ]),
+                None,
             ),
-            s_return(e_binop(e_ternary(e_var("neg"), e_str("-"), e_str("")), BinOp::Concat, e_var("out"))),
+            s_return(e_var("s")),
         ])
         .build()
 }

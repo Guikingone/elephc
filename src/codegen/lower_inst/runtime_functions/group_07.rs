@@ -40,6 +40,9 @@ pub(super) fn lower(
         RuntimeFnId::Vfprintf => Some({
             crate::codegen::lower_inst::builtins::io::lower_vfprintf(ctx, inst)
         }),
+        RuntimeFnId::FprintfValues => Some({
+            crate::codegen::lower_inst::builtins::io::lower_fprintf_values(ctx, inst)
+        }),
         RuntimeFnId::Abs => Some({
             crate::codegen::lower_inst::builtins::math::lower_abs(ctx, inst)
         }),

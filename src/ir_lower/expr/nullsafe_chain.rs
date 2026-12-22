@@ -438,6 +438,20 @@ fn lower_nullsafe_postfix_segment(
             ) {
                 return Some(result);
             }
+            // php raises the undefined-method `Error` before it evaluates an argument, on a
+            // nullsafe chain too.
+            if let Some(class_name) =
+                super::method_calls::statically_undefined_method_class(ctx, current.value, method)
+            {
+                super::nullable_method_calls::release_owning_receiver_temporary(
+                    ctx, current, expr.span,
+                );
+                return Some(crate::ir_lower::stmt::lower_throw_access_error_expr(
+                    ctx,
+                    &format!("Call to undefined method {class_name}::{method}()"),
+                    expr.span,
+                ));
+            }
             if let Some(value) =
                 super::nullable_method_calls::reject_ffi_cdata_method_call(
                     ctx,
@@ -613,7 +627,7 @@ fn guard_nullsafe_chain_receiver(
 }
 
 /// Fatals before argument lowering when an ordinary method call receives null.
-fn guard_regular_method_receiver(
+pub(super) fn guard_regular_method_receiver(
     ctx: &mut LoweringContext<'_, '_>,
     current: LoweredValue,
     method: &str,

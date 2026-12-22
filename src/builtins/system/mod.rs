@@ -27,6 +27,10 @@
 
 pub mod __elephc_builtin_deprecated;
 pub mod __elephc_set_display_errors;
+pub mod __elephc_float_repr;
+pub mod __elephc_set_float_precision;
+pub mod __elephc_set_serialize_precision;
+pub mod __elephc_set_html_errors;
 pub mod __elephc_builtin_deprecated_at;
 pub mod __elephc_builtin_notice;
 pub mod __elephc_builtin_warning;
