@@ -71,7 +71,12 @@ pub fn emit_memory_fatal_report(emitter: &mut Emitter) {
     emitter.instruction("sub sp, sp, #32");                                     // reserve the frame count slot and linkage
     emitter.instruction("stp x29, x30, [sp, #16]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #16");                                    // establish the frame pointer
-    write_symbol_aarch64(emitter, "_uncaught_exc_nl", 1);                       // php starts the report with a newline
+    // php starts a displayed report with a newline; its stderr form has none
+    abi::emit_load_symbol_to_reg(emitter, "x10", "_rt_fatal_route", 0);
+    emitter.instruction("cmp x10, #2");                                         // is the report routed to stderr?
+    emitter.instruction("b.eq __rt_memory_fatal_head");                         // yes: no framing newline
+    write_symbol_aarch64(emitter, "_uncaught_exc_nl", 1);
+    emitter.label("__rt_memory_fatal_head");
     write_symbol_aarch64(emitter, "_heap_fatal_prefix", HEAP_FATAL_PREFIX.len());
     write_number_aarch64(emitter, "_heap_fail_limit");
     write_symbol_aarch64(emitter, "_heap_fatal_middle", HEAP_FATAL_MIDDLE.len());
@@ -162,7 +167,12 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("push rbp");                                            // save the frame pointer; also restores 16-byte alignment for calls
     emitter.instruction("mov rbp, rsp");                                        // establish the frame pointer
     emitter.instruction("sub rsp, 8");                                          // reserve the frame count slot; rsp lands on a 16-byte boundary for the calls below
-    write_symbol_x86_64(emitter, "_uncaught_exc_nl", 1);                        // php starts the report with a newline
+    // php starts a displayed report with a newline; its stderr form has none
+    abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_fatal_route", 0);
+    emitter.instruction("cmp r10, 2");                                          // is the report routed to stderr?
+    emitter.instruction("je __rt_memory_fatal_head");                           // yes: no framing newline
+    write_symbol_x86_64(emitter, "_uncaught_exc_nl", 1);
+    emitter.label("__rt_memory_fatal_head");
     write_symbol_x86_64(emitter, "_heap_fatal_prefix", HEAP_FATAL_PREFIX.len());
     write_number_x86_64(emitter, "_heap_fail_limit");
     write_symbol_x86_64(emitter, "_heap_fatal_middle", HEAP_FATAL_MIDDLE.len());

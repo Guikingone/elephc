@@ -116,6 +116,7 @@ pub(crate) fn make_cli_test_dir(prefix: &str) -> std::path::PathBuf {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("{}_{}_{:?}_{}", prefix, pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     dir
 }
 
@@ -172,6 +173,7 @@ pub(crate) fn compile_and_run_with_defines(source: &str, defines: &[&str]) -> St
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let define_set: HashSet<String> = defines.iter().map(|define| (*define).to_string()).collect();
     let (user_asm, runtime_asm, required_libraries) =
@@ -515,6 +517,7 @@ pub(crate) fn compile_and_run_expect_failure(source: &str) -> String {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
@@ -539,6 +542,7 @@ pub(crate) fn compile_expect_type_error(source: &str) -> String {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_type_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let synthetic_main = dir.join("test.php");
     elephc::span::Span::register_source_path(0, synthetic_main.display().to_string());
@@ -662,6 +666,7 @@ pub(crate) fn compile_and_run_files_expect_failure(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     for (path, content) in files {
         let full_path = dir.join(path);
@@ -782,6 +787,7 @@ fn compile_and_run_files_with_defines_per_argv(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     for (path, content) in files {
         let full_path = dir.join(path);
@@ -992,6 +998,7 @@ pub(crate) fn compile_files_error_message(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     for (path, content) in files {
         let full_path = dir.join(path);
@@ -1042,6 +1049,7 @@ pub(crate) fn check_files_diagnostics(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     for (path, content) in files {
         let full_path = dir.join(path);
@@ -1109,6 +1117,7 @@ pub(crate) fn compile_files_fails_with_defines(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     for (path, content) in files {
         let full_path = dir.join(path);
@@ -1175,6 +1184,7 @@ fn compile_and_run_with_stdin_mode(source: &str, stdin_data: &str, seekable: boo
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let synthetic_main = dir.join("test.php");
     elephc::span::Span::register_source_path(0, synthetic_main.display().to_string());
@@ -1339,6 +1349,7 @@ pub(crate) fn compile_and_run_in_dir(source: &str) -> (String, TestDirGuard) {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);

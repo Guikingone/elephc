@@ -451,6 +451,25 @@ pub(crate) fn startup_include_path() -> String {
         .unwrap_or_else(|| ".".to_string())
 }
 
+/// Returns the `precision` or `serialize_precision` a compiled program starts with: the last
+/// `--ini` / `elephc.toml` value read as C's `atoi` does (php's `OnSetPrecision`), or `None` for
+/// php's default. A value below -1 is refused by php and keeps the default.
+pub(crate) fn startup_precision(directive: &str) -> Option<i64> {
+    let (_, value) = ini_overrides().into_iter().rev().find(|(key, _)| key == directive)?;
+    let text = value.trim_start();
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let magnitude = digits
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .fold(0i64, |sum, digit| sum.saturating_mul(10).saturating_add(i64::from(digit as u8 - b'0')));
+    // php keeps the low 32 bits of what `atoi` read.
+    let parsed = i64::from((if negative { -magnitude } else { magnitude }) as i32);
+    (parsed >= -1).then_some(parsed)
+}
+
 /// Returns the `max_execution_time` text a compiled program starts with: the last `--ini` /
 /// `elephc.toml` value as given, or `0` (no limit), the php-cli default.
 pub(crate) fn startup_max_execution_time() -> String {

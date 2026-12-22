@@ -18,6 +18,7 @@ mod array;
 mod class_metadata;
 pub(super) mod collection_builder;
 mod core;
+pub(in crate::interpreter) use self::core::eval_var_export_float;
 #[cfg(feature = "curl")]
 mod curl;
 mod fileinfo;

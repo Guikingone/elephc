@@ -21,7 +21,7 @@ use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::runtime::arrays::value_error;
 use crate::codegen_support::runtime::data::{
-    SPRINTF_ARGC_MID_MSG, SPRINTF_ARGNUM_MSG, SPRINTF_GIVEN_MSG, SPRINTF_UNKNOWN_PRE_MSG,
+    SPRINTF_ARGC_MID_MSG, SPRINTF_ARGNUM_MSG, SPRINTF_GIVEN_MSG, SPRINTF_PRECISION_MSG, SPRINTF_UNKNOWN_PRE_MSG,
     SPRINTF_VARR_MID_MSG, SPRINTF_VARR_PRE_MSG, SPRINTF_WIDTH_MSG,
 };
 
@@ -44,6 +44,18 @@ pub(super) fn emit_error_exits_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_heap_free");                                   // free the abandoned result block
     emitter.label("__rt_sprintf_wfatal_kept");
     value_error::emit_throw_value_error_aarch64(emitter, "_sprintf_width_msg", SPRINTF_WIDTH_MSG.len());
+    // -- ValueError: precision outside 0..INT_MAX --
+    emitter.label("__rt_sprintf_pfatal");
+    // -- release a heap-backed result reservation; scratch-backed ones own nothing --
+    abi::emit_symbol_address(emitter, "x9", "_concat_buf");
+    emitter.instruction("sub x10, x24, x9");                                    // offset of the result start inside the scratch arena (wraps high for heap blocks)
+    abi::emit_load_int_immediate(emitter, "x11", emitter.concat_capacity as i64); // scratch arena capacity in bytes
+    emitter.instruction("cmp x10, x11");                                        // is the result still inside the scratch arena?
+    emitter.instruction("b.lo __rt_sprintf_pfatal_kept");                       // yes → nothing to release
+    emitter.instruction("mov x0, x24");                                         // heap-backed result block to release
+    emitter.instruction("bl __rt_heap_free");                                   // free the abandoned result block
+    emitter.label("__rt_sprintf_pfatal_kept");
+    value_error::emit_throw_value_error_aarch64(emitter, "_sprintf_precision_msg", SPRINTF_PRECISION_MSG.len());
     // -- ValueError: argument number 0 or >= INT_MAX --
     emitter.label("__rt_sprintf_nfatal");
     // -- release a heap-backed result reservation; scratch-backed ones own nothing --
@@ -183,6 +195,20 @@ pub(super) fn emit_error_exits_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_sprintf_wfatal_x64_kept");
     emitter.instruction("sub rsp, 8");                                          // enter the throw sequence as a called helper would (rsp % 16 == 8)
     value_error::emit_throw_value_error_x86_64(emitter, "_sprintf_width_msg", SPRINTF_WIDTH_MSG.len());
+    // -- ValueError: precision outside 0..INT_MAX --
+    emitter.label("__rt_sprintf_pfatal_x64");
+    // -- release a heap-backed result reservation; scratch-backed ones own nothing --
+    abi::emit_symbol_address(emitter, "rcx", "_concat_buf");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 48]");                       // result start pointer
+    emitter.instruction("mov r8, rax");                                         // copy for the arena offset
+    emitter.instruction("sub r8, rcx");                                         // offset of the result start inside the scratch arena (wraps high for heap blocks)
+    abi::emit_load_int_immediate(emitter, "r9", emitter.concat_capacity as i64); // scratch arena capacity in bytes
+    emitter.instruction("cmp r8, r9");                                          // is the result still inside the scratch arena?
+    emitter.instruction("jb __rt_sprintf_pfatal_x64_kept");                     // yes → nothing to release
+    emitter.instruction("call __rt_heap_free");                                 // free the abandoned result block
+    emitter.label("__rt_sprintf_pfatal_x64_kept");
+    emitter.instruction("sub rsp, 8");                                          // enter the throw sequence as a called helper would (rsp % 16 == 8)
+    value_error::emit_throw_value_error_x86_64(emitter, "_sprintf_precision_msg", SPRINTF_PRECISION_MSG.len());
     // -- ValueError: argument number 0 or >= INT_MAX --
     emitter.label("__rt_sprintf_nfatal_x64");
     // -- release a heap-backed result reservation; scratch-backed ones own nothing --

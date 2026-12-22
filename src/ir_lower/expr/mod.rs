@@ -1167,13 +1167,26 @@ fn lower_initialized_property_isset(
 
     ctx.builder.position_at_end(uninitialized_block);
     // Emptied by `unset()` on a class with `__isset`: php's lazy-initialization idiom asks it.
-    let object_type = ctx.builder.value_php_type(object.value);
-    let lazily_unset = singular_object_class(&object_type).is_some_and(|(class_name, _)| {
-        ctx.classes.get(class_name.trim_start_matches('\\')).is_some_and(|info| {
-            info.lazily_unset_properties.contains(property) && info.methods.contains_key("__isset")
-        })
-    });
-    if lazily_unset {
+    if native_isset::unset_slot_answers_to_isset(ctx, object, property) {
+        // A typed slot nothing ever initialized is not asked about: only `unset()` empties it.
+        let never = ctx.builder.create_named_block("isset.property.never_set", Vec::new());
+        let ask = ctx.builder.create_named_block("isset.property.magic", Vec::new());
+        let not_unset = native_isset::emit_slot_not_unset(ctx, object, property, arg);
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: not_unset.value,
+            then_target: never,
+            then_args: Vec::new(),
+            else_target: ask,
+            else_args: Vec::new(),
+        });
+        ctx.builder.position_at_end(never);
+        if ctx.value_is_owning_temporary(object) {
+            crate::ir_lower::ownership::release_if_owned(ctx, object, Some(arg.span));
+        }
+        let false_value = emit_bool_literal(ctx, false, Some(arg.span));
+        store_value_into_temp(ctx, &temp_name, PhpType::Bool, false_value, arg.span);
+        branch_to(ctx, merge);
+        ctx.builder.position_at_end(ask);
         let answered = native_isset::lower_magic_property_isset(ctx, object, property, arg);
         store_value_into_temp(ctx, &temp_name, PhpType::Bool, answered, arg.span);
         branch_to(ctx, merge);
@@ -1334,11 +1347,16 @@ fn lower_initialized_property_empty(
     });
 
     ctx.builder.position_at_end(uninitialized_block);
-    if ctx.value_is_owning_temporary(object) {
-        crate::ir_lower::ownership::release_if_owned(ctx, object, Some(arg.span));
-    }
-    let true_value = emit_bool_literal(ctx, true, Some(arg.span));
-    store_value_into_temp(ctx, &temp_name, PhpType::Bool, true_value, arg.span);
+    let empty_value = if native_isset::unset_slot_answers_to_isset(ctx, object, property) {
+        let value = native_isset::lower_unset_slot_magic_value(ctx, object, property, arg);
+        lazy_isset::lower_empty_of_probed_value(ctx, value, construct, arg)
+    } else {
+        if ctx.value_is_owning_temporary(object) {
+            crate::ir_lower::ownership::release_if_owned(ctx, object, Some(arg.span));
+        }
+        emit_bool_literal(ctx, true, Some(arg.span))
+    };
+    store_value_into_temp(ctx, &temp_name, PhpType::Bool, empty_value, arg.span);
     branch_to(ctx, merge);
 
     ctx.builder.position_at_end(read_block);

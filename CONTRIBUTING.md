@@ -75,6 +75,14 @@ To push without entering the workspace, run
 for both kinds of workspace because each retains the `origin` remote. Once the
 branch is pushed, open your Pull Request as described below.
 
+### Temporary directories of tests
+
+`.cargo/config.toml` runs every test binary through `scripts/test-runner.sh`, which gives the
+process its own `TMPDIR` and removes it when the process ends, after a failure or a panic too.
+Directories of runs killed with SIGKILL are removed by the next run. Set
+`ELEPHC_KEEP_TEST_DIRS=1` to keep the fixtures of a run for debugging. Assembled runtime objects
+are shared in `<system tmp>/elephc_test_runtime_cache`, which is pruned above 4000 files.
+
 ## Pull Requests
 
 Before opening a Pull Request, please ensure that:

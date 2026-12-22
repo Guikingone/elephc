@@ -355,6 +355,9 @@ fn emit_spec_parser(emitter: &mut Emitter) {
     emitter.instruction("mov x14, #0");                                         // precision digit count
     emit_scan_decimal(emitter, "__rt_sprintf_p", "x19", "x20", "x11", "x14");
     emitter.instruction("str x11, [sp, #104]");                                 // store the parsed precision
+    emitter.instruction("add x9, x11, #1");                                     // precision + 1: a carry into bit 31 means precision >= INT_MAX
+    emitter.instruction("lsr x9, x9, #31");                                     // isolate everything above bit 30
+    emitter.instruction("cbnz x9, __rt_sprintf_pfatal");                        // yes → PHP rejects the precision
 
     // -- conversion character --
     emitter.label("__rt_sprintf_stype");
@@ -836,7 +839,8 @@ fn emit_exponent_compaction(emitter: &mut Emitter) {
 fn emit_pad_and_copy(emitter: &mut Emitter) {
     emitter.label("__rt_sprintf_emit");
     emitter.instruction("ldr x5, [sp, #96]");                                   // parsed field width
-    emitter.instruction("lsr x9, x5, #31");                                     // any bit above INT_MAX set?
+    emitter.instruction("add x9, x5, #1");                                      // width + 1: a carry into bit 31 means width >= INT_MAX
+    emitter.instruction("lsr x9, x9, #31");                                     // any bit above INT_MAX - 1 set?
     emitter.instruction("cbnz x9, __rt_sprintf_wfatal");                        // yes → PHP rejects the width
     emitter.instruction("mov x11, #0");                                         // padding byte count
     emitter.instruction("cmp x5, x4");                                          // is the body already at least as wide?
@@ -1033,14 +1037,15 @@ mod tests {
 
     /// Both lowerings must reserve every conversion before writing and grow the result through
     /// the shared concat allocator, while still rejecting widths outside PHP's `0..INT_MAX`
-    /// range before they become impossible allocations.
+    /// (exclusive) range before they become impossible allocations.
     #[test]
     fn writes_grow_through_concat_allocator_and_reject_absurd_widths() {
         let arm = sprintf_asm(Target::new(Platform::MacOS, Arch::AArch64));
         assert!(arm.contains("bl __rt_sprintf_ensure_capacity"), "{arm}");
         assert!(arm.contains("bl __rt_concat_grow"), "{arm}");
         assert!(!arm.contains("__rt_sprintf_ofatal"), "{arm}");
-        assert!(arm.contains("lsr x9, x5, #31"), "{arm}");
+        assert!(arm.contains("add x9, x5, #1"), "{arm}");
+        assert!(arm.contains("lsr x9, x9, #31"), "{arm}");
         assert!(arm.contains("cbnz x9, __rt_sprintf_wfatal"), "{arm}");
         assert!(arm.contains("b.hs __rt_sprintf_argmissing"), "{arm}");
 
@@ -1048,6 +1053,7 @@ mod tests {
         assert!(x64.contains("call __rt_sprintf_ensure_capacity_x64"), "{x64}");
         assert!(x64.contains("call __rt_concat_grow"), "{x64}");
         assert!(!x64.contains("__rt_sprintf_ofatal_x64"), "{x64}");
+        assert!(x64.contains("lea rcx, [rax + 1]"), "{x64}");
         assert!(x64.contains("shr rcx, 31"), "{x64}");
         assert!(x64.contains("jnz __rt_sprintf_wfatal_x64"), "{x64}");
         assert!(x64.contains("jae __rt_sprintf_argmissing_x64"), "{x64}");

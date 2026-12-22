@@ -1,0 +1,49 @@
+-1: INF -INF NAN a:3:{i:0;d:INF;i:1;d:-INF;i:2;d:NAN;} array (
+  0 => NAN,
+  1 => -INF,
+)
+float(INF)
+float(-INF)
+float(NAN)
+0: I - N a:3:{i:0;d:;i:1;d:;i:2;d:;} array (
+  0 => N,
+  1 => -,
+)
+float(INF)
+float(-INF)
+float(NAN)
+1: I - N a:3:{i:0;d:I;i:1;d:-;i:2;d:N;} array (
+  0 => N,
+  1 => -,
+)
+float(INF)
+float(-INF)
+float(NAN)
+2: IN -I NA a:3:{i:0;d:IN;i:1;d:-I;i:2;d:NA;} array (
+  0 => NA,
+  1 => -I,
+)
+float(INF)
+float(-INF)
+float(NAN)
+3: INF -IN NAN a:3:{i:0;d:INF;i:1;d:-IN;i:2;d:NAN;} array (
+  0 => NAN,
+  1 => -IN,
+)
+float(INF)
+float(-INF)
+float(NAN)
+4: INF -INF NAN a:3:{i:0;d:INF;i:1;d:-INF;i:2;d:NAN;} array (
+  0 => NAN,
+  1 => -INF,
+)
+float(INF)
+float(-INF)
+float(NAN)
+17: INF -INF NAN a:3:{i:0;d:INF;i:1;d:-INF;i:2;d:NAN;} array (
+  0 => NAN,
+  1 => -INF,
+)
+float(INF)
+float(-INF)
+float(NAN)

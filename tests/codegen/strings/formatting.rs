@@ -1167,3 +1167,73 @@ ValueError: Width must be between 0 and 2147483647\n\
 a-b\n"
     );
 }
+
+/// A precision of `INT_MAX` or more, and a width of exactly `INT_MAX`, raise php's `ValueError`
+/// from every printf-family entry point; ordinary precisions keep formatting. Expected output is
+/// `php -n` 8.5's.
+#[test]
+fn test_printf_family_rejects_precision_and_width_at_int_max() {
+    let out = compile_and_run(
+        r#"<?php
+$p = $argc > 0 ? "%.2147483647f" : "";
+$q = $argc > 0 ? "%.99999999999s" : "";
+$w = $argc > 0 ? "%2147483647d" : "";
+$cases = [
+    fn() => sprintf($p, 1.5),
+    fn() => printf($p, 1.5),
+    fn() => vsprintf($p, [1.5]),
+    fn() => sprintf($q, "a"),
+    fn() => sprintf($w, 1),
+    fn() => sprintf("%.0f|%.3d|%.1s", 1.5, 7, "xyz"),
+];
+foreach ($cases as $case) {
+    try { echo $case(), "\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Precision must be between 0 and 2147483647\n\
+ValueError: Width must be between 0 and 2147483647\n\
+2|7|x\n"
+    );
+}
+
+/// A spread call keeps the error contract of the function the program wrote: `sprintf(...$a)`,
+/// `printf(...$a)` and `fprintf(...$a)` raise `ArgumentCountError` for a missing argument like their
+/// plain forms, while `vsprintf()` keeps its own `ValueError`. Expected output is `php -n` 8.5's.
+#[test]
+fn test_printf_family_spread_calls_keep_their_own_error_messages() {
+    let out = compile_and_run(
+        r#"<?php
+$a = $argc > 0 ? ["%d %d %d", 1] : [];
+$b = $argc > 0 ? ["%2\$d %5\$d", 1] : [];
+$c = $argc > 0 ? ["%d %d", 1] : [];
+$cases = [
+    fn() => sprintf(...$a),
+    fn() => sprintf(...$b),
+    fn() => printf(...$a),
+    fn() => fprintf(STDOUT, ...$c),
+    fn() => sprintf("%d %d", ...[1]),
+    fn() => vsprintf("%d %d", [1]),
+    fn() => sprintf(...["%s-%s", "x", "y"]),
+];
+foreach ($cases as $case) {
+    try { echo $case(), "\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "ArgumentCountError: 4 arguments are required, 2 given\n\
+ArgumentCountError: 6 arguments are required, 2 given\n\
+ArgumentCountError: 4 arguments are required, 2 given\n\
+ArgumentCountError: 4 arguments are required, 3 given\n\
+ArgumentCountError: 3 arguments are required, 2 given\n\
+ValueError: The arguments array must contain 2 items, 1 given\n\
+x-y\n"
+    );
+}

@@ -101,6 +101,34 @@ pub(super) fn emit_aarch64_casts(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov x0, #{}", INVOKER_ARG_REF_CELL_TAG));     // runtime tag 11 marks descriptor-invoker by-reference args
     emitter.instruction("b __rt_mixed_from_value");                             // box the marker cell and return it to Rust
 
+    label_c_global(emitter, "__elephc_eval_float_repr");
+    emitter.instruction("sub sp, sp, #48");                                     // reserve a wrapper frame around the formatter
+    emitter.instruction("stp x29, x30, [sp, #32]");                             // save frame pointer and return address
+    emitter.instruction("add x29, sp, #32");                                    // establish a stable frame pointer
+    emitter.instruction("str x2, [sp, #0]");                                    // save the Rust out-len pointer
+    abi::emit_load_symbol_to_reg(emitter, "x9", "_concat_off", 0);
+    emitter.instruction("str x9, [sp, #8]");                                    // remember the scratch cursor: Rust copies the text at once
+    emitter.instruction("fmov d0, x0");                                         // move the raw bits into the FP argument register
+    emitter.instruction("cbnz x1, __elephc_eval_float_repr_wire");              // an exponent marker selects the wire formatter
+    emitter.instruction("bl __rt_ftoa_repr");                                   // var_dump's float text at serialize_precision -> x1/x2
+    emitter.instruction("b __elephc_eval_float_repr_done");                     // publish the text
+    emitter.label("__elephc_eval_float_repr_wire");
+    emitter.instruction("mov w0, w1");                                          // pass the exponent marker
+    emitter.instruction("bl __rt_json_ftoa");                                   // serialize()'s and json_encode()'s float text -> x1/x2
+    emitter.label("__elephc_eval_float_repr_done");
+    emitter.instruction("ldr x9, [sp, #0]");                                    // reload the Rust out-len pointer
+    emitter.instruction("str x2, [x9]");                                        // report the text length
+    emitter.instruction("ldr x9, [sp, #8]");                                    // reload the scratch cursor
+    abi::emit_store_reg_to_symbol(emitter, "x9", "_concat_off", 0);
+    emitter.instruction("mov x0, x1");                                          // return the text pointer
+    emitter.instruction("ldp x29, x30, [sp, #32]");                             // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #48");                                     // release the wrapper frame
+    emitter.instruction("ret");                                                 // return the transient float text to Rust
+
+    label_c_global(emitter, "__elephc_eval_serialize_precision");
+    abi::emit_load_symbol_to_reg(emitter, "x0", "_rt_serialize_precision", 0);
+    emitter.instruction("ret");                                                 // return the live serialize_precision
+
     label_c_global(emitter, "__elephc_eval_value_raw_word");
     emitter.instruction("sub sp, sp, #16");                                     // allocate a wrapper frame while unboxing the scalar cell
     emitter.instruction("stp x29, x30, [sp]");                                  // save frame pointer and return address across mixed_unbox

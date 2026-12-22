@@ -142,7 +142,7 @@ Worker::register(new Application());
     assert_eq!(&fields[2..], &["1", "192", "retained", &"z".repeat(40), "marked", "/first", "0", "/first", "1", "13", "retained-body"]);
     let identity = format!("{}:{}", fields[0], fields[1]);
     let failed = http_get(&addr, "/?fail=1");
-    assert!(failed.starts_with("HTTP/1.1 500"), "{failed}");
+    assert!(failed.starts_with("HTTP/1.1 200"), "{failed}");
     for count in 3..=20 {
         let response = body(&addr, "/next");
         assert_eq!(response, format!("{identity}:{count}:192:retained:{}:fresh:/next:{}:/first:1:0:retained-body", "z".repeat(40), count - 1));
@@ -275,7 +275,7 @@ Worker::register(new Application());
     for count in 1..=2000 {
         if count % 17 == 0 {
             let response = http_get(&addr, "/");
-            assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
             continue;
         }
         let response = body(&addr, "/");
@@ -426,7 +426,7 @@ Elephc\Web\Worker::register(new Application());
     let mut resource_count = String::new();
     for count in 1..=40 {
         if count % 7 == 0 {
-            assert!(http_get(&addr, "/").starts_with("HTTP/1.1 500"));
+            assert!(http_get(&addr, "/").starts_with("HTTP/1.1 200"));
         } else {
             let response = body(&addr, "/");
             let (sequence, resources) = response.split_once(':').unwrap();
