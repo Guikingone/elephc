@@ -27,6 +27,7 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     abi::emit_load_symbol_to_reg(emitter, result, "_web_ctx_snapshotted", 0);
     abi::emit_branch_if_int_result_nonzero(emitter, "__rt_web_ctx_restore");
     abi::emit_store_imm_to_symbol(emitter, "_web_ctx_snapshotted", 0, 1);
+    emit_eval_constants(emitter, module, 0);
     abi::emit_load_symbol_to_reg(emitter, result, "_php_error_reporting", 0);
     abi::emit_store_reg_to_symbol(emitter, result, "_web_boot_error_reporting", 0);
     abi::emit_load_int_immediate(emitter, arg0, 0x100);
@@ -54,6 +55,7 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     }
     abi::emit_jump(emitter, "__rt_web_ctx_done");
     emitter.label("__rt_web_ctx_restore");
+    emit_eval_constants(emitter, module, 1);
     abi::emit_load_symbol_to_reg(emitter, result, "_web_boot_error_reporting", 0);
     replace_reporting_mask(emitter, result, "__rt_web_ctx_reporting_same");
     emitter.label("__rt_web_ctx_reporting_same");
@@ -125,6 +127,18 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     emitter.label("__rt_web_ctx_clear");
     abi::emit_store_imm_to_symbol(emitter, "_web_ctx_dirty", 0, 0);
     emitter.label("__rt_web_ctx_done");
+}
+
+/// Records (`restore` 0) or forgets (1) the constants interpreted code and compiled `define()`
+/// published to the eval registry; programs without the eval bridge have none.
+fn emit_eval_constants(emitter: &mut Emitter, module: &Module, restore: i64) {
+    if !module.required_runtime_features.eval_bridge {
+        return;
+    }
+    let argument = abi::int_arg_reg_name(emitter.target, 0);
+    abi::emit_load_int_immediate(emitter, argument, restore);
+    let symbol = emitter.target.extern_symbol("__elephc_eval_application_constants");
+    abi::emit_call_label(emitter, &symbol);
 }
 
 /// Forgets the constants a request defined: a `define()` flag a request raised holds 2 (the

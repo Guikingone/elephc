@@ -272,6 +272,45 @@ Elephc\Web\Worker::register(new LeakApplication());
     assert!(after - before < 300_000, "300 requests grew the heap by {} bytes (4000 each leaked would be 1.2 MB)", after - before);
 }
 
+/// A constant interpreted code defines during a request, or a compiled `define()` publishes to
+/// it, is gone for the next request and freed; the bootstrap's eval constants stay.
+#[test]
+fn web_application_request_forgets_eval_constants() {
+    let dir = make_test_dir("web_app_state_eval_define");
+    let source = r#"<?php
+class EvalDefineApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $name = strtoupper(substr($request->path, 1, 1));
+        $boot = eval('return defined("EV_BOOT") ? EV_BOOT : "missing";');
+        $seen = eval('return defined("EV_' . $name . '") ? "yes" : "no";');
+        eval('define("EV_' . $name . '", str_repeat("v", 4000));');
+        define('COMPILED_REQUEST', str_repeat('c', 4000));
+        echo $boot, '|', $seen, '|', strlen(eval('return EV_' . $name . ';')), '|',
+            strlen(eval('return COMPILED_REQUEST;')), '|', memory_get_usage();
+    }
+    public function shutdown(): void {}
+}
+eval('define("EV_BOOT", "boot' . ($argc >= 0 ? '' : 'x') . '");');
+Elephc\Web\Worker::register(new EvalDefineApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "eval_define", &["--web-lifecycle=application", "--with-eval"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    let request = |path: &str| -> i64 {
+        let body = body(path);
+        let (state, usage) = body.rsplit_once('|').expect("state|usage");
+        assert_eq!(state, "boot|no|4000|4000", "{body}");
+        usage.parse().unwrap()
+    };
+    for _ in 0..20 { request("/a"); }
+    let before = request("/a");
+    for _ in 0..300 { request("/a"); }
+    request("/b");
+    let after = request("/a");
+    assert!(after - before < 300_000, "300 requests grew the heap by {} bytes", after - before);
+}
+
 /// A PHP fatal error in a request is answered (status 500, the displayed message in the body
 /// while `display_errors` is on, nothing when it is off) and the worker keeps serving: the
 /// following request is answered, by a fresh worker the master starts after the recycle.
