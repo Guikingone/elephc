@@ -132,6 +132,7 @@ while ($k < $flen) {
         continue;
     }
     if ($ch === "e") { $fmt = $fmt . "\x01"; $k = $k + 1; continue; }
+    if ($ch === "I" && $this->__elephc_fixed_zone) { $fmt = $fmt . explode("\x01", __elephc_date_resolve("I\x012\x010\x010\x01" . $this->timezone_name . "\x01"), 8)[1]; $k = $k + 1; continue; }
     if ($ch === "T") { $fmt = $fmt . "\x02"; $k = $k + 1; continue; }
     $fmt = $fmt . $ch;
     $k = $k + 1;
