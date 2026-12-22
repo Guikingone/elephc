@@ -6567,3 +6567,30 @@ echo $db->query("PRAGMA foreign_keys")->fetchColumn(), "\n";
     );
     assert_eq!(out, "0\n1\n1\n");
 }
+
+/// A fetch applies the connection's live case, NULL and stringify modes without calling a
+/// user's `PDO::getAttribute()` override, which php-src never does (it reads `stmt->dbh`).
+#[test]
+fn test_pdo_fetch_reads_connection_modes_without_calling_get_attribute() {
+    let out = compile_and_run(
+        r#"<?php
+class TracingPdo extends PDO {
+    public function getAttribute(int $attribute): mixed {
+        echo "user getAttribute ", $attribute, "\n";
+        return parent::getAttribute($attribute);
+    }
+}
+$db = new TracingPdo("sqlite::memory:");
+$db->exec("CREATE TABLE t (a INTEGER, b TEXT)");
+$db->exec("INSERT INTO t VALUES (1, NULL)");
+$db->setAttribute(PDO::ATTR_CASE, PDO::CASE_UPPER);
+$db->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
+$db->setAttribute(PDO::ATTR_ORACLE_NULLS, PDO::NULL_TO_STRING);
+$stmt = $db->query("SELECT a, b FROM t");
+foreach ($stmt->fetch(PDO::FETCH_ASSOC) as $name => $value) {
+    echo $name, "=", gettype($value), ":", $value, ";";
+}
+"#,
+    );
+    assert_eq!(out, "A=string:1;B=string:;");
+}
