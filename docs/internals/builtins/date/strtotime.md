@@ -25,7 +25,7 @@ description: "Compiler internals for strtotime(): lowering path, type checks, an
 - **Result type source**: `checked`
 - **Result ownership**: `fresh`
 - **Effects**: `static (16 declared effects)`
-- **Requirements**: `static (0 requirements)`
+- **Requirements**: `static (1 requirements)`
 - **Callable policy**: `static_only`
 - **Target support**: `macos-aarch64`, `ios-arm64`, `ios-sim-arm64`, `linux-aarch64`, `linux-x86_64`
 

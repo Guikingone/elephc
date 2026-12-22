@@ -3112,11 +3112,6 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         name
     }
 
-    /// Returns true when `name` is a compiler-owned hidden temporary, whose loads are borrowed.
-    pub(crate) fn is_hidden_temp(&self, name: &str) -> bool {
-        self.local_kinds.get(name) == Some(&LocalKind::HiddenTemp)
-    }
-
     /// Declares a fresh synthetic slot that follows ordinary PHP local-variable ownership.
     ///
     /// `declare_hidden_temp` uses `LocalKind::HiddenTemp`, whose store *moves* an already-owned

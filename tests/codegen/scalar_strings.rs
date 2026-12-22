@@ -499,3 +499,24 @@ echo strlen(new WithStr()), "\n";
     assert_eq!(out.stderr.matches("Deprecated: strlen(): Passing null to parameter #1 ($string) of type string is deprecated in ").count(), 2, "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Inspecting a `mixed` call result that reaches a string parameter must not release the
+/// temporary that holds it: the builtin reads that temporary next. It used to print nothing
+/// (and a `new $class` over many candidates lost its class name the same way).
+#[test]
+fn test_mixed_call_result_string_argument_is_not_freed_by_its_guard() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function pick(int $n): mixed { return $n > 0 ? str_repeat('Ab', $n + 20) : null; }
+function run(int $n): void {
+    echo strtolower(pick($n)), "\n";
+    $junk = str_repeat('z', 42);
+    echo $junk, "\n";
+}
+run($argc);
+run($argc);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let expected = format!("{}\n{}\n", "ab".repeat(21), "z".repeat(42)).repeat(2);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
