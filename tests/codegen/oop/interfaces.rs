@@ -1419,3 +1419,49 @@ new X;
     let c = out.stdout.find("c\n").expect("c");
     assert!(b < x && x < c && out.stdout.starts_with("a\n"), "{}", out.stdout);
 }
+
+/// `isset()`, `empty()` and `??` on a declared property emptied by `unset()` ask `__isset`, then
+/// `__get` for the last two; a typed property nothing ever initialized asks neither. Expected
+/// output is `php -n` 8.5's.
+#[test]
+fn test_unset_declared_property_probes_ask_magic_accessors() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class A {
+    public $p = 1;
+    public ?string $s = "s";
+    public int $never;
+    function __isset($n) { echo "[isset $n]"; return $n !== "s"; }
+    function __get($n) { echo "[get $n]"; return "G" . $n; }
+}
+class OnlyIsset { public $p = 1; public int $never; function __isset($n) { echo "[isset $n]"; return true; } }
+$a = new A;
+unset($a->p, $a->s);
+echo "1 "; var_dump(isset($a->p));
+echo "2 "; var_dump(empty($a->p));
+echo "3 ", $a->p ?? "d", "\n";
+echo "4 "; var_dump(isset($a->s), empty($a->s));
+echo "5 ", $a->s ?? "d", "\n";
+echo "6 "; var_dump(isset($a->never), empty($a->never));
+echo "7 ", $a->never ?? "d", "\n";
+function f(A $x) { echo "8 "; var_dump(empty($x->p)); echo "9 ", $x->p ?? "d", "\n"; }
+$z = new A; unset($z->p); f($z);
+$o = new OnlyIsset; unset($o->p);
+echo "10 "; var_dump(isset($o->p), empty($o->p), isset($o->never));
+echo "11 ", $o->p ?? "d", "\n";
+"#);
+    assert_eq!(
+        out.stdout,
+        "1 [isset p]bool(true)\n\
+2 [isset p][get p]bool(false)\n\
+3 [isset p][get p]Gp\n\
+4 [isset s][isset s]bool(false)\nbool(true)\n\
+5 [isset s]d\n\
+6 bool(false)\nbool(true)\n\
+7 d\n\
+8 [isset p][get p]bool(false)\n\
+9 [isset p][get p]Gp\n\
+10 [isset p][isset p]bool(true)\nbool(true)\nbool(false)\n\
+11 [isset p]d\n"
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
