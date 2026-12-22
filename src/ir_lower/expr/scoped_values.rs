@@ -468,7 +468,42 @@ fn lower_class_constant_value(
     value: &Expr,
     read: crate::span::Span,
 ) -> LoweredValue {
+    let owner = ctx.scoped_constant_owner(class_name, name).unwrap_or_else(|| class_name.to_string());
+    if crate::ir_lower::initializer_evaluation::is_evaluating_class_constant(&owner, name) {
+        return lower_self_referencing_constant(ctx, class_name, name, read);
+    }
     with_class_constant_frame(ctx, class_name, name, value, read, |ctx| lower_expr(ctx, value))
+}
+
+/// Throws php's `Error` for a class constant whose initializer leads back to itself. Lowering
+/// the initializer again would never end; php reports it when the read runs.
+fn lower_self_referencing_constant(
+    ctx: &mut LoweringContext<'_, '_>,
+    class_name: &str,
+    name: &str,
+    read: crate::span::Span,
+) -> LoweredValue {
+    let mut class_name = class_name.trim_start_matches('\\');
+    // php names the reference as written, and a class's own constants are written `self::`,
+    // which normalization has already replaced by the class name.
+    let own = crate::ir_lower::initializer_evaluation::current_constant_class();
+    if own.is_some_and(|own| own.eq_ignore_ascii_case(class_name)) {
+        class_name = "self";
+    }
+    let error = Expr::new(
+        ExprKind::NewObject {
+            class_name: Name::unqualified("Error"),
+            args: vec![Expr::new(
+                ExprKind::StringLiteral(format!("Cannot declare self-referencing constant {class_name}::{name}")),
+                read,
+            )],
+        },
+        read,
+    );
+    let error = lower_expr(ctx, &error);
+    ctx.emit_void(Op::ThrowException, vec![error.value], None, Op::ThrowException.default_effects(), Some(read));
+    let null = super::lower_null(ctx, &Expr::new(ExprKind::Null, read));
+    ctx.box_value_as_mixed(null, PhpType::Mixed, Some(read))
 }
 
 /// Runs `lower` while the first evaluation of class constant `class_name::name` (whose

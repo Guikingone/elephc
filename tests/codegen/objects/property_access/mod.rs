@@ -19,6 +19,8 @@ mod deep_chains;
 mod nullable_int_defaults;
 mod nullable_string_properties;
 mod isset_chains;
+mod quiet_fallback;
+mod scoped_runtime_names;
 mod nullable_generic_calls;
 mod inherited_callbacks;
 mod scope_visibility;

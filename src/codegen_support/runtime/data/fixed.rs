@@ -493,6 +493,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_php_tz_env", 264, target));
     out.push_str(&comm_directive("_php_default_tz_len", 8, target));
     out.push_str(&comm_directive("_php_default_tz_explicit", 8, target));
+    out.push_str(&comm_directive("_php_tz_is_utc", 8, target));
     out.push_str(&comm_directive("_php_tz_save", 264, target));
     out.push_str(&comm_directive("_php_tz_posix", 264, target));
     out.push_str(".globl _php_tz_utc\n");

@@ -132,6 +132,7 @@ while ($k < $flen) {
         continue;
     }
     if ($ch === "e") { $fmt = $fmt . "\x01"; $k = $k + 1; continue; }
+    if ($ch === "I" && $this->__elephc_fixed_zone) { $fmt = $fmt . explode("\x01", __elephc_date_resolve("I\x012\x010\x010\x01" . $this->timezone_name . "\x01"), 8)[1]; $k = $k + 1; continue; }
     if ($ch === "T") { $fmt = $fmt . "\x02"; $k = $k + 1; continue; }
     $fmt = $fmt . $ch;
     $k = $k + 1;
@@ -261,6 +262,22 @@ pub(super) fn datetime_tz_identifier() -> ClassMethod {
 pub(super) fn datetime_debug_info() -> ClassMethod {
     method(
         "__debugInfo",
+        Vec::new(),
+        Some(crate::synthetic_class::t_mixed()),
+        vec![s_return(crate::synthetic_class::e_method_call(
+            crate::synthetic_class::e_this(),
+            "__elephc_json",
+            vec![],
+        ))],
+    )
+}
+
+/// Builds `__elephc_json()`: the property table php gives a date object, which `json_encode()`
+/// writes (public subclass properties, then `date`, `timezone_type`, `timezone`) and which
+/// `__debugInfo()` shows.
+pub(super) fn datetime_json_projection() -> ClassMethod {
+    method(
+        "__elephc_json",
         Vec::new(),
         Some(crate::synthetic_class::t_mixed()),
         super::bodies::debug_info(),

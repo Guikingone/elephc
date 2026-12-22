@@ -1106,3 +1106,23 @@ echo UsesCompatibleConstants::SAME;
     );
     assert_eq!(out, "0100|111|110|11|114|17");
 }
+
+/// A class constant that leads back to itself, directly or through another class, is php's
+/// `Error` when the read runs. Lowering its initializer again never ended and the compiler died
+/// with a stack overflow.
+#[test]
+fn test_self_referencing_class_constant_throws_when_read() {
+    let out = compile_and_run(
+        r#"<?php
+class C { const X = self::X; const Y = D::Z; }
+class D { const Z = C::Y; }
+foreach ([fn() => C::X, fn() => C::Y] as $read) {
+    try { var_dump($read()); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "Error: Cannot declare self-referencing constant self::X\nError: Cannot declare self-referencing constant D::Z\n"
+    );
+}

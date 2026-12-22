@@ -289,13 +289,26 @@ pub(super) fn lower_call_result_string_arg(
     }
     let def = elephc_builtin_contract::lookup(&canonical)?;
     let index = args.iter().enumerate().find_map(|(index, arg)| {
-        let ExprKind::FunctionCall { name: callee, args: call_args } = &arg.kind else { return None };
         let param = def.params.get(index)?;
-        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
-            || call_args.iter().any(is_spread_arg)
-        {
+        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str) {
             return None;
         }
+        // A method or static-method result is judged by the type the call will materialize.
+        if let ExprKind::MethodCall { args: call_args, .. }
+            | ExprKind::StaticMethodCall { args: call_args, .. } = &arg.kind
+        {
+            if call_args.iter().any(is_spread_arg) { return None; }
+            let predicted = super::merge_temps::materialized_expr_type_for_merge(ctx, arg);
+            let may_be_null_or_array = match predicted.codegen_repr() {
+                PhpType::Mixed => true,
+                PhpType::Union(members) => members.iter().any(|member| matches!(member,
+                    PhpType::Void | PhpType::Mixed | PhpType::Array(_) | PhpType::AssocArray { .. })),
+                _ => false,
+            };
+            return may_be_null_or_array.then_some(index);
+        }
+        let ExprKind::FunctionCall { name: callee, args: call_args } = &arg.kind else { return None };
+        if call_args.iter().any(is_spread_arg) { return None; }
         let sig = ctx.functions.get(php_symbol_key(callee.as_str().trim_start_matches('\\')).as_str())?;
         let may_be_null_or_array = match sig.return_type.codegen_repr() {
             PhpType::Mixed => true,
@@ -374,6 +387,102 @@ pub(super) fn guard_mixed_string_builtin_args(
         let value = super::lower_expr(ctx, arg);
         emit_string_arg_guard(ctx, value, def.name, index, def.params[index].name, arg.span);
     }
+}
+
+/// Lets the RUNTIME class decide what an object reaching a builtin `string` parameter does.
+///
+/// A static class without `__toString` says nothing about the value, which may be a subclass or
+/// implementation that has one. Such an argument is rewritten to
+/// `$a instanceof Stringable ? (string) $a : throw new TypeError(…get_debug_type($a)…)`, so a
+/// stringable object converts and any other raises php's `TypeError` naming its own class. Only
+/// repeatable-read arguments are rewritten, so reading one again changes nothing. Returns the
+/// lowered call when an argument was rewritten, `None` otherwise.
+///
+/// Under `declare(strict_types=1)` php accepts no object at all for a `string` parameter, not even
+/// a stringable one: the `TypeError` is thrown here and the call lowers into an unreachable block.
+pub(super) fn lower_object_string_arg(
+    ctx: &mut LoweringContext<'_, '_>, name: &Name, args: &[Expr], expr: &Expr,
+) -> Option<LoweredValue> {
+    if expr.span.line == 0 || args.is_empty() || crate::types::call_args::has_named_args(args)
+        || args.iter().any(is_spread_arg)
+    {
+        return None;
+    }
+    let canonical = php_symbol_key(name.as_str().trim_start_matches('\\'));
+    if ctx.functions.contains_key(canonical.as_str()) {
+        return None;
+    }
+    let def = elephc_builtin_contract::lookup(&canonical)?;
+    if !args.iter().all(|arg| is_repeatable_read(ctx, arg)) {
+        return None;
+    }
+    let mut rewritten = args.to_vec();
+    let mut changed = false;
+    for (index, arg) in args.iter().enumerate() {
+        let Some(param) = def.params.get(index) else { break };
+        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
+            || !matches!(arg.kind, ExprKind::Variable(_) | ExprKind::PropertyAccess { .. })
+        { continue; }
+        let Some(PhpType::Object(class_name)) =
+            ref_place_args::static_place_type(ctx, arg).map(|ty| ty.codegen_repr())
+        else { continue };
+        let class_name = class_name.trim_start_matches('\\');
+        if ctx.php_strict_types {
+            let exception = super::lower_expr(ctx, &object_string_type_error(arg, def.name, index, param.name));
+            ctx.builder.terminate(Terminator::Throw { value: exception.value });
+            let after = ctx.builder.create_named_block("string.arg.object.unreachable", Vec::new());
+            ctx.builder.position_at_end(after);
+            return None;
+        }
+        // `object` (empty name) and a class that is itself stringable keep the direct conversion.
+        let stringable = class_name.is_empty() || ctx.classes.get(class_name).is_some_and(|info| {
+            info.methods.contains_key(&php_symbol_key("__toString"))
+                || info.interfaces.iter().any(|interface| interface.eq_ignore_ascii_case("Stringable"))
+        });
+        if stringable { continue; }
+        rewritten[index] = runtime_class_string_conversion(arg, def.name, index, param.name);
+        changed = true;
+    }
+    changed.then(|| super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr))
+}
+
+/// Builds `new TypeError(…)` for the object `arg` reaching parameter `index` (`$parameter`) of
+/// builtin `function`, naming the value's runtime class through `get_debug_type()`.
+fn object_string_type_error(arg: &Expr, function: &str, index: usize, parameter: &str) -> Expr {
+    let at = |kind| Expr::new(kind, arg.span);
+    let text = |value: String| at(ExprKind::StringLiteral(value));
+    let concat = |left, right| at(ExprKind::BinaryOp {
+        left: Box::new(left), op: BinOp::Concat, right: Box::new(right),
+    });
+    let debug_type = at(ExprKind::FunctionCall {
+        name: Name::unqualified("get_debug_type"), args: vec![arg.clone()],
+    });
+    let message = concat(
+        concat(
+            text(format!(
+                "{function}(): Argument #{} (${parameter}) must be of type string, ",
+                index + 1,
+            )),
+            debug_type,
+        ),
+        text(" given".to_string()),
+    );
+    at(ExprKind::NewObject { class_name: Name::unqualified("TypeError"), args: vec![message] })
+}
+
+/// Builds the conversion-or-`TypeError` expression `lower_object_string_arg` puts in place of
+/// `arg`, the argument for parameter `index` (`$parameter`) of builtin `function`.
+fn runtime_class_string_conversion(arg: &Expr, function: &str, index: usize, parameter: &str) -> Expr {
+    let at = |kind| Expr::new(kind, arg.span);
+    let error = object_string_type_error(arg, function, index, parameter);
+    at(ExprKind::Ternary {
+        condition: Box::new(at(ExprKind::InstanceOf {
+            value: Box::new(arg.clone()),
+            target: InstanceOfTarget::Name(Name::unqualified("Stringable")),
+        })),
+        then_expr: Box::new(at(ExprKind::Cast { target: CastType::String, expr: Box::new(arg.clone()) })),
+        else_expr: Box::new(at(ExprKind::Throw(Box::new(error)))),
+    })
 }
 
 /// Reports source-located storage incompatibility when boxed parameters reach a typed hash push.

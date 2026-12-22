@@ -20,6 +20,7 @@ use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::rc::Rc;
 
 mod callables;
+mod clean_binding;
 mod checker;
 mod destruction;
 mod hierarchy;
@@ -151,6 +152,14 @@ pub(super) struct ExceptionFlowAnalysis {
     /// to it is pruned as unreachable. The program then dies with an UNCAUGHT TypeError at the
     /// exact line that has a handler for it.
     nominal_boundary_callables: HashSet<String>,
+    /// Callees whose only entry boundary is `int` parameter coercion (checker metadata only).
+    int_boundary_signatures: HashMap<String, FunctionSig>,
+    /// Per summarized body, its throws without the parameter-coercion boundary: `Some` for the
+    /// callees of `int_boundary_signatures`, `None` for every other body.
+    unbound_body_throws: RefCell<HashMap<String, Option<ThrownTypes>>>,
+    /// Set once the fixed point converged: only then are `unbound_body_throws` final, so call
+    /// queries made while summarizing keep the full summaries.
+    converged: bool,
     /// Call and `new` expressions the checker found an argument of that php's scalar-parameter
     /// binding can reject with a `TypeError` (`CheckResult::binding_type_error_sites`), decided
     /// per site from the caller's binding mode, the argument's static type and the parameter type.
@@ -798,6 +807,11 @@ impl ExceptionFlowAnalysis {
             static_method_returns,
             instance_method_returns,
             nominal_boundary_callables,
+            int_boundary_signatures: type_metadata
+                .map(|(functions, classes, _)| clean_binding::collect(functions, classes))
+                .unwrap_or_default(),
+            unbound_body_throws: RefCell::new(HashMap::default()),
+            converged: false,
             binding_type_error_sites,
             destructor_throws: ThrownTypes::default(),
             scalar_frame_callables: HashSet::default(),
@@ -873,6 +887,7 @@ impl ExceptionFlowAnalysis {
                     analysis.verify_converged_summaries(
                         &function_bodies, &static_method_bodies, &instance_method_bodies);
                 }
+                analysis.converged = true;
                 return analysis;
             }
             let mut next_dirty: HashSet<SummaryKey> = HashSet::default();
@@ -895,6 +910,7 @@ impl ExceptionFlowAnalysis {
         {
             *summary = ThrownTypes::unknown();
         }
+        analysis.unbound_body_throws.borrow_mut().clear();
         analysis.destructor_throws = ThrownTypes::unknown();
         analysis
     }
@@ -949,10 +965,6 @@ impl ExceptionFlowAnalysis {
             with_return_boundary_facts(self.return_boundaries.get(name), ||
                 self.block_throws(body.body, &HashMap::default(), body.class_context)))
             .combined(self.scope_cleanup_throws(name));
-        // The declaration's own nominal boundary, which no statement in the body spells.
-        if self.nominal_boundary_callables.contains(name) {
-            thrown = thrown.combined(ThrownTypes::exact("TypeError"));
-        }
         // A declared non-void body that can reach its implicit end raises a `TypeError`.
         if body.returns_non_void
             && !crate::termination::block_guarantees_function_exit_with_divergence(
@@ -962,7 +974,41 @@ impl ExceptionFlowAnalysis {
         {
             thrown = thrown.combined(ThrownTypes::exact("TypeError"));
         }
+        if !self.int_boundary_signatures.is_empty() {
+            let unbound = self.int_boundary_signatures.contains_key(name).then(|| thrown.clone());
+            self.unbound_body_throws.borrow_mut().insert(name.to_string(), unbound);
+        }
+        // The declaration's own nominal boundary, which no statement in the body spells.
+        if self.nominal_boundary_callables.contains(name) {
+            thrown = thrown.combined(ThrownTypes::exact("TypeError"));
+        }
         thrown
+    }
+
+    /// The callee body's own throws when `args` provably bind to it without error, for a callee
+    /// whose summary otherwise carries only the `int` parameter-coercion boundary. `class_name`
+    /// is `None` for a free function. Answers `None` until the fixed point has converged.
+    fn cleanly_bound_throws(
+        &self,
+        class_name: Option<&str>,
+        callee: &str,
+        args: &[Expr],
+    ) -> Option<ThrownTypes> {
+        if !self.converged {
+            return None;
+        }
+        let unbound = self.unbound_body_throws.borrow();
+        let (signature, thrown) = match class_name {
+            Some(class_name) => (
+                self.resolve_method_value(class_name, callee, &self.int_boundary_signatures)?,
+                self.resolve_method_value(class_name, callee, &*unbound)??,
+            ),
+            None => (
+                self.int_boundary_signatures.get(callee)?.clone(),
+                unbound.get(callee)?.clone()?,
+            ),
+        };
+        clean_binding::binds_cleanly(&signature, args).then_some(thrown)
     }
 
     /// Like [`Self::summarize_bodies`], but a body outside `dirty` keeps its `previous` summary
@@ -1482,7 +1528,12 @@ impl ExceptionFlowAnalysis {
             }
             ExprKind::FunctionCall { name, args } => {
                 let name = self.canonical_exception_function_name(name.as_str());
-                let mut thrown = operands(args).combined(named_argument_throws(args));
+                let bound_body = self.cleanly_bound_throws(None, name, args);
+                // A cleanly bound named argument cannot be an unknown one.
+                let mut thrown = operands(args);
+                if bound_body.is_none() {
+                    thrown = thrown.combined(named_argument_throws(args));
+                }
                 // `unset` is a PHP language CONSTRUCT the parser models as a call node, not a
                 // callee this analysis dispatches on: it retires the storage it names.
                 if name.eq_ignore_ascii_case("unset") {
@@ -1500,7 +1551,7 @@ impl ExceptionFlowAnalysis {
                     thrown = thrown.combined(ThrownTypes::unknown());
                 }
                 if let Some(summary) = self.function_summary(name) {
-                    return thrown.combined(summary.clone());
+                    return thrown.combined(bound_body.unwrap_or_else(|| summary.clone()));
                 }
                 if function_call_effect(name, args).may_throw {
                     thrown = thrown.combined(ThrownTypes::unknown());
@@ -1530,10 +1581,17 @@ impl ExceptionFlowAnalysis {
                 method,
                 args,
             } => {
+                let receiver_class = resolve_exception_receiver(receiver, class_context);
+                // A late-bound `static::` call may reach an override with other parameter names.
+                let bound_body = receiver_class.as_ref()
+                    .filter(|_| matches!(receiver, crate::parser::ast::StaticReceiver::Named(_)))
+                    .and_then(|class_name| self.cleanly_bound_throws(Some(class_name), method, args));
                 let mut thrown = operands(args)
-                    .combined(named_argument_throws(args))
                     .combined(self.operand_cleanup_throws(args, class_context));
-                if let Some(class_name) = resolve_exception_receiver(receiver, class_context) {
+                if bound_body.is_none() {
+                    thrown = thrown.combined(named_argument_throws(args));
+                }
+                if let Some(class_name) = receiver_class {
                     if self.resolve_method_value(&class_name, method, &self.static_method_unresolved_defaults) == Some(true) {
                         thrown = thrown.combined(ThrownTypes::unknown());
                     }
@@ -1553,7 +1611,7 @@ impl ExceptionFlowAnalysis {
                         method,
                         &self.static_method_throws,
                     ) {
-                        return thrown.combined(summary);
+                        return thrown.combined(bound_body.unwrap_or(summary));
                     }
                 }
                 if expr_effect(expr).may_throw {
@@ -1571,13 +1629,18 @@ impl ExceptionFlowAnalysis {
                 method,
                 args,
             } => {
+                let receiver_class = exact_receiver_class(object, class_context);
+                let bound_body = receiver_class.as_ref()
+                    .and_then(|class_name| self.cleanly_bound_throws(Some(class_name), method, args));
                 let mut thrown = operand(object)
                     .combined(operands(args))
-                    .combined(named_argument_throws(args))
                     .combined(self.operand_cleanup_throws(args, class_context))
                     // A `(new C())->m()` receiver temporary is retired by this call site.
                     .combined(self.temporary_destruction_throws(object, class_context));
-                if let Some(class_name) = exact_receiver_class(object, class_context) {
+                if bound_body.is_none() {
+                    thrown = thrown.combined(named_argument_throws(args));
+                }
+                if let Some(class_name) = receiver_class {
                     if self.resolve_method_value(&class_name, method, &self.instance_method_unresolved_defaults) == Some(true) {
                         thrown = thrown.combined(ThrownTypes::unknown());
                     }
@@ -1605,7 +1668,7 @@ impl ExceptionFlowAnalysis {
                         method,
                         &self.instance_method_throws,
                     ) {
-                        return thrown.combined(summary);
+                        return thrown.combined(bound_body.unwrap_or(summary));
                     }
                 }
                 if expr_effect(expr).may_throw {

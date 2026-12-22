@@ -63,6 +63,80 @@ fn web_application_request_restores_default_timezone() {
     assert_state_restored("tz", "date_default_timezone_set('Asia/Tokyo');", "date_default_timezone_get() . date('H:i', 0)");
 }
 
+/// The "default zone is UTC" fact `strtotime("now")` reads follows the restored zone.
+#[test]
+fn web_application_request_restores_the_utc_fact_for_strtotime() {
+    assert_state_restored(
+        "tznow",
+        "date_default_timezone_set('Europe/Paris'); strtotime('now');",
+        "strtotime('now', 1729989000) . date('H', 0)",
+    );
+}
+
+/// `DateTime::getLastErrors()` is forgotten at the request boundary, as php forgets it.
+#[test]
+fn web_application_request_forgets_date_errors() {
+    assert_state_restored("dateerr", "date_create('nope');", "var_export(DateTime::getLastErrors(), true)");
+}
+
+/// A `getLastErrors()` array the application keeps outlives the request that built it: the
+/// boundary releases only the engine's own record.
+#[test]
+fn web_application_kept_date_errors_survive_the_request_boundary() {
+    let dir = make_test_dir("web_app_state_dateerr_kept");
+    let source = r#"<?php
+class KeepApplication implements Elephc\Web\WorkerApplication {
+    private mixed $kept = null;
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/keep') { date_create('2024-02-30 25:00 nope'); $this->kept = DateTime::getLastErrors(); echo 'kept'; return; }
+        $noise = [];
+        for ($i = 0; $i < 200; $i++) { $noise[] = str_repeat('y', 20 + $i % 60) . $request->path; $noise[] = [$i, 'n' . $i]; }
+        echo json_encode($this->kept);
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new KeepApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "dateerr_kept", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    assert_eq!(body("/keep"), "kept");
+    let expected = r#"{"warning_count":1,"warnings":{"22":"The parsed date was invalid"},"error_count":2,"errors":{"11":"Unexpected character","17":"The timezone could not be found in the database"}}"#;
+    assert_eq!(body("/dump"), expected);
+    assert_eq!(body("/again"), expected);
+}
+
+/// Requests that fail to parse a date string leave no block behind in the worker's heap.
+#[test]
+fn web_application_date_errors_do_not_leak_between_requests() {
+    let dir = make_test_dir("web_app_state_dateerr_leak");
+    let source = r#"<?php
+class DateLeakApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        date_create('2024-02-30 25:00 nope');
+        $errors = DateTime::getLastErrors();
+        echo $errors['error_count'] > 0 ? 'bad' : 'fine', '|', memory_get_usage();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new DateLeakApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "dateerr_leak", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let usage = || -> i64 {
+        let body = raw_response_body(&http_get(&addr, "/x")).trim().to_owned();
+        assert!(body.starts_with("bad|"), "{body}");
+        body.split('|').nth(1).unwrap().parse().unwrap()
+    };
+    for _ in 0..20 { usage(); }
+    let before = usage();
+    for _ in 0..300 { usage(); }
+    let after = usage();
+    assert!(after - before < 4_000, "300 failed parses grew the heap by {} bytes", after - before);
+}
+
 /// An error handler and an exception handler a request registers are gone for the next request.
 #[test]
 fn web_application_request_restores_handler_stacks() {

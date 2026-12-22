@@ -276,12 +276,9 @@ fn summarize_function(function: &Function, context: &RefinementContext<'_>) -> E
             effects |= summary;
         }
     }
-    let borrowed_roots = if context.has_dynamic_class_barrier {
-        // Dynamic scope operations may write a parameter by name instead of a visible slot op.
-        crate::fast_hash::FastSet::default()
-    } else {
-        crate::ir::parameter_roots::borrowed_parameter_roots(function)
-    };
+    // Proven on the first slot release only: most bodies have none, and the fixed point
+    // summarizes every body at least once.
+    let borrowed_roots = std::cell::OnceCell::new();
     // Literal false and null signatures have throwing guards even when their bodies are empty.
     effects |= literal_parameter_guard_effects(function.params.iter().map(|parameter| &parameter.php_type));
     for instruction in &function.instructions {
@@ -295,7 +292,17 @@ fn summarize_function(function: &Function, context: &RefinementContext<'_>) -> E
         }
         if instruction.op == Op::ReleaseLocalSlot
             && matches!(instruction.immediate, Some(Immediate::LocalSlot(slot))
-                if borrowed_roots.contains(&slot))
+                if borrowed_roots
+                    .get_or_init(|| {
+                        if context.has_dynamic_class_barrier {
+                            // Dynamic scope operations may write a parameter by name instead of
+                            // a visible slot op.
+                            crate::fast_hash::FastSet::default()
+                        } else {
+                            crate::ir::parameter_roots::borrowed_parameter_roots(function)
+                        }
+                    })
+                    .contains(&slot))
         {
             // The unchanged parameter or its caller still owns the payload at this release.
             // Keep the instruction's full effects; only the caller-visible summary is narrower.

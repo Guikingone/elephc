@@ -19,14 +19,19 @@ use super::rules::{rules, Rule};
 use super::zone;
 
 /// Cursor over one matched token, with C-string semantics (a NUL ends the text).
-struct Ptr {
+pub(super) struct Ptr {
     b: Vec<u8>,
-    p: usize,
+    pub(super) p: usize,
 }
 
 impl Ptr {
+    /// A cursor at the start of `text`.
+    pub(super) fn new(text: &[u8]) -> Ptr {
+        Ptr { b: text.to_vec(), p: 0 }
+    }
+
     /// Current byte, `0` at the end or at an embedded NUL.
-    fn ch(&self) -> u8 {
+    pub(super) fn ch(&self) -> u8 {
         self.at(0)
     }
 
@@ -42,7 +47,7 @@ impl Ptr {
     }
 
     /// Advances one byte.
-    fn inc(&mut self) {
+    pub(super) fn inc(&mut self) {
         self.p += 1;
     }
 
@@ -81,7 +86,7 @@ fn strtol_digits(b: &[u8]) -> i64 {
 
 /// Relative unit categories of `timelib_relunit_lookup`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Unit {
+pub(super) enum Unit {
     Micro,
     Second,
     Minute,
@@ -181,13 +186,13 @@ pub(crate) struct Scanned {
 }
 
 /// Scanner state (the C `Scanner`).
-struct Scanner<'a> {
+pub(super) struct Scanner<'a> {
     inp: &'a [u8],
     cur: usize,
-    tok: usize,
-    time: Time,
-    errors: Vec<Message>,
-    warnings: Vec<Message>,
+    pub(super) tok: usize,
+    pub(super) time: Time,
+    pub(super) errors: Vec<Message>,
+    pub(super) warnings: Vec<Message>,
 }
 
 /// Which part of the day a relative unit may reset (`TIMELIB_TIME_PART_*`).
@@ -201,6 +206,27 @@ enum Keep {
 type Flow = Option<()>;
 
 impl<'a> Scanner<'a> {
+    /// A scanner over `input` with nothing parsed yet.
+    pub(super) fn new(input: &'a [u8]) -> Scanner<'a> {
+        Scanner {
+            inp: input,
+            cur: 0,
+            tok: 0,
+            time: Time::unset(),
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Hands over what was parsed.
+    pub(super) fn finish(self) -> Scanned {
+        Scanned {
+            time: self.time,
+            errors: self.errors,
+            warnings: self.warnings,
+        }
+    }
+
     /// Byte of the input at `p`, `0` past the end.
     fn byte(&self, p: usize) -> u8 {
         self.inp.get(p).copied().unwrap_or(0)
@@ -300,7 +326,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// `timelib_get_nr_ex`: next digit run of at most `max` digits.
-    fn get_nr_ex(&mut self, p: &mut Ptr, max: usize) -> (i64, usize) {
+    pub(super) fn get_nr_ex(&mut self, p: &mut Ptr, max: usize) -> (i64, usize) {
         while !p.ch().is_ascii_digit() {
             if p.ch() == 0 {
                 return (UNSET, 0);
@@ -317,12 +343,12 @@ impl<'a> Scanner<'a> {
     }
 
     /// `timelib_get_nr`.
-    fn get_nr(&mut self, p: &mut Ptr, max: usize) -> i64 {
+    pub(super) fn get_nr(&mut self, p: &mut Ptr, max: usize) -> i64 {
         self.get_nr_ex(p, max).0
     }
 
     /// `timelib_skip_day_suffix`.
-    fn skip_day_suffix(&mut self, p: &mut Ptr) {
+    pub(super) fn skip_day_suffix(&mut self, p: &mut Ptr) {
         if p.ch().is_ascii_whitespace() {
             return;
         }
@@ -374,7 +400,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// `timelib_get_signed_nr`: signed number of at most `max` digits (errors recorded).
-    fn get_signed_nr(&mut self, p: &mut Ptr, max: usize) -> i64 {
+    pub(super) fn get_signed_nr(&mut self, p: &mut Ptr, max: usize) -> i64 {
         while !p.ch().is_ascii_digit() && p.ch() != b'+' && p.ch() != b'-' {
             if p.ch() == 0 {
                 self.add_error("Found unexpected data");
@@ -429,7 +455,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// `timelib_lookup_month`.
-    fn lookup_month(&mut self, p: &mut Ptr) -> i64 {
+    pub(super) fn lookup_month(&mut self, p: &mut Ptr) -> i64 {
         let begin = p.p;
         while p.ch().is_ascii_alphabetic() {
             p.inc();
@@ -446,7 +472,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// `timelib_eat_spaces`: blanks, NBSP and NNBSP.
-    fn eat_spaces(&mut self, p: &mut Ptr) {
+    pub(super) fn eat_spaces(&mut self, p: &mut Ptr) {
         loop {
             if p.ch() == b' ' || p.ch() == b'\t' {
                 p.inc();
@@ -465,7 +491,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// `timelib_lookup_relunit`: reads the unit word and resolves it.
-    fn lookup_relunit(&mut self, p: &mut Ptr) -> Option<(Unit, i64)> {
+    pub(super) fn lookup_relunit(&mut self, p: &mut Ptr) -> Option<(Unit, i64)> {
         let begin = p.p;
         while !matches!(
             p.ch(),
@@ -596,7 +622,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// `timelib_parse_zone`: returns `(z, tz_not_found)` and updates the zone fields of the time.
-    fn parse_zone(&mut self, p: &mut Ptr) -> (i64, bool) {
+    pub(super) fn parse_zone(&mut self, p: &mut Ptr) -> (i64, bool) {
         let mut paren_count = 0;
         while matches!(p.ch(), b' ' | b'\t' | b'(') {
             if p.ch() == b'(' {
@@ -664,7 +690,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// `TIMELIB_PROCESS_YEAR`: two-digit year pivot.
-    fn process_year(y: &mut i64, len: usize) {
+    pub(super) fn process_year(y: &mut i64, len: usize) {
         if *y == UNSET || len >= 4 {
             return;
         }
@@ -1146,14 +1172,7 @@ impl<'a> Scanner<'a> {
 
 /// Scans `input` (already trimmed, non-empty) into a `Time` plus its messages.
 pub(crate) fn scan(input: &[u8]) -> Scanned {
-    let mut s = Scanner {
-        inp: input,
-        cur: 0,
-        tok: 0,
-        time: Time::unset(),
-        errors: Vec::new(),
-        warnings: Vec::new(),
-    };
+    let mut s = Scanner::new(input);
     let table = rules();
     while s.cur < input.len() {
         s.tok = s.cur;
@@ -1178,9 +1197,5 @@ pub(crate) fn scan(input: &[u8]) -> Scanned {
     if s.time.have_date && !valid_date(s.time.y, s.time.m, s.time.d) {
         s.add_warning("The parsed date was invalid");
     }
-    Scanned {
-        time: s.time,
-        errors: s.errors,
-        warnings: s.warnings,
-    }
+    s.finish()
 }

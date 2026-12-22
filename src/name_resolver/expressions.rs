@@ -1587,6 +1587,17 @@ fn unwrap_call_user_func_array_references(
             }
         }
     }
+    // A callable array or a `"Class::method"` string names a method whose by-reference
+    // parameters are only known to the lowering: the elements keep their `&`, so the descriptor
+    // invoker binds the caller's variable instead of warning about a value.
+    let names_a_method = match &callback.kind {
+        ExprKind::ArrayLiteral(_) | ExprKind::ArrayLiteralAssoc(_) => true,
+        ExprKind::StringLiteral(raw) => raw.contains("::"),
+        _ => false,
+    };
+    if names_a_method {
+        return None;
+    }
     let array_kind = match &array.kind {
         ExprKind::ArrayLiteral(items) if items.iter().any(has_reference) => {
             ExprKind::ArrayLiteral(items.iter().map(unwrap).collect())

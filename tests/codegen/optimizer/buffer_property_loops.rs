@@ -26,6 +26,20 @@ fn run_property_loop(source: &str, optimized: bool) -> std::process::Output {
     output
 }
 
+/// A failing run's stderr with the temporary fixture directory spelled `DIR`.
+fn normalized_report(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr)
+        .split_inclusive('\n')
+        .map(|line| match line.find("/main.php") {
+            Some(end) => {
+                let start = line[..end].rfind(' ').map_or(0, |space| space + 1);
+                format!("{}DIR{}", &line[..start], &line[end..])
+            }
+            None => line.to_string(),
+        })
+        .collect()
+}
+
 /// The property read and descriptor move together into the taken-only entry block.
 #[test]
 fn test_buffer_property_loop_guarded_resolution_matches_both_modes() {
@@ -67,11 +81,17 @@ $slots->fill($argc);
 "#;
     for optimized in [false, true] {
         let output = run_property_loop(source, optimized);
-        assert!(!output.status.success());
-        // php prints the fatal diagnostic on stdout, after what the script already echoed.
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.starts_with("zero|\nFatal error: Typed property "), "{stdout}");
-        assert!(stdout.contains("must not be accessed before initialization"), "{stdout}");
+        assert_eq!(output.status.code(), Some(255));
+        // `run_property_loop` compiles with `display_errors=stderr`: the report is on stderr and
+        // stdout keeps the program's own output.
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "zero|");
+        assert_eq!(normalized_report(&output), "\
+Fatal error: Uncaught Error: Typed property MissingLoopSlots::$slots must not be accessed before initialization in DIR/main.php:5
+Stack trace:
+#0 DIR/main.php(11): MissingLoopSlots->fill(1)
+#1 {main}
+  thrown in DIR/main.php on line 5
+");
     }
 }
 
@@ -150,11 +170,24 @@ scan($table, $argc);
 "#);
         for optimized in [false, true] {
             let output = run_property_loop(&source, optimized);
-            assert!(!output.status.success());
-            // php prints the fatal diagnostic on stdout, after what the script already echoed.
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(stdout.starts_with("zero|\nFatal error: Typed property "), "{stdout}");
-            assert!(stdout.contains("must not be accessed before initialization"), "{stdout}");
+            assert_eq!(output.status.code(), Some(255));
+            // `run_property_loop` compiles with `display_errors=stderr`: the report is on stderr and
+            // stdout keeps the program's own output.
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "zero|");
+            let accessor = access.contains("->at(");
+            let line = if accessor { 4 } else { 8 };
+            // php lists the accessor's frame. The optimized loop inlines the accessor and drops
+            // that frame (elephc-dyy0), so only the unoptimized build matches php there.
+            let frames = if accessor && !optimized {
+                "#0 DIR/main.php(8): EmptyObjectSlots->at(0)\n#1 DIR/main.php(14): scan(Object(EmptyObjectSlots), 1)\n#2 {main}"
+            } else {
+                "#0 DIR/main.php(14): scan(Object(EmptyObjectSlots), 1)\n#1 {main}"
+            };
+            assert_eq!(normalized_report(&output), format!(
+                "Fatal error: Uncaught Error: Typed property EmptyObjectSlots::$slots must not be \
+                 accessed before initialization in DIR/main.php:{line}\nStack trace:\n{frames}\n  \
+                 thrown in DIR/main.php on line {line}\n"
+            ), "{access} optimized={optimized}");
         }
     }
 }
