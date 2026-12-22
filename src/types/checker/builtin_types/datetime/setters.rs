@@ -63,16 +63,12 @@ pub(super) fn make_set_microsecond(mutable: bool) -> ClassMethod {
 /// `setTime(int $hour, int $minute, int $second = 0, int $microsecond = 0)` — keeps the date,
 /// replaces the time-of-day and sub-second component (PHP 8.4+).
 pub(super) fn make_set_time(mutable: bool) -> ClassMethod {
-    let mut body = vec![
-        Stmt::assign("__y", date_component_int("Y")),
-        Stmt::assign("__mo", date_component_int("n")),
-        Stmt::assign("__d", date_component_int("j")),
-    ];
-    body.extend(result_tail_micro(
-        mktime_call(["hour", "minute", "second", "__mo", "__d", "__y"]),
-        Some(Expr::new(ExprKind::Variable("microsecond".to_string()), dummy())),
+    let var = |name: &str| Expr::new(ExprKind::Variable(name.to_string()), dummy());
+    let body = super::resolve::set_fields(
+        "T",
+        vec![var("hour"), var("minute"), var("second"), var("microsecond")],
         mutable,
-    ));
+    );
     method(
         "setTime",
         vec![
@@ -98,15 +94,8 @@ pub(super) fn make_set_time(mutable: bool) -> ClassMethod {
 
 /// `setDate(int $year, int $month, int $day)` — keeps the time-of-day, replaces the calendar date.
 pub(super) fn make_set_date(mutable: bool) -> ClassMethod {
-    let mut body = vec![
-        Stmt::assign("__h", date_component_int("G")),
-        Stmt::assign("__mi", date_component_int("i")),
-        Stmt::assign("__s", date_component_int("s")),
-    ];
-    body.extend(result_tail(
-        mktime_call(["__h", "__mi", "__s", "month", "day", "year"]),
-        mutable,
-    ));
+    let var = |name: &str| Expr::new(ExprKind::Variable(name.to_string()), dummy());
+    let body = super::resolve::set_fields("D", vec![var("year"), var("month"), var("day")], mutable);
     method(
         "setDate",
         vec![
@@ -370,6 +359,7 @@ fn datetime_shared_methods_unshared(class_name: &str) -> Vec<ClassMethod> {
         datetime_get_offset(),
         datetime_diff_method(),
         datetime_debug_info(),
+        datetime_json_projection(),
         datetime_unserialize(class_name),
     ]
 }

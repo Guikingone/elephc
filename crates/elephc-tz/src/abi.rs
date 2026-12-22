@@ -186,8 +186,8 @@ fn date_resolve_cell() -> &'static LocalKey<RefCell<CString>> {
 /// C ABI: php's `strtotime($input, $base)` over the process default zone.
 ///
 /// Returns `1` and stores the timestamp in `*out` on success, `0` when php would return `false`
-/// (parse error, empty input, or a panic caught at the boundary). `has_base == 0` uses the
-/// current time as the base.
+/// (parse error, empty input, or a panic caught at the boundary). Bit 0 of `flags` says `base`
+/// is given (otherwise the current time is used); bit 1 says the runtime's default zone is UTC.
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes (or be null with `len == 0`) and `out` must be a
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn elephc_strtotime(
     ptr: *const u8,
     len: usize,
     base: i64,
-    has_base: i32,
+    flags: i32,
     out: *mut i64,
 ) -> i32 {
     let input: &[u8] = if ptr.is_null() || len == 0 {
@@ -205,8 +205,8 @@ pub unsafe extern "C" fn elephc_strtotime(
     } else {
         std::slice::from_raw_parts(ptr, len)
     };
-    let base = if has_base != 0 { Some(base) } else { None };
-    match std::panic::catch_unwind(|| crate::strtotime(input, base)) {
+    let base = if flags & 1 != 0 { Some(base) } else { None };
+    match std::panic::catch_unwind(|| crate::timelib::strtotime_known(input, base, flags & 2 != 0)) {
         Ok(Some(ts)) => {
             *out = ts;
             1

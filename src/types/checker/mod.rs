@@ -525,6 +525,9 @@ pub(crate) struct Checker {
     pub trait_property_origins: schema::TraitPropertyOrigins,
     /// Name of the class currently being type-checked (used for `$this` resolution).
     pub current_class: Option<String>,
+    /// `(class, constant)` initializers being typed right now, so a self-referencing
+    /// constant ends the walk instead of recursing until the stack is gone.
+    pub resolving_constants: Vec<(String, String)>,
     /// Name of the current method being type-checked, when inside a class body.
     pub current_method: Option<String>,
     /// Name of the top-level function whose body is currently being type-checked

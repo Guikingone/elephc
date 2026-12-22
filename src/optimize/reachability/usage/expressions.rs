@@ -425,6 +425,10 @@ impl Scanner<'_> {
                 self.usage
                     .wildcard_methods
                     .insert((php_symbol_key("jsonSerialize"), false));
+                // The same encoder asks date objects for their property projection.
+                self.usage
+                    .wildcard_methods
+                    .insert((php_symbol_key("__elephc_json"), false));
             }
             "function_exists" => self.literal_function_or_hazard(first),
             "get_defined_functions" => self.usage.hazards.enumerates_functions = true,
