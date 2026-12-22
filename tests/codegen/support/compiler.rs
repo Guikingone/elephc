@@ -765,8 +765,8 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // (build without the interpreter only), forced as a group because lowering reaches them through a string.
     let resolved = elephc::builtin_callable_prelude::inject_if_used(resolved, target(), &mut prelude_inventory)
         .expect("builtin callable prelude injection failed");
-    let resolved = elephc::sodium_prelude::inject_if_used(resolved, force_sodium, &mut prelude_inventory);
-    let resolved = elephc::password_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`, which injects sodium and password once, above: a second
+    // injection saw the first one's declarations as a use and declared every helper twice.
     let resolved = elephc::parse_ini_prelude::inject_if_used(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: the hash and random gates read the autoloaded program again.
     let resolved = elephc::hash_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
