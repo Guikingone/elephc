@@ -1402,7 +1402,7 @@ echo "end\n";
 /// a branch that never runs reports nothing. Expected output is `php -n` 8.5's.
 #[test]
 fn test_conditional_serializable_class_is_deprecated_when_its_branch_runs() {
-    let out = compile_and_run_capture(r#"<?php
+    let out = compile_and_run_capture_merged(r#"<?php
 echo "a\n";
 if ($argc > 5) { class W implements Serializable { function serialize() { return ""; } function unserialize($d) {} } }
 echo "b\n";
@@ -1411,7 +1411,7 @@ echo "c\n";
 if ($argc > 5) { new W; }
 new X;
 "#);
-    let all = format!("{}{}", out.stdout, out.stderr);
+    let all = out.stdout.clone();
     assert!(!all.contains("Deprecated: W "), "{all}");
     assert_eq!(all.matches("Deprecated: X implements").count(), 1, "{all}");
     let b = out.stdout.find("b\n").expect("b");
