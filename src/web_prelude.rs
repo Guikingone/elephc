@@ -237,7 +237,7 @@ fn uncaught_dispatch(dispatch_handler: bool) -> Vec<Stmt> {
     if !dispatch_handler {
         return vec![fail()];
     }
-    vec![
+    let dispatch = vec![
         s_assign("__elephc_exc_handler", e_call("\\set_exception_handler", vec![e_null()])),
         s_if(
             e_binop(e_var("__elephc_exc_handler"), BinOp::StrictNotEq, e_null()),
@@ -249,7 +249,15 @@ fn uncaught_dispatch(dispatch_handler: bool) -> Vec<Stmt> {
             vec![],
             Some(vec![fail()]),
         ),
-    ]
+    ];
+    // An `exit()` (and a fatal error) unwinds through this catch too. php runs no exception
+    // handler for either: the bridge alone answers it, and the response stands.
+    vec![s_if(
+        e_binop(e_call("\\elephc_web_exit_pending", vec![]), BinOp::NotEq, e_int(0)),
+        vec![fail()],
+        vec![],
+        Some(dispatch),
+    )]
 }
 
 /// What runs once the handler body is done, on the success and the exception path alike: the

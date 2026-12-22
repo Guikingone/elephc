@@ -1553,6 +1553,30 @@ fn pdo_elephcdrainpgsqlnotices() -> MethodBuilder {
         .returns(TypeExpr::Void)
 }
 
+/// `__elephcFetchAttribute` — the connection's live case, NULL and stringify modes, read the way
+/// php-src reads `stmt->dbh`: a fetch never calls a user's `getAttribute()` override, and it does
+/// not pay that method's driver probes for every column of every row.
+fn pdo_elephcfetchattribute() -> MethodBuilder {
+    method("__elephcFetchAttribute")
+        .param("attribute", TypeExpr::Int)
+        .returns(TypeExpr::Int)
+        .body(vec![
+            s_if(
+                e_binop(e_var("attribute"), BinOp::Eq, e_class_const("PDO", "ATTR_CASE")),
+                vec![s_return(e_this_prop("attrCase"))],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(e_var("attribute"), BinOp::Eq, e_class_const("PDO", "ATTR_ORACLE_NULLS")),
+                vec![s_return(e_this_prop("oracleNulls"))],
+                vec![],
+                None,
+            ),
+            s_return(e_cast(CastType::Int, e_this_prop("stringifyFetches"))),
+        ])
+}
+
 /// `getAttribute` — lifted out of `decl_class_pdo` so it builds in its own stack frame.
 fn pdo_getattribute() -> MethodBuilder {
     method("getAttribute")
@@ -3064,7 +3088,7 @@ fn pdostatement_currentstringifyfetches() -> MethodBuilder {
             s_if(
                 e_binop(e_this_prop("owner"), BinOp::StrictNotEq, e_null()),
                 vec![
-                    s_return(e_cast(CastType::Bool, e_method_call(e_this_prop("owner"), "getAttribute", vec![e_class_const("PDO", "ATTR_STRINGIFY_FETCHES")]))),
+                    s_return(e_cast(CastType::Bool, e_method_call(e_this_prop("owner"), "__elephcFetchAttribute", vec![e_class_const("PDO", "ATTR_STRINGIFY_FETCHES")]))),
                 ],
                 vec![],
                 None,
@@ -3082,7 +3106,7 @@ fn pdostatement_currentattrcase() -> MethodBuilder {
             s_if(
                 e_binop(e_this_prop("owner"), BinOp::StrictNotEq, e_null()),
                 vec![
-                    s_return(e_cast(CastType::Int, e_method_call(e_this_prop("owner"), "getAttribute", vec![e_class_const("PDO", "ATTR_CASE")]))),
+                    s_return(e_cast(CastType::Int, e_method_call(e_this_prop("owner"), "__elephcFetchAttribute", vec![e_class_const("PDO", "ATTR_CASE")]))),
                 ],
                 vec![],
                 None,
@@ -3100,7 +3124,7 @@ fn pdostatement_currentoraclenulls() -> MethodBuilder {
             s_if(
                 e_binop(e_this_prop("owner"), BinOp::StrictNotEq, e_null()),
                 vec![
-                    s_return(e_cast(CastType::Int, e_method_call(e_this_prop("owner"), "getAttribute", vec![e_class_const("PDO", "ATTR_ORACLE_NULLS")]))),
+                    s_return(e_cast(CastType::Int, e_method_call(e_this_prop("owner"), "__elephcFetchAttribute", vec![e_class_const("PDO", "ATTR_ORACLE_NULLS")]))),
                 ],
                 vec![],
                 None,
@@ -11275,6 +11299,7 @@ fn decl_class_pdo(php_version: PhpVersion, drivers: OptionalDrivers) -> Stmt {
         .method(pdo_validatestatementclassconfig())
         .method(pdo_setattribute())
         .method(pdo_elephcdrainpgsqlnotices())
+        .method(pdo_elephcfetchattribute())
         .method(pdo_getattribute())
         .method(pdo_exec())
         .method(
