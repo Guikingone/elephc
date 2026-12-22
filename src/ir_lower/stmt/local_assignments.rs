@@ -612,10 +612,15 @@ pub(in crate::ir_lower) fn lower_ref_assign(ctx: &mut LoweringContext<'_, '_>, t
         return;
     }
     match &source.kind {
+        // A superglobal, or a top-level variable in global storage, has no frame cell: the alias
+        // takes the symbol's own persistent cell.
         ExprKind::Variable(source_name)
-            if crate::superglobals::is_superglobal(source_name)
+            if (crate::superglobals::is_superglobal(source_name)
+                || (ctx.in_main && ctx.local_uses_global_storage(source_name)))
                 && target != source_name
-                && !crate::superglobals::is_superglobal(target) =>
+                && !crate::superglobals::is_superglobal(target)
+                && (crate::superglobals::is_superglobal(source_name)
+                    || !ctx.local_uses_global_storage(target)) =>
         {
             ctx.bind_superglobal_ref_alias(target, source_name, Some(span));
         }

@@ -651,10 +651,8 @@ fn place_suffix_follows(tokens: &[SpannedToken], index: usize) -> bool {
 }
 
 /// The operand standing for `$GLOBALS` in `array_key_exists('<name>', $GLOBALS)` (psysh's
-/// `Shell::isIncluded()` asks for `_composer_autoload_path`): `isset($GLOBALS['<name>']) ?
+/// `Shell::isIncluded()` asks for `_composer_autoload_path`): `<the global was created> ?
 /// ['<name>' => true] : []`, whose key answers the call. `pos` is just past `$GLOBALS`.
-///
-/// php also answers true for a global holding null, which this reads as absent.
 fn globals_key_exists_operand(tokens: &[SpannedToken], pos: usize, span: Span) -> Option<Expr> {
     let token = |offset: usize| tokens.get(pos.checked_sub(offset)?).map(|(token, _)| token);
     if !matches!(tokens.get(pos).map(|(token, _)| token), Some(Token::RParen))
@@ -670,13 +668,7 @@ fn globals_key_exists_operand(tokens: &[SpannedToken], pos: usize, span: Span) -
     if !crate::syntax::globals_array::is_php_variable_name(key) {
         return None;
     }
-    let isset = Expr::new(
-        ExprKind::FunctionCall {
-            name: crate::syntax::names::Name::unqualified("isset"),
-            args: vec![Expr::new(ExprKind::Variable(crate::syntax::globals_array::alias_name(key)), span)],
-        },
-        span,
-    );
+    let written = crate::syntax::globals_array::written_call(key, span);
     let present = Expr::new(
         ExprKind::ArrayLiteralAssoc(vec![(
             Expr::new(ExprKind::StringLiteral(key.clone()), span),
@@ -686,7 +678,7 @@ fn globals_key_exists_operand(tokens: &[SpannedToken], pos: usize, span: Span) -
     );
     Some(Expr::new(
         ExprKind::Ternary {
-            condition: Box::new(isset),
+            condition: Box::new(written),
             then_expr: Box::new(present),
             else_expr: Box::new(Expr::new(ExprKind::ArrayLiteral(Vec::new()), span)),
         },
