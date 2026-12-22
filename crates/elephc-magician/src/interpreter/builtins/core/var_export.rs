@@ -103,7 +103,7 @@ fn eval_var_export_append(
         }
         EVAL_TAG_FLOAT => {
             let bits = values.raw_value_word(value)?;
-            output.extend_from_slice(eval_var_export_float(f64::from_bits(bits)).as_bytes());
+            output.extend_from_slice(eval_var_export_float_live(f64::from_bits(bits), values).as_bytes());
         }
         EVAL_TAG_BOOL => {
             output.extend_from_slice(if values.truthy(value)? { b"true" } else { b"false" });
@@ -291,13 +291,28 @@ fn eval_var_export_append_escaped(bytes: &[u8], output: &mut Vec<u8>) {
     }
 }
 
+/// Renders one float the way `var_export()` does at the live `serialize_precision`: the
+/// `var_dump` text plus `.0` on an integral spelling; `INF`, `-INF` and `NAN` are cut to
+/// `max(serialize_precision, 1)` characters.
+fn eval_var_export_float_live(value: f64, values: &mut impl RuntimeValueOps) -> String {
+    let mut text = values.float_repr(value, 0);
+    if value.is_finite() {
+        if !text.contains('.') && !text.contains('E') {
+            text.push_str(".0");
+        }
+    } else if let Ok(precision) = usize::try_from(values.serialize_precision()) {
+        text.truncate(precision.max(1));
+    }
+    text
+}
+
 /// Renders one float the way `var_export()` does at `serialize_precision = -1`.
 ///
 /// Transcribed from `__elephc_var_export_float` in `src/var_export_prelude.rs`: shortest
 /// round-trip digits, then php's own placement -- scientific when the decimal point would sit
 /// before position -3 or past position 17, and a trailing `.0` whenever the decimal form would
 /// otherwise look like an integer.
-pub(super) fn eval_var_export_float(value: f64) -> String {
+pub(in crate::interpreter) fn eval_var_export_float(value: f64) -> String {
     if value.is_nan() {
         return String::from("NAN");
     }

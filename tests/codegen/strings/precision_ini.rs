@@ -130,3 +130,27 @@ foreach (['-1', '0', '1', '2', '3', '4', '17'] as $precision) {
     );
     assert_eq!(out, include_str!("nonfinite_precision.out"));
 }
+
+/// Interpreted code renders floats at `serialize_precision` like compiled code and php.
+#[test]
+fn test_eval_serializers_follow_serialize_precision() {
+    let out = compile_and_run(
+        r#"<?php
+$code = <<<'PHP'
+foreach (['-1', '0', '3', '17'] as $precision) {
+    ini_set('serialize_precision', $precision);
+    foreach ([1/3, -0.0, 5.0, 1.0E+25, 1.5E-7] as $v) {
+        echo json_encode($v), " ", serialize($v), " ", var_export($v, true), " ";
+        var_dump($v);
+    }
+    echo serialize([INF, NAN]), " ", var_export(-INF, true), " ", var_export(NAN, true), " ";
+    var_dump(INF);
+}
+ini_restore('serialize_precision');
+echo json_encode(1/3), "\n";
+PHP;
+eval($argc > 0 ? $code : '');
+"#,
+    );
+    assert_eq!(out, include_str!("eval_serialize_precision.out"));
+}

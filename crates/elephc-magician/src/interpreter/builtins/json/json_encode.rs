@@ -218,7 +218,9 @@ fn eval_json_encode_append_float(
         output.push(b'0');
         return Ok(());
     }
-    let bytes = if float == 0.0 && float.is_sign_negative() { b"-0".to_vec() } else { values.string_bytes(value)? };
+    // `serialize_precision`, not the string conversion's `precision`; JSON spells the
+    // exponent `e`.
+    let bytes = values.float_repr(float, b'e').into_bytes();
     output.extend_from_slice(&bytes);
     if flags & EVAL_JSON_PRESERVE_ZERO_FRACTION != 0
         && !bytes.iter().any(|byte| matches!(*byte, b'.' | b'e' | b'E'))
