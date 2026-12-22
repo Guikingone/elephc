@@ -40,10 +40,12 @@ pub(crate) struct Parsed {
 pub(crate) fn parse(input: &[u8]) -> Parsed {
     let mut start = 0;
     let mut end = input.len();
-    while start < end && is_space(input[start]) {
+    // Like timelib, the trimming always leaves one character: only the empty string is
+    // "Empty string", an all-blank one parses to nothing.
+    while start + 1 < end && is_space(input[start]) {
         start += 1;
     }
-    while end > start && is_space(input[end - 1]) {
+    while end > start + 1 && is_space(input[end - 1]) {
         end -= 1;
     }
     let trimmed = &input[start..end];

@@ -272,6 +272,15 @@ mod tests {
         }
     }
 
+    /// Blank input is accepted like "now"; only the empty string fails, and only for `modify()`
+    /// (the constructor reads it as "now").
+    #[test]
+    fn blank_input_parses_and_empty_modify_fails() {
+        for request in [&b"C\x010\x010\x010\x01UTC\x01 \t"[..], b"M\x011\x015\x010\x01UTC\x01 "] {
+            assert_eq!(fields(answer_request(request))[0], "1");
+        }
+    }
+
     /// The end-of-parse warnings sit one past the terminating NUL, as in timelib.
     #[test]
     fn end_of_parse_warnings_are_positioned_past_the_input() {

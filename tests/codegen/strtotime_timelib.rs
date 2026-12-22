@@ -209,6 +209,8 @@ fn test_programs_without_date_parsing_do_not_link_the_tz_bridge() {
         assert!(
             !asm
                 .lines()
+                // Strip the assembler comment of either syntax before looking for the symbol.
+                .map(|l| l.split([';', '#']).next().unwrap_or(""))
                 .map(|l| l.split("//").next().unwrap_or(""))
                 .any(|l| l.contains("elephc_strtotime") && !l.contains("_fn")),
             "bridge symbol referenced without date parsing"
