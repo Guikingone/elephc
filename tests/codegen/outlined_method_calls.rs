@@ -466,3 +466,30 @@ fn test_class_table_dispatch_reaches_a_table_past_one_mebibyte_of_arms() {
     source.push_str("$k = \"K\" . ($argc + 6); echo pick(new $k, $argc), \"\\n\";\n");
     assert_eq!(compile_and_run(&source), "657\n");
 }
+
+/// A method name declared by reference on one class and by value on another keeps the caller's
+/// array writable through an untyped receiver, while a name no class binds by reference (called
+/// positionally and with named arguments) leaves the argument alone. This pins the checker's
+/// memoized per-position by-reference flags.
+#[test]
+fn test_untyped_receiver_by_ref_positions_follow_every_class_of_the_method_name() {
+    let out = compile_and_run(
+        r#"<?php
+class Appender { public function touch(array &$items, int $n): void { $items[] = "a" . $n; } }
+class Reader { public function touch(array $items, int $n): void { $items[] = "r" . $n; echo count($items), "\n"; } }
+class Plain { public function peek(array $items, int $n): void { echo count($items) + $n, "\n"; } }
+function run(mixed $o, mixed $p): void {
+    $list = [1, 2];
+    $o->touch($list, 3);
+    echo implode(",", $list), "\n";
+    $other = [5];
+    $p->peek($other, 1);
+    $p->peek(n: 2, items: $other);
+    echo implode(",", $other), "\n";
+}
+run($argc > 5 ? new Reader() : new Appender(), new Plain());
+run($argc > 5 ? new Appender() : new Reader(), new Plain());
+"#,
+    );
+    assert_eq!(out, "1,2,a3\n2\n3\n5\n3\n1,2\n2\n3\n5\n");
+}
