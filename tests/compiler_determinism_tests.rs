@@ -248,3 +248,50 @@ fn scoped_callable_helpers_emit_identical_assembly_across_processes() {
     let outputs = emit_asm_repeatedly("scoped_callables", &source, 3);
     assert_all_identical("scoped_callables", &outputs);
 }
+
+/// A build that finds a refused class file by checking it (cold deferral memo) must emit the same
+/// bytes as a later build that knows it from the memo (`src/autoload/deferral_memo.rs`).
+///
+/// Regression: the refused check round minted synthetic source lines and kept them, so every
+/// node the cold build synthesized afterwards had another line number than in the warm build, and
+/// the literal pool and the `@src` comments followed those lines.
+#[test]
+fn deferred_class_file_cold_and_warm_memo_emit_identical_assembly() {
+    let dir = std::env::temp_dir().join(format!(
+        "elephc_determinism_memo_{}_{}",
+        std::process::id(),
+        unique_test_id()
+    ));
+    fs::create_dir_all(dir.join("src")).expect("failed to create the memo fixture directory");
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#)
+        .expect("failed to write composer.json");
+    // A push onto an `int` property is refused, so the file is handed to the autoloader.
+    fs::write(
+        dir.join("src/Adapter.php"),
+        "<?php\nnamespace App;\nclass Adapter {\n    private int $n = 5;\n    public function run(): int { $this->n[] = 3; return 1; }\n}\n",
+    )
+    .expect("failed to write the refused class");
+    let php_path = dir.join("main.php");
+    fs::write(
+        &php_path,
+        r#"<?php
+spl_autoload_register(function (string $c): void { $f = __DIR__ . '/src/' . substr($c, 4) . '.php'; if (is_file($f)) { require $f; } });
+$known = [App\Adapter::class => 'adapter'];
+function fmt(string $s, int ...$n): string { return sprintf($s, ...$n); }
+$d = new DateTimeImmutable('2020-01-02 03:04:05', new DateTimeZone('UTC'));
+echo $d->format('Y-m-d'), "|", $d->modify('+1 day')->format('D'), "|", fmt("%d-%d", 1, 2), "|";
+echo implode(",", array_map(fn($x) => str_repeat("ab", $x), [1, 2])), "|", count($known), "\n";
+"#,
+    )
+    .expect("failed to write main.php");
+    let cache_root = dir.join("cache-root");
+    let outputs: Vec<String> = (0..2)
+        .map(|run| emit_asm_once(&dir, &cache_root, &php_path, run, "deferral memo"))
+        .collect();
+    let memos = fs::read_dir(cache_root.join("elephc/deferrals"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(memos > 0, "the fixture deferred no file, so no memo was exercised");
+    assert_all_identical("deferral memo", &outputs);
+}

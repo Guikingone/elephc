@@ -2091,7 +2091,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                 crate::generics::monomorphize_recovering(
                 std::mem::take(&mut ast),
                 |program, bounds| {
-                    types::check_with_target_and_options(program, target, check_options, bounds)
+                    // A refused check is thrown away whole (it only borrowed the program), so the
+                    // synthetic lines it minted are handed back: a build that finds a refused file
+                    // by checking then numbers like one that knew it from the deferral memo.
+                    let lines = Span::synthetic_lines_checkpoint();
+                    let checked =
+                        types::check_with_target_and_options(program, target, check_options, bounds);
+                    if checked.is_err() {
+                        Span::restore_synthetic_lines(lines);
+                    }
+                    checked
                 },
             )} {
                 Ok((checked, mut result)) => {
