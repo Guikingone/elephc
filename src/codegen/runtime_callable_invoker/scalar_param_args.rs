@@ -487,8 +487,9 @@ fn emit_numeric(
     abi::emit_jump(emitter, accept);
 }
 
-/// Emits the `string`/`bool` checks: any scalar (and a `Stringable` for `string`) when
-/// coercive, exactly the declared tag when strict.
+/// Emits the `string`/`bool` and scalar-union checks: any scalar (and a `Stringable` for a
+/// declaration with `string`) when coercive, exactly a declared tag when strict. A union with
+/// `null` among its members takes `null` in both modes.
 fn emit_string_or_bool(
     emitter: &mut Emitter,
     data: &mut DataSection,
@@ -499,10 +500,18 @@ fn emit_string_or_bool(
     refuse: &str,
 ) {
     let result = abi::int_result_reg(emitter);
-    let string = parameter.declared == PhpType::Str;
+    let members = match &parameter.declared {
+        PhpType::Union(members) => members.clone(),
+        declared => vec![declared.clone()],
+    };
+    let string = members.contains(&PhpType::Str);
+    let nullable = members.contains(&PhpType::Void);
     // -- coercive: every scalar binds --
     abi::emit_load_temporary_stack_slot(emitter, result, 0);
     abi::emit_call_label(emitter, "__rt_mixed_unbox");
+    if nullable {
+        branch_tag(emitter, 8, accept);
+    }
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction("cmp x0, #3");                                  // tags 0..3 are int, string, float and bool
@@ -546,20 +555,24 @@ fn emit_string_or_bool(
         }
     }
     abi::emit_jump(emitter, refuse);
-    // -- strict: exactly the declared scalar --
-    let tag = if string { 1 } else { 3 };
+    // -- strict: exactly a declared scalar --
     emitter.label(strict);
     abi::emit_load_temporary_stack_slot(emitter, result, 0);
     abi::emit_call_label(emitter, "__rt_mixed_unbox");
-    match emitter.target.arch {
-        Arch::AArch64 => {
-            emitter.instruction(&format!("cmp x0, #{tag}"));                    // strict mode accepts only the declared scalar tag
-            emitter.instruction(&format!("b.eq {accept}"));                     // the exact scalar binds
-        }
-        Arch::X86_64 => {
-            emitter.instruction(&format!("cmp rax, {tag}"));                    // strict mode accepts only the declared scalar tag
-            emitter.instruction(&format!("je {accept}"));                       // the exact scalar binds
-        }
+    for member in &members {
+        let tag = match member {
+            PhpType::Int => 0,
+            PhpType::Str => 1,
+            PhpType::Float => 2,
+            PhpType::Bool | PhpType::False => 3,
+            PhpType::Void => 8,
+            _ => continue,
+        };
+        branch_tag(emitter, tag, accept);
+    }
+    // php widens an int to a declared float even under strict_types.
+    if members.len() > 1 && members.contains(&PhpType::Float) && !members.contains(&PhpType::Int) {
+        branch_tag(emitter, 0, accept);
     }
     abi::emit_jump(emitter, refuse);
 }
