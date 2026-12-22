@@ -204,3 +204,21 @@ var_dump($b);
         "object(stdClass)#1 (1) {\n  [\"p\"]=>\n  &NULL\n}\narray(2) {\n  [0]=>\n  &int(1)\n  [1]=>\n  int(2)\n}\nobject(B)#2 (1) {\n  [\"q\"]=>\n  &int(7)\n}\n"
     );
 }
+
+/// A builtin string argument read from a `mixed` global stays in the global: the argument check
+/// releases only what it was handed, never the storage it read.
+#[test]
+fn test_string_builtins_do_not_free_the_mixed_global_they_read() {
+    let out = compile_and_run(r#"<?php
+$p = str_repeat("abcdefgh", 4);
+if ($argc > 100) { $p = 1; }
+function show(): void { global $p; echo bin2hex($p), "|", strlen($p), "|", $p, "\n"; }
+show();
+show();
+echo bin2hex($p), "|", bin2hex($p), "\n";
+"#);
+    let text = "abcdefgh".repeat(4);
+    let hex = "6162636465666768".repeat(4);
+    let line = format!("{hex}|32|{text}\n");
+    assert_eq!(out, format!("{line}{line}{hex}|{hex}\n"));
+}

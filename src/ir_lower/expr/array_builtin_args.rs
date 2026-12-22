@@ -181,9 +181,17 @@ pub(super) fn guard_ord_empty_string(
             ctx.builder.terminate(Terminator::Br { target: done, args: Vec::new() });
             ctx.builder.position_at_end(done);
             ctx.restore_initialized_slots(initialized);
-            crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
+            release_if_temporary(ctx, value, arg.span);
         }
         _ => {}
+    }
+}
+
+/// Releases a guarded argument only when the guard was handed its owner: a read of a variable,
+/// property or global is a borrow, and releasing it frees the storage it was read from.
+fn release_if_temporary(ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, span: Span) {
+    if ctx.value_is_owning_temporary(value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
     }
 }
 
@@ -214,7 +222,7 @@ fn emit_string_arg_guard(
     let data = ctx.intern_string(&message);
     ctx.emit_void(Op::Warn, Vec::new(), Some(Immediate::Data(data)),
         Op::Warn.default_effects(), Some(span));
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release_if_temporary(ctx, value, span);
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(typed_block);
     ctx.restore_initialized_slots(initialized.clone());
@@ -228,11 +236,11 @@ fn emit_string_arg_guard(
     });
     ctx.builder.position_at_end(clean_block);
     ctx.restore_initialized_slots(initialized.clone());
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release_if_temporary(ctx, value, span);
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(array_block);
     ctx.restore_initialized_slots(initialized.clone());
-    crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    release_if_temporary(ctx, value, span);
     let exception = super::lower_expr(ctx, &Expr::new(
         ExprKind::NewObject {
             class_name: Name::unqualified("TypeError"),
