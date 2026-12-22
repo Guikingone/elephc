@@ -232,6 +232,12 @@ pub(super) fn lower_function_call(ctx: &mut LoweringContext<'_, '_>, name: &Name
         crate::ir_lower::ownership::release_if_owned(ctx, name_value, Some(expr.span));
         return pending;
     }
+    // `array_key_exists('<name>', $GLOBALS)`: the written marker, so a null global is present.
+    if name.as_str().trim_start_matches('\\') == crate::globals_array::WRITTEN_FUNCTION {
+        if let Some(ExprKind::StringLiteral(global)) = args.first().map(|arg| &arg.kind) {
+            return ctx.global_written(global, expr.span);
+        }
+    }
     // An int-keyed hash read positionally (`...$a`, `vsprintf($f, $a)`) passes its values.
     let rewritten = super::int_keyed_hash_adapters::rewrite_function_call_args(ctx, name.as_str(), args);
     let args = rewritten.as_deref().unwrap_or(args);
