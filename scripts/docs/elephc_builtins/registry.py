@@ -381,6 +381,7 @@ PARAM_TYPES: Dict[str, List[Optional[ParamSpec]]] = {
     '__elephc_last_error_int': [('int', 'field')],
     '__elephc_last_error_str': [('int', 'field')],
     '__elephc_mktime_raw': ['int', 'int', 'int', 'int', 'int', 'int'],
+    '__elephc_date_resolve': ['string'],
     '__elephc_strtotime_raw': ['string', 'int'],
     'abs': ['int'],
     'acos': ['float'],
@@ -1094,6 +1095,10 @@ INTERNAL_NOTES: Dict[str, List[str]] = {
     "__elephc_gmmktime_raw": [
         "Internal helper used by the gmmktime() builtin.",
         "Bypasses timezone handling and calls the runtime gmmktime helper directly.",
+    ],
+    "__elephc_date_resolve": [
+        "Internal helper used by the DateTime constructor and modify().",
+        "Takes one request record and returns the resolved timestamp, zone, warnings, errors and PHP's exception message.",
     ],
     "__elephc_strtotime_raw": [
         "Internal helper used by the strtotime() builtin.",

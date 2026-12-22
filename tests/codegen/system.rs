@@ -449,7 +449,8 @@ echo (strtotime("2024/06/15") === false ? "F" : "x") . ",";
 echo (strtotime("2024-0x-15") === false ? "F" : "x");
 "#,
     );
-    assert_eq!(out, "F,F,F,F,F,F");
+    // php -n: a trailing military zone letter (`12:30x`), `2024/06/15` and `2024-0x-15` all parse.
+    assert_eq!(out, "F,F,x,F,x,x");
 }
 
 /// Verifies the strtotime() failure value is `false`, not `-1`: a failed parse echoes as the
@@ -1140,33 +1141,28 @@ if ($diff >= 3590 && $diff <= 3610) echo "ok";
     assert_eq!(out, "ok");
 }
 
-/// Verifies `strtotime("a day ago")` produces a timestamp roughly 86400 seconds behind now
-/// (allowing ±~1 hour for DST; range 82700–90100).
+/// PHP does not read `a`/`an` as a count: `"a day ago"` is the military zone `A` (UTC+1) followed by
+/// `day ago`, so against a base it lands one hour behind it (`php -n`: 1699996400).
 #[test]
 fn test_strtotime_offset_article_day_ago() {
     let out = compile_and_run(
         r#"<?php
-$now = time();
-$ts = strtotime("a day ago");
-$diff = $now - $ts;
-if ($diff >= 86400 - 3700 && $diff <= 86400 + 3700) echo "ok";
+date_default_timezone_set('UTC');
+echo strtotime("a day ago", 1700000000);
 "#,
     );
-    assert_eq!(out, "ok");
+    assert_eq!(out, "1699996400");
 }
 
-/// Verifies `strtotime("an hour")` (article form) is equivalent to "+1 hour".
+/// PHP rejects `"an hour"` (no article syntax exists in timelib); it answers `false`.
 #[test]
 fn test_strtotime_offset_article_an_hour() {
     let out = compile_and_run(
         r#"<?php
-$now = time();
-$ts = strtotime("an hour");
-$diff = $ts - $now;
-if ($diff >= 3590 && $diff <= 3610) echo "ok";
+var_dump(strtotime("an hour", 1700000000));
 "#,
     );
-    assert_eq!(out, "ok");
+    assert_eq!(out, "bool(false)\n");
 }
 
 /// Verifies `strtotime("+30 seconds")` produces a timestamp roughly 30 seconds ahead of now (±2s tolerance).
@@ -1372,62 +1368,41 @@ echo date("D", $ts);
     assert_eq!(out, "Fri");
 }
 
-/// Regression for #391: the Linux x86_64 weekday-modifier parser must pass
-/// `min(end - weekday_cursor, 16)` to `match_word`, not a fixed 16-byte window.
+/// Regression for #391 (a weekday modifier abbreviated at the very end of the string must not read
+/// past it): `strtotime` now runs php's timelib port on every target, so the runtime entry is a
+/// trampoline into the bridge and the abbreviation cases are checked against php's answers.
 #[test]
-fn test_strtotime_x86_64_weekday_modifier_match_window_is_remaining_capped() {
-    let target = Target::parse("linux-x86_64").expect("valid linux x86_64 target");
-    let runtime_asm = elephc::codegen::generate_runtime_with_features(
-        8_388_608,
-        target,
-        elephc::codegen::RuntimeFeatures::none(),
+fn test_strtotime_trailing_weekday_abbreviation_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+date_default_timezone_set('UTC');
+foreach (['last Fri', 'next Mon', 'this Sun', 'last Fr', 'next M'] as $s) {
+    $r = strtotime($s, 1700000000);
+    echo $s, '=', $r === false ? 'false' : $r, "\n";
+}
+"#,
     );
-    let modifier_block = asm_between_labels(
-        &runtime_asm,
-        "__rt_strtotime_weekdays_entry_linux_x86_64:",
-        "__rt_strtotime_weekdays_direct_linux_x86_64:",
-    );
-
-    assert_asm_contains_ordered(
-        modifier_block,
-        &[
-            "mov QWORD PTR [rsp + 112], rdi",
-            "lea rdi, [rbp - 64]",
-            "mov rcx, r10",
-            "sub rcx, QWORD PTR [rsp + 112]",
-            "mov r8, 16",
-            "cmp rcx, r8",
-            "cmovae rcx, r8",
-            "call __rt_strtotime_match_word_linux_x86_64",
-        ],
-    );
-    assert!(
-        !modifier_block.contains("mov rcx, 16"),
-        "weekday modifier path must not pass a fixed 16-byte window:\n{modifier_block}"
+    assert_eq!(
+        out,
+        "last Fri=1699574400\nnext Mon=1700438400\nthis Sun=1700352000\nlast Fr=false\nnext M=false\n"
     );
 }
 
-/// Returns the assembly slice between two labels, including the start label and
-/// excluding the end label.
-fn asm_between_labels<'a>(asm: &'a str, start_label: &str, end_label: &str) -> &'a str {
-    let start = asm
-        .find(start_label)
-        .unwrap_or_else(|| panic!("missing start label {start_label}"));
-    let tail = &asm[start..];
-    let end = tail
-        .find(end_label)
-        .unwrap_or_else(|| panic!("missing end label {end_label} after {start_label}"));
-    &tail[..end]
-}
-
-/// Asserts that every assembly needle appears in the provided order.
-fn assert_asm_contains_ordered(asm: &str, needles: &[&str]) {
-    let mut cursor = 0;
-    for needle in needles {
-        let relative = asm[cursor..].find(needle).unwrap_or_else(|| {
-            panic!("missing assembly line `{needle}` after byte {cursor}:\n{asm}")
-        });
-        cursor += relative + needle.len();
+/// Both runtime targets emit `__rt_strtotime` as a trampoline through the published bridge slot
+/// instead of a parser, and no target keeps the old parser's data.
+#[test]
+fn test_strtotime_runtime_is_a_bridge_trampoline_on_every_target() {
+    for name in ["linux-x86_64", "linux-aarch64", "macos-aarch64"] {
+        let target = Target::parse(name).expect("valid target");
+        let runtime_asm = elephc::codegen::generate_runtime_with_features(
+            8_388_608,
+            target,
+            elephc::codegen::RuntimeFeatures::none(),
+        );
+        assert!(runtime_asm.contains("__rt_strtotime:"), "{name}: entry label");
+        assert!(runtime_asm.contains("_elephc_strtotime_fn"), "{name}: bridge slot");
+        assert!(!runtime_asm.contains("_strtotime_iso_buf"), "{name}: old parser data");
+        assert!(!runtime_asm.contains("__rt_strtotime_weekdays"), "{name}: old parser code");
     }
 }
 
