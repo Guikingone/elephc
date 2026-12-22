@@ -56,7 +56,6 @@ const ALLOWED_MISALIGNED_CALLS: &[(&str, &str)] = &[
     ("__rt_hash_key_hash", "frameless: calls __rt_hash_bytes, integer-only assembly"),
     ("__rt_hash_key_eq", "frameless: calls __rt_str_eq, integer-only assembly"),
     ("__rt_mixed_is_empty", "frameless: calls __rt_mixed_unbox, integer-only assembly"),
-    ("__rt_ftoa_repr", "frameless: sets the flags and jumps to the shared classification"),
     ("__rt_ftoa_shortest", "frameless: calls __rt_float_window, an integer-only leaf"),
     ("__rt_strbuf_finish_owned", "frameless: calls __rt_strbuf_finish, an integer-only leaf"),
     // The two uncaught-exception helpers deliberately have NO entry here: they live in
