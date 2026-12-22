@@ -81,9 +81,9 @@ fn emit_mixed_array_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cmp x9, x1");                                          // identical array pointers are loosely equal
     emitter.instruction("b.eq __rt_male_true");                                 // PHP $a == $a is true even for a recursive array
     // -- meeting this left array again further down the same path means a cyclic pair --
-    emitter.instruction("ldr x9, [sp, #64]");                                   // the left container this level walks
+    emitter.instruction("ldr x11, [sp, #64]");                                  // the left container (x9/x10 are the guard's scratch)
     emitter.instruction("ldr x12, [sp, #16]");                                  // the recursion depth of this level
-    super::stack_error::emit_guard_enter(emitter, "x9", "x12", "[sp, #192]", "__rt_male");
+    super::stack_error::emit_guard_enter(emitter, "x11", "x12", "[sp, #192]", "__rt_male");
     emitter.instruction("mov x11, #0");                                         // the index/cursor starts at the first entry
     emitter.instruction("str x11, [sp, #48]");                                  // save the initial index/cursor
     emitter.instruction("ldr x9, [sp, #56]");                                   // reload the left container tag

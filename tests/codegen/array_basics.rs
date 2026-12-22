@@ -3294,6 +3294,69 @@ try {
     );
 }
 
+/// A nested array compared with `==` is not a cycle: the walker's cycle test once received the
+/// left container in a register the symbol loads clobber, and reported recursion on plain lists
+/// and hashes two levels deep. Real cycles still raise, and later comparisons are unaffected.
+#[test]
+fn test_nested_loose_equality_is_not_reported_as_recursion() {
+    let out = compile_and_run(
+        r#"<?php
+function lists(mixed $leaf): array { return [1, [2, [3, [4, $leaf]]]]; }
+function hashes(mixed $leaf): array { return ['a' => 1, 'b' => ['c' => 2, 'd' => ['e' => 3, 'f' => ['g' => $leaf]]]]; }
+function mixedshape(mixed $leaf): array { return [[1, 2], ['k' => [[$leaf], [$leaf]]], []]; }
+class Node { public array $items = []; }
+function node(mixed $leaf): Node { $n = new Node; $n->items = [1, [2, [3, $leaf]]]; return $n; }
+for ($i = 0; $i < 3; $i++) {
+    var_dump(lists("x") == lists("x"), lists("x") == lists("y"), lists("x") != lists("x"));
+    var_dump(hashes("x") == hashes("x"), hashes("x") == hashes("y"));
+    var_dump(mixedshape(1) == mixedshape("1"), mixedshape(1) == mixedshape(2));
+    var_dump(node("x") == node("x"), node("x") == node("y"), [node(1)] == [node(1)]);
+}
+var_dump(in_array(lists("x"), [1, lists("y"), lists("x")]), array_search(hashes("x"), ['p' => hashes("y"), 'q' => hashes("x")]));
+$a = [1, [2]]; $a[1][] = &$a; $b = [1, [2]]; $b[1][] = &$b;
+for ($i = 0; $i < 2; $i++) {
+    try { var_dump($a == $b); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+    var_dump(lists("x") == lists("x"), hashes("x") == hashes("y"));
+}
+$h = ['k' => 1]; $h['self'] = &$h; $j = ['k' => 1]; $j['self'] = &$j;
+try { var_dump($h == $j); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+var_dump(hashes("x") == hashes("x"));
+"#,
+    );
+    let pass = concat!(
+        "bool(true)\nbool(false)\nbool(false)\n", "bool(true)\nbool(false)\n",
+        "bool(true)\nbool(false)\n", "bool(true)\nbool(false)\nbool(true)\n",
+    );
+    let cycle = "Nesting level too deep - recursive dependency?\n";
+    let expected = format!(
+        "{}bool(true)\nstring(1) \"q\"\n{}{cycle}bool(true)\n",
+        pass.repeat(3),
+        format!("{cycle}bool(true)\nbool(false)\n").repeat(2),
+    );
+    assert_eq!(out, expected);
+}
+
+/// An exception unwinding through the array walker leaves no remembered container behind: the same
+/// comparison runs again and raises the handler's exception again, not a recursion Error.
+#[test]
+fn test_loose_equality_forgets_its_path_when_an_exception_unwinds() {
+    let out = compile_and_run(
+        r#"<?php
+class Obj {}
+function mk(mixed $leaf): array { return [1, ['a' => [2, [$leaf]]]]; }
+set_error_handler(function (int $no, string $msg): bool { throw new RuntimeException($msg); });
+$l = mk(new Obj); $r = mk(1);
+for ($i = 0; $i < 3; $i++) {
+    try { var_dump($l == $r); } catch (RuntimeException $e) { echo $e->getMessage(), "\n"; }
+}
+restore_error_handler();
+var_dump(mk("x") == mk("x"), $l == $l);
+"#,
+    );
+    let thrown = "Object of class Obj could not be converted to int\n";
+    assert_eq!(out, format!("{}bool(true)\nbool(true)\n", thrown.repeat(3)));
+}
+
 /// Loose and strict equality on recursive arrays and objects follows PHP through boxed `mixed`
 /// parameters too: identical values compare equal while distinct cyclic graphs raise the Error.
 #[test]
