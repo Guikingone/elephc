@@ -270,19 +270,23 @@ fn uncaught_report_text(html: bool) -> Expr {
 }
 
 /// Builds `__elephc_web_application_report_uncaught(\Throwable $e)`: php's "Fatal error: Uncaught"
-/// report as php-fpm shows it, written where `display_errors` says (`1`/`on`/`stdout` into the
-/// response, `stderr` to the error stream, anything else nowhere) and only while `E_ERROR` is
-/// reported. It never throws: the landing that calls it is the handler of last resort.
+/// report as php-fpm shows it, written into the response while `display_errors` is on and `E_ERROR`
+/// is reported. php-fpm sends `stderr` to the response too (only the CLI SAPIs have a separate
+/// error stream there), and reads any other value as C's `atoi`. It never throws: the landing that calls it is the handler of last resort.
 fn report_uncaught_function() -> Stmt {
     use crate::parser::ast::{BinOp, CastType, TypeExpr};
     use crate::synthetic_class::{
-        e_array, e_binop, e_cast, e_const, s_echo, s_try, t_class,
+        e_array, e_binop, e_cast, s_echo, s_try, t_class,
     };
-    let displayed = e_call("in_array", vec![
-        e_var("__elephc_mode"),
-        e_array(["1", "on", "yes", "true", "stdout", "stderr"].iter().map(|mode| e_str(mode)).collect()),
-        e_bool(true),
-    ]);
+    let displayed = e_binop(
+        e_call("in_array", vec![
+            e_var("__elephc_mode"),
+            e_array(["on", "yes", "true", "stdout", "stderr"].iter().map(|mode| e_str(mode)).collect()),
+            e_bool(true),
+        ]),
+        BinOp::Or,
+        e_binop(e_cast(CastType::Int, e_var("__elephc_mode")), BinOp::NotEq, e_int(0)),
+    );
     let reported = e_binop(
         e_binop(e_call("error_reporting", vec![]), BinOp::BitAnd, e_int(1)),
         BinOp::NotEq,
@@ -306,12 +310,7 @@ fn report_uncaught_function() -> Stmt {
                     e_binop(displayed, BinOp::And, reported),
                     vec![
                         s_assign("__elephc_report", uncaught_report_text(crate::codegen_support::web_html_errors_enabled())),
-                        s_if(
-                            e_binop(e_var("__elephc_mode"), BinOp::StrictEq, e_str("stderr")),
-                            vec![s_expr(e_call("fwrite", vec![e_const("STDERR"), e_var("__elephc_report")]))],
-                            vec![],
-                            Some(vec![s_echo(e_var("__elephc_report"))]),
-                        ),
+                        s_echo(e_var("__elephc_report")),
                     ],
                     vec![],
                     None,

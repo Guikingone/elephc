@@ -311,6 +311,39 @@ Elephc\Web\Worker::register(new EvalDefineApplication());
     assert!(after - before < 300_000, "300 requests grew the heap by {} bytes", after - before);
 }
 
+/// `ini_set('serialize_precision', …)` does not outlive its request, and an uncaught report
+/// reaches the response for every `display_errors` spelling php-fpm displays, `stderr` included.
+#[test]
+fn web_application_request_restores_serialize_precision_and_stderr_report() {
+    let dir = make_test_dir("web_app_state_serprec");
+    let source = r#"<?php
+class PrecisionApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/set') { ini_set('serialize_precision', '3'); }
+        if (str_starts_with($request->path, '/throw/')) {
+            ini_set('display_errors', substr($request->path, 7));
+            throw new RuntimeException('boom');
+        }
+        echo json_encode(1/3);
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new PrecisionApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "serprec", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).to_owned();
+    assert_eq!(body("/state").trim(), "0.3333333333333333");
+    assert_eq!(body("/set").trim(), "0.333");
+    assert_eq!(body("/state").trim(), "0.3333333333333333");
+    for mode in ["stderr", "2", "on"] {
+        let report = body(&format!("/throw/{mode}"));
+        assert!(report.contains("Uncaught RuntimeException: boom"), "{mode}: {report}");
+    }
+    assert_eq!(body("/throw/off"), "");
+}
+
 /// A PHP fatal error in a request is answered (status 500, the displayed message in the body
 /// while `display_errors` is on, nothing when it is off) and the worker keeps serving: the
 /// following request is answered, by a fresh worker the master starts after the recycle.
