@@ -36,14 +36,15 @@ pub(crate) fn parse_literal_fragment(fragment: &str, strict_php: bool) -> Option
     crate::goto_lowering::lower_program(program, fragment).ok()
 }
 
-/// The message php's `ParseError` carries for a literal fragment that does not parse, or `None`
-/// when it parses or fails in a way this does not word (a lexical error, a bad `goto`).
+/// The message php's `ParseError` carries for a literal fragment that does not parse and the
+/// fragment line it reports, or `None` when it parses or fails in a way this does not word (a
+/// lexical error, a bad `goto`).
 ///
 /// The parser reports the failing position; the token there is described the way php names it
 /// (`token ";"`, `identifier "x"`, `variable "$x"`, `end of file`). php sometimes appends an
 /// `expecting ...` clause its grammar tables know; this wording does not, so the message of a
 /// fragment php answers with one differs from php's by that tail.
-pub(crate) fn literal_fragment_syntax_error(fragment: &str, strict_php: bool) -> Option<String> {
+pub(crate) fn literal_fragment_syntax_error(fragment: &str, strict_php: bool) -> Option<(String, u32)> {
     let source = format!("<?php {}", fragment);
     let source_id = crate::span::Span::fresh_synthetic_source_id();
     let tokens = crate::lexer::tokenize_with_mode_and_source_id(&source, crate::source::SourceMode::Php, source_id).ok()?;
@@ -51,7 +52,9 @@ pub(crate) fn literal_fragment_syntax_error(fragment: &str, strict_php: bool) ->
     let error = crate::parser::parse_with_mode(&tokens, mode).err()?;
     let line = source.lines().nth((error.span.line as usize).saturating_sub(1))?;
     let rest = line.get((error.span.col as usize).saturating_sub(1)..).unwrap_or("");
-    Some(format!("syntax error, unexpected {}", describe_token(rest)))
+    // The end of the input has no position of its own: php reports the fragment's last line.
+    let error_line = if error.span.line == 0 { source.lines().count() as u32 } else { error.span.line };
+    Some((format!("syntax error, unexpected {}", describe_token(rest)), error_line))
 }
 
 /// Names the token at the start of `rest` as php's parser does in a syntax error.

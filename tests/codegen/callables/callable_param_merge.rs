@@ -258,6 +258,50 @@ eval($code);
     assert!(err.contains("interpreter"), "{err}");
 }
 
+/// A literal `eval()` standing inside a larger expression compiles ahead of time, and runs where
+/// php runs it: after the operands before it, never hoisted out of an operand that might not be evaluated. A
+/// concatenation of literals is a literal source, and a `yield` inside a function the fragment
+/// declares does not keep the fragment on the interpreter (`php -n`).
+#[test]
+fn test_literal_eval_compiles_in_expression_position() {
+    let out = compile_and_run(
+        r#"<?php
+function show($v): string { return "[$v]"; }
+function side(string $s): string { echo "<$s>"; return $s; }
+echo "a" . eval('return 1;') . "b\n";
+echo show(eval('return "arg";')), "\n";
+echo side("first") . eval('echo "in"; return "r";'), "\n";
+echo show(eval('return ' . '"joined";')), "\n";
+echo eval('function inner_gen() { yield 1; yield 2; } $s = 0; foreach (inner_gen() as $v) { $s += $v; } return $s;'), "\n";
+if (eval('return 2;') > 1 && true) { echo "cond\n"; }
+foreach (eval('return [3, 4];') as $n) { echo $n; }
+echo "\n";
+"#,
+    );
+    assert_eq!(out, "a1b\n[arg]\n<first>infirstr\n[joined]\n3\ncond\n34\n");
+}
+
+/// A literal fragment that declares a function or a builtin class a second time compiles, and the
+/// eval ends the program with php's fatal (`php -n`) after what came before it has printed.
+#[test]
+fn test_literal_eval_redeclaration_is_fatal_when_it_runs() {
+    for (source, message) in [
+        (
+            "<?php\nfunction twice(): int { return 1; }\necho \"a\\n\";\neval('function twice(): int { return 2; }');\necho \"no\";\n",
+            "Fatal error: Cannot redeclare function twice()",
+        ),
+        (
+            "<?php\n\necho \"a\\n\";\neval('class SplStack {}');\necho \"no\";\n",
+            "Fatal error: Cannot redeclare class SplStack",
+        ),
+    ] {
+        let out = compile_and_run_capture_raw(source);
+        assert!(!out.success, "{}", out.stdout);
+        assert!(out.stdout.starts_with("a\n") && out.stdout.contains(message), "{} {}", out.stdout, out.stderr);
+        assert!(!out.stdout.ends_with("no"), "{}", out.stdout);
+    }
+}
+
 /// A literal `eval()` that fails when it runs throws at the eval, with php's class and message
 /// (`php -n`: `ParseError: syntax error, unexpected token ";"`), after the code before it has printed; the rest of the program compiles.
 #[test]
@@ -275,6 +319,58 @@ echo "after\n";
 "#,
     );
     assert_eq!(out, "before\nParseError: syntax error, unexpected token \";\"\nafter\n");
+}
+
+/// A throwable raised by a literal fragment names the fragment as its file and counts its line
+/// inside the fragment, and so does the ParseError of a fragment that does not parse (`php -n`).
+#[test]
+fn test_literal_eval_throwables_name_the_fragment_and_its_line() {
+    let out = compile_and_run(
+        r#"<?php
+function where(Throwable $e): string {
+    return basename($e->getFile()) . ":" . $e->getLine() . "|" . $e->getMessage();
+}
+try {
+    eval("\n\nthrow new RuntimeException('boom');");
+} catch (RuntimeException $e) {
+    echo where($e), "\n";
+}
+try {
+    eval("\$a = 1;\nfoo bar;\n");
+} catch (ParseError $e) {
+    echo where($e), "\n";
+}
+try {
+    eval(123);
+} catch (ParseError $e) {
+    echo where($e), "\n";
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "test.php(6) : eval()'d code:3|boom\n\
+         test.php(11) : eval()'d code:2|syntax error, unexpected identifier \"bar\"\n\
+         test.php(16) : eval()'d code:1|syntax error, unexpected end of file\n"
+    );
+}
+
+/// An uncaught `ParseError` or `CompileError` is reported as the compile diagnostic it stands for,
+/// without "Uncaught" or a trace, while a subclass keeps the ordinary report (`php -n`).
+#[test]
+fn test_uncaught_parse_and_compile_errors_are_reported_as_php_does() {
+    for (class, prefix) in [("ParseError", "Parse error"), ("CompileError", "Fatal error")] {
+        let out = compile_and_run_capture_raw(&format!(
+            "<?php\necho \"a\\n\";\nthrow new {class}(\"boom\");\n"
+        ));
+        assert!(!out.success);
+        assert!(
+            out.stdout.starts_with(&format!("a\n\n{prefix}: boom in ")) && out.stdout.ends_with("test.php on line 3\n"),
+            "{}",
+            out.stdout
+        );
+        assert!(!out.stdout.contains("Uncaught"), "{}", out.stdout);
+    }
 }
 
 /// A literal `eval()` that fails when it runs throws at the eval, with php's class and message

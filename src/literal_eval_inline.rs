@@ -24,6 +24,7 @@
 //!   substituted here. Scope constants (`__CLASS__`, `__FUNCTION__`, ...) follow the host's
 //!   lexical position, which the magic-constant pass resolves right after this one.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -31,8 +32,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::magic_constants::walker::{walk_program, Pass};
-use crate::parser::ast::{Expr, ExprKind, MagicConstant, Program, Stmt, StmtKind};
+use crate::parser::ast::{BinOp, Expr, ExprKind, MagicConstant, Program, Stmt, StmtKind};
 use crate::span::Span;
+
+mod hoist;
 
 /// Source identity of every inlined fragment: a diagnostic whose span carries one of these was
 /// raised by the fragment itself, not by the program around it.
@@ -55,6 +58,12 @@ pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileE
     }
     let mut replacements: Vec<(Span, &'static str, String)> = Vec::new();
     for diagnostic in error.flatten() {
+        // A redeclared builtin class is reported without a position: it is the fragment's own
+        // declaration of that name.
+        if let Some((name, span)) = redeclared_builtin_class(program, &ids, &diagnostic.message) {
+            replacements.push((span, "\\CompileError", format!("Cannot redeclare class {name}")));
+            continue;
+        }
         let id = diagnostic.span.source_id();
         if id == 0 || !ids.contains(&id) {
             continue;
@@ -104,6 +113,10 @@ pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileE
 /// fragment runs: its class and message. `given` is the argument count of the failing call, which
 /// an arity diagnostic words (`strlen() expects exactly 1 argument, 0 given`).
 fn php_exception_for(message: &str, given: usize) -> Option<(&'static str, String)> {
+    // php's compile fatal; an uncaught `CompileError` prints the same report.
+    if let Some(function) = message.strip_prefix("Duplicate function declaration: ") {
+        return Some(("\\CompileError", format!("Cannot redeclare function {function}()")));
+    }
     if let Some(class) = message.strip_prefix("Undefined class: ") {
         return Some(("\\Error", format!("Class \"{}\" not found", class.trim_start_matches('\\'))));
     }
@@ -133,16 +146,48 @@ fn php_exception_for(message: &str, given: usize) -> Option<(&'static str, Strin
     None
 }
 
+/// The builtin class a diagnostic says is declared again, with the position of the fragment
+/// statement declaring it.
+fn redeclared_builtin_class(program: &Program, ids: &[u32], message: &str) -> Option<(String, Span)> {
+    let name = message
+        .strip_prefix("Cannot redeclare built-in SPL class: ")
+        .or_else(|| message.strip_prefix("Cannot redeclare built-in class: "))?;
+    let mut found = None;
+    crate::parser::ast::visit::walk_nodes(program, &mut |node| {
+        if let crate::parser::ast::visit::Node::Stmt(stmt) = node {
+            if let StmtKind::ClassDecl { name: declared, .. } = &stmt.kind {
+                if ids.contains(&stmt.span.source_id())
+                    && declared.trim_start_matches('\\').eq_ignore_ascii_case(name)
+                {
+                    found = Some((name.to_string(), stmt.span));
+                }
+            }
+        }
+    });
+    found
+}
+
 /// The statement that throws `class(message)` where an eval that cannot run stood.
 fn throw_stub(class: &str, message: &str, span: Span) -> Stmt {
     use crate::synthetic_class::{e_new_fq, e_str, s_throw};
-    let mut stub = s_throw(e_new_fq(class, vec![e_str(message)]));
+    // The `new` carries the position too: it is what the throwable records as its file and line.
+    let mut thrown = e_new_fq(class, vec![e_str(message)]);
+    thrown.span = span;
+    let mut stub = s_throw(thrown);
     stub.span = span;
     stub
 }
 
 /// Numbers the hidden temporaries that carry a fragment's value.
 static EVAL_TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// The end of the name php gives the code of an `eval`.
+const FRAGMENT_PATH_SUFFIX: &str = ") : eval()'d code";
+
+/// Whether `path` names the code of an inlined literal `eval` rather than a file.
+pub fn is_fragment_path(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(FRAGMENT_PATH_SUFFIX)
+}
 
 /// Inlines every literal `eval` of `program`, a file read from `path`, that can be compiled.
 pub fn apply(program: Program, path: &Path, source: &str) -> Program {
@@ -203,7 +248,7 @@ impl InlineEval {
     /// `arg` was given by its single eligible assignment in the current scope.
     fn eval_source(&self, call: &Expr) -> Option<String> {
         if let Some(source) = literal_eval_source(call) {
-            return Some(source.to_string());
+            return Some(source.into_owned());
         }
         let ExprKind::FunctionCall { name, args } = &call.kind else { return None };
         if !name.as_str().trim_start_matches('\\').eq_ignore_ascii_case("eval") {
@@ -414,16 +459,20 @@ impl Pass for InlineEval {
             StmtKind::Assign { name, value } => (value, Delivery::Assign(name.clone())),
             StmtKind::Return(Some(value)) => (value, Delivery::Return),
             StmtKind::Echo(value) => (value, Delivery::Echo),
-            _ => return stmt,
+            _ => return self.hoisted(stmt),
         };
         let Some(fragment) = self.eval_source(call) else {
-            return stmt;
+            return self.hoisted(stmt);
         };
         let span = stmt.span;
         let Some(body) = self.fragment_body(&fragment, call.span) else {
             // A fragment that does not parse throws ParseError where it runs, as in php.
-            if let Some(message) = crate::eval_aot::literal_fragment_syntax_error(&fragment, crate::strict_php::is_enabled()) {
-                let mut replacement = Stmt::new(StmtKind::Synthetic(vec![throw_stub("\\ParseError", &message, span)]), span);
+            if let Some((message, line)) = crate::eval_aot::literal_fragment_syntax_error(&fragment, crate::strict_php::is_enabled()) {
+                // The ParseError names the fragment and its line, as php's does.
+                let source_id = Span::fresh_synthetic_source_id();
+                Span::register_source_path(source_id, self.fragment_file(call.span));
+                let thrown_at = Span::new_in_source(line, 1, source_id);
+                let mut replacement = Stmt::new(StmtKind::Synthetic(vec![throw_stub("\\ParseError", &message, thrown_at)]), span);
                 replacement.source_mode = stmt.source_mode;
                 replacement.strict_types = stmt.strict_types;
                 return replacement;
@@ -451,26 +500,48 @@ impl Pass for InlineEval {
 }
 
 impl InlineEval {
+    /// Compiles the literal evals standing inside `stmt`'s expression, each moved into a
+    /// temporary ahead of it; returns `stmt` unchanged when there is none to move.
+    fn hoisted(&self, stmt: Stmt) -> Stmt {
+        let compiles = |expr: &Expr| self.eval_source(expr).is_some();
+        let Some(split) = hoist::split_leading_eval(&stmt, &compiles) else {
+            return stmt;
+        };
+        let (span, source_mode, strict_types) = (stmt.span, stmt.source_mode, stmt.strict_types);
+        let split = split.into_iter().map(|part| self.transform_stmt(part)).collect();
+        let mut replacement = Stmt::new(StmtKind::Synthetic(split), span);
+        replacement.source_mode = source_mode;
+        replacement.strict_types = strict_types;
+        replacement
+    }
+
+    /// The name php gives the code of the `eval` called at `call_span`.
+    fn fragment_file(&self, call_span: Span) -> String {
+        format!("{}({}{FRAGMENT_PATH_SUFFIX}", self.file, call_span.line)
+    }
+
     /// Parses `fragment` and returns its statements ready to inline, or `None` when it must stay
     /// a runtime `eval`.
     fn fragment_body(&self, fragment: &str, call_span: Span) -> Option<Program> {
         let program = crate::eval_aot::parse_literal_fragment(fragment, crate::strict_php::is_enabled())?;
+        let file = self.fragment_file(call_span);
         if let Some(first) = program.first() {
             if let Ok(mut ids) = FRAGMENT_IDS.lock() {
                 ids.push(first.span.source_id());
             }
+            // Throwables and diagnostics raised by the fragment's statements name it as php does.
+            Span::register_source_path(first.span.source_id(), file.clone());
         }
-        let file = format!("{}({}) : eval()'d code", self.file, call_span.line);
         let program = crate::magic_constants::substitute_literal_file_constants(
             program,
-            file,
+            file.clone(),
             self.dir.clone(),
         );
         // Literal evals nested in the fragment compile the same way; one that cannot keeps the
         // whole fragment on the interpreter, which names nested evals its own way.
         let program =
-            walk_program(program, &mut InlineEval::new(self.file.clone(), self.dir.clone(), HashSet::new()));
-        let mut scan = FragmentScan { blocked: Cell::new(false) };
+            walk_program(program, &mut InlineEval::new(file, self.dir.clone(), HashSet::new()));
+        let mut scan = FragmentScan { blocked: Cell::new(false), depth: 0 };
         walk_program(program.clone(), &mut scan);
         if scan.blocked.get() {
             return None;
@@ -497,8 +568,9 @@ enum Delivery {
     Echo,
 }
 
-/// Returns the source of `eval('literal')`, the only form this pass compiles.
-fn literal_eval_source(expr: &Expr) -> Option<&str> {
+/// Returns the source of `eval('literal')`, the only form this pass compiles. An integer literal
+/// is the source php makes of it.
+fn literal_eval_source(expr: &Expr) -> Option<Cow<'_, str>> {
     let ExprKind::FunctionCall { name, args } = &expr.kind else {
         return None;
     };
@@ -506,7 +578,20 @@ fn literal_eval_source(expr: &Expr) -> Option<&str> {
         return None;
     }
     match args.as_slice() {
-        [Expr { kind: ExprKind::StringLiteral(source), .. }] => Some(source),
+        [Expr { kind: ExprKind::StringLiteral(source), .. }] => Some(Cow::Borrowed(source)),
+        [Expr { kind: ExprKind::IntLiteral(value), .. }] => Some(Cow::Owned(value.to_string())),
+        [argument] => concatenated_literal(argument).map(Cow::Owned),
+        _ => None,
+    }
+}
+
+/// The value of a `.` chain of string literals.
+fn concatenated_literal(expr: &Expr) -> Option<String> {
+    match &expr.kind {
+        ExprKind::StringLiteral(value) => Some(value.clone()),
+        ExprKind::BinaryOp { left, op: BinOp::Concat, right } => {
+            Some(concatenated_literal(left)? + &concatenated_literal(right)?)
+        }
         _ => None,
     }
 }
@@ -516,6 +601,8 @@ fn literal_eval_source(expr: &Expr) -> Option<&str> {
 struct FragmentScan {
     /// Set once such a construct is seen.
     blocked: Cell<bool>,
+    /// Functions, methods and closures of the fragment around the node being read.
+    depth: usize,
 }
 
 impl Pass for FragmentScan {
@@ -524,21 +611,42 @@ impl Pass for FragmentScan {
         ExprKind::MagicConstant(constant)
     }
 
-    /// Flags statements that change the namespace or load files.
-    fn transform_stmt(&self, stmt: Stmt) -> Stmt {
-        if matches!(stmt.kind, StmtKind::Include { .. }) {
-            self.blocked.set(true);
-        }
-        stmt
+    /// A function declared by the fragment is not the host's own code.
+    fn enter_function(&mut self, _name: &str) {
+        self.depth += 1;
     }
 
-    /// Flags expressions that load files or turn the host into a generator.
+    /// Leaves a function declared by the fragment.
+    fn leave_function(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// A method declared by the fragment is not the host's own code.
+    fn enter_method(&mut self, _name: &str, _type_params: &[crate::parser::ast::TypeParam]) {
+        self.depth += 1;
+    }
+
+    /// Leaves a method declared by the fragment.
+    fn leave_method(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// A closure of the fragment is not the host's own code.
+    fn enter_closure(&mut self, _span: Span) {
+        self.depth += 1;
+    }
+
+    /// Leaves a closure of the fragment.
+    fn leave_closure(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// Flags expressions that stay a runtime eval: a computed nested eval, and a `yield` outside
+    /// any function of the fragment, which would turn the host into a generator. A literal include
+    /// compiles like any other include.
     fn transform_expr(&self, expr: Expr) -> Expr {
-        if matches!(
-            expr.kind,
-            ExprKind::IncludeValue { .. } | ExprKind::Yield { .. } | ExprKind::YieldFrom(_)
-        ) || literal_or_dynamic_eval(&expr)
-        {
+        let yields = matches!(expr.kind, ExprKind::Yield { .. } | ExprKind::YieldFrom(_));
+        if (yields && self.depth == 0) || literal_or_dynamic_eval(&expr) {
             self.blocked.set(true);
         }
         expr
