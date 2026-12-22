@@ -63,6 +63,22 @@ fn web_application_request_restores_default_timezone() {
     assert_state_restored("tz", "date_default_timezone_set('Asia/Tokyo');", "date_default_timezone_get() . date('H:i', 0)");
 }
 
+/// The "default zone is UTC" fact `strtotime("now")` reads follows the restored zone.
+#[test]
+fn web_application_request_restores_the_utc_fact_for_strtotime() {
+    assert_state_restored(
+        "tznow",
+        "date_default_timezone_set('Europe/Paris'); strtotime('now');",
+        "strtotime('now', 1729989000) . date('H', 0)",
+    );
+}
+
+/// `DateTime::getLastErrors()` is forgotten at the request boundary, as php forgets it.
+#[test]
+fn web_application_request_forgets_date_errors() {
+    assert_state_restored("dateerr", "date_create('nope');", "var_export(DateTime::getLastErrors(), true)");
+}
+
 /// An error handler and an exception handler a request registers are gone for the next request.
 #[test]
 fn web_application_request_restores_handler_stacks() {
