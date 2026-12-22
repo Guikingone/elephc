@@ -301,6 +301,21 @@ macro_rules! impl_construction_raw_ops {
         Self::handle(unsafe { __elephc_eval_value_invoker_raw_ref_cell(slot, source_tag) })
     }
 
+    /// Renders one float through the compiled runtime, so eval honours `serialize_precision`.
+    fn float_repr(&mut self, value: f64, marker: u8) -> String {
+        let mut len = 0;
+        // SAFETY: the bridge returns `len` ASCII bytes that stay valid until the next call.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(__elephc_eval_float_repr(value.to_bits(), u64::from(marker), &mut len), len as usize)
+        };
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+
+    /// Reads the live `serialize_precision` directive.
+    fn serialize_precision(&mut self) -> i64 {
+        unsafe { __elephc_eval_serialize_precision() }
+    }
+
     /// Extracts the low raw payload word from a boxed Mixed cell.
     fn raw_value_word(&mut self, value: RuntimeCellHandle) -> Result<u64, EvalStatus> {
         Ok(unsafe { __elephc_eval_value_raw_word(value.as_ptr()) })

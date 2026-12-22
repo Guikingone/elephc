@@ -142,8 +142,8 @@ fn core_ini_abi_and_query_provider_share_request_state() {
     // `open_basedir`, `output_buffering`, the three `pcre.*` limits, `precision` and
     // `serialize_precision`; two owned strings (name
     // and value) per entry.
-    assert_eq!(graph.arrays()[0].len(), 13);
-    assert_eq!(owners.len(), 26);
+    assert_eq!(graph.arrays()[0].len(), 14);
+    assert_eq!(owners.len(), 28);
     unsafe { elephc_mbstring_release_v1(&mut all); }
     std::thread::spawn(|| assert_eq!(query(QUERY_CONFIG_ENTRY), (b";&".to_vec(), 2, 1, 0))).join().unwrap();
     assert_eq!(query(QUERY_CONFIG_FIELD).3, 1);

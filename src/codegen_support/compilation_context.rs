@@ -465,7 +465,8 @@ pub(crate) fn startup_precision(directive: &str) -> Option<i64> {
         .chars()
         .take_while(char::is_ascii_digit)
         .fold(0i64, |sum, digit| sum.saturating_mul(10).saturating_add(i64::from(digit as u8 - b'0')));
-    let parsed = if negative { -magnitude } else { magnitude };
+    // php keeps the low 32 bits of what `atoi` read.
+    let parsed = i64::from((if negative { -magnitude } else { magnitude }) as i32);
     (parsed >= -1).then_some(parsed)
 }
 
@@ -658,14 +659,6 @@ pub(crate) fn html_errors_enabled() -> bool {
     ini_overrides().iter().rev()
         .find(|(name, _)| name.eq_ignore_ascii_case("html_errors"))
         .is_some_and(|(_, value)| ini_truthy(value))
-}
-
-/// Reports whether a `--web` program renders php's uncaught-exception report as HTML: the last
-/// `html_errors` directive, or php's own default (on) for a SAPI other than the CLI.
-pub(crate) fn web_html_errors_enabled() -> bool {
-    ini_overrides().iter().rev()
-        .find(|(name, _)| name.eq_ignore_ascii_case("html_errors"))
-        .is_none_or(|(_, value)| ini_truthy(value))
 }
 
 /// Reports whether fatal errors such as the memory-limit one print their `Stack trace:` block.

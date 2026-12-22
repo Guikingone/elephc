@@ -301,51 +301,13 @@ pub(super) fn make_add_sub(name: &str, mutable: bool, is_add: bool) -> ClassMeth
     )
 }
 
-/// `modify(string $modifier)` — applies a relative date/time modifier (e.g. `"+1 day"`,
-/// `"-2 weeks"`, `"14:30"`) by re-parsing it against the object's current timestamp via
-/// `strtotime($modifier, $this->timestamp)`. Mutates in place for `DateTime` and returns a
-/// clone of `$this` for `DateTimeImmutable`. Supports exactly the forms `strtotime()` accepts.
-/// The PHP the `modify()` preamble used to be parsed from. Test-only: the compilation
-/// path builds it with `bodies::modify_preamble`, and the oracle checks the two agree.
-#[cfg(test)]
-pub(super) const MODIFY_PREAMBLE_SRC: &str = r#"<?php
-$__md = DateTime::__elephc_extract_modify_micros($modifier);
-$__rest = DateTime::__elephc_strip_modify_micros($modifier);
-if ($__rest === "") {
-    $__ts = $this->timestamp;
-} else {
-    $__ts = strtotime($__rest, $this->timestamp);
-    if ($__ts === false) {
-        throw new DateMalformedStringException("Failed to parse time string (" . $modifier . ")");
-    }
-}
-$__micro = $this->microsecond + $__md;
-$__carry = intdiv($__micro, 1000000);
-$__micro = $__micro - $__carry * 1000000;
-if ($__micro < 0) {
-    $__micro = $__micro + 1000000;
-    $__carry = $__carry - 1;
-}
-$__ts = $__ts + $__carry;
-"#;
-
-/// Builds DateTime modification with microsecond carry and mutable or immutable result semantics.
+/// Builds `modify()`, resolved by the date grammar in the bridge.
 pub(super) fn make_modify(mutable: bool) -> ClassMethod {
-    // AST-built preamble (parsing lives in static helpers to keep this frame
-    // small): pull any `<±N> microsecond[s]|usec[s]` clauses out of the modifier,
-    // strtotime() the remainder, then apply the microsecond delta with a carry into
-    // the whole-second timestamp. result_tail_micro emits the new instant.
-    let mut body = super::bodies::modify_preamble();
-    body.extend(result_tail_micro(
-        Expr::new(ExprKind::Variable("__ts".to_string()), dummy()),
-        Some(Expr::new(ExprKind::Variable("__micro".to_string()), dummy())),
-        mutable,
-    ));
     method(
         "modify",
         vec![("modifier".to_string(), Some(TypeExpr::Str), None, false)],
         Some(late_static_return()),
-        body,
+        super::resolve::modify(mutable),
     )
 }
 

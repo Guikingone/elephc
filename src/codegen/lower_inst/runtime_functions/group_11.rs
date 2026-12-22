@@ -193,6 +193,9 @@ pub(super) fn lower(
         RuntimeFnId::ElephcFloatRepr => Some({
             crate::codegen::lower_inst::builtins::memory::lower_float_repr(ctx, inst)
         }),
+        RuntimeFnId::ElephcSetHtmlErrors => Some({
+            crate::codegen::lower_inst::builtins::memory::lower_set_html_errors(ctx, inst)
+        }),
         RuntimeFnId::ElephcSetDisplayErrors => Some({
             crate::codegen::lower_inst::builtins::memory::lower_set_display_errors(ctx, inst)
         }),

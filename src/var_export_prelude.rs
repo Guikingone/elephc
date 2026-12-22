@@ -64,18 +64,11 @@ fn decl_fn_elephc_var_export_float() -> Stmt {
         .param("f", TypeExpr::Float)
         .returns(TypeExpr::Str)
         .body(vec![
+            // A non-finite value takes no ".0"; the formatter cuts it to `serialize_precision`.
             s_if(
-                e_call("is_nan", vec![e_var("f")]),
+                e_binop(e_call("is_nan", vec![e_var("f")]), BinOp::Or, e_call("is_infinite", vec![e_var("f")])),
                 vec![
-                    s_return(e_str("NAN")),
-                ],
-                vec![],
-                None,
-            ),
-            s_if(
-                e_call("is_infinite", vec![e_var("f")]),
-                vec![
-                    s_return(e_ternary(e_binop(e_var("f"), BinOp::Lt, e_int(0)), e_str("-INF"), e_str("INF"))),
+                    s_return(e_call("__elephc_float_repr", vec![e_var("f")])),
                 ],
                 vec![],
                 None,

@@ -582,13 +582,48 @@ fn emit_default_user_error(
         abi::emit_call_label(ctx.emitter, "__rt_diag_resolve_site");
     }
     emit_record_user_error(ctx, message, level, site)?;
-    let html = crate::codegen_support::html_errors_enabled();
+    // `html_errors` is a runtime directive, so both layouts are emitted and one is chosen here.
+    let html_layout = ctx.next_label("trigger_error_html");
+    let plain_skip = ctx.next_label("trigger_error_plain");
+    let flag = abi::secondary_scratch_reg(ctx.emitter);
+    abi::emit_load_symbol_to_reg(ctx.emitter, flag, "_rt_html_errors", 0);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => ctx.emitter.instruction(&format!("cbnz {flag}, {html_layout}")), // html_errors is on
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {flag}, {flag}"));           // is html_errors on?
+            ctx.emitter.instruction(&format!("jnz {html_layout}"));             // yes: take the HTML layout
+        }
+    }
+    emit_user_error_report(ctx, message, level, site, internal_category, false, &skip_output)?;
+    abi::emit_jump(ctx.emitter, &plain_skip);
+    ctx.emitter.label(&html_layout);
+    emit_user_error_report(ctx, message, level, site, internal_category, true, &skip_output)?;
+    ctx.emitter.label(&plain_skip);
+    ctx.emitter.label(&skip_output);
+    load_integer_operand(ctx, level)?;
+    let level_reg = abi::int_result_reg(ctx.emitter);
+    emit_exit_if_user_error(ctx, level_reg);
+    emit_bool_result(ctx, true);
+    Ok(())
+}
+
+/// Writes one `trigger_error()` report in the plain or the `html_errors` layout, jumping to
+/// `skip_output` when `error_reporting` masks the level.
+fn emit_user_error_report(
+    ctx: &mut FunctionContext<'_>,
+    message: ValueId,
+    level: ValueId,
+    site: TriggerSite,
+    internal_category: Option<&[u8]>,
+    html: bool,
+    skip_output: &str,
+) -> Result<()> {
     load_integer_operand(ctx, level)?;
     let level_reg = abi::nested_call_reg(ctx.emitter);
     abi::emit_reg_move(ctx.emitter, level_reg, abi::int_result_reg(ctx.emitter));
     let mask_reg = abi::secondary_scratch_reg(ctx.emitter);
     abi::emit_load_symbol_to_reg(ctx.emitter, mask_reg, "_php_error_reporting", 0);
-    emit_branch_if_no_mask_overlap(ctx, mask_reg, level_reg, &skip_output);
+    emit_branch_if_no_mask_overlap(ctx, mask_reg, level_reg, skip_output);
     // php-src prefixes every plain diagnostic with one newline, even when the previous
     // output already ended its line. The HTML category wrapper starts with its own
     // `<br />` line break, so a second newline would open a blank line.
@@ -649,11 +684,6 @@ fn emit_default_user_error(
     }
     abi::emit_call_label(ctx.emitter, "__rt_diag_write");
     emit_user_error_fragment(ctx, if html { b"</b><br />\n" as &[u8] } else { b"\n" });
-    ctx.emitter.label(&skip_output);
-    load_integer_operand(ctx, level)?;
-    let level_reg = abi::int_result_reg(ctx.emitter);
-    emit_exit_if_user_error(ctx, level_reg);
-    emit_bool_result(ctx, true);
     Ok(())
 }
 

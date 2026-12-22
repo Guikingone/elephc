@@ -208,6 +208,13 @@ fn decl_extern_elephc_web_handle_uncaught_exception() -> Stmt {
         .build()
 }
 
+/// `elephc_web_exit_pending`: non-zero while an `exit()` is unwinding the request.
+fn decl_extern_elephc_web_exit_pending() -> Stmt {
+    extern_fn("elephc_web_exit_pending", "elephc_web")
+        .returns(CType::Int)
+        .build()
+}
+
 /// `elephc_web_env_count` — transcribed from the PHP form.
 fn decl_extern_elephc_web_env_count() -> Stmt {
     extern_fn("elephc_web_env_count", "elephc_web")
@@ -6025,6 +6032,7 @@ pub(crate) fn web_declarations_with_environment(
             decl_extern_elephc_web_protocol(),
             decl_extern_elephc_web_request_time(),
             decl_extern_elephc_web_handle_uncaught_exception(),
+            decl_extern_elephc_web_exit_pending(),
             decl_extern_elephc_web_env_count(),
             decl_extern_elephc_web_env_name(),
             decl_extern_elephc_web_env_value(),

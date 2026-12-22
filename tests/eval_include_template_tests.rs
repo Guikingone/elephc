@@ -31,7 +31,7 @@ fn make_test_dir(prefix: &str) -> PathBuf {
         id
     ));
     fs::create_dir_all(dir.join("tpl")).unwrap();
-    dir.canonicalize().unwrap()
+    crate::scratch::guard(dir.canonicalize().unwrap())
 }
 
 /// Resolves the elephc CLI binary path (cargo env var, fallback next to the test binary).

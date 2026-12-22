@@ -26,6 +26,11 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 mod abi;
+mod timelib;
+
+pub use timelib::{
+    answer_request, failed_to_parse_message, first_error, strtotime, strtotime_in, Message as ParseMessage,
+};
 
 /// Embedded transition table: one line per zone, `<zone>\t<field>` where field is
 /// `F` (false), `=<canonical>` (alias), or `ts,off,dst,abbr;...`.
@@ -146,6 +151,11 @@ fn index(table: &'static str) -> HashMap<&'static str, &'static str> {
 fn transitions_index() -> &'static HashMap<&'static str, &'static str> {
     static IDX: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     IDX.get_or_init(|| index(TRANSITIONS))
+}
+
+/// Every identifier of the baked transition table, in table order.
+pub(crate) fn zone_names() -> impl Iterator<Item = &'static str> {
+    TRANSITIONS.lines().filter_map(|l| l.split_once('\t').map(|(n, _)| n))
 }
 
 /// Memoized index over the embedded locations table.

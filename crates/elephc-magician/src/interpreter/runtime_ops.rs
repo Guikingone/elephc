@@ -1136,6 +1136,25 @@ pub trait RuntimeValueOps {
         source_tag: u64,
     ) -> Result<RuntimeCellHandle, EvalStatus>;
 
+    /// Renders one float as `var_dump` does (zero marker), or as `serialize`/`json_encode` do
+    /// with that exponent marker. The default is the `serialize_precision = -1` form, for hosts
+    /// without a compiled runtime.
+    fn float_repr(&mut self, value: f64, marker: u8) -> String {
+        let mut text = super::builtins::eval_var_export_float(value);
+        if text.ends_with(".0") && !text.contains('E') {
+            text.truncate(text.len() - 2);
+        }
+        if marker == b'e' {
+            text = text.replace('E', "e");
+        }
+        text
+    }
+
+    /// Returns the live `serialize_precision` directive.
+    fn serialize_precision(&mut self) -> i64 {
+        -1
+    }
+
     /// Extracts the low raw payload word from a boxed Mixed cell.
     fn raw_value_word(&mut self, value: RuntimeCellHandle) -> Result<u64, EvalStatus>;
 

@@ -481,15 +481,9 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_ser_obj_idxs", 524288, target));
     out.push_str(&comm_directive("_unser_count", 8, target));
     out.push_str(&comm_directive("_unser_values", 524288, target));
-    out.push_str(&comm_directive("_strtotime_clock", 8, target));
-    out.push_str(&comm_directive("_strtotime_depth", 8, target));
-    // Scratch copy a one-digit-month/day ISO date (`2020-1-5`) is zero-padded into before the
-    // fixed-offset ISO parser reads it (see `system::strtotime::iso_date`).
-    out.push_str(&comm_directive(
-        "_strtotime_iso_buf",
-        system::STRTOTIME_ISO_PAD_BUF_LEN,
-        target,
-    ));
+    // Late-bound elephc-tz date-parser entries, published by the strtotime call sites.
+    out.push_str(&comm_directive("_elephc_strtotime_fn", 8, target));
+    out.push_str(&comm_directive("_elephc_date_resolve_fn", 8, target));
     // Default-timezone state: the "TZ=<id>" env buffer (kept alive for putenv), the stored
     // identifier length (0 = none set → date_default_timezone_get returns "UTC"), and the
     // "UTC" literal returned in that default case.
@@ -869,6 +863,7 @@ pub(crate) fn emit_runtime_data_fixed(
     // diagnostic emitted even earlier still renders like php instead of vanishing into a zero
     // initializer. `display_errors_startup` and `ini_set('display_errors')` write it.
     out.push_str(".globl _rt_display_errors\n_rt_display_errors:\n    .quad 1\n");
+    out.push_str(".globl _rt_html_errors\n_rt_html_errors:\n    .quad 0\n");
     // _rt_fatal_route: how __rt_stdout_write treats a runtime fatal report's bytes, derived
     // from _rt_display_errors by __rt_fatal_route_enable once the report starts: 0 ordinary
     // output layer, 1 discard (display_errors=0), 2 raw stderr (display_errors=stderr).
@@ -2701,7 +2696,6 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&system::emit_json_data());
     out.push_str(&system::emit_preg_error_data());
     out.push_str(&system::emit_date_data());
-    out.push_str(&system::emit_strtotime_data());
     out.push_str(&system::emit_pcntl_data());
     out.push_str(&emit_php_uname_data());
 
