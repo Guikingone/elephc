@@ -118,7 +118,7 @@ Elephc\Web\Worker::register(new Application());
     assert_eq!(body(&addr, "/"), "3:1:dead:empty:alive");
     assert_eq!(body(&addr, "/"), "4:2:dead:rescued:alive");
     let failed = http_get(&addr, "/");
-    assert!(failed.starts_with("HTTP/1.1 500"), "{failed}");
+    assert!(failed.starts_with("HTTP/1.1 200"), "{failed}");
     assert_eq!(body(&addr, "/"), "6:3:dead:empty:dead");
     assert_eq!(body(&addr, "/"), "7:3:dead:empty:dead");
 }

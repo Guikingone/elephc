@@ -2574,6 +2574,16 @@ class PDO {
     // that override only for PostgreSQL connections.
     protected function __elephcDrainPgsqlNotices(): void {}
 
+    public function __elephcFetchAttribute(int $attribute): int {
+        if ($attribute == PDO::ATTR_CASE) {
+            return $this->attrCase;
+        }
+        if ($attribute == PDO::ATTR_ORACLE_NULLS) {
+            return $this->oracleNulls;
+        }
+        return (int) $this->stringifyFetches;
+    }
+
     public function getAttribute(int $attribute): mixed {
         if (elephc_pdo_driver_name($this->conn) === "sqlsrv") {
             if ($attribute == 5) {
@@ -3849,21 +3859,21 @@ class PDOStatement implements IteratorAggregate {
 
     private function currentStringifyFetches(): bool {
         if ($this->owner !== null) {
-            return (bool) $this->owner->getAttribute(PDO::ATTR_STRINGIFY_FETCHES);
+            return (bool) $this->owner->__elephcFetchAttribute(PDO::ATTR_STRINGIFY_FETCHES);
         }
         return $this->stringifyFetches;
     }
 
     private function currentAttrCase(): int {
         if ($this->owner !== null) {
-            return (int) $this->owner->getAttribute(PDO::ATTR_CASE);
+            return (int) $this->owner->__elephcFetchAttribute(PDO::ATTR_CASE);
         }
         return $this->attrCase;
     }
 
     private function currentOracleNulls(): int {
         if ($this->owner !== null) {
-            return (int) $this->owner->getAttribute(PDO::ATTR_ORACLE_NULLS);
+            return (int) $this->owner->__elephcFetchAttribute(PDO::ATTR_ORACLE_NULLS);
         }
         return $this->oracleNulls;
     }

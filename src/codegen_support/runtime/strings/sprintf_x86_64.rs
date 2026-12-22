@@ -331,6 +331,10 @@ fn emit_spec_parser(emitter: &mut Emitter) {
     emitter.instruction("xor r11d, r11d");                                      // precision digit count
     emit_scan_decimal(emitter, "__rt_sprintf_p_x64", "r12", "r13");
     emitter.instruction("mov QWORD PTR [rbp - 80], r10");                       // store the parsed precision
+    emitter.instruction("lea rax, [r10 + 1]");                                  // precision + 1: a carry into bit 31 means precision >= INT_MAX
+    emitter.instruction("shr rax, 31");                                         // isolate everything above bit 30
+    emitter.instruction("test rax, rax");                                       // is the precision out of PHP range?
+    emitter.instruction("jnz __rt_sprintf_pfatal_x64");                         // yes → PHP rejects the precision
 
     // -- conversion character --
     emitter.label("__rt_sprintf_stype_x64");
@@ -835,8 +839,8 @@ fn emit_exponent_compaction(emitter: &mut Emitter) {
 fn emit_pad_and_copy(emitter: &mut Emitter) {
     emitter.label("__rt_sprintf_emit_x64");
     emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                       // parsed field width
-    emitter.instruction("mov rcx, rax");                                        // copy it for the range test
-    emitter.instruction("shr rcx, 31");                                         // any bit above INT_MAX set?
+    emitter.instruction("lea rcx, [rax + 1]");                                  // width + 1: a carry into bit 31 means width >= INT_MAX
+    emitter.instruction("shr rcx, 31");                                         // any bit above INT_MAX - 1 set?
     emitter.instruction("test rcx, rcx");                                       // is the width out of PHP's range?
     emitter.instruction("jnz __rt_sprintf_wfatal_x64");                         // yes → PHP rejects the width
     emitter.instruction("xor rcx, rcx");                                        // padding byte count

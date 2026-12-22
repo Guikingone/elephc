@@ -38,12 +38,14 @@ pub(super) fn datetime_backing_properties() -> Vec<ClassProperty> {
             TypeExpr::Bool,
             Expr::new(ExprKind::BoolLiteral(false), dummy()),
         ),
-        // Per-class static (0 = last createFromFormat succeeded, 1 = it failed) backing
-        // getLastErrors()/date_get_last_errors(). Its storage now emits correctly for the used
-        // synthetic class (see emit_static_property_initializers' emitted-class filter).
+        // Warnings and errors of the last parsed date string (`getLastErrors()`), one list for
+        // both classes as in php; only `DateTime`'s copy is used.
         {
-            let mut p =
-                property("lastErrorCount", TypeExpr::Int, Expr::new(ExprKind::IntLiteral(0), dummy()));
+            let mut p = property(
+                "lastErrors",
+                TypeExpr::Str,
+                Expr::new(ExprKind::StringLiteral(String::new()), dummy()),
+            );
             p.is_static = true;
             p
         },

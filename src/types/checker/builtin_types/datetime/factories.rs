@@ -10,22 +10,9 @@
 
 use super::*;
 
-/// PHP source backing `getLastErrors()` / `date_get_last_errors()`. Returns PHP's structured result
-/// array; elephc tracks only whether the last `createFromFormat()` on this class failed
-/// (`error_count` 0/1, no warnings), which covers the common
-/// `if (DateTime::getLastErrors()['error_count'])` check after a parse.
-#[cfg(test)]
-pub(super) const GET_LAST_ERRORS_SRC: &str = r#"<?php
-$ec = __GLE_CLASS__::$lastErrorCount;
-$errs = [];
-if ($ec > 0) { $errs = [0 => "The date string failed to match the format"]; }
-return ["warning_count" => 0, "warnings" => [], "error_count" => $ec, "errors" => $errs];
-"#;
-
-/// Builds the static `getLastErrors(): array` method for `class_name`, reading the per-class
-/// `lastErrorCount` static that `createFromFormat()` sets (1 on entry, cleared to 0 on success).
-pub(super) fn datetime_get_last_errors(class_name: &str) -> ClassMethod {
-    let body = super::bodies::get_last_errors(class_name);
+/// Builds the static `getLastErrors(): array|false` method of `class_name`.
+pub(super) fn datetime_get_last_errors(_class_name: &str) -> ClassMethod {
+    let body = super::resolve::get_last_errors();
     ClassMethod {
         type_params: Vec::new(),
         name: "getLastErrors".to_string(),

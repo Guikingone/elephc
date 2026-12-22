@@ -500,6 +500,45 @@ pub(super) fn lower_doc_inline_call(
     Some(ctx.load_local(&temp, Some(expr.span)))
 }
 
+/// Returns the class name php reports for `$receiver->method()` when `method` is undefined on the
+/// receiver's single known user class and nothing can answer it: no method or static method of
+/// that name, no `__call`. `None` keeps the dynamic dispatch (internal and anonymous classes, a
+/// build that may load classes at run time, any receiver that is not one concrete user class).
+pub(super) fn statically_undefined_method_class(
+    ctx: &LoweringContext<'_, '_>,
+    receiver: crate::ir::ValueId,
+    method: &str,
+) -> Option<String> {
+    if !crate::no_interpreter::is_enabled() {
+        return None;
+    }
+    let receiver_type = ctx.builder.value_php_type(receiver);
+    let (class_name, _) = singular_object_class(&receiver_type)?;
+    let name = class_name.trim_start_matches('\\');
+    let info = ctx.classes.get(name)?;
+    let key = php_symbol_key(method);
+    if info.is_internal
+        || name.contains("@anonymous")
+        || info.methods.contains_key("__call")
+        || info.methods.contains_key(&key)
+        || info.static_methods.contains_key(&key)
+    {
+        return None;
+    }
+    // A descendant can answer it (its own method or `__call`): the runtime class decides.
+    let answered_below = ctx.classes.iter().any(|(other, other_info)| {
+        other != name
+            && descends_from(ctx, other, name)
+            && (other_info.methods.contains_key(&key)
+                || other_info.static_methods.contains_key(&key)
+                || other_info.methods.contains_key("__call"))
+    });
+    if answered_below {
+        return None;
+    }
+    Some(info.php_name.clone().unwrap_or_else(|| name.to_string()))
+}
+
 /// Lowers an object method call with the result its signature gives.
 fn lower_method_call_native(
     ctx: &mut LoweringContext<'_, '_>,
@@ -567,6 +606,29 @@ fn lower_method_call_native(
         None
     };
     let descendant_dispatch = descendant_public_method || descendant_magic_call.is_some();
+    // php raises `Call to undefined method C::m()` BEFORE it evaluates a single argument. A
+    // receiver of one known user class that neither the class, a descendant, a `__call` nor a
+    // static method of that name can answer is that error here, ahead of the dispatch that
+    // would lower (and run) the arguments first.
+    if op == Op::MethodCall
+        && statically_missing
+        && !descendant_dispatch
+        && descendant_hidden_method.is_none()
+        && throw_access_message.is_none()
+    {
+        if let Some(class_name) = statically_undefined_method_class(ctx, object.value, method) {
+            // A null receiver of a nullable class is php's "on null" error, not this one.
+            if !super::nullsafe_chain::guard_regular_method_receiver(ctx, object, method, expr) {
+                return lower_boxed_null(ctx, expr);
+            }
+            release_owning_receiver_temporary(ctx, object, expr.span);
+            return crate::ir_lower::stmt::lower_throw_access_error_expr(
+                ctx,
+                &format!("Call to undefined method {class_name}::{method}()"),
+                expr.span,
+            );
+        }
+    }
     // PHP checks method visibility before it decides whether the call is instance or
     // static, so a recorded private/protected access must throw before the static-only
     // reroute below can run the method.

@@ -73,6 +73,6 @@
     "src/tokenizer_prelude.rs:30:parser-call": "crate::parser::parse_internal(&tokens).expect(\"tokenizer prelude must parse\")",
     "src/tokenizer_prelude.rs:53:php-text": "pub(crate) const TOKENIZER_PRELUDE_SRC: &str = r#\"<?php",
     "src/types/checker/builtin_spl_classes/phar.rs:419:php-text": "\"<?php __HALT_COMPILER(); ?>\"",
-    "src/web_prelude/application.rs:42:parser-call": "let tokens = crate::lexer::tokenize(source).expect(\"valid application prelude tokens\");"
+    "src/web_prelude/application.rs:45:parser-call": "let tokens = crate::lexer::tokenize(source).expect(\"valid application prelude tokens\");"
   }
 }

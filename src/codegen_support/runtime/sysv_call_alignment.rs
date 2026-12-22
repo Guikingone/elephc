@@ -56,7 +56,7 @@ const ALLOWED_MISALIGNED_CALLS: &[(&str, &str)] = &[
     ("__rt_hash_key_hash", "frameless: calls __rt_hash_bytes, integer-only assembly"),
     ("__rt_hash_key_eq", "frameless: calls __rt_str_eq, integer-only assembly"),
     ("__rt_mixed_is_empty", "frameless: calls __rt_mixed_unbox, integer-only assembly"),
-    ("__rt_ftoa_repr", "frameless: calls __rt_float_window, an integer-only leaf"),
+    ("__rt_ftoa_shortest", "frameless: calls __rt_float_window, an integer-only leaf"),
     ("__rt_strbuf_finish_owned", "frameless: calls __rt_strbuf_finish, an integer-only leaf"),
     // The two uncaught-exception helpers deliberately have NO entry here: they live in
     // NOT_STATICALLY_ANALYZABLE because their `and rsp, -16` instructions realign every
@@ -92,11 +92,6 @@ const ALLOWED_MISALIGNED_CALLS: &[(&str, &str)] = &[
         "__rt_date",
         "private frameless subroutines (__rt_date_write_num -> __rt_date_write_2digit and \
          friends) call each other while sharing __rt_date's rbp frame; all integer-only",
-    ),
-    (
-        "__rt_strtotime",
-        "private frameless subroutines (-> __rt_strtotime_lc_cursor_linux_x86_64) call each \
-         other while sharing __rt_strtotime's rbp frame; all integer-only",
     ),
     // -- A real frame that lands on the wrong parity because the pushes and the `sub` do not
     //    add up to a 16-byte multiple. Mechanically fixable the same way the seven already

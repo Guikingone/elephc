@@ -27,6 +27,10 @@
 
 pub mod __elephc_builtin_deprecated;
 pub mod __elephc_set_display_errors;
+pub mod __elephc_float_repr;
+pub mod __elephc_set_float_precision;
+pub mod __elephc_set_serialize_precision;
+pub mod __elephc_set_html_errors;
 pub mod __elephc_builtin_deprecated_at;
 pub mod __elephc_builtin_notice;
 pub mod __elephc_builtin_warning;
@@ -82,6 +86,7 @@ pub mod __elephc_preg_compile;
 pub mod __elephc_preg_free;
 pub mod __elephc_preg_match_compiled;
 pub mod __elephc_simplexml_warning;
+pub mod __elephc_date_resolve;
 pub mod __elephc_strtotime_raw;
 pub mod __elephc_tokenizer_error_location;
 pub mod assert;

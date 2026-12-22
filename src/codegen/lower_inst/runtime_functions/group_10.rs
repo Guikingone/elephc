@@ -504,6 +504,12 @@ pub(super) fn lower(
         RuntimeFnId::Vsprintf => Some({
             crate::codegen::lower_inst::builtins::strings::lower_vsprintf(ctx, inst)
         }),
+        RuntimeFnId::SprintfValues => Some({
+            crate::codegen::lower_inst::builtins::strings::lower_sprintf_values(ctx, inst)
+        }),
+        RuntimeFnId::PrintfValues => Some({
+            crate::codegen::lower_inst::builtins::strings::lower_printf_values(ctx, inst)
+        }),
         RuntimeFnId::Wordwrap => Some({
             crate::codegen::lower_inst::builtins::strings::lower_wordwrap(ctx, inst)
         }),
@@ -515,6 +521,9 @@ pub(super) fn lower(
         }),
         RuntimeFnId::ElephcStrtotimeRaw => Some({
             crate::codegen::lower_inst::builtins::system::lower_elephc_strtotime_raw(ctx, inst)
+        }),
+        RuntimeFnId::ElephcDateResolve => Some({
+            crate::codegen::lower_inst::builtins::system::lower_elephc_date_resolve(ctx, inst)
         }),
         RuntimeFnId::ElephcDisplayErrorsSet => Some({
             crate::codegen::lower_inst::builtins::system::lower_elephc_display_errors_set(ctx, inst)

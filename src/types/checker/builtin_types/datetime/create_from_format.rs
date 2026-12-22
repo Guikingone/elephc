@@ -33,7 +33,7 @@ use super::*;
 /// mismatch returns `false`, matching PHP.
 #[cfg(test)]
 pub(super) const CREATE_FROM_FORMAT_SRC: &str = r##"<?php
-__CFF_CLASS__::$lastErrorCount = 1;
+DateTime::$lastErrors = "\x010\x02The date string failed to match the format";
 $now = time();
 $Y = intval(date("Y", $now));
 $mo = intval(date("n", $now));
@@ -405,7 +405,7 @@ if ($timezone !== null) {
     $o->timezone_name = $__fixed ? strtoupper($__tzname) : $__tzname;
     $o->__elephc_fixed_zone = $__fixed;
 }
-__CFF_CLASS__::$lastErrorCount = 0;
+DateTime::$lastErrors = "";
 return $o->setMicrosecond($umicro);
 "##;
 

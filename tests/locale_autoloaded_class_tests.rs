@@ -23,7 +23,7 @@ fn make_test_dir(prefix: &str) -> PathBuf {
     let id = TEST_ID.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("{}_{}_{}", prefix, std::process::id(), id));
     fs::create_dir_all(dir.join("src")).unwrap();
-    dir
+    crate::scratch::guard(dir)
 }
 
 /// Resolves the compiler binary built next to this test.

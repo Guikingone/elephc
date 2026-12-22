@@ -217,3 +217,4 @@ pub mod umask;
 pub mod unlink;
 pub mod var_dump;
 pub mod vfprintf;
+pub mod __elephc_fprintf_values;

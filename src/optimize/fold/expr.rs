@@ -379,41 +379,6 @@ pub(in crate::optimize) fn fold_expr(expr: Expr) -> Expr {
                     }
                 }
             }
-            // The runtime `strtotime` parser does not know tzdb abbreviations and cannot
-            // combine a textual date with a trailing numeric offset. A literal argument can
-            // be split here: parse the zone-free text and apply the fixed offset.
-            if name
-                .as_canonical()
-                .trim_start_matches('\\')
-                .eq_ignore_ascii_case("strtotime")
-                && args.len() <= 2
-            {
-                if let Some(Expr {
-                    kind: ExprKind::StringLiteral(literal),
-                    span: arg_span,
-                }) = args.first()
-                {
-                    if let Some(zone) = crate::date_time_zone::split_fixed_zone(literal) {
-                        let mut call_args = vec![
-                            Expr::new(ExprKind::StringLiteral(zone.stripped), *arg_span),
-                            Expr::new(ExprKind::IntLiteral(zone.offset), span),
-                        ];
-                        if let Some(base) = args.get(1) {
-                            call_args.push(base.clone());
-                        }
-                        return Expr::new(
-                            ExprKind::StaticMethodCall {
-                                receiver: crate::parser::ast::StaticReceiver::Named(
-                                    crate::names::Name::unqualified("DateTime"),
-                                ),
-                                method: "__elephc_strtotime_zone".to_string(),
-                                args: call_args,
-                            },
-                            span,
-                        );
-                    }
-                }
-            }
             // `str_replace([literal, ...], 'replacement', $subject)` is a chain of scalar
             // replacements. Folding it before lowering keeps the runtime's string-only
             // helper while matching PHP's array-search form for the common literal case.

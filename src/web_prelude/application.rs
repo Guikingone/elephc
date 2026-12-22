@@ -168,6 +168,11 @@ fn inject_on_compiler_stack(
     if ini_journal::is_present(&declarations_only) {
         prepare.insert(0, s_expr(e_call(ini_journal::JOURNAL, vec![e_str(""), e_str("")])));
     }
+    if program.iter().any(|stmt| crate::ast_usage::collect_stmt(stmt).dynamic_define) {
+        // A request's `define($name, ...)` is forgotten with the request, as the literal-name
+        // defines are: the table goes back to what the bootstrap left in it.
+        prepare.insert(0, dynamic_constants_call(crate::dynamic_define_prelude::OP_RESTORE));
+    }
     prepare.insert(0, s_static(INPUT_LIMITS_READY, e_bool(false)));
     inventory.record_program("web", &declarations_only);
     declarations_only.push(function("__elephc_web_prepare_request").body(prepare).build());
@@ -210,7 +215,6 @@ fn inject_on_compiler_stack(
             ])
             .build(),
     );
-    declarations_only.push(extern_fn("elephc_web_exit_pending", "elephc_web").returns(CType::Int).build());
     declarations_only.push(report_uncaught_function());
     declarations_only.push(extern_fn("elephc_web_application_commit_bootstrap", "elephc_web").returns(CType::Void).build());
     declarations_only.extend(program);
@@ -235,20 +239,63 @@ fn bootstrap_script_function() -> Stmt {
 /// Global function declaring the bootstrap's script description.
 const BOOTSTRAP_SCRIPT: &str = "__elephc_web_application_bootstrap_script";
 
+/// Builds the report text of `$__elephc_exc` in php's two layouts. With `html_errors` on, the
+/// message and trace are escaped (`ENT_COMPAT`, as php's error callback does) and the category,
+/// file and line are bold between `<br />` breaks.
+fn uncaught_report_text(html: bool) -> Expr {
+    use crate::parser::ast::CastType;
+    use crate::synthetic_class::{e_cast, e_concat_all, e_const, e_method_call};
+    let text = e_cast(CastType::String, e_var("__elephc_exc"));
+    let file = e_method_call(e_var("__elephc_exc"), "getFile", vec![]);
+    let line = e_method_call(e_var("__elephc_exc"), "getLine", vec![]);
+    if !html {
+        return e_concat_all(vec![
+            e_str("\nFatal error: Uncaught "), text,
+            e_str("\n  thrown in "), file,
+            e_str(" on line "), line,
+            e_str("\n"),
+        ]);
+    }
+    e_concat_all(vec![
+        e_str("<br />\n<b>Fatal error</b>:  "),
+        e_call("htmlspecialchars", vec![
+            e_concat_all(vec![e_str("Uncaught "), text, e_str("\n")]),
+            e_const("ENT_COMPAT"),
+        ]),
+        e_str("  thrown in <b>"), file,
+        e_str("</b> on line <b>"), line,
+        e_str("</b><br />\n"),
+    ])
+}
+
 /// Builds `__elephc_web_application_report_uncaught(\Throwable $e)`: php's "Fatal error: Uncaught"
-/// report as php-fpm shows it, written where `display_errors` says (`1`/`on`/`stdout` into the
-/// response, `stderr` to the error stream, anything else nowhere) and only while `E_ERROR` is
-/// reported. It never throws: the landing that calls it is the handler of last resort.
+/// report as php-fpm shows it, written into the response while `display_errors` is on and `E_ERROR`
+/// is reported. php-fpm sends `stderr` to the response too (only the CLI SAPIs have a separate
+/// error stream there), and reads any other value as C's `atoi`. It never throws: the landing that calls it is the handler of last resort.
 fn report_uncaught_function() -> Stmt {
     use crate::parser::ast::{BinOp, CastType, TypeExpr};
     use crate::synthetic_class::{
-        e_array, e_binop, e_cast, e_concat_all, e_const, e_method_call, s_echo, s_try, t_class,
+        e_array, e_binop, e_cast, e_ternary, s_echo, s_try, t_class,
     };
-    let displayed = e_call("in_array", vec![
-        e_var("__elephc_mode"),
-        e_array(["1", "on", "yes", "true", "stdout", "stderr"].iter().map(|mode| e_str(mode)).collect()),
-        e_bool(true),
-    ]);
+    // `zend_ini_parse_bool`: the boolean spellings, else a nonzero leading number.
+    let html_errors_on = e_binop(
+        e_call("in_array", vec![
+            e_var("__elephc_html"),
+            e_array(["on", "yes", "true"].iter().map(|mode| e_str(mode)).collect()),
+            e_bool(true),
+        ]),
+        BinOp::Or,
+        e_binop(e_cast(CastType::Int, e_var("__elephc_html")), BinOp::NotEq, e_int(0)),
+    );
+    let displayed = e_binop(
+        e_call("in_array", vec![
+            e_var("__elephc_mode"),
+            e_array(["on", "yes", "true", "stdout", "stderr"].iter().map(|mode| e_str(mode)).collect()),
+            e_bool(true),
+        ]),
+        BinOp::Or,
+        e_binop(e_cast(CastType::Int, e_var("__elephc_mode")), BinOp::NotEq, e_int(0)),
+    );
     let reported = e_binop(
         e_binop(e_call("error_reporting", vec![]), BinOp::BitAnd, e_int(1)),
         BinOp::NotEq,
@@ -271,21 +318,9 @@ fn report_uncaught_function() -> Stmt {
                 s_if(
                     e_binop(displayed, BinOp::And, reported),
                     vec![
-                        s_assign("__elephc_report", e_concat_all(vec![
-                            e_str("\nFatal error: Uncaught "),
-                            e_cast(CastType::String, e_var("__elephc_exc")),
-                            e_str("\n  thrown in "),
-                            e_method_call(e_var("__elephc_exc"), "getFile", vec![]),
-                            e_str(" on line "),
-                            e_method_call(e_var("__elephc_exc"), "getLine", vec![]),
-                            e_str("\n"),
-                        ])),
-                        s_if(
-                            e_binop(e_var("__elephc_mode"), BinOp::StrictEq, e_str("stderr")),
-                            vec![s_expr(e_call("fwrite", vec![e_const("STDERR"), e_var("__elephc_report")]))],
-                            vec![],
-                            Some(vec![s_echo(e_var("__elephc_report"))]),
-                        ),
+                        s_assign("__elephc_html", e_call("strtolower", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("html_errors")]))])),
+                        s_assign("__elephc_report", e_ternary(html_errors_on, uncaught_report_text(true), uncaught_report_text(false))),
+                        s_echo(e_var("__elephc_report")),
                     ],
                     vec![],
                     None,
@@ -295,6 +330,14 @@ fn report_uncaught_function() -> Stmt {
             None,
         )])
         .build()
+}
+
+/// `__elephc_dynamic_constants(<op>, "", null);` as a statement.
+fn dynamic_constants_call(op: i64) -> Stmt {
+    s_expr(e_call(
+        crate::dynamic_define_prelude::DYNAMIC_CONSTANTS_NAME,
+        vec![e_int(op), e_str(""), crate::synthetic_class::e_null()],
+    ))
 }
 
 /// Function-static flag: the input limits were already handed to the bridge by an earlier request.
@@ -334,6 +377,10 @@ pub fn wrap_bootstrap(program: Program) -> Program {
         if super::is_hoistable_decl(&statement.kind) { declarations.push(statement); }
         else { executable.push(statement); }
     }
+    let uses_dynamic_define = declarations
+        .iter()
+        .chain(executable.iter())
+        .any(|stmt| crate::ast_usage::collect_stmt(stmt).dynamic_define);
     executable.insert(0, s_expr(e_static_call("Elephc\\Web\\Worker", "beginBootstrap", vec![])));
     executable.insert(0, s_expr(e_call(BOOTSTRAP_SCRIPT, vec![])));
     executable.insert(0, s_expr(e_call("__elephc_web_application_bootstrap_prepare", vec![])));
@@ -342,6 +389,9 @@ pub fn wrap_bootstrap(program: Program) -> Program {
         executable.push(s_expr(e_call(super::handler_worker::COMMIT, vec![])));
     } else {
         executable.push(s_expr(e_call("elephc_web_application_commit_bootstrap", vec![])));
+        if uses_dynamic_define {
+            executable.push(dynamic_constants_call(crate::dynamic_define_prelude::OP_COMMIT));
+        }
         executable.push(s_expr(e_static_call("Elephc\\Web\\Worker", "completeBootstrap", vec![])));
         executable.push(s_expr(e_call("elephc_web_application_cache_roots", vec![])));
         // Capture the boot-time process environment (entry `putenv()` calls included) as the

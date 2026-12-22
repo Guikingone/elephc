@@ -63,6 +63,7 @@ mod codegen {
     mod getopt;
     mod system;
     mod date_range;
+    mod strtotime_timelib;
     mod spl_unserialize_internal;
     mod json;
     mod preg_errors_grep;

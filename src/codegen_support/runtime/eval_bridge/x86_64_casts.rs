@@ -99,6 +99,34 @@ pub(super) fn emit_x86_64_casts(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov rax, {}", INVOKER_ARG_REF_CELL_TAG));     // runtime tag 11 marks descriptor-invoker by-reference args
     emitter.instruction("jmp __rt_mixed_from_value");                           // box the marker cell and return it to Rust
 
+    label_c_global(emitter, "__elephc_eval_float_repr");
+    emitter.instruction("push rbp");                                            // align the stack and preserve the Rust caller frame pointer
+    emitter.instruction("mov rbp, rsp");                                        // establish a stable wrapper frame pointer
+    emitter.instruction("sub rsp, 16");                                         // reserve slots for the out pointer and scratch cursor
+    emitter.instruction("mov QWORD PTR [rbp - 8], rdx");                        // save the Rust out-len pointer
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_concat_off", 0);
+    emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // remember the scratch cursor: Rust copies the text at once
+    emitter.instruction("movq xmm0, rdi");                                      // move the raw bits into the FP argument register
+    emitter.instruction("test esi, esi");                                       // was an exponent marker given?
+    emitter.instruction("jnz __elephc_eval_float_repr_wire");                   // yes: use the wire formatter
+    emitter.instruction("call __rt_ftoa_repr");                                 // var_dump's float text at serialize_precision -> rax/rdx
+    emitter.instruction("jmp __elephc_eval_float_repr_done");                   // publish the text
+    emitter.label("__elephc_eval_float_repr_wire");
+    emitter.instruction("mov edi, esi");                                        // pass the exponent marker
+    emitter.instruction("call __rt_json_ftoa");                                 // serialize()'s and json_encode()'s float text -> rax/rdx
+    emitter.label("__elephc_eval_float_repr_done");
+    emitter.instruction("mov r9, QWORD PTR [rbp - 8]");                         // reload the Rust out-len pointer
+    emitter.instruction("mov QWORD PTR [r9], rdx");                             // report the text length
+    emitter.instruction("mov r9, QWORD PTR [rbp - 16]");                        // reload the scratch cursor
+    abi::emit_store_reg_to_symbol(emitter, "r9", "_concat_off", 0);
+    emitter.instruction("mov rsp, rbp");                                        // release the wrapper slots
+    emitter.instruction("pop rbp");                                             // restore the Rust caller frame pointer
+    emitter.instruction("ret");                                                 // return the transient float text to Rust
+
+    label_c_global(emitter, "__elephc_eval_serialize_precision");
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_rt_serialize_precision", 0);
+    emitter.instruction("ret");                                                 // return the live serialize_precision
+
     label_c_global(emitter, "__elephc_eval_value_raw_word");
     emitter.instruction("push rbp");                                            // align the stack and preserve the Rust caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish a stable wrapper frame pointer

@@ -7,8 +7,9 @@
 //!
 //! Key details:
 //! - The slot takes its own owners, like the shutdown queue: a retained descriptor and a boxed
-//!   copy of the (empty) argument container. The scope word names no class: php-src's SAPI
-//!   calls the callback from the engine, where a private method is not callable.
+//!   copy of the (empty) argument container. The scope word names no class, as php-src's SAPI
+//!   calls the callback from the engine; the descriptor was already resolved at the
+//!   registration site, so a private method callable there still runs, as php 8.5 does.
 //! - A later registration replaces the earlier callback inside `__rt_header_callback_register`.
 //! - php-src's `header_register_callback()` always returns `true` for a valid callback.
 
@@ -35,8 +36,7 @@ pub(super) fn lower_header_register_callback(
     let target = ctx.emitter.target;
     abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(target, 1), result);
     abi::emit_pop_reg(ctx.emitter, abi::int_arg_reg_name(target, 0));
-    // The engine calls the callback with no class scope, as php-src's SAPI does: a private
-    // method is not callable from there, whatever class registered it.
+    // The engine calls the callback with no class scope, as php-src's SAPI does.
     let scope = crate::codegen::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF;
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 2), scope);
     abi::emit_call_label(ctx.emitter, "__rt_header_callback_register");

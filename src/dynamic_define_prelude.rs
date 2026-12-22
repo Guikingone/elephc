@@ -20,7 +20,7 @@
 use crate::parser::ast::{BinOp, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array, e_binop, e_bool, e_call, e_concat_all, e_const, e_index, e_int, e_str, e_var,
-    function, php_semantics_declarations, s_array_assign, s_expr, s_if, s_return, s_static, t_mixed,
+    function, php_semantics_declarations, s_array_assign, s_assign, s_expr, s_if, s_return, s_static, t_mixed,
 };
 
 /// The table function every redirected call reaches: `(op, name, value)`.
@@ -31,6 +31,10 @@ pub(crate) const OP_DEFINE: i64 = 0;
 pub(crate) const OP_DEFINED: i64 = 1;
 /// `constant($name)` and a bare read of a name nothing defines statically.
 pub(crate) const OP_FETCH: i64 = 2;
+/// `--web-lifecycle=application`: remembers the names the bootstrap defined.
+pub(crate) const OP_COMMIT: i64 = 3;
+/// `--web-lifecycle=application`: forgets the names a request defined, back to the bootstrap's.
+pub(crate) const OP_RESTORE: i64 = 4;
 
 /// Returns the table declaration for injection.
 pub(crate) fn declarations() -> Program {
@@ -53,6 +57,24 @@ fn dynamic_constants() -> Stmt {
         .returns(t_mixed())
         .body(vec![
             s_static("values", e_array(Vec::new())),
+            s_static("boot", e_int(0)),
+            s_if(
+                e_binop(e_var("op"), BinOp::StrictEq, e_int(OP_COMMIT)),
+                vec![s_assign("boot", e_call("count", vec![e_var("values")])), s_return(e_bool(true))],
+                Vec::new(),
+                None,
+            ),
+            s_if(
+                e_binop(e_var("op"), BinOp::StrictEq, e_int(OP_RESTORE)),
+                vec![
+                    // The table only grows (a name cannot be defined twice) and keeps insertion
+                    // order, so the bootstrap's names are exactly the first `$boot` entries.
+                    s_assign("values", e_call("array_slice", vec![e_var("values"), e_int(0), e_var("boot"), e_bool(true)])),
+                    s_return(e_bool(true)),
+                ],
+                Vec::new(),
+                None,
+            ),
             s_if(
                 e_binop(e_var("op"), BinOp::StrictEq, e_int(OP_DEFINE)),
                 vec![

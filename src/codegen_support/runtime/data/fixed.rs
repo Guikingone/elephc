@@ -27,7 +27,7 @@ use super::{
     PHP_UNAME_MODE_LEN_MSG, PHP_UNAME_MODE_VALUE_MSG, SPRINTF_ARGC_MID_MSG, SPRINTF_ARGNUM_MSG, SPRINTF_GIVEN_MSG,
     SPRINTF_ARRAY_TO_STRING_WARNING, SPRINTF_OBJECT_NUMERIC_WARNING_PREFIX,
     SPRINTF_OBJECT_TO_FLOAT_WARNING_SUFFIX, SPRINTF_OBJECT_TO_INT_WARNING_SUFFIX,
-    SPRINTF_UNKNOWN_PRE_MSG, SPRINTF_VARR_MID_MSG, SPRINTF_VARR_PRE_MSG, SPRINTF_WIDTH_MSG,
+    SPRINTF_PRECISION_MSG, SPRINTF_UNKNOWN_PRE_MSG, SPRINTF_VARR_MID_MSG, SPRINTF_VARR_PRE_MSG, SPRINTF_WIDTH_MSG,
     STR_REPEAT_TIMES_MSG, UNSER_ALLOWED_CLASSES_ENTRY_PREFIX,
     UNSER_ALLOWED_CLASSES_POLICY_PREFIX, UNSER_OBJECT_STRING_ERROR_PREFIX,
     UNSER_OBJECT_STRING_ERROR_SUFFIX, UNSER_OPTIONS_TYPE_PREFIX, UNSER_PROPERTY_ASSIGN_PREFIX,
@@ -481,15 +481,9 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_ser_obj_idxs", 524288, target));
     out.push_str(&comm_directive("_unser_count", 8, target));
     out.push_str(&comm_directive("_unser_values", 524288, target));
-    out.push_str(&comm_directive("_strtotime_clock", 8, target));
-    out.push_str(&comm_directive("_strtotime_depth", 8, target));
-    // Scratch copy a one-digit-month/day ISO date (`2020-1-5`) is zero-padded into before the
-    // fixed-offset ISO parser reads it (see `system::strtotime::iso_date`).
-    out.push_str(&comm_directive(
-        "_strtotime_iso_buf",
-        system::STRTOTIME_ISO_PAD_BUF_LEN,
-        target,
-    ));
+    // Late-bound elephc-tz date-parser entries, published by the strtotime call sites.
+    out.push_str(&comm_directive("_elephc_strtotime_fn", 8, target));
+    out.push_str(&comm_directive("_elephc_date_resolve_fn", 8, target));
     // Default-timezone state: the "TZ=<id>" env buffer (kept alive for putenv), the stored
     // identifier length (0 = none set → date_default_timezone_get returns "UTC"), and the
     // "UTC" literal returned in that default case.
@@ -869,6 +863,7 @@ pub(crate) fn emit_runtime_data_fixed(
     // diagnostic emitted even earlier still renders like php instead of vanishing into a zero
     // initializer. `display_errors_startup` and `ini_set('display_errors')` write it.
     out.push_str(".globl _rt_display_errors\n_rt_display_errors:\n    .quad 1\n");
+    out.push_str(".globl _rt_html_errors\n_rt_html_errors:\n    .quad 0\n");
     // _rt_fatal_route: how __rt_stdout_write treats a runtime fatal report's bytes, derived
     // from _rt_display_errors by __rt_fatal_route_enable once the report starts: 0 ordinary
     // output layer, 1 discard (display_errors=0), 2 raw stderr (display_errors=stderr).
@@ -1336,6 +1331,7 @@ pub(crate) fn emit_runtime_data_fixed(
     ));
     for (symbol, text) in [
         ("_sprintf_argnum_msg", SPRINTF_ARGNUM_MSG),
+        ("_sprintf_precision_msg", SPRINTF_PRECISION_MSG),
         ("_sprintf_argc_mid_msg", SPRINTF_ARGC_MID_MSG),
         ("_sprintf_given_msg", SPRINTF_GIVEN_MSG),
         ("_sprintf_varr_pre_msg", SPRINTF_VARR_PRE_MSG),
@@ -2532,7 +2528,10 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _resource_debug_type_stream_context\n_resource_debug_type_stream_context:\n    .ascii \"resource (stream-context)\"\n");
     out.push_str(".globl _resource_debug_type_stream_filter\n_resource_debug_type_stream_filter:\n    .ascii \"resource (stream filter)\"\n");
     out.push_str(".globl _resource_debug_type_closed\n_resource_debug_type_closed:\n    .ascii \"resource (closed)\"\n");
-    out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n");
+    // `__rt_set_float_precision` rewrites this format with one eight-byte store, so it owns eight bytes.
+    out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n    .zero 2\n");
+    out.push_str(".globl _rt_precision\n    .p2align 3\n_rt_precision:\n    .quad 14\n");
+    out.push_str(".globl _rt_serialize_precision\n    .p2align 3\n_rt_serialize_precision:\n    .quad -1\n");
     out.push_str(".globl _fmt_star_e\n_fmt_star_e:\n    .asciz \"%.*e\"\n");
     out.push_str(".globl _fmt_star_f\n_fmt_star_f:\n    .asciz \"%.*f\"\n");
     // PHP's own default `ucwords()` separator set, `" \t\r\n\f\v"`. It is a byte SET rather
@@ -2697,7 +2696,6 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&system::emit_json_data());
     out.push_str(&system::emit_preg_error_data());
     out.push_str(&system::emit_date_data());
-    out.push_str(&system::emit_strtotime_data());
     out.push_str(&system::emit_pcntl_data());
     out.push_str(&emit_php_uname_data());
 
