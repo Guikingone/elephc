@@ -282,6 +282,27 @@ echo $shared, ":", $eager->value;
     );
 }
 
+/// A `new $c($local)` inside a function, the class known only at run time: the by-reference
+/// promoted property aliases the caller's typed local for the object's whole life.
+#[test]
+fn test_dynamic_new_in_a_function_binds_a_local_to_a_by_ref_promoted_property() {
+    let out = compile_and_run(
+        r#"<?php
+class Held { public function __construct(public int &$value = 1) {} }
+function run(string $held) {
+    $shared = 42;
+    $object = new $held($shared);
+    $object->value = 7;
+    echo $shared, ":";
+    $shared = 9;
+    echo $object->value, "\n";
+}
+run($argc > 9 ? "Other" : "Held");
+"#,
+    );
+    assert_eq!(out, "7:9\n");
+}
+
 /// THE DYNAMIC-NEW CELL-LIFETIME PIN. `new $cls($holder->n)` passes a PROPERTY, not a local,
 /// to a by-reference promoted constructor parameter — and a property source is exactly the
 /// shape that plans a real caller-side cell (`plan_ref_arg_temp_cells` skips locals, whose

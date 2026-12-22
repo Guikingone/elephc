@@ -290,7 +290,10 @@ fn lower_new_object_resolved(
     let adapter_description = ctx.call_description.replace(
         super::scalar_param_guards::method_guard_description(ctx, class_name.as_str(), "__construct", false),
     );
-    let local_ref_adapter = sig
+    let adapter_sig = sig
+        .as_ref()
+        .map(|signature| signature_for_ref_adapter(ctx, class_name, signature));
+    let local_ref_adapter = adapter_sig
         .as_ref()
         .filter(|_| !args.iter().any(is_spread_arg))
         .and_then(|signature| super::ref_place_args::prepare_ref_place_args(ctx, signature, args));
@@ -1186,26 +1189,27 @@ fn lower_new_dynamic_generic_mode(
 }
 
 /// Whether any class of the program declares a constructor parameter that a `new $c(...)` site
-/// would bind by reference to an element or a property: an argument at a position some constructor
-/// takes by reference. Such a site keeps the positional form, whose per-class arms pass the
-/// argument's own storage. A plain variable needs no such form: the argument container carries it
-/// as a reference marker, which the invoker binds or reads by value per the selected constructor.
+/// would bind by reference in a way the argument container cannot carry: an argument at a position
+/// some constructor takes by reference. Such a site keeps the positional form, whose per-class
+/// arms pass the argument's own storage. An element or a property always needs it. A plain
+/// variable is carried by the container as a reference marker, which the invoker binds or reads by
+/// value per the selected constructor, except for a by-reference PROMOTED parameter: the object
+/// keeps that reference for its whole life, so the variable's own cell has to be bound.
 fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_>, args: &[Expr]) -> bool {
-    let bindable: Vec<usize> = args
+    // (position, is a plain variable) of each argument a reference can bind.
+    let bindable: Vec<(usize, bool)> = args
         .iter()
         .enumerate()
-        .filter(|(_, arg)| {
-            matches!(
-                arg.kind,
-                ExprKind::ArrayAccess { .. }
-                    | ExprKind::PropertyAccess { .. }
-                    | ExprKind::DynamicPropertyAccess { .. }
-                    | ExprKind::NullsafePropertyAccess { .. }
-                    | ExprKind::StaticPropertyAccess { .. }
-                    | ExprKind::DynamicStaticPropertyAccess { .. }
-            )
+        .filter_map(|(index, arg)| match arg.kind {
+            ExprKind::Variable(_) => Some((index, true)),
+            ExprKind::ArrayAccess { .. }
+            | ExprKind::PropertyAccess { .. }
+            | ExprKind::DynamicPropertyAccess { .. }
+            | ExprKind::NullsafePropertyAccess { .. }
+            | ExprKind::StaticPropertyAccess { .. }
+            | ExprKind::DynamicStaticPropertyAccess { .. } => Some((index, false)),
+            _ => None,
         })
-        .map(|(index, _)| index)
         .collect();
     if bindable.is_empty() {
         return false;
@@ -1213,10 +1217,17 @@ fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_
     let key = php_symbol_key("__construct");
     ctx.classes.values().any(|class| {
         class.methods.get(&key).is_some_and(|constructor| {
-            bindable.iter().any(|&index| {
-                constructor.ref_params.get(index).copied().unwrap_or_else(|| {
+            bindable.iter().any(|&(index, variable)| {
+                let by_reference = constructor.ref_params.get(index).copied().unwrap_or_else(|| {
                     constructor.variadic.is_some() && constructor.ref_params.last().copied().unwrap_or(false)
-                })
+                });
+                by_reference
+                    && (!variable
+                        || class
+                            .constructor_param_to_prop
+                            .get(index)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|property| class.reference_properties.contains(property)))
             })
         })
     })
@@ -1282,6 +1293,31 @@ pub(super) fn lower_planned_collector_new(
         Op::mixed_unbox_effects(&ty), Some(expr.span));
     release_coerced_source_if_owned(ctx, mixed, Some(expr.span));
     Some(object)
+}
+
+/// Returns the constructor signature the by-reference local adapter reads.
+///
+/// A by-reference PROMOTED parameter is presented as undeclared: its object keeps the caller's
+/// reference, so a local that is about to be promoted to a cell must be bound itself and not a
+/// typed temporary that is only written back once, after the constructor returns.
+fn signature_for_ref_adapter(
+    ctx: &LoweringContext<'_, '_>,
+    class_name: &Name,
+    signature: &FunctionSig,
+) -> FunctionSig {
+    let mut signature = signature.clone();
+    let Some((_, class)) = crate::types::constructor_owner(
+        ctx.classes,
+        class_name.as_str().trim_start_matches('\\'),
+    ) else {
+        return signature;
+    };
+    for (declared, property) in signature.declared_params.iter_mut().zip(&class.constructor_param_to_prop) {
+        if property.as_ref().is_some_and(|property| class.reference_properties.contains(property)) {
+            *declared = false;
+        }
+    }
+    signature
 }
 
 /// Returns constructor signature metadata when available for a fixed class.
