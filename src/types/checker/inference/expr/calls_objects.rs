@@ -48,6 +48,13 @@ impl Checker {
                     }
                     return Ok(PhpType::Mixed);
                 }
+                if let Some(decl) = self.fn_decls.get(name.as_str()).filter(|d| d.type_params.is_empty()) {
+                    let required = decl.defaults.iter().rposition(Option::is_none).map_or(0, |i| i + 1);
+                    let exactly = decl.variadic.is_none() && required == decl.params.len();
+                    if self.defer_too_few_arguments(&name, &name, &args, required, exactly, expr.span, env)? {
+                        return Ok(PhpType::Mixed);
+                    }
+                }
                 let call_key = crate::names::php_symbol_key(name.trim_start_matches('\\'));
                 let references_pcntl_constant = matches!(call_key.as_str(), "defined" | "constant")
                     && args.first().is_some_and(|arg| {

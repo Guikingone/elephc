@@ -265,6 +265,21 @@ impl Checker {
                     );
                     return Ok(PhpType::Object(class_name));
                 }
+                let required = crate::types::call_args::required_param_count(&effective_sig);
+                // `new self`/`new static` are lowered elsewhere and keep the diagnostic.
+                if !owner_info.is_internal
+                    && matches!(expr.kind, ExprKind::NewObject { .. })
+                    && self.defer_too_few_arguments(
+                        &format!("{declaring_class}::__construct"),
+                        class_name.as_str(), args,
+                        required,
+                        effective_sig.variadic.is_none() && required == effective_sig.params.len(),
+                        expr.span,
+                        env,
+                    )?
+                {
+                    return Ok(PhpType::Object(class_name));
+                }
                 let normalized_args = self.normalize_named_call_args(
                     &effective_sig,
                     args,

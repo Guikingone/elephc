@@ -34,6 +34,15 @@ pub(super) fn lower_unknown_named_argument(
     };
     let message = match ctx.throw_access_site(expr.span).map(|info| &info.kind) {
         Some(crate::types::ThrowAccessKind::UnknownNamedParameter { message }) => message.clone(),
+        Some(crate::types::ThrowAccessKind::TooFewArguments { target, message }) => {
+            // Only the function call the checker recorded: the throw's own synthetic `new` and
+            // class guards sit at this span too.
+            if !matches!(&expr.kind, ExprKind::FunctionCall { name, .. } if name.as_str() == target.as_str()) {
+                return None;
+            }
+            let message = message.clone();
+            return Some(lower_too_few_arguments(ctx, args, &message, expr.span, PhpType::Mixed));
+        }
         _ => return None,
     };
     // A variadic internal function's wording names no parameter: its offender is the last named
@@ -67,4 +76,24 @@ pub(super) fn lower_unknown_named_argument(
         "Error"
     };
     Some(crate::ir_lower::stmt::lower_throw_access_class_expr(ctx, class, &message, expr.span))
+}
+
+/// Evaluates `args` as php does before it enters a callee, then throws the `ArgumentCountError`
+/// the checker recorded for a call with too few of them.
+pub(super) fn lower_too_few_arguments(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+    message: &str,
+    span: crate::span::Span,
+    result_type: PhpType,
+) -> LoweredValue {
+    let operands = call_arg_coercion::lower_args_with_signature(ctx, None, args);
+    nullable_method_calls::release_owned_call_arg_temporaries(
+        ctx,
+        &operands,
+        None,
+        &ReturnArgAlias::None,
+        span,
+    );
+    object_construction::lower_php_throw(ctx, "ArgumentCountError", message, span, result_type)
 }

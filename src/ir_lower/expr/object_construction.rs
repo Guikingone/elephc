@@ -19,6 +19,16 @@ pub(super) fn lower_new_object(
     let object_type = PhpType::Object(class_name.as_str().to_string());
     let constructor_throw_site = ctx.throw_access_site(expr.span).cloned();
     if let Some(info) = constructor_throw_site {
+        if let crate::types::ThrowAccessKind::TooFewArguments { target, message } = &info.kind {
+            // Only the recorded construction: the throw's own synthetic `new` and a class
+            // guard's `new Error(...)` sit at this span too.
+            if class_name.as_str() == target.as_str() {
+                let message = message.clone();
+                return unknown_named_arguments::lower_too_few_arguments(
+                    ctx, args, &message, expr.span, object_type,
+                );
+            }
+        }
         if let crate::types::ThrowAccessKind::UnknownNamedParameter { message } = &info.kind {
             // The synthetic `new Error(...)` the throw builds sits at this very span, so it would
             // find this entry again: only the construction the checker recorded is rewritten, and
@@ -155,7 +165,7 @@ pub(super) fn lower_surplus_throwable_constructor_call(
 /// Lowers `throw new <class_name>(<message>)` in expression position, as php's own `throw`
 /// expression: unlike the access-violation helpers it unwinds to an enclosing `try`, which is what a
 /// refused constructor call needs. The result is an unreachable placeholder of `php_type`.
-fn lower_php_throw(
+pub(super) fn lower_php_throw(
     ctx: &mut LoweringContext<'_, '_>,
     class_name: &str,
     message: &str,

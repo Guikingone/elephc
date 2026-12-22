@@ -90,6 +90,18 @@ pub enum ThrowAccessKind {
         /// Class declaring the constructor (e.g. `C`).
         class_name: String,
     },
+    /// A call of a user function or constructor passing fewer arguments than it requires.
+    ///
+    /// php raises `ArgumentCountError` when the call RUNS: the program loads, a line that is
+    /// never reached costs nothing, and the error is catchable. Lowering evaluates the
+    /// arguments and throws in place of the call.
+    TooFewArguments {
+        /// The class constructed or function called, as the source names it. The span alone does
+        /// not identify the call: class guards put their own constructions and calls at it.
+        target: String,
+        /// The complete `ArgumentCountError` message, in php's wording.
+        message: String,
+    },
     /// A constructor call naming a parameter the constructor does not declare.
     ///
     /// php raises `Error: Unknown named parameter $x` when the call RUNS, so the program loads

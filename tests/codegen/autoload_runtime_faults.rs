@@ -642,3 +642,27 @@ class Pass {
     assert_eq!(out, "x:A,y:A\n");
     assert!(!stderr.contains("is not compiled"), "Pass.php was handed to the autoloader:\n{stderr}");
 }
+
+/// A constructor or function call with too few arguments is php's `ArgumentCountError` when it
+/// runs, not a refused build: Symfony's generated JsonStreamer readers write `new LikeOutput()`
+/// for a class requiring arguments, in a file the application never calls. php evaluates the
+/// arguments first. Value-checked against `php -n`.
+#[test]
+fn test_too_few_constructor_and_function_arguments_throw_when_their_line_runs() {
+    let main = format!(
+        "{AUTOLOADER}function say(string $s): string {{ echo $s; return $s; }}\nfunction two(string $a, string $b): string {{ return $a . $b; }}\n$reader = require __DIR__ . '/reader.php';\necho $reader(false), \"\\n\";\ntry {{ $reader(true); }} catch (\\ArgumentCountError $e) {{ echo get_class($e), \": \", $e->getMessage(), \"\\n\"; }}\ntry {{ new Out(say('arg,')); }} catch (\\ArgumentCountError $e) {{ echo $e->getMessage(), \"\\n\"; }}\ntry {{ two(say('fn,')); }} catch (\\ArgumentCountError $e) {{ echo $e->getMessage(), \"\\n\"; }}\n"
+    );
+    let out_class = "<?php\nfinal class Out { public function __construct(public int $id, public string $name) {} }\n";
+    let reader = "<?php\nreturn static function (bool $decode): string {\n    if ($decode) {\n        return (new Out())->name;\n    }\n    return 'encode';\n};\n";
+    let out = compile_cli_files_and_run(
+        &[("main.php", &main), ("src/Out.php", out_class), ("reader.php", reader)],
+        "main.php",
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "encode", "{out}");
+    assert!(lines[1].starts_with("ArgumentCountError: Too few arguments to function Out::__construct(), 0 passed in "), "{out}");
+    assert!(lines[1].ends_with("reader.php on line 4 and exactly 2 expected"), "{out}");
+    assert!(lines[2].starts_with("arg,Too few arguments to function Out::__construct(), 1 passed in "), "{out}");
+    assert!(lines[3].starts_with("fn,Too few arguments to function two(), 1 passed in "), "{out}");
+    assert!(lines[3].ends_with("and exactly 2 expected"), "{out}");
+}
