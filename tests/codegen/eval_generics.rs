@@ -18,6 +18,7 @@ fn dynamic_eval(body: &str) -> String {
 /// Resolves written runtime type arguments while eval executes on a native Fiber stack.
 #[test]
 fn test_eval_generics_written_types_on_fiber() {
+    let _eval = with_eval();
     let source = r#"<?php
 $code = $argc > 1 ? $argv[1] : <<<'CODE'
 class FiberBox<T> { public function __construct(public T $value) {} }
@@ -33,6 +34,7 @@ $fiber->start();
 /// PHP comparisons after instanceof coexist with fully written nested generic class targets.
 #[test]
 fn test_eval_generics_review_instanceof_comparisons() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class C {} class Other {} $value = new C(); $limit = 2;
 echo (int) ($value instanceof C < 1), '|', (int) ($value instanceof Other < $limit);
@@ -51,6 +53,7 @@ echo '|', $box instanceof Box<array<array<int>>> >> 1;
 /// Nested templates follow return/continue/break while top-level forward calls remain available.
 #[test]
 fn test_eval_generics_review_unreachable_declarations() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 echo identity(7), '|';
 function identity<T>(T $value): T { return $value; }
@@ -81,6 +84,7 @@ fn test_eval_generics_review_included_forward_calls() {
 /// Nested classes recheck later trait/parent/interface dependencies before exposing variance.
 #[test]
 fn test_eval_generics_review_later_variance_dependencies() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Animal {} class Dog extends Animal {}
 function install_templates() {
@@ -108,6 +112,7 @@ echo '|', get_class(new Safe<Dog>());
 /// Native templates persist across eval barriers and specialize scalar and nested array calls.
 #[test]
 fn test_eval_generics_functions_persist() {
+    let _eval = with_eval();
     let source = r#"<?php
 $declarations = $argc > 1 ? $argv[1] : 'function identity<T>(T $v): T { return $v; } function first<T>(array<T> $v): T { return $v[0]; }';
 eval($declarations);
@@ -120,6 +125,7 @@ eval($use);
 /// Native code can invoke generic templates declared by Magician before their first specialization.
 #[test]
 fn test_eval_generics_calls_from_native_code() {
+    let _eval = with_eval();
     let source = r#"<?php
 $code = $argc > 1 ? $argv[1] : 'function id<T>(T $v): T { return $v; } class Box<T> { public function __construct(public T $v) {} public function get(): T { return $this->v; } public static function make(T $v): Box<T> { return new Box<T>($v); } }';
 eval($code);
@@ -131,6 +137,7 @@ echo id(7), '|', (new Box('native'))->get(), '|', Box::make(8)->get();
 /// Class and constructor-local slots, generic methods, and closures use real boxed storage.
 #[test]
 fn test_eval_generics_classes_methods_and_constructors() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Box<T> {
     public function __construct(private T $value) {}
@@ -149,6 +156,7 @@ echo Box(9), '|', $b->map(function(string $s): int { return strlen($s); })->get(
 /// Runtime binding failures and structural contracts use the normal catchable TypeError path.
 #[test]
 fn test_eval_generics_bounds_arrays_and_errors() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Base {} class Child extends Base {}
 function bounded<T: Base>(T $v): T { return $v; }
@@ -167,6 +175,7 @@ try { bad(); } catch (TypeError $e) { echo '|return'; }
 /// PHPDoc templates stay portable in strict PHP mode, including promoted constructor slots.
 #[test]
 fn test_eval_generics_docblocks_in_strict_php() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 /** @template T */
 class Box {
@@ -208,12 +217,14 @@ fn test_eval_generics_runtime_include() {
 /// Keeps the documented Magician example executable through the full compiler pipeline.
 #[test]
 fn test_eval_generics_example() {
+    let _eval = with_eval();
     assert_eq!(compile_and_run(include_str!("../../examples/eval-generics/main.php")), "42|Magician|8\ntype checked\n");
 }
 
 /// Evaluated argument owners protect by-reference calls, COW arrays, and rejected calls.
 #[test]
 fn test_eval_generics_argument_ownership_and_cow() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 function swap<T>(T &$left, T &$right): void { T $held = $left; $left = $right; $right = $held; }
 function change<T>(array<T> $values, T $value): array<T> { $values[0] = $value; return $values; }
@@ -236,6 +247,7 @@ for ($i = 0; $i < 100; $i++) {
 /// Ordinary eval callables share the corrected reference-copy and array parameter boundaries.
 #[test]
 fn test_eval_generics_ordinary_call_ownership_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 function swap(&$left, &$right): void { $held = $left; $left = $right; $right = $held; }
 function change(array $values): array { $values[0] = 'new'; $values[] = 'tail'; return $values; }
@@ -252,6 +264,7 @@ echo $a, '|', $b, '|', $original[0], '|', $changed[0], '|', count($original), '|
 /// Array contracts preserve indexed storage and nullable/union writes with balanced cleanup.
 #[test]
 fn test_eval_generics_array_local_contract_regressions() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 ?array<int> $nullable = [1]; $nullable[] = 2; $nullable[0] = 3;
 array<int>|null $union = [4]; $union[] = 5; $union[0] = 6;
@@ -277,6 +290,7 @@ echo '|', count($items);
 /// Constructor slots retain identities while class variance and inference see native hierarchy.
 #[test]
 fn test_eval_generics_constructor_class_variance_regression() {
+    let _eval = with_eval();
     let body = dynamic_eval(r#"
 class Box<out T: Animal> {
     public function __construct<U>(private T $value, private U $label) {}
@@ -302,6 +316,7 @@ try { associative(new Dog()); } catch (TypeError $e) { echo '|assoc'; }
 /// Same short parent names receive distinct qualified PHPDoc arguments in both PHP modes.
 #[test]
 fn test_eval_generics_docblock_qualified_parent_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 namespace Ns;
 /** @template T */
@@ -332,6 +347,7 @@ $child = new Child(7); echo $child->get(), '|', $child->label();
 /// Fully written class and constructor arguments work on a cold cache and through inheritance.
 #[test]
 fn test_eval_generics_written_constructor_arguments_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Pair<T> { public function __construct<U>(public T $left, public U $right) {} }
 $cold = new Pair<int, string>(1, 'cold');
@@ -360,6 +376,7 @@ echo '|', get_class(new Shadow<int, string>('ok'));
 /// Float and bool writes validate their stored key type without changing caller keys or COW.
 #[test]
 fn test_eval_generics_normalized_scalar_array_keys_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 array<int> $items = [1, 2]; $original = $items;
 $float = 1.0; $bool = false;
@@ -384,6 +401,7 @@ echo '|', count($strings);
 /// Null keys keep PHP's empty-string identity across contracts, COW, and autovivification.
 #[test]
 fn test_eval_generics_null_array_keys_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 array<string, int> $map = ['k' => 1]; $original = $map; $key = null;
 $map[$key] = 2; $map[null] = 3;
@@ -410,6 +428,7 @@ for ($i = 0; $i < 20; $i++) {
 /// Union writes preserve scalars, update string bytes, and only autovivify null or false.
 #[test]
 fn test_eval_generics_non_array_union_writes_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 function rhs(&$calls): int { $calls++; return 9; }
 $calls = 0; array<int>|string $items = 'keep'; $original = $items; $alias =& $items;
@@ -440,6 +459,7 @@ echo '|', $empty[0];
 /// Ordinary scalar offset writes share PHP's conversion, diagnostics, and reference boundaries.
 #[test]
 fn test_eval_generics_ordinary_scalar_offsets_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Text { public function __toString(): string { echo 'convert|'; return 'XY'; } }
 $items = 'keep'; $original = $items;
@@ -470,6 +490,7 @@ echo '|', $number;
 /// Live local receivers follow index and RHS side effects, including receiver-type transitions.
 #[test]
 fn test_eval_generics_live_offset_receivers_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 function replace(&$target, $next, $result) { $target = $next; return $result; }
 array<int>|string|int|null $items = 'ab'; $original = $items;
@@ -504,6 +525,7 @@ echo '|', $ordered, '|', $order;
 /// Live dispatch reaches reassigned ArrayAccess receivers and preserves operand failures and aliases.
 #[test]
 fn test_eval_generics_live_array_access_and_operand_failures() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 function replace(&$target, $next, $result) { $target = $next; return $result; }
 function reject(&$target, $next) { $target = $next; throw new Exception('stop'); }
@@ -543,6 +565,7 @@ $alias[replace($live, 'xy', 0)] = 'Z'; echo '|', $live, '|', $alias;
 /// Numeric string offsets accept all PHP whitespace, including vertical-tab integer prefixes.
 #[test]
 fn test_eval_generics_vertical_tab_string_offsets_regression() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 array<int>|string $items = 'keep';
 $items["\v1"] = 'Q'; $items["\v1x"] = 'R'; $items["1\v"] = 'S';
@@ -561,6 +584,7 @@ echo '|', $items;
 /// Failed construction frees receivers and preserves escaped metadata without running destructors.
 #[test]
 fn test_eval_generics_failed_construction_cleanup_regression() {
+    let _eval = with_eval();
     let body = dynamic_eval(r#"
 class Failed<T> {
     public function __construct(public T $value) { throw new Exception('body'); }
@@ -593,6 +617,7 @@ try { new NativeChild<int>(4); } catch (Exception $e) { echo $e->getMessage(); }
 /// Typed local aliases reject element, append, replacement, and parameter writes before mutation.
 #[test]
 fn test_eval_generics_review_reference_local_contracts() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 array<int> $a = [1]; $b =& $a;
 try { $b[0] = 'bad'; } catch (TypeError $e) { echo 'index|'; }
@@ -617,6 +642,7 @@ $a = [2]; $b[] = 3; echo $a[0], '|', $b[1];
 /// Escaping storage keeps its type contract while copied arrays remain independent.
 #[test]
 fn test_eval_generics_review_reference_contract_lifetimes() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 array<int> $a = [1]; $b =& $a; $c =& $b; $copy = $a;
 $copy[0] = 'copy'; $c[0] = 2; unset($a);
@@ -635,6 +661,7 @@ $refs[0] = [4]; echo $b[0], '|', $copy[0], '|', $refs[0][0];
 /// Multiple typed aliases constrain builtin writeback without constraining independent values.
 #[test]
 fn test_eval_generics_review_reference_contract_intersection() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 array<int>|string $wide = [1]; array<int> $narrow = [2]; $narrow =& $wide;
 try { $wide = 'bad'; } catch (TypeError $e) { echo 'intersection|'; }
@@ -650,6 +677,7 @@ try { $f(); } catch (TypeError $e) { echo '|capture'; }
 /// Concrete child returns implement generic parent contracts with invariant or covariant slots.
 #[test]
 fn test_eval_generics_review_inherited_signature_returns() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Box<T> {} class Child<T> extends Box<T> {}
 $parent = new Box<int>(); $child = new Child<int>();
@@ -671,6 +699,7 @@ echo '|', get_class((new Dogs())->make());
 /// Generic traits enforce variance through nested uses, mutable properties, and shadowed methods.
 #[test]
 fn test_eval_generics_review_trait_variance() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 trait Put<T> { public function put(T $value): void {} }
 trait Nested<U> { use Put<U>; }
@@ -695,6 +724,7 @@ echo (new Good<int>(1))->id('ok');
 /// Mixed-case native declarations retain PHPDoc constructor and inherited member annotations.
 #[test]
 fn test_eval_generics_review_docblock_keyword_case() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 InTeRfAcE Read<T> { /** @return T */ public function get(); }
 TrAiT ReadValue<T> { /** @return T */ public function get() { return $this->value; } }
@@ -716,6 +746,7 @@ try { $box->get(); } catch (TypeError $e) { echo '|return'; }
 /// Native by-reference writeback preserves typed storage on rejection and releases staging owners.
 #[test]
 fn test_eval_generics_review_native_reference_writeback() {
+    let _eval = with_eval();
     let eval = dynamic_eval(r#"
 array<int> $a = [1]; $b =& $a;
 try { native_replace($b); } catch (TypeError $e) { echo 'native|'; }
@@ -737,6 +768,7 @@ $plain = 7; call_user_func('native_reentrant', $plain, $reader); echo $plain;
 /// A property reference created in a function retains the local array contract after the frame exits.
 #[test]
 fn test_eval_generics_review_property_reference_escape() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Holder { public $value; }
 function escaped_property() {
@@ -757,6 +789,7 @@ echo $holder->value[0], '|'; $holder->value = [4]; echo $holder->value[0];
 /// Contracts introduced through a global alias remain attached after the declaring frame exits.
 #[test]
 fn test_eval_generics_review_global_reference_contracts() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 $global = [1];
 function bind_global() { global $global; array<int> $local = [2]; $local =& $global; }
@@ -773,6 +806,7 @@ echo $global[0], '|', count($global);
 /// Static reference storage retains typed constraints across assignments and offset writes.
 #[test]
 fn test_eval_generics_review_static_reference_contracts() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 class Holder { public static $value = null; }
 function bind_static() { array<int> $local = [3]; Holder::$value =& $local; }
@@ -788,6 +822,7 @@ echo Holder::$value[0], '|'; Holder::$value = [4]; echo Holder::$value[0];
 /// Qualified trait selections and visibility changes preserve the effective variance surface.
 #[test]
 fn test_eval_generics_review_qualified_trait_adaptations() {
+    let _eval = with_eval();
     let source = dynamic_eval(r#"
 trait Put<T> { public function put(T $value): void {} }
 trait Hidden<T> { private function put(T $value): void {} }
@@ -829,6 +864,7 @@ echo '|', $a[$other], '|', key($a) === null ? 'end' : 'reset';
 /// Eval element writeback preserves sibling aliases, array cursors, and independent COW copies.
 #[test]
 fn test_eval_generics_review_element_writeback_metadata() {
+    let _eval = with_eval();
     let source = dynamic_eval(&format!("function set_x(&$value) {{ $value = 9; }}\n{}", element_writeback_metadata_body()));
     assert_eq!(compile_and_run(&source), "7|y|7|y|9|0|7|8|end");
 }
@@ -836,6 +872,7 @@ fn test_eval_generics_review_element_writeback_metadata() {
 /// Native setter writeback preserves sibling aliases, cursors, and independent COW copies.
 #[test]
 fn test_eval_generics_review_element_writeback_metadata_native() {
+    let _eval = with_eval();
     let source = dynamic_eval(element_writeback_metadata_body())
         .replacen("<?php", "<?php\nfunction set_x(mixed &$value): void { $value = 9; }", 1);
     assert_eq!(compile_and_run(&source), "7|y|7|y|9|0|7|8|end");

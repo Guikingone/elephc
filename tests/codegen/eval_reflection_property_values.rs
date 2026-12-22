@@ -23,6 +23,7 @@ use crate::support::*;
 /// `php -n` 8.5.6 prints `s;`.
 #[test]
 fn test_eval_reflection_reads_a_declared_default() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -43,6 +44,7 @@ eval($code);
 /// the same write seen by ordinary access, then an ordinary write seen by reflection.
 #[test]
 fn test_eval_reflection_and_ordinary_access_share_one_store() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -68,6 +70,7 @@ eval($code);
 /// pins that the name mangling survived the store change.
 #[test]
 fn test_eval_reflection_reads_a_private_typed_default() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -89,6 +92,7 @@ eval($code);
 /// which is the shape a container reflecting on a service hierarchy produces.
 #[test]
 fn test_eval_reflection_reads_an_inherited_property() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'

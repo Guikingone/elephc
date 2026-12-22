@@ -25,6 +25,7 @@ use crate::support::*;
 /// `php -n` 8.5.6 prints `std=A;own=B;issetstd=y;issetown=y;varsstd=1;varsown=1`.
 #[test]
 fn test_eval_dynamic_property_answers_alike_on_both_object_kinds() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -47,6 +48,7 @@ eval($code);
 /// removal: `unset()` has to clear both stores, or the property stays findable.
 #[test]
 fn test_eval_isset_empty_and_unset_agree_about_a_dynamic_property() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -72,6 +74,7 @@ eval($code);
 /// print `{}` and `print_r()` used to show the declared name with an empty value.
 #[test]
 fn test_eval_json_encode_and_print_r_show_both_properties() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -96,6 +99,7 @@ eval($code);
 /// `php -n` 8.5.6 prints `D:value:H`. This is the container-shaped read of the same object.
 #[test]
 fn test_eval_reflection_sees_the_same_dynamic_property() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -206,6 +210,7 @@ try {
 /// `php -n` 8.5.6 prints the expected text below.
 #[test]
 fn test_eval_read_of_a_compiled_unset_typed_property_is_answered_by_get() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 abstract class Base {
@@ -248,6 +253,7 @@ eval($code);
 /// `php -n` 8.5.6 prints the expected text below.
 #[test]
 fn test_eval_unset_of_a_compiled_typed_property_leaves_the_state_get_and_set_answer() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Lazy {

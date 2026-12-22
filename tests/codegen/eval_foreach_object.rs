@@ -23,6 +23,7 @@ use crate::support::*;
 /// object failed outright instead of iterating anything.
 #[test]
 fn test_eval_foreach_outside_yields_public_properties_in_creation_order() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -48,6 +49,7 @@ eval($code);
 /// `php -n` 8.5.6 prints `secret=s;prot=p;pub=u;zeta=z;alpha=a;mid=m;`.
 #[test]
 fn test_eval_foreach_inside_a_method_yields_all_visible_properties() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -74,6 +76,7 @@ eval($code);
 /// `php -n` 8.5.6 prints `qq=y;cc=z;`.
 #[test]
 fn test_eval_foreach_in_a_child_hides_the_parents_private_property() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -96,6 +99,7 @@ eval($code);
 /// property rather than a copy of it.
 #[test]
 fn test_eval_foreach_by_reference_writes_back_to_the_object() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -118,6 +122,7 @@ eval($code);
 /// The dynamic names are deliberately not alphabetical, so a store that sorts them fails here.
 #[test]
 fn test_eval_every_enumerator_agrees_on_php_creation_order() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -146,6 +151,7 @@ eval($code);
 /// so an export that filters on the name alone would leak it.
 #[test]
 fn test_eval_json_encode_exports_public_properties_only() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -166,6 +172,7 @@ eval($code);
 /// values even though only public ones are mirrored into the object's slots.
 #[test]
 fn test_eval_print_r_shows_non_public_properties_with_values() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -258,6 +265,7 @@ echo json_encode($o->getArrayCopy()), "\n";
 /// `php -n` 8.5.6 prints `1210,20,30,2`.
 #[test]
 fn test_eval_by_reference_foreach_keeps_closure_captured_cell() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function f(array $groups, $src) {
@@ -288,6 +296,7 @@ echo eval($ev), "\n";
 /// `php -n` 8.5.6 prints `571`, an empty line, `[[1,2],[3]]` and `2`.
 #[test]
 fn test_eval_unset_of_reference_bound_local_keeps_other_aliases() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function a($c) {
@@ -355,6 +364,7 @@ echo eval($ev), "\n";
 /// `php -n` 8.5.6 prints `1,2,\n1,2,3,\n7\n`.
 #[test]
 fn test_eval_foreach_over_closures_binds_the_value_variable_first() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $list = [function () { return 1; }, function () { return 2; }];

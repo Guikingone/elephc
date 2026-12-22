@@ -173,6 +173,7 @@ second($code);
 /// Verifies callable selector lookup bodies are emitted once and reused by multiple sites.
 #[test]
 fn test_eval_callable_lookup_helpers_are_shared_across_sites() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_eval_callable_lookup_helpers_shared");
     let source = r#"<?php
 function callback_lookup_value(int $value): int {
@@ -268,6 +269,7 @@ eval($code);
 /// Verifies equal AOT callable signatures share an invoker while retaining distinct descriptors.
 #[test]
 fn test_eval_callable_invokers_are_shared_per_signature() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_eval_callable_invokers_shared_per_signature");
     let source = r#"<?php
 function __elephc_callable_cache_first(int $value): int {
@@ -369,6 +371,7 @@ eval($code);
 /// unregistered compiler-internal-named function retains its direct eval descriptor.
 #[test]
 fn test_eval_callable_bridge_supported_targets_are_not_emitted_as_direct_cases() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_eval_callable_bridge_supported_direct_cases");
     let source = r#"<?php
 function eval_callable_bridge_supported_function(int $value): int {
@@ -508,6 +511,7 @@ fn assert_scope_eir_aot_without_bridge(
 /// Verifies dynamic eval compiles and runs without any native project or PCRE2 artifact.
 #[test]
 fn test_dynamic_eval_without_regex_needs_no_native_project() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_dynamic_eval_without_native_project");
     fs::write(
         dir.join("main.php"),
@@ -553,6 +557,7 @@ eval($code);
 /// Verifies unavailable dynamic regex calls compile but fail only when executed.
 #[test]
 fn test_dynamic_eval_regex_without_capability_fails_at_runtime() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_dynamic_eval_regex_without_capability");
     fs::write(
         dir.join("main.php"),
@@ -593,6 +598,7 @@ eval($code);
 /// Verifies `--with-regex` registers managed PCRE2 for dynamic eval builtin dispatch.
 #[test]
 fn test_dynamic_eval_with_regex_uses_managed_provider() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_dynamic_eval_with_regex");
     fs::write(
         dir.join("main.php"),
@@ -635,6 +641,7 @@ eval($code);
 /// Verifies a statically detected regex call also exposes the provider to dynamic eval.
 #[test]
 fn test_static_regex_detection_enables_dynamic_eval_regex() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 echo preg_match("/a/", "cat") . ":";
@@ -4790,6 +4797,7 @@ echo $sum;');
 /// Verifies dynamic eval code is not marked as a literal AOT candidate.
 #[test]
 fn test_dynamic_eval_does_not_emit_literal_aot_marker() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_dynamic_eval_no_aot_marker");
     let (user_asm, _runtime_asm, required_libraries) = compile_source_to_asm_with_options(
         "<?php $code = '$x = 1;'; eval($code);",
@@ -4888,6 +4896,7 @@ echo ChOp("value\v");
 /// Verifies multiple eval calls still request the optional bridge exactly once.
 #[test]
 fn test_eval_runtime_feature_links_magician_once() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_eval_bridge_once");
     // Dynamic eval arguments force the interpreter bridge; literal fragments
     // would compile through the AOT paths without linking magician at all.
@@ -5121,6 +5130,7 @@ echo eval("// leading\n# hash\n/* block\ncomment */ return __LINE__;");
 /// Verifies eval coerces null to an empty fragment and returns null.
 #[test]
 fn test_eval_null_argument_is_empty_fragment() {
+    let _eval = with_eval();
     let out = compile_and_run("<?php echo eval(null);");
     assert_eq!(out, "");
 }
@@ -5131,7 +5141,7 @@ fn test_eval_null_argument_is_empty_fragment() {
 /// `php -n` 8.5.6 — and elephc does the same now that the eval bridge names the file, the line
 /// and the failing token instead of printing one constant from generated assembly.
 fn compile_and_run_expect_parse_error(source: &str) -> String {
-    let output = compile_and_run_capture(source);
+    let output = compile_and_run_capture_raw(source);
     assert!(
         !output.success,
         "fixture should have failed; stdout was: {}",
@@ -5224,6 +5234,7 @@ echo "unreachable";
 /// which is the same reason clause asserted here.
 #[test]
 fn test_eval_integer_argument_is_coerced_then_parse_checked() {
+    let _eval = with_eval();
     let out = compile_and_run_expect_parse_error("<?php eval(123);");
     assert!(
         out.contains("Parse error: syntax error, unexpected end of file")
@@ -5251,6 +5262,7 @@ fn test_eval_unboxed_integer_store_expression_executes_through_bridge() {
 /// Verifies cached straight-line eval fragments use the prepared linear path while loops fall back.
 #[test]
 fn test_eval_linear_cached_fragment_and_evalir_fallback_execute_through_bridge() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $sum = 0;
@@ -6087,6 +6099,7 @@ echo $items["name"];
 /// outer `$v`, and `test_eval_nested_eval_return_value_is_expression_result` just below.
 #[test]
 fn test_eval_nested_eval_uses_same_scope() {
+    let _eval = with_eval();
     let out = compile_and_run_expect_parse_error(
         r#"<?php
 $x = 1;
@@ -8063,6 +8076,7 @@ echo ":" . (timezone_version_get() === "" ? "bad" : "version");');
 /// at run time, in generated code, with nothing in the suite pointing at the cause.
 #[test]
 fn test_eval_dispatches_datetime_aliases_from_a_computed_fragment() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $verb = "date_create";
@@ -8119,6 +8133,7 @@ eval('$r = array_map("date_create", ["2024-01-02"]); echo $r[0]->format("Y-m-d")
 /// ordinary static-call path resolve it and the alias set would never be consulted.
 #[test]
 fn test_eval_reaches_every_datetime_static_factory_through_a_computed_name() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $ts = "createFrom" . "Timestamp";
@@ -8142,6 +8157,7 @@ echo $a->format("Y"), ":", $b->format("Y-m-d"), ":", $c->format("Y-m-d"), ":", $
 /// on the mutable class — both cost nothing and keep the list about the FAMILY.
 #[test]
 fn test_eval_reaches_every_datetime_immutable_static_factory() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $ts = "createFrom" . "Timestamp";
@@ -9378,6 +9394,7 @@ echo ":"; echo function_exists("disk_free_space"); echo function_exists("disk_to
 /// semantics for numeric and string operands separately from spaceship ordering.
 #[test]
 fn test_dynamic_eval_relational_and_spaceship_use_php_ordering() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = $argc > 1 ? $argv[1] : '$missing = disk_free_space("no/such/path/elephc-magician-ordering");
@@ -9414,6 +9431,7 @@ eval($code);
 /// Verifies compiled helpers resolve eval-declared class names through the eval bridge.
 #[test]
 fn test_dynamic_eval_compiled_get_class_sees_eval_declared_classes() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class AotClass {}
@@ -9431,6 +9449,7 @@ var_dump(name_of(new AotClass()));
 /// Verifies an assignment expression inside a call argument stores and yields its value.
 #[test]
 fn test_dynamic_eval_assignment_expression_in_call_argument() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = $argc > 1 ? $argv[1] : '$n = 1;
@@ -11683,6 +11702,7 @@ eval('static $x; var_dump($x);');
 /// Verifies a dynamic (interpreter-path) eval static declared without an initializer defaults to null.
 #[test]
 fn test_eval_dynamic_static_var_without_initializer_defaults_to_null() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $prefix = 'static $x; ';
@@ -21140,6 +21160,7 @@ fn test_eval_rejects_invalid_magic_unserialize_arity_contract() {
 /// eval keeps Magician's embedded pure-Rust hash/cipher bridge.
 #[test]
 fn test_eval_and_aot_openssl_link_and_run() {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_eval_aot_openssl_bridge_dedup");
     fs::write(
         dir.join("main.php"),
@@ -27540,6 +27561,7 @@ echo $declaring->getName();');
 /// Eval-created Reflection owners populate the same public metadata mirrors as AOT owners.
 #[test]
 fn test_eval_reflection_public_name_and_class_mirrors_are_populated() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
 #[Attribute]
@@ -27577,6 +27599,7 @@ eval($code);
 /// Eval Reflection mirrors own independent strings across unset and reference mutation.
 #[test]
 fn test_eval_reflection_public_mirror_mutation_preserves_private_metadata() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 #[Attribute]
@@ -27654,6 +27677,7 @@ if ($attribute instanceof ReflectionAttribute) { inspectEvalReflectionAttributeU
 /// Eval mirrors reject direct writes after RHS effects but permit compound writes and unset.
 #[test]
 fn test_eval_reflection_public_mirror_write_rules() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class EvalMirrorWriteTarget {
@@ -30281,6 +30305,7 @@ echo class_exists("evalnativeclassexistsaot") ? "Y" : "N";
 /// Verifies a dynamically sourced eval barrier still sees declared AOT classes without autoloading.
 #[test]
 fn test_dynamic_eval_barrier_keeps_nonliteral_aot_class_exists_without_autoload() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class EvalDynamicAotClassExists {}
@@ -31622,6 +31647,7 @@ eval('function &eval_ref_ok() { static $s = 5; return $s; } $y = &eval_ref_ok();
 /// hash, which rewrote entry 0 as `int(0) => int(5)` and silently lost the first key.
 #[test]
 fn test_eval_bridge_string_key_writes_into_an_empty_array_property_stay_keyed() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Bag { public array $items = []; }
@@ -31646,6 +31672,7 @@ echo ";" . $bag->items["b"] . $bag->items["a"];
 /// promoted hash as an associative Mixed value rather than as an indexed one.
 #[test]
 fn test_eval_bridge_reads_an_array_property_promoted_to_hash_storage() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Bag { public array $items = []; }
@@ -31675,6 +31702,7 @@ echo ";" . count($bag->items) . ";" . implode(",", array_keys($bag->items));
 /// aborted on the class redeclaration.
 #[test]
 fn test_eval_bridge_nested_includes_register_services_under_string_keys() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Cont {
@@ -31704,6 +31732,7 @@ echo $c->services["b"] . $c->services["a"];
 /// prints: an upper-case letter is a true relation, its lower-case twin a false one.
 #[test]
 fn test_eval_bridge_instanceof_answers_from_the_declaring_context() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $decl = __DIR__ . "/eval-instanceof-owner-decl.php";
@@ -31756,6 +31785,7 @@ foreach ($values as $v) { echo probe($v, $values[0], $values[1]), ";"; }
 /// element's key is stringified — both observable in the wrapped keys, which is what this asserts.
 #[test]
 fn test_eval_bridge_instanceof_guards_the_service_locator_wrapping_loop() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $decl = __DIR__ . "/eval-instanceof-locator-decl.php";
@@ -32012,6 +32042,7 @@ try {
 /// with `$v = 41` prints `42` in both, so interpolation reaches nested fragments correctly.
 #[test]
 fn test_eval_nested_throw_crosses_caller_try_catch() {
+    let _eval = with_eval();
     let err = compile_and_run_expect_failure(
         r#"<?php
 $e = new Exception("nested boom");
@@ -32041,6 +32072,7 @@ try {
 /// above) could tell the two models apart. Both are pinned so neither can regress alone.
 #[test]
 fn test_eval_nested_interpolates_scalar_into_inner_fragment() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $v = 41;
@@ -32516,6 +32548,7 @@ echo 'unreached';
 /// line PHP names too (`… in Command line code(1) : eval()'d code:1`).
 #[test]
 fn test_an_eval_runtime_failure_names_its_cause_and_call_site() {
+    let _eval = with_eval();
     let stderr = assert_eval_failure_contains(
         "<?php\n$code = $argc > 1 ? $argv[1] : 'return MissingEvalContractConst;';\neval($code);\n",
         "Fatal error: eval() runtime failed: undefined constant \"MissingEvalContractConst\" in ",
@@ -35078,6 +35111,7 @@ echo "end\n";
 /// php 8.5.10's.
 #[test]
 fn test_compiled_member_exists_sees_an_interpreted_subclass() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 abstract class Template {
@@ -35197,6 +35231,7 @@ echo get_class((new $m)->make()), "\n";
 /// ancestor is `ArrayIterator` is a `Traversable` for that check.
 #[test]
 fn test_eval_interface_implementation_autoloads_its_narrower_return_class() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 interface Clock {
@@ -35525,6 +35560,7 @@ eval('echo $s->twice(21), " ", $s->make("b"), "\n";');
 /// Oracle: `php 8.5.10`.
 #[test]
 fn test_eval_static_assignment_value_is_independent_of_the_static() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHP'
@@ -35568,6 +35604,7 @@ eval($code);
 /// of its own locals gave back null or garbage (php returns the value). Oracle: php 8.5.
 #[test]
 fn test_return_eval_of_a_fragment_local_yields_the_value() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r##"<?php
 function viaArrayLocal($x) {
@@ -35627,6 +35664,7 @@ echo get_resource_type($evaluated["STDOUT"]);
 /// second collector, while validating visible arity would reject the physical argument array.
 #[test]
 fn test_eval_method_bridge_enters_physical_collector_methods_through_raw_symbols() {
+    let _eval = with_eval();
     /// Detects an exact AArch64 or x86_64 call to the requested symbol in generated assembly.
     fn calls_symbol(assembly: &str, symbol: &str) -> bool {
         assembly.lines().any(|line| {
@@ -36069,6 +36107,7 @@ echo get_class(AotNameSuit::Hearts);
 /// Every expectation is the host PHP 8.5.10 value for the same fragment.
 #[test]
 fn test_eval_mkdir_and_file_put_contents_optional_arguments() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $root = sys_get_temp_dir() . "/elephc_eval_i506";
@@ -36532,6 +36571,7 @@ echo $g, "|", (new B)->check('year') ? 'y' : 'n', "\n";
 /// given".
 #[test]
 fn test_eval_class_relations_know_the_closure_class() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = 'var_dump(class_implements("Closure"), class_parents("Closure"));';
@@ -36548,6 +36588,7 @@ eval($argc > 0 ? $code : '');
 /// Symfony class that triggered the same path.
 #[test]
 fn test_reflected_property_default_self_uses_the_declaring_scope() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Holder { public const CREATED = "c"; public array $meta = [self::CREATED => 0]; }
@@ -36651,6 +36692,7 @@ $a=0;$b=0; $r = $a == $b += 2; echo (int)$r, $b, "\n";');
 /// keeps the fragment on the interpreter rather than the compile-time literal-eval path.
 #[test]
 fn test_eval_runtime_strict_types_rejects_weak_scalar_function_arguments() {
+    let _eval = with_eval();
     let weak = compile_and_run(
         r#"<?php
 $code = $argc > 0 ? <<<'__ELEPHC_EVAL__'
@@ -36688,6 +36730,7 @@ eval($code);
 /// that strict mode keeps PHP's int-to-float widening.
 #[test]
 fn test_eval_runtime_saved_functions_keep_their_defining_strict_mode() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $weak = $argc > 0 ? <<<'__ELEPHC_EVAL__'
@@ -36722,6 +36765,7 @@ eval($coercive);
 /// fragment that declared the callee.
 #[test]
 fn test_eval_runtime_function_arguments_follow_the_caller_strict_mode() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $weak = $argc > 0 ? <<<'__ELEPHC_EVAL__'
@@ -36746,6 +36790,7 @@ eval($strict);
 /// like the main parser.
 #[test]
 fn test_eval_runtime_invalid_strict_types_value_is_a_parse_error() {
+    let _eval = with_eval();
     let err = compile_and_run_expect_failure(
         r#"<?php
 $code = $argc > 0 ? <<<'__ELEPHC_EVAL__'
@@ -36767,6 +36812,7 @@ eval($code);
 /// method as PHP's catchable TypeError instead of ending the eval runtime.
 #[test]
 fn test_eval_runtime_strict_types_rejects_aot_method_scalar_argument() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class EvalStrictAotMethodBox {
