@@ -98,6 +98,9 @@ pub(crate) static CUBRID_BRIDGE_BUILT: OnceLock<()> = OnceLock::new();
 pub(crate) static QEMU_SYSROOT: OnceLock<Option<String>> = OnceLock::new();
 pub(crate) static TEST_TARGET: OnceLock<Target> = OnceLock::new();
 
+#[path = "../../support/scratch.rs"]
+mod scratch;
+mod cache_limit;
 mod platform;
 mod runner;
 mod magician_link;

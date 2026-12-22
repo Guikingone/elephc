@@ -127,7 +127,7 @@ pub(crate) use crate::codegen_support::sentinels::{
     NULL_SENTINEL, UNINITIALIZED_TYPED_PROPERTY_SENTINEL, UNSET_TYPED_PROPERTY_PAYLOAD,
 };
 pub(crate) use crate::codegen_support::{
-    abi, bcmath, callable_descriptor, callable_dispatch, callable_invoker_args, cdylib,
+    abi, bcmath, strtotime_bridge, callable_descriptor, callable_dispatch, callable_invoker_args, cdylib,
     curl, data_section, emit, hash_crypto, iconv_bridge, interface_wrappers, phar_stream,
     random, reflection, runtime,
     sentinels, stream_filters,

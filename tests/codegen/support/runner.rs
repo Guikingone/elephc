@@ -374,7 +374,7 @@ pub(crate) fn assemble_from_stdin(asm: &str, obj_path: &Path) {
 /// Returns the directory every test process shares for assembled runtime objects.
 ///
 /// `ELEPHC_TEST_RUNTIME_CACHE_DIR` overrides the location; otherwise the objects live under
-/// the system temp dir. nextest runs every test in its own process, so a per-process cache
+/// the system temp dir, and `cache_limit` bounds how many are kept. nextest runs every test in its own process, so a per-process cache
 /// re-generated and re-assembled the ~2 MB runtime for every single test (about a third of a
 /// trivial fixture's wall time); this directory lets processes share one object per runtime
 /// shape while the content hash in the file name keeps distinct shapes apart.
@@ -383,8 +383,15 @@ fn runtime_cache_dir() -> std::path::PathBuf {
     DIR.get_or_init(|| {
         let dir = std::env::var_os("ELEPHC_TEST_RUNTIME_CACHE_DIR")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join("elephc_test_runtime_cache"));
+            .unwrap_or_else(|| {
+                // The test runner gives each process its own TMPDIR; the cache is shared by all.
+                std::env::var_os("ELEPHC_TEST_SHARED_TMP")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("elephc_test_runtime_cache")
+            });
         fs::create_dir_all(&dir).expect("failed to create the runtime object cache directory");
+        super::cache_limit::prune_if_due(&dir);
         dir
     })
     .clone()
@@ -405,6 +412,7 @@ fn disk_cached_runtime_obj(runtime_asm: &str) -> std::path::PathBuf {
     let dir = runtime_cache_dir();
     let obj_path = dir.join(format!("runtime_{}_{hash:016x}.o", target().as_str()));
     if fs::metadata(&obj_path).map(|meta| meta.len() > 0).unwrap_or(false) {
+        super::cache_limit::mark_used(&obj_path);
         return obj_path;
     }
     let temp_path = dir.join(format!(

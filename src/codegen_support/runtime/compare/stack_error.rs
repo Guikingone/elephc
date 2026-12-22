@@ -100,6 +100,8 @@ pub(in crate::codegen_support::runtime) fn emit_guard_reset_at_top_level(
 /// Emits the cycle test an object level runs before walking its properties.
 ///
 /// `left_reg` is the left object and `depth_reg` the recursion depth; both are preserved.
+/// Neither register may be one the body or the symbol helpers use as scratch: `x9`/`x10` on
+/// AArch64, `r10` on x86_64 (asserted).
 /// Calls `__rt_compare_cycle_error` when the left object is the remembered one. Otherwise,
 /// when nothing is remembered or the depth has doubled since the last seed, remembers this
 /// object and records that in `owner_slot` so the same frame can forget it on exit.
@@ -113,6 +115,14 @@ pub(in crate::codegen_support::runtime) fn emit_guard_enter(
     let seed = format!("{prefix}_guard_seed");
     let ready = format!("{prefix}_guard_ready");
     let cycle = format!("{prefix}_guard_cycle");
+    let reserved: &[&str] = match emitter.target.arch {
+        Arch::AArch64 => &["x9", "x10"],
+        Arch::X86_64 => &["r10"],
+    };
+    assert!(
+        !reserved.contains(&left_reg) && !reserved.contains(&depth_reg),
+        "the cycle test clobbers {reserved:?}; pass {left_reg}/{depth_reg} in other registers"
+    );
     match emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_load_symbol_to_reg(emitter, "x10", GUARD_OBJECT_SYMBOL, 0);

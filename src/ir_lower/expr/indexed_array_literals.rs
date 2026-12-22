@@ -56,6 +56,7 @@ pub(super) fn lower_array_literal(ctx: &mut LoweringContext<'_, '_>, items: &[Ex
             }
             _ => {
                 let value = lower_array_reference_or_value(ctx, item);
+                let value = snapshot_literal_element(ctx, item, value);
                 let value = retype_pointer_literal_value(ctx, value, pointer_elem.as_ref(), item.span);
                 let value = root_array_literal_item(ctx, value, item.span, &mut roots);
                 lowered.push(SpreadItem::Element(value));
@@ -306,6 +307,7 @@ pub(super) fn lower_array_literal_without_spread(
     .then(|| publish_constructed_container(ctx, array, expr.span));
     for item in items {
         let value = lower_array_reference_or_value(ctx, item);
+        let value = snapshot_literal_element(ctx, item, value);
         let value = coerce_array_literal_element_to_storage_type(ctx, value, elem_ty.as_ref(), item);
         let target = owner
             .map(|slot| load_published_container(ctx, slot, result_ty.clone(), item.span))
@@ -320,6 +322,20 @@ pub(super) fn lower_array_literal_without_spread(
         crate::ir_lower::stmt::release_indexed_array_write_operand(ctx, elem_ty.as_ref(), value, item.span);
     }
     owner.map(|slot| take_published_container(ctx, slot, result_ty, expr.span)).unwrap_or(array)
+}
+
+/// Detaches a literal element read from a box that later writes would mutate in place.
+pub(super) fn snapshot_literal_element(
+    ctx: &mut LoweringContext<'_, '_>,
+    item: &Expr,
+    value: LoweredValue,
+) -> LoweredValue {
+    match &item.kind {
+        ExprKind::Variable(name) => {
+            crate::ir_lower::ownership::snapshot_shared_box_read(ctx, name, value, Some(item.span))
+        }
+        _ => value,
+    }
 }
 
 /// Coerces an array literal element to the contextual storage type when needed.

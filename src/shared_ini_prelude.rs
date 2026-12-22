@@ -23,17 +23,17 @@
 
 use crate::{parser::ast::{BinOp, CastType, CType, Expr, Stmt, StmtKind, TypeExpr}, synthetic_class::*};
 use crate::codegen_support::runtime::REPORTING_TEXT_INVALIDATED;
-use crate::synthetic_class::{e_index, s_break, s_for};
+use crate::synthetic_class::{e_index, e_ternary, s_break, s_for};
 use elephc_builtin_contract::mbstring_abi::ini::{catalog, core, INI_GET, INI_SET, INI_RESTORE, INI_GET_ALL};
 
-/// Publishes the live `display_errors` mode after a successful Core INI set.
+/// Publishes the live `display_errors` mode after a Core INI set or restore.
 ///
 /// The diagnostic writer reads `_rt_display_errors`, not the Core INI store, so an
 /// `ini_set('display_errors', …)` that only moved the recorded string left every later
 /// warning on the compile-time mode. This arm mirrors php's parser: `on`/`yes`/`true`/
 /// `stdout` enable the output layer, `stderr` selects the diagnostic stream, a leading
 /// decimal number selects the wrapping byte mode, and anything past `2` stays enabled.
-fn display_errors_set_arm(call: Expr) -> Stmt {
+fn display_errors_sync_arm() -> Stmt {
     let text = e_var("__elephc_display_errors_text");
     let mode = e_var("__elephc_display_errors_mode");
     let on = ["on", "yes", "true", "stdout"].into_iter().map(|name| {
@@ -76,24 +76,18 @@ fn display_errors_set_arm(call: Expr) -> Stmt {
     s_if(
         e_binop(e_var("option"), BinOp::StrictEq, e_str("display_errors")),
         vec![
-            s_assign("__elephc_previous_display_errors", call),
+            s_assign("__elephc_display_errors_text", e_call("strtolower", vec![e_cast(CastType::String, e_call(
+                "__elephc_shared_ini",
+                vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+            ))])),
+            s_assign("__elephc_display_errors_mode", e_int(0)),
             s_if(
-                e_binop(e_var("__elephc_previous_display_errors"), BinOp::StrictNotEq, e_bool(false)),
-                vec![
-                    s_assign("__elephc_display_errors_text", e_call("strtolower", vec![e_cast(CastType::String, e_var("value"))])),
-                    s_assign("__elephc_display_errors_mode", e_int(0)),
-                    s_if(
-                        on,
-                        vec![s_assign("__elephc_display_errors_mode", e_int(1))],
-                        vec![(e_binop(text.clone(), BinOp::StrictEq, e_str("stderr")), vec![s_assign("__elephc_display_errors_mode", e_int(2))])],
-                        Some(numeric),
-                    ),
-                    s_expr(e_call("__elephc_set_display_errors", vec![mode])),
-                ],
-                vec![],
-                None,
+                on,
+                vec![s_assign("__elephc_display_errors_mode", e_int(1))],
+                vec![(e_binop(text.clone(), BinOp::StrictEq, e_str("stderr")), vec![s_assign("__elephc_display_errors_mode", e_int(2))])],
+                Some(numeric),
             ),
-            s_return(e_var("__elephc_previous_display_errors")),
+            s_expr(e_call("__elephc_set_display_errors", vec![mode])),
         ],
         vec![],
         None,
@@ -110,15 +104,18 @@ pub(crate) fn directive(operation: u32) -> Stmt {
     let body = match operation {
         INI_GET => vec![s_return(call)],
         INI_SET => vec![
-            display_errors_set_arm(call.clone()),
             // Evaluate the set before syncing: the shared store must hold the new value
             // when `open_basedir_sync_arm` reads it back for the zip global.
             s_assign("__elephc_shared_ini_previous", call),
+            display_errors_sync_arm(),
             open_basedir_sync_arm(),
             pcre_sync_arm(),
+            precision_sync_arm("precision"),
+            precision_sync_arm("serialize_precision"),
+            html_errors_sync_arm(),
             s_return(e_var("__elephc_shared_ini_previous")),
         ],
-        INI_RESTORE => vec![s_expr(call), open_basedir_sync_arm(), pcre_sync_arm(), s_return_void()],
+        INI_RESTORE => vec![s_expr(call), display_errors_sync_arm(), open_basedir_sync_arm(), pcre_sync_arm(), precision_sync_arm("precision"), precision_sync_arm("serialize_precision"), html_errors_sync_arm(), s_return_void()],
         _ => unreachable!("single-directive INI operation"),
     };
     s_if(
@@ -366,6 +363,60 @@ fn pcre_sync_arm() -> Stmt {
         vec![],
         None,
     )
+}
+
+/// Mirrors a changed `html_errors` into `_rt_html_errors`, read as `zend_ini_parse_bool` does.
+fn html_errors_sync_arm() -> Stmt {
+    let text = e_var("__elephc_html_errors_text");
+    let spelled = ["on", "yes", "true"].into_iter()
+        .map(|name| e_binop(text.clone(), BinOp::StrictEq, e_str(name)))
+        .reduce(|left, right| e_binop(left, BinOp::Or, right)).expect("boolean spellings");
+    let enabled = e_binop(spelled, BinOp::Or, e_binop(e_cast(CastType::Int, text), BinOp::StrictNotEq, e_int(0)));
+    s_if(
+        e_binop(e_var("option"), BinOp::StrictEq, e_str("html_errors")),
+        vec![
+            s_assign("__elephc_html_errors_text", e_call("strtolower", vec![e_cast(CastType::String, e_call(
+                "__elephc_shared_ini",
+                vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+            ))])),
+            s_expr(e_call("__elephc_set_html_errors", vec![e_ternary(enabled, e_int(1), e_int(0))])),
+        ],
+        vec![],
+        None,
+    )
+}
+
+/// Mirrors a changed `precision` or `serialize_precision` from the shared store into the runtime cell the float-to-string
+/// conversions read. The store keeps the raw text (`ini_get()` answers it as given); the cell
+/// takes the integer php's `atoi` reads from it, after the store moved, so a refused value (php
+/// rejects anything below -1) leaves both untouched and `ini_restore()` reinstalls the startup text.
+fn precision_sync_arm(directive: &str) -> Stmt {
+    let setter = if directive == "precision" { "__elephc_set_float_precision" } else { "__elephc_set_serialize_precision" };
+    let text = e_var("__elephc_precision_text");
+    let sign = e_var("__elephc_precision_sign");
+    let number = e_var("__elephc_precision_number");
+    let digits = e_call("strspn", vec![text.clone(), e_str("0123456789"), sign.clone()]);
+    // `atoi`, not an `(int)` cast: it stops at the first non-digit, so `1e3` is 1, and it keeps
+    // the low 32 bits of the value.
+    let read = vec![
+        s_assign("__elephc_precision_text", e_call("ltrim", vec![
+            e_cast(CastType::String, e_call(
+                "__elephc_shared_ini",
+                vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+            )),
+            e_str(" \t\n\r\x0B\x0C"),
+        ])),
+        s_assign("__elephc_precision_sign", e_call("strspn", vec![text.clone(), e_str("+-"), e_int(0), e_int(1)])),
+        s_assign("__elephc_precision_number", e_cast(CastType::Int, e_call("substr", vec![
+            text, e_int(0), e_binop(sign, BinOp::Add, digits),
+        ]))),
+        s_expr(e_call(setter, vec![e_binop(
+            e_binop(number, BinOp::ShiftLeft, e_int(32)),
+            BinOp::ShiftRight,
+            e_int(32),
+        )])),
+    ];
+    s_if(e_binop(e_var("option"), BinOp::StrictEq, e_str(directive)), read, vec![], None)
 }
 
 /// Returns the startup `memory_limit` text: the last `--ini memory_limit` override exactly as

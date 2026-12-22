@@ -1,0 +1,441 @@
+now
+today
+midnight
+noon
+tomorrow
+yesterday
+yesterday noon
+tomorrow 14:30
+noon tomorrow
+midnight tomorrow
+today 5pm
++1 day
+-1 day
++1 week
++2 weeks
++1 week 2 days
++1 week 2 days 4 hours 2 seconds
++1 month
+-1 month
++1 year
+-1 year
++1 hour
++90 minutes
++30 seconds
++1 day ago
+2 days ago
+3 weeks ago
+1 month ago
++1 week 2 days ago
+next day
+next week
+next month
+next year
+last day
+last week
+last month
+last year
+this week
+this month
+this year
+previous week
+next monday
+next tuesday
+next wednesday
+next thursday
+next friday
+next saturday
+next sunday
+last monday
+last friday
+last sunday
+this monday
+this friday
+monday
+tuesday
+wednesday
+thursday
+friday
+saturday
+sunday
+mon
+tue
+wed
+thu
+fri
+sat
+sun
+Monday
+FRIDAY
+monday next week
+tuesday next week
+sunday next week
+saturday this week
+monday this week
+sunday this week
+friday last week
+monday last week
+sunday last week
+monday previous week
+first monday of january 2022
+last friday of march
+last day of february
+last day of february 2021
+last day of feb
+last day of next month
+last day of this month
+last day of previous month
+first day of january
+first day of next month
+first day of last month
+first day of this month
+first day of next year
+first day of february 2024
+last day of february 2024
+first day of january 2021 noon
+first day of next month midnight
+last day of december
+first monday of next month
+second tuesday of march 2021
+third friday of march 2021
+fourth thursday of november 2023
+fifth monday of january 2023
+last wednesday of next month
+last sunday of march 2024 01:00
+last monday of february
+first sat of next month
+february
+feb
+january
+march
+april
+may
+june
+july
+august
+september
+sept
+october
+november
+december
+Feb 2021
+february 2021
+2021 february
+feb 29
+february 29 2024
+Feb 29, 2023
+Jan 5
+January 5th
+january 5th, 2020
+5 January
+5 Jan 2020
+5th January 2020
+1st of January
+10 September 2000
+10 September 2000 12:00
+10-Sep-2000
+10.09.2000
+25.12.2020
+25.12.20
+25-12-2020
+12/25/2020
+12/25/20
+12/25
+1/2/2003
+2021/12/25
+2021-12-25
+2021-1-5
+21-12-25
+2021-12
+2021-12-25 10:00
+2021-12-25 10:00:15
+2021-12-25 10:00:15.5
+2021-12-25 10:00:15.123456
+2021-12-25T10:00:15
+2021-12-25T10:00:15Z
+2021-12-25T10:00:15+02:00
+2021-12-25T10:00:15-0500
+2021-12-25T10:00:15.5+01:00
+2021-12-25 10:00:15 UTC
+2021-12-25 10:00:15 GMT+2
+2021-12-25 10:00:15 EST
+2021-12-25 10:00:15 CEST
+2021-12-25 10:00 Europe/Paris
+2021-07-25 10:00 Europe/Paris
+2021-07-25 10:00 America/New_York
+2021-07-25 10:00 Asia/Tokyo
+2021-07-25 10:00 Australia/Sydney
+20211225
+20211225T100015
+20211225T10:00:15
+2021-W05
+2021W05
+2021-W05-3
+2021W053
+2021-W53-7
+2021.359
+2021359
+2020-366
+Sat, 30 Apr 2016 17:52:13 +0200
+Sat, 30 Apr 2016 17:52:13 GMT
+Saturday, 30-Apr-16 17:52:13 UTC
+30/Apr/2016:17:52:13 +0200
+2016:04:30 17:52:13
+@0
+@86400
+@-86400
+@1700000000
+@1700000000.5
+@-1.5
+@1700000000.123456
+10pm
+10 pm
+10:30pm
+10:30 pm
+10:30:15 pm
+10:30 PM
+10.30pm
+12am
+12pm
+12:30am
+12:30pm
+0:30am
+1am
+11:59:59 pm
+10:30
+10:30:15
+10.30
+10:30:15.5
+T10:30
+t10:30:15
+1030
+t1030
+103015
+22:00
+23:59:60
+24:00
+00:00:60
+25:00
+10:61
+back of 7pm
+front of 7pm
+back of 19
+front of 19
+Dec 25 10:00
+Dec 25 10:00:15
+Dec 25 10pm
+dec 25 2021 10:00
+December 25, 2021 10:00pm
+Dec 25 2021
+25 Dec 2021 10:00
+25 dec
+25dec
+25 december 2021 10:00:15 +0100
+2021-02-30
+2021-02-29
+2021-13-01
+2021-00-10
+0000-00-00
+0000-00-00 00:00:00
+1970-01-01
+1969-12-31 23:59:59
+1900-01-01
+1800-06-15
+2038-01-19 03:14:08
+2100-12-31
+9999-12-31
+0001-01-01
+-0001-01-01
++2021-01-01
++10000-01-01
+weekday
+weekdays
++1 weekday
++3 weekdays
+-1 weekday
+-3 weekdays
++5 weekdays
++10 weekdays
+5 weekdays ago
+next weekday
+last weekday
+1 January
+1 jan
+jan 1
+Jan-01-2021
+2021-Jan-01
+01-Jan-2021
+1 fortnight ago
++1 fortnight
++1 sec
++1 min
++2 mins
++1 usec
++500 msec
++1 ms
+-1 microsecond
+1 day 2 hours
++1day
++1 DAY
+1day
+-1.5 day
+++1 day
++-1 day
+--1 day
++ 1 day
+1 week ago monday
+monday 10:00
+monday 10am
+next monday 10:00
+last friday 5pm
+friday 17:00 next week
+tomorrow noon
+tomorrow midnight
+yesterday 14:00
+today 00:00
+now + 1 day
+now +1 week
++1 week now
+2021-12-25 +1 day
+2021-12-25 next month
+2021-12-25 last day of
+2021-12-31 +1 month
+2021-01-31 +1 month
+2024-02-29 +1 year
+2024-02-29 -1 year
+2021-03-31 -1 month
+last day of 2021-02
+first day of 2021-02-15
+sat next week
+sun last week
+tuesday 12:00 this week
+UTC
+GMT
+EST
+PST
+CET
+Z
+z
++0200
+-05:00
++02:30
+GMT+3
+America/New_York
+Europe/London
+europe/paris
+EUROPE/PARIS
+utc
+Utc
+10:00 UTC
+10:00 EST
+10:00 +0100
+10:00 Europe/Paris
+10:00 europe/paris
+10:00 PST
+10:00 Z
+foo
+garbage
+yesterday foo
+foo bar
+12345
+99999
+1
+123
+2021
+1999
+21
+0
+00
+2021 12 25
+Dec
+12
+25
+25th
+the
+and
+of
+next
+last
+this
+first
+second
+tomorrow tomorrow
+now now
+2021-12-25 2021-12-26
+10:00 11:00
+10:00 UTC UTC
+UTC UTC
+UTC EST
+UTC EST CET
+@123 @456
+@abc
+@
+.
+,
+;
+//
+--
+(
+)
+(UTC)
+(EST)
+2021-12-25 (UTC)
+10:00 (EST)
+2021-12-25 10:00 (Europe/Paris)
+1 day  ago
++1  day
++1	day
+	2021-12-25	
+  tomorrow  
+yesterday,tomorrow
+tomorrow, noon
+tomorrow . noon
+Saturday 15 Dec 2018
+Mon, 15 Aug 2005 15:52:01 +0000
+15 Aug 2005 15:52:01 +0000
+Monday, 15-Aug-05 15:52:01 UTC
+Mon Aug 15 15:52:01 2005
+Mon Aug 15 15:52:01 UTC 2005
+2005-08-15T15:52:01+00:00
+2005-08-15T15:52:01.000+00:00
+1 Jan 70
+1 Jan 69
+1 Jan 99
+1 Jan 00
+1/1/70
+1/1/69
+70-01-01
+69-01-01
+00-01-01
+99-12-31
+tenth day
+twelfth month
+eighth day
+next eight
++1 eight
+monday +1 week
+friday next week 12:00
+next month first day
+first day
+last day
+first day of
+last day of
+first monday
+first monday of
+tomorrow first day of next month
+noon first day of january
+sixth sunday of 2021
+seventh monday of may
+last tue of nov 2021
+last Sat of Oct
+2 monday ago
++2 mondays
+-2 fridays
+2 sundays
+next 3 days
+3 days next
++1 month last day of
++1 month first day of
+last day of +1 month
+first day of -1 month
+monday first day of next month

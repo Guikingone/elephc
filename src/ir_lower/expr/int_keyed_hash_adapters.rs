@@ -40,6 +40,8 @@ use crate::types::PhpType;
 const VALUE_LIST_ARGUMENTS: &[(&str, usize, bool)] = &[
     ("vprintf", 1, true),
     ("vsprintf", 1, true),
+    ("__elephc_printf_values", 1, true),
+    ("__elephc_sprintf_values", 1, true),
     ("call_user_func_array", 1, false),
     ("forward_static_call_array", 1, false),
 ];

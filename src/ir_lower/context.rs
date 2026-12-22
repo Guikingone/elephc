@@ -6152,6 +6152,10 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // A binding executed again (a loop body) finds its previous share in the owner slot
         // without the name being ref-bound at lowering time; release it first.
         if !self.is_ref_bound_local(target) {
+            // Declared before the release is emitted: at the first lowering of a loop body no
+            // owner exists yet, and the later iterations would each keep a share of the cell.
+            self.declare_local(target, value_type.clone());
+            self.declare_ref_cell_owner(target, value_type.clone());
             self.release_ref_cell_owner(target, span);
         }
         let global = self.intern_global_storage_name(name);
@@ -6271,18 +6275,15 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             return;
         }
         // A global declaration has no initialized local payload to promote. Its symbol owns
-        // the boxed value, so a function-local alias borrows that stable writable address.
+        // the value, so a function-local alias takes a share of the global's cell: another
+        // binding of the name may make the symbol hold a cell pointer, and `unset` of the
+        // global must leave the alias intact.
         if !self.in_main && self.local_uses_global_storage(source)
             && !self.local_uses_global_storage(target)
             && self.global_alias_type(source) == PhpType::Mixed
             && !self.should_load_from_eval_scope(source)
         {
-            let global = self.intern_global_name(source);
-            let address = self.emit_value(
-                Op::LoadGlobalRefCell, Vec::new(), Some(Immediate::GlobalName(global)),
-                PhpType::Pointer(None), Op::LoadGlobalRefCell.default_effects(), span,
-            );
-            self.bind_local_ref_cell_ptr(target, address, PhpType::Mixed, span);
+            self.bind_superglobal_ref_alias(target, source, span);
             return;
         }
         // An existing reference can point into an object property whose payload remains raw.

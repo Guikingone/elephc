@@ -1,0 +1,60 @@
+
+Warning: Undefined array key 5 in FILE on line 4
+
+Warning: Array to string conversion in FILE on line 6
+vArray
+
+Warning: unserialize(): Error at offset 0 of 6 bytes in FILE on line 7
+bool(false)
+
+Notice: n<o> in FILE on line 8
+
+Deprecated: d in FILE on line 9
+<br />
+<b>Warning</b>:  Undefined array key 5 in <b>FILE</b> on line <b>4</b><br />
+<br />
+<b>Warning</b>:  Array to string conversion in <b>FILE</b> on line <b>6</b><br />
+vArray
+<br />
+<b>Warning</b>:  unserialize(): Error at offset 0 of 6 bytes in <b>FILE</b> on line <b>7</b><br />
+bool(false)
+<br />
+<b>Notice</b>:  n<o> in <b>FILE</b> on line <b>8</b><br />
+<br />
+<b>Deprecated</b>:  d in <b>FILE</b> on line <b>9</b><br />
+H2 Undefined array key 5
+<br />
+<b>Warning</b>:  Undefined array key 5 in <b>FILE</b> on line <b>4</b><br />
+H2 Array to string conversion
+<br />
+<b>Warning</b>:  Array to string conversion in <b>FILE</b> on line <b>6</b><br />
+vArray
+H2 unserialize(): Error at offset 0 of 6 bytes
+<br />
+<b>Warning</b>:  unserialize(): Error at offset 0 of 6 bytes in <b>FILE</b> on line <b>7</b><br />
+bool(false)
+H1024 n<o>
+<br />
+<b>Notice</b>:  n<o> in <b>FILE</b> on line <b>8</b><br />
+H16384 d
+<br />
+<b>Deprecated</b>:  d in <b>FILE</b> on line <b>9</b><br />
+H2 Undefined array key 9
+H2 Undefined array key 5
+
+Warning: Undefined array key 5 in FILE on line 4
+H2 Array to string conversion
+
+Warning: Array to string conversion in FILE on line 6
+vArray
+H2 unserialize(): Error at offset 0 of 6 bytes
+
+Warning: unserialize(): Error at offset 0 of 6 bytes in FILE on line 7
+bool(false)
+H1024 n<o>
+
+Notice: n<o> in FILE on line 8
+H16384 d
+
+Deprecated: d in FILE on line 9
+H2 Undefined array key 9

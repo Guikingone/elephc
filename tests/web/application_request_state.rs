@@ -174,8 +174,179 @@ Elephc\Web\Worker::register(new DefineApplication());
     assert_eq!(body("/first"), "no|first|boot");
 }
 
-/// A PHP fatal error in a request is answered (status 500, the displayed message in the body
-/// while `display_errors` is on, nothing when it is off) and the worker keeps serving: the
+/// A request's `ini_set('precision', …)` does not outlive the request, in the application
+/// lifecycle and in the classic per-request script.
+#[test]
+fn web_request_restores_precision() {
+    let application = r#"<?php
+class PrecisionApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $before = (string) (1 / 3);
+        if ($request->path === '/set') { ini_set('precision', '3'); }
+        echo $before, '|', ini_get('precision'), '|', 1 / 3;
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new PrecisionApplication());
+"#;
+    let script = r#"<?php
+$before = (string) (1 / 3);
+if ($_SERVER['REQUEST_URI'] === '/set') { ini_set('precision', '3'); }
+echo $before, '|', ini_get('precision'), '|', 1 / 3;
+"#;
+    for (stem, source, flags) in [
+        ("precision_app", application, vec!["--web-lifecycle=application"]),
+        ("precision_script", script, Vec::new()),
+    ] {
+        let dir = make_test_dir(&format!("web_state_{stem}"));
+        let binary = compile_web_with_flags(&dir, source, stem, &flags);
+        let addr = format!("127.0.0.1:{}", free_port());
+        let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+        let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+        assert_eq!(body("/get"), "0.33333333333333|14|0.33333333333333", "{stem}");
+        assert_eq!(body("/set"), "0.33333333333333|3|0.333", "{stem}");
+        assert_eq!(body("/get"), "0.33333333333333|14|0.33333333333333", "{stem}: the value outlived its request");
+    }
+}
+
+/// A constant a request defines with a computed name is forgotten with the request, like a
+/// literal-name one; the bootstrap's computed-name constants stay.
+#[test]
+fn web_application_request_forgets_computed_name_constants() {
+    let dir = make_test_dir("web_app_state_dynamic_define");
+    let source = r#"<?php
+class DynamicDefineApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $name = strtoupper(substr($request->path, 1));
+        $seen = defined($name) ? 'yes' : 'no';
+        $boot = defined('DYN_BOOT') ? DYN_BOOT : 'missing';
+        $defined = define($name, $request->path) ? 'defined' : 'refused';
+        echo $seen, '|', $defined, '|', constant($name), '|', $boot;
+    }
+    public function shutdown(): void {}
+}
+$boot_name = strtoupper($argc > 0 ? 'dyn_boot' : 'x');
+define($boot_name, 'boot');
+Elephc\Web\Worker::register(new DynamicDefineApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "dynamic_define", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    assert_eq!(body("/alpha"), "no|defined|/alpha|boot");
+    assert_eq!(body("/alpha"), "no|defined|/alpha|boot", "the constant outlived its request");
+    assert_eq!(body("/beta"), "no|defined|/beta|boot");
+    let refused = body("/dyn_boot");
+    assert!(
+        // An application worker starts with `html_errors` on, as php-fpm does.
+        refused.starts_with("<br />\n<b>Warning</b>:  Constant DYN_BOOT already defined in ") && refused.ends_with("<br />\nyes|refused|boot|boot"),
+        "the bootstrap's constant must stay, and redefining it warns as php does: {refused}"
+    );
+}
+
+/// A request-time `define()` of a string constant does not leak the previous request's value:
+/// the worker's live heap stays flat over many requests.
+#[test]
+fn web_application_request_time_define_does_not_leak_the_old_value() {
+    let dir = make_test_dir("web_app_state_define_leak");
+    let source = r#"<?php
+class LeakApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        define('LEAKY_CONST', str_repeat('x', 4000 + strlen($request->path)));
+        echo strlen(LEAKY_CONST), '|', memory_get_usage();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new LeakApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "define_leak", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let usage = |path: &str| -> i64 {
+        let body = raw_response_body(&http_get(&addr, path)).trim().to_owned();
+        body.split('|').nth(1).unwrap().parse().unwrap()
+    };
+    for _ in 0..20 { usage("/warm"); }
+    let before = usage("/warm");
+    for _ in 0..300 { usage("/warm"); }
+    let after = usage("/warm");
+    assert!(after - before < 300_000, "300 requests grew the heap by {} bytes (4000 each leaked would be 1.2 MB)", after - before);
+}
+
+/// A constant interpreted code defines during a request, or a compiled `define()` publishes to
+/// it, is gone for the next request and freed; the bootstrap's eval constants stay.
+#[test]
+fn web_application_request_forgets_eval_constants() {
+    let dir = make_test_dir("web_app_state_eval_define");
+    let source = r#"<?php
+class EvalDefineApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        $name = strtoupper(substr($request->path, 1, 1));
+        $boot = eval('return defined("EV_BOOT") ? EV_BOOT : "missing";');
+        $seen = eval('return defined("EV_' . $name . '") ? "yes" : "no";');
+        eval('define("EV_' . $name . '", str_repeat("v", 4000));');
+        define('COMPILED_REQUEST', str_repeat('c', 4000));
+        echo $boot, '|', $seen, '|', strlen(eval('return EV_' . $name . ';')), '|',
+            strlen(eval('return COMPILED_REQUEST;')), '|', memory_get_usage();
+    }
+    public function shutdown(): void {}
+}
+eval('define("EV_BOOT", "boot' . ($argc >= 0 ? '' : 'x') . '");');
+Elephc\Web\Worker::register(new EvalDefineApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "eval_define", &["--web-lifecycle=application", "--with-eval"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    let request = |path: &str| -> i64 {
+        let body = body(path);
+        let (state, usage) = body.rsplit_once('|').expect("state|usage");
+        assert_eq!(state, "boot|no|4000|4000", "{body}");
+        usage.parse().unwrap()
+    };
+    for _ in 0..20 { request("/a"); }
+    let before = request("/a");
+    for _ in 0..300 { request("/a"); }
+    request("/b");
+    let after = request("/a");
+    assert!(after - before < 300_000, "300 requests grew the heap by {} bytes", after - before);
+}
+
+/// `ini_set('serialize_precision', …)` does not outlive its request, and an uncaught report
+/// reaches the response for every `display_errors` spelling php-fpm displays, `stderr` included.
+#[test]
+fn web_application_request_restores_serialize_precision_and_stderr_report() {
+    let dir = make_test_dir("web_app_state_serprec");
+    let source = r#"<?php
+class PrecisionApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/set') { ini_set('serialize_precision', '3'); }
+        if (str_starts_with($request->path, '/throw/')) {
+            ini_set('display_errors', substr($request->path, 7));
+            throw new RuntimeException('boom');
+        }
+        echo json_encode(1/3);
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new PrecisionApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "serprec", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).to_owned();
+    assert_eq!(body("/state").trim(), "0.3333333333333333");
+    assert_eq!(body("/set").trim(), "0.333");
+    assert_eq!(body("/state").trim(), "0.3333333333333333");
+    for mode in ["stderr", "2", "on"] {
+        let report = body(&format!("/throw/{mode}"));
+        assert!(report.contains("Uncaught RuntimeException: boom"), "{mode}: {report}");
+    }
+    assert_eq!(body("/throw/off"), "");
+}
+
+/// A PHP fatal error in a request is answered as php-fpm answers it (200 with the displayed
+/// message while `display_errors` is on, a 500 without it when it is off) and the worker keeps serving: the
 /// following request is answered, by a fresh worker the master starts after the recycle.
 fn assert_fatal_is_contained(stem: &str, display_errors: &str, trigger: &str, message: &str, expect_message: bool) {
     let dir = make_test_dir(&format!("web_app_fatal_{stem}"));
@@ -199,7 +370,8 @@ Elephc\Web\Worker::register(new FatalApplication());
     let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
     assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
     let response = http_get(&addr, "/fatal");
-    assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+    let status = if expect_message { "HTTP/1.1 200" } else { "HTTP/1.1 500" };
+    assert!(response.starts_with(status), "{response}");
     let body = raw_response_body(&response);
     assert_eq!(body.contains(message), expect_message, "{response}");
     assert!(!body.contains("unreachable"), "{response}");
@@ -216,16 +388,16 @@ Elephc\Web\Worker::register(new FatalApplication());
     assert!(served, "the server must keep answering after a fatal error");
 }
 
-/// With `display_errors` on the fatal message is part of the 500 response.
+/// With `display_errors` on the fatal message is the body of a 200 response.
 #[test]
 fn web_application_fatal_error_is_answered_with_its_message() {
-    assert_fatal_is_contained("fatal_on", "1", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", true);
+    assert_fatal_is_contained("fatal_on", "1", "trigger_error('custom fatal', E_USER_ERROR);", "<b>Fatal error</b>:  custom fatal", true);
 }
 
 /// With `display_errors` off the 500 response carries no message.
 #[test]
 fn web_application_fatal_error_is_answered_without_message_when_display_errors_is_off() {
-    assert_fatal_is_contained("fatal_off", "0", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", false);
+    assert_fatal_is_contained("fatal_off", "0", "trigger_error('custom fatal', E_USER_ERROR);", "<b>Fatal error</b>:  custom fatal", false);
 }
 
 /// A memory-limit fatal error is answered like any other fatal error.
@@ -238,9 +410,10 @@ fn web_application_memory_limit_fatal_error_is_answered() {
     );
 }
 
-/// An uncaught exception is answered with a 500 and the worker keeps serving.
+/// An uncaught exception is answered and the worker keeps serving; the default `display_errors`
+/// keeps the status at 200, as php-fpm does.
 #[test]
-fn web_application_uncaught_exception_is_answered_with_500() {
+fn web_application_uncaught_exception_is_answered_and_the_worker_serves_on() {
     let dir = make_test_dir("web_app_uncaught");
     let source = r#"<?php
 class ThrowApplication implements Elephc\Web\WorkerApplication {
@@ -255,13 +428,13 @@ Elephc\Web\Worker::register(new ThrowApplication());
     let binary = compile_web_with_flags(&dir, source, "uncaught", &["--web-lifecycle=application"]);
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
-    assert!(http_get(&addr, "/throw").starts_with("HTTP/1.1 500"));
+    assert!(http_get(&addr, "/throw").starts_with("HTTP/1.1 200"));
     assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
 }
 
 /// An uncaught exception in an application request prints php's "Fatal error: Uncaught" report in
-/// the response body while `display_errors` is on, and nothing when it is off; the status stays
-/// 500 and the worker keeps serving (an exception is not a fatal: no recycle).
+/// the response body while `display_errors` is on, and nothing when it is off; the status is 200
+/// while shown and 500 while hidden, as php-fpm answers, and the worker keeps serving (an exception is not a fatal: no recycle).
 #[test]
 fn web_application_uncaught_exception_report_follows_display_errors() {
     let dir = make_test_dir("web_app_uncaught_report");
@@ -269,7 +442,7 @@ fn web_application_uncaught_exception_report_follows_display_errors() {
 class ReportApplication implements Elephc\Web\WorkerApplication {
     public function handle(Elephc\Web\Request $request): void {
         if ($request->path === '/quiet') { ini_set('display_errors', '0'); }
-        if ($request->path !== '/ok') { echo 'pre'; throw new RuntimeException('boom'); }
+        if ($request->path !== '/ok') { echo 'pre'; throw new RuntimeException('boom <&"'); }
         echo 'ok';
     }
     public function shutdown(): void {}
@@ -280,16 +453,64 @@ Elephc\Web\Worker::register(new ReportApplication());
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
     let loud = http_get(&addr, "/throw");
-    assert!(loud.starts_with("HTTP/1.1 500"), "{loud}");
+    assert!(loud.starts_with("HTTP/1.1 200"), "{loud}");
     let body = raw_response_body(&loud);
-    assert!(body.starts_with("pre\nFatal error: Uncaught RuntimeException: boom in "), "{loud}");
+    // php's html_errors is on by default outside the CLI.
+    assert!(body.starts_with("pre<br />\n<b>Fatal error</b>:  Uncaught RuntimeException: boom &lt;&amp;&quot; in "), "{loud}");
     assert!(body.contains(":5\nStack trace:\n#0 "), "{loud}");
-    assert!(body.ends_with("\n  thrown in ") || body.contains("\n  thrown in "), "{loud}");
-    assert!(body.trim_end().ends_with(" on line 5"), "{loud}");
+    assert!(body.contains("\n  thrown in <b>"), "{loud}");
+    assert!(body.ends_with("</b> on line <b>5</b><br />\n"), "{loud}");
     let quiet = http_get(&addr, "/quiet");
     assert!(quiet.starts_with("HTTP/1.1 500"), "{quiet}");
     assert_eq!(raw_response_body(&quiet), "pre", "{quiet}");
     let again = http_get(&addr, "/throw");
-    assert!(raw_response_body(&again).starts_with("pre\nFatal error: Uncaught"), "ini_set must not leak: {again}");
+    assert!(raw_response_body(&again).starts_with("pre<br />\n<b>Fatal error</b>"), "ini_set must not leak: {again}");
     assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
+
+    let plain_dir = make_test_dir("web_app_uncaught_report_plain");
+    let binary = compile_web_with_flags(&plain_dir, source, "uncaught_plain", &["--web-lifecycle=application", "--ini", "html_errors=0"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let response = http_get(&addr, "/throw");
+    let body = raw_response_body(&response);
+    assert!(body.starts_with("pre\nFatal error: Uncaught RuntimeException: boom <&\" in "), "{response}");
+    assert!(body.ends_with(" on line 5\n"), "{response}");
+}
+
+/// The status and headers of a failed request follow php-fpm 8.5: a failure is a 500 only while
+/// `display_errors` is off and the script set no other status; its headers are sent either way.
+#[test]
+fn web_application_failure_status_and_headers_match_php_fpm() {
+    let dir = make_test_dir("web_app_failure_status");
+    let source = r#"<?php
+class StatusApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        [, $display, $code, $kind] = explode('/', $request->path);
+        ini_set('display_errors', $display);
+        header('X-App: kept');
+        if ($code !== '0') { http_response_code((int) $code); }
+        if ($kind === 'throw') { throw new RuntimeException('boom'); }
+        if ($kind === 'fatal') { trigger_error('custom', E_USER_ERROR); }
+        missing_function_for_this_test();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new StatusApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "failure_status", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    for kind in ["throw", "fatal", "undefined"] {
+        for (path, status) in [("0/0", 500), ("0/404", 404), ("0/200", 500), ("1/0", 200), ("1/201", 201), ("stderr/0", 200)] {
+            let mut response = http_get(&addr, &format!("/{path}/{kind}"));
+            // A fatal recycles the worker; wait for its replacement.
+            for _ in 0..40 {
+                if response.starts_with("HTTP/1.1") { break; }
+                std::thread::sleep(Duration::from_millis(250));
+                response = http_get(&addr, &format!("/{path}/{kind}"));
+            }
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")), "{path}/{kind}: {response}");
+            assert!(response.to_ascii_lowercase().contains("\r\nx-app: kept\r\n"), "{path}/{kind}: {response}");
+        }
+    }
 }

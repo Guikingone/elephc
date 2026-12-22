@@ -395,3 +395,128 @@ echo "\n";
     }
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// The runtime class decides whether an object converts to a builtin `string` parameter: a subclass
+/// or implementation with `__toString` converts although the static type has none, and any other
+/// object raises php's `TypeError` under its own class name.
+#[test]
+fn test_object_string_argument_follows_the_runtime_class() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class Plain {} class Sub extends Plain { public function __toString(): string { return "hello"; } } class Other extends Plain {}
+class Box { public function __construct(public Plain $p) {} }
+interface Named {} class N implements Named { public function __toString(): string { return "nn"; } } class M implements Named {}
+function len(Plain $p): int { return strlen($p); }
+function ilen(Named $p): int { return strlen($p); }
+function both(Plain $a, Plain $b): string { return str_repeat($a, 2) . (str_contains($a, $b) ? "y" : "n"); }
+function up(Box $b): string { return strtoupper($b->p); }
+for ($i = 0; $i < 3; $i++) {
+    echo len(new Sub), ilen(new N), up(new Box(new Sub)), both(new Sub, new Sub), "\n";
+    try { len(new Other); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { len(new Plain); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { ilen(new M); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { up(new Box(new Other)); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { both(new Sub, new Other); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    let error = |function: &str, position: &str, class: &str| format!(
+        "{function}(): Argument {position} must be of type string, {class} given\n"
+    );
+    let pass = [
+        "52HELLOhellohelloy\n".to_string(),
+        error("strlen", "#1 ($string)", "Other"),
+        error("strlen", "#1 ($string)", "Plain"),
+        error("strlen", "#1 ($string)", "M"),
+        error("strtoupper", "#1 ($string)", "Other"),
+        error("str_contains", "#2 ($needle)", "Other"),
+    ]
+    .concat();
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, pass.repeat(3));
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
+/// Under `declare(strict_types=1)` a builtin `string` parameter refuses every object, a stringable
+/// one included, while the same calls in a weakly typed file convert it.
+#[test]
+fn test_object_string_argument_follows_strict_types() {
+    let body = r#"class Plain {} class Sub extends Plain { public function __toString(): string { return "hello"; } }
+function a(Plain $p) { return strlen($p); }
+function b(Plain $p) { return strtoupper($p); }
+function c(Plain $p) { return str_contains("say hello", $p) ? "y" : "n"; }
+function d(Sub $p) { return strlen($p) . strtoupper($p); }
+foreach (['a', 'b', 'c'] as $f) {
+    try { echo $f(new Sub), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo $f(new Plain), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+}
+try { echo d(new Sub), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+"#;
+    let error = |function: &str, position: &str, class: &str| format!(
+        "{function}(): Argument {position} must be of type string, {class} given\n"
+    );
+    let strlen = |class| error("strlen", "#1 ($string)", class);
+    let upper = |class| error("strtoupper", "#1 ($string)", class);
+    let contains = |class| error("str_contains", "#2 ($needle)", class);
+    let strict = compile_and_run_with_heap_debug(&format!("<?php\ndeclare(strict_types=1);\n{body}"));
+    assert!(strict.success, "{}", strict.stderr);
+    assert_eq!(
+        strict.stdout,
+        [strlen("Sub"), strlen("Plain"), upper("Sub"), upper("Plain"), contains("Sub"),
+            contains("Plain"), strlen("Sub")].concat(),
+    );
+    let weak = compile_and_run_with_heap_debug(&format!("<?php\n{body}"));
+    assert!(weak.success, "{}", weak.stderr);
+    assert_eq!(
+        weak.stdout,
+        ["5\n".to_string(), strlen("Plain"), "HELLO\n".to_string(), upper("Plain"),
+            "y\n".to_string(), contains("Plain"), "5HELLO\n".to_string()].concat(),
+    );
+}
+
+/// Method and static-method results, and an object without a string conversion, reaching a builtin
+/// `string` parameter follow php: null deprecation, array `TypeError`, object `TypeError` (not a
+/// compile error), while a `Stringable` object still converts (php -n output, clean heap).
+#[test]
+fn test_method_call_result_and_plain_object_string_arguments_follow_php() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class H {
+    public function m(bool $null): mixed { return $null ? null : [1]; }
+    public static function s(): ?string { return null; }
+}
+class NoStr {}
+class WithStr { public function __toString(): string { return "abc"; } }
+$h = new H();
+echo "[", strlen($h->m(true)), "]";
+echo "[", strlen(H::s()), "]";
+try { echo strlen($h->m(false)); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+$o = new NoStr();
+try { echo strlen($o); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+echo strlen(new WithStr()), "\n";
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "[0][0]strlen(): Argument #1 ($string) must be of type string, array given\nstrlen(): Argument #1 ($string) must be of type string, NoStr given\n3\n");
+    assert_eq!(out.stderr.matches("Deprecated: strlen(): Passing null to parameter #1 ($string) of type string is deprecated in ").count(), 2, "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// Inspecting a `mixed` call result that reaches a string parameter must not release the
+/// temporary that holds it: the builtin reads that temporary next. It used to print nothing
+/// (and a `new $class` over many candidates lost its class name the same way).
+#[test]
+fn test_mixed_call_result_string_argument_is_not_freed_by_its_guard() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function pick(int $n): mixed { return $n > 0 ? str_repeat('Ab', $n + 20) : null; }
+function run(int $n): void {
+    echo strtolower(pick($n)), "\n";
+    $junk = str_repeat('z', 42);
+    echo $junk, "\n";
+}
+run($argc);
+run($argc);
+"#);
+    assert!(out.success, "{}", out.stderr);
+    let expected = format!("{}\n{}\n", "ab".repeat(21), "z".repeat(42)).repeat(2);
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

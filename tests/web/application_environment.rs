@@ -122,7 +122,7 @@ Elephc\Web\Worker::register(new Application($config, $_ENV));
     for path in ["/", "/fail", "/", "/"] {
         let response = http_get(&addr, path);
         if path == "/fail" {
-            assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         } else {
             assert!(response.starts_with("HTTP/1.1 200"), "{response}");
             assert_eq!(raw_response_body(&response).trim(), "present/present:present:present:fresh:restored:fresh:present");

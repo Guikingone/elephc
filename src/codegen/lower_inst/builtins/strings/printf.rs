@@ -131,13 +131,35 @@ pub(crate) fn lower_printf(ctx: &mut FunctionContext<'_>, inst: &Instruction) ->
 
 /// Lowers `vsprintf(format, values)` through the array-to-sprintf runtime bridge.
 pub(crate) fn lower_vsprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    emit_vsprintf_runtime_call(ctx, inst, "vsprintf")?;
+    emit_vsprintf_runtime_call(ctx, inst, "vsprintf", VSPRINTF_MODE_VALUES)?;
     store_if_result(ctx, inst)
 }
 
 /// Lowers `vprintf(format, values)` as `vsprintf()` followed by stdout emission.
 pub(crate) fn lower_vprintf(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    emit_vsprintf_runtime_call(ctx, inst, "vprintf")?;
+    emit_vsprintf_runtime_call(ctx, inst, "vprintf", VSPRINTF_MODE_VALUES)?;
+    emit_printf_write_result(ctx);
+    store_if_result(ctx, inst)
+}
+
+/// Formatter mode of the `v*printf()` family: a short values array raises php's `ValueError`.
+pub(crate) const VSPRINTF_MODE_VALUES: i64 = 1;
+/// Formatter mode of `sprintf()`/`printf()`: a missing argument raises `ArgumentCountError`.
+pub(crate) const VSPRINTF_MODE_SPRINTF: i64 = 0;
+/// Formatter mode of `fprintf()`: the `ArgumentCountError` counts the stream argument too.
+pub(crate) const VSPRINTF_MODE_FPRINTF: i64 = 2;
+
+/// Lowers the internal `__elephc_sprintf_values(format, values)`: `sprintf(...$values)` over an
+/// array, formatted with `sprintf()`'s own error contract rather than `vsprintf()`'s.
+pub(crate) fn lower_sprintf_values(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    emit_vsprintf_runtime_call(ctx, inst, "sprintf", VSPRINTF_MODE_SPRINTF)?;
+    store_if_result(ctx, inst)
+}
+
+/// Lowers the internal `__elephc_printf_values(format, values)`: `printf(...$values)` over an
+/// array, formatted with `printf()`'s own error contract rather than `vprintf()`'s.
+pub(crate) fn lower_printf_values(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    emit_vsprintf_runtime_call(ctx, inst, "printf", VSPRINTF_MODE_SPRINTF)?;
     emit_printf_write_result(ctx);
     store_if_result(ctx, inst)
 }
@@ -305,11 +327,13 @@ pub(super) fn parse_sprintf_spec_cats(format: &[u8]) -> Vec<SprintfSpecCat> {
         .collect()
 }
 
-/// Preserves the format string, evaluates the values array, and calls `__rt_vsprintf`.
+/// Preserves the format string, evaluates the values array, and calls `__rt_vsprintf` with the
+/// formatter `mode` (`VSPRINTF_MODE_*`) selecting the error contract.
 pub(super) fn emit_vsprintf_runtime_call(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
     name: &str,
+    mode: i64,
 ) -> Result<()> {
     if inst.operands.len() != 2 {
         return Err(CodegenIrError::invalid_module(format!(
@@ -329,6 +353,7 @@ pub(super) fn emit_vsprintf_runtime_call(
             ctx.emitter.instruction("ldp x1, x2, [sp, #0]");                    // restore the format pointer and length for vsprintf
             ctx.emitter.instruction("add sp, sp, #16");                         // release the format scratch storage
             load_optional_sprintf_eval_context(ctx, 3)?;
+            ctx.emitter.instruction(&format!("mov x4, #{mode}"));               // pass the formatter mode: which error contract a short values array follows
         }
         Arch::X86_64 => {
             ctx.load_string_value_to_regs(format, "rax", "rdx")?;
@@ -341,6 +366,7 @@ pub(super) fn emit_vsprintf_runtime_call(
             ctx.emitter.instruction("mov rdx, QWORD PTR [rsp + 8]");            // restore the format byte length for vsprintf
             ctx.emitter.instruction("add rsp, 16");                             // release the format scratch storage
             load_optional_sprintf_eval_context(ctx, 1)?;
+            ctx.emitter.instruction(&format!("mov ecx, {mode}"));               // pass the formatter mode: which error contract a short values array follows
         }
     }
     abi::emit_call_label(ctx.emitter, "__rt_vsprintf");

@@ -189,3 +189,23 @@ build(40);
     assert!(stdout.contains("/main.php on line 5\nStack trace:\n#0 "), "{stdout}");
     assert!(stdout.contains("main.php(12): build(40)\n#1 {main}\n"), "{stdout}");
 }
+
+/// `number_format()` with a `$decimals` no allocation can hold reaches the allocator's own
+/// "Allowed memory size" fatal, as php does (`number_format(1.5, 2147483647)` asks for 2147483680
+/// bytes under php 8.5), instead of truncating the digits.
+#[test]
+fn test_number_format_huge_decimals_reports_memory_exhausted() {
+    let (run, _) = run_exhausting(
+        "elephc_memfatal_numfmt",
+        "<?php\necho \"before\\n\";\n$d = $argc > 0 ? 2147483647 : 0;\necho number_format(1.5, $d);\necho \"after\\n\";\n",
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(run.status.code(), Some(255), "{stdout}");
+    assert!(
+        stdout.starts_with(
+            "before\n\nFatal error: Allowed memory size of 2097152 bytes exhausted (tried to allocate "
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("after"), "{stdout}");
+}

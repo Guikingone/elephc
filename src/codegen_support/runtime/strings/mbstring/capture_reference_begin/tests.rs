@@ -26,6 +26,7 @@ fn native_mbstring_capture_reference_begin_preserves_publication_and_owners() {
     arrays::emit_hash_new(&mut emitter);
     arrays::emit_mixed_from_value(&mut emitter);
     adapters(&mut emitter);
+    emitter.raw(&crate::codegen_support::data_section::comm_directive("_hash_seed", 8, target));
     if target.platform == Platform::Linux { emitter.raw(".section .note.GNU-stack,\"\",@progbits"); }
     std::fs::write(directory.join("capture.s"), emitter.output()).unwrap();
     std::fs::write(directory.join("fixture.c"), include_str!("native_begin.c")).unwrap();

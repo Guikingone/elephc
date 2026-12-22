@@ -453,6 +453,11 @@ fn check_types_pass(
     let register_datetime = program_may_reference_datetime(program);
     if register_datetime {
         inject_builtin_datetime(&mut interface_map, &mut class_map, uses_tz_introspection);
+        // The synthetic constructors, `modify()` and the zone helpers parse their date strings
+        // through `strtotime()`, which lives in the elephc-tz bridge (the timelib port). Those
+        // bodies are not part of the program AST the call-site scan sees, so the family
+        // requests the bridge itself.
+        checker.require_builtin_library("elephc_tz");
     }
     if let Err(error) = inject_builtin_interfaces(&mut interface_map, &mut class_map) {
         errors.extend(error.flatten());
