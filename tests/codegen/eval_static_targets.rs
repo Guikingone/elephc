@@ -25,3 +25,25 @@ echo "no\n";
         "stdout: {}\nstderr: {}", output.stdout, output.stderr,
     );
 }
+
+/// The callback sinks answer as `php -n` does for a string naming `eval`: it is not callable, a
+/// call through it raises, and `call_user_func()` reports an invalid callback.
+#[test]
+fn test_callback_sinks_refuse_a_string_naming_eval() {
+    let output = crate::support::compile_and_run(r#"<?php
+var_dump(is_callable('eval'), function_exists('eval'), is_callable('EVAL'));
+$f = 'eval';
+try { $f('return 1;'); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+try { call_user_func('eval', 'return 1;'); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+try { call_user_func_array('eval', ['return 1;']); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#);
+    assert_eq!(
+        output,
+        concat!(
+            "bool(false)\nbool(false)\nbool(false)\n",
+            "Error: Call to undefined function eval()\n",
+            "TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, function \"eval\" not found or invalid function name\n",
+            "TypeError: call_user_func_array(): Argument #1 ($callback) must be a valid callback, function \"eval\" not found or invalid function name\n",
+        )
+    );
+}
