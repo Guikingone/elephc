@@ -434,6 +434,44 @@ for ($i = 0; $i < 3; $i++) {
     .concat();
     assert!(out.success, "{}", out.stderr);
     assert_eq!(out.stdout, pass.repeat(3));
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
+/// Under `declare(strict_types=1)` a builtin `string` parameter refuses every object, a stringable
+/// one included, while the same calls in a weakly typed file convert it.
+#[test]
+fn test_object_string_argument_follows_strict_types() {
+    let body = r#"class Plain {} class Sub extends Plain { public function __toString(): string { return "hello"; } }
+function a(Plain $p) { return strlen($p); }
+function b(Plain $p) { return strtoupper($p); }
+function c(Plain $p) { return str_contains("say hello", $p) ? "y" : "n"; }
+function d(Sub $p) { return strlen($p) . strtoupper($p); }
+foreach (['a', 'b', 'c'] as $f) {
+    try { echo $f(new Sub), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo $f(new Plain), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+}
+try { echo d(new Sub), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+"#;
+    let error = |function: &str, position: &str, class: &str| format!(
+        "{function}(): Argument {position} must be of type string, {class} given\n"
+    );
+    let strlen = |class| error("strlen", "#1 ($string)", class);
+    let upper = |class| error("strtoupper", "#1 ($string)", class);
+    let contains = |class| error("str_contains", "#2 ($needle)", class);
+    let strict = compile_and_run_with_heap_debug(&format!("<?php\ndeclare(strict_types=1);\n{body}"));
+    assert!(strict.success, "{}", strict.stderr);
+    assert_eq!(
+        strict.stdout,
+        [strlen("Sub"), strlen("Plain"), upper("Sub"), upper("Plain"), contains("Sub"),
+            contains("Plain"), strlen("Sub")].concat(),
+    );
+    let weak = compile_and_run_with_heap_debug(&format!("<?php\n{body}"));
+    assert!(weak.success, "{}", weak.stderr);
+    assert_eq!(
+        weak.stdout,
+        ["5\n".to_string(), strlen("Plain"), "HELLO\n".to_string(), upper("Plain"),
+            "y\n".to_string(), contains("Plain"), "5HELLO\n".to_string()].concat(),
+    );
 }
 
 /// Method and static-method results, and an object without a string conversion, reaching a builtin

@@ -378,7 +378,10 @@ pub(super) fn guard_mixed_string_builtin_args(
 /// `$a instanceof Stringable ? (string) $a : throw new TypeError(…get_debug_type($a)…)`, so a
 /// stringable object converts and any other raises php's `TypeError` naming its own class. Only
 /// repeatable-read arguments are rewritten, so reading one again changes nothing. Returns the
-/// lowered call when an argument was rewritten, `None` (nothing emitted) otherwise.
+/// lowered call when an argument was rewritten, `None` otherwise.
+///
+/// Under `declare(strict_types=1)` php accepts no object at all for a `string` parameter, not even
+/// a stringable one: the `TypeError` is thrown here and the call lowers into an unreachable block.
 pub(super) fn lower_object_string_arg(
     ctx: &mut LoweringContext<'_, '_>, name: &Name, args: &[Expr], expr: &Expr,
 ) -> Option<LoweredValue> {
@@ -406,6 +409,13 @@ pub(super) fn lower_object_string_arg(
             ref_place_args::static_place_type(ctx, arg).map(|ty| ty.codegen_repr())
         else { continue };
         let class_name = class_name.trim_start_matches('\\');
+        if ctx.php_strict_types {
+            let exception = super::lower_expr(ctx, &object_string_type_error(arg, def.name, index, param.name));
+            ctx.builder.terminate(Terminator::Throw { value: exception.value });
+            let after = ctx.builder.create_named_block("string.arg.object.unreachable", Vec::new());
+            ctx.builder.position_at_end(after);
+            return None;
+        }
         // `object` (empty name) and a class that is itself stringable keep the direct conversion.
         let stringable = class_name.is_empty() || ctx.classes.get(class_name).is_some_and(|info| {
             info.methods.contains_key(&php_symbol_key("__toString"))
@@ -418,11 +428,10 @@ pub(super) fn lower_object_string_arg(
     changed.then(|| super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr))
 }
 
-/// Builds the conversion-or-`TypeError` expression `lower_object_string_arg` puts in place of
-/// `arg`, the argument for parameter `index` (`$parameter`) of builtin `function`.
-fn runtime_class_string_conversion(arg: &Expr, function: &str, index: usize, parameter: &str) -> Expr {
-    let span = arg.span;
-    let at = |kind| Expr::new(kind, span);
+/// Builds `new TypeError(…)` for the object `arg` reaching parameter `index` (`$parameter`) of
+/// builtin `function`, naming the value's runtime class through `get_debug_type()`.
+fn object_string_type_error(arg: &Expr, function: &str, index: usize, parameter: &str) -> Expr {
+    let at = |kind| Expr::new(kind, arg.span);
     let text = |value: String| at(ExprKind::StringLiteral(value));
     let concat = |left, right| at(ExprKind::BinaryOp {
         left: Box::new(left), op: BinOp::Concat, right: Box::new(right),
@@ -440,7 +449,14 @@ fn runtime_class_string_conversion(arg: &Expr, function: &str, index: usize, par
         ),
         text(" given".to_string()),
     );
-    let error = at(ExprKind::NewObject { class_name: Name::unqualified("TypeError"), args: vec![message] });
+    at(ExprKind::NewObject { class_name: Name::unqualified("TypeError"), args: vec![message] })
+}
+
+/// Builds the conversion-or-`TypeError` expression `lower_object_string_arg` puts in place of
+/// `arg`, the argument for parameter `index` (`$parameter`) of builtin `function`.
+fn runtime_class_string_conversion(arg: &Expr, function: &str, index: usize, parameter: &str) -> Expr {
+    let at = |kind| Expr::new(kind, arg.span);
+    let error = object_string_type_error(arg, function, index, parameter);
     at(ExprKind::Ternary {
         condition: Box::new(at(ExprKind::InstanceOf {
             value: Box::new(arg.clone()),
