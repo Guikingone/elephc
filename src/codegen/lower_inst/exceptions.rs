@@ -794,12 +794,36 @@ fn emit_dynamic_throw_through_helper(
     class_name: &str,
     class_id_symbol: &str,
 ) -> bool {
-    if crate::codegen::shared_static_throw::raises_on_calling_site(ctx)
-        || !crate::codegen::shared_static_throw::module_shares_static_throw(ctx.module, ctx.shared)
-    {
+    if !shares_dynamic_throw(ctx) {
         return false;
     }
     let line = ctx.current_source_location().map_or(0, |(_, line)| line);
+    let label = ensure_dynamic_throw_helper(ctx, class_name, class_id_symbol);
+    let line_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    abi::emit_load_int_immediate(ctx.emitter, line_arg, i64::from(line));
+    abi::emit_call_label(ctx.emitter, &label);
+    true
+}
+
+/// Returns whether this body may raise through the shared runtime-message helpers.
+///
+/// A shared helper already publishes its caller's line, and a counting build keeps the inline
+/// sequence.
+pub(super) fn shares_dynamic_throw(ctx: &mut FunctionContext<'_>) -> bool {
+    !crate::codegen::shared_static_throw::raises_on_calling_site(ctx)
+        && crate::codegen::shared_static_throw::module_shares_static_throw(ctx.module, ctx.shared)
+}
+
+/// Emits (once per module) and returns the shared helper that raises `class_name` from a runtime
+/// message.
+///
+/// In: the message in the string-result registers and the throwing statement's line in the first
+/// argument register.
+pub(super) fn ensure_dynamic_throw_helper(
+    ctx: &mut FunctionContext<'_>,
+    class_name: &str,
+    class_id_symbol: &str,
+) -> String {
     let key = format!("dynamic_throw:{}", class_name);
     let label = ctx.keyed_global_label(&key, "dynamic_throw");
     if ctx.shared.first_keyed_helper_emission(&key) {
@@ -819,8 +843,5 @@ fn emit_dynamic_throw_through_helper(
         ctx.emitter.end_out_of_line(scope);
         ctx.emitter.frame_slot_base = frame_slot_base;
     }
-    let line_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
-    abi::emit_load_int_immediate(ctx.emitter, line_arg, i64::from(line));
-    abi::emit_call_label(ctx.emitter, &label);
-    true
+    label
 }

@@ -58,6 +58,10 @@ pub(super) fn emit_mixed_non_object_method_fatal(
     ctx: &mut FunctionContext<'_>,
     method_name: &str,
 ) {
+    if super::exceptions::shares_dynamic_throw(ctx) {
+        emit_non_object_tail_call(ctx, method_name);
+        return;
+    }
     let helper = non_object_type_name_helper(ctx);
     abi::emit_call_label(ctx.emitter, &helper);
     let (_, len_reg) = abi::string_result_regs(ctx.emitter);
@@ -79,6 +83,64 @@ pub(super) fn emit_mixed_non_object_method_fatal(
     super::exceptions::emit_error_from_string_result(ctx);
     ctx.emitter.label(&closure_label);
     super::exceptions::emit_error(ctx, &format!("Call to undefined method Closure::{method_name}()"));
+}
+
+/// Calls the per-method helper that raises the non-object member-call `Error`; it never returns.
+///
+/// In: the unbox tag and payload where `__rt_mixed_unbox` left them. The line travels in the
+/// fourth argument register, which the payload does not occupy.
+fn emit_non_object_tail_call(ctx: &mut FunctionContext<'_>, method_name: &str) {
+    let helper = non_object_type_name_helper(ctx);
+    let throw = super::exceptions::ensure_dynamic_throw_helper(ctx, "Error", "_spl_error_class_id");
+    let key = format!("non_object_method_tail:{method_name}");
+    let label = ctx.keyed_global_label(&key, "non_object_method_tail");
+    if ctx.shared.first_keyed_helper_emission(&key) {
+        let frame_slot_base = ctx.emitter.frame_slot_base.take();
+        let scope = ctx.emitter.begin_out_of_line();
+        ctx.emit_keyed_helper(&key, |ctx| {
+            let nested = abi::nested_call_reg(ctx.emitter);
+            let line_arg = abi::int_arg_reg_name(ctx.emitter.target, 3);
+            ctx.emitter.label_global(&label);
+            crate::codegen::shared_helper::emit_helper_entry(ctx);
+            abi::emit_reg_move(ctx.emitter, nested, line_arg);
+            abi::emit_call_label(ctx.emitter, &helper);
+            let (_, len_reg) = abi::string_result_regs(ctx.emitter);
+            let closure_label = ctx.next_label("mixed_method_on_closure");
+            let raise_label = ctx.next_label("mixed_method_raise");
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => {
+                    ctx.emitter.instruction(&format!("cbz {len_reg}, {closure_label}")); // a zero-length name marks a Closure receiver
+                }
+                Arch::X86_64 => {
+                    ctx.emitter.instruction(&format!("test {len_reg}, {len_reg}")); // a zero-length name marks a Closure receiver
+                    ctx.emitter.instruction(&format!("jz {closure_label}"));    // Closure receivers raise the undefined-method message
+                }
+            }
+            super::runtime_class_messages::emit_concat_static_prefix(
+                ctx,
+                &format!("Call to a member function {method_name}() on "),
+            );
+            abi::emit_jump(ctx.emitter, &raise_label);
+            ctx.emitter.label(&closure_label);
+            let (data_label, len) = ctx
+                .data
+                .add_string(format!("Call to undefined method Closure::{method_name}()").as_bytes());
+            let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+            abi::emit_symbol_address(ctx.emitter, ptr_reg, &data_label);
+            abi::emit_load_int_immediate(ctx.emitter, len_reg, len as i64);
+            ctx.emitter.label(&raise_label);
+            abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+            let throw_line = abi::int_arg_reg_name(ctx.emitter.target, 0);
+            abi::emit_reg_move(ctx.emitter, throw_line, nested);
+            abi::emit_call_label(ctx.emitter, &throw);
+        });
+        ctx.emitter.end_out_of_line(scope);
+        ctx.emitter.frame_slot_base = frame_slot_base;
+    }
+    let line = ctx.current_source_location().map_or(0, |(_, line)| line);
+    let line_arg = abi::int_arg_reg_name(ctx.emitter.target, 3);
+    abi::emit_load_int_immediate(ctx.emitter, line_arg, i64::from(line));
+    abi::emit_call_label(ctx.emitter, &label);
 }
 
 /// Returns the entry of the shared leaf that names the PHP type of a non-object boxed receiver.
@@ -170,6 +232,10 @@ pub(super) fn emit_undefined_or_arity_error(
     // (method, operand count): the site used to carry a class-id ladder and one raise per such
     // class. The helper answers the message of the receiver's class, or nothing.
     let helper = arity_message_helper(ctx, method_name, inst.operands.len())?;
+    if super::exceptions::shares_dynamic_throw(ctx) {
+        emit_undefined_tail_call(ctx, receiver_reg, method_name, inst.operands.len(), &helper);
+        return Ok(());
+    }
     let target = ctx.emitter.target;
     abi::emit_push_reg(ctx.emitter, receiver_reg);
     abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(target, 0), receiver_reg);
@@ -192,6 +258,77 @@ pub(super) fn emit_undefined_or_arity_error(
     abi::emit_release_temporary_stack(ctx.emitter, 16);
     emit_undefined_method_fatal(ctx, receiver_reg, method_name);
     Ok(())
+}
+
+/// Calls the per-(method, count) helper that raises the arity or undefined-method error of the
+/// receiver in `receiver_reg`; it never returns.
+fn emit_undefined_tail_call(
+    ctx: &mut FunctionContext<'_>,
+    receiver_reg: &str,
+    method_name: &str,
+    operand_count: usize,
+    arity_helper: &str,
+) {
+    let error = super::exceptions::ensure_dynamic_throw_helper(ctx, "Error", "_spl_error_class_id");
+    let count_error = super::exceptions::ensure_dynamic_throw_helper(
+        ctx,
+        "ArgumentCountError",
+        "_spl_argument_count_error_class_id",
+    );
+    let key = format!("undefined_method_tail:{method_name}:{operand_count}");
+    let label = ctx.keyed_global_label(&key, "undefined_method_tail");
+    if ctx.shared.first_keyed_helper_emission(&key) {
+        let frame_slot_base = ctx.emitter.frame_slot_base.take();
+        let scope = ctx.emitter.begin_out_of_line();
+        ctx.emit_keyed_helper(&key, |ctx| {
+            let target = ctx.emitter.target;
+            let nested = abi::nested_call_reg(ctx.emitter);
+            ctx.emitter.label_global(&label);
+            crate::codegen::shared_helper::emit_helper_entry(ctx);
+            abi::emit_reg_move(ctx.emitter, nested, abi::int_arg_reg_name(target, 1));
+            let object_arg = abi::int_arg_reg_name(target, 0);
+            abi::emit_push_reg(ctx.emitter, object_arg);
+            abi::emit_call_label(ctx.emitter, arity_helper);
+            let undefined = ctx.next_label("mixed_method_undefined");
+            let (ptr_reg, _) = abi::string_result_regs(ctx.emitter);
+            match target.arch {
+                Arch::AArch64 => {
+                    ctx.emitter.instruction(&format!("cbz {ptr_reg}, {undefined}")); // no arity message: the method is undefined
+                }
+                Arch::X86_64 => {
+                    ctx.emitter.instruction(&format!("test {ptr_reg}, {ptr_reg}")); // no arity message: the method is undefined
+                    ctx.emitter.instruction(&format!("jz {undefined}"));        // the method is undefined
+                }
+            }
+            let throw_line = abi::int_arg_reg_name(target, 0);
+            abi::emit_reg_move(ctx.emitter, throw_line, nested);
+            abi::emit_call_label(ctx.emitter, &count_error);
+            ctx.emitter.label(&undefined);
+            let receiver = abi::int_result_reg(ctx.emitter);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, receiver, 0);
+            super::runtime_class_messages::emit_runtime_class_name_to_string_result(
+                ctx, receiver, "object",
+            );
+            super::runtime_class_messages::emit_concat_static_prefix(
+                ctx,
+                "Call to undefined method ",
+            );
+            super::runtime_class_messages::emit_concat_static_suffix(
+                ctx,
+                &format!("::{method_name}()"),
+            );
+            abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+            abi::emit_reg_move(ctx.emitter, throw_line, nested);
+            abi::emit_call_label(ctx.emitter, &error);
+        });
+        ctx.emitter.end_out_of_line(scope);
+        ctx.emitter.frame_slot_base = frame_slot_base;
+    }
+    let line = ctx.current_source_location().map_or(0, |(_, line)| line);
+    let target = ctx.emitter.target;
+    abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(target, 0), receiver_reg);
+    abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 1), i64::from(line));
+    abi::emit_call_label(ctx.emitter, &label);
 }
 
 /// Returns the entry of the shared helper that names the arity error of a receiver's class.
