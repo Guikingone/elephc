@@ -93,3 +93,21 @@ var_export(2/3);
     );
     assert_eq!(out, "4 0.3333 0.6667");
 }
+
+/// `ini_set()` reads either precision directive with C's `atoi`, so `1e3` is 1 and `0x10` is 0.
+#[test]
+fn test_precision_directives_are_read_with_atoi() {
+    let out = compile_and_run(
+        r#"<?php
+$third = $argc > 0 ? 1/3 : 0.0;
+foreach (['1e3', '0x10', ' 7', '+3', '-1', '3.9', 'abc', '', '1e1', '   -1x', '4294967299'] as $text) {
+    foreach (['precision', 'serialize_precision'] as $name) {
+        $set = ini_set($name, $text) !== false;
+        echo $name, " '", $text, "' ", $set ? "set" : "refused", " '", ini_get($name), "' ", $third, " ", json_encode($third), "\n";
+        ini_restore($name);
+    }
+}
+"#,
+    );
+    assert_eq!(out, include_str!("precision_atoi.out"));
+}

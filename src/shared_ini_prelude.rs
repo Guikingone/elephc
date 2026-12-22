@@ -370,16 +370,31 @@ fn pcre_sync_arm() -> Stmt {
 /// rejects anything below -1) leaves both untouched and `ini_restore()` reinstalls the startup text.
 fn precision_sync_arm(directive: &str) -> Stmt {
     let setter = if directive == "precision" { "__elephc_set_float_precision" } else { "__elephc_set_serialize_precision" };
-    let current = e_cast(CastType::Int, e_call(
-        "__elephc_shared_ini",
-        vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
-    ));
-    s_if(
-        e_binop(e_var("option"), BinOp::StrictEq, e_str(directive)),
-        vec![s_expr(e_call(setter, vec![current]))],
-        vec![],
-        None,
-    )
+    let text = e_var("__elephc_precision_text");
+    let sign = e_var("__elephc_precision_sign");
+    let number = e_var("__elephc_precision_number");
+    let digits = e_call("strspn", vec![text.clone(), e_str("0123456789"), sign.clone()]);
+    // `atoi`, not an `(int)` cast: it stops at the first non-digit, so `1e3` is 1, and it keeps
+    // the low 32 bits of the value.
+    let read = vec![
+        s_assign("__elephc_precision_text", e_call("ltrim", vec![
+            e_cast(CastType::String, e_call(
+                "__elephc_shared_ini",
+                vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+            )),
+            e_str(" \t\n\r\x0B\x0C"),
+        ])),
+        s_assign("__elephc_precision_sign", e_call("strspn", vec![text.clone(), e_str("+-"), e_int(0), e_int(1)])),
+        s_assign("__elephc_precision_number", e_cast(CastType::Int, e_call("substr", vec![
+            text, e_int(0), e_binop(sign, BinOp::Add, digits),
+        ]))),
+        s_expr(e_call(setter, vec![e_binop(
+            e_binop(number, BinOp::ShiftLeft, e_int(32)),
+            BinOp::ShiftRight,
+            e_int(32),
+        )])),
+    ];
+    s_if(e_binop(e_var("option"), BinOp::StrictEq, e_str(directive)), read, vec![], None)
 }
 
 /// Returns the startup `memory_limit` text: the last `--ini memory_limit` override exactly as
