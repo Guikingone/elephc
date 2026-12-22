@@ -362,7 +362,16 @@ pub(super) fn lower_closure_with_context(
         // the name ref-bound while its own cell is unpublished, and must promote and widen it.
         let capture_made_cell = by_ref
             && (!ctx.is_ref_bound_local(capture) || ctx.is_capture_bound_local(capture));
-        let (captured, php_type) = if capture == "this" && !ctx.local_slots.contains_key("this") {
+        // A by-reference capture of a variable in global storage has no frame cell to share: the
+        // closure takes the global's own persistent cell, through a hidden local bound to it.
+        let global_cell_local = (by_ref
+            && ctx.local_uses_global_storage(capture)
+            && !crate::superglobals::is_superglobal(capture))
+        .then(|| format!("__elephc_capture_global_{capture}_{}_{}", expr.span.line, expr.span.col));
+        let (captured, php_type) = if let Some(hidden) = &global_cell_local {
+            ctx.bind_superglobal_ref_alias(hidden, capture, Some(expr.span));
+            (ctx.load_local(hidden, Some(expr.span)), PhpType::Mixed)
+        } else if capture == "this" && !ctx.local_slots.contains_key("this") {
             // Top-level closure, or one written in a STATIC method: no enclosing `$this`. Start
             // with a null receiver that `Closure::bind` overwrites; `Mixed` so members dispatch
             // at runtime against the bound object's class. The null is boxed like any `Mixed`
@@ -498,7 +507,9 @@ pub(super) fn lower_closure_with_context(
         };
         let immediate = by_ref.then_some(Immediate::I64(1));
         ctx.emit_void(Op::ClosureCapture, vec![captured.value], immediate, Op::ClosureCapture.default_effects(), Some(expr.span));
-        if by_ref {
+        if global_cell_local.is_some() {
+            // The global stays in global storage; nothing about the name is rebound.
+        } else if by_ref {
             ctx.mark_ref_bound_local(capture);
             if capture_made_cell {
                 ctx.mark_capture_bound_local(capture);
@@ -511,9 +522,9 @@ pub(super) fn lower_closure_with_context(
         }
         captured_values.push(ClosureCapture {
             value: captured.value,
-            by_ref_local: by_ref.then(|| capture.clone()),
+            by_ref_local: by_ref.then(|| global_cell_local.clone().unwrap_or_else(|| capture.clone())),
         });
-        let physical_php_type = if by_ref {
+        let physical_php_type = if by_ref && global_cell_local.is_none() {
             ctx.local_reference_payload_type(capture)
         } else {
             php_type.clone()

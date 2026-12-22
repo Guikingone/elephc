@@ -4219,3 +4219,38 @@ echo strlen($r), $r, "|", peek(), $r, "\n";
     assert_eq!(out.stdout, "3xxx|3xxx\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// reference they share the global's cell. Expected output is `php -n` 8.5's.
+#[test]
+fn test_closure_captures_of_global_storage_variables() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+// closures over global storage: by value, by ref, several calls, objects, nested
+class D { public function __construct(public string $n) {} public function __destruct() { echo "~{$this->n}\n"; } }
+$a = [str_repeat('x', 3 + $argc), 'k' => [1, 2]]; $o = new D('o'); $s = str_repeat('s', 5 + $argc);
+function touch_globals() { global $a, $o, $s; $f = function () use ($a, $o, $s) { return count($a) . $o->n . strlen($s); }; $r = $f() . $f(); $a[] = 'new'; $s .= '!'; return $r . $f(); }
+for ($i = 0; $i < 3; $i++) echo touch_globals(), " ", count($a), " ", $s, "\n";
+$g = function () use (&$a) { $a['z'] = ($a['z'] ?? 0) + 1; return $a['z']; };
+echo $g(), $g(), count($a), "\n";
+function mk() { global $o; return fn() => $o->n; }
+$h = mk(); echo $h(), "\n"; unset($h); echo $o->n, "\n";
+$k = function () use ($o) { return $o->n; }; unset($o); echo $k(), "\n"; unset($k); echo "end\n";
+function st() { static $c = []; $c[] = str_repeat('q', count($c) + 1); $f = function () use ($c) { return implode(',', $c); }; return $f(); }
+echo st(), st(), st(), "\n";
+"#);
+    assert_eq!(out.stdout, "2o62o62o6 3 ssssss!\n3o73o73o7 4 ssssss!!\n4o84o84o8 5 ssssss!!!\n126\no\no\no\n~o\nend\nqq,qqq,qq,qqq\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// iteration and releases the previous share.
+#[test]
+fn test_closure_reference_capture_of_a_global_in_a_loop_releases_each_share() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function peek() { global $acc; return count($acc); }
+$acc = [];
+for ($i = 0; $i < 3; $i++) { $g = function () use (&$acc) { $acc[] = str_repeat("a", 3); }; }
+$g();
+echo peek(), count($acc), "\n";
+"#);
+    assert_eq!(out.stdout, "11\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

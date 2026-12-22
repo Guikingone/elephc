@@ -6152,6 +6152,10 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // A binding executed again (a loop body) finds its previous share in the owner slot
         // without the name being ref-bound at lowering time; release it first.
         if !self.is_ref_bound_local(target) {
+            // Declared before the release is emitted: at the first lowering of a loop body no
+            // owner exists yet, and the later iterations would each keep a share of the cell.
+            self.declare_local(target, value_type.clone());
+            self.declare_ref_cell_owner(target, value_type.clone());
             self.release_ref_cell_owner(target, span);
         }
         let global = self.intern_global_storage_name(name);
