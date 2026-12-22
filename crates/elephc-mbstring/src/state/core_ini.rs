@@ -45,6 +45,8 @@ impl CoreIni {
             let accepted = match key {
                 Key::Separators => !value.is_empty(),
                 Key::FilterDefault | Key::FilterFlags | Key::OutputBuffering | Key::HtmlErrors => true,
+                // The compiler drops an invalid zone name from the startup overrides.
+                Key::DateTimezone => true,
                 // php-src's OnUpdateLong/OnUpdateJit accept any text; the shim parses the raw value.
                 Key::PcreBacktrackLimit | Key::PcreJit | Key::PcreRecursionLimit => true,
                 // OnSetPrecision stores any text at startup; a value below -1 falls back to the default.

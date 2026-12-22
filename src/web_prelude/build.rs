@@ -5311,6 +5311,7 @@ fn decl_fn_ini_set() -> Stmt {
     // `opcache.*` arms below, so the order between the two only mirrors main's.
     let mut body = vec![
         s_global("__elephc_zip_open_basedir"),
+        crate::shared_ini_prelude::date_timezone_guard(true),
         crate::shared_ini_prelude::directive(elephc_builtin_contract::mbstring_abi::ini::INI_SET),
         crate::shared_ini_prelude::memory_limit_set(true),
     ];

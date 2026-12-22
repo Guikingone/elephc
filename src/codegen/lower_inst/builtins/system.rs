@@ -84,6 +84,7 @@ pub(crate) fn lower_date_default_timezone_get(
 pub(crate) fn lower_date_default_timezone_set(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
+    chosen_by_program: bool,
 ) -> Result<()> {
     super::ensure_arg_count(inst, "date_default_timezone_set", 1)?;
     let identifier = expect_operand(inst, 0)?;
@@ -95,7 +96,32 @@ pub(crate) fn lower_date_default_timezone_set(
         Arch::AArch64 => ctx.load_string_value_to_regs(identifier, "x1", "x2")?,
         Arch::X86_64 => ctx.load_string_value_to_regs(identifier, "rax", "rdx")?,
     }
+    // A zone chosen by the program outranks `date.timezone`; the compiler's own switches do not.
+    if chosen_by_program {
+        abi::emit_store_imm_to_symbol(ctx.emitter, "_php_default_tz_explicit", 0, 1);
+    }
     abi::emit_call_label(ctx.emitter, "__rt_date_default_timezone_set");
+    store_if_result(ctx, inst)
+}
+
+/// Lowers `__elephc_apply_ini_timezone($timezone)`: installs the zone unless
+/// `date_default_timezone_set()` already chose one.
+pub(crate) fn lower_apply_ini_timezone(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    super::ensure_arg_count(inst, "__elephc_apply_ini_timezone", 1)?;
+    let identifier = expect_operand(inst, 0)?;
+    let done = ctx.next_label("ini_timezone_done");
+    let result = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_symbol_to_reg(ctx.emitter, result, "_php_default_tz_explicit", 0);
+    abi::emit_branch_if_int_result_nonzero(ctx.emitter, &done);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => ctx.load_string_value_to_regs(identifier, "x1", "x2")?,
+        Arch::X86_64 => ctx.load_string_value_to_regs(identifier, "rax", "rdx")?,
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_date_default_timezone_set");
+    ctx.emitter.label(&done);
     store_if_result(ctx, inst)
 }
 

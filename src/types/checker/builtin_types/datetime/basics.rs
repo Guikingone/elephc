@@ -85,7 +85,7 @@ pub(super) fn datetime_immutable_get_timezone() -> ClassMethod {
 #[cfg(test)]
 pub(super) const FORMAT_SRC: &str = r#"<?php
 $saved = date_default_timezone_get();
-date_default_timezone_set(self::__elephc_display_timezone($this->timezone_name, $this->__elephc_fixed_zone));
+__elephc_date_default_timezone_set(self::__elephc_display_timezone($this->timezone_name, $this->__elephc_fixed_zone));
 $us = $this->microsecond;
 $fmt = "";
 $flen = strlen($format);
@@ -140,7 +140,7 @@ $r = date($fmt, $this->timestamp);
 $trepl = self::__elephc_zone_label($this->timezone_name, $this->timestamp, $this->__elephc_fixed_zone);
 $r = str_replace("\x01", $this->timezone_name, $r);
 $r = str_replace("\x02", $trepl, $r);
-date_default_timezone_set($saved);
+__elephc_date_default_timezone_set($saved);
 return $r;
 "#;
 
@@ -539,7 +539,7 @@ pub(super) fn datetime_unserialize(class_name: &str) -> ClassMethod {
                 e_static_call("DateTime", "__elephc_strip_micros", vec![e_var("date")]),
             ),
             // Numeric offsets and abbreviations must reach strtotime() with their
-            // fixed offset: date_default_timezone_set() makes libc read `+02:00`
+            // fixed offset: __elephc_date_default_timezone_set() makes libc read `+02:00`
             // as UTC-2 and does not resolve abbreviations such as CEST at all.
             s_try(
                 vec![s_if(
@@ -582,7 +582,7 @@ pub(super) fn datetime_unserialize(class_name: &str) -> ClassMethod {
 ///
 /// Both shapes reject a non-int timestamp/microsecond, an empty or whitespace-bearing
 /// timezone name (a relative modifier such as `+2 days` must never reach
-/// `date_default_timezone_set()`), and a microsecond outside `0..=999999`.
+/// `__elephc_date_default_timezone_set()`), and a microsecond outside `0..=999999`.
 fn valid_wire_values(timestamp: &str, timezone: &str, microsecond: &str) -> Expr {
     let mut valid = e_binop(
         e_binop(

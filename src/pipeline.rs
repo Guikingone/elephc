@@ -242,6 +242,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     if web_application && !ini_overrides.iter().any(|(name, _)| name == "html_errors") {
         ini_overrides.push(("html_errors".to_string(), "1".to_string()));
     }
+    // php refuses an unknown `date.timezone` at startup and keeps UTC.
+    let last_timezone = ini_overrides.iter().rev().find(|(name, _)| name == "date.timezone");
+    if let Some((_, value)) = last_timezone {
+        if crate::types::checker::canonical_timezone_id(value).is_none() {
+            eprintln!("Warning: PHP Startup: Invalid date.timezone value '{value}', using 'UTC' instead");
+            ini_overrides.retain(|(name, _)| name != "date.timezone");
+        }
+    }
     codegen::set_ini_overrides(ini_overrides.clone());
     crate::superglobals::set_compiling_for_web(web);
     // The SAPI also reaches the LEXER: php's CLI removes a leading `#!` line from every file it

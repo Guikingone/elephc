@@ -261,6 +261,8 @@ pub struct Module {
     /// from `--ini display_errors=...`. `None` keeps php CLI's default, stdout. Stored into the
     /// runtime cell at every entry (once per CLI run, once per `--web` request).
     pub display_errors_startup: Option<u8>,
+    /// The zone `--ini date.timezone` names, canonically cased, installed at program entry.
+    pub date_timezone_startup: Option<&'static str>,
     /// The startup `precision` baked from `--ini precision=...`; `None` keeps php's 14. Stored
     /// into the runtime cell at every entry (once per CLI run, once per `--web` request).
     pub precision_startup: Option<i64>,
@@ -709,6 +711,7 @@ impl Module {
             mbstring_startup: None,
             typed_static_reference_guards: false,
             display_errors_startup: None,
+            date_timezone_startup: None,
             precision_startup: None,
             serialize_precision_startup: None,
             included_files: Vec::new(),
