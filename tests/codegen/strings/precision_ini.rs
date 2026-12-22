@@ -134,8 +134,10 @@ foreach (['-1', '0', '1', '2', '3', '4', '17'] as $precision) {
 /// Interpreted code renders floats at `serialize_precision` like compiled code and php.
 #[test]
 fn test_eval_serializers_follow_serialize_precision() {
-    let out = compile_and_run(
+    let out = compile_cli_file_and_run_with_flags(
         r#"<?php
+ini_set('serialize_precision', '17'); // makes ini_set() available to the fragment
+ini_restore('serialize_precision');
 $code = <<<'PHP'
 foreach (['-1', '0', '3', '17'] as $precision) {
     ini_set('serialize_precision', $precision);
@@ -151,6 +153,7 @@ echo json_encode(1/3), "\n";
 PHP;
 eval($argc > 0 ? $code : '');
 "#,
+        &["--with-eval"],
     );
     assert_eq!(out, include_str!("eval_serialize_precision.out"));
 }
@@ -158,7 +161,7 @@ eval($argc > 0 ? $code : '');
 /// `ini_set('html_errors')` switches `trigger_error()` between php's two layouts at run time.
 #[test]
 fn test_html_errors_ini_set_switches_the_warning_layout() {
-    let out = compile_and_run_capture(
+    let out = compile_and_run_capture_raw(
         r#"<?php
 function warn() { trigger_error('w<b>', E_USER_WARNING); }
 echo var_export(ini_get('html_errors'), true), "\n"; warn();
