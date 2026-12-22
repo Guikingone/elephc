@@ -444,3 +444,25 @@ fn test_rebindable_closure_property_read_uses_table_dispatch() {
     let expected: i64 = (0..n as i64).map(|i| i + 1).sum();
     assert_eq!(out, format!("{expected}\n"));
 }
+
+/// The class-id table of a dispatch is placed behind its arms, so it must be addressed with a
+/// relocation that reaches past them: arms larger than 1 MiB used to stop the assembler with
+/// `fixup value out of range`. Forty classes with distinct defaults keep forty distinct arms.
+#[test]
+fn test_class_table_dispatch_reaches_a_table_past_one_mebibyte_of_arms() {
+    let (classes, params) = (40, 650);
+    let mut source = String::from("<?php\n");
+    for class in 0..classes {
+        let declared: Vec<String> = (0..params)
+            .map(|param| format!("int $p{param} = {}", param + class))
+            .collect();
+        source.push_str(&format!(
+            "class K{class} {{ public function run(int $a, {}): int {{ return $a + $p{}; }} }}\n",
+            declared.join(", "),
+            params - 1
+        ));
+    }
+    source.push_str("function pick(mixed $o, int $a): int { return $o->run($a); }\n");
+    source.push_str("$k = \"K\" . ($argc + 6); echo pick(new $k, $argc), \"\\n\";\n");
+    assert_eq!(compile_and_run(&source), "657\n");
+}
