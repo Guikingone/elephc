@@ -1,13 +1,13 @@
 ---
-title: "__elephc_strtotime_error() - internals"
-description: "Compiler internals for __elephc_strtotime_error(): lowering path, type checks, and runtime helpers."
+title: "__elephc_date_resolve() - internals"
+description: "Compiler internals for __elephc_date_resolve(): lowering path, type checks, and runtime helpers."
 ---
 
-## `__elephc_strtotime_error()` - internals
+## `__elephc_date_resolve()` - internals
 
 ## Where it lives
 
-- **Signature**: [`src/builtins/system/__elephc_strtotime_error.rs`](https://github.com/illegalstudio/elephc/blob/main/src/builtins/system/__elephc_strtotime_error.rs)
+- **Signature**: [`src/builtins/system/__elephc_date_resolve.rs`](https://github.com/illegalstudio/elephc/blob/main/src/builtins/system/__elephc_date_resolve.rs)
 - **Lowering**: [`src/builtins/semantics.rs`](https://github.com/illegalstudio/elephc/blob/main/src/builtins/semantics.rs) (`lower_registry_call`)
 - **Function symbol**: `lower_registry_call()`
 
@@ -15,9 +15,9 @@ description: "Compiler internals for __elephc_strtotime_error(): lowering path, 
 ### Lowering notes
 
 - Internal helper used by the DateTime constructor and modify().
-- Returns PHP's `Failed to parse time string (...) at position N (c): message` text for a date string, or an empty string when it parses.
+- Takes one request record and returns the resolved timestamp, zone, warnings, errors and PHP's exception message.
 - Uses the `runtime_call` strategy from the single-source builtin descriptor.
-- Emits the typed EIR target `runtime.__elephc_strtotime_error` through `BuiltinLoweringContext`.
+- Emits the typed EIR target `runtime.__elephc_date_resolve` through `BuiltinLoweringContext`.
 - The backend resolves that typed target through `src/codegen/lower_inst/runtime_calls.rs`; PHP builtin names do not participate in dispatch.
 
 ## Semantic descriptor
@@ -33,13 +33,13 @@ description: "Compiler internals for __elephc_strtotime_error(): lowering path, 
 
 ## EIR and runtime boundary
 
-- **Typed EIR target**: `runtime.__elephc_strtotime_error`
+- **Typed EIR target**: `runtime.__elephc_date_resolve`
 - **Backend boundary**: `src/codegen/lower_inst/runtime_calls.rs` resolves the typed target without PHP-name dispatch.
 
 ## Signature summary
 
 ```php
-function __elephc_strtotime_error(string $datetime): string
+function __elephc_date_resolve(string $request): string
 ```
 
 ## What the type checker enforces

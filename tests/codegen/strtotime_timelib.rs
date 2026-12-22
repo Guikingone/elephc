@@ -201,20 +201,19 @@ failed
 /// A program that never parses a date does not reference or link the bridge entries.
 #[test]
 fn test_programs_without_date_parsing_do_not_link_the_tz_bridge() {
-    let dir = make_cli_test_dir("elephc_strtotime_no_tz_link");
+    let dir = make_cli_test_dir("elephc_date_free_program");
     let (user_asm, runtime_asm, requirements) =
         compile_source_to_asm_with_options("<?php echo 1 + 2;", &dir, 8_388_608, false, false);
     assert!(!requirements.iter().any(|name| name == "elephc_tz"), "{:?}", &*requirements);
     for asm in [&user_asm, &runtime_asm] {
-        assert!(
-            !asm
-                .lines()
-                // Strip the assembler comment of either syntax before looking for the symbol.
-                .map(|l| l.split([';', '#']).next().unwrap_or(""))
-                .map(|l| l.split("//").next().unwrap_or(""))
-                .any(|l| l.contains("elephc_strtotime") && !l.contains("_fn")),
-            "bridge symbol referenced without date parsing"
-        );
+        let referenced: Vec<&str> = asm
+            .lines()
+            // Strip the assembler comment of either syntax before looking for the symbol.
+            .map(|l| l.split([';', '#']).next().unwrap_or(""))
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .filter(|l| l.contains("elephc_strtotime") && !l.contains("_fn"))
+            .collect();
+        assert!(referenced.is_empty(), "bridge symbol referenced: {referenced:?}");
     }
     let dir = make_cli_test_dir("elephc_strtotime_tz_link");
     let (_, _, requirements) = compile_source_to_asm_with_options(
