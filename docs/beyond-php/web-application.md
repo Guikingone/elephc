@@ -279,9 +279,10 @@ working directory (`chdir()`), the default timezone, the values `ini_set()` / `i
 `ini_set()` wrapper, replayed before the request runs) and the `set_error_handler()` /
 `set_exception_handler()` stacks (a request's registrations are unwound to what the bootstrap
 left; a request that pops a handler the bootstrap registered is not reinstated). The restore is flag-driven and costs one load and one
-branch when nothing changed. Constants a request creates with a literal-name `define()` are forgotten too (the bootstrap's stay), so a later
-request can test and define the same name afresh. **Not yet restored and still persisting across requests on the
-same worker**: constants created with a computed-name `define()` or published to an `eval()` context. Set those once in the bootstrap.
+branch when nothing changed. Constants a request creates are forgotten too, whether
+`define()` names them literally or at run time, and whether compiled code or `eval()` defined them
+(the bootstrap's stay), so a later request can test and define the same name afresh. `precision`
+and `serialize_precision` are restored with the other `ini_set()` values.
 
 A PHP fatal error in one request (`E_USER_ERROR`, a `memory_limit` exhaustion) is contained: the
 failing request gets its `500` response, carrying the fatal message when `display_errors` shows it,

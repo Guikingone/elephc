@@ -141,6 +141,8 @@ if (false === $encoding = detectedEncoding()) {
 
 #[path = "strings/mbstring_startup.rs"]
 mod mbstring_startup;
+#[path = "strings/precision_ini.rs"]
+mod precision_ini;
 #[path = "strings/mbstring_parse_str.rs"]
 mod mbstring_parse_str;
 #[path = "strings/parse_str.rs"]

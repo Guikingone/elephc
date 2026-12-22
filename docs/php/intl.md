@@ -279,4 +279,6 @@ Generated from the shared symbol catalog by `scripts/docs/gen_module_sections.py
 | [`transliterator_list_ids()`](./builtins/intl/transliterator_list_ids.md) | `(): array|false` | `array|false` | ✓ | - |
 | [`transliterator_transliterate()`](./builtins/intl/transliterator_transliterate.md) | `(mixed $transliterator, string $string, int $start = 0, int $end = -1): string|false` | `string|false` | ✓ | - |
 
+Constants: `GRAPHEME_EXTR_MAXBYTES`.
+
 <!-- elephc:generated:symbols:end -->

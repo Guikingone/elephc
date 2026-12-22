@@ -59,3 +59,27 @@ pub unsafe extern "C" fn __elephc_eval_constant_is_defined(name_ptr: *const u8, 
     std::panic::catch_unwind(|| u64::from(crate::context::global_eval_constant_is_defined(name)))
         .unwrap_or(0)
 }
+
+/// Request boundary of `--web-lifecycle=application`: with `restore` zero (the first request) it
+/// records the bootstrap's constants; otherwise it forgets and releases every constant defined
+/// since, so no request sees another's `define()`.
+#[no_mangle]
+pub extern "C" fn __elephc_eval_application_constants(restore: u64) {
+    crate::ffi::util::trace_eval_ffi_entry("__elephc_eval_application_constants");
+    let _ = std::panic::catch_unwind(|| {
+        #[cfg(not(test))]
+        if restore == 0 {
+            crate::context::commit_boot_eval_constants();
+        } else {
+            let released = crate::context::forget_request_eval_constants();
+            if !released.is_empty() {
+                // A destructor's exception has no frame to land in between requests; drop it.
+                if let Some(thrown) = crate::runtime_hooks::release::release_native_cells(released, None) {
+                    let _ = crate::runtime_hooks::release::release_native_cells([thrown], None);
+                }
+            }
+        }
+        #[cfg(test)]
+        let _ = restore;
+    });
+}

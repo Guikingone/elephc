@@ -451,6 +451,24 @@ pub(crate) fn startup_include_path() -> String {
         .unwrap_or_else(|| ".".to_string())
 }
 
+/// Returns the `precision` or `serialize_precision` a compiled program starts with: the last
+/// `--ini` / `elephc.toml` value read as C's `atoi` does (php's `OnSetPrecision`), or `None` for
+/// php's default. A value below -1 is refused by php and keeps the default.
+pub(crate) fn startup_precision(directive: &str) -> Option<i64> {
+    let (_, value) = ini_overrides().into_iter().rev().find(|(key, _)| key == directive)?;
+    let text = value.trim_start();
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let magnitude = digits
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .fold(0i64, |sum, digit| sum.saturating_mul(10).saturating_add(i64::from(digit as u8 - b'0')));
+    let parsed = if negative { -magnitude } else { magnitude };
+    (parsed >= -1).then_some(parsed)
+}
+
 /// Returns the `max_execution_time` text a compiled program starts with: the last `--ini` /
 /// `elephc.toml` value as given, or `0` (no limit), the php-cli default.
 pub(crate) fn startup_max_execution_time() -> String {
@@ -640,6 +658,14 @@ pub(crate) fn html_errors_enabled() -> bool {
     ini_overrides().iter().rev()
         .find(|(name, _)| name.eq_ignore_ascii_case("html_errors"))
         .is_some_and(|(_, value)| ini_truthy(value))
+}
+
+/// Reports whether a `--web` program renders php's uncaught-exception report as HTML: the last
+/// `html_errors` directive, or php's own default (on) for a SAPI other than the CLI.
+pub(crate) fn web_html_errors_enabled() -> bool {
+    ini_overrides().iter().rev()
+        .find(|(name, _)| name.eq_ignore_ascii_case("html_errors"))
+        .is_none_or(|(_, value)| ini_truthy(value))
 }
 
 /// Reports whether fatal errors such as the memory-limit one print their `Stack trace:` block.
