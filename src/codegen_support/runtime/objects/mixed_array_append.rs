@@ -55,6 +55,25 @@ fn emit_mixed_array_append_aarch64(emitter: &mut Emitter) {
     abi::emit_load_int_immediate(emitter, "x11", NULL_SENTINEL);
     emitter.instruction("cmp x10, x11");                                        // does the payload carry the in-band null-container sentinel?
     emitter.instruction("b.eq __rt_mixed_array_append_autovivify");             // sentinels are PHP null, never array pointers
+    // -- fast path: an unshared boxed-Mixed array with spare capacity takes the value in place --
+    emitter.instruction("ldr w11, [x10, #-12]");                                // load the array's refcount
+    emitter.instruction("cmp w11, #1");                                         // is the array shared with another owner?
+    emitter.instruction("b.hi __rt_mixed_array_append_indexed_slow");           // shared arrays split through the generic setter
+    emitter.instruction("ldr x12, [x10, #-8]");                                 // load the packed kind word
+    emitter.instruction("ubfx x12, x12, #8, #7");                               // isolate the runtime value_type tag, dropping the COW bit
+    emitter.instruction("cmp x12, #7");                                         // do the slots already hold boxed Mixed cells?
+    emitter.instruction("b.ne __rt_mixed_array_append_indexed_slow");           // typed slots convert through the generic setter
+    emitter.instruction("ldr x12, [x10]");                                      // load the logical length, which is the append index
+    emitter.instruction("ldr x13, [x10, #8]");                                  // load the slot capacity
+    emitter.instruction("cmp x12, x13");                                        // is there a spare slot?
+    emitter.instruction("b.hs __rt_mixed_array_append_indexed_slow");           // a full array grows through the generic setter
+    emitter.instruction("ldr x9, [sp, #8]");                                    // reload the owned boxed value to store
+    emitter.instruction("add x13, x10, #24");                                   // compute the indexed-array data base
+    emitter.instruction("str x9, [x13, x12, lsl #3]");                          // transfer the boxed value into the new slot
+    emitter.instruction("add x12, x12, #1");                                    // compute the new logical length
+    emitter.instruction("str x12, [x10]");                                      // publish the appended element
+    emitter.instruction("b __rt_mixed_array_append_done");                      // the value was consumed by the slot
+    emitter.label("__rt_mixed_array_append_indexed_slow");
     emitter.instruction("ldr x1, [x10]");                                       // use the current logical length as the append key
     emitter.instruction("b __rt_mixed_array_append_set");                       // delegate conversion, COW, growth, and ownership transfer
 
@@ -136,6 +155,24 @@ fn emit_mixed_array_append_x86_64(emitter: &mut Emitter) {
     abi::emit_load_int_immediate(emitter, "r11", NULL_SENTINEL);
     emitter.instruction("cmp r10, r11");                                        // does the payload carry the in-band null-container sentinel?
     emitter.instruction("je __rt_mixed_array_append_autovivify");               // sentinels are PHP null, never array pointers
+    // -- fast path: an unshared boxed-Mixed array with spare capacity takes the value in place --
+    emitter.instruction("mov r11d, DWORD PTR [r10 - 12]");                      // load the array's refcount
+    emitter.instruction("cmp r11d, 1");                                         // is the array shared with another owner?
+    emitter.instruction("ja __rt_mixed_array_append_indexed_slow");             // shared arrays split through the generic setter
+    emitter.instruction("mov r11, QWORD PTR [r10 - 8]");                        // load the packed kind word
+    emitter.instruction("shr r11, 8");                                          // move the value_type tag into the low byte
+    emitter.instruction("and r11, 0x7f");                                       // drop the COW bit
+    emitter.instruction("cmp r11, 7");                                          // do the slots already hold boxed Mixed cells?
+    emitter.instruction("jne __rt_mixed_array_append_indexed_slow");            // typed slots convert through the generic setter
+    emitter.instruction("mov r11, QWORD PTR [r10]");                            // load the logical length, which is the append index
+    emitter.instruction("cmp r11, QWORD PTR [r10 + 8]");                        // is there a spare slot?
+    emitter.instruction("jae __rt_mixed_array_append_indexed_slow");            // a full array grows through the generic setter
+    emitter.instruction("mov r8, QWORD PTR [rbp - 16]");                        // reload the owned boxed value to store
+    emitter.instruction("mov QWORD PTR [r10 + r11 * 8 + 24], r8");              // transfer the boxed value into the new slot
+    emitter.instruction("add r11, 1");                                          // compute the new logical length
+    emitter.instruction("mov QWORD PTR [r10], r11");                            // publish the appended element
+    emitter.instruction("jmp __rt_mixed_array_append_done");                    // the value was consumed by the slot
+    emitter.label("__rt_mixed_array_append_indexed_slow");
     emitter.instruction("mov rsi, QWORD PTR [r10]");                            // use the current logical length as the append key
     emitter.instruction("jmp __rt_mixed_array_append_set");                     // delegate conversion, COW, growth, and ownership transfer
 

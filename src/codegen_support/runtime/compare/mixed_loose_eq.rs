@@ -18,6 +18,7 @@
 //!   numeric comparison. Reordering any two of those changes observable results.
 //! - `__rt_mixed_loose_eq_d` carries recursion depth. The ordinary depth-0 entry
 //!   uses snapshots; `_refs` also accepts live boxed reference storage addresses.
+//! - An object against a string converts through `__toString` (`__rt_obj_str_loose_eq`).
 //! - Same-tag int/resource/callable payloads compare word-for-word rather than
 //!   through `double`, so large integers do not lose precision.
 //! - A resource against an int, float or string compares numerically: the resource
@@ -148,10 +149,16 @@ fn emit_mixed_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.ne __rt_mle_left_not_object");                       // fall through to the string/number rules
     emitter.instruction("cmp x10, #6");                                         // is the right operand also an object?
     emitter.instruction("b.eq __rt_mle_objects");                               // two objects compare class-then-property
+    emitter.instruction("cmp x10, #1");                                         // is the other operand a string?
+    emitter.instruction("b.eq __rt_mle_object_string_left");                    // a __toString object compares as text
     emitter.instruction("b __rt_mle_object_vs_number_right");                   // an object only equals the number 1
     emitter.label("__rt_mle_left_not_object");
     emitter.instruction("cmp x10, #6");                                         // is the right operand an object?
-    emitter.instruction("b.eq __rt_mle_object_vs_number_left");                 // an object only equals the number 1
+    emitter.instruction("b.ne __rt_mle_left_not_right_object");                 // neither operand is an object
+    emitter.instruction("cmp x9, #1");                                          // is the left operand a string?
+    emitter.instruction("b.eq __rt_mle_object_string_right");                   // a __toString object compares as text
+    emitter.instruction("b __rt_mle_object_vs_number_left");                    // an object only equals the number 1
+    emitter.label("__rt_mle_left_not_right_object");
 
     emitter.instruction("cmp x9, #10");                                         // is the left operand a Closure descriptor?
     emitter.instruction("b.ne __rt_mle_left_not_callable");                     // only the right operand can still be callable
@@ -238,6 +245,15 @@ fn emit_mixed_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("add x2, x2, #1");                                      // descend one level for the property walk
     emitter.instruction("bl __rt_obj_loose_eq");                                // compare class identity then properties
     emitter.instruction("b __rt_mle_done");                                     // return the object comparison result
+
+    emitter.label("__rt_mle_object_string_left");
+    emitter.instruction("ldp x0, x1, [sp, #0]");                                // pass the object, then the string
+    emitter.instruction("bl __rt_obj_str_loose_eq");                            // convert the object and compare
+    emitter.instruction("b __rt_mle_done");                                     // return the comparison result
+    emitter.label("__rt_mle_object_string_right");
+    emitter.instruction("ldp x1, x0, [sp, #0]");                                // pass the object, then the string
+    emitter.instruction("bl __rt_obj_str_loose_eq");                            // convert the object and compare
+    emitter.instruction("b __rt_mle_done");                                     // return the comparison result
 
     // -- PHP converts an object to the integer 1 when compared with a number --
     emitter.label("__rt_mle_object_vs_number_right");
@@ -503,10 +519,16 @@ fn emit_mixed_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jne __rt_mle_left_not_object");                        // fall through to the string/number rules
     emitter.instruction("cmp r11, 6");                                          // is the right operand also an object?
     emitter.instruction("je __rt_mle_objects");                                 // two objects compare class-then-property
+    emitter.instruction("cmp r11, 1");                                          // is the other operand a string?
+    emitter.instruction("je __rt_mle_object_string_left");                      // a __toString object compares as text
     emitter.instruction("jmp __rt_mle_object_vs_number_right");                 // an object only equals the number 1
     emitter.label("__rt_mle_left_not_object");
     emitter.instruction("cmp r11, 6");                                          // is the right operand an object?
-    emitter.instruction("je __rt_mle_object_vs_number_left");                   // an object only equals the number 1
+    emitter.instruction("jne __rt_mle_left_not_right_object");                  // neither operand is an object
+    emitter.instruction("cmp r10, 1");                                          // is the left operand a string?
+    emitter.instruction("je __rt_mle_object_string_right");                     // a __toString object compares as text
+    emitter.instruction("jmp __rt_mle_object_vs_number_left");                  // an object only equals the number 1
+    emitter.label("__rt_mle_left_not_right_object");
 
     emitter.instruction("cmp r10, 10");                                         // is the left operand a Closure descriptor?
     emitter.instruction("jne __rt_mle_left_not_callable");                      // only the right operand can still be callable
@@ -594,6 +616,17 @@ fn emit_mixed_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add rdx, 1");                                          // descend one level for the property walk
     abi::emit_call_label(emitter, "__rt_obj_loose_eq"); // compare class identity then properties
     emitter.instruction("jmp __rt_mle_done");                                   // return the object comparison result
+
+    emitter.label("__rt_mle_object_string_left");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // pass the object cell
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // and the string cell
+    abi::emit_call_label(emitter, "__rt_obj_str_loose_eq"); // convert the object and compare
+    emitter.instruction("jmp __rt_mle_done");                                   // return the comparison result
+    emitter.label("__rt_mle_object_string_right");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // pass the object cell
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 8]");                        // and the string cell
+    abi::emit_call_label(emitter, "__rt_obj_str_loose_eq"); // convert the object and compare
+    emitter.instruction("jmp __rt_mle_done");                                   // return the comparison result
 
     // -- PHP converts an object to the integer 1 when compared with a number --
     emitter.label("__rt_mle_object_vs_number_right");

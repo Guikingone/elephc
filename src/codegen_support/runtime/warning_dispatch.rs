@@ -294,15 +294,6 @@ pub(super) fn emit_warning_dispatch(e: &mut Emitter) {
         }
         abi::emit_call_label(e, "__rt_diag_write");
     } else {
-        // php-src prefixes every displayed diagnostic with one newline.
-        if arm {
-            abi::emit_symbol_address(e, a1, "_rt_diag_leading_newline");
-            abi::emit_load_int_immediate(e, abi::int_arg_reg_name(e.target, 2), 1);
-        } else {
-            abi::emit_symbol_address(e, a0, "_rt_diag_leading_newline");
-            abi::emit_load_int_immediate(e, a1, 1);
-        }
-        abi::emit_call_label(e, "__rt_diag_write");
         emit_located_display(e);
     }
     e.label("__rt_warning_release");
@@ -328,6 +319,7 @@ pub(super) fn emit_warning_dispatch(e: &mut Emitter) {
     emit_cleanup(e);
     super::arrays::emit_native_frame_owners(e, "__rt_gc_warning_frame_owners", &[ARGS, RESULT]);
     emit_reset(e);
+    emit_error_report(e);
 }
 
 /// Records the diagnostic for `error_get_last()`.
@@ -437,17 +429,58 @@ fn emit_arguments(e: &mut Emitter) {
 }
 
 /// Writes the completed default-displayed diagnostic the way php prints it:
-/// `Warning: message in FILE on line N` and its newline.
+/// `Warning: message in FILE on line N` and its newline, or php's `html_errors` layout.
 ///
 /// The joined buffer ends with the producer's terminating newline; the location goes before
 /// it, from the raise site's published `_php_diagnostic_file`/`_line` (a call site publishes
-/// the file its code came from, see `prepare_call_site`). A diagnostic with no published file
-/// keeps the bare line. Diagnostics rendered by the interpreter carry their own location and
-/// never come through here (`__elephc_eval_warning_raw` writes them directly).
+/// the file its code came from, see `prepare_call_site`). A located diagnostic with a known
+/// level prefix is HTML-formatted by `__rt_error_display` when `html_errors` is on; anything
+/// else keeps php's plain layout. Diagnostics rendered by the interpreter carry their own
+/// location and never come through here (`__elephc_eval_warning_raw` writes them directly).
 fn emit_located_display(e: &mut Emitter) {
     let arm = e.target.arch == Arch::AArch64;
     let (ptr, len) = if arm { ("x1", "x2") } else { ("rdi", "rsi") };
+    let scratch = if arm { "x10" } else { "r10" };
     let write = |e: &mut Emitter| abi::emit_call_label(e, "__rt_diag_write");
+    // -- html_errors: hand a located, prefixed diagnostic to the shared formatter --
+    abi::emit_load_symbol_to_reg(e, scratch, "_rt_html_errors", 0);
+    ins(e, "cbz x10, __rt_warning_display_text", "test r10, r10");
+    if !arm {
+        e.instruction("jz __rt_warning_display_text");                          // html_errors is off
+    }
+    abi::emit_load_temporary_stack_slot(e, scratch, PREFIX);
+    ins(e, "cbz x10, __rt_warning_display_text", "test r10, r10");
+    if !arm {
+        e.instruction("jz __rt_warning_display_text");                          // no level prefix to re-spell
+    }
+    abi::emit_load_symbol_to_reg(e, scratch, "_php_diagnostic_file_len", 0);
+    ins(e, "cbz x10, __rt_warning_display_text", "test r10, r10");
+    if !arm {
+        e.instruction("jz __rt_warning_display_text");                          // no published location
+    }
+    abi::emit_load_temporary_stack_slot(e, ptr, BUFFER);
+    abi::emit_load_temporary_stack_slot(e, len, LENGTH);
+    ins(e, "add x10, x1, x2", "lea r10, [rdi + rsi]");
+    ins(e, "ldrb w10, [x10, #-1]", "movzx r10d, BYTE PTR [r10 - 1]");
+    ins(e, "cmp w10, #10", "cmp r10d, 10");
+    ins(e, "b.ne __rt_warning_display_text", "jne __rt_warning_display_text");
+    arg(e, 1, BUFFER);
+    arg(e, 2, LENGTH);
+    abi::emit_load_temporary_stack_slot(e, scratch, PREFIX);
+    ins(e, "add x1, x1, x10", "add rsi, r10");
+    ins(e, "sub x2, x2, x10", "sub rdx, r10");
+    ins(e, "sub x2, x2, #1", "sub rdx, 1");
+    arg(e, 0, LEVEL);
+    for (index, symbol) in [(3, "_php_diagnostic_file"), (4, "_php_diagnostic_file_len"), (5, "_php_diagnostic_line")] {
+        abi::emit_load_symbol_to_reg(e, abi::int_arg_reg_name(e.target, index), symbol, 0);
+    }
+    abi::emit_call_label(e, "__rt_error_display");
+    abi::emit_jump(e, "__rt_warning_display_done");
+    // -- plain layout: php-src prefixes every displayed diagnostic with one newline --
+    e.label("__rt_warning_display_text");
+    abi::emit_symbol_address(e, ptr, "_rt_diag_leading_newline");
+    abi::emit_load_int_immediate(e, len, 1);
+    write(e);
     abi::emit_load_temporary_stack_slot(e, len, LENGTH);
     ins(e, "cbz x2, __rt_warning_display_plain", "test rsi, rsi");
     if !arm {
@@ -587,4 +620,113 @@ mod tests {
             assert!(!asm.contains("__rt_heap_exhausted"), "{target:?}: allocator-local label escaped");
         }
     }
+}
+
+/// Frame offsets of the six arguments the shared error report spills.
+const REPORT_ARGS: usize = 6;
+const REPORT_FRAME: usize = 64;
+
+/// Emits `__rt_user_error_report` and `__rt_error_display`, shared by every `trigger_error()`
+/// site and by located engine warnings under `html_errors`.
+///
+/// Both take `(level, message, message_len, file, file_len, line)` in the integer argument
+/// registers. The report records `error_get_last()`, then displays unless `error_reporting`
+/// masks the level; the display writes `category: message in file on line N` in the plain or
+/// `html_errors` layout through `__rt_diag_write`, which honours `@` and `display_errors`.
+fn emit_error_report(e: &mut Emitter) {
+    let arm = e.target.arch == Arch::AArch64;
+    let (ptr, len) = if arm { ("x1", "x2") } else { ("rdi", "rsi") };
+    let result = abi::int_result_reg(e);
+    let scratch = if arm { "x10" } else { "r10" };
+    let spill = |e: &mut Emitter| {
+        abi::emit_frame_prologue(e, REPORT_FRAME);
+        for index in 0..REPORT_ARGS {
+            abi::emit_store_to_sp(e, abi::int_arg_reg_name(e.target, index), index * 8);
+        }
+    };
+    let reload = |e: &mut Emitter| {
+        for index in 0..REPORT_ARGS {
+            abi::emit_load_temporary_stack_slot(e, abi::int_arg_reg_name(e.target, index), index * 8);
+        }
+    };
+
+    e.label_global("__rt_user_error_report");
+    spill(e);
+    abi::emit_call_label(e, "__rt_last_error_record");
+    abi::emit_load_temporary_stack_slot(e, scratch, 0);
+    abi::emit_load_symbol_to_reg(e, result, "_php_error_reporting", 0);
+    ins(e, "and x0, x0, x10", "and rax, r10");
+    abi::emit_branch_if_int_result_zero(e, "__rt_user_error_report_done");
+    reload(e);
+    abi::emit_call_label(e, "__rt_error_display");
+    e.label("__rt_user_error_report_done");
+    abi::emit_frame_restore(e, REPORT_FRAME);
+    e.instruction("ret");                                                       // return to the raising site
+
+    e.label_global("__rt_error_display");
+    spill(e);
+    let piece = |e: &mut Emitter, plain: (&str, usize), html: (&str, usize), tag: &str| {
+        let html_label = format!("__rt_error_display_{tag}_html");
+        let done_label = format!("__rt_error_display_{tag}_done");
+        abi::emit_load_symbol_to_reg(e, scratch, "_rt_html_errors", 0);
+        ins(e, &format!("cbnz x10, {html_label}"), "test r10, r10");
+        if !arm {
+            e.instruction(&format!("jnz {html_label}"));                        // html_errors is on
+        }
+        abi::emit_symbol_address(e, ptr, plain.0);
+        abi::emit_load_int_immediate(e, len, plain.1 as i64);
+        abi::emit_jump(e, &done_label);
+        e.label(&html_label);
+        abi::emit_symbol_address(e, ptr, html.0);
+        abi::emit_load_int_immediate(e, len, html.1 as i64);
+        e.label(&done_label);
+        abi::emit_call_label(e, "__rt_diag_write");
+    };
+    // -- the plain layout opens with one newline; the HTML wrapper brings its own `<br />` --
+    abi::emit_load_symbol_to_reg(e, scratch, "_rt_html_errors", 0);
+    ins(e, "cbnz x10, __rt_error_display_category", "test r10, r10");
+    if !arm {
+        e.instruction("jnz __rt_error_display_category");                       // no leading newline in HTML
+    }
+    abi::emit_symbol_address(e, ptr, "_rt_diag_leading_newline");
+    abi::emit_load_int_immediate(e, len, 1);
+    abi::emit_call_label(e, "__rt_diag_write");
+    // -- category from the level: fatal, warning, notice, otherwise deprecated --
+    e.label("__rt_error_display_category");
+    abi::emit_load_temporary_stack_slot(e, result, 0);
+    for (levels, tag) in [(&[256][..], "fatal"), (&[512, 2][..], "warning"), (&[1024, 8][..], "notice")] {
+        for level in levels {
+            ins(e, &format!("cmp x0, #{level}"), &format!("cmp rax, {level}"));
+            ins(e, &format!("b.eq __rt_error_display_is_{tag}"), &format!("je __rt_error_display_is_{tag}"));
+        }
+    }
+    for (tag, label) in [("deprecated", "Deprecated"), ("fatal", "Fatal error"), ("warning", "Warning"), ("notice", "Notice")] {
+        e.label(&format!("__rt_error_display_is_{tag}"));
+        piece(
+            e,
+            (&format!("_rt_diag_{tag}_plain"), label.len() + 2),
+            (&format!("_rt_diag_{tag}_html"), label.len() + 17),
+            tag,
+        );
+        abi::emit_jump(e, "__rt_error_display_message");
+    }
+    e.label("__rt_error_display_message");
+    abi::emit_load_temporary_stack_slot(e, ptr, 8);
+    abi::emit_load_temporary_stack_slot(e, len, 16);
+    abi::emit_call_label(e, "__rt_diag_write");
+    piece(e, ("_rt_diag_in_text", 4), ("_rt_diag_in_html", 7), "in");
+    abi::emit_load_temporary_stack_slot(e, ptr, 24);
+    abi::emit_load_temporary_stack_slot(e, len, 32);
+    abi::emit_call_label(e, "__rt_diag_write");
+    piece(e, ("_rt_diag_on_line_text", 9), ("_rt_diag_on_line_html", 16), "line");
+    abi::emit_load_temporary_stack_slot(e, result, 40);
+    abi::emit_call_label(e, "__rt_itoa");
+    if !arm {
+        e.instruction("mov rdi, rax");                                          // the rendered line number becomes the write buffer
+        e.instruction("mov rsi, rdx");                                          // and its length the write length
+    }
+    abi::emit_call_label(e, "__rt_diag_write");
+    piece(e, ("_heap_stats_nl", 1), ("_rt_diag_end_html", 11), "end");
+    abi::emit_frame_restore(e, REPORT_FRAME);
+    e.instruction("ret");                                                       // every fragment is written
 }

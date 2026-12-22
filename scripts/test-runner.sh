@@ -11,6 +11,8 @@
 #   after a failure or a panic too.
 # - A run killed with SIGKILL leaves its directory; the next run removes the directories whose
 #   process is gone. The directory of a live process is never touched.
+# - `.pid` in a directory holds the test binary's own pid, so a binary that outlives a
+#   SIGKILLed runner keeps its directory.
 # - ELEPHC_KEEP_TEST_DIRS=1 keeps everything, for debugging a fixture.
 # - Binaries that are not test or bench executables (`cargo run`) run unchanged.
 
@@ -37,7 +39,11 @@ for stale in "$base"/et[0-9]*; do
     case "$owner" in
         *[!0-9]*) continue ;;
     esac
-    kill -0 "$owner" 2>/dev/null || discard "$stale"
+    kill -0 "$owner" 2>/dev/null && continue
+    child=""
+    [ -r "$stale/.pid" ] && read -r child < "$stale/.pid"
+    [ -n "$child" ] && kill -0 "$child" 2>/dev/null && continue
+    discard "$stale"
 done
 
 root="$base/et$$"
@@ -50,7 +56,8 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-"$@"
+# The inner shell records its pid and becomes the test binary.
+sh -c 'echo $$ > "$TMPDIR/.pid"; exec "$@"' sh "$@"
 status=$?
 # Report a signal death as one, so the harness still names the signal.
 if [ "$status" -gt 128 ]; then

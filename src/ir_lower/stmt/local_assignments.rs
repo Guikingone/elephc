@@ -566,7 +566,14 @@ pub(in crate::ir_lower) fn lower_ref_assign(ctx: &mut LoweringContext<'_, '_>, t
     // `$GLOBALS['k'] = &$v`: the global `k` takes over the durable reference cell of `v`'s global
     // storage (the checker only admits global-storage sources). One share of that cell is
     // acquired and handed to `k`'s symbol, which releases the cell it held.
-    if crate::globals_array::is_alias(target) {
+    // At top level `$r = &$x` names two symbols when `$r` is in global storage: the same rebind.
+    let rebinds_symbol = crate::globals_array::is_alias(target)
+        || (ctx.in_main
+            && ctx.local_uses_global_storage(target)
+            && !crate::superglobals::is_superglobal(target)
+            && matches!(&source.kind, ExprKind::Variable(name)
+                if name != target && !crate::superglobals::is_superglobal(name)));
+    if rebinds_symbol {
         if let ExprKind::Variable(source_name) = &source.kind {
             let source_is_global = crate::globals_array::is_alias(source_name)
                 || ctx.local_uses_global_storage(source_name);
@@ -601,21 +608,25 @@ pub(in crate::ir_lower) fn lower_ref_assign(ctx: &mut LoweringContext<'_, '_>, t
             // The global now exists: a later top-level read of `$k` is a defined read, not the
             // constant undefined-variable path a name never stored in this frame takes.
             if ctx.in_main {
-                if let Some(storage) = crate::globals_array::alias_target(target) {
-                    if !ctx.has_local_slot(storage) {
-                        ctx.declare_local(storage, PhpType::Mixed);
-                    }
-                    ctx.mark_local_initialized(storage);
+                let storage = crate::globals_array::alias_target(target).unwrap_or(target);
+                if !ctx.has_local_slot(storage) {
+                    ctx.declare_local(storage, PhpType::Mixed);
                 }
+                ctx.mark_local_initialized(storage);
             }
         }
         return;
     }
     match &source.kind {
+        // A superglobal, or a top-level variable in global storage, has no frame cell: the alias
+        // takes the symbol's own persistent cell.
         ExprKind::Variable(source_name)
-            if crate::superglobals::is_superglobal(source_name)
+            if (crate::superglobals::is_superglobal(source_name)
+                || (ctx.in_main && ctx.local_uses_global_storage(source_name)))
                 && target != source_name
-                && !crate::superglobals::is_superglobal(target) =>
+                && !crate::superglobals::is_superglobal(target)
+                && (crate::superglobals::is_superglobal(source_name)
+                    || !ctx.local_uses_global_storage(target)) =>
         {
             ctx.bind_superglobal_ref_alias(target, source_name, Some(span));
         }

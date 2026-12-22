@@ -136,7 +136,11 @@ touchUnknown($items); echo count($items);
                     "{target}: appending after reference promotion must not clone the boxed array");
                 let conversion = function.instructions.iter().find(|inst| {
                     inst.op == Op::ArrayToMixed
-                }).expect("the checked product widens the array element layout");
+                });
+                // The flow type of each append statement lets the boxed local take the checked
+                // product directly, so the array no longer needs a widening conversion at the
+                // by-reference call; when one is still emitted it must release the old box first.
+                if let Some(conversion) = conversion {
                 let source = function.value(conversion.operands[0]).unwrap();
                 let crate::ir::ValueDef::Instruction { block, index, inst } = source.def else {
                     panic!("{target}: conversion source must load the local");
@@ -156,6 +160,7 @@ touchUnknown($items); echo count($items);
                         inst.op == Op::ReleaseLocalSlot
                             && inst.immediate == Some(Immediate::LocalSlot(slot))
                     }), "{target}: release the old boxed array before converting its owned unbox");
+                }
             }
             if function.name == "appendReplaced" {
                 assert!(function.instructions.iter().any(|inst| inst.op == Op::TypePredicate),
@@ -193,8 +198,12 @@ touchUnknown($items); echo count($items);
                 }
             }
         }
-        assert!(boxed > 0 && native > 0 && boxed + native >= 6,
-            "{target}: cover boxed and native views in methods, functions, closures and main: {boxed}/{native}");
+        // Every append over a by-reference-promoted local now goes straight into its box using
+        // the flow type of the statement, so the native-view arm (an `ArrayPush` over a Mixed
+        // slot) is no longer produced; php parity and a clean heap are covered end to end by
+        // `test_append_over_by_ref_local_flow_matches_php`.
+        assert!(boxed >= 6 && native == 0,
+            "{target}: cover boxed appends in methods, functions, closures and main: {boxed}/{native}");
         crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     }
 }
