@@ -1037,14 +1037,15 @@ mod tests {
 
     /// Both lowerings must reserve every conversion before writing and grow the result through
     /// the shared concat allocator, while still rejecting widths outside PHP's `0..INT_MAX`
-    /// range before they become impossible allocations.
+    /// (exclusive) range before they become impossible allocations.
     #[test]
     fn writes_grow_through_concat_allocator_and_reject_absurd_widths() {
         let arm = sprintf_asm(Target::new(Platform::MacOS, Arch::AArch64));
         assert!(arm.contains("bl __rt_sprintf_ensure_capacity"), "{arm}");
         assert!(arm.contains("bl __rt_concat_grow"), "{arm}");
         assert!(!arm.contains("__rt_sprintf_ofatal"), "{arm}");
-        assert!(arm.contains("lsr x9, x5, #31"), "{arm}");
+        assert!(arm.contains("add x9, x5, #1"), "{arm}");
+        assert!(arm.contains("lsr x9, x9, #31"), "{arm}");
         assert!(arm.contains("cbnz x9, __rt_sprintf_wfatal"), "{arm}");
         assert!(arm.contains("b.hs __rt_sprintf_argmissing"), "{arm}");
 
@@ -1052,6 +1053,7 @@ mod tests {
         assert!(x64.contains("call __rt_sprintf_ensure_capacity_x64"), "{x64}");
         assert!(x64.contains("call __rt_concat_grow"), "{x64}");
         assert!(!x64.contains("__rt_sprintf_ofatal_x64"), "{x64}");
+        assert!(x64.contains("lea rcx, [rax + 1]"), "{x64}");
         assert!(x64.contains("shr rcx, 31"), "{x64}");
         assert!(x64.contains("jnz __rt_sprintf_wfatal_x64"), "{x64}");
         assert!(x64.contains("jae __rt_sprintf_argmissing_x64"), "{x64}");
