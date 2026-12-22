@@ -2316,3 +2316,32 @@ fn test_throwable_construction_line_boxed_code_and_previous_match_php() {
     assert_eq!(out.stdout, "3610\n5ab\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A call whose arguments provably bind to scalar `int` parameters needs no handler for the
+/// coercion error, while every call that can still fail binding keeps its `catch`.
+#[test]
+fn test_int_parameter_binding_errors_stay_catchable_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class Counter {
+    public function add(int $value = 1): int { return $value; }
+    public static function twice(int $value = 1): int { return $value; }
+}
+class Loud {
+    public function add(int $value): int { if ($value > 3) { throw new RuntimeException("big"); } return $value; }
+}
+function plain(int $value): int { return $value; }
+function words(): array { return ["7", "abc"]; }
+try { echo (new Counter())->add(9), Counter::twice(value: -2), plain(value: 3), "\n"; } catch (Error $e) { echo "no"; }
+try { (new Counter())->add(words()[1]); } catch (TypeError $e) { echo "instance\n"; }
+try { Counter::twice(words()[1]); } catch (TypeError $e) { echo "static\n"; }
+try { plain(words()[1]); } catch (TypeError $e) { echo "function\n"; }
+try { Counter::twice(other: 2); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+try { (new Loud())->add(9); } catch (RuntimeException $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "9-23\ninstance\nstatic\nfunction\nUnknown named parameter $other\nbig\n"
+    );
+}
