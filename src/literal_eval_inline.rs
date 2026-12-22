@@ -21,8 +21,8 @@
 //!   global namespace block, a `return` leaves the fragment and yields the eval's value, and an
 //!   eval without one yields NULL.
 //! - php names the fragment `<file>(<line>) : eval()'d code`; `__FILE__` and `__DIR__` are
-//!   substituted here. Scope constants (`__CLASS__`, `__FUNCTION__`, ...) follow the host's
-//!   lexical position, which the magic-constant pass resolves right after this one.
+//!   substituted here, as are the scope constants (`__CLASS__`, `__FUNCTION__`, ...), which the
+//!   fragment does not take from the host's lexical position.
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -542,6 +542,12 @@ impl InlineEval {
             program,
             file.clone(),
             self.dir.clone(),
+        );
+        // php compiles the fragment on its own: outside its own declarations `__CLASS__`,
+        // `__FUNCTION__` and the other scope constants are empty, whatever the host is.
+        let program = crate::magic_constants::substitute_scope_constants_in_file(
+            program,
+            Path::new(&file),
         );
         // Literal evals nested in the fragment compile the same way; one that cannot keeps the
         // whole fragment on the interpreter, which names nested evals its own way.

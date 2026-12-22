@@ -47,3 +47,42 @@ try { call_user_func_array('eval', ['return 1;']); } catch (Throwable $e) { echo
         )
     );
 }
+
+/// A literal `eval` declaring a taken name inside `try` raises php's uncatchable fatal, which no
+/// `catch` or `finally` sees: the declaration used to be dropped silently.
+#[test]
+fn test_redeclaration_inside_try_is_a_fatal_no_catch_sees() {
+    for source in [
+        r#"<?php
+function dup() {}
+echo "a\n";
+try { eval("function dup() {}"); } catch (Throwable $e) { echo "caught"; } finally { echo "fin"; }
+echo "after";
+"#,
+        r#"<?php
+function dup() {}
+echo "a\n";
+try { function dup() {} } catch (Throwable $e) { echo "caught"; } finally { echo "fin"; }
+echo "after";
+"#,
+    ] {
+        let output = crate::support::compile_and_run_capture(source);
+        assert!(!output.success, "{}", output.stdout);
+        assert!(
+            output.stdout.starts_with("a\n\nFatal error: Cannot redeclare function dup() (previously declared in /")
+                && output.stdout.ends_with("Stack trace:\n#0 {main}\n"),
+            "stdout: {}\nstderr: {}", output.stdout, output.stderr,
+        );
+    }
+}
+
+/// The scope constants of a literal `eval` are empty, as php compiles the fragment on its own.
+#[test]
+fn test_literal_eval_scope_constants_do_not_follow_the_host() {
+    let output = crate::support::compile_and_run(r#"<?php
+class C { function m() { return eval('return "[" . __CLASS__ . "|" . __FUNCTION__ . "|" . __METHOD__ . "]";'); } }
+function f() { return eval('return "[" . __FUNCTION__ . "]";'); }
+echo (new C)->m(), f(), "\n";
+"#);
+    assert_eq!(output, "[||][]\n");
+}

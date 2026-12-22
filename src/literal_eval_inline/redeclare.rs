@@ -54,19 +54,15 @@ pub(super) fn fatal_for(program: &Program, ids: &[u32], message: &str) -> Option
     let position = declarations.iter().rposition(|found| ids.contains(&found.span.source_id()))?;
     let failing = &declarations[position];
     let previous = declarations.iter().enumerate().find(|(index, _)| *index != position);
-    let file = failing.span.source_path()?;
-    let line = failing.span.line;
+    failing.span.source_path()?;
     let shown = if functions_only { format!("{name}()") } else { name.to_string() };
     let noun = builtin.map_or(failing.noun, |(_, noun)| noun);
-    let mut fatal = format!("Fatal error: Cannot redeclare {noun} {shown}");
-    if let Some((_, previous)) = previous {
-        // A declaration outside every fragment is in the file the outermost `eval` stands in.
-        let previous_file = previous.span.source_path().or_else(|| {
-            file.split_once('(').map(|(path, _)| path.to_string())
-        })?;
-        fatal.push_str(&format!(" (previously declared in {previous_file}:{})", previous.span.line));
-    }
-    fatal.push_str(&format!(" in {file} on line {line}\n"));
+    let fatal = crate::conditional_functions::redeclaration_fatal(
+        noun,
+        &shown,
+        previous.map(|(_, previous)| previous.span),
+        failing.span,
+    );
     Some((failing.span, fatal))
 }
 
@@ -107,20 +103,13 @@ fn declared_name(stmt: &Stmt) -> Option<(&str, &'static str)> {
 
 /// Replaces the declaration starting at `span` by the uncatchable fatal `message`.
 pub(super) fn replace_with_fatal(program: &mut Program, span: Span, message: &str) -> bool {
-    use crate::synthetic_class::{e_call, e_str, s_expr};
     let mut replaced = false;
     walk_nodes_mut(program, &mut |node| {
         let NodeMut::Stmt(stmt) = node else { return };
         if stmt.span != span || declared_name(stmt).is_none() {
             return;
         }
-        let mut call = e_call("__elephc_compile_fatal", vec![e_str(message)]);
-        call.span = span;
-        let mut fatal = s_expr(call);
-        fatal.span = span;
-        fatal.source_mode = stmt.source_mode;
-        fatal.strict_types = stmt.strict_types;
-        *stmt = fatal;
+        *stmt = crate::conditional_functions::compile_fatal_stmt(message, stmt);
         replaced = true;
     });
     replaced
