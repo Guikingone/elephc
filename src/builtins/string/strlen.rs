@@ -66,6 +66,8 @@ fn validate(input: &BuiltinSemanticInput<'_>) -> Result<(), CompileError> {
             | PhpType::TaggedScalar
             | PhpType::Mixed
             | PhpType::Union(_)
+            // An object is judged at run time: Stringable ones convert, others throw php's TypeError.
+            | PhpType::Object(_)
     ) {
         return Err(CompileError::new(
             input.span,
@@ -101,6 +103,7 @@ fn lower(
         | PhpType::Void
         | PhpType::TaggedScalar
         | PhpType::Mixed
+        | PhpType::Object(_)
         | PhpType::Union(_) => {
             ctx.emit_value(
                 Op::Cast,

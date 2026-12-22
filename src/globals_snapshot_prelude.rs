@@ -31,6 +31,7 @@ struct Calls {
     set: bool,
     unset: bool,
     bind: bool,
+    written: bool,
 }
 
 fn calls(program: &Program) -> Calls {
@@ -39,6 +40,7 @@ fn calls(program: &Program) -> Calls {
         if let Node::Expr(Expr { kind: ExprKind::FunctionCall { name, .. }, .. }) = node {
             match name.as_str().trim_start_matches('\\') {
                 crate::globals_array::SNAPSHOT_FUNCTION => found.snapshot = true,
+                crate::globals_array::WRITTEN_FUNCTION => found.written = true,
                 crate::globals_dynamic::SET_FUNCTION => found.set = true,
                 crate::globals_dynamic::UNSET_FUNCTION => found.unset = true,
                 crate::globals_dynamic::BIND_FUNCTION => found.bind = true,
@@ -52,7 +54,7 @@ fn calls(program: &Program) -> Calls {
 /// Whether the program reads or writes `$GLOBALS` through a computed key or as a whole array.
 pub(crate) fn needed_by(program: &Program) -> bool {
     let found = calls(program);
-    found.snapshot || found.set || found.unset || found.bind
+    found.snapshot || found.set || found.unset || found.bind || found.written
 }
 
 /// The global names the program can create, sorted for a stable declaration.
@@ -188,6 +190,18 @@ pub(crate) fn declarations(program: &Program) -> Program {
                 function(crate::globals_array::SNAPSHOT_FUNCTION)
                     .returns(t_array())
                     .body(body)
+                    .build(),
+            );
+        }
+        if used.written {
+            // EIR lowering answers this call from the written marker; the declaration only
+            // gives the checker a signature.
+            declared.push(
+                function(crate::globals_array::WRITTEN_FUNCTION)
+                    .param("name", t_mixed())
+                    .param("value", t_mixed())
+                    .returns(crate::synthetic_class::t_bool())
+                    .body(vec![s_return(e_cast(CastType::Bool, e_var("value")))])
                     .build(),
             );
         }

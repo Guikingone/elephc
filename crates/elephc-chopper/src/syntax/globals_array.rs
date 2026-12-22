@@ -90,6 +90,29 @@ pub fn snapshot_call(span: crate::syntax::span::Span) -> crate::syntax::parser::
     )
 }
 
+/// The function `array_key_exists('<name>', $GLOBALS)` asks: whether the global was created, a
+/// null one included. EIR lowering answers it from the global's written marker.
+pub const WRITTEN_FUNCTION: &str = "__elephc_global_written";
+
+/// `__elephc_global_written('<key>', $GLOBALS['<key>'])`. The second argument is never evaluated:
+/// naming the alias is what gives the global its storage and marker.
+pub fn written_call(key: &str, span: crate::syntax::span::Span) -> crate::syntax::parser::ast::Expr {
+    use crate::syntax::parser::ast::{Expr, ExprKind};
+    Expr::new(
+        ExprKind::FunctionCall {
+            name: crate::syntax::names::Name::from_parts(
+                crate::syntax::names::NameKind::FullyQualified,
+                vec![WRITTEN_FUNCTION.to_string()],
+            ),
+            args: vec![
+                Expr::new(ExprKind::StringLiteral(key.to_string()), span),
+                Expr::new(ExprKind::Variable(alias_name(key)), span),
+            ],
+        },
+        span,
+    )
+}
+
 /// Whether the token after `$GLOBALS` (or `$GLOBALS[...]`) makes it a write target.
 pub fn is_write_token(token: Option<&crate::syntax::lexer::Token>) -> bool {
     use crate::syntax::lexer::Token;

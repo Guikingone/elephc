@@ -1260,6 +1260,13 @@ pub(crate) fn emit_runtime_data_fixed(
     // The location php appends to a displayed diagnostic: `... in FILE on line N`.
     out.push_str(".globl _rt_diag_in_text\n_rt_diag_in_text:\n    .ascii \" in \"\n");
     out.push_str(".globl _rt_diag_on_line_text\n_rt_diag_on_line_text:\n    .ascii \" on line \"\n");
+    for (tag, label) in [("fatal", "Fatal error"), ("warning", "Warning"), ("notice", "Notice"), ("deprecated", "Deprecated")] {
+        out.push_str(&format!(".globl _rt_diag_{tag}_plain\n_rt_diag_{tag}_plain:\n    .ascii \"{label}: \"\n"));
+        out.push_str(&format!(".globl _rt_diag_{tag}_html\n_rt_diag_{tag}_html:\n    .ascii \"<br />\\n<b>{label}</b>:  \"\n"));
+    }
+    out.push_str(".globl _rt_diag_in_html\n_rt_diag_in_html:\n    .ascii \" in <b>\"\n");
+    out.push_str(".globl _rt_diag_on_line_html\n_rt_diag_on_line_html:\n    .ascii \"</b> on line <b>\"\n");
+    out.push_str(".globl _rt_diag_end_html\n_rt_diag_end_html:\n    .ascii \"</b><br />\\n\"\n");
     out.push_str(".globl _heap_dbg_bad_refcount_msg\n_heap_dbg_bad_refcount_msg:\n    .ascii \"Fatal error: heap debug detected bad refcount\\n\"\n");
     out.push_str(".globl _heap_dbg_double_free_msg\n_heap_dbg_double_free_msg:\n    .ascii \"Fatal error: heap debug detected double free\\n\"\n");
     out.push_str(".globl _heap_dbg_live_free_msg\n_heap_dbg_live_free_msg:\n    .ascii \"Fatal error: heap debug detected free of a still-referenced block\\n\"\n");

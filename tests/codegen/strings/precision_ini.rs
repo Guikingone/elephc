@@ -186,9 +186,42 @@ ini_set('html_errors', '1'); ini_restore('html_errors'); echo ini_get('html_erro
     }
     expected.push_str("0\n");
     expected.push_str(plain);
-    // The script path differs per run; blank it out of both layouts.
+    assert_eq!(blank_diagnostic_paths(&out.stdout), expected);
+}
+
+/// Engine warnings, `trigger_error()` notices and deprecations follow the live `html_errors`, with
+/// and without an error handler declining them. The fixture's output is `php -n` 8.5.10's.
+#[test]
+fn test_html_errors_formats_engine_warnings() {
+    let out = compile_and_run_capture_raw(
+        r#"<?php
+function run(int $n) {
+    $a = [1];
+    echo $a[5 + $n];
+    $x = [1, $n];
+    echo "v" . $x, "\n";
+    var_dump(unserialize("x:bad" . $n));
+    trigger_error("n<o>", E_USER_NOTICE);
+    trigger_error("d", E_USER_DEPRECATED);
+    echo @$a[9 + $n];
+}
+run($argc - 1);
+ini_set('html_errors', '1');
+run($argc - 1);
+set_error_handler(function (int $no, string $m) { echo "H$no $m\n"; return false; });
+run($argc - 1);
+ini_set('html_errors', '0');
+run($argc - 1);
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(blank_diagnostic_paths(&out.stdout), include_str!("html_errors_engine.out"));
+}
+
+/// Replaces the per-run script path of every located diagnostic, in either layout, with `FILE`.
+fn blank_diagnostic_paths(stdout: &str) -> String {
     let mut normalized = String::new();
-    for line in out.stdout.split_inclusive('\n') {
+    for line in stdout.split_inclusive('\n') {
         match (line.find(" in "), line.find(" on line ")) {
             (Some(start), Some(end)) => {
                 let open = if line[start + 4..].starts_with("<b>") { "<b>FILE</b>" } else { "FILE" };
@@ -197,5 +230,5 @@ ini_set('html_errors', '1'); ini_restore('html_errors'); echo ini_get('html_erro
             _ => normalized.push_str(line),
         }
     }
-    assert_eq!(normalized, expected);
+    normalized
 }
