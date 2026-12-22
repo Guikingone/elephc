@@ -369,6 +369,7 @@ arrays::emit_hash_sort_require_scalars(emitter);
     compare::emit_compare_stack_error(emitter);
     compare::emit_mixed_array_loose_eq(emitter);
     compare::emit_obj_loose_eq(emitter);
+    compare::emit_obj_str_loose_eq(emitter);
     compare::emit_callable_loose_eq(emitter);
     compare::emit_php_compare(emitter);
     arrays::emit_min_max_mixed(emitter);

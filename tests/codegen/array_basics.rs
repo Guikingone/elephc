@@ -3357,6 +3357,44 @@ var_dump(mk("x") == mk("x"), $l == $l);
     assert_eq!(out, format!("{}bool(true)\nbool(true)\n", thrown.repeat(3)));
 }
 
+/// `==` between an object and a string converts through `__toString`, compared as strings, also
+/// inside arrays and `in_array`; a `__toString` that throws propagates, every time, and an object
+/// without one equals no string.
+#[test]
+fn test_loose_equality_of_objects_and_strings_follows_php() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class T { public function __construct(private string $s) {} public function __toString(): string { return $this->s; } }
+class Boom { public function __toString(): string { throw new Exception("boom"); } }
+class None_ {}
+function eq(mixed $a, mixed $b): void { var_dump($a == $b, $a != $b); }
+for ($i = 0; $i < 3; $i++) {
+    eq(new T("x"), "x"); eq("x", new T("x")); eq(new T("x"), "y"); eq(new T("1e1"), "10"); eq(new None_, "x"); eq("", new None_);
+}
+var_dump([1, [2, new T("x")]] == [1, [2, "x"]], ['k' => ["x"]] == ['k' => [new T("x")]], [new T("x")] != ["y"]);
+var_dump(in_array("x", [1, new T("x")]), array_search(new T("b"), ["a", "b"]));
+$l = [1, [2, new Boom]]; $r = [1, [2, "x"]];
+for ($i = 0; $i < 3; $i++) {
+    try { var_dump($l == $r); } catch (Throwable $e) { echo get_class($e), " ", $e->getMessage(), "\n"; }
+    try { var_dump($r == $l); } catch (Throwable $e) { echo get_class($e), " ", $e->getMessage(), "\n"; }
+}
+try { var_dump(in_array("x", [new Boom])); } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+var_dump($r == $r);
+"#,
+    );
+    let yes = "bool(true)\nbool(false)\n";
+    let no = "bool(false)\nbool(true)\n";
+    let pass = [yes, yes, no, yes, no, no].concat();
+    let expected = format!(
+        "{}{}int(1)\n{}boom\nbool(true)\n",
+        pass.repeat(3),
+        "bool(true)\n".repeat(4),
+        "Exception boom\n".repeat(6),
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, expected);
+}
+
 /// Loose and strict equality on recursive arrays and objects follows PHP through boxed `mixed`
 /// parameters too: identical values compare equal while distinct cyclic graphs raise the Error.
 #[test]
