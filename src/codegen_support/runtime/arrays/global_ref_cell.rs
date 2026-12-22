@@ -396,21 +396,25 @@ mod tests {
             );
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::codegen_support::platform::Target;
 
     /// Both payload releases (last-owner decref and shutdown clear) use the bare-hash test on
     /// every target, so a promoted local's cell is never released as a hash by one of them.
     #[test]
     fn both_payload_releases_share_the_bare_hash_test() {
-        for (name, test) in [("macos-aarch64", "cmp x9, #5"), ("linux-aarch64", "cmp x9, #5"), ("linux-x86_64", "cmp r10, 5")] {
+        for (name, test, branch) in [
+            ("macos-aarch64", "cmp x9, #5", "b.ne"),
+            ("linux-aarch64", "cmp x9, #5", "b.ne"),
+            ("linux-x86_64", "cmp r10, 5", "jne"),
+        ] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
             emit_global_ref_cell(&mut emitter);
-            assert_eq!(emitter.output().matches(test).count(), 2, "{name}");
+            let asm = emitter.output();
+            let lines: Vec<&str> = asm.lines().map(|l| l.split("//").next().unwrap().trim()).collect();
+            for release in ["release", "clear"] {
+                let jump = format!("{branch} __rt_global_ref_cell_{release}_mixed");
+                let at = lines.iter().position(|l| *l == jump).unwrap_or_else(|| panic!("{name}: no {jump}"));
+                assert_eq!(lines[at - 1], test, "{name}: {release}");
+            }
         }
     }
 }
