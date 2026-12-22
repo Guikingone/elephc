@@ -281,6 +281,37 @@ echo "\n";
     assert_eq!(out, "a1b\n[arg]\n<first>infirstr\n[joined]\n3\ncond\n34\n");
 }
 
+/// A `require` of a file that does not exist compiles; php's warning and catchable `Error` come
+/// when it runs, and a `require` that never runs never fails (`php -n`).
+#[test]
+fn test_missing_literal_require_fails_when_it_runs() {
+    let out = compile_and_run_capture_raw(
+        r#"<?php
+function h($n, $m) { echo "handler:$n:$m\n"; return false; }
+set_error_handler("h");
+if ($argc > 9) { require "never.php"; }
+echo "a\n";
+try { require "nope.php"; } catch (Error $e) { echo get_class($e), ":", $e->getMessage(), ":", $e->getLine(), "\n"; }
+try { $v = require_once "nope2.php"; } catch (Error $e) { echo $e->getMessage(), "\n"; }
+$x = false && require "nope3.php";
+echo "ok\n";
+require "nope4.php";
+echo "unreached";
+"#,
+    );
+    assert!(!out.success, "{}", out.stdout);
+    for part in [
+        "a\nhandler:2:require(nope.php): Failed to open stream: No such file or directory\n",
+        "Error:Failed opening required 'nope.php' (include_path=",
+        "Failed opening required 'nope2.php'",
+        "ok\n",
+        "Fatal error: Uncaught Error: Failed opening required 'nope4.php'",
+    ] {
+        assert!(out.stdout.contains(part), "missing {part:?} in {}", out.stdout);
+    }
+    assert!(!out.stdout.contains("nope3") && !out.stdout.contains("never.php") && !out.stdout.contains("unreached"), "{}", out.stdout);
+}
+
 /// A literal fragment that declares a function or a builtin class a second time compiles, and the
 /// eval ends the program with php's fatal (`php -n`) after what came before it has printed.
 #[test]

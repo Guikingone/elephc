@@ -66,11 +66,10 @@ fn discover_stmt(
     output: &mut DiscoveryOutput,
 ) -> Result<(), CompileError> {
     match &stmt.kind {
-        StmtKind::Include { path, once, required } => {
+        StmtKind::Include { path, once, .. } => {
             discover_include(
                 path,
                 *once,
-                *required,
                 stmt.span,
                 base_dir,
                 loaded_paths,
