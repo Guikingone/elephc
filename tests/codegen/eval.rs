@@ -33419,7 +33419,9 @@ probe_sig('ProbeAotSig');
 /// the process prints as the six-word `Fatal error: eval() runtime failed`.
 #[test]
 fn test_interpreted_code_reads_an_interpreter_declared_method_signature() {
-    let out = compile_and_run_files(
+    // The project harness omits passes of the real build; the CLI is the compiler under test.
+    let _eval = with_eval();
+    let out = compile_cli_files_and_run(
         &[
             ("piece.php", PROBE_SIG_PIECE),
             (
@@ -33447,7 +33449,9 @@ echo ';done';
 /// is materialized from the same slots either way, so the providers cannot drift apart.
 #[test]
 fn test_interpreted_code_reads_a_compiled_method_signature() {
-    let out = compile_and_run_files(
+    // The project harness omits passes of the real build; the CLI is the compiler under test.
+    let _eval = with_eval();
+    let out = compile_cli_files_and_run(
         &[
             ("piece.php", PROBE_SIG_PIECE_AOT),
             (
