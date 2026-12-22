@@ -241,3 +241,197 @@ echo strtotime($now, 1700000000), "\n";
     );
     assert_eq!(out, "1698539400\n1698543000\n1700000000\n");
 }
+
+/// In the hour a fall-back repeats, `modify()` and `setTime()` keep the side of the offset the
+/// object was on, as timelib's `have_zone`/`dst` pair does, in three zones.
+#[test]
+fn test_repeated_hour_follows_the_objects_dst_flag() {
+    let out = compile_and_run(
+        r##"<?php
+foreach (['Europe/Paris' => '2025-10-26', 'America/New_York' => '2025-11-02', 'Australia/Lord_Howe' => '2025-04-06'] as $z => $day) { date_default_timezone_set($z);
+ foreach (["$day -1 day", "$day +1 day", "$day 00:10", "$day 05:00"] as $from) { foreach (["$day 01:30", "$day 02:30", '01:45', '02:15', '+1 hour', '+24 hours', '+1 day', '-1 day 02:30', 'setT'] as $m) { $d = new DateTime($from); if ($m === 'setT') $d->setTime(2, 30); else $d->modify($m); echo $z, '|', $from, '|', $m, '|', $d->format('c T U'), "\n"; } } }
+"##,
+    );
+    assert_eq!(
+        out,
+        r##"Europe/Paris|2025-10-26 -1 day|2025-10-26 01:30|2025-10-26T01:30:00+02:00 CEST 1761435000
+Europe/Paris|2025-10-26 -1 day|2025-10-26 02:30|2025-10-26T02:30:00+02:00 CEST 1761438600
+Europe/Paris|2025-10-26 -1 day|01:45|2025-10-25T01:45:00+02:00 CEST 1761349500
+Europe/Paris|2025-10-26 -1 day|02:15|2025-10-25T02:15:00+02:00 CEST 1761351300
+Europe/Paris|2025-10-26 -1 day|+1 hour|2025-10-25T01:00:00+02:00 CEST 1761346800
+Europe/Paris|2025-10-26 -1 day|+24 hours|2025-10-26T00:00:00+02:00 CEST 1761429600
+Europe/Paris|2025-10-26 -1 day|+1 day|2025-10-26T00:00:00+02:00 CEST 1761429600
+Europe/Paris|2025-10-26 -1 day|-1 day 02:30|2025-10-24T02:30:00+02:00 CEST 1761265800
+Europe/Paris|2025-10-26 -1 day|setT|2025-10-25T02:30:00+02:00 CEST 1761352200
+Europe/Paris|2025-10-26 +1 day|2025-10-26 01:30|2025-10-26T01:30:00+02:00 CEST 1761435000
+Europe/Paris|2025-10-26 +1 day|2025-10-26 02:30|2025-10-26T02:30:00+01:00 CET 1761442200
+Europe/Paris|2025-10-26 +1 day|01:45|2025-10-27T01:45:00+01:00 CET 1761525900
+Europe/Paris|2025-10-26 +1 day|02:15|2025-10-27T02:15:00+01:00 CET 1761527700
+Europe/Paris|2025-10-26 +1 day|+1 hour|2025-10-27T01:00:00+01:00 CET 1761523200
+Europe/Paris|2025-10-26 +1 day|+24 hours|2025-10-28T00:00:00+01:00 CET 1761606000
+Europe/Paris|2025-10-26 +1 day|+1 day|2025-10-28T00:00:00+01:00 CET 1761606000
+Europe/Paris|2025-10-26 +1 day|-1 day 02:30|2025-10-26T02:30:00+01:00 CET 1761442200
+Europe/Paris|2025-10-26 +1 day|setT|2025-10-27T02:30:00+01:00 CET 1761528600
+Europe/Paris|2025-10-26 00:10|2025-10-26 01:30|2025-10-26T01:30:00+02:00 CEST 1761435000
+Europe/Paris|2025-10-26 00:10|2025-10-26 02:30|2025-10-26T02:30:00+02:00 CEST 1761438600
+Europe/Paris|2025-10-26 00:10|01:45|2025-10-26T01:45:00+02:00 CEST 1761435900
+Europe/Paris|2025-10-26 00:10|02:15|2025-10-26T02:15:00+02:00 CEST 1761437700
+Europe/Paris|2025-10-26 00:10|+1 hour|2025-10-26T01:10:00+02:00 CEST 1761433800
+Europe/Paris|2025-10-26 00:10|+24 hours|2025-10-27T00:10:00+01:00 CET 1761520200
+Europe/Paris|2025-10-26 00:10|+1 day|2025-10-27T00:10:00+01:00 CET 1761520200
+Europe/Paris|2025-10-26 00:10|-1 day 02:30|2025-10-25T02:30:00+02:00 CEST 1761352200
+Europe/Paris|2025-10-26 00:10|setT|2025-10-26T02:30:00+02:00 CEST 1761438600
+Europe/Paris|2025-10-26 05:00|2025-10-26 01:30|2025-10-26T01:30:00+02:00 CEST 1761435000
+Europe/Paris|2025-10-26 05:00|2025-10-26 02:30|2025-10-26T02:30:00+01:00 CET 1761442200
+Europe/Paris|2025-10-26 05:00|01:45|2025-10-26T01:45:00+02:00 CEST 1761435900
+Europe/Paris|2025-10-26 05:00|02:15|2025-10-26T02:15:00+01:00 CET 1761441300
+Europe/Paris|2025-10-26 05:00|+1 hour|2025-10-26T06:00:00+01:00 CET 1761454800
+Europe/Paris|2025-10-26 05:00|+24 hours|2025-10-27T05:00:00+01:00 CET 1761537600
+Europe/Paris|2025-10-26 05:00|+1 day|2025-10-27T05:00:00+01:00 CET 1761537600
+Europe/Paris|2025-10-26 05:00|-1 day 02:30|2025-10-25T02:30:00+02:00 CEST 1761352200
+Europe/Paris|2025-10-26 05:00|setT|2025-10-26T02:30:00+01:00 CET 1761442200
+America/New_York|2025-11-02 -1 day|2025-11-02 01:30|2025-11-02T01:30:00-04:00 EDT 1762061400
+America/New_York|2025-11-02 -1 day|2025-11-02 02:30|2025-11-02T02:30:00-05:00 EST 1762068600
+America/New_York|2025-11-02 -1 day|01:45|2025-11-01T01:45:00-04:00 EDT 1761975900
+America/New_York|2025-11-02 -1 day|02:15|2025-11-01T02:15:00-04:00 EDT 1761977700
+America/New_York|2025-11-02 -1 day|+1 hour|2025-11-01T01:00:00-04:00 EDT 1761973200
+America/New_York|2025-11-02 -1 day|+24 hours|2025-11-02T00:00:00-04:00 EDT 1762056000
+America/New_York|2025-11-02 -1 day|+1 day|2025-11-02T00:00:00-04:00 EDT 1762056000
+America/New_York|2025-11-02 -1 day|-1 day 02:30|2025-10-31T02:30:00-04:00 EDT 1761892200
+America/New_York|2025-11-02 -1 day|setT|2025-11-01T02:30:00-04:00 EDT 1761978600
+America/New_York|2025-11-02 +1 day|2025-11-02 01:30|2025-11-02T01:30:00-05:00 EST 1762065000
+America/New_York|2025-11-02 +1 day|2025-11-02 02:30|2025-11-02T02:30:00-05:00 EST 1762068600
+America/New_York|2025-11-02 +1 day|01:45|2025-11-03T01:45:00-05:00 EST 1762152300
+America/New_York|2025-11-02 +1 day|02:15|2025-11-03T02:15:00-05:00 EST 1762154100
+America/New_York|2025-11-02 +1 day|+1 hour|2025-11-03T01:00:00-05:00 EST 1762149600
+America/New_York|2025-11-02 +1 day|+24 hours|2025-11-04T00:00:00-05:00 EST 1762232400
+America/New_York|2025-11-02 +1 day|+1 day|2025-11-04T00:00:00-05:00 EST 1762232400
+America/New_York|2025-11-02 +1 day|-1 day 02:30|2025-11-02T02:30:00-05:00 EST 1762068600
+America/New_York|2025-11-02 +1 day|setT|2025-11-03T02:30:00-05:00 EST 1762155000
+America/New_York|2025-11-02 00:10|2025-11-02 01:30|2025-11-02T01:30:00-04:00 EDT 1762061400
+America/New_York|2025-11-02 00:10|2025-11-02 02:30|2025-11-02T02:30:00-05:00 EST 1762068600
+America/New_York|2025-11-02 00:10|01:45|2025-11-02T01:45:00-04:00 EDT 1762062300
+America/New_York|2025-11-02 00:10|02:15|2025-11-02T02:15:00-05:00 EST 1762067700
+America/New_York|2025-11-02 00:10|+1 hour|2025-11-02T01:10:00-04:00 EDT 1762060200
+America/New_York|2025-11-02 00:10|+24 hours|2025-11-03T00:10:00-05:00 EST 1762146600
+America/New_York|2025-11-02 00:10|+1 day|2025-11-03T00:10:00-05:00 EST 1762146600
+America/New_York|2025-11-02 00:10|-1 day 02:30|2025-11-01T02:30:00-04:00 EDT 1761978600
+America/New_York|2025-11-02 00:10|setT|2025-11-02T02:30:00-05:00 EST 1762068600
+America/New_York|2025-11-02 05:00|2025-11-02 01:30|2025-11-02T01:30:00-05:00 EST 1762065000
+America/New_York|2025-11-02 05:00|2025-11-02 02:30|2025-11-02T02:30:00-05:00 EST 1762068600
+America/New_York|2025-11-02 05:00|01:45|2025-11-02T01:45:00-05:00 EST 1762065900
+America/New_York|2025-11-02 05:00|02:15|2025-11-02T02:15:00-05:00 EST 1762067700
+America/New_York|2025-11-02 05:00|+1 hour|2025-11-02T06:00:00-05:00 EST 1762081200
+America/New_York|2025-11-02 05:00|+24 hours|2025-11-03T05:00:00-05:00 EST 1762164000
+America/New_York|2025-11-02 05:00|+1 day|2025-11-03T05:00:00-05:00 EST 1762164000
+America/New_York|2025-11-02 05:00|-1 day 02:30|2025-11-01T02:30:00-04:00 EDT 1761978600
+America/New_York|2025-11-02 05:00|setT|2025-11-02T02:30:00-05:00 EST 1762068600
+Australia/Lord_Howe|2025-04-06 -1 day|2025-04-06 01:30|2025-04-06T01:30:00+11:00 +11 1743863400
+Australia/Lord_Howe|2025-04-06 -1 day|2025-04-06 02:30|2025-04-06T02:30:00+10:30 +1030 1743868800
+Australia/Lord_Howe|2025-04-06 -1 day|01:45|2025-04-05T01:45:00+11:00 +11 1743777900
+Australia/Lord_Howe|2025-04-06 -1 day|02:15|2025-04-05T02:15:00+11:00 +11 1743779700
+Australia/Lord_Howe|2025-04-06 -1 day|+1 hour|2025-04-05T01:00:00+11:00 +11 1743775200
+Australia/Lord_Howe|2025-04-06 -1 day|+24 hours|2025-04-06T00:00:00+11:00 +11 1743858000
+Australia/Lord_Howe|2025-04-06 -1 day|+1 day|2025-04-06T00:00:00+11:00 +11 1743858000
+Australia/Lord_Howe|2025-04-06 -1 day|-1 day 02:30|2025-04-04T02:30:00+11:00 +11 1743694200
+Australia/Lord_Howe|2025-04-06 -1 day|setT|2025-04-05T02:30:00+11:00 +11 1743780600
+Australia/Lord_Howe|2025-04-06 +1 day|2025-04-06 01:30|2025-04-06T01:30:00+10:30 +1030 1743865200
+Australia/Lord_Howe|2025-04-06 +1 day|2025-04-06 02:30|2025-04-06T02:30:00+10:30 +1030 1743868800
+Australia/Lord_Howe|2025-04-06 +1 day|01:45|2025-04-07T01:45:00+10:30 +1030 1743952500
+Australia/Lord_Howe|2025-04-06 +1 day|02:15|2025-04-07T02:15:00+10:30 +1030 1743954300
+Australia/Lord_Howe|2025-04-06 +1 day|+1 hour|2025-04-07T01:00:00+10:30 +1030 1743949800
+Australia/Lord_Howe|2025-04-06 +1 day|+24 hours|2025-04-08T00:00:00+10:30 +1030 1744032600
+Australia/Lord_Howe|2025-04-06 +1 day|+1 day|2025-04-08T00:00:00+10:30 +1030 1744032600
+Australia/Lord_Howe|2025-04-06 +1 day|-1 day 02:30|2025-04-06T02:30:00+10:30 +1030 1743868800
+Australia/Lord_Howe|2025-04-06 +1 day|setT|2025-04-07T02:30:00+10:30 +1030 1743955200
+Australia/Lord_Howe|2025-04-06 00:10|2025-04-06 01:30|2025-04-06T01:30:00+11:00 +11 1743863400
+Australia/Lord_Howe|2025-04-06 00:10|2025-04-06 02:30|2025-04-06T02:30:00+10:30 +1030 1743868800
+Australia/Lord_Howe|2025-04-06 00:10|01:45|2025-04-06T01:45:00+11:00 +11 1743864300
+Australia/Lord_Howe|2025-04-06 00:10|02:15|2025-04-06T02:15:00+10:30 +1030 1743867900
+Australia/Lord_Howe|2025-04-06 00:10|+1 hour|2025-04-06T01:10:00+11:00 +11 1743862200
+Australia/Lord_Howe|2025-04-06 00:10|+24 hours|2025-04-07T00:10:00+10:30 +1030 1743946800
+Australia/Lord_Howe|2025-04-06 00:10|+1 day|2025-04-07T00:10:00+10:30 +1030 1743946800
+Australia/Lord_Howe|2025-04-06 00:10|-1 day 02:30|2025-04-05T02:30:00+11:00 +11 1743780600
+Australia/Lord_Howe|2025-04-06 00:10|setT|2025-04-06T02:30:00+10:30 +1030 1743868800
+Australia/Lord_Howe|2025-04-06 05:00|2025-04-06 01:30|2025-04-06T01:30:00+10:30 +1030 1743865200
+Australia/Lord_Howe|2025-04-06 05:00|2025-04-06 02:30|2025-04-06T02:30:00+10:30 +1030 1743868800
+Australia/Lord_Howe|2025-04-06 05:00|01:45|2025-04-06T01:45:00+10:30 +1030 1743866100
+Australia/Lord_Howe|2025-04-06 05:00|02:15|2025-04-06T02:15:00+10:30 +1030 1743867900
+Australia/Lord_Howe|2025-04-06 05:00|+1 hour|2025-04-06T06:00:00+10:30 +1030 1743881400
+Australia/Lord_Howe|2025-04-06 05:00|+24 hours|2025-04-07T05:00:00+10:30 +1030 1743964200
+Australia/Lord_Howe|2025-04-06 05:00|+1 day|2025-04-07T05:00:00+10:30 +1030 1743964200
+Australia/Lord_Howe|2025-04-06 05:00|-1 day 02:30|2025-04-05T02:30:00+11:00 +11 1743780600
+Australia/Lord_Howe|2025-04-06 05:00|setT|2025-04-06T02:30:00+10:30 +1030 1743868800
+"##
+    );
+}
+
+/// `date_parse()` and `date_parse_from_format()` report timelib's fields, warnings and errors;
+/// `json_encode()` of a date writes php's three keys; `format('I')` knows DST abbreviations.
+#[test]
+fn test_date_parse_json_and_dst_format_match_php() {
+    let out = compile_and_run(
+        r##"<?php
+date_default_timezone_set('Europe/Paris');
+foreach (['2024-02-30 25:00', '10:00 CEST', '2024-01-01 10:00:00.5 +05:45', 'next monday', 'last day of next month', 'tomorrow 14:00 America/New_York', '', 'foo', '1 week ago', '2024-06-01 EDT'] as $s) {
+    echo json_encode(date_parse($s)), "\n";
+}
+foreach ([['Y-m-d H:i', '2024-03-04 05:06'], ['!d/m/Y', '31/02/2024'], ['Y-m-d', '2024-03-04x'], ['H:i T', '10:30 EST'], ['U.u', '12.5'], ['D, d M Y', 'Mon, 04 Mar 2024'], ['Y|', 'ab']] as [$f, $s]) {
+    echo json_encode(date_parse_from_format($f, $s)), "\n";
+}
+$d = new DateTimeImmutable('2024-07-01 10:00');
+echo json_encode($d), ' ', json_encode([new DateTime('2024-01-31 00:00:00 +05:00'), new DateTimeZone('EDT')]), "\n";
+foreach (['Europe/Paris', 'UTC', 'EDT', 'CET', '+02:00'] as $z) {
+    echo $z, ' ', (new DateTime('2024-07-01 10:00', new DateTimeZone($z)))->format('I T P'), "\n";
+}
+"##,
+    );
+    assert_eq!(
+        out,
+        r##"{"year":2024,"month":2,"day":30,"hour":5,"minute":0,"second":0,"fraction":0,"warning_count":1,"warnings":{"17":"The parsed date was invalid"},"error_count":1,"errors":{"11":"Unexpected character"},"is_localtime":false}
+{"year":false,"month":false,"day":false,"hour":10,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":3600,"is_dst":true,"tz_abbr":"CEST"}
+{"year":2024,"month":1,"day":1,"hour":10,"minute":0,"second":0,"fraction":0.5,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":20700,"is_dst":false}
+{"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+{"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":1,"day":0,"hour":0,"minute":0,"second":0,"last_day_of_month":true}}
+{"year":false,"month":false,"day":false,"hour":14,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_id":"America\/New_York","relative":{"year":0,"month":0,"day":1,"hour":0,"minute":0,"second":0}}
+{"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["Empty string"],"is_localtime":false}
+{"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["The timezone could not be found in the database"],"is_localtime":true,"zone_type":0}
+{"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":-7,"hour":0,"minute":0,"second":0}}
+{"year":2024,"month":6,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":-18000,"is_dst":true,"tz_abbr":"EDT"}
+{"year":2024,"month":3,"day":4,"hour":5,"minute":6,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+{"year":2024,"month":2,"day":31,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":1,"warnings":{"10":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+{"year":2024,"month":3,"day":4,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":{"10":"Trailing data"},"is_localtime":false}
+{"year":false,"month":false,"day":false,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":-18000,"is_dst":false,"tz_abbr":"EST"}
+{"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":12,"fraction":0.5,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false}
+{"year":2024,"month":3,"day":4,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+{"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":2,"errors":["A four digit year could not be found"],"is_localtime":false}
+{"date":"2024-07-01 10:00:00.000000","timezone_type":3,"timezone":"Europe\/Paris"} [{"date":"2024-01-31 00:00:00.000000","timezone_type":1,"timezone":"+05:00"},{"timezone_type":2,"timezone":"EDT"}]
+Europe/Paris 1 CEST +02:00
+UTC 0 UTC +00:00
+EDT 1 EDT -04:00
+CET 0 CET +01:00
++02:00 0 GMT+0200 +02:00
+"##
+    );
+}
+
+/// `strtotime("now")` answers from the zone recorded when it was last set: the base itself in UTC,
+/// the first occurrence of a repeated hour elsewhere, and UTC again once UTC is set back.
+#[test]
+fn test_strtotime_now_after_the_zone_changes() {
+    let out = compile_and_run(
+        r#"<?php
+$check = fn() => abs(strtotime('now') - time()) <= 1 ? 'ok' : 'bad';
+echo $check(), ' ', strtotime('now', 1729992600);
+date_default_timezone_set('Europe/Paris');
+echo ' ', $check(), ' ', strtotime('now', 1729992600);
+date_default_timezone_set('UTC');
+echo ' ', $check(), ' ', strtotime('now', 1729992600);
+putenv('TZ=Europe/Paris');
+echo ' ', $check();
+putenv('TZ');
+echo ' ', $check();
+"#,
+    );
+    assert_eq!(out, "ok 1729992600 ok 1729989000 ok 1729992600 ok ok");
+}

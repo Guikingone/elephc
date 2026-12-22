@@ -120,3 +120,22 @@ fn dfa_matches_the_combinator_oracle() {
     }
     assert!(checked > 5000);
 }
+
+/// `date_parse()` keeps the out-of-range hour unread and warns about the impossible date;
+/// `date_parse_from_format()` reports trailing data at its position.
+#[test]
+fn parse_records_carry_timelib_diagnostics() {
+    let read = |request: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(&super::answer_request(request))
+            .split('\x01')
+            .map(str::to_string)
+            .collect()
+    };
+    let out = read(b"P\x010\x010\x010\x01\x012024-02-30 25:00");
+    assert_eq!(out[..6], ["2024", "2", "30", "5", "0", "0"]);
+    assert_eq!(out[7], "17\x02The parsed date was invalid");
+    assert_eq!(out[8], "11\x02Unexpected character");
+    let out = read(b"F\x010\x010\x010\x015\x01Y-m-d2024-03-04x");
+    assert_eq!(out[..4], ["2024", "3", "4", ""]);
+    assert_eq!(out[8], "10\x02Trailing data");
+}

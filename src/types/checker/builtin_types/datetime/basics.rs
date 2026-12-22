@@ -263,6 +263,22 @@ pub(super) fn datetime_debug_info() -> ClassMethod {
         "__debugInfo",
         Vec::new(),
         Some(crate::synthetic_class::t_mixed()),
+        vec![s_return(crate::synthetic_class::e_method_call(
+            crate::synthetic_class::e_this(),
+            "__elephc_json",
+            vec![],
+        ))],
+    )
+}
+
+/// Builds `__elephc_json()`: the property table php gives a date object, which `json_encode()`
+/// writes (public subclass properties, then `date`, `timezone_type`, `timezone`) and which
+/// `__debugInfo()` shows.
+pub(super) fn datetime_json_projection() -> ClassMethod {
+    method(
+        "__elephc_json",
+        Vec::new(),
+        Some(crate::synthetic_class::t_mixed()),
         super::bodies::debug_info(),
     )
 }

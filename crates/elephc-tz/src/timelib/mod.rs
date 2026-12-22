@@ -17,8 +17,10 @@
 mod re;
 mod calc;
 mod dfa;
+mod from_format;
 mod model;
 mod object;
+mod record;
 mod rules;
 mod scan;
 mod zone;
@@ -91,13 +93,19 @@ pub(crate) fn resolve(input: &[u8], base: i64, zone: &ZoneRef) -> Result<i64, Ve
 
 /// `strtotime($input, $base)` against the process default zone; `None` is php's `false`.
 pub fn strtotime(input: &[u8], base: Option<i64>) -> Option<i64> {
+    strtotime_known(input, base, zone::default_is_utc())
+}
+
+/// [`strtotime`] for a caller that already knows whether the default zone is UTC: the compiled
+/// runtime records it when the zone is set, which spares a `getenv` on every call.
+pub(crate) fn strtotime_known(input: &[u8], base: Option<i64>, default_is_utc: bool) -> Option<i64> {
     if input.is_empty() {
         return None;
     }
     let base = base.unwrap_or_else(zone::now);
     // "now" is the base itself in UTC (php's default zone). Elsewhere the full path is needed:
     // in the repeated hour after a fall-back php answers the first occurrence.
-    if input.eq_ignore_ascii_case(b"now") && zone::default_is_utc() {
+    if input.eq_ignore_ascii_case(b"now") && default_is_utc {
         return Some(base);
     }
     resolve(input, base, &ZoneRef::Default).ok()
