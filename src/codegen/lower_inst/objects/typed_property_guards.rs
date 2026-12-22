@@ -369,10 +369,8 @@ pub(super) fn emit_typed_property_initialized_bool(
 
 /// Emits the runtime throw for an uninitialized typed-property read.
 ///
-/// Constructs an `Error` object with the diagnostic message, publishes it to
-/// `_exc_value`, and branches to `__rt_throw_current` so surrounding try/catch
-/// blocks can observe and catch it. When no handler is registered, the uncaught
-/// fast path prints the specific fatal diagnostic and exits, preserving the old behavior.
+/// It is the ordinary codegen-raised `Error`: catchable, seen by `set_exception_handler`, and
+/// reported as `Fatal error: Uncaught Error: ...` when nothing receives it.
 pub(super) fn emit_uninitialized_typed_property_fatal(
     ctx: &mut FunctionContext<'_>,
     slot: &PropertySlot,
@@ -389,45 +387,6 @@ pub(super) fn emit_uninitialized_typed_property_fatal(
         }
     }
     let message = uninitialized_property_message(ctx, slot);
-    let fatal_message = format!("Fatal error: {}\n", message);
-    let (fatal_label, fatal_len) = ctx.data.add_string(fatal_message.as_bytes());
-    let (message_label, message_len) = ctx.data.add_string(message.as_bytes());
-
-    // This is the codegen-raised throwable with four constants changed: always `Error`, never a
-    // creation line, and a report that goes to stderr and exits 1. Measured on the Symfony
-    // `--web` module it is 56 280 sites and 2 363 760 lines, so those constants move into the
-    // record and the site becomes its address plus a call.
-    if let Some(helper) = crate::codegen::shared_static_throw::shared_throw_label(ctx) {
-        // php locates the Error at the line of the read. A read inside a shared helper body
-        // belongs to the statement that called it; any other read names its own instruction.
-        let creation_line = match ctx.current_source_location() {
-            Some((_, line)) => line,
-            None if crate::codegen::shared_static_throw::raises_on_calling_site(ctx) => {
-                crate::codegen::shared_static_throw::LINE_OF_CALLING_SITE
-            }
-            None => 0,
-        };
-        let record = crate::codegen::shared_static_throw::throw_descriptor(
-            ctx.data,
-            "_spl_error_class_id",
-            &message_label,
-            message_len,
-            creation_line,
-            &fatal_label,
-            fatal_len,
-            crate::codegen::shared_static_throw::REPORT_TYPED_PROPERTY,
-            None,
-        );
-        abi::emit_symbol_address(ctx.emitter, abi::int_result_reg(ctx.emitter), &record);
-        abi::emit_call_label(ctx.emitter, helper);
-        return;
-    }
-
-    emit_uninitialized_typed_property_uncaught_fatal_if_no_handler(
-        ctx,
-        &fatal_label,
-        fatal_len,
-    );
     super::super::exceptions::emit_error(ctx, &message);
 }
 
@@ -453,57 +412,11 @@ fn uninitialized_property_message(ctx: &FunctionContext<'_>, slot: &PropertySlot
 /// The shared-throw record of the uninitialized-read error of `slot`, when the module has the
 /// shared raise. Rows of a runtime-name table carry it so one body serves every property.
 pub(super) fn uninitialized_property_record(ctx: &mut FunctionContext<'_>, slot: &PropertySlot) -> Option<String> {
-    crate::codegen::shared_static_throw::shared_throw_label(ctx)?;
     let message = uninitialized_property_message(ctx, slot);
-    let fatal_message = format!("Fatal error: {}\n", message);
-    let (fatal_label, fatal_len) = ctx.data.add_string(fatal_message.as_bytes());
-    let (message_label, message_len) = ctx.data.add_string(message.as_bytes());
-    let creation_line = match ctx.current_source_location() {
-        Some((_, line)) => line,
-        None if crate::codegen::shared_static_throw::raises_on_calling_site(ctx) => {
-            crate::codegen::shared_static_throw::LINE_OF_CALLING_SITE
-        }
-        None => 0,
-    };
-    Some(crate::codegen::shared_static_throw::throw_descriptor(
-        ctx.data,
-        "_spl_error_class_id",
-        &message_label,
-        message_len,
-        creation_line,
-        &fatal_label,
-        fatal_len,
-        crate::codegen::shared_static_throw::REPORT_TYPED_PROPERTY,
-        None,
-    ))
+    super::super::exceptions::error_record(ctx, &message)
 }
 
 /// Whether reading `slot` goes through the class's `__get` when the slot was emptied.
 pub(super) fn slot_reads_through_lazy_getter(ctx: &FunctionContext<'_>, slot: &PropertySlot) -> bool {
     lazy_property_get_class(ctx, slot).is_some()
-}
-
-/// Emits a no-handler fast path that preserves the specific typed-property fatal text.
-pub(super) fn emit_uninitialized_typed_property_uncaught_fatal_if_no_handler(
-    ctx: &mut FunctionContext<'_>,
-    fatal_label: &str,
-    fatal_len: usize,
-) {
-    let throw_label = ctx.next_label("typed_property_throw");
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            abi::emit_load_symbol_to_reg(ctx.emitter, "x9", "_exc_handler_top", 0);
-            ctx.emitter.instruction(&format!("cbnz x9, {}", throw_label));      // keep typed-property errors catchable when a handler is active
-            abi::emit_fatal_write(ctx.emitter, &fatal_label, fatal_len);
-            abi::emit_exit(ctx.emitter, 1);
-        }
-        Arch::X86_64 => {
-            abi::emit_load_symbol_to_reg(ctx.emitter, "r10", "_exc_handler_top", 0);
-            ctx.emitter.instruction("test r10, r10");                           // is there an active handler that can catch the Error?
-            ctx.emitter.instruction(&format!("jne {}", throw_label));           // keep typed-property errors catchable when a handler is active
-            abi::emit_fatal_write(ctx.emitter, &fatal_label, fatal_len);
-            abi::emit_exit(ctx.emitter, 1);
-        }
-    }
-    ctx.emitter.label(&throw_label);
 }

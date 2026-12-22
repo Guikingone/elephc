@@ -456,6 +456,12 @@ pub(crate) struct Checker {
     /// dropped at the start of every method-checking round and whenever a schema patch pushes a
     /// by-ref parameter, so a widened signature can never be served from a stale entry.
     pub(crate) named_ref_params: std::cell::RefCell<Option<crate::fast_hash::FastMap<(String, usize), Option<Vec<bool>>>>>,
+    /// Which of the first `argc` positions some class method of a name binds by reference (`None`
+    /// when no class declares the name), keyed `(name as called, argc)`, with the `classes.len()`
+    /// it was computed at. The mixed-storage scan asks for every method call of every body, and a
+    /// common name (`__construct`, `get`) has thousands of candidates. Dropped with
+    /// `named_ref_params`.
+    pub(crate) named_class_by_ref: std::cell::RefCell<(usize, crate::fast_hash::FastMap<(String, usize), Option<std::rc::Rc<[bool]>>>)>,
     /// Instance-method owners compatible with a receiver type, keyed `(receiver, method)`, with the
     /// `classes.len()` they were computed at. Which classes extend or implement a receiver is fixed
     /// once the class table is built; asking again for every call site walked each owner's parent

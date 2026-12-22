@@ -118,6 +118,7 @@ impl Checker {
             method_owners: std::cell::RefCell::new(None),
             named_methods: std::cell::RefCell::new((usize::MAX, Default::default())),
             named_ref_params: std::cell::RefCell::new(None),
+            named_class_by_ref: Default::default(),
             subtype_dispatch_cache: std::cell::RefCell::new((0, Default::default())),
             descendant_classes_cache: std::cell::RefCell::new((0, Default::default())),
             interface_implementers_cache: std::cell::RefCell::new((0, Default::default())),

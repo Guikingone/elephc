@@ -113,3 +113,58 @@ fn parallel_output_does_not_depend_on_the_thread_count() {
     );
     assert!(outputs[1] == outputs[2], "2 and 5 codegen threads emitted different assembly");
 }
+
+/// Runs a `--web` build of the fixture's `main.php` into `out`, with the EIR passes forced onto
+/// `ir_jobs` worker threads, and returns the assembly the build kept.
+fn compile_web_with_ir_jobs(dir: &Path, ir_jobs: usize) -> String {
+    let out = dir.join(format!("out-{ir_jobs}"));
+    let output = Command::new(elephc_cli_bin()).arg("build")
+        .env("XDG_CACHE_HOME", dir.join("cache-root"))
+        .env("ELEPHC_IR_PARALLEL_MIN", "0")
+        .env("ELEPHC_IR_JOBS", ir_jobs.to_string())
+        .current_dir(dir)
+        .arg("--quiet")
+        .arg("--web")
+        .arg("--output-dir")
+        .arg(&out)
+        .arg(dir.join("main.php"))
+        .output()
+        .expect("failed to run elephc CLI");
+    assert!(
+        output.status.success(),
+        "web build failed at {ir_jobs} IR jobs: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::read_to_string(out.join("main.s")).expect("the web build kept no main.s")
+}
+
+/// A `--web` program with several include units, whose per-function EIR passes run on one
+/// thread and on twelve, must emit the same assembly: the parallel optimizer hands out literal
+/// ids in body order, whatever the thread count.
+#[test]
+fn web_output_does_not_depend_on_the_ir_thread_count() {
+    let dir = fixture_dir(
+        "web_ir_jobs",
+        r#"<?php
+require __DIR__ . '/a.php';
+require __DIR__ . '/b.php';
+require __DIR__ . '/c.php';
+echo a_run(2), b_run(3), c_run(4), "\n";
+"#,
+    );
+    for (name, label) in [("a", "alpha"), ("b", "beta"), ("c", "gamma")] {
+        let body = format!(
+            "<?php\nfunction {name}_run(int $n): string {{\n    $s = '{label}';\n    for ($i = 0; $i < $n; $i++) {{ $s .= '-' . $i . '{label}'; }}\n    return strtoupper($s) . md5('{label}') . str_repeat('{label}', $n);\n}}\n"
+        );
+        fs::write(dir.join(format!("{name}.php")), body).expect("failed to write include unit");
+    }
+    let serial = compile_web_with_ir_jobs(&dir, 1);
+    let parallel = compile_web_with_ir_jobs(&dir, 12);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        serial == parallel,
+        "1 and 12 IR threads emitted different assembly ({} vs {} lines)",
+        serial.lines().count(),
+        parallel.lines().count()
+    );
+}

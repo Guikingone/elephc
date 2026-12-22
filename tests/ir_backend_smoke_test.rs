@@ -2516,6 +2516,20 @@ if (Defaults::$b) { echo "T"; } else { echo "F"; }
     );
 }
 
+/// A fixture's uncaught report with its temporary directory spelled `DIR`.
+fn normalized_fatal_report(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .split_inclusive('\n')
+        .map(|line| match line.find("/main.php") {
+            Some(end) => {
+                let start = line[..end].rfind(' ').map_or(0, |space| space + 1);
+                format!("{}DIR{}", &line[..start], &line[end..])
+            }
+            None => line.to_string(),
+        })
+        .collect()
+}
+
 /// Verifies typed static properties throw a catchable Error when read before
 /// initialization; without a try/catch the no-handler path prints the specific
 /// fatal diagnostic (issue #339).
@@ -2529,19 +2543,15 @@ echo Counter::$i;
 "#,
         &[],
     );
-    assert!(
-        !run.status.success(),
-        "IR backend uninitialized typed static property fixture unexpectedly succeeded"
-    );
+    // The whole report, on the stream php -n writes it to, with the temporary path spelled DIR.
+    assert_eq!(run.status.code(), Some(255));
     assert_eq!(
-        display_diagnostics::normalize_stdout(String::from_utf8(run.stdout).expect("fatal stdout should be utf8")),
-        ""
+        normalized_fatal_report(&run.stdout),
+        "\nFatal error: Uncaught Error: Typed static property Counter::$i must not be accessed before \
+         initialization in DIR/main.php:3\nStack trace:\n#0 {main}\n  \
+         thrown in DIR/main.php on line 3\n"
     );
-    let stderr = String::from_utf8(run.stderr).expect("fatal stderr should be utf8");
-    assert!(
-        stderr.contains("Fatal error: Typed static property Counter::$i must not be accessed before initialization"),
-        "unexpected fatal stderr: {stderr}"
-    );
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "");
 }
 
 /// Verifies simple declared object properties round-trip through EIR object slots.
@@ -4045,19 +4055,15 @@ echo $box->i;
 "#,
         &[],
     );
-    assert!(
-        !run.status.success(),
-        "IR backend uninitialized typed property fixture unexpectedly succeeded"
-    );
+    // The whole report, on the stream php -n writes it to, with the temporary path spelled DIR.
+    assert_eq!(run.status.code(), Some(255));
     assert_eq!(
-        display_diagnostics::normalize_stdout(String::from_utf8(run.stdout).expect("fatal stdout should be utf8")),
-        ""
+        normalized_fatal_report(&run.stdout),
+        "\nFatal error: Uncaught Error: Typed property Box::$i must not be accessed before \
+         initialization in DIR/main.php:4\nStack trace:\n#0 {main}\n  \
+         thrown in DIR/main.php on line 4\n"
     );
-    let stderr = String::from_utf8(run.stderr).expect("fatal stderr should be utf8");
-    assert!(
-        stderr.contains("Fatal error: Typed property Box::$i must not be accessed before initialization"),
-        "unexpected fatal stderr: {stderr}"
-    );
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "");
 }
 
 /// Verifies selected type predicates inspect boxed Mixed payloads in the EIR backend.
