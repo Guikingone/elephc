@@ -2535,6 +2535,7 @@ pub(crate) fn emit_runtime_data_fixed(
     // `__rt_set_float_precision` rewrites this format with one eight-byte store, so it owns eight bytes.
     out.push_str(".globl _fmt_g\n_fmt_g:\n    .asciz \"%.14G\"\n    .zero 2\n");
     out.push_str(".globl _rt_precision\n    .p2align 3\n_rt_precision:\n    .quad 14\n");
+    out.push_str(".globl _rt_serialize_precision\n    .p2align 3\n_rt_serialize_precision:\n    .quad -1\n");
     out.push_str(".globl _fmt_star_e\n_fmt_star_e:\n    .asciz \"%.*e\"\n");
     out.push_str(".globl _fmt_star_f\n_fmt_star_f:\n    .asciz \"%.*f\"\n");
     // PHP's own default `ucwords()` separator set, `" \t\r\n\f\v"`. It is a byte SET rather

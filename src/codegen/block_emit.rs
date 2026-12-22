@@ -2260,6 +2260,12 @@ fn emit_main_function(
         abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), startup);
         abi::emit_call_label(ctx.emitter, "__rt_float_precision_reset");
     }
+    if module.serialize_precision_startup.is_some() || web {
+        // The same boundary rule for `serialize_precision`, a single cell.
+        let result = abi::int_result_reg(ctx.emitter);
+        abi::emit_load_int_immediate(ctx.emitter, result, module.serialize_precision_startup.unwrap_or(-1));
+        abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_serialize_precision", 0);
+    }
     if crate::codegen_support::throwable_layout::code_slot_is_boxed(&module.class_infos) {
         // The shared allocation seeds a boxed int(0) into every native Throwable's `$code`.
         let result = abi::int_result_reg(ctx.emitter);

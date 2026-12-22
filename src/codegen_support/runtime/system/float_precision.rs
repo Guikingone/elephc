@@ -16,8 +16,8 @@
 //!   eight-byte format text `%.<n>G` in place (n clamped to 0..=40, the stack scratch's room).
 //! - `_rt_precision` keeps php's own value, `-1` included: `__rt_ftoa` answers `-1` with the
 //!   shortest round-trip rendering (`__rt_ftoa_repr`), as php's `%.*G` does at precision -1.
-//! - `serialize_precision` is not modelled: `var_dump`, `json_encode`, `var_export` and
-//!   `serialize` keep php's default of `-1`.
+//! - `serialize_precision` has its own cell, `_rt_serialize_precision`, which `__rt_json_ftoa`
+//!   reads directly; `var_dump`, `json_encode`, `var_export` and `serialize` follow it.
 
 use crate::codegen_support::runtime::portable::{Asm, Cond};
 use crate::codegen_support::{abi, emit::Emitter};

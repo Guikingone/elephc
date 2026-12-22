@@ -156,7 +156,8 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
         .map(|(_, value)| {
             elephc_builtin_contract::mbstring_abi::ini::core::display_errors_mode(value.as_bytes())
         });
-    ir_module.precision_startup = crate::codegen_support::startup_precision();
+    ir_module.precision_startup = crate::codegen_support::startup_precision("precision");
+    ir_module.serialize_precision_startup = crate::codegen_support::startup_precision("serialize_precision");
     // The eval catalog exposes the PHP 8.5 URI classes, so linking the interpreter makes its
     // compiled method bodies reference the URI bridge even when the AOT source never names it.
     let mut required_libraries = required_libraries.to_vec();

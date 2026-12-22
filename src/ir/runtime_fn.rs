@@ -520,6 +520,8 @@ pub enum RuntimeFnId {
     ElephcEvalReflectionClassBuild,
     ElephcSetDisplayErrors,
     ElephcSetFloatPrecision,
+    ElephcSetSerializePrecision,
+    ElephcFloatRepr,
     ElephcSetMemoryLimit,
     ElephcIniSetIncludePath,
     ElephcIniPcreSync,
@@ -2287,7 +2289,8 @@ impl RuntimeFnId {
             // store must neither fold nor hoist.
             RuntimeFnId::ElephcSetDisplayErrors => crate::ir::Effects::WRITES_GLOBAL,
             // Every float-to-string conversion reads the precision cell and its format text.
-            RuntimeFnId::ElephcSetFloatPrecision => crate::ir::Effects::WRITES_GLOBAL,
+            RuntimeFnId::ElephcSetFloatPrecision | RuntimeFnId::ElephcSetSerializePrecision => crate::ir::Effects::WRITES_GLOBAL,
+            RuntimeFnId::ElephcFloatRepr => crate::ir::Effects::READS_GLOBAL,
             RuntimeFnId::ElephcSetMemoryLimit => crate::ir::Effects::from_bits_retain(
                 crate::ir::Effects::READS_GLOBAL.bits() | crate::ir::Effects::WRITES_GLOBAL.bits(),
             ),
@@ -4388,6 +4391,7 @@ impl RuntimeFnId {
                 // Wire bytes occupy concat storage, never an operand's allocation. This also
                 // keeps temporary inputs pinned while serialization hooks can unwind.
                 | RuntimeFnId::Serialize
+                | RuntimeFnId::ElephcFloatRepr
                 // A digest is formatted into its own concat reservation, never into or over
                 // the subject. The default `MayAliasArguments` bucket suppressed the release
                 // of an owned subject temporary, so `md5(str_repeat("x", 70000))` leaked the
@@ -4796,6 +4800,8 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcEvalReflectionClassBuild => "__elephc_eval_reflection_class_build",
             RuntimeFnId::ElephcSetDisplayErrors => "__elephc_set_display_errors",
             RuntimeFnId::ElephcSetFloatPrecision => "__elephc_set_float_precision",
+            RuntimeFnId::ElephcSetSerializePrecision => "__elephc_set_serialize_precision",
+            RuntimeFnId::ElephcFloatRepr => "__elephc_float_repr",
             RuntimeFnId::ElephcSetMemoryLimit => "__elephc_set_memory_limit",
             RuntimeFnId::ElephcIniSetIncludePath => "__elephc_ini_set_include_path",
             RuntimeFnId::ElephcIniPcreSync => "__elephc_ini_pcre_sync",

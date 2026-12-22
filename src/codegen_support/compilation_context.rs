@@ -451,11 +451,11 @@ pub(crate) fn startup_include_path() -> String {
         .unwrap_or_else(|| ".".to_string())
 }
 
-/// Returns the `precision` a compiled program starts with: the last `--ini` / `elephc.toml`
-/// value read as C's `atoi` does (php's `OnSetPrecision`), or `None` for php's default of 14.
-/// A value below -1 is refused by php and keeps the default.
-pub(crate) fn startup_precision() -> Option<i64> {
-    let (_, value) = ini_overrides().into_iter().rev().find(|(key, _)| key == "precision")?;
+/// Returns the `precision` or `serialize_precision` a compiled program starts with: the last
+/// `--ini` / `elephc.toml` value read as C's `atoi` does (php's `OnSetPrecision`), or `None` for
+/// php's default. A value below -1 is refused by php and keeps the default.
+pub(crate) fn startup_precision(directive: &str) -> Option<i64> {
+    let (_, value) = ini_overrides().into_iter().rev().find(|(key, _)| key == directive)?;
     let text = value.trim_start();
     let (negative, digits) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),

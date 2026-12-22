@@ -48,3 +48,48 @@ echo ini_get("precision"), " ", 1/3, "\n";
     );
     assert_eq!(out, "4 0.3333\n0.33333333\n4 0.3333\n");
 }
+
+/// Floats serialized under each `serialize_precision`: `var_dump`, `var_export`, `json_encode`
+/// and `serialize`, with `echo` following `precision` alone.
+const SERIALIZE_SCRIPT: &str = r#"<?php
+$values = [0.0, -0.0, 0.1, 1/3, -2/3, 2.5, 5.0, 25.0, 100.0, 100000.0, 123456.7, 1.0E+20, 0.00001234, 1.5E-7];
+foreach (['-1', '0', '1', '3', '5', '14', '17', '20'] as $precision) {
+    ini_set('serialize_precision', $precision);
+    echo "== ", ini_get('serialize_precision'), "\n";
+    foreach ($values as $value) {
+        $v = $argc > 0 ? $value : 0.0;
+        echo json_encode($v), " ", serialize($v), " ", var_export($v, true), " ", $v, " ";
+        var_dump($v);
+    }
+    echo json_encode([INF === 1.0, 1.0E+25]), " ";
+    var_export([1.0, 0.1]);
+    echo "\n";
+}
+var_dump(ini_set('serialize_precision', '-2'), ini_get('serialize_precision'));
+ini_set('serialize_precision', '3');
+ini_set('precision', '-1');
+echo 1/3, " ", strval(2/3), "\n";
+ini_restore('serialize_precision');
+ini_restore('precision');
+echo ini_get('serialize_precision'), " ", json_encode(1/3), " ", 1/3, "\n";
+"#;
+
+/// `serialize_precision` follows php for every serializer, and `ini_restore()` returns to -1.
+#[test]
+fn test_serialize_precision_follows_php() {
+    let out = compile_and_run(SERIALIZE_SCRIPT);
+    assert_eq!(out, include_str!("serialize_precision.out"));
+}
+
+/// `--ini serialize_precision=4` is the startup value.
+#[test]
+fn test_serialize_precision_startup_ini_value() {
+    let out = compile_cli_file_and_run_with_flags(
+        r#"<?php
+echo ini_get("serialize_precision"), " ", json_encode(1/3), " ";
+var_export(2/3);
+"#,
+        &["--ini", "serialize_precision=4"],
+    );
+    assert_eq!(out, "4 0.3333 0.6667");
+}

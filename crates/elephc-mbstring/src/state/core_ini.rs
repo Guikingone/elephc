@@ -48,7 +48,7 @@ impl CoreIni {
                 // php-src's OnUpdateLong/OnUpdateJit accept any text; the shim parses the raw value.
                 Key::PcreBacktrackLimit | Key::PcreJit | Key::PcreRecursionLimit => true,
                 // OnSetPrecision stores any text at startup; a value below -1 falls back to the default.
-                Key::Precision => atoi(value) >= -1,
+                Key::Precision | Key::SerializePrecision => atoi(value) >= -1,
                 Key::DisplayErrors => { state.display_errors = numeric::display_errors(value); true },
                 // `open_basedir`: any string is a legal value (php validates the paths only
                 // against real file access); empty means "no restriction" and stays valid.
@@ -87,7 +87,7 @@ impl CoreIni {
             self.display_errors = numeric::display_errors(&value);
         }
         // php's OnSetPrecision refuses anything below -1, and `ini_set()` answers false.
-        if key == Key::Precision && atoi(&value) < -1 { return None; }
+        if matches!(key, Key::Precision | Key::SerializePrecision) && atoi(&value) < -1 { return None; }
         Some(std::mem::replace(&mut self.local[key as usize], value).scalar_result())
     }
 

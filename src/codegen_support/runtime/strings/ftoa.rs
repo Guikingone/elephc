@@ -65,7 +65,7 @@ pub fn emit_ftoa(emitter: &mut Emitter) {
     abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_precision", 0);
     emitter.instruction("cmp x9, #0");                                          // php's precision = -1 asks for the shortest round-trip rendering
     emitter.instruction("b.ge __rt_ftoa_fixed");                                // precision >= 0: the fixed-digit formatter below
-    emitter.instruction("b __rt_ftoa_repr");                                    // serialize that spelling through the shared repr formatter
+    emitter.instruction("b __rt_ftoa_shortest");                                // serialize that spelling through the shared repr formatter
     emitter.label("__rt_ftoa_fixed");
     emitter.instruction("sub sp, sp, #80");                                     // allocate the variadic slot, snprintf scratch, and saved-register area
     emitter.instruction("stp x29, x30, [sp, #64]");                             // save frame pointer and return address
@@ -202,7 +202,7 @@ fn emit_ftoa_linux_x86_64(emitter: &mut Emitter) {
     emitter.label_global("__rt_ftoa");
     abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_precision", 0);
     emitter.instruction("test r10, r10");                                       // php's precision = -1 asks for the shortest round-trip rendering
-    emitter.instruction("js __rt_ftoa_repr");                                   // serialize that spelling through the shared repr formatter
+    emitter.instruction("js __rt_ftoa_shortest");                               // serialize that spelling through the shared repr formatter
     emitter.instruction("xor esi, esi");                                        // no caller destination: format into _concat_buf at _concat_off
     emitter.instruction("jmp __rt_ftoa_body");                                  // share the formatter body
 
@@ -333,6 +333,11 @@ pub fn emit_ftoa_repr(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: ftoa_repr (serialize_precision=-1, var_dump layout) ---");
     emitter.label_global("__rt_ftoa_repr");
+    emitter.instruction("mov w0, #0x245");                                      // 'E' marker, and a serialize_precision of 0 reads as 1
+    emitter.instruction("b __rt_ftoa_repr_classify");                           // share the classification
+    emitter.label_global("__rt_ftoa_shortest");
+    emitter.instruction("mov w0, #0x145");                                      // 'E' marker with the shortest digits whatever serialize_precision says
+    emitter.label("__rt_ftoa_repr_classify");
 
     // -- classify the double through its raw bits: finite, infinite, or NaN --
     emitter.instruction("fmov x9, d0");                                         // raw IEEE-754 bit pattern of the value
@@ -343,7 +348,6 @@ pub fn emit_ftoa_repr(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_ftoa_repr_inf");                             // exactly infinity
 
     // -- finite: PHP's shortest round-trip formatter with an uppercase exponent marker --
-    emitter.instruction("mov w0, #69");                                         // ASCII 'E': var_dump uses the uppercase marker
     emitter.instruction("b __rt_json_ftoa");                                    // tail-call the shared shortest-round-trip formatter
 
     emitter.label("__rt_ftoa_repr_nan");
@@ -389,6 +393,11 @@ fn emit_ftoa_repr_linux_x86_64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: ftoa_repr (serialize_precision=-1, var_dump layout) ---");
     emitter.label_global("__rt_ftoa_repr");
+    emitter.instruction("mov edi, 0x245");                                      // 'E' marker, and a serialize_precision of 0 reads as 1
+    emitter.instruction("jmp __rt_ftoa_repr_classify");                         // share the classification
+    emitter.label_global("__rt_ftoa_shortest");
+    emitter.instruction("mov edi, 0x145");                                      // 'E' marker with the shortest digits whatever serialize_precision says
+    emitter.label("__rt_ftoa_repr_classify");
 
     emitter.instruction("movq r9, xmm0");                                       // raw IEEE-754 bit pattern of the value
     emitter.instruction("movabs r10, 0x7fffffffffffffff");                      // mask that drops the sign bit
@@ -398,7 +407,6 @@ fn emit_ftoa_repr_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("ja __rt_ftoa_repr_nan_x");                             // above infinity means NaN
     emitter.instruction("je __rt_ftoa_repr_inf_x");                             // exactly infinity
 
-    emitter.instruction("mov edi, 69");                                         // ASCII 'E': var_dump uses the uppercase marker
     emitter.instruction("jmp __rt_json_ftoa");                                  // tail-call the shared shortest-round-trip formatter
 
     emitter.label("__rt_ftoa_repr_nan_x");
@@ -481,7 +489,7 @@ mod tests {
             let asm = emitter.output();
             assert!(asm.contains("__rt_ftoa_repr:\n"), "missing entry point for {:?}", arch);
             assert!(asm.contains("__rt_json_ftoa"), "missing delegation for {:?}", arch);
-            assert!(asm.contains("69"), "missing uppercase 'E' marker for {:?}", arch);
+            assert!(asm.contains("0x245"), "missing uppercase 'E' marker for {:?}", arch);
         }
     }
 }
