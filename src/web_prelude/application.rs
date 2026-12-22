@@ -276,8 +276,18 @@ fn uncaught_report_text(html: bool) -> Expr {
 fn report_uncaught_function() -> Stmt {
     use crate::parser::ast::{BinOp, CastType, TypeExpr};
     use crate::synthetic_class::{
-        e_array, e_binop, e_cast, s_echo, s_try, t_class,
+        e_array, e_binop, e_cast, e_ternary, s_echo, s_try, t_class,
     };
+    // `zend_ini_parse_bool`: the boolean spellings, else a nonzero leading number.
+    let html_errors_on = e_binop(
+        e_call("in_array", vec![
+            e_var("__elephc_html"),
+            e_array(["on", "yes", "true"].iter().map(|mode| e_str(mode)).collect()),
+            e_bool(true),
+        ]),
+        BinOp::Or,
+        e_binop(e_cast(CastType::Int, e_var("__elephc_html")), BinOp::NotEq, e_int(0)),
+    );
     let displayed = e_binop(
         e_call("in_array", vec![
             e_var("__elephc_mode"),
@@ -309,7 +319,8 @@ fn report_uncaught_function() -> Stmt {
                 s_if(
                     e_binop(displayed, BinOp::And, reported),
                     vec![
-                        s_assign("__elephc_report", uncaught_report_text(crate::codegen_support::web_html_errors_enabled())),
+                        s_assign("__elephc_html", e_call("strtolower", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("html_errors")]))])),
+                        s_assign("__elephc_report", e_ternary(html_errors_on, uncaught_report_text(true), uncaught_report_text(false))),
                         s_echo(e_var("__elephc_report")),
                     ],
                     vec![],

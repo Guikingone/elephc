@@ -188,6 +188,20 @@ pub(crate) fn lower_set_serialize_precision(
     store_if_result(ctx, inst)
 }
 
+/// Lowers `__elephc_set_html_errors(enabled)`: stores the live `html_errors` flag (0 or 1) that
+/// the diagnostic writer branches on.
+pub(crate) fn lower_set_html_errors(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    shared::ensure_arg_count(inst, "__elephc_set_html_errors", 1)?;
+    ctx.load_value_to_result(expect_operand(inst, 0)?)?;
+    ctx.emitter.comment("__elephc_set_html_errors()");
+    let result = abi::int_result_reg(ctx.emitter);
+    abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_html_errors", 0);
+    store_if_result(ctx, inst)
+}
+
 /// Lowers `__elephc_float_repr(value)`: `var_export`'s float text as a string.
 ///
 /// A finite value is `var_dump`'s `%.*H` rendering. `INF`, `-INF` and `NAN` are cut to

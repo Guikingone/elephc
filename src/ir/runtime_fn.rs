@@ -521,6 +521,7 @@ pub enum RuntimeFnId {
     ElephcSetDisplayErrors,
     ElephcSetFloatPrecision,
     ElephcSetSerializePrecision,
+    ElephcSetHtmlErrors,
     ElephcFloatRepr,
     ElephcSetMemoryLimit,
     ElephcIniSetIncludePath,
@@ -2289,7 +2290,9 @@ impl RuntimeFnId {
             // store must neither fold nor hoist.
             RuntimeFnId::ElephcSetDisplayErrors => crate::ir::Effects::WRITES_GLOBAL,
             // Every float-to-string conversion reads the precision cell and its format text.
-            RuntimeFnId::ElephcSetFloatPrecision | RuntimeFnId::ElephcSetSerializePrecision => crate::ir::Effects::WRITES_GLOBAL,
+            RuntimeFnId::ElephcSetFloatPrecision
+            | RuntimeFnId::ElephcSetSerializePrecision
+            | RuntimeFnId::ElephcSetHtmlErrors => crate::ir::Effects::WRITES_GLOBAL,
             RuntimeFnId::ElephcFloatRepr => crate::ir::Effects::READS_GLOBAL,
             RuntimeFnId::ElephcSetMemoryLimit => crate::ir::Effects::from_bits_retain(
                 crate::ir::Effects::READS_GLOBAL.bits() | crate::ir::Effects::WRITES_GLOBAL.bits(),
@@ -4801,6 +4804,7 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcSetDisplayErrors => "__elephc_set_display_errors",
             RuntimeFnId::ElephcSetFloatPrecision => "__elephc_set_float_precision",
             RuntimeFnId::ElephcSetSerializePrecision => "__elephc_set_serialize_precision",
+            RuntimeFnId::ElephcSetHtmlErrors => "__elephc_set_html_errors",
             RuntimeFnId::ElephcFloatRepr => "__elephc_float_repr",
             RuntimeFnId::ElephcSetMemoryLimit => "__elephc_set_memory_limit",
             RuntimeFnId::ElephcIniSetIncludePath => "__elephc_ini_set_include_path",

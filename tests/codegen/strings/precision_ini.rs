@@ -154,3 +154,45 @@ eval($argc > 0 ? $code : '');
     );
     assert_eq!(out, include_str!("eval_serialize_precision.out"));
 }
+
+/// `ini_set('html_errors')` switches `trigger_error()` between php's two layouts at run time.
+#[test]
+fn test_html_errors_ini_set_switches_the_warning_layout() {
+    let out = compile_and_run_capture(
+        r#"<?php
+function warn() { trigger_error('w<b>', E_USER_WARNING); }
+echo var_export(ini_get('html_errors'), true), "\n"; warn();
+foreach (['1', 'On', 'off', 'yes', '0', '2x', 'abc'] as $value) {
+    $old = ini_set('html_errors', $value);
+    echo $value, " was ", $old, " now ", ini_get('html_errors'), "\n"; warn();
+}
+ini_set('html_errors', '1'); ini_restore('html_errors'); echo ini_get('html_errors'), "\n"; warn();
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    let mut expected = String::from("'0'\n");
+    let plain = "\nWarning: w<b> in FILE on line 2\n";
+    let html = "<br />\n<b>Warning</b>:  w<b> in <b>FILE</b> on line <b>2</b><br />\n";
+    expected.push_str(plain);
+    for (value, old, on) in [
+        ("1", "0", true), ("On", "1", true), ("off", "On", false), ("yes", "off", true),
+        ("0", "yes", false), ("2x", "0", true), ("abc", "2x", false),
+    ] {
+        expected.push_str(&format!("{value} was {old} now {value}\n"));
+        expected.push_str(if on { html } else { plain });
+    }
+    expected.push_str("0\n");
+    expected.push_str(plain);
+    // The script path differs per run; blank it out of both layouts.
+    let mut normalized = String::new();
+    for line in out.stdout.split_inclusive('\n') {
+        match (line.find(" in "), line.find(" on line ")) {
+            (Some(start), Some(end)) => {
+                let open = if line[start + 4..].starts_with("<b>") { "<b>FILE</b>" } else { "FILE" };
+                normalized.push_str(&format!("{}{open}{}", &line[..start + 4], &line[end..]));
+            }
+            _ => normalized.push_str(line),
+        }
+    }
+    assert_eq!(normalized, expected);
+}

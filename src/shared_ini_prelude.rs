@@ -23,7 +23,7 @@
 
 use crate::{parser::ast::{BinOp, CastType, CType, Expr, Stmt, StmtKind, TypeExpr}, synthetic_class::*};
 use crate::codegen_support::runtime::REPORTING_TEXT_INVALIDATED;
-use crate::synthetic_class::{e_index, s_break, s_for};
+use crate::synthetic_class::{e_index, e_ternary, s_break, s_for};
 use elephc_builtin_contract::mbstring_abi::ini::{catalog, core, INI_GET, INI_SET, INI_RESTORE, INI_GET_ALL};
 
 /// Publishes the live `display_errors` mode after a Core INI set or restore.
@@ -112,9 +112,10 @@ pub(crate) fn directive(operation: u32) -> Stmt {
             pcre_sync_arm(),
             precision_sync_arm("precision"),
             precision_sync_arm("serialize_precision"),
+            html_errors_sync_arm(),
             s_return(e_var("__elephc_shared_ini_previous")),
         ],
-        INI_RESTORE => vec![s_expr(call), display_errors_sync_arm(), open_basedir_sync_arm(), pcre_sync_arm(), precision_sync_arm("precision"), precision_sync_arm("serialize_precision"), s_return_void()],
+        INI_RESTORE => vec![s_expr(call), display_errors_sync_arm(), open_basedir_sync_arm(), pcre_sync_arm(), precision_sync_arm("precision"), precision_sync_arm("serialize_precision"), html_errors_sync_arm(), s_return_void()],
         _ => unreachable!("single-directive INI operation"),
     };
     s_if(
@@ -359,6 +360,27 @@ fn pcre_sync_arm() -> Stmt {
             "__elephc_ini_pcre_sync",
             vec![e_binop(e_binop(e_var("option"), BinOp::Concat, e_str("=")), BinOp::Concat, current)],
         ))],
+        vec![],
+        None,
+    )
+}
+
+/// Mirrors a changed `html_errors` into `_rt_html_errors`, read as `zend_ini_parse_bool` does.
+fn html_errors_sync_arm() -> Stmt {
+    let text = e_var("__elephc_html_errors_text");
+    let spelled = ["on", "yes", "true"].into_iter()
+        .map(|name| e_binop(text.clone(), BinOp::StrictEq, e_str(name)))
+        .reduce(|left, right| e_binop(left, BinOp::Or, right)).expect("boolean spellings");
+    let enabled = e_binop(spelled, BinOp::Or, e_binop(e_cast(CastType::Int, text), BinOp::StrictNotEq, e_int(0)));
+    s_if(
+        e_binop(e_var("option"), BinOp::StrictEq, e_str("html_errors")),
+        vec![
+            s_assign("__elephc_html_errors_text", e_call("strtolower", vec![e_cast(CastType::String, e_call(
+                "__elephc_shared_ini",
+                vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+            ))])),
+            s_expr(e_call("__elephc_set_html_errors", vec![e_ternary(enabled, e_int(1), e_int(0))])),
+        ],
         vec![],
         None,
     )

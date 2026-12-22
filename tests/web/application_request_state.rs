@@ -238,7 +238,8 @@ Elephc\Web\Worker::register(new DynamicDefineApplication());
     assert_eq!(body("/beta"), "no|defined|/beta|boot");
     let refused = body("/dyn_boot");
     assert!(
-        refused.starts_with("Warning: Constant DYN_BOOT already defined in ") && refused.ends_with("\nyes|refused|boot|boot"),
+        // An application worker starts with `html_errors` on, as php-fpm does.
+        refused.starts_with("<br />\n<b>Warning</b>:  Constant DYN_BOOT already defined in ") && refused.ends_with("<br />\nyes|refused|boot|boot"),
         "the bootstrap's constant must stay, and redefining it warns as php does: {refused}"
     );
 }
@@ -390,13 +391,13 @@ Elephc\Web\Worker::register(new FatalApplication());
 /// With `display_errors` on the fatal message is the body of a 200 response.
 #[test]
 fn web_application_fatal_error_is_answered_with_its_message() {
-    assert_fatal_is_contained("fatal_on", "1", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", true);
+    assert_fatal_is_contained("fatal_on", "1", "trigger_error('custom fatal', E_USER_ERROR);", "<b>Fatal error</b>:  custom fatal", true);
 }
 
 /// With `display_errors` off the 500 response carries no message.
 #[test]
 fn web_application_fatal_error_is_answered_without_message_when_display_errors_is_off() {
-    assert_fatal_is_contained("fatal_off", "0", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", false);
+    assert_fatal_is_contained("fatal_off", "0", "trigger_error('custom fatal', E_USER_ERROR);", "<b>Fatal error</b>:  custom fatal", false);
 }
 
 /// A memory-limit fatal error is answered like any other fatal error.

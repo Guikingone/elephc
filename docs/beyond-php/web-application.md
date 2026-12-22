@@ -284,6 +284,10 @@ branch when nothing changed. Constants a request creates are forgotten too, whet
 (the bootstrap's stay), so a later request can test and define the same name afresh. `precision`
 and `serialize_precision` are restored with the other `ini_set()` values.
 
+As under php-fpm, `html_errors` is on unless `--ini html_errors=0` is given, so warnings, fatal
+errors and the uncaught-exception report use php's HTML layout; `ini_set('html_errors', …)`
+switches it for the rest of the request.
+
 A PHP fatal error in one request (`E_USER_ERROR`, a `memory_limit` exhaustion) is contained: the
 failing request gets its response, with status `500` when `display_errors` is off and the fatal
 message when it is on,

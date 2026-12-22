@@ -13,14 +13,16 @@ use super::catalog::Directive;
 /// Stable indices in sorted Core directive storage.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
-pub enum Key { Separators, DisplayErrors, FilterDefault, FilterFlags, MaxNesting, MaxVariables, OpenBaseDir, OutputBuffering, PcreBacktrackLimit, PcreJit, PcreRecursionLimit, Precision, SerializePrecision }
+pub enum Key { Separators, DisplayErrors, FilterDefault, FilterFlags, HtmlErrors, MaxNesting, MaxVariables, OpenBaseDir, OutputBuffering, PcreBacktrackLimit, PcreJit, PcreRecursionLimit, Precision, SerializePrecision }
 
 /// Core declarations needed by the query parser and its diagnostic policy.
-pub const DIRECTIVES: [Directive; 13] = [
+pub const DIRECTIVES: [Directive; 14] = [
     Directive { name: "arg_separator.input", default: Some("&"), access: 6 },
     Directive { name: "display_errors", default: Some("1"), access: 7 },
     Directive { name: "filter.default", default: Some("unsafe_raw"), access: 6 },
     Directive { name: "filter.default_flags", default: Some(""), access: 6 },
+    // PHP_INI_ALL. The default is the CLI's; a web build's startup configuration turns it on.
+    Directive { name: "html_errors", default: Some("0"), access: 7 },
     Directive { name: "max_input_nesting_level", default: Some("64"), access: 6 },
     Directive { name: "max_input_vars", default: Some("1000"), access: 6 },
     // PHP_INI_ALL: php-src's ext/curl checks read it through PG(open_basedir) and the
@@ -44,7 +46,7 @@ pub const DIRECTIVES: [Directive; 13] = [
 ];
 
 /// Core startup handler order, before extension INI registration.
-pub const REGISTRATION_ORDER: [Key; 13] = [Key::DisplayErrors, Key::Separators, Key::FilterDefault, Key::FilterFlags, Key::MaxNesting, Key::MaxVariables, Key::OpenBaseDir, Key::OutputBuffering, Key::PcreBacktrackLimit, Key::PcreJit, Key::PcreRecursionLimit, Key::Precision, Key::SerializePrecision];
+pub const REGISTRATION_ORDER: [Key; 14] = [Key::DisplayErrors, Key::HtmlErrors, Key::Separators, Key::FilterDefault, Key::FilterFlags, Key::MaxNesting, Key::MaxVariables, Key::OpenBaseDir, Key::OutputBuffering, Key::PcreBacktrackLimit, Key::PcreJit, Key::PcreRecursionLimit, Key::Precision, Key::SerializePrecision];
 
 /// Parses the Core `display_errors` directive into php's display mode.
 ///

@@ -869,6 +869,7 @@ pub(crate) fn emit_runtime_data_fixed(
     // diagnostic emitted even earlier still renders like php instead of vanishing into a zero
     // initializer. `display_errors_startup` and `ini_set('display_errors')` write it.
     out.push_str(".globl _rt_display_errors\n_rt_display_errors:\n    .quad 1\n");
+    out.push_str(".globl _rt_html_errors\n_rt_html_errors:\n    .quad 0\n");
     // _rt_fatal_route: how __rt_stdout_write treats a runtime fatal report's bytes, derived
     // from _rt_display_errors by __rt_fatal_route_enable once the report starts: 0 ordinary
     // output layer, 1 discard (display_errors=0), 2 raw stderr (display_errors=stderr).
