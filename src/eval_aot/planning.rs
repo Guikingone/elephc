@@ -54,7 +54,12 @@ pub(crate) fn literal_fragment_syntax_error(fragment: &str, strict_php: bool) ->
     let rest = line.get((error.span.col as usize).saturating_sub(1)..).unwrap_or("");
     // The end of the input has no position of its own: php reports the fragment's last line.
     let error_line = if error.span.line == 0 { source.lines().count() as u32 } else { error.span.line };
-    Some((format!("syntax error, unexpected {}", describe_token(rest)), error_line))
+    let mut message = format!("syntax error, unexpected {}", describe_token(rest));
+    // An opening tag can only be met where a statement starts, and php says so.
+    if rest.trim_start().starts_with("<?") {
+        message.push_str(", expecting end of file");
+    }
+    Some((message, error_line))
 }
 
 /// Names the token at the start of `rest` as php's parser does in a syntax error.

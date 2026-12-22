@@ -5160,6 +5160,7 @@ fn compile_and_run_expect_parse_error(source: &str) -> String {
 /// line 3\n`.
 #[test]
 fn test_eval_include_parse_error_names_the_file_the_line_and_the_token() {
+    let _eval = with_eval();
     let out = compile_and_run_expect_parse_error(
         r#"<?php
 $piece = __DIR__ . "/eval-broken-include.php";
@@ -5210,6 +5211,7 @@ fn test_eval_parse_error_names_the_call_site_and_the_fragment_line() {
 /// Reference value captured from `php -n` (PHP 8.5.6): the diagnostic names `on line 6`.
 #[test]
 fn test_eval_include_parse_error_line_survives_leading_inline_html() {
+    let _eval = with_eval();
     let out = compile_and_run_expect_parse_error(
         r#"<?php
 $piece = __DIR__ . "/eval-broken-html-include.php";
