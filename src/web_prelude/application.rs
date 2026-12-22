@@ -210,7 +210,6 @@ fn inject_on_compiler_stack(
             ])
             .build(),
     );
-    declarations_only.push(extern_fn("elephc_web_exit_pending", "elephc_web").returns(CType::Int).build());
     declarations_only.push(report_uncaught_function());
     declarations_only.push(extern_fn("elephc_web_application_commit_bootstrap", "elephc_web").returns(CType::Void).build());
     declarations_only.extend(program);
