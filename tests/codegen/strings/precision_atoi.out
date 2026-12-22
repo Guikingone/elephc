@@ -1,0 +1,22 @@
+precision '1e3' set '1e3' 0.3 0.3333333333333333
+serialize_precision '1e3' set '1e3' 0.33333333333333 0.3
+precision '0x10' set '0x10' 0.3 0.3333333333333333
+serialize_precision '0x10' set '0x10' 0.33333333333333 0.3
+precision ' 7' set ' 7' 0.3333333 0.3333333333333333
+serialize_precision ' 7' set ' 7' 0.33333333333333 0.3333333
+precision '+3' set '+3' 0.333 0.3333333333333333
+serialize_precision '+3' set '+3' 0.33333333333333 0.333
+precision '-1' set '-1' 0.3333333333333333 0.3333333333333333
+serialize_precision '-1' set '-1' 0.33333333333333 0.3333333333333333
+precision '3.9' set '3.9' 0.333 0.3333333333333333
+serialize_precision '3.9' set '3.9' 0.33333333333333 0.333
+precision 'abc' set 'abc' 0.3 0.3333333333333333
+serialize_precision 'abc' set 'abc' 0.33333333333333 0.3
+precision '' set '' 0.3 0.3333333333333333
+serialize_precision '' set '' 0.33333333333333 0.3
+precision '1e1' set '1e1' 0.3 0.3333333333333333
+serialize_precision '1e1' set '1e1' 0.33333333333333 0.3
+precision '   -1x' set '   -1x' 0.3333333333333333 0.3333333333333333
+serialize_precision '   -1x' set '   -1x' 0.33333333333333 0.3333333333333333
+precision '4294967299' set '4294967299' 0.333 0.3333333333333333
+serialize_precision '4294967299' set '4294967299' 0.33333333333333 0.333

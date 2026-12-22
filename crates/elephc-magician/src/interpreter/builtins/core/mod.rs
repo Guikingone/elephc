@@ -69,6 +69,7 @@ mod ob_start;
 mod object_inventory;
 mod print_r;
 mod var_export;
+pub(in crate::interpreter) use var_export::eval_var_export_float;
 mod compact;
 pub(super) mod serialize;
 mod tick_functions;

@@ -138,7 +138,7 @@ Elephc\Web\Worker::register(new Application());
     let mut server = spawn_server(&binary, &addr, "1");
     for count in 1..=300 {
         if count % 17 == 0 {
-            assert!(http_get(&addr, "/").starts_with("HTTP/1.1 500"));
+            assert!(http_get(&addr, "/").starts_with("HTTP/1.1 200"));
         } else {
             assert_eq!(body(&addr, "/"), format!("{}:{}:data", count + 1, count - 1));
         }

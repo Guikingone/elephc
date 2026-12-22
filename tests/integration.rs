@@ -12,6 +12,8 @@
 //! - `Cargo.toml` sets `autotests = false`: a `tests/*.rs` file is built only when it is
 //!   declared here or as a `[[test]]` target. `every_suite_file_is_registered` enforces it.
 
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "array_flip_assoc_tests.rs"]
 mod array_flip_assoc_tests;
 #[path = "array_map_result_heap_tests.rs"]

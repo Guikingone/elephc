@@ -1744,6 +1744,9 @@ fn emit_display_errors_configuration(ctx: &mut FunctionContext<'_>) {
     ctx.emitter.comment("install the compiled display_errors mode");
     abi::emit_load_int_immediate(ctx.emitter, scratch, mode as i64);
     abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_rt_display_errors", 0);
+    let html = crate::codegen_support::html_errors_enabled();
+    abi::emit_load_int_immediate(ctx.emitter, scratch, i64::from(html));
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_rt_html_errors", 0);
 }
 
 /// Selects the CPU timer behind `max_execution_time` and arms the startup value.

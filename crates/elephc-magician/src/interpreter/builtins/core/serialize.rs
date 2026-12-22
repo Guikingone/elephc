@@ -157,22 +157,18 @@ fn eval_serialize_append_value(
             buf.extend_from_slice(format!("i:{n};").as_bytes());
         }
         EVAL_TAG_FLOAT => {
-            // MEASURED via the compiled `--web`-shaped probe (scratchpad/r200/gate.php
-            // lotc_ser), not just the FakeOps unit fixture: `values.string_bytes()` on a float
-            // cell answers php's `precision=14` echo/string-cast rule (`serialize(1/3)` ->
-            // `0.33333333333333`, 14 threes), NOT `serialize_precision=-1`'s shortest
-            // round-trip rule php's real `serialize()` uses (`0.3333333333333333`, 16 threes) --
-            // reusing it here would have shipped a byte-for-byte wrong serialization for any
-            // non-terminating fraction. `f64::to_string()` on the RAW bit pattern (read via
-            // `raw_value_word`, bypassing that lossy string conversion entirely) already
-            // implements shortest round-trip and was verified against `php -n` 8.5.6 for both
-            // this repeating fraction and every terminating case (`1.0` -> `"1"`, `1.5` ->
-            // `"1.5"`) via a standalone `rustc` check before this was written. `to_string()` never
-            // switches to php's exponent form (`1.0E+25`, `1.0E-5`), so the digits are placed by
-            // `var_export()`'s renderer (the same shortest digits and placement), minus the `.0`
-            // `var_export()` adds to an integral value (`serialize(1.0)` is `d:1;`).
+            // php serializes a float at `serialize_precision`, not at the `precision` of the
+            // string conversion, and cuts a non-finite spelling to that many characters.
             let bits = values.raw_value_word(value)?;
-            let wire = eval_serialize_float_wire(f64::from_bits(bits));
+            let number = f64::from_bits(bits);
+            let mut wire = if number.is_finite() {
+                values.float_repr(number, b'E')
+            } else {
+                values.float_repr(number, 0)
+            };
+            if let (false, Ok(precision)) = (number.is_finite(), usize::try_from(values.serialize_precision())) {
+                wire.truncate(precision);
+            }
             buf.extend_from_slice(format!("d:{wire};").as_bytes());
         }
         EVAL_TAG_STRING => {
@@ -463,17 +459,6 @@ fn eval_serialize_sleep_entries(
         }
     }
     Ok(kept)
-}
-
-/// Renders one float's `d:` payload at `serialize_precision = -1`: the digits and placement of
-/// `var_export()` (`1.0E+25`, `1.0E-5`, `0.1`), without the `.0` it appends to an integral
-/// decimal value (`php -n`: `serialize(1.0)` is `d:1;`, `serialize(-0.0)` is `d:-0;`).
-fn eval_serialize_float_wire(value: f64) -> String {
-    let mut wire = super::var_export::eval_var_export_float(value);
-    if !wire.contains('E') && wire.ends_with(".0") {
-        wire.truncate(wire.len() - 2);
-    }
-    wire
 }
 
 /// Computes one object property's serialized key, NUL-mangling it for protected/private the

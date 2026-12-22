@@ -16,3 +16,8 @@
 # CI runs nextest, which gives each test its own process and therefore the main thread's 8 MiB,
 # so this only ever mattered locally.
 RUST_MIN_STACK = "16777216"
+
+# Each test process gets its own temporary directory, removed when it ends (on panic too); see
+# the script's header. ELEPHC_KEEP_TEST_DIRS=1 keeps the fixtures for debugging.
+[target.'cfg(unix)']
+runner = "scripts/test-runner.sh"
