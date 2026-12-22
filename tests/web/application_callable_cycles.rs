@@ -51,7 +51,7 @@ Elephc\Web\Worker::register(new Application());
         if request > 32 { assert!(live <= baseline + 32_768, "temporary callable memory grew: {baseline} -> {response}"); }
     }
     let failed = http_get(&addr, "/throw");
-    assert!(failed.starts_with("HTTP/1.1 500"), "{failed}");
+    assert!(failed.starts_with("HTTP/1.1 200"), "{failed}");
     let response = body(&addr, "/closure");
     let fields: Vec<_> = response.split(':').collect();
     assert_eq!(&fields[..2], &["514", "513"], "cleanup after a throwing captured destructor failed: {response}");
