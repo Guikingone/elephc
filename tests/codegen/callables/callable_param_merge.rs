@@ -281,6 +281,46 @@ echo "\n";
     assert_eq!(out, "a1b\n[arg]\n<first>infirstr\n[joined]\n3\ncond\n34\n");
 }
 
+/// A literal `eval()` php may skip (`&&`, `||`, `??`, `?:`, a ternary branch) runs only when php
+/// runs it, and one under `@` runs with `error_reporting` masked and restored, after a throw too.
+/// The expected output is `php -n`'s.
+#[test]
+fn test_literal_eval_compiles_in_conditional_and_silenced_positions() {
+    let out = compile_and_run(
+        r#"<?php
+function t(string $s, bool $v): bool { echo "[$s]"; return $v; }
+$a = t("a", false) && eval('echo "no"; return true;');
+$b = t("b", true) && eval('echo "yes"; return true;');
+$c = t("c", true) || eval('echo "no"; return false;');
+$d = t("d", false) || eval('echo "yes"; return 0;');
+var_dump($a, $b, $c, $d);
+$x = null;
+echo $x ?? eval('echo "eval-null "; return "n";'), "\n";
+$y = "set";
+echo $y ?? eval('echo "no"; return "n";'), "\n";
+$arr = [];
+echo $arr["k"] ?? eval('return "miss";'), "\n";
+echo $argc > 0 ? eval('return "then";') : eval('echo "no";'), "\n";
+echo $argc > 9 ? eval('echo "no";') : eval('return "else";'), "\n";
+echo $y ?: eval('echo "no"; return "n";'), " ", 0 ?: eval('return "short";'), "\n";
+if ($argc > 9 && eval('echo "no"; return true;')) { echo "bad"; }
+if ($argc > 0 && eval('return true;')) { echo "good\n"; }
+$n = [];
+@eval('echo $n["nope"]; echo "silenced\n";');
+$r = @eval('echo $undefined; return 5;');
+echo $r, " ", error_reporting(), "\n";
+@eval('echo error_reporting(), "\n";');
+echo (string) @eval('return 1;') . "|" . (1 + ($argc > 0 ? eval('return 2;') : 0)), "\n";
+$z = "p" . (t("e", true) && eval('echo "<in>"; return true;'));
+echo $z, "\n";
+try { @eval('throw new Exception("boom");'); } catch (Exception $e) { echo $e->getMessage(), " ", error_reporting(), "\n"; }
+function f($argc) { return $argc > 0 && eval('return $argc + 1;') ? "in-fn" : "no"; }
+echo f($argc), "\n";
+"#,
+    );
+    assert_eq!(out, "[a][b]yes[c][d]yesbool(false)\nbool(true)\nbool(true)\nbool(false)\neval-null n\nset\nmiss\nthen\nelse\nset short\ngood\nsilenced\n5 30719\n4437\n1|3\n[e]<in>p1\nboom 30719\nin-fn\n");
+}
+
 /// A `require` of a file that does not exist compiles; php's warning and catchable `Error` come
 /// when it runs, and a `require` that never runs never fails (`php -n`).
 #[test]

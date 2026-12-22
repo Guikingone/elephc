@@ -487,11 +487,38 @@ impl InlineEval {
             return stmt;
         };
         let (span, source_mode, strict_types) = (stmt.span, stmt.source_mode, stmt.strict_types);
-        let split = split.into_iter().map(|part| self.transform_stmt(part)).collect();
+        let last = split.len() - 1;
+        let split = split
+            .into_iter()
+            .enumerate()
+            // The last statement is the user's own, whose bodies the walk has already compiled.
+            .map(|(index, part)| if index == last { self.transform_stmt(part) } else { self.transform_built(part) })
+            .collect();
         let mut replacement = Stmt::new(StmtKind::Synthetic(split), span);
         replacement.source_mode = source_mode;
         replacement.strict_types = strict_types;
         replacement
+    }
+
+    /// Compiles the evals of a statement the hoisting built, inside its `if` and `try` bodies too.
+    fn transform_built(&self, mut stmt: Stmt) -> Stmt {
+        let each = |body: Vec<Stmt>| body.into_iter().map(|part| self.transform_built(part)).collect();
+        stmt.kind = match stmt.kind {
+            StmtKind::If { condition, then_body, elseif_clauses, else_body } => StmtKind::If {
+                condition,
+                then_body: each(then_body),
+                elseif_clauses,
+                else_body: else_body.map(each),
+            },
+            StmtKind::Try { try_body, catches, finally_body } => StmtKind::Try {
+                try_body: each(try_body),
+                catches,
+                finally_body,
+            },
+            _ => return self.transform_stmt(stmt),
+        };
+        // The condition may hold an eval of its own.
+        self.transform_stmt(stmt)
     }
 
     /// The name php gives the code of the `eval` called at `call_span`.
