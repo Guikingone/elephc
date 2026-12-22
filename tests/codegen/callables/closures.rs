@@ -4276,3 +4276,20 @@ $c = 3; echo $GLOBALS["created"] ?? "none", "\n";
     assert_eq!(out.stdout, "2|2\n22\n9|9\ny3\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// `$r = &$x` between two variables in global storage makes both symbols share one cell, and
+/// `unset` or a new binding of one name leaves the other intact. Expected output is `php -n` 8.5's.
+#[test]
+fn test_reference_between_two_globals_shares_one_cell() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function show() { global $x, $r, $y; echo json_encode([$x, $r, $y ?? null]), "\n"; }
+$x = [1]; $r = &$x; $r[] = 2; show(); $x[] = 3; show(); unset($r); $x[] = 4; echo json_encode($x), "\n";
+$y = [9]; $r = &$x; $r = &$y; $r[] = 8; show(); $y[] = 7; show();
+$a = 0; $b = 0; $c = 1; $a = &$b; $b = &$c; $c++; function abc() { global $a, $b, $c; echo "$a$b$c\n"; } abc();
+function bump() { global $p, $q; $p++; $q .= "."; }
+$q = ""; $p = &$q; $q = "1"; bump(); echo $p, "|", $q, "\n";
+for ($i = 0; $i < 3; $i++) { $v = str_repeat("v", $i + 1); $w = &$v; $w .= "!"; } function vw() { global $v, $w; echo "$v$w\n"; } vw();
+"#);
+    assert_eq!(out.stdout, "[[1,2],[1,2],null]\n[[1,2,3],[1,2,3],null]\n[1,2,3,4]\n[[1,2,3,4],[9,8],[9,8]]\n[[1,2,3,4],[9,8,7],[9,8,7]]\n022\n2.|2.\nvvv!vvv!\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
