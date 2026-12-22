@@ -222,3 +222,26 @@ echo bin2hex($p), "|", bin2hex($p), "\n";
     let line = format!("{hex}|32|{text}\n");
     assert_eq!(out, format!("{line}{line}{hex}|{hex}\n"));
 }
+
+/// Verifies a declared scalar variadic converts each collected argument as a scalar parameter
+/// does: a numeric string bound to `int ...$items` used to be stored as its pointer, and a
+/// non-numeric one must raise `TypeError`.
+#[test]
+fn test_scalar_variadics_coerce_each_argument() {
+    let out = compile_and_run(
+        r#"<?php
+function v(int ...$items) { return $items[0] + $items[1]; }
+function f(float ...$items) { return $items[0] + 1; }
+function s(string ...$items) { return $items[0] . "x"; }
+function b(bool ...$items) { return $items[0] ? "t" : "f"; }
+function mix(array $a) { return v(...$a); }
+$m = json_decode('["7", 8, "abc"]');
+echo v("3", 4), " ", f("3.5"), " ", s(12), " ", b("0"), "\n";
+echo v($m[0], $m[1]), "\n";
+try { v($m[2], 1); } catch (TypeError $e) { echo get_class($e), "\n"; }
+echo mix(["5", "6"]), "\n";
+"#,
+    );
+
+    assert_eq!(out, "7 4.5 12x f\n15\nTypeError\n11\n");
+}
