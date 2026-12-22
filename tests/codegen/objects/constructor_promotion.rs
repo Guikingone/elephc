@@ -261,7 +261,7 @@ echo ":", $c->value;
 /// from a copied value that merely happened to survive the constructor frame.
 #[test]
 fn test_dynamic_new_binds_a_by_ref_promoted_property_to_the_caller_variable() {
-    let out = compile_and_run(
+    let out = compile_and_run_with_heap_debug(
         r#"<?php
 class Box {
     public function __construct(public int &$value = 1) {}
@@ -275,8 +275,9 @@ $dynamic->value = 7;
 echo $shared, ":", $eager->value;
 "#,
     );
+    assert!(out.success, "program failed: {}", out.stderr);
     assert_eq!(
-        out, "42:42:7:1",
+        out.stdout, "42:42:7:1",
         "the promoted property must read AND write the caller's value through a cell that \
          outlived the constructor call, as php does"
     );
@@ -286,7 +287,7 @@ echo $shared, ":", $eager->value;
 /// promoted property aliases the caller's typed local for the object's whole life.
 #[test]
 fn test_dynamic_new_in_a_function_binds_a_local_to_a_by_ref_promoted_property() {
-    let out = compile_and_run(
+    let out = compile_and_run_with_heap_debug(
         r#"<?php
 class Held { public function __construct(public int &$value = 1) {} }
 function run(string $held) {
@@ -300,7 +301,55 @@ function run(string $held) {
 run($argc > 9 ? "Other" : "Held");
 "#,
     );
-    assert_eq!(out, "7:9\n");
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "7:9\n");
+}
+
+/// `new $c($var)` into an untyped by-reference promoted parameter: the property and the caller's
+/// local stay one value and the heap stays consistent. Passing the local through the argument
+/// container printed the right text while releasing a cell twice. The unused classes are part of
+/// the case: they decide how the site is lowered.
+#[test]
+fn test_dynamic_new_by_ref_promoted_local_keeps_the_heap_consistent() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class Prom { public function __construct(public int &$value) {} }
+class PromU { public function __construct(public &$value) {} }
+class PromA { public function __construct(private array &$list) {} function add($v) { $this->list[] = $v; } }
+class Keep { public $r; public function __construct(&$x) { $this->r = &$x; $x = 'ctor'; } }
+class Typed { public function __construct(int &$x, string $s = 'd') { $x += 5; echo "[$s]"; } }
+class Arr { public function __construct(array &$x) { $x[] = 'added'; } }
+class Val { public $v; public function __construct($x) { $this->v = $x; $x = 'lost'; } }
+class Child extends Prom {} class Fwd { public $i; public function __construct($c, &$x) { $this->i = new $c($x); } }
+class Vari { public function __construct(&...$xs) { foreach ($xs as &$x) $x .= '!'; } }
+function pick(string ...$c) { return $c[count($c) - 1]; }
+$c = pick('PromU'); $u = 'a'; $o = new $c($u); $u = 'b'; echo $o->value, ' '; $o->value = [1]; echo json_encode($u), "\n";
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "b [1]\n");
+}
+
+/// The same for a by-reference array parameter promoted to a property.
+#[test]
+fn test_dynamic_new_by_ref_array_local_keeps_the_heap_consistent() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class Prom { public function __construct(public int &$value) {} }
+class PromU { public function __construct(public &$value) {} }
+class PromA { public function __construct(private array &$list) {} function add($v) { $this->list[] = $v; } }
+class Keep { public $r; public function __construct(&$x) { $this->r = &$x; $x = 'ctor'; } }
+class Typed { public function __construct(int &$x, string $s = 'd') { $x += 5; echo "[$s]"; } }
+class Arr { public function __construct(array &$x) { $x[] = 'added'; } }
+class Val { public $v; public function __construct($x) { $this->v = $x; $x = 'lost'; } }
+class Child extends Prom {} class Fwd { public $i; public function __construct($c, &$x) { $this->i = new $c($x); } }
+class Vari { public function __construct(&...$xs) { foreach ($xs as &$x) $x .= '!'; } }
+function pick(string ...$c) { return $c[count($c) - 1]; }
+$c = pick('PromA'); $l = [1]; $o = new $c($l); $o->add(2); $l[] = 3; $o->add(4); echo json_encode($l), "\n";
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(out.stdout, "[1,2,3,4]\n");
 }
 
 /// THE DYNAMIC-NEW CELL-LIFETIME PIN. `new $cls($holder->n)` passes a PROPERTY, not a local,

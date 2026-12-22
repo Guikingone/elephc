@@ -1189,27 +1189,27 @@ fn lower_new_dynamic_generic_mode(
 }
 
 /// Whether any class of the program declares a constructor parameter that a `new $c(...)` site
-/// would bind by reference in a way the argument container cannot carry: an argument at a position
-/// some constructor takes by reference. Such a site keeps the positional form, whose per-class
-/// arms pass the argument's own storage. An element or a property always needs it. A plain
-/// variable is carried by the container as a reference marker, which the invoker binds or reads by
-/// value per the selected constructor, except for a by-reference PROMOTED parameter: the object
-/// keeps that reference for its whole life, so the variable's own cell has to be bound.
+/// would bind by reference: an argument at a position some constructor takes by reference, spelled
+/// as something a reference can bind (a variable, an element, a property). Such a site keeps the
+/// positional form, whose per-class arms pass the argument's own storage; every other site can
+/// hand its arguments to the table-driven tail by value.
 fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_>, args: &[Expr]) -> bool {
-    // (position, is a plain variable) of each argument a reference can bind.
-    let bindable: Vec<(usize, bool)> = args
+    let bindable: Vec<usize> = args
         .iter()
         .enumerate()
-        .filter_map(|(index, arg)| match arg.kind {
-            ExprKind::Variable(_) => Some((index, true)),
-            ExprKind::ArrayAccess { .. }
-            | ExprKind::PropertyAccess { .. }
-            | ExprKind::DynamicPropertyAccess { .. }
-            | ExprKind::NullsafePropertyAccess { .. }
-            | ExprKind::StaticPropertyAccess { .. }
-            | ExprKind::DynamicStaticPropertyAccess { .. } => Some((index, false)),
-            _ => None,
+        .filter(|(_, arg)| {
+            matches!(
+                arg.kind,
+                ExprKind::Variable(_)
+                    | ExprKind::ArrayAccess { .. }
+                    | ExprKind::PropertyAccess { .. }
+                    | ExprKind::DynamicPropertyAccess { .. }
+                    | ExprKind::NullsafePropertyAccess { .. }
+                    | ExprKind::StaticPropertyAccess { .. }
+                    | ExprKind::DynamicStaticPropertyAccess { .. }
+            )
         })
+        .map(|(index, _)| index)
         .collect();
     if bindable.is_empty() {
         return false;
@@ -1217,17 +1217,10 @@ fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_
     let key = php_symbol_key("__construct");
     ctx.classes.values().any(|class| {
         class.methods.get(&key).is_some_and(|constructor| {
-            bindable.iter().any(|&(index, variable)| {
-                let by_reference = constructor.ref_params.get(index).copied().unwrap_or_else(|| {
+            bindable.iter().any(|&index| {
+                constructor.ref_params.get(index).copied().unwrap_or_else(|| {
                     constructor.variadic.is_some() && constructor.ref_params.last().copied().unwrap_or(false)
-                });
-                by_reference
-                    && (!variable
-                        || class
-                            .constructor_param_to_prop
-                            .get(index)
-                            .and_then(Option::as_ref)
-                            .is_some_and(|property| class.reference_properties.contains(property)))
+                })
             })
         })
     })
