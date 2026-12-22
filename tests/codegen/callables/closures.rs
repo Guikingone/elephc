@@ -4206,3 +4206,16 @@ function u() { return count($GLOBALS['s']); } echo u(), "\n";
     assert_eq!(out.stdout, "23\n34\n4\n12\n12\n56\n12\n11\n2\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// borrowed load freed the value the global still holds. Expected output is `php -n` 8.5's.
+#[test]
+fn test_string_argument_guard_keeps_a_global_alive() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function peek() { global $r; return strlen($r); }
+function f(): mixed { return str_repeat("x", 3); }
+$r = f();
+echo strlen($r), $r, "|", peek(), $r, "\n";
+"#);
+    assert_eq!(out.stdout, "3xxx|3xxx\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

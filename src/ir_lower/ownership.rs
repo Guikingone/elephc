@@ -153,6 +153,11 @@ pub(crate) fn release_marked_normalized_cast_copies(
 
 /// Emits a type-gated release; the backend filters the value's ownership state.
 pub(crate) fn release_if_owned(ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, span: Option<Span>) {
+    // A `global` load lends the symbol's own payload whatever view it takes of it; only
+    // `store_global` and `unset` retire that reference.
+    if ctx.builder.value_defining_op(value.value) == Some(Op::LoadGlobal) {
+        return;
+    }
     let php_type = ctx.builder.value_php_type(value.value);
     if Ownership::php_type_needs_lifetime_tracking(&php_type)
         && !matches!(php_type, crate::types::PhpType::Void)

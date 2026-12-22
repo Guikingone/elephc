@@ -685,11 +685,6 @@ pub(super) fn lower_closure_with_context(
     // unbox. Retire that view after the descriptor retains it. Ownership finalization prunes
     // borrowed-load releases, and explicit releases prevent ClosureNew from stealing a view.
     for view in by_value_capture_views {
-        // A `global` load lends the global's own box: releasing it freed the value the global
-        // still holds (`$g = function () use ($z) {}; echo $GLOBALS['z'];` read freed memory).
-        if ctx.builder.value_defining_op(view.value) == Some(Op::LoadGlobal) {
-            continue;
-        }
         crate::ir_lower::ownership::release_if_owned(ctx, view, Some(expr.span));
     }
     if let Some(capture) = self_ref_callable_capture {
