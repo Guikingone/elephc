@@ -118,3 +118,6 @@ mod laravel_language_gaps;
 mod review_fixes;
 #[path = "regressions/symfony_backend_refusals.rs"]
 mod symfony_backend_refusals;
+
+#[path = "regressions/included_file_errors.rs"]
+mod included_file_errors;
