@@ -89,12 +89,25 @@ fn run_elephc(dir: &Path, entry: &str, extra: &[&str]) -> String {
     stderr
 }
 
+/// Installs the managed native packages the project's `elephc.toml` declares.
+fn install_native_packages(dir: &Path) {
+    let output = Command::new(elephc_bin()).args(["native", "install"])
+        .env("XDG_CACHE_HOME", dir.join("cache-root"))
+        .current_dir(dir)
+        .output()
+        .expect("failed to spawn elephc");
+    assert!(output.status.success(), "native install failed:\n{}", String::from_utf8_lossy(&output.stderr));
+}
+
 /// Compiles a multi-file project and runs the resulting executable, returning `(stdout, stderr)`.
 ///
 /// The entry must be a top-level `<stem>.php`, so the executable lands at `<dir>/<stem>`.
 fn compile_and_run_project(prefix: &str, files: &[(&str, &str)], entry: &str) -> (String, String) {
     let dir = make_test_dir(prefix);
     write_project(&dir, files);
+    if files.iter().any(|(name, _)| *name == "elephc.toml") {
+        install_native_packages(&dir);
+    }
     run_elephc(&dir, entry, &[]);
 
     let stem = entry.strip_suffix(".php").expect("entry must end in .php");
@@ -252,10 +265,12 @@ echo 'autoloaded:', $exporter->render(), "\n";
 
 /// Verifies an autoloaded class may read `error_get_last()` from its own shutdown function.
 ///
-/// php 8.5.10 on the same source (with `src/Guard.php` `require`d rather than autoloaded,
-/// which changes nothing it prints) reports, with diagnostics on stderr:
+/// php 8.5.10 (`php -n`, `display_errors` on standard output) on the same source (with
+/// `src/Guard.php` `require`d rather than autoloaded, which changes nothing it prints) reports:
 ///
 /// ```text
+///
+/// Warning: from-autoloaded in .../src/Guard.php on line 9
 /// body
 /// last=from-autoloaded
 /// cleared=null
@@ -276,7 +291,12 @@ fn an_autoloaded_shutdown_function_reads_the_last_error() {
         "main.php",
     );
 
-    assert_eq!(stdout, "body\nlast=from-autoloaded\ncleared=null\n");
+    let (warning, rest) = stdout.split_once("body\n").expect("the top level runs");
+    assert!(
+        warning.starts_with("\nWarning: from-autoloaded in ") && warning.ends_with("Guard.php on line 9\n"),
+        "{stdout}"
+    );
+    assert_eq!(rest, "last=from-autoloaded\ncleared=null\n");
 }
 
 /// THE REGRESSION. The entry names nothing; the class the autoloader brings in names everything.
@@ -546,6 +566,8 @@ fn an_autoloaded_class_gates_the_classic_dom_prelude() {
         "compatgate_dom",
         &[
             ("module.json", MANIFEST),
+            // DOM links the managed libxml2 package, which a project declares.
+            ("elephc.toml", "[native]\nschema = 1\n\n[native.dependencies]\nlibxml2 = \"2.15.3\"\n"),
             ("src/Describer.php", DESCRIBER_USING_DOM),
             ("main.php", ENTRY_DESCRIBER),
         ],
