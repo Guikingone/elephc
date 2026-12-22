@@ -65,8 +65,9 @@ pub(crate) const HEAP_CONSOLIDATE_LIST_ALL: u64 = 1;
 /// before still does not fit, and counting it would retry forever.
 ///
 /// `__rt_heap_bins_clear` empties every bin for the `--web` arena reset that discards the whole
-/// heap at once. It walks each chain to clear the blocks' bin marks, so the next request's guarded
-/// frees do not mistake a reused granule for a binned block and fall back to scanning.
+/// heap at once. Only `--heap-debug` reads bin marks, so only then does it walk each chain to
+/// clear them (else the next request's guarded frees would fall back to scanning); without it
+/// the call zeroes the bin table and costs the same however many blocks the request parked.
 ///
 /// Both helpers keep `_heap_bin_marks` in step: a block leaving a bin loses its mark, a run parked
 /// back in a bin gains one.
@@ -220,6 +221,17 @@ pub fn emit_heap_consolidate(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: heap_bins_clear ---");
     emitter.label_global("__rt_heap_bins_clear");
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x11", "_heap_debug_enabled");
+    emitter.instruction("ldr x11, [x11]");                                      // load the heap-debug flag, the only reader of bin marks
+    emitter.instruction("cbnz x11, __rt_heap_bins_clear_marked");               // heap-debug retires every parked block's mark too
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_small_bins");
+    emitter.instruction(&format!("add x10, x9, #{}", HEAP_BIN_TABLE_BYTES));    // x10 = end of the bin-head table
+    emitter.label("__rt_heap_bins_clear_heads");
+    emitter.instruction("stp xzr, xzr, [x9], #16");                             // empty two bins and advance
+    emitter.instruction("cmp x9, x10");                                         // have all bins been emptied?
+    emitter.instruction("b.lo __rt_heap_bins_clear_heads");                     // no: empty the next pair
+    emitter.instruction("ret");                                                 // no chain walk: nothing reads the stale marks
+    emitter.label("__rt_heap_bins_clear_marked");
     crate::codegen_support::abi::emit_symbol_address(emitter, "x11", "_heap_buf");
     crate::codegen_support::abi::emit_symbol_address(emitter, "x12", "_heap_max");
     emitter.instruction("ldr x12, [x12]");                                      // load the heap capacity
@@ -409,6 +421,20 @@ fn emit_heap_consolidate_x86_64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: heap_bins_clear ---");
     emitter.label_global("__rt_heap_bins_clear");
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_debug_enabled");
+    emitter.instruction("cmp QWORD PTR [r11], 0");                              // is heap-debug, the only reader of bin marks, on?
+    emitter.instruction("jne __rt_heap_bins_clear_marked");                     // it retires every parked block's mark too
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r9", "_heap_small_bins");
+    emitter.instruction(&format!("lea r10, [r9 + {}]", HEAP_BIN_TABLE_BYTES));  // r10 = end of the bin-head table
+    emitter.instruction("xor eax, eax");                                        // the empty bin head
+    emitter.label("__rt_heap_bins_clear_heads");
+    emitter.instruction("mov QWORD PTR [r9], rax");                             // empty one bin
+    emitter.instruction("mov QWORD PTR [r9 + 8], rax");                         // and its neighbour
+    emitter.instruction("add r9, 16");                                          // advance to the next pair
+    emitter.instruction("cmp r9, r10");                                         // have all bins been emptied?
+    emitter.instruction("jb __rt_heap_bins_clear_heads");                       // no: empty the next pair
+    emitter.instruction("ret");                                                 // no chain walk: nothing reads the stale marks
+    emitter.label("__rt_heap_bins_clear_marked");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r11", "_heap_buf");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r8", "_heap_max");
     emitter.instruction("mov r8, QWORD PTR [r8]");                              // load the heap capacity
