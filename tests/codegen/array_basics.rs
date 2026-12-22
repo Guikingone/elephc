@@ -3369,3 +3369,41 @@ j($argc);
     );
     assert_eq!(out, "b,a,c,3Cb-a-c\nabc\n5[9,4,8,12,4]\n");
 }
+
+/// A write through an array element bound to a local by reference retypes the cell without the
+/// local's flow type knowing, so later reads must dispatch on what the cell holds.
+#[test]
+fn test_reads_after_an_array_element_alias_write_follow_php() {
+    let out = compile_and_run(
+        r#"<?php
+class AliasedCell { public int $n = 4; }
+function touchCell(&$x): void {}
+function aliasedString(): void {
+    $s = "lit";
+    $arr = [&$s];
+    $arr[0] = 9;
+    echo $s, "|", gettype($s), "\n";
+    touchCell($s);
+}
+function aliasedObject(): void {
+    $o = new AliasedCell;
+    $arr = [&$o];
+    $arr[0] = 3;
+    echo gettype($o), "|", $o, "\n";
+    touchCell($o);
+}
+function keepIterable(iterable $i): iterable { return $i; }
+function aliasedIterable(): void {
+    $items = keepIterable([1, 2]);
+    $arr = [&$items];
+    $arr[0] = "gone";
+    var_dump($items);
+    touchCell($items);
+}
+aliasedString();
+aliasedObject();
+aliasedIterable();
+"#,
+    );
+    assert_eq!(out, "9|integer\ninteger|3\nstring(4) \"gone\"\n");
+}
