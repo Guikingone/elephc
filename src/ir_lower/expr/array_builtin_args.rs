@@ -371,23 +371,32 @@ pub(super) fn guard_mixed_string_builtin_args(
     }
 }
 
-/// Throws php's `TypeError` for an object that has no string conversion reaching a builtin
-/// `string` parameter (`strlen(new Plain)`), instead of the compile-time refusal the checker
-/// used to raise. Only a repeatable-read argument of a known class is judged, so nothing is
-/// evaluated twice; the code after the throw lowers into an unreachable block.
-pub(super) fn guard_object_without_string_conversion(
-    ctx: &mut LoweringContext<'_, '_>, name: &str, args: &[Expr], span: Span,
-) {
-    if span.line == 0 || args.is_empty() || crate::types::call_args::has_named_args(args)
+/// Lets the RUNTIME class decide what an object reaching a builtin `string` parameter does.
+///
+/// A static class without `__toString` says nothing about the value, which may be a subclass or
+/// implementation that has one. Such an argument is rewritten to
+/// `$a instanceof Stringable ? (string) $a : throw new TypeError(…get_debug_type($a)…)`, so a
+/// stringable object converts and any other raises php's `TypeError` naming its own class. Only
+/// repeatable-read arguments are rewritten, so reading one again changes nothing. Returns the
+/// lowered call when an argument was rewritten, `None` (nothing emitted) otherwise.
+pub(super) fn lower_object_string_arg(
+    ctx: &mut LoweringContext<'_, '_>, name: &Name, args: &[Expr], expr: &Expr,
+) -> Option<LoweredValue> {
+    if expr.span.line == 0 || args.is_empty() || crate::types::call_args::has_named_args(args)
         || args.iter().any(is_spread_arg)
     {
-        return;
+        return None;
     }
-    let canonical = php_symbol_key(name.trim_start_matches('\\'));
+    let canonical = php_symbol_key(name.as_str().trim_start_matches('\\'));
     if ctx.functions.contains_key(canonical.as_str()) {
-        return;
+        return None;
     }
-    let Some(def) = elephc_builtin_contract::lookup(&canonical) else { return };
+    let def = elephc_builtin_contract::lookup(&canonical)?;
+    if !args.iter().all(|arg| is_repeatable_read(ctx, arg)) {
+        return None;
+    }
+    let mut rewritten = args.to_vec();
+    let mut changed = false;
     for (index, arg) in args.iter().enumerate() {
         let Some(param) = def.params.get(index) else { break };
         if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
@@ -396,27 +405,50 @@ pub(super) fn guard_object_without_string_conversion(
         let Some(PhpType::Object(class_name)) =
             ref_place_args::static_place_type(ctx, arg).map(|ty| ty.codegen_repr())
         else { continue };
-        let class_name = class_name.trim_start_matches('\\').to_string();
-        let stringable = !class_name.is_empty() && ctx.classes.get(class_name.as_str()).is_none_or(|info| {
+        let class_name = class_name.trim_start_matches('\\');
+        // `object` (empty name) and a class that is itself stringable keep the direct conversion.
+        let stringable = class_name.is_empty() || ctx.classes.get(class_name).is_some_and(|info| {
             info.methods.contains_key(&php_symbol_key("__toString"))
                 || info.interfaces.iter().any(|interface| interface.eq_ignore_ascii_case("Stringable"))
         });
-        if stringable || !args.iter().all(|other| is_repeatable_read(ctx, other)) { continue; }
-        let exception = super::lower_expr(ctx, &Expr::new(
-            ExprKind::NewObject {
-                class_name: Name::unqualified("TypeError"),
-                args: vec![Expr::new(ExprKind::StringLiteral(format!(
-                    "{}(): Argument #{} (${}) must be of type string, {} given",
-                    def.name, index + 1, param.name, class_name,
-                )), span)],
-            },
-            span,
-        ));
-        ctx.builder.terminate(Terminator::Throw { value: exception.value });
-        let after = ctx.builder.create_named_block("string.arg.object.unreachable", Vec::new());
-        ctx.builder.position_at_end(after);
-        return;
+        if stringable { continue; }
+        rewritten[index] = runtime_class_string_conversion(arg, def.name, index, param.name);
+        changed = true;
     }
+    changed.then(|| super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr))
+}
+
+/// Builds the conversion-or-`TypeError` expression `lower_object_string_arg` puts in place of
+/// `arg`, the argument for parameter `index` (`$parameter`) of builtin `function`.
+fn runtime_class_string_conversion(arg: &Expr, function: &str, index: usize, parameter: &str) -> Expr {
+    let span = arg.span;
+    let at = |kind| Expr::new(kind, span);
+    let text = |value: String| at(ExprKind::StringLiteral(value));
+    let concat = |left, right| at(ExprKind::BinaryOp {
+        left: Box::new(left), op: BinOp::Concat, right: Box::new(right),
+    });
+    let debug_type = at(ExprKind::FunctionCall {
+        name: Name::unqualified("get_debug_type"), args: vec![arg.clone()],
+    });
+    let message = concat(
+        concat(
+            text(format!(
+                "{function}(): Argument #{} (${parameter}) must be of type string, ",
+                index + 1,
+            )),
+            debug_type,
+        ),
+        text(" given".to_string()),
+    );
+    let error = at(ExprKind::NewObject { class_name: Name::unqualified("TypeError"), args: vec![message] });
+    at(ExprKind::Ternary {
+        condition: Box::new(at(ExprKind::InstanceOf {
+            value: Box::new(arg.clone()),
+            target: InstanceOfTarget::Name(Name::unqualified("Stringable")),
+        })),
+        then_expr: Box::new(at(ExprKind::Cast { target: CastType::String, expr: Box::new(arg.clone()) })),
+        else_expr: Box::new(at(ExprKind::Throw(Box::new(error)))),
+    })
 }
 
 /// Reports source-located storage incompatibility when boxed parameters reach a typed hash push.

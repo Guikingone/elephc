@@ -396,6 +396,46 @@ echo "\n";
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
+/// The runtime class decides whether an object converts to a builtin `string` parameter: a subclass
+/// or implementation with `__toString` converts although the static type has none, and any other
+/// object raises php's `TypeError` under its own class name.
+#[test]
+fn test_object_string_argument_follows_the_runtime_class() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class Plain {} class Sub extends Plain { public function __toString(): string { return "hello"; } } class Other extends Plain {}
+class Box { public function __construct(public Plain $p) {} }
+interface Named {} class N implements Named { public function __toString(): string { return "nn"; } } class M implements Named {}
+function len(Plain $p): int { return strlen($p); }
+function ilen(Named $p): int { return strlen($p); }
+function both(Plain $a, Plain $b): string { return str_repeat($a, 2) . (str_contains($a, $b) ? "y" : "n"); }
+function up(Box $b): string { return strtoupper($b->p); }
+for ($i = 0; $i < 3; $i++) {
+    echo len(new Sub), ilen(new N), up(new Box(new Sub)), both(new Sub, new Sub), "\n";
+    try { len(new Other); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { len(new Plain); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { ilen(new M); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { up(new Box(new Other)); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { both(new Sub, new Other); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    let error = |function: &str, position: &str, class: &str| format!(
+        "{function}(): Argument {position} must be of type string, {class} given\n"
+    );
+    let pass = [
+        "52HELLOhellohelloy\n".to_string(),
+        error("strlen", "#1 ($string)", "Other"),
+        error("strlen", "#1 ($string)", "Plain"),
+        error("strlen", "#1 ($string)", "M"),
+        error("strtoupper", "#1 ($string)", "Other"),
+        error("str_contains", "#2 ($needle)", "Other"),
+    ]
+    .concat();
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, pass.repeat(3));
+}
+
 /// Method and static-method results, and an object without a string conversion, reaching a builtin
 /// `string` parameter follow php: null deprecation, array `TypeError`, object `TypeError` (not a
 /// compile error), while a `Stringable` object still converts (php -n output, clean heap).
