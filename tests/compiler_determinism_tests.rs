@@ -271,16 +271,31 @@ fn deferred_class_file_cold_and_warm_memo_emit_identical_assembly() {
         "<?php\nnamespace App;\nclass Adapter {\n    private int $n = 5;\n    public function run(): int { $this->n[] = 3; return 1; }\n}\n",
     )
     .expect("failed to write the refused class");
+    // A class over a parent no file declares (framework-bundle's `KernelBrowser`): its file gets a
+    // unit that fails like php's load, which must sit at the same place whether a check round or
+    // the memo found the refusal.
+    fs::write(dir.join("src/Browser.php"), "<?php\nclass Browser extends AbstractMissing {}\n")
+        .expect("failed to write the class over a missing parent");
+    fs::write(
+        dir.join("src/Crawler.php"),
+        "<?php\nclass Crawler extends Browser { public function x(): int { return 1; } }\n",
+    )
+    .expect("failed to write its subclass");
     let php_path = dir.join("main.php");
     fs::write(
         &php_path,
         r#"<?php
-spl_autoload_register(function (string $c): void { $f = __DIR__ . '/src/' . substr($c, 4) . '.php'; if (is_file($f)) { require $f; } });
-$known = [App\Adapter::class => 'adapter'];
+spl_autoload_register(function (string $class): void {
+    $file = __DIR__ . "/src/" . $class . ".php";
+    if (is_file($file)) { require $file; }
+});
+spl_autoload_register(function (string $c): void { $f = __DIR__ . '/src/' . substr($c, 4) . '.php'; if (str_starts_with($c, 'App\\') && is_file($f)) { require $f; } });
+function never(): string { return (new Crawler())->x() . ''; }
 function fmt(string $s, int ...$n): string { return sprintf($s, ...$n); }
 $d = new DateTimeImmutable('2020-01-02 03:04:05', new DateTimeZone('UTC'));
 echo $d->format('Y-m-d'), "|", $d->modify('+1 day')->format('D'), "|", fmt("%d-%d", 1, 2), "|";
-echo implode(",", array_map(fn($x) => str_repeat("ab", $x), [1, 2])), "|", count($known), "\n";
+echo class_exists(App\Adapter::class) ? "y" : "n", "\n";
+if ($argc > 5) { echo never(); }
 "#,
     )
     .expect("failed to write main.php");
