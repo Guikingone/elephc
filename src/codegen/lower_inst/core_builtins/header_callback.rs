@@ -9,7 +9,7 @@
 //! - The slot takes its own owners, like the shutdown queue: a retained descriptor and a boxed
 //!   copy of the (empty) argument container. The scope word names no class, as php-src's SAPI
 //!   calls the callback from the engine; the descriptor was already resolved at the
-//!   registration site, so a private method callable there still runs (php warns and skips it).
+//!   registration site, so a private method callable there still runs, as php 8.5 does.
 //! - A later registration replaces the earlier callback inside `__rt_header_callback_register`.
 //! - php-src's `header_register_callback()` always returns `true` for a valid callback.
 
