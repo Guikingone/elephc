@@ -464,21 +464,32 @@ fn open_basedir_guard(constructor: bool, roots: &str) -> Stmt {
     s_if(condition, body, vec![], Some(vec![confine]))
 }
 
-/// Emits one PHP warning, escaping its text when the binary renders diagnostics as HTML.
+/// Emits one PHP warning, escaping its text while `html_errors` is on as `php_verror` does.
 pub(super) fn warning(message: Expr) -> Stmt {
-    let message = if crate::codegen_support::html_errors_enabled() {
-        // `htmlspecialchars` with ENT_SUBSTITUTE replaces invalid UTF-8 with U+FFFD.
-        // elephc's byte-preserving helper does not validate, so do that first.
-        let checked = e_ternary(
-            e_binop(e_call("preg_match", vec![e_str("//u"), message.clone()]), BinOp::StrictEq, e_int(1)),
-            message.clone(),
-            e_call("preg_replace", vec![e_str("/[\\x80-\\xff]/"), e_str("\u{FFFD}"), message]),
-        );
-        e_call("htmlspecialchars", vec![checked])
-    } else {
-        message
-    };
-    s_expr(e_call("__elephc_builtin_warning", vec![message]))
+    let emit = |message: Expr| s_expr(e_call("__elephc_builtin_warning", vec![message]));
+    // `htmlspecialchars` with ENT_SUBSTITUTE replaces invalid UTF-8 with U+FFFD.
+    // elephc's byte-preserving helper does not validate, so do that first.
+    // The check needs PCRE2, so only builds that start in HTML (web) carry it.
+    let checked = if !crate::codegen_support::html_errors_enabled() {
+        message.clone()
+    } else { e_ternary(
+        e_binop(e_call("preg_match", vec![e_str("//u"), message.clone()]), BinOp::StrictEq, e_int(1)),
+        message.clone(),
+        e_call("preg_replace", vec![e_str("/[\\x80-\\xff]/"), e_str("\u{FFFD}"), message.clone()]),
+    ) };
+    // `zend_ini_parse_bool`: "on", "yes", "true" or a nonzero number.
+    let text = || e_call("strtolower", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("html_errors")]))]);
+    let html = e_binop(
+        e_call("in_array", vec![text(), e_array(vec![e_str("on"), e_str("yes"), e_str("true")]), e_bool(true)]),
+        BinOp::Or,
+        e_binop(e_cast(CastType::Int, text()), BinOp::StrictNotEq, e_int(0)),
+    );
+    s_if(
+        html,
+        vec![emit(e_call("htmlspecialchars", vec![checked]))],
+        vec![],
+        Some(vec![emit(message)]),
+    )
 }
 
 /// Rejects a magic database name longer than PHP's platform path limit.
