@@ -319,7 +319,11 @@ fn test_literal_eval_redeclaration_is_fatal_when_it_runs() {
     for (source, message) in [
         (
             "<?php\nfunction twice(): int { return 1; }\necho \"a\\n\";\neval('function twice(): int { return 2; }');\necho \"no\";\n",
-            "Fatal error: Cannot redeclare function twice()",
+            "Fatal error: Cannot redeclare function twice() (previously declared in ",
+        ),
+        (
+            "<?php\nclass Twin {}\necho \"a\\n\";\neval('class Twin {}');\necho \"no\";\n",
+            "Fatal error: Cannot redeclare class Twin (previously declared in ",
         ),
         (
             "<?php\n\necho \"a\\n\";\neval('class SplStack {}');\necho \"no\";\n",

@@ -244,6 +244,7 @@ pub mod system;
 pub mod time;
 pub mod trigger_error;
 pub mod unregister_tick_function;
+pub mod __elephc_compile_fatal;
 pub mod __elephc_internal_warning;
 pub mod unserialize;
 pub mod user_error;

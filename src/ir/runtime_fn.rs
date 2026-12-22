@@ -628,6 +628,8 @@ pub enum RuntimeFnId {
     CurlSetoptUnsupportedWarning,
     /// Internal: raises one php-level `E_WARNING` through the diagnostic channel, for preludes.
     ElephcInternalWarning,
+    /// Internal: displays one uncatchable fatal diagnostic and exits with status 255.
+    ElephcCompileFatal,
     /// Reads a `long`-typed `CURLINFO_*` field from an easy handle's most recent transfer
     /// (`CURLINFO_HTTP_CODE` only, for `curl_getinfo()`).
     CurlEasyGetinfoLong,
@@ -3913,6 +3915,7 @@ impl RuntimeFnId {
                 // storage for the caller to keep an argument temporary alive for.
                 | RuntimeFnId::CurlSetoptUnsupportedWarning
                 | RuntimeFnId::ElephcInternalWarning
+                | RuntimeFnId::ElephcCompileFatal
                 | RuntimeFnId::CurlMultiSetoptUnsupportedWarning
                 // Every multi operation below hands back a raw machine integer — a
                 // `CURLMcode`, a ready-descriptor count, a packed (running, code) pair, or
@@ -4887,6 +4890,7 @@ impl RuntimeFnId {
                 "__elephc_curl_multi_setopt_unsupported_warning"
             }
             RuntimeFnId::ElephcInternalWarning => "__elephc_internal_warning",
+            RuntimeFnId::ElephcCompileFatal => "__elephc_compile_fatal",
             RuntimeFnId::CurlSetoptUnsupportedWarning => {
                 "__elephc_curl_setopt_unsupported_warning"
             }

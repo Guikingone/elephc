@@ -35,6 +35,29 @@ pub(crate) fn emit_static_diag_warning(ctx: &mut FunctionContext<'_>, message: &
     abi::emit_call_label(ctx.emitter, "__rt_diag_warning");
 }
 
+/// Displays the message as an uncatchable fatal and ends the process with status 255.
+pub(crate) fn lower_elephc_compile_fatal(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    let message = super::super::expect_operand(inst, 0)?;
+    ctx.load_value_to_result(message)?;
+    let (text_ptr, text_len) = abi::string_result_regs(ctx.emitter);
+    let target = ctx.emitter.target;
+    // The pointer moves first: no target's string result registers overlap it in the other order.
+    let pointer = abi::int_arg_reg_name(target, 0);
+    let length = abi::int_arg_reg_name(target, 1);
+    if pointer != text_ptr {
+        ctx.emitter.instruction(&format!("mov {}, {}", pointer, text_ptr));     // the fatal writer's message pointer
+    }
+    if length != text_len {
+        ctx.emitter.instruction(&format!("mov {}, {}", length, text_len));      // and its byte length
+    }
+    abi::emit_fatal_write_call(ctx.emitter, abi::FatalPiece::Whole);
+    abi::emit_exit(ctx.emitter, 255);
+    Ok(())
+}
+
 /// Loads the message into the diagnostic fragment registers and raises it.
 pub(crate) fn lower_elephc_internal_warning(
     ctx: &mut FunctionContext<'_>,

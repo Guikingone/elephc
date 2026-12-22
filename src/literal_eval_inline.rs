@@ -36,6 +36,7 @@ use crate::parser::ast::{BinOp, Expr, ExprKind, MagicConstant, Program, Stmt, St
 use crate::span::Span;
 
 mod hoist;
+mod redeclare;
 
 /// Source identity of every inlined fragment: a diagnostic whose span carries one of these was
 /// raised by the fragment itself, not by the program around it.
@@ -57,11 +58,11 @@ pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileE
         return false;
     }
     let mut replacements: Vec<(Span, &'static str, String)> = Vec::new();
+    let mut fatals: Vec<(Span, String)> = Vec::new();
     for diagnostic in error.flatten() {
-        // A redeclared builtin class is reported without a position: it is the fragment's own
-        // declaration of that name.
-        if let Some((name, span)) = redeclared_builtin_class(program, &ids, &diagnostic.message) {
-            replacements.push((span, "\\CompileError", format!("Cannot redeclare class {name}")));
+        // php's redeclaration is a compile fatal of the fragment, which no `catch` sees.
+        if let Some(fatal) = redeclare::fatal_for(program, &ids, &diagnostic.message) {
+            fatals.push(fatal);
             continue;
         }
         let id = diagnostic.span.source_id();
@@ -93,6 +94,9 @@ pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileE
         replacements.push((span, class, message));
     }
     let mut replaced = false;
+    for (span, message) in fatals {
+        replaced |= redeclare::replace_with_fatal(program, span, &message);
+    }
     for (span, class, message) in replacements {
         crate::parser::ast::visit::walk_nodes_mut(program, &mut |node| {
             if let crate::parser::ast::visit::NodeMut::Stmt(stmt) = node {
@@ -113,10 +117,6 @@ pub fn contain_in_program(program: &mut Program, error: &crate::errors::CompileE
 /// fragment runs: its class and message. `given` is the argument count of the failing call, which
 /// an arity diagnostic words (`strlen() expects exactly 1 argument, 0 given`).
 fn php_exception_for(message: &str, given: usize) -> Option<(&'static str, String)> {
-    // php's compile fatal; an uncaught `CompileError` prints the same report.
-    if let Some(function) = message.strip_prefix("Duplicate function declaration: ") {
-        return Some(("\\CompileError", format!("Cannot redeclare function {function}()")));
-    }
     if let Some(class) = message.strip_prefix("Undefined class: ") {
         return Some(("\\Error", format!("Class \"{}\" not found", class.trim_start_matches('\\'))));
     }
@@ -144,27 +144,6 @@ fn php_exception_for(message: &str, given: usize) -> Option<(&'static str, Strin
     // Every other diagnostic is an elephc refusal of a program php may run fine: it stays a
     // build error rather than becoming a throw that changes what the program does.
     None
-}
-
-/// The builtin class a diagnostic says is declared again, with the position of the fragment
-/// statement declaring it.
-fn redeclared_builtin_class(program: &Program, ids: &[u32], message: &str) -> Option<(String, Span)> {
-    let name = message
-        .strip_prefix("Cannot redeclare built-in SPL class: ")
-        .or_else(|| message.strip_prefix("Cannot redeclare built-in class: "))?;
-    let mut found = None;
-    crate::parser::ast::visit::walk_nodes(program, &mut |node| {
-        if let crate::parser::ast::visit::Node::Stmt(stmt) = node {
-            if let StmtKind::ClassDecl { name: declared, .. } = &stmt.kind {
-                if ids.contains(&stmt.span.source_id())
-                    && declared.trim_start_matches('\\').eq_ignore_ascii_case(name)
-                {
-                    found = Some((name.to_string(), stmt.span));
-                }
-            }
-        }
-    });
-    found
 }
 
 /// The statement that throws `class(message)` where an eval that cannot run stood.
