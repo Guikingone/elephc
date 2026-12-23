@@ -354,6 +354,7 @@ pub(crate) fn compile_source_expect_backend_error(source: &str) -> String {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
     // The refusal belongs to the interpreter-linked build: a build without the interpreter compiles the same shape
     // to a runtime Error (`lower_unset_builtin`), so the default no-interpreter pass would never
@@ -1285,6 +1286,7 @@ pub(crate) fn compile_harness_expect_failure(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1313,6 +1315,7 @@ pub(crate) fn compile_harness_and_run(source: &str, heap_size: usize, harness: &
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1344,6 +1347,7 @@ pub(crate) fn compile_harness_and_run_with_heap_debug(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1372,6 +1376,7 @@ pub(crate) fn compile_and_run_with_gc_stats(source: &str) -> ProgramOutput {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1399,6 +1404,7 @@ pub(crate) fn compile_and_run_with_counters(source: &str) -> ProgramOutput {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1455,6 +1461,7 @@ pub(crate) fn compile_and_run_capture_with_env(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_options_and_regex(
@@ -1520,6 +1527,7 @@ pub(crate) fn compile_and_run_capture_merged_with_heap(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_options_and_regex(
@@ -1548,6 +1556,7 @@ pub(crate) fn compile_and_run_capture_merged_with_php_version(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_defines_repr_and_php_version(
@@ -1606,6 +1615,7 @@ fn compile_and_run_capture_with_regex_options(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1713,6 +1723,7 @@ fn compile_and_capture_per_argv(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_argv_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_options(source, &dir, 8_388_608, false, heap_debug);
@@ -1753,6 +1764,7 @@ fn compile_heap_debug_with_asm(source: &str, heap_size: usize) -> (ProgramOutput
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1782,6 +1794,7 @@ pub(crate) fn compile_and_run_with_heap_debug_tagged(source: &str) -> ProgramOut
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_hd_tagged_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) = compile_source_to_asm_with_defines_repr(
         source,
@@ -1868,6 +1881,7 @@ fn compile_and_run_with_options(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) =
@@ -1967,6 +1981,7 @@ pub(crate) fn compile_and_run_with_php_ini(source: &str, ini: &str) -> String {
         pid, tid, id
     ));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
     let ini_path = dir.join("php.ini");
     fs::write(&ini_path, ini).unwrap();
@@ -2004,6 +2019,7 @@ pub(crate) fn compile_and_run_with_env(
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_env_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
 
     let (user_asm, runtime_asm, requirements) =
         compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
@@ -2035,6 +2051,7 @@ pub(crate) fn compile_and_run_with_regex_and_php_version(
         pid, tid, id
     ));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let (user_asm, runtime_asm, requirements) =
         compile_source_to_asm_with_defines_repr_regex_and_php_version(
             source,
@@ -2074,6 +2091,7 @@ pub(crate) fn compile_and_run_with_php_version(
         pid, tid, id
     ));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, requirements) =
@@ -2118,6 +2136,7 @@ fn compile_and_run_with_repr(source: &str, null_repr: elephc::codegen::NullRepr)
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("elephc_test_tagged_{}_{:?}_{}", pid, tid, id));
     fs::create_dir_all(&dir).unwrap();
+    super::scratch::guard(dir.clone());
     let _dir_guard = TestDirGuard::new(dir.clone());
 
     let (user_asm, runtime_asm, required_libraries) = compile_source_to_asm_with_defines_repr(

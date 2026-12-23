@@ -21,6 +21,10 @@ pub(crate) fn borrowed_parameter_roots(function: &Function) -> HashSet<LocalSlot
             && !matches!(local.php_type.codegen_repr(), PhpType::Mixed | PhpType::Union(_)))
             .then_some(local.id)
     }).collect::<HashSet<_>>();
+    // Every root comes from an unchanged parameter: without one there is nothing to scan for.
+    if unchanged.is_empty() {
+        return HashSet::default();
+    }
     let mut stores = HashMap::default();
     let mut invalid = HashSet::default();
     for instruction in &function.instructions {

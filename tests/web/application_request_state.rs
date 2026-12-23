@@ -63,6 +63,80 @@ fn web_application_request_restores_default_timezone() {
     assert_state_restored("tz", "date_default_timezone_set('Asia/Tokyo');", "date_default_timezone_get() . date('H:i', 0)");
 }
 
+/// The "default zone is UTC" fact `strtotime("now")` reads follows the restored zone.
+#[test]
+fn web_application_request_restores_the_utc_fact_for_strtotime() {
+    assert_state_restored(
+        "tznow",
+        "date_default_timezone_set('Europe/Paris'); strtotime('now');",
+        "strtotime('now', 1729989000) . date('H', 0)",
+    );
+}
+
+/// `DateTime::getLastErrors()` is forgotten at the request boundary, as php forgets it.
+#[test]
+fn web_application_request_forgets_date_errors() {
+    assert_state_restored("dateerr", "date_create('nope');", "var_export(DateTime::getLastErrors(), true)");
+}
+
+/// A `getLastErrors()` array the application keeps outlives the request that built it: the
+/// boundary releases only the engine's own record.
+#[test]
+fn web_application_kept_date_errors_survive_the_request_boundary() {
+    let dir = make_test_dir("web_app_state_dateerr_kept");
+    let source = r#"<?php
+class KeepApplication implements Elephc\Web\WorkerApplication {
+    private mixed $kept = null;
+    public function handle(Elephc\Web\Request $request): void {
+        if ($request->path === '/keep') { date_create('2024-02-30 25:00 nope'); $this->kept = DateTime::getLastErrors(); echo 'kept'; return; }
+        $noise = [];
+        for ($i = 0; $i < 200; $i++) { $noise[] = str_repeat('y', 20 + $i % 60) . $request->path; $noise[] = [$i, 'n' . $i]; }
+        echo json_encode($this->kept);
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new KeepApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "dateerr_kept", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let body = |path: &str| raw_response_body(&http_get(&addr, path)).trim().to_owned();
+    assert_eq!(body("/keep"), "kept");
+    let expected = r#"{"warning_count":1,"warnings":{"22":"The parsed date was invalid"},"error_count":2,"errors":{"11":"Unexpected character","17":"The timezone could not be found in the database"}}"#;
+    assert_eq!(body("/dump"), expected);
+    assert_eq!(body("/again"), expected);
+}
+
+/// Requests that fail to parse a date string leave no block behind in the worker's heap.
+#[test]
+fn web_application_date_errors_do_not_leak_between_requests() {
+    let dir = make_test_dir("web_app_state_dateerr_leak");
+    let source = r#"<?php
+class DateLeakApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        date_create('2024-02-30 25:00 nope');
+        $errors = DateTime::getLastErrors();
+        echo $errors['error_count'] > 0 ? 'bad' : 'fine', '|', memory_get_usage();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new DateLeakApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "dateerr_leak", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    let usage = || -> i64 {
+        let body = raw_response_body(&http_get(&addr, "/x")).trim().to_owned();
+        assert!(body.starts_with("bad|"), "{body}");
+        body.split('|').nth(1).unwrap().parse().unwrap()
+    };
+    for _ in 0..20 { usage(); }
+    let before = usage();
+    for _ in 0..300 { usage(); }
+    let after = usage();
+    assert!(after - before < 4_000, "300 failed parses grew the heap by {} bytes", after - before);
+}
+
 /// An error handler and an exception handler a request registers are gone for the next request.
 #[test]
 fn web_application_request_restores_handler_stacks() {
@@ -238,7 +312,8 @@ Elephc\Web\Worker::register(new DynamicDefineApplication());
     assert_eq!(body("/beta"), "no|defined|/beta|boot");
     let refused = body("/dyn_boot");
     assert!(
-        refused.starts_with("Warning: Constant DYN_BOOT already defined in ") && refused.ends_with("\nyes|refused|boot|boot"),
+        // An application worker starts with `html_errors` on, as php-fpm does.
+        refused.starts_with("<br />\n<b>Warning</b>:  Constant DYN_BOOT already defined in ") && refused.ends_with("<br />\nyes|refused|boot|boot"),
         "the bootstrap's constant must stay, and redefining it warns as php does: {refused}"
     );
 }
@@ -344,8 +419,8 @@ Elephc\Web\Worker::register(new PrecisionApplication());
     assert_eq!(body("/throw/off"), "");
 }
 
-/// A PHP fatal error in a request is answered (status 500, the displayed message in the body
-/// while `display_errors` is on, nothing when it is off) and the worker keeps serving: the
+/// A PHP fatal error in a request is answered as php-fpm answers it (200 with the displayed
+/// message while `display_errors` is on, a 500 without it when it is off) and the worker keeps serving: the
 /// following request is answered, by a fresh worker the master starts after the recycle.
 fn assert_fatal_is_contained(stem: &str, display_errors: &str, trigger: &str, message: &str, expect_message: bool) {
     let dir = make_test_dir(&format!("web_app_fatal_{stem}"));
@@ -369,7 +444,8 @@ Elephc\Web\Worker::register(new FatalApplication());
     let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
     assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
     let response = http_get(&addr, "/fatal");
-    assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+    let status = if expect_message { "HTTP/1.1 200" } else { "HTTP/1.1 500" };
+    assert!(response.starts_with(status), "{response}");
     let body = raw_response_body(&response);
     assert_eq!(body.contains(message), expect_message, "{response}");
     assert!(!body.contains("unreachable"), "{response}");
@@ -386,16 +462,16 @@ Elephc\Web\Worker::register(new FatalApplication());
     assert!(served, "the server must keep answering after a fatal error");
 }
 
-/// With `display_errors` on the fatal message is part of the 500 response.
+/// With `display_errors` on the fatal message is the body of a 200 response.
 #[test]
 fn web_application_fatal_error_is_answered_with_its_message() {
-    assert_fatal_is_contained("fatal_on", "1", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", true);
+    assert_fatal_is_contained("fatal_on", "1", "trigger_error('custom fatal', E_USER_ERROR);", "<b>Fatal error</b>:  custom fatal", true);
 }
 
 /// With `display_errors` off the 500 response carries no message.
 #[test]
 fn web_application_fatal_error_is_answered_without_message_when_display_errors_is_off() {
-    assert_fatal_is_contained("fatal_off", "0", "trigger_error('custom fatal', E_USER_ERROR);", "Fatal error: custom fatal", false);
+    assert_fatal_is_contained("fatal_off", "0", "trigger_error('custom fatal', E_USER_ERROR);", "<b>Fatal error</b>:  custom fatal", false);
 }
 
 /// A memory-limit fatal error is answered like any other fatal error.
@@ -408,9 +484,10 @@ fn web_application_memory_limit_fatal_error_is_answered() {
     );
 }
 
-/// An uncaught exception is answered with a 500 and the worker keeps serving.
+/// An uncaught exception is answered and the worker keeps serving; the default `display_errors`
+/// keeps the status at 200, as php-fpm does.
 #[test]
-fn web_application_uncaught_exception_is_answered_with_500() {
+fn web_application_uncaught_exception_is_answered_and_the_worker_serves_on() {
     let dir = make_test_dir("web_app_uncaught");
     let source = r#"<?php
 class ThrowApplication implements Elephc\Web\WorkerApplication {
@@ -425,13 +502,13 @@ Elephc\Web\Worker::register(new ThrowApplication());
     let binary = compile_web_with_flags(&dir, source, "uncaught", &["--web-lifecycle=application"]);
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
-    assert!(http_get(&addr, "/throw").starts_with("HTTP/1.1 500"));
+    assert!(http_get(&addr, "/throw").starts_with("HTTP/1.1 200"));
     assert_eq!(raw_response_body(&http_get(&addr, "/ok")).trim(), "ok");
 }
 
 /// An uncaught exception in an application request prints php's "Fatal error: Uncaught" report in
-/// the response body while `display_errors` is on, and nothing when it is off; the status stays
-/// 500 and the worker keeps serving (an exception is not a fatal: no recycle).
+/// the response body while `display_errors` is on, and nothing when it is off; the status is 200
+/// while shown and 500 while hidden, as php-fpm answers, and the worker keeps serving (an exception is not a fatal: no recycle).
 #[test]
 fn web_application_uncaught_exception_report_follows_display_errors() {
     let dir = make_test_dir("web_app_uncaught_report");
@@ -450,7 +527,7 @@ Elephc\Web\Worker::register(new ReportApplication());
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
     let loud = http_get(&addr, "/throw");
-    assert!(loud.starts_with("HTTP/1.1 500"), "{loud}");
+    assert!(loud.starts_with("HTTP/1.1 200"), "{loud}");
     let body = raw_response_body(&loud);
     // php's html_errors is on by default outside the CLI.
     assert!(body.starts_with("pre<br />\n<b>Fatal error</b>:  Uncaught RuntimeException: boom &lt;&amp;&quot; in "), "{loud}");
@@ -472,4 +549,42 @@ Elephc\Web\Worker::register(new ReportApplication());
     let body = raw_response_body(&response);
     assert!(body.starts_with("pre\nFatal error: Uncaught RuntimeException: boom <&\" in "), "{response}");
     assert!(body.ends_with(" on line 5\n"), "{response}");
+}
+
+/// The status and headers of a failed request follow php-fpm 8.5: a failure is a 500 only while
+/// `display_errors` is off and the script set no other status; its headers are sent either way.
+#[test]
+fn web_application_failure_status_and_headers_match_php_fpm() {
+    let dir = make_test_dir("web_app_failure_status");
+    let source = r#"<?php
+class StatusApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        [, $display, $code, $kind] = explode('/', $request->path);
+        ini_set('display_errors', $display);
+        header('X-App: kept');
+        if ($code !== '0') { http_response_code((int) $code); }
+        if ($kind === 'throw') { throw new RuntimeException('boom'); }
+        if ($kind === 'fatal') { trigger_error('custom', E_USER_ERROR); }
+        missing_function_for_this_test();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new StatusApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "failure_status", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "1", &[]);
+    for kind in ["throw", "fatal", "undefined"] {
+        for (path, status) in [("0/0", 500), ("0/404", 404), ("0/200", 500), ("1/0", 200), ("1/201", 201), ("stderr/0", 200)] {
+            let mut response = http_get(&addr, &format!("/{path}/{kind}"));
+            // A fatal recycles the worker; wait for its replacement.
+            for _ in 0..40 {
+                if response.starts_with("HTTP/1.1") { break; }
+                std::thread::sleep(Duration::from_millis(250));
+                response = http_get(&addr, &format!("/{path}/{kind}"));
+            }
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")), "{path}/{kind}: {response}");
+            assert!(response.to_ascii_lowercase().contains("\r\nx-app: kept\r\n"), "{path}/{kind}: {response}");
+        }
+    }
 }

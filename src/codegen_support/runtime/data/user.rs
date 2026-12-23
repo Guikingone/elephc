@@ -1758,7 +1758,10 @@ pub(crate) fn emit_runtime_data_user(
         } else {
             0
         };
-        let native_projection = crate::types::builtin_classes::has_native_dimensions(class_name, classes);
+        // Date objects carry an `__elephc_json()` projection for php's virtual properties.
+        let native_projection = crate::types::builtin_classes::has_native_dimensions(class_name, classes)
+            || (!implements_jsonserializable
+                && class_info.methods.contains_key(&php_symbol_key("__elephc_json")));
         let flags: u64 = if implements_jsonserializable || native_projection { 1 | (return_tag << 8) } else { 0 };
         out.push_str(&format!("    .quad {}\n", flags));
         if implements_jsonserializable || native_projection {

@@ -63,16 +63,12 @@ pub(super) fn make_set_microsecond(mutable: bool) -> ClassMethod {
 /// `setTime(int $hour, int $minute, int $second = 0, int $microsecond = 0)` — keeps the date,
 /// replaces the time-of-day and sub-second component (PHP 8.4+).
 pub(super) fn make_set_time(mutable: bool) -> ClassMethod {
-    let mut body = vec![
-        Stmt::assign("__y", date_component_int("Y")),
-        Stmt::assign("__mo", date_component_int("n")),
-        Stmt::assign("__d", date_component_int("j")),
-    ];
-    body.extend(result_tail_micro(
-        mktime_call(["hour", "minute", "second", "__mo", "__d", "__y"]),
-        Some(Expr::new(ExprKind::Variable("microsecond".to_string()), dummy())),
+    let var = |name: &str| Expr::new(ExprKind::Variable(name.to_string()), dummy());
+    let body = super::resolve::set_fields(
+        "T",
+        vec![var("hour"), var("minute"), var("second"), var("microsecond")],
         mutable,
-    ));
+    );
     method(
         "setTime",
         vec![
@@ -98,15 +94,8 @@ pub(super) fn make_set_time(mutable: bool) -> ClassMethod {
 
 /// `setDate(int $year, int $month, int $day)` — keeps the time-of-day, replaces the calendar date.
 pub(super) fn make_set_date(mutable: bool) -> ClassMethod {
-    let mut body = vec![
-        Stmt::assign("__h", date_component_int("G")),
-        Stmt::assign("__mi", date_component_int("i")),
-        Stmt::assign("__s", date_component_int("s")),
-    ];
-    body.extend(result_tail(
-        mktime_call(["__h", "__mi", "__s", "month", "day", "year"]),
-        mutable,
-    ));
+    let var = |name: &str| Expr::new(ExprKind::Variable(name.to_string()), dummy());
+    let body = super::resolve::set_fields("D", vec![var("year"), var("month"), var("day")], mutable);
     method(
         "setDate",
         vec![
@@ -301,51 +290,13 @@ pub(super) fn make_add_sub(name: &str, mutable: bool, is_add: bool) -> ClassMeth
     )
 }
 
-/// `modify(string $modifier)` — applies a relative date/time modifier (e.g. `"+1 day"`,
-/// `"-2 weeks"`, `"14:30"`) by re-parsing it against the object's current timestamp via
-/// `strtotime($modifier, $this->timestamp)`. Mutates in place for `DateTime` and returns a
-/// clone of `$this` for `DateTimeImmutable`. Supports exactly the forms `strtotime()` accepts.
-/// The PHP the `modify()` preamble used to be parsed from. Test-only: the compilation
-/// path builds it with `bodies::modify_preamble`, and the oracle checks the two agree.
-#[cfg(test)]
-pub(super) const MODIFY_PREAMBLE_SRC: &str = r#"<?php
-$__md = DateTime::__elephc_extract_modify_micros($modifier);
-$__rest = DateTime::__elephc_strip_modify_micros($modifier);
-if ($__rest === "") {
-    $__ts = $this->timestamp;
-} else {
-    $__ts = strtotime($__rest, $this->timestamp);
-    if ($__ts === false) {
-        throw new DateMalformedStringException("Failed to parse time string (" . $modifier . ")");
-    }
-}
-$__micro = $this->microsecond + $__md;
-$__carry = intdiv($__micro, 1000000);
-$__micro = $__micro - $__carry * 1000000;
-if ($__micro < 0) {
-    $__micro = $__micro + 1000000;
-    $__carry = $__carry - 1;
-}
-$__ts = $__ts + $__carry;
-"#;
-
-/// Builds DateTime modification with microsecond carry and mutable or immutable result semantics.
+/// Builds `modify()`, resolved by the date grammar in the bridge.
 pub(super) fn make_modify(mutable: bool) -> ClassMethod {
-    // AST-built preamble (parsing lives in static helpers to keep this frame
-    // small): pull any `<±N> microsecond[s]|usec[s]` clauses out of the modifier,
-    // strtotime() the remainder, then apply the microsecond delta with a carry into
-    // the whole-second timestamp. result_tail_micro emits the new instant.
-    let mut body = super::bodies::modify_preamble();
-    body.extend(result_tail_micro(
-        Expr::new(ExprKind::Variable("__ts".to_string()), dummy()),
-        Some(Expr::new(ExprKind::Variable("__micro".to_string()), dummy())),
-        mutable,
-    ));
     method(
         "modify",
         vec![("modifier".to_string(), Some(TypeExpr::Str), None, false)],
         Some(late_static_return()),
-        body,
+        super::resolve::modify(mutable),
     )
 }
 
@@ -408,6 +359,7 @@ fn datetime_shared_methods_unshared(class_name: &str) -> Vec<ClassMethod> {
         datetime_get_offset(),
         datetime_diff_method(),
         datetime_debug_info(),
+        datetime_json_projection(),
         datetime_unserialize(class_name),
     ]
 }

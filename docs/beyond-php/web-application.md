@@ -209,8 +209,8 @@ class that extends or implements it:
   worker's application, the bootstrap commits at that point, and the call returns `0`, so an
   `exit(0)` that follows it leaves a committed worker instead of a failed bootstrap.
 - For each request the worker calls the method again. Superglobals, output buffers and headers
-  are fresh per request, an escaping exception answers 500 and the next request is served
-  normally.
+  are fresh per request, an escaping exception fails only its own request (see
+  [failure](#failure-shutdown-and-recycling)) and the next request is served normally.
 - `Worker::register()` keeps working; a declared handler never replaces an application that
   already registered. Without a declared handler, nothing is added to the program.
 
@@ -284,8 +284,13 @@ branch when nothing changed. Constants a request creates are forgotten too, whet
 (the bootstrap's stay), so a later request can test and define the same name afresh. `precision`
 and `serialize_precision` are restored with the other `ini_set()` values.
 
+As under php-fpm, `html_errors` is on unless `--ini html_errors=0` is given, so warnings, fatal
+errors and the uncaught-exception report use php's HTML layout; `ini_set('html_errors', …)`
+switches it for the rest of the request.
+
 A PHP fatal error in one request (`E_USER_ERROR`, a `memory_limit` exhaustion) is contained: the
-failing request gets its `500` response, carrying the fatal message when `display_errors` shows it,
+failing request gets its response, with status `500` when `display_errors` is off and the fatal
+message when it is on,
 and the worker then recycles gracefully (the response says `Connection: close`, the worker stops
 accepting and the supervisor starts a fresh one that re-runs the bootstrap). Other requests are not
 dropped. A worker that dies outside a request, or before it is ready, is respawned after a short
@@ -294,8 +299,10 @@ that gives up exits non-zero.
 
 ## Failure, shutdown, and recycling
 
-- An uncaught PHP `Throwable` produces a 500 before response commitment, or
-  aborts an already-committed response. Request cleanup still runs, and the
+- An uncaught PHP `Throwable` is answered as php-fpm answers it: before response commitment the
+  status is 500 when `display_errors` is off and the script chose no other status, and otherwise
+  the response keeps its status (200 by default) and shows the report. An already-committed
+  response is aborted. Request cleanup still runs, and the
   next request can use the same application. Earlier application mutations
   remain visible.
 - Failed bootstrap, missing registration, duplicate registration, or early

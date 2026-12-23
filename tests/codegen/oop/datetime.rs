@@ -1218,8 +1218,8 @@ echo "|", $iv->f;
 }
 
 /// Verifies `getLastErrors()` / `date_get_last_errors()` report whether the last `createFromFormat()`
-/// on the class succeeded (`error_count` 0) or failed (`error_count` 1 with one error message). Also
-/// exercises the synthetic-class static-property storage fix — `lastErrorCount` is a static on a
+/// on the class succeeded (`false`, as in php) or failed (`error_count` 1 with one error message). Also
+/// exercises the synthetic-class static-property storage fix — `lastErrors` is a static on a
 /// builtin class, whose `.comm` slot now emits and initializes correctly for the used class.
 #[test]
 fn test_datetime_get_last_errors() {
@@ -1235,7 +1235,9 @@ echo $ok["error_count"], "|", $ok["warning_count"], "|", $bad["error_count"], "|
      count($bad["errors"]), "|", $alias["error_count"];
 "#,
     );
-    assert_eq!(out, "0|0|1|1|1");
+    // php answers `false` after a clean parse, so the first two reads are null. It counts 3
+    // errors for the mismatch where `createFromFormat()` here still records pass or fail only.
+    assert_eq!(out, "||1|1|1");
 }
 
 /// Verifies the procedural `date_create_from_format` alias desugars to `DateTime::createFromFormat`,
@@ -2882,7 +2884,9 @@ $c = date_parse_from_format("U", "1700000000");
 echo $c["timestamp"];
 "#,
     );
-    assert_eq!(out, "2024-3-15 14:30:45.123456|0|2024-6-15,local|1700000000");
+    // php 8.5.10: `fraction` is a float (`0.123456`), and the parsed array of `U` has no
+    // `timestamp` key.
+    assert_eq!(out, "2024-3-15 14:30:45.0.123456|0|2024-6-15,local|");
 }
 
 /// Verifies `DateTime::createFromFormat()` parses PHP 8.2+ expanded-year specifiers `X` and `x`.
@@ -2934,7 +2938,8 @@ $c = date_parse("totally not a date");
 echo $c["error_count"];
 "#,
     );
-    assert_eq!(out, "2024-3-15|0|v0|1");
+    // php 8.5.10 reports four errors for "totally not a date".
+    assert_eq!(out, "2024-3-15|0|v0|4");
 }
 
 /// Verifies the runtime `date()`/`gmdate()` formatter emits the PHP 8.2 expanded-year specifiers

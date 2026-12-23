@@ -48,7 +48,7 @@ fn make_test_dir(name: &str) -> PathBuf {
         std::process::id()
     ));
     fs::create_dir_all(&dir).expect("create security-limit fixture directory");
-    dir
+    crate::scratch::guard(dir)
 }
 
 /// Verifies a deeply nested hostile AST is rejected with a deterministic

@@ -1475,7 +1475,8 @@ fn emit_mixed_method_table_dispatch(
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction(&format!("ldr x9, [{}]", receiver_reg));    // load the receiver class id for Mixed method dispatch
-            ctx.emitter.instruction(&format!("adr x10, {}", table));            // address the sorted class-id table placed after the arms
+            // `adrp`+`add`, not `adr`: the table sits behind the arms, which can pass `adr`'s 1 MiB reach.
+            abi::emit_local_symbol_address(ctx.emitter, "x10", table);
             abi::emit_load_int_immediate(ctx.emitter, "x11", entries as i64);
             abi::emit_call_label(ctx.emitter, "__rt_class_table_search");
             ctx.emitter.instruction(&format!("cbz x9, {}", no_match_label));    // a class without a candidate takes the no-match path

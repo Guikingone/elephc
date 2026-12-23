@@ -11,6 +11,24 @@
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 
+/// Branches to `boxed_label` unless a cell's second word says it holds a bare hash.
+///
+/// Only a superglobal cell holds one, under tag 5. Every other cell a global symbol can reach owns
+/// a boxed `Mixed`: a global cell stamps tag 7 and a promoted local's reference cell leaves the
+/// word 0. Every release of a cell's payload decides here, so they cannot disagree.
+fn emit_branch_unless_bare_hash(emitter: &mut Emitter, tag_reg: &str, boxed_label: &str) {
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cmp {tag_reg}, #5"));                 // is the payload a bare superglobal hash?
+            emitter.instruction(&format!("b.ne {boxed_label}"));                // anything else is a box
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("cmp {tag_reg}, 5"));                  // is the payload a bare superglobal hash?
+            emitter.instruction(&format!("jne {boxed_label}"));                 // anything else is a box
+        }
+    }
+}
+
 /// Emits global reference-cell incref/decref helpers for the current target.
 pub fn emit_global_ref_cell(emitter: &mut Emitter) {
     match emitter.target.arch {
@@ -50,8 +68,7 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str xzr, [x0]");                                      // the cell reads as empty while the payload is destroyed
     emitter.instruction("mov x0, x10");                                        // hand the payload to the release helper
     emitter.instruction("cbz x0, __rt_global_ref_cell_release_storage");       // an already emptied cell has no payload left to release
-    emitter.instruction("cmp x9, #7");                                        // representation tag 7 denotes a boxed Mixed payload
-    emitter.instruction("b.eq __rt_global_ref_cell_release_mixed");            // dispatch ordinary PHP globals to boxed-value cleanup
+    emit_branch_unless_bare_hash(emitter, "x9", "__rt_global_ref_cell_release_mixed");
     emitter.instruction("bl __rt_decref_hash");                                // release the final payload owner
     emitter.instruction("b __rt_global_ref_cell_release_storage");              // join after hash payload destruction
     emitter.label("__rt_global_ref_cell_release_mixed");
@@ -91,8 +108,7 @@ fn emit_global_ref_cell_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str xzr, [x0]");                                      // the cell reads as empty while the payload is destroyed
     emitter.instruction("mov x0, x10");                                        // hand the payload to the release helper
     emitter.instruction("cbz x0, __rt_global_ref_cell_clear_return");          // nothing left to release
-    emitter.instruction("cmp x9, #7");                                         // representation tag 7 denotes a boxed Mixed payload
-    emitter.instruction("b.eq __rt_global_ref_cell_clear_mixed");              // dispatch ordinary PHP globals to boxed-value cleanup
+    emit_branch_unless_bare_hash(emitter, "x9", "__rt_global_ref_cell_clear_mixed");
     emitter.instruction("bl __rt_decref_hash");                                // release the hash payload
     emitter.instruction("b __rt_global_ref_cell_clear_return");                // join after the release
     emitter.label("__rt_global_ref_cell_clear_mixed");
@@ -208,8 +224,7 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, r11");                                       // hand the payload to the release helper
     emitter.instruction("test rax, rax");                                      // an already emptied cell has no payload left to release
     emitter.instruction("jz __rt_global_ref_cell_release_storage");
-    emitter.instruction("cmp r10, 7");                                         // representation tag 7 denotes a boxed Mixed payload
-    emitter.instruction("je __rt_global_ref_cell_release_mixed");               // dispatch ordinary PHP globals to boxed-value cleanup
+    emit_branch_unless_bare_hash(emitter, "r10", "__rt_global_ref_cell_release_mixed");
     emitter.instruction("call __rt_decref_hash");                              // release the final payload owner
     emitter.instruction("jmp __rt_global_ref_cell_release_storage");            // join after hash payload destruction
     emitter.label("__rt_global_ref_cell_release_mixed");
@@ -248,8 +263,7 @@ fn emit_global_ref_cell_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, r11");                                       // hand the payload to the release helper
     emitter.instruction("test rax, rax");                                      // nothing left to release
     emitter.instruction("jz __rt_global_ref_cell_clear_return");
-    emitter.instruction("cmp r10, 7");                                         // representation tag 7 denotes a boxed Mixed payload
-    emitter.instruction("je __rt_global_ref_cell_clear_mixed");                // dispatch ordinary PHP globals to boxed-value cleanup
+    emit_branch_unless_bare_hash(emitter, "r10", "__rt_global_ref_cell_clear_mixed");
     emitter.instruction("call __rt_decref_hash");                              // release the hash payload
     emitter.instruction("jmp __rt_global_ref_cell_clear_return");              // join after the release
     emitter.label("__rt_global_ref_cell_clear_mixed");
@@ -380,6 +394,27 @@ mod tests {
                 lines[storage + 1..edge].iter().any(|l| l.contains("[x0]") || l.contains("[rax]")),
                 "{target:?}: the payload word must be re-read before the back edge"
             );
+        }
+    }
+
+    /// Both payload releases (last-owner decref and shutdown clear) use the bare-hash test on
+    /// every target, so a promoted local's cell is never released as a hash by one of them.
+    #[test]
+    fn both_payload_releases_share_the_bare_hash_test() {
+        for (name, test, branch) in [
+            ("macos-aarch64", "cmp x9, #5", "b.ne"),
+            ("linux-aarch64", "cmp x9, #5", "b.ne"),
+            ("linux-x86_64", "cmp r10, 5", "jne"),
+        ] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_global_ref_cell(&mut emitter);
+            let asm = emitter.output();
+            let lines: Vec<&str> = asm.lines().map(|l| l.split("//").next().unwrap().trim()).collect();
+            for release in ["release", "clear"] {
+                let jump = format!("{branch} __rt_global_ref_cell_{release}_mixed");
+                let at = lines.iter().position(|l| *l == jump).unwrap_or_else(|| panic!("{name}: no {jump}"));
+                assert_eq!(lines[at - 1], test, "{name}: {release}");
+            }
         }
     }
 }

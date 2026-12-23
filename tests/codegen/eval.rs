@@ -8267,7 +8267,7 @@ $full = strtotime("2024-06-15 12:30:45");
 echo ":" . date("Y-m-d H:i:s", $full);
 $short = strtotime("2024-06-15T12:30");
 echo ":" . date("Y-m-d H:i:s", $short);
-echo ":" . (strtotime("2024/06/15") === -1 ? "bad" : "wrong");
+echo ":" . (strtotime("2024/06/15") === strtotime("2024-06-15") && strtotime("+1 week last monday", 0) === 345600 && strtotime("nope") === false ? "bad" : "wrong");
 $call = call_user_func("strtotime", "2024-01-02 03:04:05");
 echo ":" . date("Y-m-d H:i:s", $call);
 $spread = call_user_func_array("strtotime", ["datetime" => "2024-01-02"]);

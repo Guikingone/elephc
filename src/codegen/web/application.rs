@@ -83,6 +83,7 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
         abi::emit_store_zero_to_symbol(emitter, symbol, 0);
     }
     abi::emit_store_imm_to_symbol(emitter, "_gc_enabled", 0, 1);
+    emit_date_errors_reset(emitter, module);
     if module.required_runtime_features.mbstring || module.required_runtime_features.eval_bridge {
         abi::emit_call_label(emitter, "__rt_mbstring_request_reset");
     }
@@ -166,6 +167,20 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     abi::emit_return(emitter);
 
     shutdown::emit(emitter, module, data);
+}
+
+/// Clears `DateTime::getLastErrors()`, which php forgets at each request end. The slot is an
+/// application static, so nothing else would drop it between requests.
+fn emit_date_errors_reset(emitter: &mut Emitter, module: &Module) {
+    let slot = crate::names::static_property_symbol("DateTime", "lastErrors");
+    let (statics, _) = crate::codegen::runtime_metadata::static_properties_hosting_last(module);
+    if !statics.iter().any(|(symbol, _)| *symbol == slot) {
+        return;
+    }
+    abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), &slot, 0);
+    abi::emit_store_zero_to_symbol(emitter, &slot, 0);
+    abi::emit_store_zero_to_symbol(emitter, &slot, 8);
+    abi::emit_call_label(emitter, "__rt_heap_free_safe");
 }
 
 /// Replaces a shared-ref-cell superglobal with a fresh empty hash in a fresh cell, then

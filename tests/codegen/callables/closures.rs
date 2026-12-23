@@ -4188,3 +4188,195 @@ echo $u, "\n";
     assert_eq!(out.stdout, format!("{call}zzz\n{later}zzz\nint(1)\n{later}new\n{later}A\n"));
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Captures of variables in global storage: by value they keep the value of capture time, by
+/// reference they share the global's cell. Expected output is `php -n` 8.5's.
+#[test]
+fn test_closure_captures_of_global_storage_variables() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+// closures over global storage: by value, by ref, several calls, objects, nested
+class D { public function __construct(public string $n) {} public function __destruct() { echo "~{$this->n}\n"; } }
+$a = [str_repeat('x', 3 + $argc), 'k' => [1, 2]]; $o = new D('o'); $s = str_repeat('s', 5 + $argc);
+function touch_globals() { global $a, $o, $s; $f = function () use ($a, $o, $s) { return count($a) . $o->n . strlen($s); }; $r = $f() . $f(); $a[] = 'new'; $s .= '!'; return $r . $f(); }
+for ($i = 0; $i < 3; $i++) echo touch_globals(), " ", count($a), " ", $s, "\n";
+$g = function () use (&$a) { $a['z'] = ($a['z'] ?? 0) + 1; return $a['z']; };
+echo $g(), $g(), count($a), "\n";
+function mk() { global $o; return fn() => $o->n; }
+$h = mk(); echo $h(), "\n"; unset($h); echo $o->n, "\n";
+$k = function () use ($o) { return $o->n; }; unset($o); echo $k(), "\n"; unset($k); echo "end\n";
+function st() { static $c = []; $c[] = str_repeat('q', count($c) + 1); $f = function () use ($c) { return implode(',', $c); }; return $f(); }
+echo st(), st(), st(), "\n";
+"#);
+    assert_eq!(out.stdout, "2o62o62o6 3 ssssss!\n3o73o73o7 4 ssssss!!\n4o84o84o8 5 ssssss!!!\n126\no\no\no\n~o\nend\nqq,qqq,qq,qqq\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A by-value parameter, assignment, literal element or capture of a variable in global or
+/// reference storage does not see later writes to it. Expected output is `php -n` 8.5's.
+#[test]
+fn test_by_value_reads_of_global_storage_are_snapshots() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function g($x) { global $a; $a[] = 'm'; return count($x); }
+function t() { global $a; $a = [1, 2]; echo g($a), count($a), "\n"; $b = $a; $a[] = 3; echo count($b), count($a), "\n";
+  $r = [$a]; $a[] = 4; echo count($r[0]), "\n"; static $st = []; $st[] = 1; $f = fn() => count($st); $st[] = 2; echo $f(), count($st), "\n";
+  $l = [1]; $p = &$l; $h = function () use ($l) { return count($l); }; $p[] = 2; echo $h(), count($l), "\n";
+  $y = $a; $q = function() use ($y) { return count($y); }; $y[] = 1; echo $q(), count($y), "\n"; }
+t();
+$s = [1]; function w() { global $s; $z = fn() => count($s); $s[] = 2; return $z() . count($s); } echo w(), "\n";
+$m = ['k' => [1]]; $h = function () use ($m) { return count($m['k']) . count($m); }; $m['k'][] = 2; $m['z'] = 1; echo $h(), "\n";
+function u() { return count($GLOBALS['s']); } echo u(), "\n";
+"#);
+    assert_eq!(out.stdout, "23\n34\n4\n12\n12\n56\n12\n11\n2\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A by-reference capture of a global inside a loop binds the global's cell once per
+/// iteration and releases the previous share.
+#[test]
+fn test_closure_reference_capture_of_a_global_in_a_loop_releases_each_share() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function peek() { global $acc; return count($acc); }
+$acc = [];
+for ($i = 0; $i < 3; $i++) { $g = function () use (&$acc) { $acc[] = str_repeat("a", 3); }; }
+$g();
+echo peek(), count($acc), "\n";
+"#);
+    assert_eq!(out.stdout, "11\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A builtin's string-argument guard only inspects a variable in global storage: releasing that
+/// borrowed load freed the value the global still holds. Expected output is `php -n` 8.5's.
+#[test]
+fn test_string_argument_guard_keeps_a_global_alive() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function peek() { global $r; return strlen($r); }
+function f(): mixed { return str_repeat("x", 3); }
+$r = f();
+echo strlen($r), $r, "|", peek(), $r, "\n";
+"#);
+    assert_eq!(out.stdout, "3xxx|3xxx\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A top-level reference to a variable in global storage, spelled directly or through
+/// `$GLOBALS`, writes the global itself. Expected output is `php -n` 8.5's.
+#[test]
+fn test_top_level_reference_to_a_global_writes_the_global() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function f() { global $x; echo $x, "|"; }
+function g() { global $y; $y++; }
+$x = 1; $r = &$x; $r = 2; f(); echo $x, "\n";
+$y = 1; $s = &$y; g(); echo $s, $y, "\n";
+$t = &$GLOBALS["x"]; $t = 9; f(); echo $x, "\n";
+$c = &$GLOBALS["created"];
+echo array_key_exists("created", $GLOBALS) ? "y" : "n";
+$c = 3; echo $GLOBALS["created"] ?? "none", "\n";
+"#);
+    assert_eq!(out.stdout, "2|2\n22\n9|9\ny3\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// `$r = &$x` between two variables in global storage makes both symbols share one cell, and
+/// `unset` or a new binding of one name leaves the other intact. Expected output is `php -n` 8.5's.
+#[test]
+fn test_reference_between_two_globals_shares_one_cell() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function show() { global $x, $r, $y; echo json_encode([$x, $r, $y ?? null]), "\n"; }
+$x = [1]; $r = &$x; $r[] = 2; show(); $x[] = 3; show(); unset($r); $x[] = 4; echo json_encode($x), "\n";
+$y = [9]; $r = &$x; $r = &$y; $r[] = 8; show(); $y[] = 7; show();
+$a = 0; $b = 0; $c = 1; $a = &$b; $b = &$c; $c++; function abc() { global $a, $b, $c; echo "$a$b$c\n"; } abc();
+function bump() { global $p, $q; $p++; $q .= "."; }
+$q = ""; $p = &$q; $q = "1"; bump(); echo $p, "|", $q, "\n";
+for ($i = 0; $i < 3; $i++) { $v = str_repeat("v", $i + 1); $w = &$v; $w .= "!"; } function vw() { global $v, $w; echo "$v$w\n"; } vw();
+"#);
+    assert_eq!(out.stdout, "[[1,2],[1,2],null]\n[[1,2,3],[1,2,3],null]\n[1,2,3,4]\n[[1,2,3,4],[9,8],[9,8]]\n[[1,2,3,4],[9,8,7],[9,8,7]]\n022\n2.|2.\nvvv!vvv!\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A function's reference to a global whose symbol also takes part in a top-level rebind holds its
+/// own share of the cell: writes reach the global and `unset` of the global leaves the alias.
+#[test]
+fn test_function_reference_to_a_shared_cell_global() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+$x = [1];
+function z() { global $x; $z = &$x; $z[] = 2; unset($GLOBALS['x']); $z[] = 3; echo json_encode($z), var_export(isset($GLOBALS['x']), true), "\n"; }
+$r = &$x; z(); echo json_encode($r), "\n";
+function loop() { global $n; for ($i = 0; $i < 3; $i++) { $a = &$n; $a++; } echo $n, "\n"; }
+$n = 0; $m = &$n; loop(); echo $m, "\n";
+"#);
+    assert_eq!(out.stdout, "[1,2,3]false\n[1,2,3]\n3\n3\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// `$GLOBALS['k'] = &$local` inside a function: the global keeps the local's cell after the frame
+/// returns, across loop rebinding, `unset` of the global and strings of 5 and 7 bytes. Expected
+/// output is `php -n` 8.5's.
+#[test]
+fn test_global_bound_to_a_function_local_outlives_the_frame() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function mk(int $n): string { return str_repeat(chr(64 + $n), $n); }
+function bindTo(string $s): void { global $g; $g = $s; $l = &$g; $l .= '!'; unset($l); }
+function local5(): string { $s = mk(5); $r = &$s; $c = function () use (&$s) { return $s; }; $GLOBALS['keep'] = &$s; return $c(); }
+function local7(): string { $s = mk(7); $GLOBALS['keep'] = &$s; $s .= 'z'; return $GLOBALS['keep']; }
+function localInt(): int { $i = 5; $GLOBALS['num'] = &$i; $i += 2; return $GLOBALS['num']; }
+function localArr(): int { $a = [mk(3), [mk(5)]]; $GLOBALS['arr'] = &$a; $a[] = mk(7); return count($GLOBALS['arr']); }
+function localObj(): string { $o = new ArrayObject([mk(5)]); $GLOBALS['obj'] = &$o; $o = null; return var_export($GLOBALS['obj'], true); }
+for ($i = 0; $i < 3; $i++) {
+    bindTo(mk(5)); echo $g, "\n"; bindTo(mk(7)); echo $g, "\n";
+    echo local5(), ' ', $keep, "\n"; echo local7(), ' ', $keep, "\n";
+    echo localInt(), ' ', $num, "\n"; echo localArr(), ' ', $arr[2], "\n"; echo localObj(), "\n";
+    unset($GLOBALS['keep']); var_dump(isset($keep), array_key_exists('keep', $GLOBALS));
+    $keep = null; var_dump(array_key_exists('keep', $GLOBALS));
+}
+unset($num, $arr); var_dump(array_key_exists('num', $GLOBALS), isset($arr));
+"#);
+    assert_eq!(out.stdout, "EEEEE!\nGGGGGGG!\nEEEEE EEEEE\nGGGGGGGz GGGGGGGz\n7 7\n3 GGGGGGG\nNULL\nbool(false)\nbool(false)\nbool(true)\nEEEEE!\nGGGGGGG!\nEEEEE EEEEE\nGGGGGGGz GGGGGGGz\n7 7\n3 GGGGGGG\nNULL\nbool(false)\nbool(false)\nbool(true)\nEEEEE!\nGGGGGGG!\nEEEEE EEEEE\nGGGGGGGz GGGGGGGz\n7 7\n3 GGGGGGG\nNULL\nbool(false)\nbool(false)\nbool(true)\nbool(false)\nbool(false)\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// A by-reference parameter with a declared type is the caller's raw storage, which a global
+/// cannot share: the binding is refused instead of silently detaching the two.
+#[test]
+fn test_global_bound_to_a_typed_reference_parameter_is_refused() {
+    let result = std::panic::catch_unwind(|| {
+        compile_and_run(r#"<?php function f(string &$p) { $GLOBALS["g"] = &$p; } $s = "a"; f($s);"#)
+    });
+    let message = result.expect_err("expected a compile error");
+    let message = message.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(message.contains("by-reference parameter or capture $p"), "got: {message}");
+}
+
+/// `unset()` of a promoted reference leaves the null sentinel in the slot; the next loop
+/// iteration must promote a fresh boxed cell, not treat the sentinel as a box (it crashed).
+#[test]
+fn test_reference_appended_again_after_unset_in_a_loop() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+for ($i=0;$i<3;$i++) { $z = [1, "u"]; $z[] = &$r; $r = $i; echo count($z), $z[2], "\n"; unset($r); }
+function f() { for ($i=0;$i<3;$i++) { $z = [1, "u"]; $z[] = &$r; $r = $i; $r = "ref"; echo $z[2], "\n"; unset($r); } } f();
+"#);
+    assert_eq!(out.stdout, "30\n31\n32\nref\nref\nref\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// Appends, copies, by-reference elements and unsets on arrays repeated across loop iterations.
+#[test]
+fn test_array_copies_and_reference_elements_across_iterations() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class K { const L = [1, 'a', [2]]; public $p = [1, 'x']; static $s = [1, 'y', 2.5]; }
+function dflt($a = [1, 'z']) { $a[] = 3; $a[] = [4]; return $a; }
+function add(&$r, $v) { $r[] = $v; }
+function lit() { $a = [1, 'q', null]; $a[] = 'w'; $a[] = 'v'; return $a; }
+for ($i = 0; $i < 3; $i++) {
+    $l = K::L; $l[] = $i; $l[] = 'n'; echo json_encode([$l, K::L]), "\n";
+    echo json_encode([dflt(), lit()]), "\n";
+    $k = new K; $q = $k->p; $k->p[] = $i; $q[] = 'q'; echo json_encode([$k->p, $q, (new K)->p]), "\n";
+    $c = K::$s; add(K::$s, $i); add($c, 'c'); echo json_encode([K::$s, $c]), "\n";
+    $m = [1, 's']; $n = $m; add($m, 5); add($m, 6); add($m, 7); $o = $m; $m[] = 8; echo json_encode([$m, $n, $o]), "\n";
+    $h = [1, 't']; array_pop($h); $h[] = 'after'; foreach ($h as $x) { $h[] = $x; if (count($h) > 6) break; } echo json_encode($h), "\n";
+    $z = [1, 'u']; $z[] = &$z2; $z2 = $i; $y = $z; $z[] = $z; $z2 = 'ref'; echo json_encode([count($z), $y[2], $z[3][2]]), "\n"; unset($z2);
+}
+"#);
+    assert_eq!(out.stdout, "[[1,\"a\",[2],0,\"n\"],[1,\"a\",[2]]]\n[[1,\"z\",3,[4]],[1,\"q\",null,\"w\",\"v\"]]\n[[1,\"x\",0],[1,\"x\",\"q\"],[1,\"x\"]]\n[[1,\"y\",2.5,0],[1,\"y\",2.5,\"c\"]]\n[[1,\"s\",5,6,7,8],[1,\"s\"],[1,\"s\",5,6,7]]\n[1,\"after\",1,\"after\"]\n[4,\"ref\",\"ref\"]\n[[1,\"a\",[2],1,\"n\"],[1,\"a\",[2]]]\n[[1,\"z\",3,[4]],[1,\"q\",null,\"w\",\"v\"]]\n[[1,\"x\",1],[1,\"x\",\"q\"],[1,\"x\"]]\n[[1,\"y\",2.5,0,1],[1,\"y\",2.5,0,\"c\"]]\n[[1,\"s\",5,6,7,8],[1,\"s\"],[1,\"s\",5,6,7]]\n[1,\"after\",1,\"after\"]\n[4,\"ref\",\"ref\"]\n[[1,\"a\",[2],2,\"n\"],[1,\"a\",[2]]]\n[[1,\"z\",3,[4]],[1,\"q\",null,\"w\",\"v\"]]\n[[1,\"x\",2],[1,\"x\",\"q\"],[1,\"x\"]]\n[[1,\"y\",2.5,0,1,2],[1,\"y\",2.5,0,1,\"c\"]]\n[[1,\"s\",5,6,7,8],[1,\"s\"],[1,\"s\",5,6,7]]\n[1,\"after\",1,\"after\"]\n[4,\"ref\",\"ref\"]\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

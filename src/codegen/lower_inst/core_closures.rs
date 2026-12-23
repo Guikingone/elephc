@@ -462,10 +462,19 @@ fn promote_local_slot_for_ref_cell(
     abi::emit_load(ctx.emitter, &local_ty, offset);
     retain_promoted_ref_cell_value(ctx, &local_ty);
     if matches!(local_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
-        // A local nothing has assigned yet holds no box at all. By reference php binds it as
-        // null, and an append through the cell (`$acc[] = $v`) must find a box to autovivify.
+        // A local nothing has assigned yet holds no box at all, and `unset()` leaves the null
+        // sentinel. By reference php binds both as null, and an access through the cell
+        // (`$acc[] = $v`, a later store) must find a box.
+        let missing = ctx.next_label("promote_local_ref_cell_missing");
         let present = ctx.next_label("promote_local_ref_cell_present");
-        abi::emit_branch_if_int_result_nonzero(ctx.emitter, &present);
+        crate::codegen_support::sentinels::emit_branch_if_null_container(
+            ctx.emitter,
+            abi::int_result_reg(ctx.emitter),
+            abi::symbol_scratch_reg(ctx.emitter),
+            &missing,
+        );
+        abi::emit_jump(ctx.emitter, &present);
+        ctx.emitter.label(&missing);
         crate::codegen::literal_defaults::emit_boxed_null_literal_to_result(ctx);
         ctx.emitter.label(&present);
     }

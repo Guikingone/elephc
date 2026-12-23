@@ -42,6 +42,7 @@ mod interval_serialize;
 mod parse_formats;
 mod parse_misc;
 mod procedural_methods;
+mod resolve;
 mod setter_helpers;
 mod setters;
 mod static_returns;
@@ -115,10 +116,8 @@ mod bodies_oracle {
     /// The second binding is what makes the parameter observable.
     fn cases() -> Vec<(&'static str, String, Vec<Stmt>)> {
         vec![
-            ("CONSTRUCT_SRC", basics::CONSTRUCT_SRC.to_string(), bodies::construct()),
             ("FORMAT_SRC", basics::FORMAT_SRC.to_string(), bodies::format()),
             ("CREATE_FROM_FORMAT_SRC", create_from_format::CREATE_FROM_FORMAT_SRC.replace("__CFF_CLASS__", "DateTime"), bodies::create_from_format("DateTime")),
-            ("GET_LAST_ERRORS_SRC", factories::GET_LAST_ERRORS_SRC.replace("__GLE_CLASS__", "DateTime"), bodies::get_last_errors("DateTime")),
             ("CREATE_FROM_OBJECT_SRC", factories::CREATE_FROM_OBJECT_SRC.replace("__TARGET__", "DateTime"), bodies::create_from_object("DateTime")),
             ("CREATE_FROM_TIMESTAMP_SRC", factories::CREATE_FROM_TIMESTAMP_SRC.replace("__CFT_CLASS__", "DateTime"), bodies::create_from_timestamp("DateTime")),
             // The SAME four bodies again, bound to the OTHER class. Binding one name on both sides
@@ -128,23 +127,14 @@ mod bodies_oracle {
             // `DateTimeImmutable::createFromFormat` constructing a `DateTime` fails here rather
             // than surviving to be caught — or missed — by a behavioural test downstream.
             ("CREATE_FROM_FORMAT_SRC (Immutable)", create_from_format::CREATE_FROM_FORMAT_SRC.replace("__CFF_CLASS__", "DateTimeImmutable"), bodies::create_from_format("DateTimeImmutable")),
-            ("GET_LAST_ERRORS_SRC (Immutable)", factories::GET_LAST_ERRORS_SRC.replace("__GLE_CLASS__", "DateTimeImmutable"), bodies::get_last_errors("DateTimeImmutable")),
             ("CREATE_FROM_OBJECT_SRC (Immutable)", factories::CREATE_FROM_OBJECT_SRC.replace("__TARGET__", "DateTimeImmutable"), bodies::create_from_object("DateTimeImmutable")),
             ("CREATE_FROM_TIMESTAMP_SRC (Immutable)", factories::CREATE_FROM_TIMESTAMP_SRC.replace("__CFT_CLASS__", "DateTimeImmutable"), bodies::create_from_timestamp("DateTimeImmutable")),
             ("SET_ISODATE_SRC", factories::SET_ISODATE_SRC.to_string(), bodies::set_isodate()),
             ("CREATE_FROM_DATE_STRING_SRC", interval_factory::CREATE_FROM_DATE_STRING_SRC.to_string(), bodies::create_from_date_string()),
-            ("DATE_PARSE_FROM_FORMAT_SRC", parse_formats::DATE_PARSE_FROM_FORMAT_SRC.to_string(), bodies::date_parse_from_format()),
-            ("DATE_PARSE_SRC", parse_misc::DATE_PARSE_SRC.to_string(), bodies::date_parse()),
             ("GETTIMEOFDAY_SRC", parse_misc::GETTIMEOFDAY_SRC.to_string(), bodies::gettimeofday()),
-            ("MODIFY_PREAMBLE_SRC", setters::MODIFY_PREAMBLE_SRC.to_string(), bodies::modify_preamble()),
             ("STRFTIME_SRC", strftime::STRFTIME_SRC.to_string(), bodies::strftime()),
-            ("SPLIT_ZONE_SRC", basics::SPLIT_ZONE_SRC.to_string(), bodies::split_zone()),
-            ("STRTOTIME_SRC", basics::STRTOTIME_SRC.to_string(), bodies::strtotime_helper()),
             ("EXTRACT_MICROS_SRC", strftime::EXTRACT_MICROS_SRC.to_string(), bodies::extract_micros()),
             ("STRIP_MICROS_SRC", strftime::STRIP_MICROS_SRC.to_string(), bodies::strip_micros()),
-            ("NOW_MICROS_SRC", strftime::NOW_MICROS_SRC.to_string(), bodies::now_micros()),
-            ("EXTRACT_MODIFY_MICROS_SRC", strftime::EXTRACT_MODIFY_MICROS_SRC.to_string(), bodies::extract_modify_micros()),
-            ("STRIP_MODIFY_MICROS_SRC", strftime::STRIP_MODIFY_MICROS_SRC.to_string(), bodies::strip_modify_micros()),
             ("STRPTIME_SRC", strptime::STRPTIME_SRC.to_string(), bodies::strptime()),
             ("SUN_RS_SRC", sun_sources::SUN_RS_SRC.to_string(), bodies::sun_rs()),
             ("SUN_VAL_SRC", sun_sources::SUN_VAL_SRC.to_string(), bodies::sun_val()),
@@ -189,32 +179,21 @@ mod bodies_oracle {
         }
     }
 
-    /// `new DateTime()` takes ONE clock sample, as php does. The constructor used to store
-    /// `time()` and then let `__elephc_now_micros()` call `microtime()` again for the fraction, so
-    /// an object built across a second boundary got `T.000003` (almost one second in the past)
-    /// instead of `T.999998` or `T+1.000003`.
+    /// `new DateTime()` takes ONE clock sample, as php does: the bridge reads it once, so the
+    /// constructor itself must not call a clock (a second read can land in another second).
     #[test]
-    fn the_constructor_reads_the_clock_once() {
-        let mut bodies = bodies::construct();
-        bodies.extend(bodies::now_micros());
+    fn the_constructor_reads_no_clock_of_its_own() {
         let mut calls: Vec<String> = Vec::new();
-        crate::parser::ast::visit::walk_nodes(&bodies, &mut |node| {
+        crate::parser::ast::visit::walk_nodes(&resolve::construct(), &mut |node| {
             if let crate::parser::ast::visit::Node::Expr(expr) = node {
                 if let ExprKind::FunctionCall { name, .. } = &expr.kind {
                     calls.push(name.as_str().trim_start_matches('\\').to_ascii_lowercase());
                 }
             }
         });
-        let count = |wanted: &str| calls.iter().filter(|name| *name == wanted).count();
-        assert_eq!(
-            count("microtime"),
-            1,
-            "the constructor and its microsecond helper must share one microtime() sample"
-        );
-        assert_eq!(
-            count("time"),
-            0,
-            "a separate time() read can land in another second than the microtime() sample"
+        assert!(
+            !calls.iter().any(|name| name == "time" || name == "microtime"),
+            "{calls:?}"
         );
     }
 

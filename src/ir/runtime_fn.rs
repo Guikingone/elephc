@@ -527,6 +527,7 @@ pub enum RuntimeFnId {
     ElephcSetDisplayErrors,
     ElephcSetFloatPrecision,
     ElephcSetSerializePrecision,
+    ElephcSetHtmlErrors,
     ElephcFloatRepr,
     ElephcSetMemoryLimit,
     ElephcIniSetIncludePath,
@@ -1017,6 +1018,8 @@ pub enum RuntimeFnId {
     ElephcGmmktimeRaw,
     ElephcMktimeRaw,
     ElephcStrtotimeRaw,
+    /// INTERNAL: php's `Failed to parse time string (...)` diagnostic for a date string.
+    ElephcDateResolve,
     ElephcDisplayErrorsSet,
     ElephcLastErrorInt,
     /// INTERNAL: native descriptor behind a stream resource (`proc_open()` prelude).
@@ -2297,7 +2300,9 @@ impl RuntimeFnId {
             // store must neither fold nor hoist.
             RuntimeFnId::ElephcSetDisplayErrors => crate::ir::Effects::WRITES_GLOBAL,
             // Every float-to-string conversion reads the precision cell and its format text.
-            RuntimeFnId::ElephcSetFloatPrecision | RuntimeFnId::ElephcSetSerializePrecision => crate::ir::Effects::WRITES_GLOBAL,
+            RuntimeFnId::ElephcSetFloatPrecision
+            | RuntimeFnId::ElephcSetSerializePrecision
+            | RuntimeFnId::ElephcSetHtmlErrors => crate::ir::Effects::WRITES_GLOBAL,
             RuntimeFnId::ElephcFloatRepr => crate::ir::Effects::READS_GLOBAL,
             RuntimeFnId::ElephcSetMemoryLimit => crate::ir::Effects::from_bits_retain(
                 crate::ir::Effects::READS_GLOBAL.bits() | crate::ir::Effects::WRITES_GLOBAL.bits(),
@@ -2758,7 +2763,10 @@ impl RuntimeFnId {
             RuntimeFnId::MtRand
             | RuntimeFnId::Rand
             | RuntimeFnId::Shuffle
-            | RuntimeFnId::StrShuffle => MonitoringPolicy::GenericTiming,
+            | RuntimeFnId::StrShuffle
+            | RuntimeFnId::Strtotime
+            | RuntimeFnId::ElephcStrtotimeRaw
+            | RuntimeFnId::ElephcDateResolve => MonitoringPolicy::GenericTiming,
             RuntimeFnId::MbSendMail => MonitoringPolicy::Io {
                 kind: IoKind::Network,
                 wait: WaitPolicy::Measured,
@@ -2975,6 +2983,10 @@ impl RuntimeFnId {
             | RuntimeFnId::Rand
             | RuntimeFnId::Shuffle
             | RuntimeFnId::StrShuffle => &[BuiltinRequirement::Bridge("elephc_random")],
+            // `strtotime` and its diagnostic run php's date grammar, ported to Rust in elephc-tz.
+            RuntimeFnId::Strtotime
+            | RuntimeFnId::ElephcStrtotimeRaw
+            | RuntimeFnId::ElephcDateResolve => &[BuiltinRequirement::Bridge("elephc_tz")],
             RuntimeFnId::ElephcPharBzip2Archive => &[BuiltinRequirement::Bridge("elephc_phar")],
             RuntimeFnId::ElephcPharDecompressArchive => &[BuiltinRequirement::Bridge("elephc_phar")],
             RuntimeFnId::ElephcPharGetFileMetadata => &[BuiltinRequirement::Bridge("elephc_phar")],
@@ -4271,6 +4283,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::Range
                 | RuntimeFnId::StrSplit
                 | RuntimeFnId::Strtotime
+                | RuntimeFnId::ElephcDateResolve
                 // Every `str_word_count()` shape allocates its own result: format 0 is a plain
                 // integer, format 1 pushes persisted copies into a brand-new indexed array, and
                 // format 2 persists each word before inserting it into a brand-new hash. Nothing
@@ -4816,6 +4829,7 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcSetDisplayErrors => "__elephc_set_display_errors",
             RuntimeFnId::ElephcSetFloatPrecision => "__elephc_set_float_precision",
             RuntimeFnId::ElephcSetSerializePrecision => "__elephc_set_serialize_precision",
+            RuntimeFnId::ElephcSetHtmlErrors => "__elephc_set_html_errors",
             RuntimeFnId::ElephcFloatRepr => "__elephc_float_repr",
             RuntimeFnId::ElephcSetMemoryLimit => "__elephc_set_memory_limit",
             RuntimeFnId::ElephcIniSetIncludePath => "__elephc_ini_set_include_path",
@@ -5166,6 +5180,7 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcGmmktimeRaw => "__elephc_gmmktime_raw",
             RuntimeFnId::ElephcMktimeRaw => "__elephc_mktime_raw",
             RuntimeFnId::ElephcStrtotimeRaw => "__elephc_strtotime_raw",
+            RuntimeFnId::ElephcDateResolve => "__elephc_date_resolve",
             RuntimeFnId::ElephcDisplayErrorsSet => "__elephc_display_errors_set",
             RuntimeFnId::ElephcLastErrorInt => "__elephc_last_error_int",
             RuntimeFnId::ElephcStreamFd => "__elephc_stream_fd",

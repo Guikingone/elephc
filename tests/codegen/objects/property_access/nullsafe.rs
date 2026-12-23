@@ -79,7 +79,7 @@ echo $without?->profile?->name;
 "#,
     );
     assert!(
-        err.contains("Fatal error: Typed property User::$profile must not be accessed before initialization"),
+        err.contains("Fatal error: Uncaught Error: Typed property User::$profile must not be accessed before initialization"),
         "{err}"
     );
 }

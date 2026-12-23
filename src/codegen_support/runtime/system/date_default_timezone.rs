@@ -79,6 +79,15 @@ fn emit_set_aarch64(emitter: &mut Emitter) {
     emitter.label("__rt_ddtz_set_copy_done");
     emitter.instruction("strb wzr, [x6, x19]");                                 // NUL-terminate the env string
 
+    // -- remember whether this zone is UTC, so strtotime("now") need not ask libc --
+    emitter.instruction("ldr w7, [x6]");                                        // the first identifier bytes, NUL included
+    emitter.instruction("movz w8, #0x5455");                                    // "UT"
+    emitter.instruction("movk w8, #0x0043, lsl #16");                           // "C" and the NUL
+    emitter.instruction("cmp w7, w8");                                          // is the identifier exactly "UTC"?
+    emitter.instruction("cset w7, eq");                                         // 1 for UTC, 0 for any other zone
+    emit_symbol_address(emitter, "x8", "_php_tz_is_utc");
+    emitter.instruction("strb w7, [x8]");                                       // publish the fact for __rt_strtotime
+
     // -- an offset id ("+02:00") reaches libc sign-flipped: POSIX TZ offsets count west of UTC --
     emitter.instruction("ldrb w7, [x6]");                                       // first identifier byte
     emitter.instruction("cmp w7, #43");                                         // '+' offset id?
@@ -174,6 +183,12 @@ fn emit_set_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_ddtz_set_x86_copy_done");
     emitter.instruction("mov BYTE PTR [rdi + rbx], 0");                         // NUL-terminate the env string
 
+    // -- remember whether this zone is UTC, so strtotime("now") need not ask libc --
+    emitter.instruction("cmp DWORD PTR [rsi + 3], 0x00435455");                 // is the identifier exactly "UTC", NUL included?
+    emitter.instruction("sete r8b");                                            // 1 for UTC, 0 for any other zone
+    emit_symbol_address(emitter, "r9", "_php_tz_is_utc");
+    emitter.instruction("mov BYTE PTR [r9], r8b");                              // publish the fact for __rt_strtotime
+
     // -- an offset id ("+02:00") reaches libc sign-flipped: POSIX TZ offsets count west of UTC --
     emitter.instruction("movzx r8d, BYTE PTR [rsi + 3]");                       // first identifier byte
     emitter.instruction("cmp r8d, 43");                                         // '+' offset id?
@@ -268,6 +283,9 @@ fn emit_tz_init_utc_aarch64(emitter: &mut Emitter) {
     emit_symbol_address(emitter, "x3", "_php_default_tz_len");
     emitter.instruction("mov x4, #3");                                          // length of "UTC"
     emitter.instruction("str x4, [x3]");                                        // _php_default_tz_len = 3
+    emit_symbol_address(emitter, "x3", "_php_tz_is_utc");
+    emitter.instruction("mov w4, #1");                                          // the zone just applied is UTC
+    emitter.instruction("strb w4, [x3]");                                       // _php_tz_is_utc = 1
 
     // -- apply via libc --
     emit_symbol_address(emitter, "x0", "_php_tz_env");
@@ -311,6 +329,8 @@ fn emit_tz_init_utc_x86_64(emitter: &mut Emitter) {
     // -- record length 3 (reports "UTC" and marks the default as initialised) --
     emit_symbol_address(emitter, "rsi", "_php_default_tz_len");
     emitter.instruction("mov QWORD PTR [rsi], 3");                              // _php_default_tz_len = 3
+    emit_symbol_address(emitter, "rsi", "_php_tz_is_utc");
+    emitter.instruction("mov BYTE PTR [rsi], 1");                               // the zone just applied is UTC
 
     // -- apply via libc --
     emit_symbol_address(emitter, "rdi", "_php_tz_env");

@@ -66,7 +66,7 @@ Elephc\Web\Worker::register(new Application());
         if path == "/known" { destroyed += 1; }
     }
     let failed = http_get(&addr, "/throw");
-    assert!(failed.starts_with("HTTP/1.1 500"), "{failed}");
+    assert!(failed.starts_with("HTTP/1.1 200"), "{failed}");
     destroyed += 1;
     let response = body(&addr, "/missing");
     let fields: Vec<_> = response.split(':').collect();
@@ -111,7 +111,7 @@ Elephc\Web\Worker::register(new Application());
         if request > 32 { assert!(live <= baseline + 32_768, "native temporary memory grew: {baseline} -> {response}"); }
     }
     let failed = http_get(&addr, "/throw");
-    assert!(failed.starts_with("HTTP/1.1 500"), "{failed}");
+    assert!(failed.starts_with("HTTP/1.1 200"), "{failed}");
     let response = body(&addr, "/fresh");
     let fields: Vec<_> = response.split(':').collect();
     assert_eq!(&fields[..2], &["402", "401"], "{response}");

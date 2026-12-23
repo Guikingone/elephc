@@ -561,6 +561,12 @@ unsafe extern "C" {
         slot: *mut c_void,
         source_tag: u64,
     ) -> *mut RuntimeCell;
+    /// Renders one float's bits at the live `serialize_precision`: as `var_dump` with a zero
+    /// marker, else as `serialize`/`json_encode` with that exponent marker. The bytes are
+    /// transient and must be copied before the next runtime call.
+    pub(super) fn __elephc_eval_float_repr(bits: u64, marker: u64, out_len: *mut u64) -> *const u8;
+    /// Returns the live `serialize_precision` directive.
+    pub(super) fn __elephc_eval_serialize_precision() -> i64;
     /// Extracts the low raw payload word from a boxed runtime value.
     pub(super) fn __elephc_eval_value_raw_word(value: *mut RuntimeCell) -> u64;
     /// Extracts the high raw payload word from a boxed runtime value.

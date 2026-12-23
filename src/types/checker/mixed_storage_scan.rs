@@ -1494,11 +1494,23 @@ fn disqualify_named_method_arguments(checker: &Checker, method: &str, facts: &mu
     if args.is_empty() {
         return;
     }
-    let sigs = checker.named_method_sigs(method);
-    if sigs.is_empty() {
+    let Some(by_ref_positions) = checker.named_class_by_ref(method, args.len()) else {
         disqualify_call_arguments(facts, args);
         return;
+    };
+    let needs_sigs = by_ref_positions.iter().any(|by_ref| *by_ref)
+        || args
+            .iter()
+            .any(|arg| matches!(arg.kind, ExprKind::NamedArg { .. } | ExprKind::Spread(_)));
+    // Without a by-reference candidate, no parameter type can change the outcome, so the
+    // candidates themselves are not collected.
+    if !needs_sigs {
+        for arg in args {
+            disqualify_root(facts, arg);
+        }
+        return;
     }
+    let sigs = checker.named_method_sigs(method);
     if args
         .iter()
         .any(|arg| matches!(arg.kind, ExprKind::NamedArg { .. } | ExprKind::Spread(_)))
@@ -1511,7 +1523,7 @@ fn disqualify_named_method_arguments(checker: &Checker, method: &str, facts: &mu
         return;
     }
     for (index, arg) in args.iter().enumerate() {
-        let by_ref = sigs.iter().any(|sig| sig_param_is_by_ref(sig, index));
+        let by_ref = by_ref_positions[index];
         let pointer = sigs.iter().any(|sig| sig_param_mentions_pointer(sig, index));
         if by_ref && !pointer {
             disqualify_call_arguments(facts, std::slice::from_ref(arg));
@@ -1522,6 +1534,34 @@ fn disqualify_named_method_arguments(checker: &Checker, method: &str, facts: &mu
 }
 
 impl Checker {
+    /// For a call of `method` with `argc` arguments: per position, whether some class method of
+    /// that name binds it by reference; `None` when no class declares the name. Memoized in
+    /// `named_class_by_ref`.
+    fn named_class_by_ref(&self, method: &str, argc: usize) -> Option<std::rc::Rc<[bool]>> {
+        let key = (method.to_string(), argc);
+        {
+            let cache = self.named_class_by_ref.borrow();
+            if cache.0 == self.classes.len() {
+                if let Some(cached) = cache.1.get(&key) {
+                    return cached.clone();
+                }
+            }
+        }
+        let sigs = self.named_method_sigs(method);
+        let flags: Option<std::rc::Rc<[bool]>> = (!sigs.is_empty()).then(|| {
+            (0..argc)
+                .map(|index| sigs.iter().any(|sig| sig_param_is_by_ref(sig, index)))
+                .collect()
+        });
+        let mut cache = self.named_class_by_ref.borrow_mut();
+        if cache.0 != self.classes.len() {
+            cache.0 = self.classes.len();
+            cache.1.clear();
+        }
+        cache.1.insert(key, flags.clone());
+        flags
+    }
+
     /// Every class method (instance or static, case-insensitive) named `method`.
     ///
     /// The mixed-storage scan asks this for every method call it walks, in every body, on every
