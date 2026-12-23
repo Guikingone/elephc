@@ -235,7 +235,8 @@ fn bind(
         PropertyDimensionFetchMode::Write,
     );
     let data = ctx.intern_string(property);
-    let current = ctx.emit_owned_value(
+    // A declared slot read lends the slot's payload; the box takes its own reference.
+    let current = ctx.emit_value(
         Op::PropGet,
         vec![receiver.value],
         Some(Immediate::Data(data)),

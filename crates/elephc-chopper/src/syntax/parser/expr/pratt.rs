@@ -327,7 +327,7 @@ fn parse_expr_bp_inner(
                         );
                         continue;
                     };
-                    if !crate::syntax::globals_array::is_php_variable_name(key) {
+                    if !crate::syntax::globals_array::is_aliasable_key(key) {
                         return Err(CompileError::new(
                             span,
                             crate::syntax::globals_array::BARE_USE_MESSAGE,

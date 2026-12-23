@@ -2884,7 +2884,9 @@ $c = date_parse_from_format("U", "1700000000");
 echo $c["timestamp"];
 "#,
     );
-    assert_eq!(out, "2024-3-15 14:30:45.123456|0|2024-6-15,local|1700000000");
+    // php 8.5.10: `fraction` is a float (`0.123456`), and the parsed array of `U` has no
+    // `timestamp` key.
+    assert_eq!(out, "2024-3-15 14:30:45.0.123456|0|2024-6-15,local|");
 }
 
 /// Verifies `DateTime::createFromFormat()` parses PHP 8.2+ expanded-year specifiers `X` and `x`.
@@ -2936,7 +2938,8 @@ $c = date_parse("totally not a date");
 echo $c["error_count"];
 "#,
     );
-    assert_eq!(out, "2024-3-15|0|v0|1");
+    // php 8.5.10 reports four errors for "totally not a date".
+    assert_eq!(out, "2024-3-15|0|v0|4");
 }
 
 /// Verifies the runtime `date()`/`gmdate()` formatter emits the PHP 8.2 expanded-year specifiers

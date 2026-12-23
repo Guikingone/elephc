@@ -316,6 +316,7 @@ impl Checker {
     /// Drops the dynamic-receiver by-ref cache after a schema patch changes a signature.
     pub(crate) fn invalidate_named_ref_params(&self) {
         *self.named_ref_params.borrow_mut() = None;
+        self.named_class_by_ref.borrow_mut().1.clear();
     }
 
     /// Walks call arguments, recording the places passed to by-reference parameters.

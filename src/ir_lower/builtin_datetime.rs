@@ -207,6 +207,18 @@ pub(crate) fn lower_referenced_builtin_datetime_methods(
             );
         }
     }
+    // json_encode() reaches a zone's `__elephc_json()` through the class JSON descriptor, which
+    // has no EIR call site either. `DateTime`'s is called by its `__debugInfo()` above.
+    if check_result.classes.contains_key("DateTimeZone") {
+        lower_builtin_datetime_method(
+            "DateTimeZone",
+            &php_method_key("__elephc_json"),
+            module,
+            check_result,
+            constants,
+            fiber_return_sigs,
+        );
+    }
     for method in module.class_methods.iter_mut().skip(before_debug) {
         method.flags.is_synthetic = true;
     }

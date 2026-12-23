@@ -8,7 +8,9 @@
 //! - Introspection methods are injected only when the timezone bridge is available.
 
 use super::*;
-use crate::synthetic_class::e_bool;
+use crate::synthetic_class::{
+    e_array_assoc, e_bool, e_call, e_int, e_str, e_ternary, e_this_prop, s_return,
+};
 
 /// `DateTimeZone::__construct(string $timezone = "UTC")` — stores the identifier verbatim.
 pub(super) fn datetime_zone_constructor() -> ClassMethod {
@@ -267,6 +269,34 @@ pub(super) fn datetime_zone_get_name() -> ClassMethod {
     method("getName", Vec::new(), Some(TypeExpr::Str), vec![return_expr(this_property("name"))])
 }
 
+/// `json_encode()`'s view of a zone: php's `timezone_type` (1 offset, 2 abbreviation,
+/// 3 identifier) and `timezone`. The method name selects the runtime's native JSON projection.
+pub(super) fn datetime_zone_json_projection() -> ClassMethod {
+    let first = || e_call("substr", vec![e_this_prop("name"), e_int(0), e_int(1)]);
+    let signed = binop_or(
+        first(), "+", first(), "-",
+    );
+    let kind = e_ternary(signed, e_int(1), e_ternary(e_this_prop("__elephc_fixed"), e_int(2), e_int(3)));
+    method(
+        "__elephc_json",
+        Vec::new(),
+        Some(crate::synthetic_class::t_mixed()),
+        vec![s_return(e_array_assoc(vec![
+            (e_str("timezone_type"), kind),
+            (e_str("timezone"), e_this_prop("name")),
+        ]))],
+    )
+}
+
+/// `$a === x || $b === y` over two string expressions.
+fn binop_or(a: Expr, x: &str, b: Expr, y: &str) -> Expr {
+    crate::synthetic_class::e_binop(
+        crate::synthetic_class::e_binop(a, BinOp::StrictEq, e_str(x)),
+        BinOp::Or,
+        crate::synthetic_class::e_binop(b, BinOp::StrictEq, e_str(y)),
+    )
+}
+
 /// `DateTimeZone::getOffset(DateTimeInterface $datetime): int` — UTC offset (seconds) of this zone
 /// at the given instant.
 ///
@@ -404,11 +434,11 @@ pub(super) fn datetime_zone_get_offset() -> ClassMethod {
             // $__saved = date_default_timezone_get();
             Stmt::assign("__saved", call("date_default_timezone_get", Vec::new())),
             // date_default_timezone_set($__name);
-            expr_stmt(call("date_default_timezone_set", vec![var("__name")])),
+            expr_stmt(call("__elephc_date_default_timezone_set", vec![var("__name")])),
             // $__off = intval(date("Z", $datetime->getTimestamp()));
             Stmt::assign("__off", call("intval", vec![call("date", vec![z_spec, dt_ts])])),
             // date_default_timezone_set($__saved);  (restore the previous default)
-            expr_stmt(call("date_default_timezone_set", vec![var("__saved")])),
+            expr_stmt(call("__elephc_date_default_timezone_set", vec![var("__saved")])),
             return_expr(var("__off")),
         ],
     )
@@ -591,7 +621,7 @@ pub(super) fn datetime_zone_get_location() -> ClassMethod {
     method(
         "getLocation",
         Vec::new(),
-        Some(TypeExpr::Named(Name::unqualified("mixed"))),
+        Some(crate::synthetic_class::t_mixed()),
         super::bodies::tz_get_location(),
     )
 }
@@ -623,7 +653,7 @@ pub(super) fn datetime_zone_get_transitions() -> ClassMethod {
                 false,
             ),
         ],
-        Some(TypeExpr::Named(Name::unqualified("mixed"))),
+        Some(crate::synthetic_class::t_mixed()),
         super::bodies::tz_get_transitions(),
     )
 }
@@ -645,7 +675,7 @@ pub(super) fn datetime_zone_list_abbreviations() -> ClassMethod {
         variadic: None,
         variadic_by_ref: false,
         variadic_type: None,
-        return_type: Some(TypeExpr::Named(Name::unqualified("mixed"))),
+        return_type: Some(crate::synthetic_class::t_mixed()),
         by_ref_return: false,
         body: super::bodies::tz_list_abbreviations(),
         span: dummy(),

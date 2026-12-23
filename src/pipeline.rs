@@ -242,6 +242,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     if web_application && !ini_overrides.iter().any(|(name, _)| name == "html_errors") {
         ini_overrides.push(("html_errors".to_string(), "1".to_string()));
     }
+    // php refuses an unknown `date.timezone` at startup and keeps UTC.
+    let last_timezone = ini_overrides.iter().rev().find(|(name, _)| name == "date.timezone");
+    if let Some((_, value)) = last_timezone {
+        if crate::types::checker::canonical_timezone_id(value).is_none() {
+            eprintln!("Warning: PHP Startup: Invalid date.timezone value '{value}', using 'UTC' instead");
+            ini_overrides.retain(|(name, _)| name != "date.timezone");
+        }
+    }
     codegen::set_ini_overrides(ini_overrides.clone());
     crate::superglobals::set_compiling_for_web(web);
     // The SAPI also reaches the LEXER: php's CLI removes a leading `#!` line from every file it
@@ -302,6 +310,15 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                  give the build its own directory with --output-dir DIR",
                 produced.display()
             );
+            process::exit(1);
+        }
+    }
+    // A build that links needs a current native lock. A lock the manifest or this compiler
+    // already contradicts would only be refused at link time, after the whole compilation.
+    if !check_only && !emit_ir && !emit_asm && !entry.is_virtual() {
+        if let Err(error) = crate::native_deps::check_project_lock(Path::new(filename), target) {
+            crate::progress::clear();
+            eprintln!("{error}");
             process::exit(1);
         }
     }
@@ -1275,7 +1292,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // Uses of a class whose file-scope code was hoisted into an initializer call it first.
     let mut ast = ast;
     for (path, missing) in &declaration_source_files.unbindable_class_files {
-        add_missing_parent_unit(&mut ast, &mut preload_include_units, path, missing);
+        add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut Vec::new(), path, missing);
     }
     autoload::lazy_init::call_lazy_initializers(&mut ast);
     // A `setlocale()` / `nl_langinfo()` named only by an autoloaded or preloaded file (Symfony's
@@ -1906,11 +1923,32 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // A remembered file is classified like a newly refused one: build without the interpreter keeps a file whose
     // classes are only probed out of the reasons it refuses the build.
     let mut remembered_refusals: Vec<(PathBuf, String)> = Vec::new();
+    let mut runtime_fault_helpers_injected = false;
+    // A construct `runtime_faults` would demote is typed by the checker as its demotion instead of
+    // refusing the body (`CheckOptions::tolerate_runtime_faults`), so the round that meets it is
+    // also the round that types the rewritten program: the Symfony demo's three demotions used to
+    // cost a second full check (21 s). The helpers the rewrites call must then be declared before
+    // that round. `ELEPHC_TOLERATE_RUNTIME_FAULTS=0` checks the old way, again after demoting.
+    // They go in BEFORE the memo replay below, which adds units at the front too: a cold build
+    // finds those units in a check round, after the helpers, and must order them the same way.
+    let tolerate_runtime_faults = !deferrable_class_files.is_empty()
+        && !matches!(
+            std::env::var("ELEPHC_TOLERATE_RUNTIME_FAULTS").as_deref(),
+            Ok("0") | Ok("off")
+        );
+    if tolerate_runtime_faults {
+        runtime_fault_helpers_injected = true;
+        let helpers = crate::autoload::runtime_faults::declarations();
+        prelude_inventory.record_program(crate::autoload::runtime_faults::PRELUDE_GROUP, &helpers);
+        ast.splice(0..0, helpers);
+    }
+    // The missing-parent units added from here on, kept in name order whatever order found them.
+    let mut late_units: Vec<String> = Vec::new();
     for remembered in crate::autoload::deferral_memo::load(Path::new(filename)) {
         let path = remembered.path.canonicalize().unwrap_or(remembered.path);
         let missing = crate::opcache_preload_sources::parent_of_missing_parent_refusal(&remembered.reason);
         if let (true, Some(parent)) = (crate::no_interpreter::is_enabled() && deferrable_class_files.contains(&path), missing) {
-            add_missing_parent_unit(&mut ast, &mut preload_include_units, &path, parent);
+            add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &path, parent);
         }
         if !deferrable_class_files.contains(&path) || !deferred_class_files.insert(path.clone()) {
             continue;
@@ -1968,7 +2006,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                 if let Some(parent) =
                     first_parent_declared_by(&path, &deferral_class_files, &class_parent_edges, &mut canonical_declaring_paths)
                 {
-                    add_missing_parent_unit(&mut ast, &mut preload_include_units, &path, &parent);
+                    add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &path, &parent);
                 }
                 errors::report_note(&format!(
                     "autoload: '{}' is not compiled; a class it declares extends one php refuses \
@@ -2020,23 +2058,6 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // Each `(span, message)` `runtime_faults` already rewrote: an error that comes back for one
     // of them is not helped by rewriting, and the file is deferred like any other.
     let mut demotion_attempts: HashSet<(Span, String)> = HashSet::default();
-    let mut runtime_fault_helpers_injected = false;
-    // A construct `runtime_faults` would demote is typed by the checker as its demotion instead of
-    // refusing the body (`CheckOptions::tolerate_runtime_faults`), so the round that meets it is
-    // also the round that types the rewritten program: the Symfony demo's three demotions used to
-    // cost a second full check (21 s). The helpers the rewrites call must then be declared before
-    // that round. `ELEPHC_TOLERATE_RUNTIME_FAULTS=0` checks the old way, again after demoting.
-    let tolerate_runtime_faults = !deferrable_class_files.is_empty()
-        && !matches!(
-            std::env::var("ELEPHC_TOLERATE_RUNTIME_FAULTS").as_deref(),
-            Ok("0") | Ok("off")
-        );
-    if tolerate_runtime_faults {
-        runtime_fault_helpers_injected = true;
-        let helpers = crate::autoload::runtime_faults::declarations();
-        prelude_inventory.record_program(crate::autoload::runtime_faults::PRELUDE_GROUP, &helpers);
-        ast.splice(0..0, helpers);
-    }
     let check_options = types::CheckOptions {
         tolerate_runtime_faults,
         demotable_runtime_faults: !deferrable_class_files.is_empty(),
@@ -2096,7 +2117,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                 crate::generics::monomorphize_recovering(
                 std::mem::take(&mut ast),
                 |program, bounds| {
-                    types::check_with_target_and_options(program, target, check_options, bounds)
+                    // A refused check is thrown away whole (it only borrowed the program), so the
+                    // synthetic lines it minted are handed back: a build that finds a refused file
+                    // by checking then numbers like one that knew it from the deferral memo.
+                    let lines = Span::synthetic_lines_checkpoint();
+                    let checked =
+                        types::check_with_target_and_options(program, target, check_options, bounds);
+                    if checked.is_err() {
+                        Span::restore_synthetic_lines(lines);
+                    }
+                    checked
                 },
             )} {
                 Ok((checked, mut result)) => {
@@ -2260,7 +2290,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                     .unwrap_or_else(|_| PathBuf::from(path));
                 let missing = crate::opcache_preload_sources::parent_of_missing_parent_refusal(message);
                 if let (true, Some(parent)) = (crate::no_interpreter::is_enabled(), missing) {
-                    add_missing_parent_unit(&mut ast, &mut preload_include_units, &canonical, parent);
+                    add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &canonical, parent);
                 }
                 if declares_only_probed_classes(&canonical, &deferral_class_files, &probe_only_names, &mut canonical_declaring_paths) {
                     probe_only_deferred.insert(canonical.clone());
@@ -2321,7 +2351,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                     if let Some(parent) =
                         first_parent_declared_by(&path, &deferral_class_files, &class_parent_edges, &mut canonical_declaring_paths)
                     {
-                        add_missing_parent_unit(&mut ast, &mut preload_include_units, &path, &parent);
+                        add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &path, &parent);
                     }
                     errors::report_note(&format!(
                         "autoload: '{}' is not compiled; a class it declares extends one php \
@@ -2521,6 +2551,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         return;
     }
 
+    // Names an activation event declares, read before the optimizer can cut an unreachable one.
+    let mut declared_activations = crate::conditional_classes::activation_names(&ast);
     crate::progress::phase("opt-prop");
     let phase_started = Instant::now();
     // A call that binds a `mixed`/union argument to a declared scalar parameter can throw
@@ -2893,6 +2925,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
     };
     ir_module.web_application = web_application;
+    ir_module.declared_activations = std::mem::take(&mut declared_activations);
     crate::phpext::class_helpers::lower(&mut ir_module, &exported_classes);
     ir_module.declared_class_source_files =
         std::mem::take(&mut entry_included_sources.class_likes);
@@ -3580,6 +3613,7 @@ fn canonical_declaring_path<'a>(
 fn add_missing_parent_unit(
     ast: &mut crate::parser::ast::Program,
     units: &mut Vec<crate::ir::IncludeUnit>,
+    late_units: &mut Vec<String>,
     canonical: &Path,
     parent: &str,
 ) {
@@ -3587,8 +3621,12 @@ fn add_missing_parent_unit(
         return;
     }
     let (declaration, unit) = crate::opcache_preload_sources::missing_parent_unit(canonical, parent);
-    ast.insert(0, declaration);
-    units.push(unit);
+    // The units in `late_units` lead the program and end the unit list, both in name order.
+    let position = late_units.partition_point(|name| *name < unit.function);
+    let from_end = late_units.len() - position;
+    late_units.insert(position, unit.function.clone());
+    ast.insert(position, declaration);
+    units.insert(units.len() - from_end, unit);
 }
 
 /// Whether a checker refusal is a declaration php itself rejects when it loads the file: an

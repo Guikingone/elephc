@@ -1681,12 +1681,8 @@ fn emit_uninitialized_static_property_guard(
     ctx.emitter.label(&initialized_label);
 }
 
-/// Emits the runtime throw for an uninitialized typed static-property read.
-///
-/// Constructs an `Error` object with the diagnostic message, publishes it to
-/// `_exc_value`, and branches to `__rt_throw_current` so surrounding try/catch
-/// blocks can observe and catch it. When no handler is registered, the uncaught
-/// fast path prints the specific fatal diagnostic and exits, preserving the old behavior.
+/// Emits the runtime throw for an uninitialized typed static-property read: the ordinary
+/// codegen-raised `Error`, catchable and reported as php reports an uncaught one.
 fn emit_uninitialized_static_property_fatal(
     ctx: &mut FunctionContext<'_>,
     slot: &StaticPropertySlot,
@@ -1695,81 +1691,5 @@ fn emit_uninitialized_static_property_fatal(
         "Typed static property {}::${} must not be accessed before initialization",
         slot.declaring_class, slot.property
     );
-    let fatal_message = format!("Fatal error: {}\n", message);
-    let (fatal_label, fatal_len) = ctx.data.add_string(fatal_message.as_bytes());
-    emit_uninitialized_static_property_uncaught_fatal_if_no_handler(
-        ctx,
-        &fatal_label,
-        fatal_len,
-    );
-    let (message_label, message_len) = ctx.data.add_string(message.as_bytes());
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            crate::codegen_support::throwable_layout::emit_allocate(ctx.emitter, crate::codegen_support::throwable_layout::PAYLOAD_SIZE);
-            ctx.emitter.instruction("mov x9, #6");                              // heap kind 6 = object instance
-            ctx.emitter.instruction("str x9, [x0, #-8]");                       // stamp allocation as a runtime object
-            ctx.emitter.instruction("bl __rt_object_handle_acquire");           // bind the new object to its PHP object handle
-            abi::emit_symbol_address(ctx.emitter, "x9", "_spl_error_class_id");   // load Error's runtime class id symbol
-            ctx.emitter.instruction("ldr x9, [x9]");                            // load Error's runtime class id for this program
-            ctx.emitter.instruction("str x9, [x0]");                            // store class id at the object header
-            abi::emit_symbol_address(ctx.emitter, "x9", &message_label);          // materialize static Error message pointer
-            crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                        // store static Error message pointer
-            ctx.emitter.instruction(&format!("mov x9, #{}", message_len));      // load Error message length
-            crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                       // store exception message length
-            crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
-            ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
-            abi::emit_symbol_address(ctx.emitter, "x9", "_exc_value");             // materialize the active exception cell
-            ctx.emitter.instruction("str x0, [x9]");                            // publish the active exception object
-            ctx.emitter.instruction("b __rt_throw_current");                    // enter the standard exception unwinder
-        }
-        Arch::X86_64 => {
-            ctx.emitter.instruction("push rbp");                                // preserve caller frame pointer for exception allocation
-            ctx.emitter.instruction("mov rbp, rsp");                            // establish aligned helper frame
-            ctx.emitter.instruction("sub rsp, 16");                             // keep the nested heap allocation call 16-byte aligned
-            crate::codegen_support::throwable_layout::emit_allocate(ctx.emitter, crate::codegen_support::throwable_layout::PAYLOAD_SIZE);
-            ctx.emitter.instruction(
-                &format!("mov r10, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(6))
-            );
-            ctx.emitter.instruction("mov QWORD PTR [rax - 8], r10");            // stamp allocation as a runtime object
-            ctx.emitter.instruction("call __rt_object_handle_acquire");         // bind the new object to its PHP object handle
-            abi::emit_load_symbol_to_reg(ctx.emitter, "r10", "_spl_error_class_id", 0); // load Error's runtime class id for this program
-            ctx.emitter.instruction("mov QWORD PTR [rax], r10");                // store class id at the object header
-            abi::emit_symbol_address(ctx.emitter, "r10", &message_label);          // materialize static Error message pointer
-            crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");            // store static Error message pointer
-            ctx.emitter.instruction(                                            // store Error message length
-                &format!("mov QWORD PTR [rax + 16], {}", message_len)
-            );
-            crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
-            ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
-            abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);   // publish the active exception object
-            ctx.emitter.instruction("mov rsp, rbp");                            // release helper frame before throwing
-            ctx.emitter.instruction("pop rbp");                                 // restore caller frame pointer before throwing
-            ctx.emitter.instruction("jmp __rt_throw_current");                  // enter the standard exception unwinder
-        }
-    }
-}
-
-/// Emits a no-handler fast path that preserves the specific typed static-property fatal text.
-fn emit_uninitialized_static_property_uncaught_fatal_if_no_handler(
-    ctx: &mut FunctionContext<'_>,
-    fatal_label: &str,
-    fatal_len: usize,
-) {
-    let throw_label = ctx.next_label("typed_static_property_throw");
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            abi::emit_load_symbol_to_reg(ctx.emitter, "x9", "_exc_handler_top", 0);
-            ctx.emitter.instruction(&format!("cbnz x9, {}", throw_label));      // keep typed static-property errors catchable when a handler is active
-            abi::emit_fatal_write(ctx.emitter, &fatal_label, fatal_len);
-            abi::emit_exit(ctx.emitter, 1);
-        }
-        Arch::X86_64 => {
-            abi::emit_load_symbol_to_reg(ctx.emitter, "r10", "_exc_handler_top", 0);
-            ctx.emitter.instruction("test r10, r10");                           // is there an active handler that can catch the Error?
-            ctx.emitter.instruction(&format!("jne {}", throw_label));           // keep typed static-property errors catchable when a handler is active
-            abi::emit_fatal_write(ctx.emitter, &fatal_label, fatal_len);
-            abi::emit_exit(ctx.emitter, 1);
-        }
-    }
-    ctx.emitter.label(&throw_label);
+    super::exceptions::emit_error(ctx, &message);
 }

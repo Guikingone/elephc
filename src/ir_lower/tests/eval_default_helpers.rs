@@ -93,3 +93,38 @@ deep_native_defaults_target_test!(deep_native_defaults_get_compiled_helpers_ios_
 deep_native_defaults_target_test!(deep_native_defaults_get_compiled_helpers_ios_simulator, "ios-sim-arm64");
 deep_native_defaults_target_test!(deep_native_defaults_get_compiled_helpers_linux_arm64, "linux-aarch64");
 deep_native_defaults_target_test!(deep_native_defaults_get_compiled_helpers_linux_x86_64, "linux-x86_64");
+
+/// Indexing the omitted-argument default helpers visits each function at most twice, however
+/// many helpers the program needs: one helper per method must not rescan every function.
+#[test]
+fn test_param_default_helpers_are_indexed_without_rescanning_functions() {
+    for methods in [1, 40] {
+        // Differing defaults keep the call dynamic: a shared default is padded at the call site.
+        let mut source = String::from("<?php\n");
+        for (offset, class) in ["First", "Second"].into_iter().enumerate() {
+            source.push_str(&format!("class {class} {{\n"));
+            for index in 0..methods {
+                source.push_str(&format!("    public function m{index}(array $x = [{}]): int {{ return $x[0]; }}\n", index + offset));
+            }
+            source.push_str("}\n");
+        }
+        source.push_str("function call(mixed $o): void {\n");
+        for index in 0..methods {
+            source.push_str(&format!("    echo $o->m{index}();\n"));
+        }
+        source.push_str("}\ncall($argc > 1 ? new First() : new Second());\n");
+        let module = lower_source(&source);
+        assert_eq!(module.param_default_helpers.len(), 2 * methods, "{methods} methods");
+        for (name, result) in &module.param_default_helpers {
+            let helper = module.functions.iter().find(|function| &function.name == name)
+                .unwrap_or_else(|| panic!("indexed helper {name} was not lowered"));
+            assert_eq!(&helper.return_php_type, result, "{name}");
+        }
+        assert!(
+            module.default_helper_function_visits <= 2 * module.functions.len(),
+            "{methods} methods visited {} of {} functions",
+            module.default_helper_function_visits,
+            module.functions.len(),
+        );
+    }
+}

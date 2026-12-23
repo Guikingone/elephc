@@ -3359,6 +3359,44 @@ var_dump(mk("x") == mk("x"), $l == $l);
 
 /// `==` between an object and a string converts through `__toString`, compared as strings, also
 /// inside arrays and `in_array`; a `__toString` that throws propagates, every time, and an object
+/// `<=>`, `<`, `>`, `sort`, `max`, `min` and `switch` between a `__toString` object and a string
+/// compare the converted text; an object without it ranks above (php -n output).
+#[test]
+fn test_ordering_of_objects_and_strings_follows_php() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class S { function __construct(private string $v = "hello") {} public function __toString(): string { return $this->v; } }
+class N {}
+class T { public function __toString(): string { throw new RuntimeException("boom"); } }
+function mix(int $i): mixed { return [new S, "hello", new N, "abc", new S("10"), "9", "zzz", new S("abc")][$i]; }
+var_dump((new S) <=> 'hello', 'hello' <=> new S, (new S) < 'hellp', (new S) > 'hell', (new S) <= 'hello', 'a' < new S, (new S) >= 'z');
+$n = 8;
+for ($i = 0; $i < $n; $i++) { for ($j = 0; $j < $n; $j++) { $a = mix($i); $b = mix($j);
+  if (is_object($a) && is_object($b)) continue;
+  echo "$i$j:", $a <=> $b, ($a < $b ? "L" : "-"), ($a > $b ? "G" : "-"), ($a == $b ? "E" : "-"), " "; } echo "\n"; }
+$l = [mix(6), mix(0), mix(3), mix(1)];
+sort($l); echo implode(",", array_map('strval', $l)), "\n";
+rsort($l); echo implode(",", array_map('strval', $l)), "\n";
+echo max(mix(4), mix(5)), " ", min(mix(4), mix(5)), " ", max("a", new S), " ", min("z", new S), "\n";
+$x = mix(0);
+switch ($x) { case "abc": echo "abc\n"; break; case "hello": echo "hello\n"; break; default: echo "none\n"; }
+switch ("hello") { case mix(2): echo "N\n"; break; case mix(0): echo "S\n"; break; }
+var_dump(in_array("hello", [mix(0)]), array_search("abc", [mix(0), mix(7)]));
+echo match(true) { mix(0) == "hello" => "m\n", default => "d\n" };
+for ($k = 0; $k < 2000; $k++) { $r = mix(0) <=> mix(1); $r = mix(2) <=> mix(3); }
+try { var_dump(new T <=> "x"); } catch (RuntimeException $e) { echo $e->getMessage(), "\n"; }
+for ($k = 0; $k < 200; $k++) { try { $t = new T; $r = $t < "x" . $k; } catch (RuntimeException $e) {} }
+echo "end\n";
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "int(0)\nint(0)\nbool(true)\nbool(true)\nbool(true)\nbool(true)\nbool(false)\n01:0--E 03:1-G- 05:1-G- 06:-1L-- \n10:0--E 11:0--E 12:-1L-- 13:1-G- 14:1-G- 15:1-G- 16:-1L-- 17:1-G- \n21:1-G- 23:1-G- 25:1-G- 26:1-G- \n30:-1L-- 31:-1L-- 32:-1L-- 33:0--E 34:1-G- 35:1-G- 36:-1L-- 37:0--E \n41:-1L-- 43:-1L-- 45:1-G- 46:-1L-- \n50:-1L-- 51:-1L-- 52:-1L-- 53:-1L-- 54:-1L-- 55:0--E 56:-1L-- 57:-1L-- \n60:1-G- 61:1-G- 62:-1L-- 63:1-G- 64:1-G- 65:1-G- 66:0--E 67:1-G- \n71:-1L-- 73:0--E 75:1-G- 76:-1L-- \nabc,hello,hello,zzz\nzzz,hello,hello,abc\n10 9 hello hello\nhello\nS\nbool(true)\nint(1)\nm\nboom\nend\n",
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
 /// without one equals no string.
 #[test]
 fn test_loose_equality_of_objects_and_strings_follows_php() {

@@ -84,6 +84,7 @@ pub(crate) fn lower_date_default_timezone_get(
 pub(crate) fn lower_date_default_timezone_set(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
+    chosen_by_program: bool,
 ) -> Result<()> {
     super::ensure_arg_count(inst, "date_default_timezone_set", 1)?;
     let identifier = expect_operand(inst, 0)?;
@@ -95,7 +96,32 @@ pub(crate) fn lower_date_default_timezone_set(
         Arch::AArch64 => ctx.load_string_value_to_regs(identifier, "x1", "x2")?,
         Arch::X86_64 => ctx.load_string_value_to_regs(identifier, "rax", "rdx")?,
     }
+    // A zone chosen by the program outranks `date.timezone`; the compiler's own switches do not.
+    if chosen_by_program {
+        abi::emit_store_imm_to_symbol(ctx.emitter, "_php_default_tz_explicit", 0, 1);
+    }
     abi::emit_call_label(ctx.emitter, "__rt_date_default_timezone_set");
+    store_if_result(ctx, inst)
+}
+
+/// Lowers `__elephc_apply_ini_timezone($timezone)`: installs the zone unless
+/// `date_default_timezone_set()` already chose one.
+pub(crate) fn lower_apply_ini_timezone(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    super::ensure_arg_count(inst, "__elephc_apply_ini_timezone", 1)?;
+    let identifier = expect_operand(inst, 0)?;
+    let done = ctx.next_label("ini_timezone_done");
+    let result = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_symbol_to_reg(ctx.emitter, result, "_php_default_tz_explicit", 0);
+    abi::emit_branch_if_int_result_nonzero(ctx.emitter, &done);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => ctx.load_string_value_to_regs(identifier, "x1", "x2")?,
+        Arch::X86_64 => ctx.load_string_value_to_regs(identifier, "rax", "rdx")?,
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_date_default_timezone_set");
+    ctx.emitter.label(&done);
     store_if_result(ctx, inst)
 }
 
@@ -1402,6 +1428,7 @@ pub(crate) fn lower_putenv(
     let assignment = expect_operand(inst, 0)?;
     require_string(ctx.load_value_to_result(assignment)?.codegen_repr(), "putenv assignment")?;
     emit_putenv_syntax_guard(ctx);
+    emit_putenv_timezone_note(ctx);
     match ctx.emitter.target.arch {
         Arch::AArch64 => lower_putenv_aarch64(ctx),
         Arch::X86_64 => lower_putenv_x86_64(ctx),
@@ -1643,6 +1670,45 @@ fn emit_putenv_syntax_guard(ctx: &mut FunctionContext<'_>) {
         "putenv(): Argument #1 ($assignment) must have a valid syntax",
     );
     ctx.emitter.label(&valid);
+}
+
+/// Forgets that the default zone is UTC when the assignment (or removal) names `TZ`, so
+/// `strtotime()` asks libc again. Keeps the string result registers.
+fn emit_putenv_timezone_note(ctx: &mut FunctionContext<'_>) {
+    let clear = ctx.next_label("putenv_tz_changed");
+    let done = ctx.next_label("putenv_tz_checked");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("cmp x2, #2");                              // too short to name TZ?
+            ctx.emitter.instruction(&format!("b.lo {done}"));                   // yes: the zone is untouched
+            ctx.emitter.instruction("ldrh w3, [x1]");                           // the first two name bytes
+            ctx.emitter.instruction("mov w4, #0x5a54");                         // "TZ"
+            ctx.emitter.instruction("cmp w3, w4");                              // does the name start with TZ?
+            ctx.emitter.instruction(&format!("b.ne {done}"));                   // no: the zone is untouched
+            ctx.emitter.instruction("cmp x2, #2");                              // is the assignment the bare name TZ?
+            ctx.emitter.instruction(&format!("b.eq {clear}"));                  // yes: it unsets TZ
+            ctx.emitter.instruction("ldrb w3, [x1, #2]");                       // the byte after the two letters
+            ctx.emitter.instruction("cmp w3, #61");                             // '=' ends the name TZ
+            ctx.emitter.instruction(&format!("b.ne {done}"));                   // a longer name is another variable
+            ctx.emitter.label(&clear);
+            abi::emit_symbol_address(ctx.emitter, "x4", "_php_tz_is_utc");
+            ctx.emitter.instruction("strb wzr, [x4]");                          // libc's zone is no longer known to be UTC
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("cmp rdx, 2");                              // too short to name TZ?
+            ctx.emitter.instruction(&format!("jb {done}"));                     // yes: the zone is untouched
+            ctx.emitter.instruction("cmp WORD PTR [rax], 0x5a54");              // does the name start with "TZ"?
+            ctx.emitter.instruction(&format!("jne {done}"));                    // no: the zone is untouched
+            ctx.emitter.instruction("cmp rdx, 2");                              // is the assignment the bare name TZ?
+            ctx.emitter.instruction(&format!("je {clear}"));                    // yes: it unsets TZ
+            ctx.emitter.instruction("cmp BYTE PTR [rax + 2], 61");              // '=' ends the name TZ
+            ctx.emitter.instruction(&format!("jne {done}"));                    // a longer name is another variable
+            ctx.emitter.label(&clear);
+            abi::emit_symbol_address(ctx.emitter, "r9", "_php_tz_is_utc");
+            ctx.emitter.instruction("mov BYTE PTR [r9], 0");                    // libc's zone is no longer known to be UTC
+        }
+    }
+    ctx.emitter.label(&done);
 }
 
 /// Unsets a bare environment name using an allocated C string, frees the copy,

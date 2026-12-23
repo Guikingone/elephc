@@ -31,6 +31,8 @@ pub(in crate::codegen) struct MixedMethodCandidate {
     /// The candidate's declared defaults, one per parameter, for the arguments the call site
     /// omits (see `omitted_default_is_materializable`).
     pub(super) defaults: Vec<Option<crate::parser::ast::Expr>>,
+    /// Per parameter, the compiled helper evaluating a default that is not a literal.
+    pub(super) default_helpers: Vec<Option<String>>,
     /// The last parameter is a variadic tail the call packs from the surplus operands.
     pub(super) variadic_last: bool,
     /// That tail is a hidden `func_get_args()` collector opening with the actual argument count.

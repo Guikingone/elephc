@@ -139,6 +139,8 @@ mod receiver_value_alias;
 mod read_result_cleanup;
 #[path = "optimizer/fresh_mixed_transfer.rs"]
 mod fresh_mixed_transfer;
+#[path = "optimizer/mixed_path_read.rs"]
+mod mixed_path_read;
 #[path = "optimizer/release_local_slot.rs"]
 mod release_local_slot;
 #[path = "optimizer/inline.rs"]

@@ -158,7 +158,7 @@ pub(crate) fn epoch_days_from_time(t: &Time) -> i64 {
 }
 
 /// `timelib_do_normalize`.
-fn do_normalize(t: &mut Time) {
+pub(crate) fn do_normalize(t: &mut Time) {
     if t.us != UNSET {
         let (mut us, mut s) = (t.us, t.s);
         range_limit(0, 1_000_000, 1_000_000, &mut us, &mut s);

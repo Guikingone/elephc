@@ -162,7 +162,7 @@ pub(super) fn datetime_sunfunc() -> ClassMethod {
 /// the `date_parse()` procedural function (the name resolver desugars the call to it). Returns the
 /// same component array as `date_parse_from_format`. Self-contained parsed-source body.
 pub(super) fn datetime_date_parse() -> ClassMethod {
-    let body = super::bodies::date_parse();
+    let body = super::resolve::date_parse();
     ClassMethod {
         type_params: Vec::new(),
         name: "__elephc_date_parse".to_string(),

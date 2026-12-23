@@ -214,6 +214,21 @@ pub(super) fn emit_throwable_allocation(
         .find(|info| info.class_id == class_id)
         .expect("Throwable allocation requires class metadata");
     let payload_size = crate::types::object_payload_size(class_name, class_info);
+    if super::throwable_alloc_helper::shares_throwable_allocation(ctx) {
+        // The allocate-and-stamp sequence is identical at every site of a class: one helper per
+        // (class, payload size, line source), fed the line and the included file's record.
+        let file = ctx
+            .span_source_file(ctx.current_instruction_span())
+            .map(str::to_string)
+            .map(|path| {
+                let (label, len) = ctx.data.add_string(path.as_bytes());
+                (label, len)
+            });
+        super::throwable_alloc_helper::emit_shared_throwable_allocation(
+            ctx, class_name, class_id, payload_size, creation_line, runtime_line, file,
+        );
+        return;
+    }
     crate::codegen_support::throwable_layout::emit_allocate(ctx.emitter, payload_size);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
@@ -276,6 +291,9 @@ fn emit_throwable_runtime_line_aarch64(
         "str {}, [{}, #{}]",
         scratch_reg, payload_reg, THROWABLE_CREATION_LINE_OFFSET
     ));                                                                         // store the one-based caller line of the internal function
+    crate::codegen_support::throwable_layout::emit_file_from_published_site(
+        ctx.emitter, payload_reg, scratch_reg, "x10",
+    );
 }
 
 /// Writes the caller line published by `prepare_call_site` into an x86_64 Throwable payload.
@@ -291,6 +309,9 @@ fn emit_throwable_runtime_line_x86_64(
         "mov QWORD PTR [{} + {}], {}",
         payload_reg, THROWABLE_CREATION_LINE_OFFSET, scratch_reg
     ));                                                                         // store the one-based caller line of the internal function
+    crate::codegen_support::throwable_layout::emit_file_from_published_site(
+        ctx.emitter, payload_reg, scratch_reg, scratch_reg,
+    );
 }
 
 /// Writes an AArch64 Throwable creation line into the payload, via `scratch_reg`.

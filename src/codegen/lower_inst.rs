@@ -687,6 +687,8 @@ fn lower_instruction_by_op(
         Op::FunctionVariantMark => lower_function_variant_mark(ctx, &inst),
         Op::RuntimeCall => lower_runtime_call(ctx, &inst),
         Op::MixedArrayGetForWrite => lower_mixed_array_runtime_get(ctx, &inst, true, false),
+        Op::MixedPathGet => lower_mixed_path_get(ctx, &inst),
+        Op::MixedPathHit => lower_mixed_path_hit(ctx, &inst),
         Op::GeneratorYield => lower_generator_yield(ctx, &inst),
         Op::GeneratorYieldFrom => lower_generator_yield_from(ctx, &inst),
         Op::ConcatReset => lower_concat_reset(ctx),

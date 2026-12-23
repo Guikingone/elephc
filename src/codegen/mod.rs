@@ -20,6 +20,7 @@ pub use block_emit::print_op_stats;
 mod classlike_activation;
 mod packed_layout_data;
 mod source_units;
+pub(crate) mod stageable_defaults;
 mod block_layout;
 pub use block_emit::generic_body_sharing_oracle;
 pub(crate) mod callable_reachability;

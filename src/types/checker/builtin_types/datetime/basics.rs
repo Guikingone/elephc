@@ -85,7 +85,7 @@ pub(super) fn datetime_immutable_get_timezone() -> ClassMethod {
 #[cfg(test)]
 pub(super) const FORMAT_SRC: &str = r#"<?php
 $saved = date_default_timezone_get();
-date_default_timezone_set(self::__elephc_display_timezone($this->timezone_name, $this->__elephc_fixed_zone));
+__elephc_date_default_timezone_set(self::__elephc_display_timezone($this->timezone_name, $this->__elephc_fixed_zone));
 $us = $this->microsecond;
 $fmt = "";
 $flen = strlen($format);
@@ -132,6 +132,7 @@ while ($k < $flen) {
         continue;
     }
     if ($ch === "e") { $fmt = $fmt . "\x01"; $k = $k + 1; continue; }
+    if ($ch === "I" && $this->__elephc_fixed_zone) { $fmt = $fmt . explode("\x01", __elephc_date_resolve("I\x012\x010\x010\x01" . $this->timezone_name . "\x01"), 8)[1]; $k = $k + 1; continue; }
     if ($ch === "T") { $fmt = $fmt . "\x02"; $k = $k + 1; continue; }
     $fmt = $fmt . $ch;
     $k = $k + 1;
@@ -140,7 +141,7 @@ $r = date($fmt, $this->timestamp);
 $trepl = self::__elephc_zone_label($this->timezone_name, $this->timestamp, $this->__elephc_fixed_zone);
 $r = str_replace("\x01", $this->timezone_name, $r);
 $r = str_replace("\x02", $trepl, $r);
-date_default_timezone_set($saved);
+__elephc_date_default_timezone_set($saved);
 return $r;
 "#;
 
@@ -261,6 +262,22 @@ pub(super) fn datetime_tz_identifier() -> ClassMethod {
 pub(super) fn datetime_debug_info() -> ClassMethod {
     method(
         "__debugInfo",
+        Vec::new(),
+        Some(crate::synthetic_class::t_mixed()),
+        vec![s_return(crate::synthetic_class::e_method_call(
+            crate::synthetic_class::e_this(),
+            "__elephc_json",
+            vec![],
+        ))],
+    )
+}
+
+/// Builds `__elephc_json()`: the property table php gives a date object, which `json_encode()`
+/// writes (public subclass properties, then `date`, `timezone_type`, `timezone`) and which
+/// `__debugInfo()` shows.
+pub(super) fn datetime_json_projection() -> ClassMethod {
+    method(
+        "__elephc_json",
         Vec::new(),
         Some(crate::synthetic_class::t_mixed()),
         super::bodies::debug_info(),
@@ -539,7 +556,7 @@ pub(super) fn datetime_unserialize(class_name: &str) -> ClassMethod {
                 e_static_call("DateTime", "__elephc_strip_micros", vec![e_var("date")]),
             ),
             // Numeric offsets and abbreviations must reach strtotime() with their
-            // fixed offset: date_default_timezone_set() makes libc read `+02:00`
+            // fixed offset: __elephc_date_default_timezone_set() makes libc read `+02:00`
             // as UTC-2 and does not resolve abbreviations such as CEST at all.
             s_try(
                 vec![s_if(
@@ -582,7 +599,7 @@ pub(super) fn datetime_unserialize(class_name: &str) -> ClassMethod {
 ///
 /// Both shapes reject a non-int timestamp/microsecond, an empty or whitespace-bearing
 /// timezone name (a relative modifier such as `+2 days` must never reach
-/// `date_default_timezone_set()`), and a microsecond outside `0..=999999`.
+/// `__elephc_date_default_timezone_set()`), and a microsecond outside `0..=999999`.
 fn valid_wire_values(timestamp: &str, timezone: &str, microsecond: &str) -> Expr {
     let mut valid = e_binop(
         e_binop(

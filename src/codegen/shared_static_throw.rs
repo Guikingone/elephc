@@ -52,12 +52,10 @@ mod field {
     pub(super) const FATAL: usize = 32;
     /// Length of the uncaught-report text.
     pub(super) const FATAL_LEN: usize = 40;
-    /// Which report the no-handler path writes; see `REPORT_UNCAUGHT`/`REPORT_TYPED_PROPERTY`.
-    pub(super) const REPORT: usize = 48;
     /// Pointer to the path of the file the raise belongs to, or zero for the entry file.
-    pub(super) const FILE: usize = 56;
+    pub(super) const FILE: usize = 48;
     /// Length of that path.
-    pub(super) const FILE_LEN: usize = 64;
+    pub(super) const FILE_LEN: usize = 56;
 }
 
 /// Creation line of a raise inside a shared helper: the helper has no PHP line of its own, so the
@@ -71,15 +69,6 @@ pub(in crate::codegen) fn raises_on_calling_site(ctx: &FunctionContext<'_>) -> b
         && (ctx.function.name.starts_with("_eir_shared_")
             || ctx.function.name.starts_with(crate::names::ERASED_WRITE_HELPER_PREFIX))
 }
-
-/// php's uncaught-throwable report: flush the output buffer, write to fd 1, exit 255.
-pub(in crate::codegen) const REPORT_UNCAUGHT: u64 = 0;
-
-/// The uninitialised typed-property fatal: no flush, write to fd 2, exit 1.
-///
-/// Those three differences from the uncaught report are not improvements waiting to happen —
-/// they are what the inlined sequence did, and this is a move.
-pub(in crate::codegen) const REPORT_TYPED_PROPERTY: u64 = 1;
 
 /// Returns whether this module routes its codegen-raised throwables through the shared helper.
 ///
@@ -143,7 +132,6 @@ pub(in crate::codegen) fn throw_descriptor(
     creation_line: u32,
     fatal_label: &str,
     fatal_len: usize,
-    report: u64,
     file: Option<(&str, usize)>,
 ) -> String {
     let (file_word, file_len) = match file {
@@ -157,7 +145,6 @@ pub(in crate::codegen) fn throw_descriptor(
         DataWord::U64(u64::from(creation_line)),
         DataWord::Symbol(fatal_label.to_string()),
         DataWord::U64(fatal_len as u64),
-        DataWord::U64(report),
         file_word,
         DataWord::U64(file_len),
     ])
@@ -198,7 +185,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
     let record = abi::nested_call_reg(ctx.emitter);
     let result = abi::int_result_reg(ctx.emitter);
     let throw_label = ctx.next_label("static_exception_throw");
-    let typed_property_label = ctx.next_label("typed_property_throw");
     let line_known = ctx.next_label("static_exception_line_known");
     let file_known = ctx.next_label("static_exception_file_known");
     match ctx.emitter.target.arch {
@@ -207,9 +193,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             abi::emit_load_symbol_to_reg(ctx.emitter, "x9", "_exc_handler_top", 0);
             ctx.emitter
                 .instruction(&format!("cbnz x9, {}", throw_label));          // use the standard unwinder when a catch handler is active
-            abi::emit_load_from_address(ctx.emitter, "x9", record, field::REPORT);
-            ctx.emitter
-                .instruction(&format!("cbnz x9, {}", typed_property_label)); // the typed-property fatal writes a different report
             if ctx.backtrace_enabled {
                 // Frame readers are live: the standard unwinder reaches the full uncaught report,
                 // which prints PHP's `Stack trace:` through the frames the error escaped.
@@ -221,11 +204,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             abi::emit_load_from_address(ctx.emitter, "x1", record, field::FATAL_LEN);
             abi::emit_fatal_write_call(ctx.emitter, abi::FatalPiece::Whole);   // PHP writes this report where display_errors says
             abi::emit_exit(ctx.emitter, UNCAUGHT_EXIT_STATUS);
-            ctx.emitter.label(&typed_property_label);
-            abi::emit_load_from_address(ctx.emitter, "x0", record, field::FATAL);
-            abi::emit_load_from_address(ctx.emitter, "x1", record, field::FATAL_LEN);
-            abi::emit_fatal_write_call(ctx.emitter, abi::FatalPiece::Whole);   // the typed-property fatal follows display_errors too
-            abi::emit_exit(ctx.emitter, 1);
             ctx.emitter.label(&throw_label);
             throwable_layout::emit_allocate(ctx.emitter, throwable_layout::PAYLOAD_SIZE);
             ctx.emitter.instruction("mov x9, #6");                           // heap kind 6 = throwable object instance
@@ -244,6 +222,7 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             ctx.emitter.instruction(&format!("b.ne {}", line_known));        // no: the raise baked its own line
             // A shared helper's raise names the line of the PHP statement that called it, which
             // that statement published in `_php_site` ({file descriptor, line}).
+            throwable_layout::emit_file_from_published_site(ctx.emitter, "x0", "x9", "x10");
             let site = abi::php_site_symbol(&ctx.emitter.target);
             abi::emit_load_symbol_to_reg(ctx.emitter, "x9", &site, 0);
             ctx.emitter.instruction("ldr x9, [x9, #8]");                     // the calling statement's line
@@ -269,10 +248,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             ctx.emitter.instruction("test r10, r10");                        // check whether a catch handler is active
             ctx.emitter
                 .instruction(&format!("jnz {}", throw_label));               // use the standard unwinder when a handler can receive the error
-            abi::emit_load_from_address(ctx.emitter, "r10", record, field::REPORT);
-            ctx.emitter.instruction("test r10, r10");                        // classify which report this raise writes
-            ctx.emitter
-                .instruction(&format!("jnz {}", typed_property_label));      // the typed-property fatal writes a different report
             if ctx.backtrace_enabled {
                 // Frame readers are live: the standard unwinder reaches the full uncaught report.
                 abi::emit_jump(ctx.emitter, &throw_label);
@@ -284,11 +259,6 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             abi::emit_load_from_address(ctx.emitter, "rsi", record, field::FATAL_LEN);
             abi::emit_fatal_write_call(ctx.emitter, abi::FatalPiece::Whole);   // PHP writes this report where display_errors says
             abi::emit_exit(ctx.emitter, UNCAUGHT_EXIT_STATUS);
-            ctx.emitter.label(&typed_property_label);
-            abi::emit_load_from_address(ctx.emitter, "rdi", record, field::FATAL);
-            abi::emit_load_from_address(ctx.emitter, "rsi", record, field::FATAL_LEN);
-            abi::emit_fatal_write_call(ctx.emitter, abi::FatalPiece::Whole);   // the typed-property fatal follows display_errors too
-            abi::emit_exit(ctx.emitter, 1);
             ctx.emitter.label(&throw_label);
             throwable_layout::emit_allocate(ctx.emitter, throwable_layout::PAYLOAD_SIZE);
             ctx.emitter.instruction(&format!(
@@ -310,6 +280,7 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
             ctx.emitter.instruction(&format!("jne {}", line_known));         // no: the raise baked its own line
             // A shared helper's raise names the line of the PHP statement that called it, which
             // that statement published in `_php_site` ({file descriptor, line}).
+            throwable_layout::emit_file_from_published_site(ctx.emitter, "rax", "r10", "r11");
             let site = abi::php_site_symbol(&ctx.emitter.target);
             abi::emit_load_symbol_to_reg(ctx.emitter, "r10", &site, 0);
             ctx.emitter.instruction("mov r10, QWORD PTR [r10 + 8]");         // the calling statement's line

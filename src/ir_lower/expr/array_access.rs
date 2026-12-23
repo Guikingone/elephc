@@ -259,6 +259,11 @@ pub(super) fn lower_array_access_with_missing_warning(
             }
         }
     }
+    if warn_on_missing {
+        if let Some(value) = super::array_path_read::lower_array_path_read(ctx, array, index, expr) {
+            return value;
+        }
+    }
     if receiver_fetch_is_delayed(array) && crate::optimize::expr_has_side_effects(index) {
         return lower_array_access_after_offset(ctx, array, index, expr, warn_on_missing);
     }

@@ -20,6 +20,7 @@ mod magic_set_guard;
 mod mixed_array_append;
 mod mixed_array_fetch_for_write;
 mod mixed_array_get;
+mod mixed_path_get;
 mod mixed_object_offset_unset;
 mod object_not_array;
 mod mixed_array_set;
@@ -65,6 +66,7 @@ pub(crate) use mixed_array_append::emit_mixed_array_append;
 pub(crate) use magic_set_guard::emit_magic_set_guard;
 pub(crate) use mixed_array_fetch_for_write::emit_mixed_array_fetch_for_write;
 pub(crate) use mixed_array_get::emit_mixed_array_get;
+pub(crate) use mixed_path_get::emit_mixed_path_get;
 pub(crate) use mixed_object_offset_unset::emit_mixed_object_offset_unset;
 pub(crate) use object_not_array::{
     emit_throw_buffer_as_value, emit_throw_object_not_array, emit_throw_serialization_denied, emit_throw_unserialization_denied,

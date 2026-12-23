@@ -225,7 +225,7 @@ impl Checker {
             // silently narrow a mixed receiver's candidates.
             *self.method_owners.borrow_mut() = None;
             self.named_methods.borrow_mut().0 = usize::MAX;
-            *self.named_ref_params.borrow_mut() = None;
+            self.invalidate_named_ref_params();
             self.subtype_dispatch_cache.borrow_mut().1.clear();
             self.descendant_classes_cache.borrow_mut().1.clear();
             self.interface_implementers_cache.borrow_mut().1.clear();

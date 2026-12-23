@@ -121,6 +121,7 @@ pub(super) fn materialize_method_call_args_with_receiver_reg_and_refs(
         ref_params,
         lifetime,
         &[],
+        &[],
         None,
         None,
     )
@@ -138,47 +139,6 @@ pub(super) fn omits_only_hidden_collector(operand_count: usize, param_types: &[P
     operand_count >= 1
         && operand_count + 1 == param_types.len()
         && param_types.last().map(PhpType::codegen_repr) == Some(PhpType::Array(Box::new(PhpType::Mixed)))
-}
-
-/// Whether an omitted argument's declared default can be staged without evaluating PHP code.
-///
-/// A runtime-dispatched call (a `Mixed` or interface receiver) picks its method only once the
-/// class is known, so it cannot run the checker's default planning. A literal default is the
-/// value itself, and is all this path needs: `RecursiveIteratorIterator` calls
-/// `$it->hasChildren()` with no argument, and Symfony Finder's override declares
-/// `hasChildren(bool $allowLinks = false)`. Refusing that candidate left the iterator with
-/// no implementation to call.
-pub(super) fn omitted_default_is_materializable(
-    default: Option<&crate::parser::ast::Expr>,
-    param_ty: &PhpType,
-) -> bool {
-    use crate::parser::ast::ExprKind;
-    let Some(default) = default else {
-        return false;
-    };
-    match (&default.kind, param_ty.codegen_repr()) {
-        // Only the two null spellings the materializer below can stage: a boxed null and the
-        // tagged scalar null. A `?array` slot is a raw container pointer and has neither.
-        (ExprKind::Null, PhpType::Mixed | PhpType::TaggedScalar) => true,
-        (ExprKind::BoolLiteral(_), PhpType::Bool) => true,
-        (ExprKind::IntLiteral(_), PhpType::Int) => true,
-        (ExprKind::StringLiteral(_), PhpType::Str) => true,
-        // A parameter widened to `mixed` by its call sites (`basePath($path = '')` called with a
-        // string and with an int elsewhere) still has the literal as its default; the call stages
-        // it boxed. Without these arms the candidate was dropped, a call with the argument
-        // omitted found no implementation, and php's `$this->basePath()` died as "Call to a
-        // member function basePath() on null".
-        (
-            ExprKind::BoolLiteral(_) | ExprKind::IntLiteral(_) | ExprKind::StringLiteral(_),
-            PhpType::Mixed,
-        ) => true,
-        // `withCommands(array $commands = [])` with its parameter widened to `mixed` by its call
-        // sites: the empty array is staged boxed. Without this arm the candidate was dropped and
-        // Laravel's `Application::configure()` died on "Call to a member function withCommands()
-        // on null" -- every artisan command did.
-        (ExprKind::ArrayLiteral(items), PhpType::Array(_) | PhpType::Mixed) => items.is_empty(),
-        _ => false,
-    }
 }
 
 /// [`materialize_method_call_args_with_receiver_reg_and_refs`], staging each omitted
@@ -199,6 +159,7 @@ pub(super) fn materialize_method_call_args_with_receiver_reg_refs_defaults_and_t
     ref_params: &[bool],
     lifetime: RefArgCellLifetime,
     defaults: &[Option<crate::parser::ast::Expr>],
+    default_helpers: &[Option<String>],
     variadic_tail: Option<&[ValueId]>,
     tail_count_prefix: Option<usize>,
 ) -> Result<CallArgMaterialization> {
@@ -225,6 +186,9 @@ pub(super) fn materialize_method_call_args_with_receiver_reg_refs_defaults_and_t
                 .is_some_and(|default| {
                     matches!(&default.kind, crate::parser::ast::ExprKind::ArrayLiteral(items) if items.is_empty())
                 })
+    };
+    let helper_default = |param_index: usize| {
+        default_helpers.get(param_index.wrapping_sub(1)).and_then(Option::as_ref)
     };
     if operands.len() > param_types.len() {
         return Err(CodegenIrError::invalid_module(format!(
@@ -288,6 +252,9 @@ pub(super) fn materialize_method_call_args_with_receiver_reg_refs_defaults_and_t
         if !ref_params[param_index]
             && (Some(param_index) == tail_index
                 || empty_array_default(param_index)
+                || (helper_default(param_index).is_some()
+                    && (param_types[param_index].codegen_repr() == PhpType::Str
+                        || param_types[param_index].codegen_repr().is_refcounted()))
                 || param_types[param_index].codegen_repr() == PhpType::Mixed)
         {
             cleanup_slots.push(CallArgTempCleanup {
@@ -351,6 +318,19 @@ pub(super) fn materialize_method_call_args_with_receiver_reg_refs_defaults_and_t
             continue;
         }
         let param_ty = param_types[param_index].codegen_repr();
+        if let Some(helper) = helper_default(param_index) {
+            // The helper hands back one owner of a fresh value, released after the call.
+            abi::emit_call_label(ctx.emitter, &crate::names::function_symbol(helper));
+            abi::emit_push_result_value(ctx.emitter, &param_ty);
+            arg_temp_bytes += call_arg_temp_slot_size(&abi_param_types[param_index]);
+            if let Some(cleanup) = cleanup_slots.iter().find(|cleanup| cleanup.param_index == param_index) {
+                // The pointer to release is the first word of the slot just pushed: a string
+                // comes back in its own register pair, not in the integer result register.
+                abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
+                save_call_arg_temp_cleanup(ctx, cleanup, arg_temp_bytes);
+            }
+            continue;
+        }
         let literal_default = defaults
             .get(param_index - 1)
             .and_then(|default| default.as_ref())

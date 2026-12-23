@@ -244,6 +244,12 @@ pub struct Module {
     pub(crate) runtime_define_types: std::collections::BTreeMap<String, PhpType>,
     /// First `define()` value expression per runtime-defined name, for static Reflection metadata.
     pub(crate) runtime_define_values: std::collections::BTreeMap<String, crate::parser::ast::ExprKind>,
+    /// Name to result type of every lowered omitted-argument default helper a runtime method
+    /// dispatch may call, so each candidate arm finds its helper without scanning the functions.
+    pub(crate) param_default_helpers: crate::fast_hash::FastMap<String, PhpType>,
+    /// Functions visited while deduplicating and indexing the default helpers.
+    #[cfg(test)]
+    pub(crate) default_helper_function_visits: usize,
     /// Physical file of each source identity used by this module's instructions.
     ///
     /// Lowering copies `Span::registered_source_paths()` here because the source table is
@@ -261,6 +267,8 @@ pub struct Module {
     /// from `--ini display_errors=...`. `None` keeps php CLI's default, stdout. Stored into the
     /// runtime cell at every entry (once per CLI run, once per `--web` request).
     pub display_errors_startup: Option<u8>,
+    /// The zone `--ini date.timezone` names, canonically cased, installed at program entry.
+    pub date_timezone_startup: Option<&'static str>,
     /// The startup `precision` baked from `--ini precision=...`; `None` keeps php's 14. Stored
     /// into the runtime cell at every entry (once per CLI run, once per `--web` request).
     pub precision_startup: Option<i64>,
@@ -312,6 +320,9 @@ pub struct Module {
     pub declared_trait_source_lines: HashMap<String, u32>,
     pub declared_function_source_lines: HashMap<String, (u32, u32)>,
     pub declared_class_source_files: HashMap<String, String>,
+    /// Every name an activation event declared before the AST optimizer ran. An event cut as
+    /// unreachable (a declaration after `throw`) still leaves its name undeclared at run time.
+    pub declared_activations: HashSet<(crate::parser::ast::ClassLikeKind, String)>,
     pub declared_function_source_files: HashMap<String, String>,
     pub declared_trait_uses: HashMap<String, Vec<String>>,
     pub declared_trait_method_names: HashMap<String, Vec<String>>,
@@ -703,12 +714,16 @@ impl Module {
             runtime_define_names: Default::default(),
             runtime_define_types: Default::default(),
             runtime_define_values: Default::default(),
+            param_default_helpers: Default::default(),
+            #[cfg(test)]
+            default_helper_function_visits: 0,
             target,
             source_path: None,
             source_paths: HashMap::default(),
             mbstring_startup: None,
             typed_static_reference_guards: false,
             display_errors_startup: None,
+            date_timezone_startup: None,
             precision_startup: None,
             serialize_precision_startup: None,
             included_files: Vec::new(),
@@ -738,6 +753,7 @@ impl Module {
             declared_trait_source_lines: HashMap::default(),
             declared_function_source_lines: HashMap::default(),
             declared_class_source_files: HashMap::default(),
+            declared_activations: Default::default(),
             declared_function_source_files: HashMap::default(),
             declared_trait_uses: HashMap::default(),
             declared_trait_method_names: HashMap::default(),
@@ -1461,6 +1477,32 @@ struct InternIndex {
 }
 
 impl DataPool {
+    /// The length of every literal and name vector, in a fixed order: two equal shapes of one pool
+    /// mean nothing was interned in between (the vectors only grow).
+    pub fn shape(&self) -> [usize; 7] {
+        [
+            self.strings.len(),
+            self.float_literals.len(),
+            self.global_names.len(),
+            self.function_names.len(),
+            self.class_names.len(),
+            self.method_names.len(),
+            self.property_names.len(),
+        ]
+    }
+
+    /// Drops everything interned since `shape` was read, by truncating the vectors; the index is
+    /// validated on read (see `indexed_id`), so it needs no cleanup.
+    pub fn rollback_to(&mut self, shape: [usize; 7]) {
+        self.strings.truncate(shape[0]);
+        self.float_literals.truncate(shape[1]);
+        self.global_names.truncate(shape[2]);
+        self.function_names.truncate(shape[3]);
+        self.class_names.truncate(shape[4]);
+        self.method_names.truncate(shape[5]);
+        self.property_names.truncate(shape[6]);
+    }
+
     /// Interns a string literal and returns its stable data identifier.
     pub fn intern_string(&mut self, value: &str) -> DataId {
         intern_indexed(&mut self.strings, &mut self.index.strings, value)

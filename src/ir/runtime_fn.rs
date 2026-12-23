@@ -528,6 +528,8 @@ pub enum RuntimeFnId {
     ElephcSetFloatPrecision,
     ElephcSetSerializePrecision,
     ElephcSetHtmlErrors,
+    ElephcApplyIniTimezone,
+    ElephcDateDefaultTimezoneSet,
     ElephcFloatRepr,
     ElephcSetMemoryLimit,
     ElephcIniSetIncludePath,
@@ -2309,6 +2311,10 @@ impl RuntimeFnId {
             | RuntimeFnId::ElephcSetSerializePrecision
             | RuntimeFnId::ElephcSetHtmlErrors => crate::ir::Effects::WRITES_GLOBAL,
             RuntimeFnId::ElephcFloatRepr => crate::ir::Effects::READS_GLOBAL,
+            // Every date function reads the default zone this installs.
+            RuntimeFnId::ElephcApplyIniTimezone => crate::ir::Effects::from_bits_retain(
+                crate::ir::Effects::READS_GLOBAL.bits() | crate::ir::Effects::WRITES_GLOBAL.bits(),
+            ),
             RuntimeFnId::ElephcSetMemoryLimit => crate::ir::Effects::from_bits_retain(
                 crate::ir::Effects::READS_GLOBAL.bits() | crate::ir::Effects::WRITES_GLOBAL.bits(),
             ),
@@ -4834,6 +4840,8 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcSetFloatPrecision => "__elephc_set_float_precision",
             RuntimeFnId::ElephcSetSerializePrecision => "__elephc_set_serialize_precision",
             RuntimeFnId::ElephcSetHtmlErrors => "__elephc_set_html_errors",
+            RuntimeFnId::ElephcApplyIniTimezone => "__elephc_apply_ini_timezone",
+            RuntimeFnId::ElephcDateDefaultTimezoneSet => "__elephc_date_default_timezone_set",
             RuntimeFnId::ElephcFloatRepr => "__elephc_float_repr",
             RuntimeFnId::ElephcSetMemoryLimit => "__elephc_set_memory_limit",
             RuntimeFnId::ElephcIniSetIncludePath => "__elephc_ini_set_include_path",

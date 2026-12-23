@@ -25,6 +25,7 @@ pub(crate) use builtin_spl_exceptions::SPL_EXCEPTION_HIERARCHY;
 /// builtin_stdclass
 pub(crate) mod builtin_stdclass;
 mod builtin_types;
+pub(crate) use builtin_types::{canonical_timezone_id, timezone_id_table};
 mod builtin_user_filter;
 pub(crate) mod builtins;
 mod callables;
@@ -456,6 +457,12 @@ pub(crate) struct Checker {
     /// dropped at the start of every method-checking round and whenever a schema patch pushes a
     /// by-ref parameter, so a widened signature can never be served from a stale entry.
     pub(crate) named_ref_params: std::cell::RefCell<Option<crate::fast_hash::FastMap<(String, usize), Option<Vec<bool>>>>>,
+    /// Which of the first `argc` positions some class method of a name binds by reference (`None`
+    /// when no class declares the name), keyed `(name as called, argc)`, with the `classes.len()`
+    /// it was computed at. The mixed-storage scan asks for every method call of every body, and a
+    /// common name (`__construct`, `get`) has thousands of candidates. Dropped with
+    /// `named_ref_params`.
+    pub(crate) named_class_by_ref: std::cell::RefCell<(usize, crate::fast_hash::FastMap<(String, usize), Option<std::rc::Rc<[bool]>>>)>,
     /// Instance-method owners compatible with a receiver type, keyed `(receiver, method)`, with the
     /// `classes.len()` they were computed at. Which classes extend or implement a receiver is fixed
     /// once the class table is built; asking again for every call site walked each owner's parent
@@ -519,6 +526,9 @@ pub(crate) struct Checker {
     pub trait_property_origins: schema::TraitPropertyOrigins,
     /// Name of the class currently being type-checked (used for `$this` resolution).
     pub current_class: Option<String>,
+    /// `(class, constant)` initializers being typed right now, so a self-referencing
+    /// constant ends the walk instead of recursing until the stack is gone.
+    pub resolving_constants: Vec<(String, String)>,
     /// Name of the current method being type-checked, when inside a class body.
     pub current_method: Option<String>,
     /// Name of the top-level function whose body is currently being type-checked
