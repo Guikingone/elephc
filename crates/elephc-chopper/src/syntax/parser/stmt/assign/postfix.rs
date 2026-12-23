@@ -686,25 +686,36 @@ fn complex_ref_store(
             span,
         ));
     }
-    // `$object->property =& $local` rebinds the property slot to the local's reference cell.
-    // The `Reference` marker makes lowering replace the slot's storage, so an existing alias of
-    // the property is detached instead of being written through.
-    let value = Expr::new(ExprKind::Reference(Box::new(source.clone())), span);
-    let store = |object: Box<Expr>| {
-        Stmt::new(
+    // `$object->property =& $local` is the pair "write the value, then bind the local to the
+    // property's cell"; lowering detaches the property's old cell first.
+    let pair = |object: Box<Expr>| {
+        let assign = Stmt::new(
             StmtKind::PropertyAssign {
-                object,
+                object: object.clone(),
                 property: property.clone(),
-                value,
+                // The copy carries the statement's own span: lowering reads it as the quiet probe
+                // of `$o->p = &$source` (an undefined source is created as null, no warning).
+                value: Expr::new(source.kind.clone(), span),
             },
             span,
-        )
+        );
+        let bind = Stmt::new(
+            StmtKind::RefAssign {
+                target: source_name.expect("variable reference source checked above").clone(),
+                source: Expr::new(
+                    ExprKind::PropertyAccess { object, property: property.clone() },
+                    target.span,
+                ),
+            },
+            span,
+        );
+        Stmt::new(StmtKind::Synthetic(vec![assign, bind]), span)
     };
     if reference_target_object_is_stable(object) {
-        return Ok(store(object.clone()));
+        return Ok(pair(object.clone()));
     }
     // A side-effecting receiver (`$items[index()]->p =& $x`) is evaluated once, into a hidden
-    // local the bind goes through.
+    // local the pair goes through.
     let temp = crate::syntax::names::generated_local_name(&format!(
         "__elephc_ref_receiver_{}_{}",
         span.line, span.col
@@ -728,7 +739,7 @@ fn complex_ref_store(
         span,
     );
     Ok(Stmt::new(
-        StmtKind::Synthetic(vec![bind, store(Box::new(temp_expr)), unbind]),
+        StmtKind::Synthetic(vec![bind, pair(Box::new(temp_expr)), unbind]),
         span,
     ))
 }
