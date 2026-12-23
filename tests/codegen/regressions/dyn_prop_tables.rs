@@ -2385,3 +2385,117 @@ echo "\n";
     assert_eq!(out.stdout, "ex-2 ex-1 ok0 dok1 dok2 \nd");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A local that a callable of unknown signature binds by reference is boxed `Mixed` storage. A
+/// static `new P($w)` whose constructor takes `int &$x` must reach it through a typed temporary
+/// that is written back (php-visible: the write lands in `$w`), not through the box's own slot
+/// address: the constructor stored a raw int there and the later promotion of `$w` into a
+/// reference cell read it as a box pointer (elephc-xuty: SIGSEGV or "caller storage does not
+/// match the selected parameter layout"). The `new` is nested in a call argument so `pick`
+/// receives two kinds of values and `$f` stays untyped.
+#[test]
+fn test_static_new_binds_a_boxed_local_by_reference_like_a_call() {
+    let out = compile_and_run(
+        r#"<?php
+class P { public function __construct(int &$x = 1) { $x = 6; } function m(int &$x = 1) { $x = 7; } }
+function pick($c) { return $c; }
+$w = 1; $f = pick(function (int &$x = 1) { $x = 9; });
+$f($w); echo $w, ":";
+$o = pick(new P($w)); echo $w, ":";
+$m = pick([$o, 'm']); $w = 1; $m($w); echo $w, "\n";
+class Q { public function __construct(int &$r) { $r = 5; } }
+$z = 2; $g = pick(function (int &$x) { $x = 8; }); $q = pick(new Q($z)); echo $z, ":"; $g($z); echo $z, "\n";
+"#,
+    );
+    assert_eq!(out, "9:6:7\n5:8\n");
+}
+
+/// A boxed local (bound by reference through an untyped closure) passed to a typed by-reference
+/// parameter must go through the typed temporary and write-back on every call path, including a
+/// method call on a `mixed` receiver; the callee used to store its raw int into the box and crash.
+/// Each row is one path: mixed receiver, static call through a variable class, `parent::__construct`,
+/// callable array and string callables, and a dynamic `new` of a one- and a two-level constructor.
+#[test]
+fn test_boxed_local_by_reference_on_every_call_path_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class P { function __construct(?int &$x = null) { if ($x !== null) { $x = 5; } } static function s(int &$x) { $x = 4; } function m(int &$x) { $x = 6; } }
+class Q extends P { function __construct(int &$x) { parent::__construct($x); $x += 10; } }
+function pick($c) { return $c; }
+$f = pick(function (int &$x) { $x = 9; });
+$w = 1; $f($w); $o = pick(new P); $o->m($w); echo $w, ":";
+$w = 1; $f($w); $c = pick("P"); $n = new $c($w); echo $w, ":";
+$w = 1; $f($w); $c::s($w); echo $w, ":";
+$w = 1; $f($w); $q = new Q($w); echo $w, ":";
+$w = 1; $f($w); $cb = pick([new P, "m"]); $cb($w); echo $w, ":";
+$w = 1; $f($w); $cb = pick("P::s"); $cb($w); echo $w, ":";
+$w = 1; $f($w); $c = pick("Q"); $n = new $c($w); echo $w, "\n";
+"#,
+    );
+    assert_eq!(out, "6:5:4:15:6:4:15\n");
+}
+
+/// The throwable allocation of a `new X(...)`, the dynamic-message throws and the
+/// non-object member-call errors live in shared helpers: every message, code, line and file must
+/// stay what each site raised on its own, and nothing may leak. The receivers cover each runtime
+/// tag of the non-object ladder, `Closure` included.
+#[test]
+fn test_shared_cold_tail_helpers_keep_messages_lines_and_heap() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class MyErr extends RuntimeException {}
+function pick($c) { return $c; }
+function thrower($a) {
+    throw new MyErr("boom " . $a, 7);
+}
+try { thrower(3); } catch (MyErr $e) { echo get_class($e), " ", $e->getMessage(), " ", $e->getCode(), " ", $e->getLine(), "\n"; }
+foreach ([42, "str", 1.5, true, false, null, [1], function () {}] as $v) {
+    $o = pick($v);
+    try {
+        $o->nothing();
+    } catch (Error $e) {
+        echo $e->getMessage(), " @", $e->getLine(), "\n";
+    }
+}
+echo "done\n";
+"#,
+    );
+    assert_eq!(
+        out.stdout,
+        "MyErr boom 3 7 5\n\
+Call to a member function nothing() on int @11\n\
+Call to a member function nothing() on string @11\n\
+Call to a member function nothing() on float @11\n\
+Call to a member function nothing() on true @11\n\
+Call to a member function nothing() on false @11\n\
+Call to a member function nothing() on null @11\n\
+Call to a member function nothing() on array @11\n\
+Call to undefined method Closure::nothing() @11\n\
+done\n"
+    );
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
+/// A dynamic `new $c($var)` binds a variable argument through the argument container: the
+/// selected constructor's by-reference parameter writes back, a by-value one reads it, an
+/// undefined variable is created, and an omitted by-reference default is left alone.
+#[test]
+fn test_dynamic_new_container_binds_variable_arguments_by_reference() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class A { public function __construct(int &$x = 1) { $x = 6; } }
+class B { public function __construct(&$x) { $x = 7; } }
+class D { public $v; public function __construct($a) { $this->v = $a; } }
+function pick($c) { return $c; }
+function f() { $c = pick("B"); $o = new $c($fresh); echo $fresh, ":"; }
+$c = pick("D"); $w = 5; $o = new $c($w); echo $o->v, $w, ":";
+$c = pick("A"); $w = 1; $o = new $c($w); echo $w, ":"; $o = new $c(); echo "ok:";
+f();
+$n = null; $c = pick("B"); $o = new $c($n); echo $n, ":";
+$s = "abc"; $c = pick("D"); $o = new $c($s); echo $o->v, $s, ":";
+$arr = [1, 2]; $c = pick("D"); $o = new $c($arr); echo count($o->v), count($arr), "\n";
+"#,
+    );
+    assert_eq!(out.stdout, "55:6:ok:7:7:abcabc:22\n");
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}

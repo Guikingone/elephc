@@ -214,6 +214,21 @@ pub(super) fn emit_throwable_allocation(
         .find(|info| info.class_id == class_id)
         .expect("Throwable allocation requires class metadata");
     let payload_size = crate::types::object_payload_size(class_name, class_info);
+    if super::throwable_alloc_helper::shares_throwable_allocation(ctx) {
+        // The allocate-and-stamp sequence is identical at every site of a class: one helper per
+        // (class, payload size, line source), fed the line and the included file's record.
+        let file = ctx
+            .span_source_file(ctx.current_instruction_span())
+            .map(str::to_string)
+            .map(|path| {
+                let (label, len) = ctx.data.add_string(path.as_bytes());
+                (label, len)
+            });
+        super::throwable_alloc_helper::emit_shared_throwable_allocation(
+            ctx, class_name, class_id, payload_size, creation_line, runtime_line, file,
+        );
+        return;
+    }
     crate::codegen_support::throwable_layout::emit_allocate(ctx.emitter, payload_size);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {

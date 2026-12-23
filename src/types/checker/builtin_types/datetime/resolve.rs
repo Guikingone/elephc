@@ -13,8 +13,8 @@
 
 use crate::parser::ast::{BinOp, CastType, ClassMethod, Expr, Stmt, TypeExpr};
 use crate::synthetic_class::{
-    e_array_assoc, e_binop, e_bool, e_call, e_cast, e_clone, e_concat_all, e_index, e_int,
-    e_new, e_null, e_static_call, e_static_prop, e_str, e_this, e_this_prop, e_var, s_array_assign, s_assign, s_expr, s_if,
+    e_array_assoc, e_binop, e_bool, e_call, e_cast, e_clone, e_concat_all, e_float, e_index, e_int,
+    e_new, e_null, e_static_call, e_static_prop, e_str, e_ternary, e_this, e_this_prop, e_var, s_array_assign, s_assign, s_expr, s_if,
     s_prop_assign, s_return, s_static_prop_assign, s_throw, s_while,
 };
 
@@ -183,6 +183,205 @@ pub(super) fn modify(mutable: bool) -> Vec<Stmt> {
             vec![],
             None,
         ),
+        s_return(target()),
+    ]);
+    body
+}
+
+/// The `__elephc_date_resolve` answer for a `date_parse()` (`P`) or `date_parse_from_format()`
+/// (`F`) request, turned into php's array.
+fn parse_record(mode: &str, split: Expr, input: Expr) -> Vec<Stmt> {
+    let request = e_concat_all(vec![
+        e_str(&format!("{mode}{FIELD}0{FIELD}0{FIELD}0{FIELD}")),
+        split,
+        e_str(FIELD),
+        input,
+    ]);
+    let part = |index: i64| e_index(e_var("__parts"), e_int(index));
+    let is_empty = |index: i64| e_binop(part(index), BinOp::StrictEq, e_str(""));
+    let number = |index: i64| e_cast(CastType::Int, part(index));
+    let unset_or_int =
+        |index: i64| e_ternary(is_empty(index), e_bool(false), number(index));
+    let mut body = vec![s_assign(
+        "__parts",
+        e_call("explode", vec![e_str(FIELD), e_call("__elephc_date_resolve", vec![request])]),
+    )];
+    body.extend(decode_pairs(7, "__warnings", "__wc"));
+    body.extend(decode_pairs(8, "__errors", "__ec"));
+    body.push(s_assign(
+        "__out",
+        e_array_assoc(vec![
+            (e_str("year"), unset_or_int(0)),
+            (e_str("month"), unset_or_int(1)),
+            (e_str("day"), unset_or_int(2)),
+            (e_str("hour"), unset_or_int(3)),
+            (e_str("minute"), unset_or_int(4)),
+            (e_str("second"), unset_or_int(5)),
+            (
+                e_str("fraction"),
+                e_ternary(
+                    is_empty(6),
+                    e_bool(false),
+                    e_binop(e_cast(CastType::Float, part(6)), BinOp::Div, e_float(1_000_000.0)),
+                ),
+            ),
+            (e_str("warning_count"), e_var("__wc")),
+            (e_str("warnings"), e_var("__warnings")),
+            (e_str("error_count"), e_var("__ec")),
+            (e_str("errors"), e_var("__errors")),
+            (e_str("is_localtime"), e_binop(part(9), BinOp::StrictEq, e_str("1"))),
+        ]),
+    ));
+    let put = |key: &str, value: Expr| s_array_assign("__out", e_str(key), value);
+    let zone_is = |kind: &str| e_binop(part(10), BinOp::StrictEq, e_str(kind));
+    let is_dst = || e_binop(part(12), BinOp::StrictEq, e_str("1"));
+    body.push(s_if(
+        e_binop(part(9), BinOp::StrictEq, e_str("1")),
+        vec![
+            put("zone_type", number(10)),
+            s_if(
+                zone_is("3"),
+                vec![
+                    s_if(
+                        e_binop(part(13), BinOp::StrictNotEq, e_str("")),
+                        vec![put("tz_abbr", part(13))],
+                        vec![],
+                        None,
+                    ),
+                    s_if(
+                        e_binop(part(14), BinOp::StrictNotEq, e_str("")),
+                        vec![put("tz_id", part(14))],
+                        vec![],
+                        None,
+                    ),
+                ],
+                vec![(
+                    e_binop(zone_is("1"), BinOp::Or, zone_is("2")),
+                    vec![
+                        put("zone", unset_or_int(11)),
+                        put("is_dst", is_dst()),
+                        s_if(zone_is("2"), vec![put("tz_abbr", part(13))], vec![], None),
+                    ],
+                )],
+                None,
+            ),
+        ],
+        vec![],
+        None,
+    ));
+    let relative_put = |key: &str, value: Expr| s_array_assign("__rel", e_str(key), value);
+    body.push(s_if(
+        e_binop(part(15), BinOp::StrictEq, e_str("1")),
+        vec![
+            s_assign(
+                "__rel",
+                e_array_assoc(vec![
+                    (e_str("year"), number(16)),
+                    (e_str("month"), number(17)),
+                    (e_str("day"), number(18)),
+                    (e_str("hour"), number(19)),
+                    (e_str("minute"), number(20)),
+                    (e_str("second"), number(21)),
+                ]),
+            ),
+            s_if(
+                e_binop(part(22), BinOp::StrictNotEq, e_str("")),
+                vec![relative_put("weekday", number(22))],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(part(23), BinOp::StrictNotEq, e_str("")),
+                vec![relative_put("weekdays", number(23))],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(part(24), BinOp::StrictEq, e_str("1")),
+                vec![relative_put("first_day_of_month", e_bool(true))],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(part(24), BinOp::StrictEq, e_str("2")),
+                vec![relative_put("last_day_of_month", e_bool(true))],
+                vec![],
+                None,
+            ),
+            put("relative", e_var("__rel")),
+        ],
+        vec![],
+        None,
+    ));
+    body.push(s_return(e_var("__out")));
+    body
+}
+
+/// The body of `__elephc_date_parse(string $datetime): array`.
+pub(super) fn date_parse() -> Vec<Stmt> {
+    parse_record("P", e_str(""), e_var("datetime"))
+}
+
+/// The body of `__elephc_date_parse_from_format(string $format, string $datetime): array`.
+pub(super) fn date_parse_from_format() -> Vec<Stmt> {
+    parse_record(
+        "F",
+        e_cast(CastType::String, e_call("strlen", vec![e_var("format")])),
+        e_concat_all(vec![e_var("format"), e_var("datetime")]),
+    )
+}
+
+/// The `'0'`/`'1'` DST flag of `$this`'s fixed zone (`format('I')`).
+pub(super) fn fixed_dst_flag() -> Expr {
+    let request = e_concat_all(vec![
+        e_str(&format!("I{FIELD}2{FIELD}0{FIELD}0{FIELD}")),
+        e_this_prop("timezone_name"),
+        e_str(FIELD),
+    ]);
+    e_index(
+        e_call("explode", vec![e_str(FIELD), e_call("__elephc_date_resolve", vec![request]), e_int(8)]),
+        e_int(1),
+    )
+}
+
+/// The body of `setTime()` (`mode` `T`) and `setDate()` (`D`): php writes the fields into the
+/// object's time and recomputes the instant, keeping the DST side inside a repeated hour.
+/// `getLastErrors()` is untouched.
+pub(super) fn set_fields(mode: &str, parts: Vec<Expr>, mutable: bool) -> Vec<Stmt> {
+    let mut input = Vec::new();
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            input.push(e_str(":"));
+        }
+        input.push(e_cast(CastType::String, part));
+    }
+    let request = e_concat_all(vec![
+        e_str(&format!("{mode}{FIELD}")),
+        e_var("__kind"),
+        e_str(FIELD),
+        e_cast(CastType::String, e_this_prop("timestamp")),
+        e_str(FIELD),
+        e_cast(CastType::String, e_this_prop("microsecond")),
+        e_str(FIELD),
+        e_this_prop("timezone_name"),
+        e_str(FIELD),
+        e_concat_all(input),
+    ]);
+    let target = || if mutable { e_this() } else { e_var("__new") };
+    let mut body = vec![
+        s_assign("__kind", e_str("1")),
+        s_if(e_this_prop("__elephc_fixed_zone"), vec![s_assign("__kind", e_str("2"))], vec![], None),
+        s_assign(
+            "__r",
+            e_call("explode", vec![e_str(FIELD), e_call("__elephc_date_resolve", vec![request]), e_int(8)]),
+        ),
+    ];
+    if !mutable {
+        body.push(s_assign("__new", e_clone(e_this())));
+    }
+    body.extend([
+        s_prop_assign(target(), "timestamp", e_cast(CastType::Int, field(1))),
+        s_prop_assign(target(), "microsecond", e_cast(CastType::Int, field(2))),
         s_return(target()),
     ]);
     body

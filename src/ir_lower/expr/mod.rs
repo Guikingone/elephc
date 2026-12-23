@@ -138,6 +138,7 @@ mod match_expr;
 mod append_updates;
 pub(crate) use append_updates::store_alias as store_append_update_cell;
 mod array_access;
+mod array_path_read;
 mod string_offset_owners;
 pub(in crate::ir_lower) mod array_access_types;
 mod ternary_cast;
@@ -592,6 +593,12 @@ pub(super) fn lower_undefined_global_read(
     name: &str,
     expr: &Expr,
 ) -> LoweredValue {
+    emit_undefined_global_warning(ctx, name, expr.span);
+    lower_null(ctx, expr)
+}
+
+/// Writes PHP 8's `Undefined global variable` warning for `name` at this call site.
+pub(crate) fn emit_undefined_global_warning(ctx: &mut LoweringContext<'_, '_>, name: &str, span: Span) {
     let message = format!("Warning: Undefined global variable ${name}\n");
     let data = ctx.intern_string(&message);
     let warning = ctx.emit_value(
@@ -600,16 +607,15 @@ pub(super) fn lower_undefined_global_read(
         Some(Immediate::Data(data)),
         PhpType::Str,
         Op::ConstStr.default_effects(),
-        Some(expr.span),
+        Some(span),
     );
     ctx.emit_void(
         Op::RuntimeCall,
         vec![warning.value],
         Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::WriteDiagnostic)),
         crate::ir::Effects::all(),
-        Some(expr.span),
+        Some(span),
     );
-    lower_null(ctx, expr)
 }
 
 /// Dispatches one expression while its reference-call context remains distinct from nested operands.

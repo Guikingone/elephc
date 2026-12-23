@@ -370,6 +370,7 @@ pub(crate) fn lower_variable_read(
     span: Span,
 ) -> LoweredValue {
     let Some(flag) = read_guard(ctx, name) else {
+        warn_unless_program_global_written(ctx, name, span);
         return crate::ir_lower::expr::lower_local_value(ctx, name, span);
     };
     let quiet = ctx.definedness.quiet_reads.contains(&span);
@@ -389,6 +390,38 @@ pub(crate) fn lower_variable_read(
         warn_unless_defined(ctx, name, flag, span);
     }
     crate::ir_lower::expr::lower_local_value(ctx, name, span)
+}
+
+/// Emits php's `Undefined global variable` warning for a function-scope `$GLOBALS['name']` read
+/// of a global nothing has written. The value is still read from program storage, which holds null.
+fn warn_unless_program_global_written(ctx: &mut LoweringContext<'_, '_>, name: &str, span: Span) {
+    let Some(global) = crate::globals_array::alias_target(name) else {
+        return;
+    };
+    if ctx.variable_read_is_frame_local(name)
+        || ctx.definedness.quiet_reads.contains(&span)
+        || crate::superglobals::is_superglobal(global)
+        || !ctx.has_program_global_storage(global)
+    {
+        return;
+    }
+    let written = ctx.global_written(global, span);
+    let missing = ctx.builder.create_named_block("globals.alias.missing", Vec::new());
+    let merge = ctx.builder.create_named_block("globals.alias.merge", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: written.value,
+        then_target: merge,
+        then_args: Vec::new(),
+        else_target: missing,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(missing);
+    crate::ir_lower::expr::emit_undefined_global_warning(ctx, global, span);
+    ctx.builder.terminate(Terminator::Br {
+        target: merge,
+        args: Vec::new(),
+    });
+    ctx.builder.position_at_end(merge);
 }
 
 /// Whether a read of `name` is lowered as a boxed `mixed`, which can carry php's NULL, when the

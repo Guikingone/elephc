@@ -170,6 +170,7 @@ mod assoc_chunk;
 mod literal_builtin_elements;
 #[path = "runtime_gc/mixed_receiver_property_writes.rs"]
 mod mixed_receiver_property_writes;
+mod foreach_retyped_value;
 mod property_dimension_fetch_modes;
 mod property_magic_dimension_guards;
 mod property_magic_appends;

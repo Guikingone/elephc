@@ -50,6 +50,8 @@ fn emit_strtotime_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_tz_init_utc");                                 // default the timezone to UTC on first use (PHP-compatible) unless already set
     emitter.instruction("ldp x0, x1, [sp, #0]");                                // C arg 0/1: string pointer, string length
     emitter.instruction("ldp x2, x3, [sp, #16]");                               // C arg 2/3: base timestamp, has-base flag
+    abi::emit_load_symbol_to_reg(emitter, "x9", "_php_tz_is_utc", 0);
+    emitter.instruction("orr w3, w3, w9, lsl #1");                              // flag bit 1: the default zone is UTC
     emitter.instruction("add x4, sp, #32");                                     // C arg 4: where the bridge stores the timestamp
     abi::emit_load_symbol_to_reg(emitter, "x9", "_elephc_strtotime_fn", 0);
     emitter.instruction("blr x9");                                              // call elephc_strtotime through the published slot
@@ -77,6 +79,8 @@ fn emit_strtotime_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // C arg 1: string length
     emitter.instruction("mov rdx, QWORD PTR [rbp - 24]");                       // C arg 2: base timestamp
     emitter.instruction("mov rcx, QWORD PTR [rbp - 32]");                       // C arg 3: has-base flag
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_php_tz_is_utc", 0);
+    emitter.instruction("lea rcx, [rcx + rax * 2]");                            // flag bit 1: the default zone is UTC
     emitter.instruction("lea r8, [rbp - 40]");                                  // C arg 4: where the bridge stores the timestamp
     abi::emit_load_symbol_to_reg(emitter, "rax", "_elephc_strtotime_fn", 0);
     emitter.instruction("call rax");                                            // call elephc_strtotime through the published slot

@@ -462,6 +462,15 @@ pub(super) fn lower_static_call_user_func(
                 if signature.as_ref().is_some_and(|sig| sig.ref_params.iter().any(|is_ref| *is_ref)) {
                     return None;
                 }
+                // Nothing this signature takes is by reference, so a `&$x` element passes its
+                // value: a direct call has no expression for an array-reference node.
+                let callback_args = callback_args
+                    .into_iter()
+                    .map(|arg| match arg.kind {
+                        ExprKind::Reference(inner) | ExprKind::ArrayReference(inner) => *inner,
+                        kind => Expr::new(kind, arg.span),
+                    })
+                    .collect::<Vec<_>>();
                 if callback_args.iter().any(|arg| is_native_selection_reference_argument(ctx, arg)) {
                     return lower_eval_call_user_func_array_fallback(ctx, callback_arg, arg_array, expr);
                 }

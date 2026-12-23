@@ -189,3 +189,107 @@ echo accumulate($argc, 1000);
     assert!(allocations(&heap) <= 2024, "{heap}");
     assert!(heap.contains("HEAP DEBUG: leak summary: clean"), "{heap}");
 }
+
+/// Nested array reads through a bare `array` parameter move the element box into its
+/// destination instead of copying it (and the string in it). Indexing drops from 6 to 4
+/// allocations per read; destructuring and `foreach` never cloned and keep their counts.
+/// Measured total: 27010 allocations before the take, 23010 with it.
+#[test]
+fn test_fresh_mixed_transfer_takes_temporaries_of_array_reads() {
+    let source = r#"<?php
+function index(array $l): int { $n = 0; for ($i = 0; $i < 1000; $i++) { $id = $l[0][0]; $m = $l[0][1]; $n += strlen($id) + strlen($m); } return $n; }
+function destructure(array $l): int { $n = 0; for ($i = 0; $i < 1000; $i++) { [$id, $m] = $l[0]; $n += strlen($id) + strlen($m); } return $n; }
+function each_value(array $l): int { $n = 0; for ($i = 0; $i < 1000; $i++) { foreach ($l[0] as $v) { $n += strlen($v); } } return $n; }
+$l = [['ab', 'c']];
+echo index($l), '|', destructure($l), '|', each_value($l);
+"#;
+    let (plain, plain_heap) = run_fixture(source, false);
+    let (optimized, heap) = run_fixture(source, true);
+    assert_eq!(optimized, "3000|3000|3000");
+    assert_eq!(plain, optimized);
+    assert!(allocations(&heap) <= 23_100, "{heap}");
+    assert!(heap.contains("HEAP DEBUG: leak summary: clean"), "{heap}");
+    assert!(plain_heap.contains("HEAP DEBUG: leak summary: clean"), "{plain_heap}");
+}
+
+/// A box another holder still reaches is copied, not moved: values read out of an array, a
+/// static, a global and a reference stay independent when their source changes, including when a
+/// warning handler or `offsetGet` changes the container during the read.
+#[test]
+fn test_fresh_mixed_transfer_take_keeps_values_independent() {
+    let source = r#"<?php
+class Box implements ArrayAccess {
+    public array $data = ['k' => ['a']];
+    public function offsetExists($o): bool { return isset($this->data[$o]); }
+    public function offsetGet($o): mixed { $v = $this->data[$o] ?? null; $this->data[$o] = ['changed']; return $v; }
+    public function offsetSet($o, $v): void { $this->data[$o] = $v; }
+    public function offsetUnset($o): void { unset($this->data[$o]); }
+}
+function stat_value(mixed $set = null): mixed { static $s = ['s']; if ($set !== null) { $s = $set; } return $s; }
+function read(array $l): void {
+    $first = $l[0];
+    $l[0] = ['replaced'];
+    echo $first[0], $l[0][0], ' ';
+    set_error_handler(function () use (&$l) { $l = []; echo 'warned '; return true; });
+    $missing = $l[5][0] ?? 'none';
+    $gone = $l[7];
+    restore_error_handler();
+    echo $missing, ' ', var_export($gone, true), ' ', count($l), ' ';
+}
+read([['orig']]);
+$box = new Box();
+$got = $box['k'];
+echo $got[0], $box->data['k'][0], ' ';
+$a = stat_value();
+stat_value(['t']);
+echo $a[0], stat_value()[0], ' ';
+$g = [['g']];
+function peek(): array { global $g; $x = $g[0]; $g[0] = ['h']; return $x; }
+echo peek()[0], $g[0][0], ' ';
+$v = [1, 'two'];
+$r = &$v[1];
+$copy = $v[1];
+$r = 'three';
+echo $copy, $v[1];
+"#;
+    let (plain, plain_heap) = run_fixture(source, false);
+    let (optimized, heap) = run_fixture(source, true);
+    assert_eq!(optimized, "origreplaced warned none NULL 0 achanged st gh twothree");
+    assert_eq!(plain, optimized);
+    assert!(heap.contains("HEAP DEBUG: leak summary: clean"), "{heap}");
+    assert!(plain_heap.contains("HEAP DEBUG: leak summary: clean"), "{plain_heap}");
+}
+
+/// A moved box keeps its string pointer, so a string the box does not own must still be copied:
+/// values read from functions, array reads, string functions and offsets survive later
+/// concatenations that reuse the scratch buffer.
+#[test]
+fn test_fresh_mixed_transfer_take_keeps_string_bytes() {
+    let source = r#"<?php
+function pick(array $l, int $i): mixed { return $l[0][$i]; }
+function made(int $n): mixed { $s = str_repeat('m', $n) . 'n'; return $s; }
+function offset(mixed $s): mixed { return $s[1]; }
+function trimmed(mixed $s): mixed { return trim($s); }
+function joined(mixed $a, mixed $b): mixed { return $a . $b; }
+function run(array $l, int $n): void {
+    $a = pick($l, 0);
+    $b = made($n);
+    $c = offset($a . 'xyz');
+    $d = trimmed('  padded' . $n . '  ');
+    $e = joined($a, $b);
+    $f = $l[0][1];
+    $g = $l[1]['k'] ?? 'none';
+    $h = ['q' . $n, 'r'];
+    [$i, $j] = $h;
+    for ($k = 0; $k < 50; $k++) { $scratch = str_repeat('#', 40) . $k . strtoupper('zzzzzzzz' . $k); }
+    echo $a, '|', $b, '|', $c, '|', $d, '|', $e, '|', $f, '|', $g, '|', $i, $j, '|', strlen($scratch);
+}
+run([['lit', 'two'], ['k' => 'kv']], $argc + 2);
+"#;
+    let (plain, plain_heap) = run_fixture(source, false);
+    let (optimized, heap) = run_fixture(source, true);
+    assert_eq!(optimized, "lit|mmmn|i|padded3|litmmmn|two|kv|q3r|52");
+    assert_eq!(plain, optimized);
+    assert!(heap.contains("HEAP DEBUG: leak summary: clean"), "{heap}");
+    assert!(plain_heap.contains("HEAP DEBUG: leak summary: clean"), "{plain_heap}");
+}

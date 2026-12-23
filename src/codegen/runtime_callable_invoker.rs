@@ -3618,7 +3618,9 @@ fn coerce_current_value_to_target(
             .map(PhpType::codegen_repr)
             .filter(|target| matches!(target, PhpType::AssocArray { .. }))
         {
-            emit_owned_hash_from_boxed_array(emitter, ctx, &hash_ty);
+            let convert = ctx.next_label("list_arg_to_hash");
+            let done = ctx.next_label("hash_arg_ready");
+            emit_owned_hash_from_boxed_array(emitter, &convert, &done, &hash_ty);
             return (hash_ty, true);
         }
     }
@@ -3653,7 +3655,7 @@ fn coerce_current_value_to_target(
     (pushed_ty, boxed_to_mixed)
 }
 
-/// Unboxes the current Mixed argument into an OWNED hash for a declared `array<K, V>` parameter.
+/// Unboxes the current Mixed value into an OWNED hash for a declared `array<K, V>` contract.
 ///
 /// The callee is compiled for hash storage, but the boxed value a descriptor call carries is
 /// whatever the caller passed, and a PHP list is a valid keyed array. A plain unbox handed the
@@ -3661,13 +3663,12 @@ fn coerce_current_value_to_target(
 /// as a hash here; a boxed hash (and anything else, which the callee's own checks answer) is
 /// passed through with a reference of its own, so both arms leave one owner for the invoker's
 /// argument cleanup and the caller reports the conversion as owning.
-fn emit_owned_hash_from_boxed_array(
+pub(in crate::codegen) fn emit_owned_hash_from_boxed_array(
     emitter: &mut Emitter,
-    ctx: &mut InvokerEmitContext,
+    convert: &str,
+    done: &str,
     hash_ty: &PhpType,
 ) {
-    let convert = ctx.next_label("list_arg_to_hash");
-    let done = ctx.next_label("hash_arg_ready");
     let list_tag =
         crate::codegen::runtime_value_tag(&PhpType::Array(Box::new(PhpType::Mixed))) as i64;
     // -- rebuild a boxed list as the hash the parameter is compiled for --

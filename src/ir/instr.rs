@@ -1928,6 +1928,11 @@ pub enum Op {
     RuntimeCall,
     /// Reads through a boxed Mixed/ArrayAccess receiver for an imminent nested write.
     MixedArrayGetForWrite,
+    /// Quiet walk of `$a[k1][k2]...` from a boxed root (operand zero) through literal or int keys.
+    /// Result: an owned `Mixed` cell, or a null pointer when the ordinary reads must run.
+    MixedPathGet,
+    /// Whether a `MixedPathGet` result is a cell rather than the null pointer.
+    MixedPathHit,
     ExternCall,
     ClosureNew,
     ClosureCapture,
@@ -2209,6 +2214,8 @@ impl Op {
             // Reads the array range and the seed cell, retains the seed for an empty range,
             // and allocates the boxed result. No PHP callback or warning runs inside.
             ArraySumInt => E::READS_HEAP | E::ALLOC_HEAP | E::REFCOUNT_OP | E::MAY_FATAL,
+            MixedPathGet => E::READS_HEAP | E::ALLOC_HEAP | E::REFCOUNT_OP,
+            MixedPathHit => E::PURE,
             // Stores one raw int into preallocated spare capacity and advances the header length.
             ArrayPushReserved => E::WRITES_HEAP,
             MixedBox | MixedClone | ArrayToMixed | HashToMixed | ArrayNew | HashNew | ObjectNew
@@ -2859,6 +2866,8 @@ impl Op {
             EvalConstantFetchOrGlobal => "eval_constant_fetch_or_global",
             RuntimeCall => "runtime_call",
             MixedArrayGetForWrite => "mixed_array_get_for_write",
+            MixedPathGet => "mixed_path_get",
+            MixedPathHit => "mixed_path_hit",
             ExternCall => "extern_call",
             ClosureNew => "closure_new",
             ClosureCapture => "closure_capture",

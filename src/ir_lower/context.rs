@@ -4046,14 +4046,14 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     ) -> LoweredValue {
         let logical_type = self.local_types.get(name).cloned();
         if let Some(slot) = self.local_slots.get(name).copied() {
-            // A slot widened to a nullable scalar (`TaggedScalar`) after the join of a zero-trip
-            // loop still holds its null tag before the first store of a `foreach` value
-            // variable: the occupant is loaded in the slot's own representation, as a load
-            // typed by the narrower logical type narrows the null and throws a TypeError.
+            // The occupant is loaded in the slot's own representation. The logical type describes
+            // what the loop is ABOUT to store: a `foreach` value variable that held a string and
+            // now walks closures still holds the string, and pinning it as a callable released a
+            // still-referenced block. A nullable scalar slot (`TaggedScalar`) likewise still holds
+            // its null tag before the first store.
             let physical = self.builder.local_php_type(slot);
             if logical_type == Some(PhpType::Void)
-                || (physical.codegen_repr() == PhpType::TaggedScalar
-                    && logical_type.as_ref().is_some_and(|logical| logical.codegen_repr() != PhpType::TaggedScalar))
+                || logical_type.as_ref().is_some_and(|logical| logical.codegen_repr() != physical.codegen_repr())
             {
                 self.local_types_mut().insert(name.to_string(), physical);
             }
@@ -6771,6 +6771,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                     | Op::ResourceToStr
                     | Op::MixedBox
                     | Op::MixedClone
+                    | Op::MixedPathGet
                     | Op::LoadRefCellValue
                     | Op::ArrayToMixed
                     | Op::ArrayToPointerWords

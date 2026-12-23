@@ -292,6 +292,12 @@ without regex or custom mbstring MIME selection does not link PCRE2 merely
 because the project declares it. `--check`, `--emit-ir`, and `--emit-asm` do not perform the final link and
 therefore do not require an installed artifact.
 
+A build that links checks an existing `elephc.lock` against `elephc.toml` and this compiler's
+catalog before it reads the program. A lock that no longer matches is refused at once, with each
+differing package (locked against expected value) and the `elephc native install` command that
+refreshes it, even when the program turns out to need none of the declared packages. A missing
+lock is reported only when the program needs a managed package.
+
 Every missing/stale/corrupt state uses the same diagnostic tail. It reports the
 discovered project and a command that can be pasted from any directory:
 

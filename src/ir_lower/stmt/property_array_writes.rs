@@ -1485,7 +1485,9 @@ fn lower_iterable_property_write(
     key_already_diagnosed: bool,
 ) {
     let data = ctx.intern_string(property);
-    let current = ctx.emit_owned_value(
+    // A declared slot read lends the slot's payload: the box below takes its own reference.
+    // Marked owned, the box released the property's only share and the write was lost.
+    let current = ctx.emit_value(
         Op::PropGet,
         vec![object.value],
         Some(Immediate::Data(data)),

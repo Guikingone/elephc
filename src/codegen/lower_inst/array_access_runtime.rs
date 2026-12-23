@@ -210,12 +210,15 @@ pub(super) fn lower_runtime_call(ctx: &mut FunctionContext<'_>, inst: &Instructi
                 emit_unbox_mixed_to_owned_refcounted_result(ctx, &result_ty);
                 emit_boxed_element_slots_fatal_guard(ctx);
             }
-            // The associative form keeps the plain unbox: its value_type lives in the hash
-            // header rather than the indexed-array kind word, and no builtin has been measured
-            // handing a boxed-value hash to a typed-value contract. Adding the guard here would
-            // mean reading a header this function has no test for.
+            // A PHP list is a valid keyed array, so a boxed one reaching a typed hash contract
+            // (`f(array $a) { g($a); }` with `g(array<int, int> $m)`) is rebuilt as a hash.
+            // The values are not guarded: their tags are per entry in a hash.
             PhpType::AssocArray { .. } => {
-                emit_unbox_mixed_to_owned_refcounted_result(ctx, &result_ty);
+                let convert = ctx.next_label("boxed_list_to_hash");
+                let done = ctx.next_label("boxed_hash_ready");
+                crate::codegen::runtime_callable_invoker::emit_owned_hash_from_boxed_array(
+                    ctx.emitter, &convert, &done, &result_ty,
+                );
             }
             PhpType::Callable | PhpType::Iterable | PhpType::Object(_) => {
                 emit_unbox_mixed_to_owned_refcounted_result(ctx, &result_ty);

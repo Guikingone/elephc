@@ -52,13 +52,7 @@ pub(super) fn mktime_call(parts: [&str; 6]) -> Expr {
 /// Mutable classes (`DateTime`) assign `$this->timestamp` and return `$this`. Immutable classes
 /// (`DateTimeImmutable`) clone `$this`, store the new timestamp on the clone and return it —
 /// preserving copy-on-modify semantics and the receiver's (possibly subclass) identity.
-pub(super) fn result_tail(result_ts: Expr, mutable: bool) -> Vec<Stmt> {
-    result_tail_micro(result_ts, None, mutable)
-}
-
-/// Like `result_tail`, but with an explicit sub-second value for the result. When
-/// `result_micro` is `None` the existing `$this->microsecond` is carried through
-/// (the common case); add()/sub() pass the recomputed microsecond instead.
+/// When `result_micro` is `None` the existing `$this->microsecond` is carried through.
 pub(super) fn result_tail_micro(
     result_ts: Expr,
     result_micro: Option<Expr>,

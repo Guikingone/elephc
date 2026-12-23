@@ -1179,3 +1179,35 @@ fn confine_includes_refuses_targets_outside_the_root() {
     assert!(ok, "without the flag includes stay unconfined: {text}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A lock the manifest or this compiler contradicts is refused before the source is read: the
+/// build must not report the program's own error first, let alone compile for minutes.
+#[test]
+fn build_refuses_a_stale_native_lock_before_compiling() {
+    let dir = std::env::temp_dir().join(format!("elephc-cli-stale-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("elephc.toml"),
+        "[native]\nschema = 1\n[native.dependencies]\npcre2 = \"10.47\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("elephc.lock"), "schema = 1\n").unwrap();
+    let main = dir.join("main.php");
+    std::fs::write(&main, "<?php\necho 1 +;\n").unwrap();
+    let output = run(&["build", main.to_str().unwrap()]);
+    let (out, err) = (stdout(&output), stderr(&output));
+    let text = format!("{out}{err}");
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    // The stream link-time resolution errors use.
+    assert!(err.contains("native lock is missing or stale"), "{text}");
+    assert!(err.contains("pcre2: missing from the lock"), "{text}");
+    assert!(err.contains("elephc native install --target"), "{text}");
+    assert!(!text.contains("main.php:2"), "{text}");
+    // `--check` never links, so it still reports the program.
+    let checked = run(&["build", "--check", main.to_str().unwrap()]);
+    let text = format!("{}{}", stdout(&checked), stderr(&checked));
+    assert_eq!(checked.status.code(), Some(1), "{text}");
+    assert!(!text.contains("native lock"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

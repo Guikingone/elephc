@@ -1357,6 +1357,27 @@ echo label_for(new $class()) . label_for(new BaseMessage());
     assert_eq!(out, "dynamicbase");
 }
 
+/// With no `try`, the Error for an uninitialized typed property still reaches the exception
+/// handler, for an instance property and for a static one.
+#[test]
+fn test_uninitialized_typed_property_error_reaches_the_exception_handler() {
+    for (read, message) in [
+        ("(new S())->read()", "Typed property S::$y"),
+        ("S::$z", "Typed static property S::$z"),
+    ] {
+        let out = compile_and_run(&format!(
+            r#"<?php
+class S {{ public int $y; public static int $z; public function read(): int {{ return $this->y; }} }}
+set_exception_handler(function ($e) {{ echo "handler:", get_class($e), ":", $e->getMessage(), "|"; }});
+echo "zero|";
+echo {read};
+echo "after";
+"#
+        ));
+        assert_eq!(out, format!("zero|handler:Error:{message} must not be accessed before initialization|"));
+    }
+}
+
 /// Verifies that accessing an uninitialized typed static property throws a
 /// catchable `Error` that `catch(\Error $e)` can observe.
 #[test]
@@ -1580,7 +1601,7 @@ echo WithoutDefault::$value;
 "#,
     );
     assert!(
-        err.contains("Fatal error: Typed static property WithoutDefault::$value must not be accessed before initialization"),
+        err.contains("Fatal error: Uncaught Error: Typed static property WithoutDefault::$value must not be accessed before initialization"),
         "{err}"
     );
 }
