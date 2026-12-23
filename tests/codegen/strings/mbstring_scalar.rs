@@ -53,6 +53,7 @@ fn test_mbstring_scalar_native_operations() {
 /// Verifies eval uses the same nullable lengths, boolean arguments, and scalar result tags.
 #[test]
 fn test_mbstring_scalar_eval_operations() {
+    let _eval = with_eval();
     assert_eq!(compile_and_run(&opaque_eval(SCALAR_PROGRAM)), SCALAR_OUTPUT);
 }
 
@@ -65,6 +66,7 @@ fn opaque_eval(body: &str) -> String {
 /// Verifies language and encoding settings are shared in both directions across AOT and eval.
 #[test]
 fn test_mbstring_scalar_settings_shared_with_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 var_dump(Mb_Internal_Encoding(), Mb_Language(), Mb_Http_Output());
 var_dump(mb_internal_encoding("ISO-8859-1"), mb_language("Japanese"), mb_http_output("pass"));
@@ -128,6 +130,7 @@ var_dump($get(), $get(null));
 /// Verifies PHP prechecks, post-encoding errors, and padding no-op validation order.
 #[test]
 fn test_mbstring_scalar_validation_order() {
+    let _eval = with_eval();
     let body = r#"
 try { mb_ord("", "invalid"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
 try { mb_substr_count("a", "", "invalid"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }

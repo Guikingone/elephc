@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Exposes defaults, strict rejection, named parameters, namespaced lookup, and callable results.
 #[test]
 fn test_mbstring_detect_encoding_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace EncodingGuess;
 echo Mb_DeTeCt_EnCoDiNg("ASCII"), "\n";
@@ -40,6 +41,7 @@ echo mb_detect_encoding("", ["8bit", "BASE64"], true) === false ? "filtered\n" :
 /// Preserves shared catalog identity through copies and detaches it on mutation even when contents are restored.
 #[test]
 fn test_mbstring_detect_encoding_catalog_identity() {
+    let _eval = with_eval();
     let body = r#"
 $text = "caff" . chr(168) . chr(168) . " Stra?e";
 $catalog = mb_list_encodings();
@@ -63,6 +65,7 @@ echo mb_detect_encoding($text, mb_list_encodings()), "\n";
 /// Keeps shared catalog results recognizable across native/eval globals and native callable wrappers.
 #[test]
 fn test_mbstring_detect_encoding_cross_backend_catalog() {
+    let _eval = with_eval();
     let source = r#"<?php
 $text = "caff" . chr(168) . chr(168) . " Stra?e";
 $catalog = mb_list_encodings();
@@ -105,6 +108,7 @@ fn test_mbstring_detect_encoding_catalog_ownership() {
 /// Eval catalog ownership retains both repetition counts with an independent timeout.
 #[test]
 fn test_mbstring_detect_encoding_catalog_ownership_eval() {
+    let _eval = with_eval();
     check_detection_catalog_ownership(true);
 }
 
@@ -133,6 +137,7 @@ echo mb_detect_encoding($text, mb_list_encodings());
 /// Reads later candidate references after a callback through the detection parameter at index one.
 #[test]
 fn test_mbstring_detect_encoding_later_reference() {
+    let _eval = with_eval();
     let body = r#"
 class GuessReference {
     public ?Closure $change = null;

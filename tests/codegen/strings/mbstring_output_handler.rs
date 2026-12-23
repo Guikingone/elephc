@@ -34,6 +34,7 @@ ob_end_flush();
 /// Uses the registered shared runtime through real eval, including dynamic arity and type errors.
 #[test]
 fn test_mbstring_output_handler_eval_calls() {
+    let _eval = with_eval();
     clean(r#"<?php
 mb_internal_encoding("UTF-8"); mb_http_output("UTF-16LE");
 $source = $argc > 0 ? '
@@ -70,6 +71,7 @@ echo bin2hex($first), ":", bin2hex($second), "\n";
 /// Invokes a builtin handler installed by opaque eval using the native request's encoding state.
 #[test]
 fn test_mbstring_output_handler_eval_buffer() {
+    let _eval = with_eval();
     clean(r#"<?php
 mb_internal_encoding("UTF-8"); mb_http_output("UTF-16LE");
 $source = $argc > 0 ? '
@@ -92,6 +94,7 @@ fn clean(source: &str, expected: &str) {
 
 /// Runs one ownership boundary independently so the focused CI timeout applies to a single program.
 fn ownership_case(name: &str) {
+    let _eval = name.starts_with("eval_").then(with_eval);
     let cases = [
         ("native_buffer", "ob_start();ob_start(\"mb_output_handler\");echo \"é\";ob_end_flush();$b=ob_get_clean();echo bin2hex($b);", "e900"),
         ("native_identity", "ob_start();ob_start(function($b,$p){return $b;});echo \"é\";ob_end_flush();$b=ob_get_clean();echo bin2hex($b);", "c3a9"),

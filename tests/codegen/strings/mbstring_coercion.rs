@@ -26,6 +26,7 @@ eval($source);
 /// Verifies real weak conversions, binary metadata, native/eval Stringable calls, and catchable throws.
 #[test]
 fn test_mbstring_eval_shared_parameter_coercion() {
+    let _eval = with_eval();
     let source = program(r#"
 var_dump(mb_strlen(123), mb_strlen(true), mb_strlen(1.5));
 var_dump(mb_substr("abcdef", "1.5", "2.9", "8bit"));
@@ -52,6 +53,7 @@ echo mb_internal_encoding(), "\n";
 /// Stops later Stringable calls on parameter errors and delays encoding validation until outer coercions finish.
 #[test]
 fn test_mbstring_eval_shared_coercion_failure_order() {
+    let _eval = with_eval();
     let source = program(r#"
 class FirstMbText {
     public function __toString(): string { echo "first\n"; return "abcdef"; }
@@ -75,6 +77,7 @@ echo mb_strlen("still usable"), "\n";
 /// Verifies repeated successful and throwing Stringable calls balance metadata, argument, and result ownership.
 #[test]
 fn test_mbstring_eval_shared_coercion_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "mb_strlen($text, $encoding); try { mb_strlen($plain); } catch (TypeError) {} try { mb_strlen($failure); } catch (RuntimeException) {}\n".repeat(count);
@@ -99,6 +102,7 @@ echo "done";
 /// Evaluates supplied expressions before shared arity validation and exposes catchable ArgumentCountError.
 #[test]
 fn test_mbstring_eval_shared_arity_errors() {
+    let _eval = with_eval();
     let source = program(r#"
 function mb_argument_effect(string $value): string { echo $value, "\n"; return $value; }
 try { mb_strlen(); } catch (ArgumentCountError $e) { echo $e->getMessage(), "\n"; }
