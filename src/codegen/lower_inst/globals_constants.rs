@@ -70,6 +70,9 @@ pub(super) fn lower_store_global(ctx: &mut FunctionContext<'_>, inst: &Instructi
         PhpType::Mixed
     };
     if ctx.shared.uses_shared_ref_cell(ctx.module, &name) {
+        // The store below defines the global again, also after `unset`; the marker goes first
+        // because it uses scratch registers only and both stores leave the function.
+        emit_global_written_marker(ctx, &name, 1);
         // `ArrayFetchForWrite` consumed the container it was given and returned its replacement,
         // so a nested write's storeback only publishes. Releasing the previous pointer again
         // freed a `--web` superglobal's hash twice on `$_SESSION['bag']['k'] = 1`.
