@@ -1066,11 +1066,6 @@ impl Checker {
                 self.purge_property_narrowings_after_call(env);
                 Ok(ty)
             }
-            ExprKind::NewDynamic { args, .. } | ExprKind::NewDynamicObject { args, .. } => {
-                self.infer_fallback_operand_effects(expr, env)?;
-                self.box_dynamic_constructor_reference_locals(args, expr.span, env)?;
-                self.infer_type(expr, env)
-            }
             _ => {
                 self.infer_fallback_operand_effects(expr, env)?;
                 self.infer_type(expr, env)
@@ -1683,49 +1678,6 @@ impl Checker {
     /// `zend_try_array_init()`; the `array &$result` hint of its prelude is documentation.
     fn lowering_seeds_reference_result(callee: &str, param_index: usize) -> bool {
         param_index == 1 && callee.trim_start_matches('\\').eq_ignore_ascii_case("parse_str")
-    }
-
-    /// Boxes each plain local that `new $class(...)` may bind to a by-reference constructor
-    /// parameter. The runtime class is unknown, so every constructor of the program answers for
-    /// its position, and the local gets the Mixed reference cell `$callable($local)` gives it.
-    fn box_dynamic_constructor_reference_locals(
-        &mut self,
-        args: &[Expr],
-        span: crate::span::Span,
-        env: &mut TypeEnv,
-    ) -> Result<(), CompileError> {
-        for (index, arg) in args.iter().enumerate() {
-            if matches!(arg.kind, ExprKind::Spread(_) | ExprKind::NamedArg { .. }) {
-                break;
-            }
-            let ExprKind::Variable(name) = &arg.kind else {
-                continue;
-            };
-            let binds_by_reference = self.classes.values().any(|class| {
-                class.methods.get("__construct").is_some_and(|constructor| {
-                    constructor.ref_params.get(index).copied().unwrap_or_else(|| {
-                        constructor.variadic.is_some()
-                            && constructor.ref_params.last().copied().unwrap_or(false)
-                    })
-                })
-            });
-            if !binds_by_reference {
-                continue;
-            }
-            let actual = env.get(name.as_str()).cloned().unwrap_or(PhpType::Void);
-            self.require_boxed_by_ref_storage(
-                &PhpType::Mixed,
-                &actual,
-                arg,
-                env,
-                true,
-                false,
-                "constructor parameter",
-            )?;
-            self.record_boxed_reference_output(arg, &PhpType::Mixed, &actual, span, env, false)?;
-        }
-        self.apply_boxed_reference_outputs(span, env);
-        Ok(())
     }
 
     fn prepare_by_ref_variable_storage(
