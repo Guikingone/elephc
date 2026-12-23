@@ -919,9 +919,18 @@ fn parse_fragment_accepts_writes_through_a_deeper_chain() {
 fn parse_fragment_accepts_a_reference_binding_used_as_a_value() {
     let program =
         parse_fragment(br#"$e = &$rows["k"];"#).expect("the plain form should parse");
+    // php vivifies the root of a referenced element (`$rows === ["k" => null]` afterwards when it
+    // was unset), which the shared parser spells as `$rows = $rows ?? [];` before the bind.
     assert_eq!(
         program.statements(),
-        &[EvalStmt::VarReferenceBind {
+        &[EvalStmt::StoreVar {
+            name: "rows".to_string(),
+            value: EvalExpr::NullCoalesce {
+                value: Box::new(EvalExpr::LoadVar("rows".to_string())),
+                default: Box::new(EvalExpr::Array(Vec::new())),
+            },
+        },
+        EvalStmt::VarReferenceBind {
             target: "e".to_string(),
             source: EvalExpr::ArrayGet {
                 array: Box::new(EvalExpr::LoadVar("rows".to_string())),

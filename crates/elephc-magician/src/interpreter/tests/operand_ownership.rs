@@ -34,8 +34,12 @@ fn foreach_receiver_lease_covers_every_exit() {
         let arrays = values.values.iter().filter_map(|(id, value)| {
             matches!(value, FakeValue::Array(_)).then_some(*id)
         }).collect::<Vec<_>>();
-        assert_eq!(arrays.len(), 1, "{source}");
-        assert_eq!(values.cell_owners[&arrays[0]], 0, "{source}");
+        // The literal and the snapshot a by-value loop iterates, so that a write to the subject
+        // inside the body cannot shift the walk; every exit edge must retire both.
+        assert_eq!(arrays.len(), 2, "{source}");
+        for array in &arrays {
+            assert_eq!(values.cell_owners[array], 0, "{source}");
+        }
     }
 }
 
