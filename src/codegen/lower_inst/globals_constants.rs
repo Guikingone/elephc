@@ -605,7 +605,8 @@ pub(super) fn lower_mixed_clone(ctx: &mut FunctionContext<'_>, inst: &Instructio
         crate::ir::IrType::Heap(crate::ir::IrHeapKind::Mixed | crate::ir::IrHeapKind::Union)
     ) {
         load_value_to_first_int_arg(ctx, value)?;
-        abi::emit_call_label(ctx.emitter, "__rt_mixed_clone");
+        let take = matches!(inst.immediate, Some(crate::ir::Immediate::Bool(true)));
+        abi::emit_call_label(ctx.emitter, if take { "__rt_mixed_take" } else { "__rt_mixed_clone" });
     } else {
         let source_ty = ctx.load_value_to_result(value)?;
         let raw_source_ty = ctx.raw_value_php_type(value)?;
