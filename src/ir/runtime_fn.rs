@@ -1545,6 +1545,13 @@ impl RuntimeFnId {
                     *ty = PhpType::Union(vec![PhpType::Str, PhpType::Void]);
                 }
             }
+            RuntimeFnId::StreamGetContents | RuntimeFnId::StreamCopyToStream => {
+                // A null `$length` reads everything; it is not a length of zero.
+                let length = if self == RuntimeFnId::StreamGetContents { 1 } else { 2 };
+                if let Some((_, ty)) = sig.params.get_mut(length) {
+                    *ty = PhpType::Union(vec![PhpType::Int, PhpType::Void]);
+                }
+            }
             RuntimeFnId::PregReplaceCallback => {
                 if let Some((_, callback_ty)) = sig.params.get_mut(1) {
                     *callback_ty = PhpType::Callable;

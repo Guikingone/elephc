@@ -45,8 +45,9 @@ unsafe fn current_environ() -> *const *mut std::ffi::c_char {
 static BASELINE: OnceLock<HashMap<OsString, OsString>> = OnceLock::new();
 
 thread_local! {
-    /// The raw entries last found equal to the baseline, in libc's order.
-    static UNCHANGED_ENTRIES: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    /// The raw entries last found equal to the baseline, in libc's order; `None` until a restore
+    /// has found some, so an emptied environment is never mistaken for an unchanged one.
+    static UNCHANGED_ENTRIES: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
 }
 
 /// Calls `visit` with every raw `NAME=value` entry of the environment; stops when it returns false.
@@ -74,7 +75,10 @@ fn for_each_entry(mut visit: impl FnMut(&[u8]) -> bool) -> bool {
 
 /// Returns whether the environment holds exactly the remembered entries, in the same order.
 /// Allocates nothing.
-fn entries_unchanged(remembered: &[Vec<u8>]) -> bool {
+fn entries_unchanged(remembered: Option<&[Vec<u8>]>) -> bool {
+    let Some(remembered) = remembered else {
+        return false;
+    };
     let mut index = 0usize;
     let all_equal = for_each_entry(|entry| {
         let equal = remembered.get(index).is_some_and(|known| known == entry);
@@ -87,7 +91,8 @@ fn entries_unchanged(remembered: &[Vec<u8>]) -> bool {
 /// Remembers the current entries so the next unchanged request is recognized without lookups.
 fn remember_entries() {
     UNCHANGED_ENTRIES.with(|cell| {
-        let mut remembered = cell.borrow_mut();
+        let mut slot = cell.borrow_mut();
+        let remembered = slot.get_or_insert_with(Vec::new);
         remembered.clear();
         for_each_entry(|entry| {
             remembered.push(entry.to_vec());
@@ -139,7 +144,7 @@ pub(crate) fn restore_baseline() {
     let Some(baseline) = BASELINE.get() else {
         return;
     };
-    if UNCHANGED_ENTRIES.with(|cell| entries_unchanged(&cell.borrow())) {
+    if UNCHANGED_ENTRIES.with(|cell| entries_unchanged(cell.borrow().as_deref())) {
         return;
     }
     if environment_matches_baseline(baseline) {
@@ -170,6 +175,32 @@ pub(crate) fn restore_baseline() {
 mod tests {
     use super::*;
 
+    /// A first request that removes every variable, before any request left the environment alone,
+    /// gets all of them back. Runs in its own process: emptying this one would break other tests.
+    #[test]
+    fn restore_brings_back_an_emptied_environment() {
+        const CHILD: &str = "ELEPHC_WEB_ENV_EMPTIED_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "request_env::tests::restore_brings_back_an_emptied_environment"])
+                .env(CHILD, "1")
+                .status()
+                .expect("spawn the child test");
+            assert!(status.success());
+            return;
+        }
+        capture_baseline();
+        let baseline: Vec<_> = std::env::vars_os().collect();
+        assert!(!baseline.is_empty());
+        for (name, _) in &baseline {
+            std::env::remove_var(name);
+        }
+        restore_baseline();
+        for (name, value) in &baseline {
+            assert_eq!(std::env::var_os(name).as_ref(), Some(value));
+        }
+    }
+
     /// A request's additions, changes and removals are all undone; untouched variables stay.
     #[test]
     fn restore_returns_the_environment_to_its_baseline() {
@@ -192,9 +223,9 @@ mod tests {
         // A request that changes nothing is recognized from the remembered entries, and one
         // that rewrites a value in place afterwards is still undone.
         restore_baseline();
-        assert!(UNCHANGED_ENTRIES.with(|cell| entries_unchanged(&cell.borrow())));
+        assert!(UNCHANGED_ENTRIES.with(|cell| entries_unchanged(cell.borrow().as_deref())));
         std::env::set_var("ELEPHC_WEB_ENV_KEPT", "gone");
-        assert!(!UNCHANGED_ENTRIES.with(|cell| entries_unchanged(&cell.borrow())));
+        assert!(!UNCHANGED_ENTRIES.with(|cell| entries_unchanged(cell.borrow().as_deref())));
         restore_baseline();
         assert_eq!(std::env::var("ELEPHC_WEB_ENV_KEPT").as_deref(), Ok("kept"));
     }
