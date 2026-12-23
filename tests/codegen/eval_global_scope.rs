@@ -12,6 +12,7 @@ use crate::support::*;
 /// Native reentry can replace a global cell without invalidating eval's same-object lease.
 #[test]
 fn test_eval_global_object_cell_survives_native_reentry_replacement() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(r#"<?php
 function touchEvalGlobal(): void { global $box; $box['k'] = 2; }
 $box = new ArrayObject(['k' => 1]);
@@ -28,6 +29,7 @@ unset($box, $source);
 /// Shares names created by main-scope eval with eval-declared function globals.
 #[test]
 fn test_eval_main_global_scope_dynamic_names() {
+    let _eval = with_eval();
     let source = r#"<?php
 $source = $argc > 0 ? '$number = 7; function increment_dynamic_global() { global $number; $number++; } increment_dynamic_global(); echo $number, "\n";' : '';
 eval($source);
@@ -42,6 +44,7 @@ eval($next);
 /// Keeps function-local eval variables separate from a declared global binding.
 #[test]
 fn test_eval_function_global_scope_keeps_locals_separate() {
+    let _eval = with_eval();
     let source = r#"<?php
 $number = 7;
 function read_number(): int { global $number; return $number; }
@@ -65,6 +68,7 @@ echo read_number(), "\n";
 /// are released with their eval scopes.
 #[test]
 fn test_eval_creates_cli_superglobals_the_program_never_names() {
+    let _eval = with_eval();
     let source = r#"<?php
 $code = $argc > 0 ? 'echo array_key_exists("PATH", $_ENV) ? "env" : "no-env", "|", $_SERVER["argc"], "|", $_SERVER["PHP_SELF"] === $_SERVER["argv"][0] ? "self" : "bad", "|", $_SERVER["REQUEST_TIME"] > 0 ? "time" : "no-time", "|", count($_GET) + count($_REQUEST), "\n";' : '';
 function probe(string $code): void { eval($code); }
@@ -89,6 +93,7 @@ probe($code);
 /// scope: the native write is visible inside eval, and eval's write reaches native code.
 #[test]
 fn test_eval_function_scope_shares_program_superglobals() {
+    let _eval = with_eval();
     let source = r#"<?php
 $_SERVER["FROM_NATIVE"] = "n";
 $code = $argc > 0 ? 'echo $_SERVER["FROM_NATIVE"], "|", array_key_exists("PATH", $_ENV) ? "env" : "no-env", "\n"; $_ENV["FROM_EVAL"] = "e";' : '';
@@ -116,6 +121,7 @@ echo array_key_exists("FROM_EVAL", $_ENV) ? $_ENV["FROM_EVAL"] : "lost", "\n";
 /// function, at top level, and in a top-level eval) now sees it undefined, as in PHP 8.5.10.
 #[test]
 fn test_eval_function_scope_superglobal_unset_is_global() {
+    let _eval = with_eval();
     let source = r#"<?php
 $dyn = $argc > 0;
 $unsetGet = $dyn ? 'unset($_GET); var_dump(isset($_GET));' : '';
@@ -152,6 +158,7 @@ eval($checkServer);
 /// returns, including native writes made after the declaration context was retained.
 #[test]
 fn test_eval_retained_class_reads_live_superglobals_after_loader_returns() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeScopeOwner {}
 function registerScopeReader(string $source): void {
@@ -179,6 +186,7 @@ echo $reader->read(), ':', $_ENV['SCOPE_LIFETIME_PROBE'], "\n";
 /// later method throws back through the native caller.
 #[test]
 fn test_eval_retained_class_global_writes_reach_native_on_error() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeGlobalWriteOwner {}
 function declareGlobalWriter(string $source): void { eval($source); }
@@ -209,6 +217,7 @@ try { $writer->fail(); } catch (RuntimeException $error) {
 /// writes performed by the selected native constructor.
 #[test]
 fn test_eval_native_constructor_global_writes_are_not_reverted() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeGlobalPublisher {
     public function __construct() { $_ENV['NATIVE_PUBLISH_PROBE'] = 'constructor'; }
@@ -231,6 +240,7 @@ echo $_ENV['NATIVE_PUBLISH_PROBE'], "\n";
 /// returns through the interpreted receiver's owner context.
 #[test]
 fn test_eval_native_inherited_method_global_writes_are_not_reverted() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeMethodPublisher {
     public function publish(bool $fail): void {

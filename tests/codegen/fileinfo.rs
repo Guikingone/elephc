@@ -58,6 +58,7 @@ unlink($p);
 /// Plain data URLs use form decoding while escaped and base64 plus bytes remain literal.
 #[test]
 fn test_fileinfo_data_url_decoding() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_data_url_decoding") { return; }
     let out = compile_and_run(r#"<?php
 $p = tempnam(sys_get_temp_dir(), "magic");
@@ -76,6 +77,7 @@ unlink($p);
 /// Runtime wrapper names preserve filters, nested resources and PHP's compressed stat failures.
 #[test]
 fn test_fileinfo_runtime_stream_wrappers() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_runtime_stream_wrappers") { return; }
     let out = compile_and_run(r#"<?php
 $db = tempnam(sys_get_temp_dir(), "magic");
@@ -268,6 +270,7 @@ echo $f->buffer("hello"), "\n";
 /// Runtime-unknown eval, named arguments and callable aliases use the host implementation.
 #[test]
 fn test_fileinfo_eval_bundle() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_eval_bundle") { return; }
     let out = compile_and_run(r#"<?php
 $f = new finfo(FILEINFO_MIME_TYPE);

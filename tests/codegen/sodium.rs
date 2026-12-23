@@ -318,6 +318,7 @@ try {
 /// `--with-sodium` and eval forwarding share the compiled prelude helpers.
 #[test]
 fn test_sodium_eval_forwarding() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = 'echo bin2hex(sodium_bin2hex("abc")), "\n";';

@@ -13,6 +13,7 @@ use crate::support::*;
 /// Missing direct functions throw before arguments run and survive both eval and native catches.
 #[test]
 fn test_eval_undefined_functions_are_catchable() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(r#"<?php
 $source = $argc > 0 ? '
     $n = 0;
@@ -43,6 +44,7 @@ echo "alive\n";
 /// Source-preserving direct calls still find native callbacks and native namespace fallbacks.
 #[test]
 fn test_eval_mixed_case_direct_native_calls() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(r#"<?php
 namespace NativeRepl {
     function MixedName(int $value): int { return $value + 1; }
@@ -63,6 +65,7 @@ namespace {
 /// First-class callables retain mixed-case native lookup, namespace fallback, and error spelling.
 #[test]
 fn test_eval_mixed_case_native_function_callables() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(r#"<?php
 namespace NativeRepl {
     function MixedName(int $value): int { return $value + 1; }
@@ -98,6 +101,7 @@ namespace {
 /// catchable `Error` php does, instead of ending the process with a fatal.
 #[test]
 fn test_undeclared_function_from_a_frame_without_eval_context_is_catchable() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(r#"<?php
 function probe() {
     try { maybe_from_plugin(); } catch (\Error $e) { echo "caught: ", $e->getMessage(), "\n"; }

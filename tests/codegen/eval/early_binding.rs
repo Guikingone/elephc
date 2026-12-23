@@ -35,6 +35,7 @@ fn dynamic_eval(body: &str) -> String {
 ///   installs an error handler, so it runs last.
 #[test]
 fn test_eval_early_binding_bundle() {
+    let _eval = with_eval();
     let declarations = dynamic_eval(r#"
 echo greet(), "|", (new Plain())->name(), "|", Child::KIND, "|";
 echo interface_exists("Marker") ? "yes" : "no", trait_exists("Mixin") ? "yes" : "no", "|";

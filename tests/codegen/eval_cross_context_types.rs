@@ -169,6 +169,7 @@ echo get_class(instantiate_namespaced_eval_class('App\\Config\\NamespacedReflect
 /// ReflectionClass caller in a later scope, as PHP's global class table permits.
 #[test]
 fn test_aot_reflection_new_instance_constructs_eval_only_class() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
 $prefix = 'RuntimeOnly';
@@ -512,6 +513,7 @@ echo eval('new CapturedGhostConsumer($container->privates["dependency"]); return
 /// ReflectionClass::newLazyGhost called through Magician keeps the AOT class identity.
 #[test]
 fn test_eval_dynamic_new_lazy_ghost_keeps_its_class_for_typed_call() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
 class DynamicGhostDependency { public string $value = 'new'; }
@@ -536,6 +538,7 @@ echo eval('new DynamicGhostConsumer($services["dependency"]); return "ok";');
 /// initialization, and a round-trip through a compiled service array into a later eval call.
 #[test]
 fn test_eval_autoloaded_lazy_ghost_keeps_its_class_for_typed_call() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             (
@@ -663,6 +666,7 @@ echo eval('DynamicReturnFactory::makeConsumer($container); return "ok";');
 /// storage and is accepted by a constructor in a later eval context.
 #[test]
 fn test_eval_runtime_autoloaded_ghost_keeps_class_identity_across_contexts() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[(
             "main.php",
@@ -701,6 +705,7 @@ echo eval('new RuntimeGhostConsumer($container->privates["dependency"]); return 
 /// cleanup and a later typed constructor call.
 #[test]
 fn test_eval_dynamic_class_lazy_ghost_survives_initializer_argument_cleanup() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(
         &[
             (
@@ -781,6 +786,7 @@ echo fire($d), "|", fire(new Fake()), "\n";
 /// Oracle: `php 8.5.10`.
 #[test]
 fn test_compiled_code_reads_properties_declared_by_an_eval_subclass() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 abstract class Provider {
@@ -825,6 +831,7 @@ with_context($provider);
 /// Oracle: `php 8.5.10`.
 #[test]
 fn test_bridge_property_read_calls_a_compiled_magic_get() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Settings implements ArrayAccess {
@@ -923,6 +930,7 @@ try {
 /// Oracle: `php 8.5.10`.
 #[test]
 fn test_eval_object_property_written_from_another_context_is_seen_by_its_owner() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 eval('class Router {
@@ -1175,6 +1183,7 @@ echo $pipe->run($container, 'Gu' . 'ard'), "\n";
 /// identity), so it fell back to the class id and named the compiled ancestor.
 #[test]
 fn test_static_class_in_compiled_closure_names_the_interpreted_subclass() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class LateBase {

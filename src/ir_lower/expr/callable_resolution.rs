@@ -709,15 +709,13 @@ pub(super) fn lower_static_callable_call(
                 expr.span,
             );
             let evaluation_intermediates = finish_call_argument_evaluation(ctx, &mut operands);
-            // Keep literal eval demand instead of requesting the full runtime catalog.
-            let eval_literal = eval_literal_fragment(&function_name, callback_args);
             let call = emit_builtin_call_value(
                 ctx,
                 &function_name,
                 operands,
                 php_type,
                 expr.span,
-                eval_literal,
+                None,
             );
             retire_call_argument_intermediates(ctx, &evaluation_intermediates);
             super::int_keyed_hash_adapters::restore_pending_receiver_hash(ctx, expr.span);
@@ -855,7 +853,7 @@ pub(super) fn resolve_static_string_callable(
             return Some(StaticCallableBinding::UserFunction(function_name));
         }
     }
-    if let Some(function_name) = canonical_builtin_function_name(callback) {
+    if let Some(function_name) = crate::types::checker::builtins::callable_builtin_function_name(callback) {
         return Some(StaticCallableBinding::Builtin(function_name));
     }
     if let Some(function_name) = lookup_folded_name(ctx.functions.keys(), callback) {

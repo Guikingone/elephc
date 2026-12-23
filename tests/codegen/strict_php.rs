@@ -342,6 +342,7 @@ echo eval($code);
 /// same way under strict mode instead of dispatching through the bridge.
 #[test]
 fn test_strict_php_literal_eval_hides_extension_builtins() {
+    let _eval = with_eval();
     let out = compile_strict_cli_and_run_expect_failure(
         r#"<?php
 echo eval('$b = buffer_new(4); return buffer_len($b);');
@@ -356,6 +357,7 @@ echo eval('$b = buffer_new(4); return buffer_len($b);');
 /// Keeps literal eval from folding a strict-hidden extension builtin into a boolean.
 #[test]
 fn test_strict_php_literal_eval_rejects_hidden_is_real() {
+    let _eval = with_eval();
     let out = compile_strict_cli_and_run_expect_failure(
         "<?php echo eval('return is_real(1.5);');",
     );

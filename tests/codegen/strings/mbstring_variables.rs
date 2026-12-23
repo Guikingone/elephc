@@ -44,6 +44,7 @@ echo $source, "|", bin2hex($value), "\n";
 /// Opaque eval passes the original scope cell to the same live conversion host.
 #[test]
 fn test_mbstring_variables_eval_live_root() {
+    let _eval = with_eval();
     let source = r#"<?php
 $value = chr(233);
 $fragment = $argc > 0 ? 'echo mb_convert_variables("UTF-8", "ISO-8859-1", $value), "|", bin2hex($value);' : '';

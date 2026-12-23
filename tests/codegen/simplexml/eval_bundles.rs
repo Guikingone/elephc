@@ -94,6 +94,7 @@ if ($argc !== 1) { restore_error_handler(); }
 /// Original eval forms, caller scopes, outputs and ownership assertions are retained.
 #[test]
 fn test_simplexml_eval_projection_and_nullsafe_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_eval_projection_and_nullsafe_bundle") { return; }
     let runs = compile_and_run_with_heap_debug_per_argv(r####"<?php
 function emptyChainName(): string { echo 'name|'; return 'item'; }
@@ -210,4 +211,15 @@ echo count($xml->evaluated), ':', (string)$xml->evaluated;
             "0|0|2:Unknown: Cannot add element evaluated number 1 when only 0 such elements exist|1:",
         ));
     }
+}
+
+/// A default build refuses a computed `eval()` over XML, the construct this file's bundles opt
+/// into.
+#[test]
+fn test_simplexml_projection_eval_is_refused_by_default() {
+    if skip_without_xml_native("test_simplexml_projection_eval_is_refused_by_default") { return; }
+    assert_needs_eval_opt_in(
+        r#"<?php $xml = new SimpleXMLElement('<r><a>1</a></r>');
+$code = $argc > 0 ? 'echo $xml->a;' : ''; eval($code);"#,
+    );
 }

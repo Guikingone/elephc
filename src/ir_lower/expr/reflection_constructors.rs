@@ -38,7 +38,7 @@ pub(super) fn resolve_known_reflection_function_name(
 
 /// Resolves a supported callable builtin name for `ReflectionFunction`.
 pub(super) fn resolve_known_reflection_builtin_name(function_name: &str) -> Option<String> {
-    let canonical = canonical_builtin_function_name(function_name.trim_start_matches('\\'))?;
+    let canonical = crate::types::checker::builtins::callable_builtin_function_name(function_name.trim_start_matches('\\'))?;
     first_class_builtin_signature(&canonical).map(|_| canonical)
 }
 

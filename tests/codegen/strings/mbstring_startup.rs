@@ -14,6 +14,7 @@ use std::process::Command;
 /// Delivers complete unsupported mail-encoding warnings before transport in AOT and eval.
 #[test]
 fn test_mbstring_send_mail_warning_handlers() {
+    let _eval = with_eval();
     let body = r#"
 function show_mail_warning(int $level, string $message): bool {
     echo $level, ":", $message, "\n";
@@ -95,6 +96,7 @@ echo "\n";
 /// Lets opaque eval use injected public INI functions and restore the compiled startup value.
 #[test]
 fn test_mbstring_public_ini_native_and_eval() {
+    let _eval = with_eval();
     let source = r#"<?php
 echo ini_get("mbstring.language"), ":";
 echo function_exists("ini_set"), function_exists("ini_restore"), function_exists("ini_get_all"), ":";
@@ -126,6 +128,7 @@ fn test_mbstring_startup_example() {
 /// Shares CLI-configured state and subsequent native mutations with an opaque eval invocation.
 #[test]
 fn test_mbstring_startup_native_and_eval_settings() {
+    let _eval = with_eval();
     let source = format!("<?php function show_startup(): void {{ {STATE} }} show_startup(); mb_internal_encoding('ASCII'); $startup_source = (string)getenv('MB_STARTUP_CODE'); eval($startup_source);");
     let eval = STATE.split("$order =").next().unwrap().to_owned()
         + "echo mb_detect_encoding('abc'), \"\\n\"; echo function_exists('preg_match') ? 'unexpected regex' : 'no preg';";
@@ -195,6 +198,7 @@ fn test_mbstring_startup_link_scope() {
 /// Releases temporary probe arguments while retaining a caller-owned function name for later reads.
 #[test]
 fn test_mbstring_startup_eval_capability_argument_ownership() {
+    let _eval = with_eval();
     let calls = r#"
     echo function_exists("mb_strlen") ? "yes:" : "wrong:";
     echo function_exists($name) ? "yes:" : "wrong:";

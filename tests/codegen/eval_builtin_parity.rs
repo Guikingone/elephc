@@ -8,6 +8,7 @@
 //! - Fixtures verify `function_exists()` and namespaced builtin fallback before
 //!   and after eval has introduced dynamic symbols.
 
+use crate::support::with_eval;
 use std::fmt::Write;
 
 use crate::support::{
@@ -223,6 +224,7 @@ echo STRLEN("fghi");');
 /// Verifies dynamic eval links and dispatches Magician's encoding-aware `mb_strlen()` path.
 #[test]
 fn test_eval_mb_strlen_encoding_parity() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $source = 'echo mb_strlen("héllo", "8bit");
@@ -946,6 +948,7 @@ visible"
 /// Oracle: `php 8.5.10`.
 #[test]
 fn test_eval_preg_takes_nul_bytes_in_pattern_and_subject() {
+    let _eval = with_eval();
     let out = compile_and_run_with_regex(
         r#"<?php
 $code = 'return json_encode([
@@ -978,6 +981,7 @@ fn native_then_dynamic_eval(body: &str) -> String {
 /// compiled `array_search()` has its own loose-comparison gap for numeric strings.
 #[test]
 fn test_eval_array_search_strict_parity() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = $argc > 1 ? $argv[1] : 'echo in_array("10", ["1e1"]) ? "Y" : "N", in_array("10", ["1e1"], true) ? "Y" : "N";
@@ -1001,6 +1005,7 @@ eval($code);
 /// non-positive length (#1295). Both halves print PHP 8.5's output.
 #[test]
 fn test_eval_array_chunk_key_and_length_parity() {
+    let _eval = with_eval();
     let body = r#"foreach (array_chunk(["a" => 1, "b" => 2, "c" => 3], 2) as $chunk) { echo json_encode($chunk); }
 foreach (array_chunk([5 => "x", "k" => "y", 9 => "z"], 2, true) as $chunk) { echo json_encode($chunk); }
 try { array_chunk([1], 0); } catch (ValueError $e) { echo ":", $e->getMessage(); }"#;
@@ -1018,6 +1023,7 @@ try { array_chunk([1], 0); } catch (ValueError $e) { echo ":", $e->getMessage();
 /// `&#039;`. Both halves print PHP 8.5's output.
 #[test]
 fn test_eval_html_entity_flags_parity() {
+    let _eval = with_eval();
     let body = r#"$s = "<p class=\"q\">It's</p>";
 echo htmlspecialchars($s, ENT_NOQUOTES), ";", htmlspecialchars($s, ENT_COMPAT), ";";
 echo htmlspecialchars($s, ENT_QUOTES | ENT_HTML5), ";", htmlentities($s, ENT_QUOTES | ENT_XML1), ";";
@@ -1046,6 +1052,7 @@ echo htmlspecialchars($s), ";", htmlentities($s, ENT_NOQUOTES, "UTF-8");"#;
 /// platform, and each prints PHP 8.5's output for the host platform.
 #[test]
 fn test_eval_inet_ipv6_parity() {
+    let _eval = with_eval();
     let body = r#"foreach (["::1", "2001:db8:85a3:0:0:8a2e:370:7334", "::ffff:192.0.2.128", "10.0.0.1", "gggg::1", "01.2.3.4"] as $a) {
     $p = inet_pton($a);
     echo $p === false ? "false" : bin2hex($p) . "=" . inet_ntop($p), ";";
@@ -1080,6 +1087,7 @@ echo inet_ntop("123456789012345") === false ? "F" : "bad";"#;
 /// name that `unsetenv(3)` refuses; the two halves must report the same status for it.
 #[test]
 fn test_eval_putenv_libc_status_parity() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = $argc > 1 ? $argv[1] : 'echo putenv("ELEPHC_EVAL_PUTENV_PARITY=eval\0tail") ? "set:" : "bad:", getenv("ELEPHC_EVAL_PUTENV_PARITY");

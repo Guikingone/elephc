@@ -21,6 +21,7 @@ fn program(body: &str, eval: bool, strict: bool) -> String {
 /// Shares getter/setter state, canonical names, named parameters, and callable invocation with eval.
 #[test]
 fn test_mbstring_detect_order_settings() {
+    let _eval = with_eval();
     let body = r#"
 namespace DetectionOrder;
 function show_order(): void {
@@ -44,6 +45,7 @@ if (is_array($order)) { echo implode(",", $order), "\n"; }
 /// Resolves each auto token after its own callback while stopping at the first invalid name.
 #[test]
 fn test_mbstring_detect_order_callback_sequence() {
+    let _eval = with_eval();
     let body = r#"
 class DetectionEncoding {
     public function __construct(public string $label, public string $name, public string $language) {}
@@ -78,6 +80,7 @@ show_detection_order();
 /// Preserves nullable-entry casts and Stringable exceptions without coercing later values.
 #[test]
 fn test_mbstring_detect_order_entry_failures() {
+    let _eval = with_eval();
     let body = r#"
 class DetectionFailure {
     public function __toString(): string { echo "throwing\n"; throw new RuntimeException("stopped"); }
@@ -108,6 +111,7 @@ fn test_mbstring_detect_order_entry_ownership() {
 /// Verifies eval entry ownership without sharing the native fixture's timeout.
 #[test]
 fn test_mbstring_detect_order_entry_ownership_eval() {
+    let _eval = with_eval();
     check_detection_entry_ownership(true);
 }
 
@@ -134,6 +138,7 @@ echo "done";
 /// Casts ordinary list entries without scalar-parameter restrictions and preserves resource aliases.
 #[test]
 fn test_mbstring_detect_order_entry_casts_and_resource() {
+    let _eval = with_eval();
     let body = r#"
 class DetectionPlain {}
 try { mb_detect_order([1.5]); }
@@ -196,12 +201,14 @@ fn test_mbstring_detect_order_later_reference() {
 /// Preserves eval array-reference metadata when native invocation clones the boxed array argument.
 #[test]
 fn test_mbstring_detect_order_eval_later_reference() {
+    let _eval = with_eval();
     assert_eq!(compile_and_run(&reference_program(true)), "ASCII,UTF-8\nUTF-8\n");
 }
 
 /// Resolves eval references to array slots, nested arrays, properties, aliases, and static storage lazily.
 #[test]
 fn test_mbstring_detect_order_eval_reference_targets() {
+    let _eval = with_eval();
     let body = r#"
 function detection_set_nested(string &$value): void { $value = "SJIS"; }
 class DetectionReferenceState {
@@ -244,6 +251,7 @@ if (is_array($order)) { echo implode(",", $order), "\n"; }
 /// Releases copied eval reference values and intermediate array/property owners after every call.
 #[test]
 fn test_mbstring_detect_order_eval_reference_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = "mb_detect_order($list);\n".repeat(count);
@@ -275,6 +283,7 @@ echo "done";
 /// Keeps ordinary list values in the retained COW snapshot when a callback mutates caller storage.
 #[test]
 fn test_mbstring_detect_order_callback_list_cow() {
+    let _eval = with_eval();
     let body = r#"
 class DetectionListCow {
     public ?Closure $change = null;
@@ -300,6 +309,7 @@ echo $source_list[1], "\n";
 /// Keeps a referenced eval resource alive after its copied entry fails encoding-name validation.
 #[test]
 fn test_mbstring_detect_order_eval_reference_resource() {
+    let _eval = with_eval();
     let body = r#"
 $handle = fopen("php://temp", "w+");
 $list = [&$handle];
@@ -316,6 +326,7 @@ fclose($handle);
 /// Resolves eval list references through native instance and static property getters after callbacks.
 #[test]
 fn test_mbstring_detect_order_eval_native_reference_targets() {
+    let _eval = with_eval();
     let body = r#"
 class DetectionNativeCallback {
     public function __construct(public DetectionNativeReferences $holder) {}
@@ -343,6 +354,7 @@ class DetectionNativeReferences {
 /// Ignores list keys, rejects empty inputs atomically, and returns independently mutable getter arrays.
 #[test]
 fn test_mbstring_detect_order_validation_and_copies() {
+    let _eval = with_eval();
     let body = r#"
 mb_detect_order(["primary" => "utf8", "fallback" => "ASCII"]);
 $copy = mb_detect_order();

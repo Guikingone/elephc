@@ -19,6 +19,7 @@ use crate::support::*;
 /// Runs the constructs through the interpreter bridge and checks output and diagnostics.
 #[test]
 fn test_eval_fragment_constructs_run_on_the_interpreter_bridge() {
+    let _eval = with_eval();
     let output = compile_and_run_capture(r#"<?php
 function aot_missing_key(array $values): mixed { return $values['missing']; }
 $code = $argc > 0 ? <<<'EVAL'

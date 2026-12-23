@@ -2838,7 +2838,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         if source_units.contains_key(&canonical) {
             continue;
         }
-        let source = match crate::source::read_physical_source(path) {
+        // The code of a literal `eval` compiled ahead of time is named like php names it and is
+        // no file: its unit carries no text.
+        let read = if crate::literal_eval_inline::is_fragment_path(path) {
+            Ok(String::new())
+        } else {
+            crate::source::read_physical_source(path)
+        };
+        let source = match read {
             Ok(source) => source,
             Err(error) => {
                 crate::progress::clear();

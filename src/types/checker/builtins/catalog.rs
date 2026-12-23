@@ -155,6 +155,19 @@ pub(crate) fn canonical_builtin_function_name(name: &str) -> Option<String> {
     }
 }
 
+/// The builtin a string names as a callable. A language construct such as `eval` is called like a
+/// function but is none, so no string names it (`php -n`: "Call to undefined function eval()").
+pub(crate) fn callable_builtin_function_name(name: &str) -> Option<String> {
+    canonical_builtin_function_name(name)
+        .filter(|canonical| !LANGUAGE_CONSTRUCT_FUNCTIONS.contains(&canonical.as_str()))
+}
+
+/// Whether a callback string spells a language construct, which `call_user_func()` only finds out
+/// does not exist when it runs.
+pub(crate) fn names_language_construct(name: &str) -> bool {
+    LANGUAGE_CONSTRUCT_FUNCTIONS.contains(&name.to_ascii_lowercase().as_str())
+}
+
 /// Returns true only for PHP-visible builtin functions (non-internal builtins).
 ///
 /// Checks both compiler-resident names and the builtin registry. Registry entries

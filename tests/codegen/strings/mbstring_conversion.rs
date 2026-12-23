@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Matches PHP conversion string calls in both execution backends.
 #[test]
 fn test_mbstring_conversion_string_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace Conversion;
 echo bin2hex(Mb_CoNvErT_EnCoDiNg(string: "café", to_encoding: "UTF-16LE", from_encoding: "UTF-8")), "\n";
@@ -37,6 +38,7 @@ echo mb_convert_encoding("café", "UTF-8", ["UTF-8", "ISO-8859-1"]), "\n";
 /// Matches PHP conversion arrays in both execution backends.
 #[test]
 fn test_mbstring_conversion_arrays() {
+    let _eval = with_eval();
     let body = r#"$source = ["clé" => ["café", 12, 1.5, true, null], "keep" => -0.0, 7 => false];
 $converted = mb_convert_encoding($source, "ISO-8859-1", "UTF-8");
 $roundtrip = mb_convert_encoding($converted, "UTF-8", "ISO-8859-1");
@@ -55,6 +57,7 @@ echo json_encode(mb_convert_encoding($collisions, "ASCII", "UTF-8")), "\n";
 /// Matches PHP conversion callbacks in both execution backends.
 #[test]
 fn test_mbstring_conversion_callbacks() {
+    let _eval = with_eval();
     let body = r#"
 class ConversionText {
     public function __construct(public string $label, public string $text) {}
@@ -80,6 +83,7 @@ catch (ValueError $error) { echo $error->getMessage(), "\n"; }
 /// Reads current eval root and nested references after source-list callbacks replace caller storage.
 #[test]
 fn test_mbstring_conversion_input_references() {
+    let _eval = with_eval();
     let body = r#"
 class ConversionReference {
     public ?Closure $change = null;
@@ -140,6 +144,7 @@ echo json_encode(mb_convert_encoding($input, "UTF-8", [$changer]));
 /// Keeps references created from closure captures valid after that activation returns, without mbstring.
 #[test]
 fn test_mbstring_conversion_eval_captured_reference_lifetime() {
+    let _eval = with_eval();
     let body = r#"
 function captured_reference(): void {
     $value = "before";
@@ -157,6 +162,7 @@ captured_reference();
 /// Preserves reference metadata while a copied eval array detaches its ordinary payload for COW.
 #[test]
 fn test_mbstring_conversion_eval_array_reference_copy() {
+    let _eval = with_eval();
     let body = r#"
 $slot = "before";
 $input = [&$slot, "fixed"];
@@ -173,6 +179,7 @@ echo $copy[0], ":", $input[0];
 /// Writes through references preserved by both indexed and associative array copies.
 #[test]
 fn test_mbstring_conversion_eval_reference_write() {
+    let _eval = with_eval();
     let body = r#"
 $slot = "before";
 $input = [&$slot];
@@ -190,6 +197,7 @@ echo $slot, ":", json_encode(mb_convert_encoding($assoc, "UTF-8", "UTF-8"));
 /// Keeps local references alive when their creating function returns its array.
 #[test]
 fn test_mbstring_conversion_eval_returned_reference() {
+    let _eval = with_eval();
     let body = r#"
 function make_reference(): array { $value = "alive"; return [&$value]; }
 $input = make_reference();
@@ -209,6 +217,7 @@ echo "\n", json_encode(mb_convert_encoding($assoc, "UTF-8", "UTF-8")), ":", json
 /// Replacing an array must not attach its former references to reused runtime addresses.
 #[test]
 fn test_mbstring_conversion_eval_reference_address_reuse() {
+    let _eval = with_eval();
     let body = r#"
 $slot = "before";
 $input = [&$slot];
@@ -223,6 +232,7 @@ echo json_encode(mb_convert_encoding($input, "UTF-8", "UTF-8"));
 /// Ordinary assignment detaches a referenced value while nested array writes remain shared.
 #[test]
 fn test_mbstring_conversion_eval_reference_value_copy() {
+    let _eval = with_eval();
     let body = r#"
 $value = "before";
 $input = [&$value];
@@ -240,6 +250,7 @@ echo json_encode(mb_convert_encoding($outer, "UTF-8", "UTF-8"));
 /// A referenced scalar remains independent across ordinary parameters, captures, and returns.
 #[test]
 fn test_mbstring_conversion_eval_reference_value_boundaries() {
+    let _eval = with_eval();
     let body = r#"
 function replace_value($value): void { $value = "parameter"; }
 function read_value($value) { return $value; }
@@ -258,6 +269,7 @@ echo $returned, ":", $capture(), ":", json_encode($plain), ":", json_encode(mb_c
 /// Keeps a returned closure and array connected through a reference after their creator exits.
 #[test]
 fn test_mbstring_conversion_eval_returned_reference_closure() {
+    let _eval = with_eval();
     let body = r#"
 function make_pair(): array {
     $value = "before";
@@ -276,6 +288,7 @@ echo json_encode(mb_convert_encoding($input, "UTF-8", "UTF-8"));
 /// Reading an element must not preserve an orphan reference across a later array copy.
 #[test]
 fn test_mbstring_conversion_eval_reference_read_then_copy() {
+    let _eval = with_eval();
     let body = r#"
 $value = "before";
 $input = [&$value];
@@ -291,6 +304,7 @@ echo json_encode(mb_convert_encoding($input, "UTF-8", "UTF-8")), ":", json_encod
 /// Reads and mutates an object reference while an ordinary copy keeps the previous object identity.
 #[test]
 fn test_mbstring_conversion_eval_reference_object_copy() {
+    let _eval = with_eval();
     let body = r#"
 $value = new stdClass();
 $value->text = "before";
@@ -306,6 +320,7 @@ echo $copy->text, ":", $value->text;
 /// Matches PHP conversion array cow in both execution backends.
 #[test]
 fn test_mbstring_conversion_array_cow() {
+    let _eval = with_eval();
     let body = r#"
 $source = ["plain" => "café", "nested" => ["猫"]];
 $result = mb_convert_encoding($source, "UTF-8", "UTF-8");
@@ -321,6 +336,7 @@ echo json_encode($source), "\n", json_encode($result), "\n", json_encode($copy),
 /// Balances repeated nested-array materialization, retained copies, and result destruction.
 #[test]
 fn test_mbstring_conversion_array_ownership() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let mut residual = Vec::new();
         for count in [1, 24] {
@@ -372,6 +388,7 @@ echo json_encode($original), ":", json_encode($copy), ":", json_encode($inner), 
 /// Preserves signed zero through eval negation and JSON serialization independently of conversion.
 #[test]
 fn test_mbstring_conversion_eval_signed_zero_regression() {
+    let _eval = with_eval();
     let body = r#"$zero = 0.0; echo json_encode(-$zero), ":", json_encode(-(-$zero));"#;
     assert_eq!(compile_and_run(&program(body, true)), "-0:0");
 }
@@ -379,6 +396,7 @@ fn test_mbstring_conversion_eval_signed_zero_regression() {
 /// Iterates converted numeric string and integer keys without relooking up their normalized names.
 #[test]
 fn test_mbstring_conversion_exact_key_iteration() {
+    let _eval = with_eval();
     let body = r#"
 $input = ["1" . chr(0) => "a" . chr(0), 1 => "b" . chr(0)];
 $result = mb_convert_encoding($input, "UTF-8", "UTF-16LE");

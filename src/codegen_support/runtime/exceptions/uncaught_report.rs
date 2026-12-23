@@ -97,6 +97,12 @@ const UNCAUGHT_IN_LEN: usize = 4;
 /// Byte length of the `":"` between the filename and the line number.
 const UNCAUGHT_COLON_LEN: usize = 1;
 
+/// Byte length of `"\nParse error: "`.
+const PARSE_PREFIX_LEN: usize = 14;
+
+/// Byte length of `"\nFatal error: "`.
+const COMPILE_PREFIX_LEN: usize = 14;
+
 /// Byte length of a single `"\n"`.
 const UNCAUGHT_NEWLINE_LEN: usize = 1;
 
@@ -166,6 +172,15 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     emitter.instruction("sub sp, sp, #16");                                     // reserve the report's own linkage frame
     emitter.instruction("stp x29, x30, [sp]");                                  // save frame pointer and return address for the nested helper calls
     emitter.instruction("mov x29, sp");                                         // establish the frame pointer
+    emitter.instruction("cbnz x10, __rt_uncaught_report_full");                 // the __debugInfo() flavour keeps the full report
+    emitter.instruction("ldr x11, [x9]");                                       // runtime class id from the object header
+    abi::emit_load_symbol_to_reg(emitter, "x12", "_parse_error_class_id", 0);
+    emitter.instruction("cmp x11, x12");                                        // exactly ParseError?
+    emitter.instruction("b.eq __rt_uncaught_parse_error");                      // php prints it as a parse error
+    abi::emit_load_symbol_to_reg(emitter, "x12", "_compile_error_class_id", 0);
+    emitter.instruction("cmp x11, x12");                                        // exactly CompileError?
+    emitter.instruction("b.eq __rt_uncaught_compile_error");                    // php prints it as a compile fatal
+    emitter.label("__rt_uncaught_report_full");
     abi::emit_symbol_address(emitter, "x0", "_uncaught_exc_prefix");
     emitter.instruction(&format!("mov x1, #{}", UNCAUGHT_PREFIX_LEN));          // "\nFatal error: Uncaught "
     emitter.instruction("cbz x10, __rt_uncaught_prefix_ready");                 // ordinary uncaught exception: keep the fatal prefix
@@ -222,6 +237,35 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_run_exit_hook");                               // shut hosted PHP extensions down (RSHUTDOWN, MSHUTDOWN)
     emitter.instruction(&format!("mov x0, #{}", UNCAUGHT_EXIT_STATUS));         // PHP exits 255 for an uncaught exception
     emitter.syscall(1);
+
+    // -- `\nParse error: <message> in <file> on line <n>\n` for an uncaught ParseError --
+    emitter.label("__rt_uncaught_parse_error");
+    abi::emit_symbol_address(emitter, "x0", "_uncaught_parse_prefix");
+    emitter.instruction(&format!("mov x1, #{}", PARSE_PREFIX_LEN));             // "\nParse error: "
+    emitter.instruction("b __rt_uncaught_engine_error");                        // the rest is shared
+    emitter.label("__rt_uncaught_compile_error");
+    abi::emit_symbol_address(emitter, "x0", "_uncaught_compile_prefix");
+    emitter.instruction(&format!("mov x1, #{}", COMPILE_PREFIX_LEN));           // "\nFatal error: "
+    emitter.label("__rt_uncaught_engine_error");
+    emitter.instruction("bl __rt_stdout_write");                                // write the diagnostic's lead-in
+    abi::emit_load_symbol_to_reg(emitter, "x19", "_exc_value", 0);
+    crate::codegen_support::throwable_layout::emit_throwable_message_load(emitter, "x0", "x1", "x19");                                   // message pointer and its length
+    emitter.instruction("bl __rt_stdout_write");                                // write the message
+    abi::emit_symbol_address(emitter, "x0", "_uncaught_exc_in");
+    emitter.instruction("mov x1, #4");                                          // " in "
+    emitter.instruction("bl __rt_stdout_write");                                // introduce the file
+    emitter.instruction("mov x0, x19");                                         // the reported throwable
+    emitter.instruction("bl __rt_uncaught_write_location_file");                // its effective filename
+    abi::emit_symbol_address(emitter, "x0", "_uncaught_exc_on_line");
+    emitter.instruction(&format!("mov x1, #{}", UNCAUGHT_ON_LINE_LEN));         // " on line "
+    emitter.instruction("bl __rt_stdout_write");                                // introduce the line number
+    emitter.instruction("mov x0, x19");                                         // the reported throwable
+    emitter.instruction("bl __rt_throwable_location_borrowed");                 // the effective line, in x0
+    emitter.instruction("bl __rt_itoa");                                        // returns pointer in x1 and length in x2
+    emitter.instruction("mov x0, x1");                                          // the write funnel takes the digits pointer in x0
+    emitter.instruction("mov x1, x2");                                          // and their length in x1
+    emitter.instruction("bl __rt_stdout_write");                                // write the line
+    emitter.instruction("b __rt_uncaught_newline");                             // terminate and run the shutdown sequence
 
     emitter.label("__rt_uncaught_fallback");
     abi::emit_symbol_address(emitter, "x0", "_uncaught_exc_msg");
@@ -657,6 +701,16 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("test r8, r8");                                         // no throwable published: keep the constant message rather than dereferencing null
     emitter.instruction("jz __rt_uncaught_fallback");                           // use the constant fallback when no throwable is published
 
+    emitter.instruction("test r10, r10");                                       // the __debugInfo() flavour?
+    emitter.instruction("jnz __rt_uncaught_report_full");                       // it keeps the full report
+    emitter.instruction("mov r11, QWORD PTR [r8]");                             // runtime class id from the object header
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_parse_error_class_id", 0);
+    emitter.instruction("cmp r11, rax");                                        // exactly ParseError?
+    emitter.instruction("je __rt_uncaught_parse_error");                        // php prints it as a parse error
+    abi::emit_load_symbol_to_reg(emitter, "rax", "_compile_error_class_id", 0);
+    emitter.instruction("cmp r11, rax");                                        // exactly CompileError?
+    emitter.instruction("je __rt_uncaught_compile_error");                      // php prints it as a compile fatal
+    emitter.label("__rt_uncaught_report_full");
     abi::emit_symbol_address(emitter, "rdi", "_uncaught_exc_prefix");
     emitter.instruction(&format!("mov esi, {}", UNCAUGHT_PREFIX_LEN));          // "\nFatal error: Uncaught "
     emitter.instruction("test r10, r10");                                       // is this the exception-escaping-__debugInfo() flavour?
@@ -722,6 +776,36 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov eax, 60");                                         // Linux x86_64 syscall 60 = exit
     emitter.instruction("syscall");                                             // exit the process after reporting the throwable
     emitter.instruction("ud2");                                                 // keep the terminal syscall from falling through into the next helper
+
+    // -- `\nParse error: <message> in <file> on line <n>\n` for an uncaught ParseError --
+    emitter.label("__rt_uncaught_parse_error");
+    abi::emit_symbol_address(emitter, "rdi", "_uncaught_parse_prefix");
+    emitter.instruction(&format!("mov esi, {}", PARSE_PREFIX_LEN));             // "\nParse error: "
+    emitter.instruction("jmp __rt_uncaught_engine_error");                      // the rest is shared
+    emitter.label("__rt_uncaught_compile_error");
+    abi::emit_symbol_address(emitter, "rdi", "_uncaught_compile_prefix");
+    emitter.instruction(&format!("mov esi, {}", COMPILE_PREFIX_LEN));           // "\nFatal error: "
+    emitter.label("__rt_uncaught_engine_error");
+    emitter.instruction("call __rt_stdout_write");                              // write the diagnostic's lead-in
+    abi::emit_load_symbol_to_reg(emitter, "r12", "_exc_value", 0);
+    crate::codegen_support::throwable_layout::emit_throwable_message_load(emitter, "rdi", "rsi", "r12");                                 // message pointer and its length
+    emitter.instruction("call __rt_stdout_write");                              // write the message
+    abi::emit_symbol_address(emitter, "rdi", "_uncaught_exc_in");
+    emitter.instruction("mov esi, 4");                                          // " in "
+    emitter.instruction("call __rt_stdout_write");                              // introduce the file
+    emitter.instruction("mov rax, r12");                                        // the reported throwable
+    emitter.instruction("call __rt_uncaught_write_location_file");              // its effective filename
+    abi::emit_symbol_address(emitter, "rdi", "_uncaught_exc_on_line");
+    emitter.instruction(&format!("mov esi, {}", UNCAUGHT_ON_LINE_LEN));         // " on line "
+    emitter.instruction("call __rt_stdout_write");                              // introduce the line number
+    emitter.instruction("mov rax, r12");                                        // the reported throwable
+    emitter.instruction("call __rt_throwable_location_borrowed");               // the effective line, in rcx
+    emitter.instruction("mov rax, rcx");                                        // itoa takes the line in rax
+    emitter.instruction("call __rt_itoa");                                      // returns pointer in rax and length in rdx
+    emitter.instruction("mov rdi, rax");                                        // the write funnel takes the digits pointer in rdi
+    emitter.instruction("mov rsi, rdx");                                        // and their length in rsi
+    emitter.instruction("call __rt_stdout_write");                              // write the line
+    emitter.instruction("jmp __rt_uncaught_newline");                           // terminate and run the shutdown sequence
 
     emitter.label("__rt_uncaught_fallback");
     emitter.instruction("and rsp, -16");                                        // align the stack for the display and exit-hook calls (this path never returns)
