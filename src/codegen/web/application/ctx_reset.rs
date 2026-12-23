@@ -32,6 +32,8 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     abi::emit_store_reg_to_symbol(emitter, result, "_web_boot_error_reporting", 0);
     abi::emit_load_int_immediate(emitter, arg0, 0x100);
     abi::emit_call_label(emitter, &restore);
+    abi::emit_load_symbol_to_reg(emitter, result, "_php_default_tz_explicit", 0);
+    abi::emit_store_reg_to_symbol(emitter, result, "_web_boot_tz_explicit", 0);
     // -- the boot default timezone, kept by the Rust side --
     abi::emit_call_label(emitter, "__rt_date_default_timezone_get");
     match emitter.target.arch {
@@ -91,6 +93,8 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     }
     abi::emit_call_label(emitter, "__rt_date_default_timezone_set");
     emitter.label("__rt_web_ctx_tz_done");
+    abi::emit_load_symbol_to_reg(emitter, result, "_web_boot_tz_explicit", 0);
+    abi::emit_store_reg_to_symbol(emitter, result, "_php_default_tz_explicit", 0);
     // -- handler stacks: pop what the request pushed, back to the boot registration --
     for (kind, bit) in HANDLERS {
         let skip = format!("__rt_web_ctx_{kind}_handlers_done");

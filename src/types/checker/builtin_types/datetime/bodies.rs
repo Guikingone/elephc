@@ -110,21 +110,21 @@ pub(super) fn restore_timezone(
             Some(vec![
                 s_assign("saved", e_call("date_default_timezone_get", vec![])),
                 s_expr(e_call(
-                    "date_default_timezone_set",
+                    "__elephc_date_default_timezone_set",
                     vec![e_var("__tzdisplay")],
                 )),
                 s_assign("__ts", e_call("strtotime", vec![e_var(datetime_var)])),
                 s_if(
                     e_binop(e_var("__ts"), BinOp::StrictEq, e_bool(false)),
                     vec![
-                        s_expr(e_call("date_default_timezone_set", vec![e_var("saved")])),
+                        s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("saved")])),
                         s_throw(e_new("DateMalformedStringException", vec![e_var(datetime_var)])),
                     ],
                     vec![],
                     None,
                 ),
                 s_prop_assign(e_this(), "timestamp", e_var("__ts")),
-                s_expr(e_call("date_default_timezone_set", vec![e_var("saved")])),
+                s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("saved")])),
             ]),
         ),
     ];
@@ -837,7 +837,7 @@ pub(super) fn format() -> Vec<Stmt> {
     vec![
         s_assign("saved", e_call("date_default_timezone_get", vec![])),
         s_expr(e_call(
-            "date_default_timezone_set",
+            "__elephc_date_default_timezone_set",
             vec![e_self_call(
                 "__elephc_display_timezone",
                 vec![
@@ -1010,7 +1010,7 @@ pub(super) fn format() -> Vec<Stmt> {
                 vec![e_str("\u{2}"), e_var("trepl"), e_var("r")],
             ),
         ),
-        s_expr(e_call("date_default_timezone_set", vec![e_var("saved")])),
+        s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("saved")])),
         s_return(e_var("r")),
     ]
 }
@@ -3775,9 +3775,9 @@ pub(super) fn create_from_format(_class_name: &str) -> Vec<Stmt> {
                 vec![],
                 Some(vec![
                 s_assign("saved", e_call("date_default_timezone_get", vec![])),
-                s_expr(e_call("date_default_timezone_set", vec![e_var("__tzdisplay")])),
+                s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("__tzdisplay")])),
                 s_assign("ts", e_call("__elephc_mktime_raw", vec![e_var("H"), e_var("mi"), e_var("se"), e_var("mo"), e_var("da"), e_var("Y")])),
-                s_expr(e_call("date_default_timezone_set", vec![e_var("saved")])),
+                s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("saved")])),
             ]),
             ),
         ]),
@@ -3789,7 +3789,7 @@ pub(super) fn create_from_format(_class_name: &str) -> Vec<Stmt> {
                 s_if(
                     e_binop(e_var("timezone"), BinOp::StrictNotEq, e_null()),
                     vec![
-                        s_expr(e_call("date_default_timezone_set", vec![e_var("__tzdisplay")])),
+                        s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("__tzdisplay")])),
                     ],
                     vec![],
                     None,
@@ -3835,7 +3835,7 @@ pub(super) fn create_from_format(_class_name: &str) -> Vec<Stmt> {
                     vec![],
                     None,
                 ),
-                s_expr(e_call("date_default_timezone_set", vec![e_var("__saved")])),
+                s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("__saved")])),
                 s_if(
                     e_not(e_var("__ok")),
                     vec![
@@ -4057,7 +4057,7 @@ pub(super) fn debug_info() -> Vec<Stmt> {
         ),
         s_assign("saved", e_call("date_default_timezone_get", vec![])),
         s_expr(e_call(
-            "date_default_timezone_set",
+            "__elephc_date_default_timezone_set",
             vec![e_self_call(
                 "__elephc_display_timezone",
                 vec![
@@ -4070,7 +4070,7 @@ pub(super) fn debug_info() -> Vec<Stmt> {
             "date",
             e_call("date", vec![e_str("Y-m-d H:i:s"), e_this_prop("timestamp")]),
         ),
-        s_expr(e_call("date_default_timezone_set", vec![e_var("saved")])),
+        s_expr(e_call("__elephc_date_default_timezone_set", vec![e_var("saved")])),
         s_assign(
             "us",
             e_binop(e_str(""), BinOp::Concat, e_this_prop("microsecond")),

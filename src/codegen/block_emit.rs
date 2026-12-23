@@ -2253,6 +2253,17 @@ fn emit_main_function(
         abi::emit_load_int_immediate(ctx.emitter, result, encoded);
         abi::emit_store_reg_to_symbol(ctx.emitter, result, "_rt_display_errors", 0);
     }
+    if let Some(zone) = module.date_timezone_startup {
+        // `--ini date.timezone`: the default zone until the program chooses another.
+        let (label, len) = ctx.data.add_string(zone.as_bytes());
+        let (pointer, length) = match ctx.emitter.target.arch {
+            Arch::AArch64 => ("x1", "x2"),
+            Arch::X86_64 => ("rax", "rdx"),
+        };
+        abi::emit_symbol_address(ctx.emitter, pointer, &label);
+        abi::emit_load_int_immediate(ctx.emitter, length, len as i64);
+        abi::emit_call_label(ctx.emitter, "__rt_date_default_timezone_set");
+    }
     if module.precision_startup.is_some() || web {
         // php's `precision` for float-to-string conversions: the compiled startup value, which a
         // request's `ini_set('precision', …)` must not outlive.

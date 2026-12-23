@@ -1267,7 +1267,7 @@ pub(crate) fn state_helper_decls() -> Program {
                             e_call("date_default_timezone_get", vec![]),
                         ),
                         s_expr(e_call(
-                            "date_default_timezone_set",
+                            "__elephc_date_default_timezone_set",
                             vec![e_var("zone")],
                         )),
                     ],
@@ -1308,7 +1308,7 @@ pub(crate) fn state_helper_decls() -> Program {
                 s_if(
                     e_binop(e_var("zone"), BinOp::StrictNotEq, e_str("")),
                     vec![s_expr(e_call(
-                        "date_default_timezone_set",
+                        "__elephc_date_default_timezone_set",
                         vec![e_var("previous")],
                     ))],
                     vec![],
@@ -1394,6 +1394,7 @@ pub(crate) fn cli_ini_set_decl() -> Stmt {
         // The zip prelude observes `open_basedir` through this reserved global; the shared
         // INI sync arm writes it and a nested `global` declaration would bind a local.
         s_global("__elephc_zip_open_basedir"),
+        crate::shared_ini_prelude::date_timezone_guard(false),
         crate::shared_ini_prelude::directive(elephc_builtin_contract::mbstring_abi::ini::INI_SET),
         crate::shared_ini_prelude::memory_limit_set(false),
     ];
