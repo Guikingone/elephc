@@ -26,6 +26,7 @@ use crate::codegen_support::platform::Target;
 use crate::names::php_symbol_key;
 use crate::parser::ast::{Program, Stmt, StmtKind};
 use crate::source::SourceMode;
+use crate::span::Span;
 
 /// Rewrites every conditionally executed top-level function declaration into a variant group.
 ///
@@ -35,9 +36,11 @@ use crate::source::SourceMode;
 /// that statement executes, exactly as in PHP.
 pub fn bind_conditional_declarations(program: Program, target: Target) -> Program {
     let mut bound = HashSet::default();
-    collect_unconditional_bindings(&program, false, &mut bound);
+    let mut declared = BTreeMap::new();
+    collect_unconditional_bindings(&program, false, &mut bound, &mut declared);
 
     let mut rewriter = Rewriter {
+        declared,
         bound,
         target,
         hoisted: Vec::new(),
@@ -62,15 +65,64 @@ pub fn bind_conditional_declarations(program: Program, target: Target) -> Progra
     prefix
 }
 
+/// Returns php's "Cannot redeclare" compile fatal for the declaration at `failing`, naming the
+/// full path of the declaration at `previous` when the program has one.
+pub(crate) fn redeclaration_fatal(
+    noun: &str,
+    shown: &str,
+    previous: Option<Span>,
+    failing: Span,
+) -> String {
+    let file = full_path(failing.source_path());
+    let mut fatal = format!("Fatal error: Cannot redeclare {noun} {shown}");
+    if let Some(previous) = previous {
+        // A declaration outside every fragment is in the file the outermost `eval` stands in.
+        let previous_file = previous
+            .source_path()
+            .map(|path| full_path(Some(path)))
+            .unwrap_or_else(|| file.split('(').next().unwrap_or_default().to_string());
+        fatal.push_str(&format!(" (previously declared in {previous_file}:{})", previous.line));
+    }
+    fatal.push_str(&format!(" in {file} on line {}\nStack trace:\n#0 {{main}}\n", failing.line));
+    fatal
+}
+
+/// Returns the canonical form of `path`, or `path` itself when it names no file (the code of an
+/// `eval` is named like php names it).
+fn full_path(path: Option<String>) -> String {
+    let path = path.unwrap_or_default();
+    std::fs::canonicalize(&path)
+        .map(|found| found.to_string_lossy().into_owned())
+        .unwrap_or(path)
+}
+
+/// Builds the statement that raises the compile fatal `message` in the place of `replaced`.
+pub(crate) fn compile_fatal_stmt(message: &str, replaced: &Stmt) -> Stmt {
+    use crate::synthetic_class::{e_call, e_str, s_expr};
+    let mut call = e_call("__elephc_compile_fatal", vec![e_str(message)]);
+    call.span = replaced.span;
+    let mut fatal = s_expr(call);
+    fatal.span = replaced.span;
+    fatal.source_mode = replaced.source_mode;
+    fatal.strict_types = replaced.strict_types;
+    fatal
+}
+
 /// Collects the PHP symbol keys already bound at compile time, so this pass never competes with one.
 ///
 /// An unconditional top-level declaration and an existing include-variant group both already own
 /// their public name; a conditional declaration of that same name keeps today's handling.
-fn collect_unconditional_bindings(stmts: &[Stmt], conditional: bool, bound: &mut HashSet<String>) {
+fn collect_unconditional_bindings(
+    stmts: &[Stmt],
+    conditional: bool,
+    bound: &mut HashSet<String>,
+    declared: &mut BTreeMap<String, Span>,
+) {
     for stmt in stmts {
         match &stmt.kind {
             StmtKind::FunctionDecl { name, .. } if !conditional => {
                 bound.insert(php_symbol_key(name));
+                declared.entry(php_symbol_key(name)).or_insert(stmt.span);
             }
             StmtKind::FunctionVariantGroup { name, .. } => {
                 bound.insert(php_symbol_key(name));
@@ -80,7 +132,7 @@ fn collect_unconditional_bindings(stmts: &[Stmt], conditional: bool, bound: &mut
             }
             _ => {
                 for (body, body_conditional) in child_bodies(&stmt.kind, conditional) {
-                    collect_unconditional_bindings(body, body_conditional, bound);
+                    collect_unconditional_bindings(body, body_conditional, bound, declared);
                 }
             }
         }
@@ -147,6 +199,8 @@ pub(crate) fn child_bodies<'a>(kind: &'a StmtKind, conditional: bool) -> Vec<(&'
 
 /// Carries the state of one rewrite over a whole program.
 struct Rewriter {
+    /// Where each name declared unconditionally by the program is declared first.
+    declared: BTreeMap<String, Span>,
     /// Symbol keys already bound at compile time, which this pass leaves alone.
     bound: HashSet<String>,
     /// The build target, which decides whether a name is a builtin here.
@@ -207,6 +261,19 @@ impl Rewriter {
                         },
                         span,
                     );
+                }
+                // The name is already bound when the file is compiled: php's fatal is raised
+                // where this statement runs, and by no `catch` or `finally`.
+                if let Some(previous) = self.declared.get(&php_symbol_key(name)) {
+                    if *previous != stmt.span {
+                        let fatal = redeclaration_fatal(
+                            "function",
+                            &format!("{}()", name.trim_start_matches('\\')),
+                            Some(*previous),
+                            stmt.span,
+                        );
+                        return compile_fatal_stmt(&fatal, &stmt);
+                    }
                 }
                 return stmt;
             }

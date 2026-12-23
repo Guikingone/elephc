@@ -20,6 +20,7 @@ fn program(source: &str, eval: bool) -> String {
 /// Compares callback forms, capture arrays, literal replacement bytes, and callback scalar casts.
 #[test]
 fn test_mbstring_regex_callback_public_calls() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let output = compile_and_run_capture(&program(include_str!("fixtures/mbstring_callback_public.php"), eval));
         assert!(output.success, "eval={eval}: {}\n{}", output.stderr, output.stdout);
@@ -31,6 +32,7 @@ fn test_mbstring_regex_callback_public_calls() {
 /// Checks ordered argument validation, invalid patterns, and propagation of ordinary PHP callback errors.
 #[test]
 fn test_mbstring_regex_callback_errors() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let output = compile_and_run_capture(&program(include_str!("fixtures/mbstring_callback_errors.php"), eval));
         assert!(output.success, "eval={eval}: {}\n{}", output.stderr, output.stdout);
@@ -42,6 +44,7 @@ fn test_mbstring_regex_callback_errors() {
 /// Retains callback-returned capture aliases and retires each successful result under heap debugging.
 #[test]
 fn test_mbstring_regex_callback_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 function retain_capture(array $matches): string { return $matches[0]; }
 for ($i = 0; $i < 16; $i++) {
@@ -62,6 +65,7 @@ for ($i = 0; $i < 16; $i++) {
 /// Detects retained native owners by comparing short and repeated callback runs after request cleanup.
 #[test]
 fn test_mbstring_regex_callback_retained_owners() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let mut residual = Vec::new();
         for count in [1, 16] {
@@ -79,6 +83,7 @@ fn test_mbstring_regex_callback_retained_owners() {
 /// Preserves callback output and global writes when the replacement result is discarded.
 #[test]
 fn test_mbstring_regex_callback_discarded_result_effects() {
+    let _eval = with_eval();
     let source = r#"<?php
 $calls = 0;
 function observe_capture(array $m): string { global $calls; $calls++; echo "called\n"; return "X"; }

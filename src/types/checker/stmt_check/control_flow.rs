@@ -727,7 +727,11 @@ impl Checker {
                     // php compiles a by-reference walk of a Traversable and throws when the loop
                     // starts ("An iterator cannot be used with foreach by reference"), so the
                     // function must still build and only run the throw if the loop does.
+                    // FFI's CData is the exception: php walks a C array by reference, and the
+                    // lowering iterates a storage-sharing view of it (`lower_foreach_selected`).
+                    let is_cdata = class_name.trim_start_matches('\\').eq_ignore_ascii_case("FFI\\CData");
                     if *value_by_ref
+                        && !is_cdata
                         && (is_iter
                             || is_iter_agg
                             || is_traversable_marker

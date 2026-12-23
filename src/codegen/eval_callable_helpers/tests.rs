@@ -46,23 +46,24 @@ fn eval_invoker_owner_visitors_survive_body_deduplication_on_every_target() {
     }
 }
 
-/// Eval callable arrays include the native static factory even when it has no EIR body.
+/// The native static factory is dispatched by the eval bridge itself, so no callable case
+/// duplicates it on any target.
 #[test]
-fn eval_static_factory_descriptor_cases_exist_on_every_target() {
+fn eval_static_factory_dispatches_through_the_bridge_on_every_target() {
     for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
         let target = Target::parse(name).unwrap();
         let module = crate::ir_lower::tests::lower_source_at_for_target(
             "<?php $factory = SplFixedArray::fromArray(...); $factory([1]);",
             std::path::Path::new("main.php"), std::path::Path::new("."), target,
         );
+        let class_info = &module.class_infos["SplFixedArray"];
+        assert!(eval_native_static_method_bridge_supported(
+            class_info, "fromarray", &class_info.static_methods["fromarray"]), "{name}");
         let mut emitter = Emitter::new(target);
         let mut data = DataSection::new();
         let cases = eval_static_method_callable_cases(&module, &mut emitter, &mut data,
             &mut EvalCallableEmitState::new());
-        assert!(cases.iter().any(|case| case.class_name == "SplFixedArray"
-            && case.method_name.eq_ignore_ascii_case("fromArray")), "{name}: native factory case");
-        assert!(emitter.output().contains(&static_method_symbol("SplFixedArray", "fromarray")),
-            "{name}: the descriptor enters the reviewed native method wrapper");
+        assert!(!cases.iter().any(|case| case.class_name == "SplFixedArray"), "{name}");
     }
 }
 

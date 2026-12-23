@@ -267,6 +267,8 @@ pub struct Module {
     /// from `--ini display_errors=...`. `None` keeps php CLI's default, stdout. Stored into the
     /// runtime cell at every entry (once per CLI run, once per `--web` request).
     pub display_errors_startup: Option<u8>,
+    /// The zone `--ini date.timezone` names, canonically cased, installed at program entry.
+    pub date_timezone_startup: Option<&'static str>,
     /// The startup `precision` baked from `--ini precision=...`; `None` keeps php's 14. Stored
     /// into the runtime cell at every entry (once per CLI run, once per `--web` request).
     pub precision_startup: Option<i64>,
@@ -318,6 +320,9 @@ pub struct Module {
     pub declared_trait_source_lines: HashMap<String, u32>,
     pub declared_function_source_lines: HashMap<String, (u32, u32)>,
     pub declared_class_source_files: HashMap<String, String>,
+    /// Every name an activation event declared before the AST optimizer ran. An event cut as
+    /// unreachable (a declaration after `throw`) still leaves its name undeclared at run time.
+    pub declared_activations: HashSet<(crate::parser::ast::ClassLikeKind, String)>,
     pub declared_function_source_files: HashMap<String, String>,
     pub declared_trait_uses: HashMap<String, Vec<String>>,
     pub declared_trait_method_names: HashMap<String, Vec<String>>,
@@ -718,6 +723,7 @@ impl Module {
             mbstring_startup: None,
             typed_static_reference_guards: false,
             display_errors_startup: None,
+            date_timezone_startup: None,
             precision_startup: None,
             serialize_precision_startup: None,
             included_files: Vec::new(),
@@ -747,6 +753,7 @@ impl Module {
             declared_trait_source_lines: HashMap::default(),
             declared_function_source_lines: HashMap::default(),
             declared_class_source_files: HashMap::default(),
+            declared_activations: Default::default(),
             declared_function_source_files: HashMap::default(),
             declared_trait_uses: HashMap::default(),
             declared_trait_method_names: HashMap::default(),

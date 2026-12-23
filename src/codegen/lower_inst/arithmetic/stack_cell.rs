@@ -323,6 +323,10 @@ pub(in crate::codegen::lower_inst) fn lower_clone(ctx: &mut FunctionContext<'_>,
     numeric_payloads::payload(ctx, value, payload, tag)?;
     // -- copy the numeric tag and payload into the clone's frame-local Mixed cell --
     write_cell(ctx, cell, payload, CellTag::Register(tag));
+    // A clone carrying the take immediate owns its source: the release it replaced is due here.
+    if matches!(inst.immediate, Some(crate::ir::Immediate::Bool(true))) {
+        crate::codegen::lower_inst::ownership::release_value_if_owned(ctx, value)?;
+    }
     abi::emit_frame_slot_address(ctx.emitter, abi::int_result_reg(ctx.emitter), cell);
     store_if_result(ctx, inst)
 }

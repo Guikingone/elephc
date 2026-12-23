@@ -36,6 +36,7 @@ eval($code);
 /// PHP 8.5 retains Deprecated and its named arguments through native eval registration.
 #[test]
 fn test_fileinfo_eval_deprecation_php85_bundle() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_eval_deprecation_php85_bundle") { return; }
     assert_eq!(fileinfo_eval_reflection_output(PhpVersion::Php85),
         "aot:D;eval:D|1|8.5|as finfo objects are freed automatically;param:D");
@@ -44,6 +45,7 @@ fn test_fileinfo_eval_deprecation_php85_bundle() {
 /// PHP 8.4 retains no deprecation attribute or flag on native fileinfo functions.
 #[test]
 fn test_fileinfo_eval_deprecation_php84_bundle() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_eval_deprecation_php84_bundle") { return; }
     assert_eq!(fileinfo_eval_reflection_output(PhpVersion::Php84), "aot:-;eval:-|0;param:-");
 }
@@ -350,6 +352,7 @@ caught:handler"#,
 /// fileinfo prelude is part of the program.
 #[test]
 fn test_fileinfo_eval_parameter_types_bundle() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_eval_parameter_types_bundle") { return; }
     let out = compile_and_run(
         r#"<?php
@@ -365,6 +368,7 @@ eval($code);
 /// corresponding internal methods expose it as a tentative contract like PHP.
 #[test]
 fn test_fileinfo_true_return_types_and_tentative_methods() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_true_return_types_and_tentative_methods") { return; }
     let out = compile_and_run(
         r#"<?php

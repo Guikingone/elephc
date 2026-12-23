@@ -1965,6 +1965,7 @@ fn test_pcntl_eval_get_detached_handler_remains_callable() {
 /// Refuses a detached eval handler before its context-local descriptor can escape into AOT.
 #[test]
 fn test_pcntl_detached_eval_handler_cannot_escape_to_aot() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
         function register_exported_eval_handler(): void {
@@ -1996,6 +1997,7 @@ fn test_pcntl_detached_eval_handler_cannot_escape_to_aot() {
 /// Refuses a detached eval handler nested inside an array returned to AOT.
 #[test]
 fn test_pcntl_detached_eval_handler_cannot_escape_in_returned_array() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
         function register_array_export_handler(): void {
@@ -2023,6 +2025,7 @@ fn test_pcntl_detached_eval_handler_cannot_escape_in_returned_array() {
 /// Refuses a detached eval handler nested inside an object returned to AOT.
 #[test]
 fn test_pcntl_detached_eval_handler_cannot_escape_in_returned_object() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
         function register_object_export_handler(): void {
@@ -2050,9 +2053,33 @@ fn test_pcntl_detached_eval_handler_cannot_escape_in_returned_object() {
     );
 }
 
+/// A default build compiles literal `eval()` as ordinary code, so there is no eval context to
+/// escape and the handler runs when called, as `php -n` prints it.
+#[test]
+fn test_pcntl_literal_eval_handler_through_globals_runs_in_a_default_build() {
+    let out = compile_and_run_capture(
+        r#"<?php
+        function register_compiled_export_handler(): void {
+            eval('pcntl_signal(SIGUSR1, function(): void { echo "escaped"; });');
+        }
+        $handler = null;
+        register_compiled_export_handler();
+        echo "before|";
+        eval('
+            $handler = pcntl_signal_get_handler(SIGUSR1);
+            pcntl_signal(SIGUSR1, SIG_DFL);
+            $GLOBALS["handler"] = $handler;
+        ');
+        call_user_func($handler);"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "before|escaped");
+}
+
 /// Refuses a detached eval handler assigned through `$GLOBALS` before AOT can invoke it.
 #[test]
 fn test_pcntl_detached_eval_handler_cannot_escape_through_globals() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
         function register_global_export_handler(): void {
@@ -2128,6 +2155,7 @@ fn test_pcntl_detached_eval_handler_exception_reaches_dispatch_catch() {
 /// Keeps a detached owner pinned while its running handler replaces its own registration.
 #[test]
 fn test_pcntl_detached_eval_handler_can_replace_itself_safely() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
         extern "System" {

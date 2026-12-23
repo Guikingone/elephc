@@ -536,7 +536,9 @@ fn inject_if_web_on_compiler_stack(
     let combined = build::web_declarations_with_environment(
         php_version,
         ini_overrides,
-        superglobals.env || autoloaded.observes_environment,
+        // Without `E` in `variables_order`, php leaves `$_ENV` empty whatever the program reads.
+        (superglobals.env || autoloaded.observes_environment)
+            && crate::superglobals::env_in_variables_order(ini_overrides),
         superglobals.request || autoloaded.observes_request,
     );
     // `$_SERVER['SCRIPT_FILENAME'] / ['DOCUMENT_ROOT'] / ['SCRIPT_NAME'] / ['PHP_SELF']` and

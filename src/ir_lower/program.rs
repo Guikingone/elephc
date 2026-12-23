@@ -336,7 +336,10 @@ fn lower_on_compiler_stack(
         &fiber_return_sigs,
     );
     crate::mem_stats::mark("lower: referenced builtin methods");
-    lower_referenced_builtin_spl_methods(&mut module, check_result, &constants, &fiber_return_sigs);
+    let mut spl_scanned = SplScanProgress::default();
+    lower_referenced_builtin_spl_methods(
+        &mut module, check_result, &constants, &fiber_return_sigs, &mut spl_scanned,
+    );
     crate::mem_stats::mark("lower: spl methods");
     builtin_datetime::lower_referenced_builtin_datetime_methods(
         &mut module,
@@ -351,6 +354,10 @@ fn lower_on_compiler_stack(
     // sites or needs those constructors padded, so every other program skips the second walk of
     // the function table.
     if builtin_datetime::module_declares_builtin_datetime_class(&module) {
+        // The date bodies need SPL bodies of their own: `add()` and `modify()` clone `$this`.
+        lower_referenced_builtin_spl_methods(
+            &mut module, check_result, &constants, &fiber_return_sigs, &mut spl_scanned,
+        );
         lower_dynamic_constructor_thunks(&mut module, check_result, &constants, &fiber_return_sigs);
     }
     include_lowered_runtime_features(&mut module);

@@ -74,6 +74,7 @@ retainedIndirectAccess(
 /// Dynamic eval preserves named writes, exception writeback, and full-scope introspection.
 #[test]
 fn test_dynamic_eval_scope_access_mask_preserves_php_semantics() {
+    let _eval = with_eval();
     for optimized in [false, true] {
         let output = if optimized {
             compile_and_run_with_heap_debug(SCOPE_ACCESS_SOURCE)
@@ -96,6 +97,7 @@ fn test_dynamic_eval_scope_access_mask_preserves_php_semantics() {
 /// A retained eval closure keeps later calls on full synchronization for the activation.
 #[test]
 fn test_dynamic_eval_scope_access_mask_stays_full_after_indirect_access() {
+    let _eval = with_eval();
     for optimized in [false, true] {
         let output = if optimized {
             compile_and_run(RETAINED_INDIRECT_SOURCE)

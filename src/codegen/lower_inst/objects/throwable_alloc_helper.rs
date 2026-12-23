@@ -108,6 +108,9 @@ fn emit_helper_body(
                 ctx.emitter.instruction("ldr x9, [x10, #8]");                   // included file path length
                 ctx.emitter.instruction(&format!("str x9, [x0, #{}]", throwable_layout::FILE_OFFSET + 8)); // store the file length
                 ctx.emitter.label(&keep_file);
+                if runtime_line {
+                    throwable_layout::emit_file_from_published_site(ctx.emitter, "x0", "x9", "x10");
+                }
                 ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null until constructor init
                 ctx.emitter.instruction("ldp x29, x30, [sp], #16");             // restore the frame pointer and return address
                 ctx.emitter.instruction("ret");                                 // the Throwable is in x0
@@ -135,6 +138,9 @@ fn emit_helper_body(
                 ctx.emitter.instruction("mov r10, QWORD PTR [r11 + 8]");        // included file path length
                 ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], r10", throwable_layout::FILE_OFFSET + 8)); // store the file length
                 ctx.emitter.label(&keep_file);
+                if runtime_line {
+                    throwable_layout::emit_file_from_published_site(ctx.emitter, "rax", "r10", "r11");
+                }
                 ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null until constructor init
                 ctx.emitter.instruction("pop rbp");                             // restore the caller frame pointer
                 ctx.emitter.instruction("ret");                                 // the Throwable is in rax

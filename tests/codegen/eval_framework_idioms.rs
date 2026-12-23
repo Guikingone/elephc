@@ -10,6 +10,7 @@
 //! - Every fixture compiles PHP to native code, enters the eval bridge, and compares with the
 //!   output `php` printed for the same fragment.
 
+use crate::support::with_eval;
 use crate::support::compile_and_run;
 
 /// A closure that captures a by-reference PARAMETER by reference and assigns it must leave the
@@ -242,6 +243,7 @@ return get_class(M1::$d) . "|" . get_class(M1::$e) . "|" . M1::$d->v;'), "\n";
 /// uses `static::` freely; the "not allowed in compile-time constants" refusal leaked into it.
 #[test]
 fn test_eval_autoloader_runs_outside_constant_context() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 echo eval('class Loader {
@@ -405,6 +407,7 @@ echo $h->collects, " ", $g->collects, " ", var_export(is_a(explode("|", $h->coll
 /// casing function, so every `Str::plural()` aborted the process.
 #[test]
 fn test_runtime_string_callable_selects_case_builtins() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function match_case($value, $comparison) {

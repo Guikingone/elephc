@@ -2252,3 +2252,45 @@ t();
     assert_eq!(output.stdout, "2\n2\n");
     assert!(output.stderr.contains("leak summary: clean"), "{}", output.stderr);
 }
+
+/// A scalar union with `null` among several members takes a `mixed` null through a callable
+/// value, as a direct call does: `PDOStatement::bindColumn()` hands each NULL column to such a
+/// closure. Members of the union still refuse arrays, and strict callers only pass a member type.
+#[test]
+fn test_callable_value_binds_null_to_a_multi_member_nullable_scalar_union() {
+    let out = compile_and_run(
+        r#"<?php
+function val(int $i): mixed { return $i > 5 ? "s" : null; }
+function show(Closure $c, mixed $v): void {
+    try { call_user_func_array($c, [$v]); } catch (TypeError $e) { echo "TypeError\n"; }
+}
+$seen = 1;
+$all = function (string|int|float|bool|null $x): void { var_dump($x); };
+$two = function (string|int|null $x) use (&$seen): void { var_dump($x); };
+show($all, val($argc));
+show($two, val($argc));
+show($two, "a");
+show($two, 4);
+show($two, []);
+show(function (string|int $x): void { var_dump($x); }, val($argc));
+"#,
+    );
+    assert_eq!(out, "NULL\nNULL\nstring(1) \"a\"\nint(4)\nTypeError\nTypeError\n");
+}
+
+/// Under `strict_types=1` a callable value accepts exactly the declared members of a scalar
+/// union, not only its `bool`.
+#[test]
+fn test_strict_callable_value_accepts_each_scalar_union_member() {
+    let out = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+function show(Closure $c, mixed $v): void {
+    try { call_user_func_array($c, [$v]); } catch (TypeError $e) { echo "TypeError\n"; }
+}
+$two = function (string|int|null $x): void { var_dump($x); };
+foreach ([null, "a", 4, 1.5, true] as $v) { show($two, $v); }
+"#,
+    );
+    assert_eq!(out, "NULL\nstring(1) \"a\"\nint(4)\nTypeError\nTypeError\n");
+}

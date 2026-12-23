@@ -385,6 +385,7 @@ try {
 /// Runtime eval reports `declare(encoding=...)` through the Warning channel too.
 #[test]
 fn test_tokenizer_eval_declare_encoding_warning_level() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(r#"<?php
 $code = $argc > 0 ? '
 token_get_all("<?php declare(encoding=\"ISO-8859-1\");", TOKEN_PARSE);
@@ -409,6 +410,7 @@ eval($code);
 /// A throwing eval error handler stays catchable across a tokenizer warning.
 #[test]
 fn test_tokenizer_eval_warning_handler_throw_is_catchable() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $code = $argc > 0 ? '
 try {
@@ -429,6 +431,7 @@ eval($code);
 /// Runtime eval raises the same non-canonical-cast deprecations through TOKEN_PARSE.
 #[test]
 fn test_tokenizer_eval_non_canonical_cast_deprecations() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $code = $argc > 0 ? '
 set_error_handler(function (int $level, string $message): bool {
@@ -613,6 +616,7 @@ var_export($heredoc);
 /// Eval reports tokenizer warnings at the line inside the scanned source.
 #[test]
 fn test_tokenizer_eval_warning_reports_tokenized_source_line() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 set_error_handler(function (int $level, string $message, string $file, int $line): bool {
     echo $level, ':', $line, "\n";
@@ -629,6 +633,7 @@ eval($code);
 /// `PhpToken::tokenize` keeps the diagnostics that precede a parse failure.
 #[test]
 fn test_tokenizer_eval_object_scan_reports_warnings_before_error() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 set_error_handler(function (int $level, string $message, string $file, int $line): bool {
     echo $level, ':', $line, "\n";
@@ -705,6 +710,7 @@ token_get_all("<?php\n\n(integer)\$a;\n", TOKEN_PARSE);
 /// Eval tokenizer warnings leave the handler's file empty, like php_error_docref(NULL, ...).
 #[test]
 fn test_tokenizer_eval_warning_uses_empty_file_field() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 set_error_handler(function (int $level, string $message, string $file, int $line): bool {
     echo strlen($file), ':', $line, "\n";

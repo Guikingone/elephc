@@ -156,6 +156,11 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
         .map(|(_, value)| {
             elephc_builtin_contract::mbstring_abi::ini::core::display_errors_mode(value.as_bytes())
         });
+    ir_module.date_timezone_startup = ini_overrides
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "date.timezone")
+        .and_then(|(_, value)| crate::types::checker::canonical_timezone_id(value));
     ir_module.precision_startup = crate::codegen_support::startup_precision("precision");
     ir_module.serialize_precision_startup = crate::codegen_support::startup_precision("serialize_precision");
     // The eval catalog exposes the PHP 8.5 URI classes, so linking the interpreter makes its

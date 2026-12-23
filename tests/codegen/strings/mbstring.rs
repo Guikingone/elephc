@@ -29,6 +29,7 @@ catch (ValueError $error) { echo $error->getMessage(); }
 /// Verifies opaque eval and callable dispatch retain catchable binary encoding errors.
 #[test]
 fn test_mb_strlen_dynamic_eval_errors_and_callables() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $source = $argc > 0 ? '
 echo mb_strlen("日本語", null), ":";
@@ -47,6 +48,7 @@ echo ":", mb_strlen("é");
 /// Verifies native and eval calls share the same explicit-encoding deprecation cache.
 #[test]
 fn test_mb_strlen_aot_eval_share_cache() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(r#"<?php
 echo mb_strlen("YQ==", "BASE64"), ":";
 $source = $argc > 0 ? 'echo mb_strlen("Yg==", "BASE64"), ":";' : '';
@@ -174,6 +176,7 @@ echo $upper(...["string" => "é", "encoding" => "UTF-8"]);
 /// Verifies the same case/width operations and constants are available in opaque eval and callables.
 #[test]
 fn test_mbstring_dynamic_eval_text_operations() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 $source = $argc > 0 ? '
 echo mb_strwidth("漢字abc"), ":";
@@ -301,6 +304,7 @@ eval($mbstring_dynamic);
 
 /// Verifies one supported target lowers shared text calls and nullable parameters through the bridge.
 fn check_mbstring_supported_target_lowering(target: &str) {
+    let _eval = with_eval();
     let dir = make_cli_test_dir("elephc_mbstring_target");
     let php = dir.join("main.php");
     std::fs::write(&php, MBSTRING_SUPPORTED_TARGET_SOURCE).unwrap();

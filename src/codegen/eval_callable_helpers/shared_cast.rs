@@ -166,10 +166,12 @@ mod tests {
             emit(&module, &mut emitter, &mut data, &support);
             let body = emitter.output();
             assert_eq!(body.matches(&format!("{ENTRY}:\n")).count(), 1, "{name}: one global helper");
-            let object_done = body.find(&format!("{ENTRY}_callable_object_done:")).unwrap();
+            // With a dynamic descriptor the eval context resolves every invokable object, native
+            // ones included, so the object arm goes there without a native candidate table.
+            let object = body.find(&format!("{ENTRY}_callable_object:")).unwrap();
             let dynamic = body.find(&format!("{ENTRY}_callable_dynamic:")).unwrap();
-            assert!(body[object_done..dynamic].contains(&format!("{ENTRY}_callable_cast_done")),
-                "{name}: a selected native object must not fall through into dynamic allocation");
+            assert!(body[object..dynamic].contains(&format!("{ENTRY}_callable_dynamic")),
+                "{name}: an invokable object resolves through the dynamic descriptor");
             assert!(body.contains(&target.extern_symbol("__elephc_eval_is_callable")),
                 "{name}: preserve dynamic eval callback validation");
         }

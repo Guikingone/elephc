@@ -136,4 +136,10 @@ fn mbstring_abi_reset_rebuilds_only_written_state() {
     elephc_mbstring_reset_v1();
     assert_eq!(REQUEST.with(|state| state.borrow().illegal_chars()), 0);
     assert!(!REQUEST.with(|state| state.is_dirty()));
+    // Output marks only the response progress, which the reset clears on its own.
+    elephc_mbstring_response_commit_v1(1);
+    assert!(!REQUEST.with(|state| state.is_dirty()), "output leaves the settings clean");
+    assert!(REQUEST.with(|state| state.borrow().response.headers_sent()));
+    elephc_mbstring_reset_v1();
+    assert!(!REQUEST.with(|state| state.borrow().response.headers_sent()));
 }

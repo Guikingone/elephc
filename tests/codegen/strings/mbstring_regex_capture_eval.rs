@@ -19,6 +19,7 @@ fn program(body: &str) -> String {
 /// Preserves optional output, named groups, failure initialization, and pre-initialization errors.
 #[test]
 fn test_mbstring_regex_capture_eval_public() {
+    let _eval = with_eval();
     let body = r#"
 var_dump(mb_ereg("bc", "abc"), mb_eregi("bc", "aBC"));
 var_dump(mb_ereg("(?<key>a)", "za", $matches));
@@ -38,6 +39,7 @@ var_dump($matches);
 /// Keeps named evaluation order and writes through aliases and eval-declared reference parameters.
 #[test]
 fn test_mbstring_regex_capture_eval_aliases_and_names() {
+    let _eval = with_eval();
     let body = r#"
 function input(string $label, string $value): string { echo $label, "\n"; return $value; }
 function capture_into(mixed &$matches): bool { return mb_ereg("(?<key>a)", "a", $matches); }
@@ -57,6 +59,7 @@ echo $alias[0], "\n";
 /// Preserves explicitly referenced output elements during positional and named unpacking.
 #[test]
 fn test_mbstring_regex_capture_eval_spread_references() {
+    let _eval = with_eval();
     let body = r#"
 $matches = null;
 var_dump(mb_ereg(...["(?<key>a)", "za", &$matches]));
@@ -71,6 +74,7 @@ echo $matches[0], "\n";
 /// Publishes through persistent aliases while an eval destructor changes settings and raises an exception.
 #[test]
 fn test_mbstring_regex_capture_eval_destructor() {
+    let _eval = with_eval();
     let body = r#"
 class EvalCaptureOld {
     public function __construct(public Closure $observe, public bool $fail) {}
@@ -105,6 +109,7 @@ echo "done\n";
 /// Releases argument owners, reference pins, capture arrays, and caught validation errors after repeated calls.
 #[test]
 fn test_mbstring_regex_capture_eval_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = concat!(
@@ -135,6 +140,7 @@ echo $alias["key"];
 /// Copies call_user_func outputs, warns before validation, and preserves explicit call-array references.
 #[test]
 fn test_mbstring_regex_capture_eval_callback_values() {
+    let _eval = with_eval();
     let body = r#"
 function extra_capture_argument(): string { echo "extra\n"; return "extra"; }
 var_dump(call_user_func("mb_ereg", "a", "a"));
@@ -164,6 +170,7 @@ catch (ArgumentCountError $error) { echo $error->getMessage(), "\n"; }
 /// Validation-error cleanup uses PHP with zend.exception_ignore_args=1 as the non-retaining trace oracle.
 #[test]
 fn test_mbstring_regex_capture_eval_callback_destructor() {
+    let _eval = with_eval();
     let body = r#"
 class CallbackCaptureOld {
     public function __construct(public bool $fail = false) {}
@@ -191,6 +198,7 @@ echo "done\n";
 /// Balances temporary callback wrappers and explicit call-array reference pins on success and errors.
 #[test]
 fn test_mbstring_regex_capture_eval_callback_ownership() {
+    let _eval = with_eval();
     let mut residual = Vec::new();
     for count in [1, 24] {
         let calls = concat!(

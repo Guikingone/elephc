@@ -34,7 +34,7 @@ pub(super) fn lower(
         RuntimeFnId::DateDefaultTimezoneSet => Some({
             {
             super::mark_request_state_dirty(ctx, 4);
-            crate::codegen::lower_inst::builtins::system::lower_date_default_timezone_set(ctx, inst)
+            crate::codegen::lower_inst::builtins::system::lower_date_default_timezone_set(ctx, inst, true)
         }
         }),
         RuntimeFnId::Constant => Some({
@@ -195,6 +195,14 @@ pub(super) fn lower(
         }),
         RuntimeFnId::ElephcSetHtmlErrors => Some({
             crate::codegen::lower_inst::builtins::memory::lower_set_html_errors(ctx, inst)
+        }),
+        RuntimeFnId::ElephcDateDefaultTimezoneSet => Some({
+            super::mark_request_state_dirty(ctx, 4);
+            crate::codegen::lower_inst::builtins::system::lower_date_default_timezone_set(ctx, inst, false)
+        }),
+        RuntimeFnId::ElephcApplyIniTimezone => Some({
+            super::mark_request_state_dirty(ctx, 4);
+            crate::codegen::lower_inst::builtins::system::lower_apply_ini_timezone(ctx, inst)
         }),
         RuntimeFnId::ElephcSetDisplayErrors => Some({
             crate::codegen::lower_inst::builtins::memory::lower_set_display_errors(ctx, inst)

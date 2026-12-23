@@ -963,7 +963,7 @@ class tidy
     }
 }
 
-/**
+/*
  * The `tidyNode` parse-tree node object.
  */
 final class tidyNode

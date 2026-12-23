@@ -12,12 +12,14 @@
 //!   "Too few arguments" (Symfony Demo blog search).
 //! - Expected output is real php 8.5 output.
 
-use crate::support::compile_and_run;
+use crate::support::{compile_and_run, with_eval};
 
 /// The same method name on unrelated classes with different arities and by-reference parameters,
 /// reached through a `mixed` receiver, a dynamic name and a spread with positional and named keys.
 #[test]
 fn test_mixed_receiver_keeps_every_argument_beside_a_by_ref_homonym() {
+    // The computed `eval()` at the end is what links the interpreter the regression needs.
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 final class Ctor { public function getType(string $class, string $property, array $context = []): ?string { return "ctor:$class:$property:" . count($context); } }

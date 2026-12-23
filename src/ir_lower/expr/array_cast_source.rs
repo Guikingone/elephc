@@ -262,12 +262,21 @@ fn numeric_binary_php_type(
     right: &Expr,
     expr: &Expr,
 ) -> PhpType {
-    let lhs = value_ir_type(&array_cast_source_type_for_ir(ctx, left));
-    let rhs = value_ir_type(&array_cast_source_type_for_ir(ctx, right));
+    let left_ty = array_cast_source_type_for_ir(ctx, left);
+    let right_ty = array_cast_source_type_for_ir(ctx, right);
+    // `&`, `|` and `^` over a boxed operand dispatch at run time (two strings combine byte by
+    // byte), so the lowered value is boxed whatever the integer rule below would say.
+    if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor)
+        && [&left_ty, &right_ty]
+            .iter()
+            .any(|ty| matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)))
+    {
+        return PhpType::Mixed;
+    }
     numeric_binary_result_type(
         op,
-        lhs,
-        rhs,
+        value_ir_type(&left_ty),
+        value_ir_type(&right_ty),
         &fallback_expr_type(expr),
         numeric_binary_identity(op, left, right),
     )

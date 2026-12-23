@@ -1573,26 +1573,54 @@ fn many_functions(count: usize, looping: bool) -> String {
     source
 }
 
-/// Dominator analyses the EIR optimizer built for `source`.
+/// Runs the calling test alone in a child process with one optimizer and one code generation
+/// worker, and returns true inside that child. The analysis counters are process-wide or
+/// per-thread, so in the shared test process other tests add to them and workers hide from them.
+fn in_counting_process(test: &str) -> bool {
+    const PROBE: &str = "ELEPHC_LOWERING_COUNT_PROBE";
+    if std::env::var(PROBE).as_deref() == Ok(test) {
+        return true;
+    }
+    let module = module_path!().split_once("::").expect("a crate path").1;
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([&format!("{module}::{test}"), "--exact", "--test-threads=1"])
+        .env(PROBE, test)
+        .env("ELEPHC_IR_JOBS", "1")
+        .env("ELEPHC_CODEGEN_JOBS", "1")
+        .output()
+        .expect("spawn the counting probe");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "counting probe {test} failed:\n{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// Dominator analyses the EIR optimizer asked for while optimizing `source`.
 fn dominance_runs_while_optimizing(source: &str) -> usize {
     let mut module = lower_source(source);
-    crate::ir_passes::dominance::DOMINANCE_RUNS.with(|runs| runs.set(0));
+    crate::ir_passes::dominance::DOMINANCE_REQUESTS.with(|runs| runs.set(0));
     crate::ir_passes::optimize_module(&mut module);
-    crate::ir_passes::dominance::DOMINANCE_RUNS.with(|runs| runs.get())
+    crate::ir_passes::dominance::DOMINANCE_REQUESTS.with(|runs| runs.get())
 }
 
 /// Every loop pass of the EIR optimizer built the dominator tree and the loop forest of every
 /// function before finding it had no loop (twelve passes, each over every function of the closed
 /// world: a fifth of the optimizer's time on the Symfony demo). A function without a cycle returns
-/// at once now, so straight-line functions cost the optimizer far fewer analyses than looping ones.
+/// at once now, so straight-line functions ask the optimizer for far fewer analyses than looping ones.
 #[test]
 fn loop_passes_skip_acyclic_functions() {
+    if !in_counting_process("loop_passes_skip_acyclic_functions") {
+        return;
+    }
     let straight = dominance_runs_while_optimizing(&many_functions(30, false));
     let looping = dominance_runs_while_optimizing(&many_functions(30, true));
     assert!(looping > 0, "the loop fixture no longer reaches a loop pass");
     assert!(
         straight * 2 < looping,
-        "acyclic functions built {straight} dominator trees against {looping} for looping ones"
+        "acyclic functions asked for {straight} dominator trees against {looping} for looping ones"
     );
 }
 
@@ -2025,6 +2053,9 @@ fn labels_reuse_their_bodys_name_fragment() {
 /// a program of plain functions used to run it twice per body (site counting and emission).
 #[test]
 fn callable_reachability_is_not_run_for_bodies_without_callable_sites() {
+    if !in_counting_process("callable_reachability_is_not_run_for_bodies_without_callable_sites") {
+        return;
+    }
     use std::sync::atomic::Ordering::Relaxed;
     let mut source = String::from("<?php\n");
     for index in 0..400 {

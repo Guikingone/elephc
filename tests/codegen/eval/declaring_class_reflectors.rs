@@ -97,6 +97,7 @@ probe();
 /// the native catalog: the build moves to a context that holds it. Expected output is php 8.5's.
 #[test]
 fn test_eval_reflector_declaring_class_skips_catalog_less_contexts() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(
         r#"<?php
 #[Attribute] class Mark { public function __construct(public int $n) {} }

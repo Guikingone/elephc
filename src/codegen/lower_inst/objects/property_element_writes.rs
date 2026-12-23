@@ -143,7 +143,7 @@ impl InPlacePropertyContainer {
 #[cfg(test)]
 mod tests {
     use crate::codegen_support::platform::Target;
-    use crate::ir::Op;
+    use crate::ir::{Immediate, Op, RuntimeCallTarget};
 
     /// Element writes into typed properties fetch for write, store nothing back in EIR, and
     /// publish a relocated container from the backend on every supported target.
@@ -164,7 +164,12 @@ mod tests {
                 // must not store the fetched one back.
                 let ops: Vec<Op> = function.blocks.iter()
                     .map(|block| block.instructions.iter()
-                        .map(|id| function.instruction(*id).unwrap().op).collect::<Vec<_>>())
+                        .map(|id| function.instruction(*id).unwrap())
+                        // The fetch is bracketed by the eval bridge's quiet-fetch scope, which
+                        // the backend drops in a build without the bridge.
+                        .filter(|inst| !matches!(inst.immediate, Some(Immediate::RuntimeCall(
+                            RuntimeCallTarget::EvalQuietPropertyFetch { .. }))))
+                        .map(|inst| inst.op).collect::<Vec<_>>())
                     .find(|ops| ops.contains(&write))
                     .unwrap_or_else(|| panic!("{name}: missing {write:?}"));
                 assert!(!ops.contains(&Op::PropSet), "{name}: {write:?} never stores the container back");
@@ -198,7 +203,12 @@ mod tests {
                 let function = module.functions.iter().find(|f| f.name == function).unwrap();
                 function.blocks.iter()
                     .map(|block| block.instructions.iter()
-                        .map(|id| function.instruction(*id).unwrap().op).collect::<Vec<_>>())
+                        .map(|id| function.instruction(*id).unwrap())
+                        // The fetch is bracketed by the eval bridge's quiet-fetch scope, which
+                        // the backend drops in a build without the bridge.
+                        .filter(|inst| !matches!(inst.immediate, Some(Immediate::RuntimeCall(
+                            RuntimeCallTarget::EvalQuietPropertyFetch { .. }))))
+                        .map(|inst| inst.op).collect::<Vec<_>>())
                     .find(|ops| ops.contains(&Op::HashSet))
                     .unwrap_or_else(|| panic!("{name}: missing hash_set"))
             };

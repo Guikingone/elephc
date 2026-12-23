@@ -17,6 +17,7 @@ use crate::support::*;
 /// fragment, and a local the fragment itself replaced.
 #[test]
 fn test_function_eval_releases_imported_locals_at_unset() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Noisy {

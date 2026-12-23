@@ -8,7 +8,7 @@
 //! - AOT, eval declarations, and native objects accessed by eval share PHP error precedence.
 //! - Heap-debug checks cover normal initialization and catchable write failures.
 
-use crate::support::compile_and_run_with_heap_debug;
+use crate::support::{assert_needs_eval_opt_in, compile_and_run_with_heap_debug, with_eval};
 
 /// Explicit public setters initialize through boxed object unions without an eager value read.
 #[test]
@@ -90,6 +90,13 @@ fn verify(source: &str, expected: &str) {
     assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
     assert_eq!(out.stdout, expected, "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// Like [`verify`] for a computed `eval()`: the default build refuses it, the opted-in one runs.
+fn verify_opting_into_eval(source: &str, expected: &str) {
+    assert_needs_eval_opt_in(source);
+    let _eval = with_eval();
+    verify(source, expected);
 }
 
 /// Legacy untyped readonly extensions retain constructor initialization and reject external writes.
@@ -258,7 +265,7 @@ try { $box->id = 8; } catch (Error $error) { echo $error->getMessage(), ":", $bo
 /// Runtime eval consumes a readonly clone lease on the first initialization, with balanced owners.
 #[test]
 fn test_readonly_clone_third_review_uninitialized_hook_once() {
-    verify(r#"<?php
+    verify_opting_into_eval(r#"<?php
 $source = 'class EvalCloneEmptyHook {
     public readonly int $id;
     public function __clone() {
@@ -278,7 +285,7 @@ eval($source);
 /// The clone override phase rejects a second write after a setter initializes an empty slot.
 #[test]
 fn test_readonly_clone_third_review_uninitialized_override_once() {
-    verify(r#"<?php
+    verify_opting_into_eval(r#"<?php
 $source = 'class EvalCloneEmptyOverride {
     public public(set) readonly int $id;
     public int $trigger { set { $this->id = $value; } }
@@ -294,7 +301,7 @@ eval($source);
 /// The post-hook override receives its own lease even when the hook first initialized the property.
 #[test]
 fn test_readonly_clone_third_review_uninitialized_independent_phases() {
-    verify(r#"<?php
+    verify_opting_into_eval(r#"<?php
 $source = 'class EvalCloneEmptyPhases {
     public public(set) readonly int $id;
     public function __clone() { $this->id = 2; }

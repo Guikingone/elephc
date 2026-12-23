@@ -113,9 +113,10 @@ pub(crate) fn directive(operation: u32) -> Stmt {
             precision_sync_arm("precision"),
             precision_sync_arm("serialize_precision"),
             html_errors_sync_arm(),
+            date_timezone_sync_arm(),
             s_return(e_var("__elephc_shared_ini_previous")),
         ],
-        INI_RESTORE => vec![s_expr(call), display_errors_sync_arm(), open_basedir_sync_arm(), pcre_sync_arm(), precision_sync_arm("precision"), precision_sync_arm("serialize_precision"), html_errors_sync_arm(), s_return_void()],
+        INI_RESTORE => vec![s_expr(call), display_errors_sync_arm(), open_basedir_sync_arm(), pcre_sync_arm(), precision_sync_arm("precision"), precision_sync_arm("serialize_precision"), html_errors_sync_arm(), date_timezone_sync_arm(), s_return_void()],
         _ => unreachable!("single-directive INI operation"),
     };
     s_if(
@@ -140,6 +141,90 @@ pub(crate) fn directive(operation: u32) -> Stmt {
         ],
         None,
     )
+}
+
+/// Looks `$__elephc_tz_text` up in the identifier table, leaving the canonically cased name in
+/// `$__elephc_tz_zone`, or `''` for a name `date.timezone` refuses.
+fn date_timezone_lookup() -> Vec<Stmt> {
+    let text = e_var("__elephc_tz_text");
+    let key = e_var("__elephc_tz_key");
+    let table = e_str(&crate::types::checker::timezone_id_table());
+    vec![
+        s_assign("__elephc_tz_key", e_binop(
+            e_binop(e_str("|"), BinOp::Concat, e_call("strtolower", vec![text.clone()])),
+            BinOp::Concat,
+            e_str("="),
+        )),
+        s_assign("__elephc_tz_at", e_call("strpos", vec![table.clone(), key.clone()])),
+        s_assign("__elephc_tz_zone", e_str("")),
+        s_if(
+            e_binop(
+                e_binop(e_var("__elephc_tz_at"), BinOp::StrictNotEq, e_bool(false)),
+                BinOp::And,
+                e_binop(
+                    e_call("strcspn", vec![text.clone(), e_str("|=")]),
+                    BinOp::StrictEq,
+                    e_call("strlen", vec![text.clone()]),
+                ),
+            ),
+            vec![s_assign("__elephc_tz_zone", e_call("substr", vec![
+                table,
+                e_binop(e_var("__elephc_tz_at"), BinOp::Add, e_call("strlen", vec![key])),
+                e_call("strlen", vec![text]),
+            ]))],
+            vec![],
+            None,
+        ),
+    ]
+}
+
+/// `ini_set('date.timezone', …)` refuses a name timelib does not know, with php-src's warning,
+/// before the shared store moves.
+pub(crate) fn date_timezone_guard(web: bool) -> Stmt {
+    let message = e_binop(
+        e_binop(
+            e_binop(
+                e_binop(e_str("ini_set(): Invalid date.timezone value '"), BinOp::Concat, e_var("__elephc_tz_text")),
+                BinOp::Concat,
+                e_str("', using '"),
+            ),
+            BinOp::Concat,
+            e_call("date_default_timezone_get", vec![]),
+        ),
+        BinOp::Concat,
+        e_str("' instead"),
+    );
+    let warning = if web {
+        s_expr(e_call("__elephc_web_trigger_error", vec![message, e_const("E_WARNING")]))
+    } else {
+        s_expr(e_call("__elephc_builtin_warning", vec![message]))
+    };
+    let mut body = vec![s_assign("__elephc_tz_text", e_cast(CastType::String, e_var("value")))];
+    body.extend(date_timezone_lookup());
+    body.push(s_if(
+        e_binop(e_var("__elephc_tz_zone"), BinOp::StrictEq, e_str("")),
+        vec![warning, s_return(e_bool(false))],
+        vec![],
+        None,
+    ));
+    s_if(e_binop(e_var("option"), BinOp::StrictEq, e_str("date.timezone")), body, vec![], None)
+}
+
+/// Installs a changed `date.timezone` as the default zone. The runtime keeps a zone that
+/// `date_default_timezone_set()` chose, which outranks the directive as in php.
+fn date_timezone_sync_arm() -> Stmt {
+    let mut body = vec![s_assign("__elephc_tz_text", e_cast(CastType::String, e_call(
+        "__elephc_shared_ini",
+        vec![e_int(i64::from(INI_GET)), e_var("option"), e_str(""), e_bool(false)],
+    )))];
+    body.extend(date_timezone_lookup());
+    body.push(s_if(
+        e_binop(e_var("__elephc_tz_zone"), BinOp::StrictNotEq, e_str("")),
+        vec![s_expr(e_call("__elephc_apply_ini_timezone", vec![e_var("__elephc_tz_zone")]))],
+        vec![],
+        None,
+    ));
+    s_if(e_binop(e_var("option"), BinOp::StrictEq, e_str("date.timezone")), body, vec![], None)
 }
 
 /// Routes `include_path` to the native directive behind `get_include_path()`.

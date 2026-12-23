@@ -123,7 +123,9 @@ fn inject_on_compiler_stack(
     let program = super::lift_preload_to_startup(program, preload);
     let usage = super::usage::collect_environment(&program);
     let superglobals = super::superglobal_needs(&program, &usage);
-    let populate_environment = autoload_observes_environment || superglobals.env;
+    // Without `E` in `variables_order`, php leaves `$_ENV` empty whatever the program reads.
+    let populate_environment = (autoload_observes_environment || superglobals.env)
+        && crate::superglobals::env_in_variables_order(ini);
     let populate_request = autoload_observes_request || superglobals.request;
     let needs_callable_session_handler = usage.references("session_set_save_handler")
         || usage.dynamic_function_call;
@@ -384,6 +386,10 @@ pub fn wrap_bootstrap(program: Program) -> Program {
     executable.insert(0, s_expr(e_static_call("Elephc\\Web\\Worker", "beginBootstrap", vec![])));
     executable.insert(0, s_expr(e_call(BOOTSTRAP_SCRIPT, vec![])));
     executable.insert(0, s_expr(e_call("__elephc_web_application_bootstrap_prepare", vec![])));
+    if !crate::superglobals::env_in_variables_order(&crate::codegen_support::ini_overrides()) {
+        // The adapter fills `$_ENV` from the environment; php leaves it empty without `E`.
+        executable.insert(1, s_assign("_ENV", crate::synthetic_class::e_array(vec![])));
+    }
     if super::handler_worker::is_injected(&declarations) {
         // A runner may already have committed (its `exit` skips this tail): the function is idempotent.
         executable.push(s_expr(e_call(super::handler_worker::COMMIT, vec![])));

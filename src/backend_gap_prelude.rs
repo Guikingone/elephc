@@ -987,7 +987,10 @@ pub fn inject_if_used(
     // dense slot array only.
     let needs_array_splice = usage.references("array_splice");
     // And so is `http_build_query()`, whose helper and PHP-visible wrapper are built.
-    let needs_http_build_query = usage.references("http_build_query");
+    // The interpreter runs `http_build_query()` on this compiled helper, and a computed eval may
+    // name it: an interpreter build with an `eval` carries the declarations too.
+    let needs_http_build_query = usage.references("http_build_query")
+        || (!crate::no_interpreter::is_enabled() && usage.references("eval"));
     // And so is `version_compare()`, which had no implementation of any kind.
     let needs_version_compare = usage.references("version_compare");
     // And so is a method call on an unknown receiver whose class declares `__call()` but not the

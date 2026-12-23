@@ -588,3 +588,14 @@ Elephc\Web\Worker::register(new StatusApplication());
         }
     }
 }
+
+/// A request's `ini_set('date.timezone', …)` does not reach the next request, whether the boot
+/// zone came from the directive or from `date_default_timezone_set()`.
+#[test]
+fn web_application_request_restores_date_timezone() {
+    assert_state_restored(
+        "ini_tz",
+        "ini_set('date.timezone', 'Asia/Tokyo');",
+        "date_default_timezone_get() . '|' . ini_get('date.timezone') . '|' . date('H:i', 0)",
+    );
+}

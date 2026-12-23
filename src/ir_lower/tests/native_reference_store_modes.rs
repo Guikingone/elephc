@@ -54,12 +54,18 @@ supported_target_cases!(native_reference_store_modes, verify_native_reference_st
 fn native_scalar_reference_writes_refresh_body_value_views_on_every_target() {
     let source = "<?php function nativeScalarReplacement(): mixed { return 'changed'; } \
         function nativeScalarBodyView(int &$value): void { \
+        [$value] = [nativeScalarReplacement()]; echo gettype($value), ':', $value; } \
+        function nativeScalarBodyWidened(int &$value): void { \
         $value = nativeScalarReplacement(); echo gettype($value), ':', $value; } \
         function &nativeScalarReferenceReturn(int &$value): int { $value = 3; return $value; }";
     for target in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
         let mut module = super::lower_source_at_for_target(source, std::path::Path::new("main.php"),
             std::path::Path::new("."), crate::codegen::platform::Target::parse(target).unwrap());
         let function = module.functions.iter().find(|function| function.name == "nativeScalarBodyView").unwrap();
+        // An assignment that may store a string through an `int &` parameter widens it, since php
+        // keeps the string (`ref_param_widening`). A destructured store keeps the native cell.
+        let widened = module.functions.iter().find(|function| function.name == "nativeScalarBodyWidened").unwrap();
+        assert_eq!(widened.params[0].php_type, crate::types::PhpType::Mixed, "{target}");
         assert_eq!(function.params[0].php_type, crate::types::PhpType::Int, "{target}");
         assert_eq!(function.instructions.iter().filter(|inst| inst.op == Op::LoadRefCellValue).count(),
             2, "{target}: both consumers must copy the current value");

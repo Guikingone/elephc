@@ -32,6 +32,7 @@ echo eval('$event = $dispatcher->dispatch(new stdClass()); return $event->answer
 /// factory class that declared the closure.
 #[test]
 fn test_eval_closure_keeps_declaring_scope_for_protected_property_access() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $source = <<<'PHP'
@@ -106,6 +107,7 @@ class ClosureSourceFactory {
 /// registry that compacts callbacks after priority sorting.
 #[test]
 fn test_eval_nested_foreach_references_survive_property_append_closure() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $source = <<<'PHP'
@@ -161,6 +163,7 @@ echo eval($source);
 /// `php -n` 8.5.6 (`scratchpad/verify_native_ext.php`, this session): `caught:boom:42`.
 #[test]
 fn test_eval_class_can_extend_a_native_exception_and_be_caught_by_its_parent_type() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $source = <<<'PHP'
@@ -197,6 +200,7 @@ echo eval($source);
 /// "/tmp/x":0:is`.
 #[test]
 fn test_eval_class_extending_a_native_exception_can_call_native_parent_construct() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $source = <<<'PHP'
@@ -236,6 +240,7 @@ echo eval($source);
 /// `bad in "/tmp/x":/tmp/x:is:is`.
 #[test]
 fn test_eval_class_extending_native_and_implementing_a_throwable_interface_declares() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $source = <<<'PHP'

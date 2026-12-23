@@ -12,7 +12,7 @@ use crate::support::*;
 /// Runtime descriptor and eval binders resolve executable-path defaults in the running program.
 #[test]
 fn test_core_constants_runtime_binary_indirect_defaults() {
-    let out = compile_and_run_with_heap_debug(r#"<?php
+    let out = compile_and_run_with_heap_debug_opting_into_eval(r#"<?php
 const PROGRAM_BINARY = PHP_BINARY;
 function defaultRuntimePath(string $path = PHP_BINARY): string { return $path; }
 function aliasRuntimePath(string $path = PROGRAM_BINARY): string { return $path; }
@@ -44,7 +44,7 @@ eval($source . ' // ' . $argc);
 /// Executable metadata belongs to the running program and agrees across all lookup routes.
 #[test]
 fn test_core_constants_runtime_binary() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 const PROGRAM_BINARY = PHP_BINARY;
 function executable_path(string $path = PHP_BINARY): string { return $path; }
 $binary = PHP_BINARY;
@@ -65,7 +65,7 @@ echo $evaluated === $binary ? 'same' : 'bad';
 /// Target and build metadata use Elephc's environment rather than baseline-image paths.
 #[test]
 fn test_core_constants_environment_inventory() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 echo DEFAULT_INCLUDE_PATH, ':', PHP_BUILD_PROVIDER, ':', strlen(PHP_BUILD_DATE), ':';
 echo PHP_FD_SETSIZE, ':', PHP_MAXPATHLEN > 0 ? 'path:' : 'bad:';
 echo PHP_CONFIG_FILE_PATH === '' && PHP_CONFIG_FILE_SCAN_DIR === '' ? 'no-ini:' : 'bad:';
@@ -82,7 +82,7 @@ eval($source);
 /// Literal constant names retain boolean/null types and PHP's special case-insensitive lookup.
 #[test]
 fn test_core_constants_literal_names_and_types() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 var_dump(constant('TRUE'), constant('false'), constant('nUlL'));
 var_dump(defined('true'), defined('FALSE'), defined('Null'));
 var_dump(PHP_DEBUG, PHP_ZTS, ZEND_DEBUG_BUILD, ZEND_THREAD_SAFE);
@@ -126,7 +126,7 @@ echo $constants['Core']['PHP_FLOAT_DIG'], ':', $constants['Core']['UPLOAD_ERR_EX
 /// Opaque eval resolves the same flags and reports them in the Core category.
 #[test]
 fn test_core_constants_portable_values_in_opaque_eval() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 $source = '$constants = get_defined_constants(true);
 echo PHP_FLOAT_DIG, ":", PHP_OUTPUT_HANDLER_STDFLAGS, ":", UPLOAD_ERR_EXTENSION;
 echo ":", $constants["Core"]["PHP_OUTPUT_HANDLER_FINAL"];

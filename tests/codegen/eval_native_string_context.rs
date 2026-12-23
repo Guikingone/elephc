@@ -12,6 +12,7 @@ use crate::support::*;
 /// Eval subclasses retain inherited native string conversion without hiding eval overrides.
 #[test]
 fn test_eval_subclasses_inherit_native_tostring_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class NativeInheritedString {
     public function __toString(): string { echo 'native|'; return 'base'; }

@@ -141,6 +141,7 @@ fn test_runtime_include_non_ascii_class_name_resolves() {
 /// scanner is the one that reads it. `php -n` 8.5.6 prints `v=X`.
 #[test]
 fn test_eval_fragment_heredoc_interpolates() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $code = <<<'PHPCODE'
@@ -164,6 +165,7 @@ eval($code);
 /// exactly how the parser meets it: as bytes that are not valid UTF-8.
 #[test]
 fn test_eval_fragment_high_byte_class_name_resolves() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $name = chr(169);
@@ -179,6 +181,7 @@ eval("class {$name} { public const V = 5; } echo {$name}::V;");
 /// fragment failed as invalid UTF-8 without ever reaching the grammar.
 #[test]
 fn test_eval_fragment_high_byte_variable_name_round_trips() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 eval("\$" . chr(169) . " = 7; echo \$" . chr(169) . ";");

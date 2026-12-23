@@ -66,6 +66,32 @@ pub(crate) fn compile_and_run_capture_with_eval(source: &str) -> ProgramOutput {
     compile_and_run_capture(source)
 }
 
+/// Asserts that a default build refuses a fixture because it needs the interpreter.
+///
+/// The twin of an opted-in test: the same source, compiled as `elephc build` compiles it.
+pub(crate) fn assert_needs_eval_opt_in(source: &str) {
+    assert!(!eval_requested(), "the refusal is asserted on a default build");
+    let refused = std::panic::catch_unwind(|| compile_and_run(source))
+        .expect_err("a default build must refuse a fixture that needs the interpreter");
+    let message = refused.downcast_ref::<String>().map(String::as_str).unwrap_or_default();
+    assert!(message.contains("the program still needs the interpreter"), "{message}");
+    assert!(message.contains("rebuild with --with-eval"), "{message}");
+}
+
+/// Asserts the default build's refusal of `source`, then compiles and runs it with the
+/// interpreter linked.
+pub(crate) fn compile_and_run_opting_into_eval(source: &str) -> String {
+    assert_needs_eval_opt_in(source);
+    compile_and_run_with_eval(source)
+}
+
+/// Like [`compile_and_run_opting_into_eval`], under `--heap-debug`.
+pub(crate) fn compile_and_run_with_heap_debug_opting_into_eval(source: &str) -> ProgramOutput {
+    assert_needs_eval_opt_in(source);
+    let _eval = with_eval();
+    compile_and_run_with_heap_debug(source)
+}
+
 /// Resets the one-shot GMP override even when the compile panics.
 struct ForceGmpGuard;
 
@@ -609,6 +635,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         dir,
         &autoload_registry,
         defines,
+        |entry| entry,
     );
     let resolved = if source.contains("ini_get") || source.contains("ini_set") || source.contains("ini_alter") || source.contains("ini_restore") {
         let (resolved, _) = elephc::opcache_prelude::inject_if_used(
@@ -766,8 +793,8 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     // (build without the interpreter only), forced as a group because lowering reaches them through a string.
     let resolved = elephc::builtin_callable_prelude::inject_if_used(resolved, target(), &mut prelude_inventory)
         .expect("builtin callable prelude injection failed");
-    let resolved = elephc::sodium_prelude::inject_if_used(resolved, force_sodium, &mut prelude_inventory);
-    let resolved = elephc::password_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`, which injects sodium and password once, above: a second
+    // injection saw the first one's declarations as a use and declared every helper twice.
     let resolved = elephc::parse_ini_prelude::inject_if_used(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: the hash and random gates read the autoloaded program again.
     let resolved = elephc::hash_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
@@ -978,7 +1005,8 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         mode: elephc::source::SourceMode::Php,
         source: std::sync::Arc::from(source),
     }).chain(included_sources.source_units.into_values())
-      .chain(declaration_source_files.source_units.into_values()))
+      .chain(declaration_source_files.source_units.into_values())
+      .chain(fragment_source_units()))
         .expect("source snapshot merge failed");
     let mut ir_module = lower_and_validate_ir_for_codegen_fixture(
         &optimized, &check_result, &synthetic_main, source_catalog,
@@ -1769,7 +1797,14 @@ fn compile_heap_debug_with_asm(source: &str, heap_size: usize) -> (ProgramOutput
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_options(source, &dir, heap_size, false, true);
     let runtime_obj = runtime_obj_for_asm(&runtime_asm);
-    let output = assemble_and_run_capture(
+    // A fixture that names a display mode wants the binary's streams exactly as written; the
+    // default capture splits the stdout display copy back onto stderr.
+    let capture = if elephc::codegen_support::startup_display_errors().is_some() {
+        assemble_and_run_capture_raw
+    } else {
+        assemble_and_run_capture
+    };
+    let output = capture(
         &user_asm,
         &runtime_obj,
         &dir,
@@ -2250,4 +2285,20 @@ mod exit_harness_tests {
             "    mov edi, 0\n    jmp __rt_exit_code"
         );
     }
+}
+
+/// The units of the literal `eval` fragments inlined on this thread: like the pipeline's, they
+/// name code that is no file, so they carry no text.
+pub(crate) fn fragment_source_units() -> Vec<elephc::resolver::SourceUnit> {
+    let mut seen = std::collections::HashSet::new();
+    elephc::span::Span::registered_source_paths()
+        .into_iter()
+        .map(|(_, path)| std::path::PathBuf::from(path))
+        .filter(|path| elephc::literal_eval_inline::is_fragment_path(path) && seen.insert(path.clone()))
+        .map(|canonical_path| elephc::resolver::SourceUnit {
+            canonical_path,
+            mode: elephc::source::SourceMode::Php,
+            source: std::sync::Arc::from(""),
+        })
+        .collect()
 }

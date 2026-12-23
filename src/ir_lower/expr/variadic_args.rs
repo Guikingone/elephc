@@ -56,6 +56,7 @@ pub(super) fn lower_named_variadic_tail_array(
         }
         let value = lower_variadic_tail_source_value(
             ctx,
+            sig,
             source.expr(),
             by_ref_variadic,
             Some(source_values[source.source_index()]),
@@ -118,6 +119,7 @@ pub(super) fn lower_named_variadic_tail_hash(
         };
         let value = lower_variadic_tail_source_value(
             ctx,
+            sig,
             source.expr(),
             by_ref_variadic,
             Some(source_values[source.source_index()]),
@@ -258,6 +260,7 @@ pub(super) fn lower_variadic_tail_array(
         };
         let value = lower_variadic_tail_source_value(
             ctx,
+            sig,
             item,
             by_ref_variadic,
             prelowered_value,
@@ -320,6 +323,7 @@ pub(crate) fn push_func_args_count(
 /// Lowers one value stored into a variadic tail container.
 pub(super) fn lower_variadic_tail_source_value(
     ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
     expr: &Expr,
     by_ref_variadic: bool,
     prelowered: Option<crate::ir::ValueId>,
@@ -329,7 +333,7 @@ pub(super) fn lower_variadic_tail_source_value(
     // arrives here as the bare array-reference node. It IS the reference the call transports;
     // a by-value collector reads the variable it names.
     if let ExprKind::ArrayReference(inner) = &expr.kind {
-        return lower_variadic_tail_source_value(ctx, inner, by_ref_variadic, prelowered, array_ty);
+        return lower_variadic_tail_source_value(ctx, sig, inner, by_ref_variadic, prelowered, array_ty);
     }
     if by_ref_variadic {
         if let Some(value) = prelowered {
@@ -393,10 +397,85 @@ pub(super) fn lower_variadic_tail_source_value(
             }
         }
     }
-    let value = prelowered
-        .map(|value| lowered_value_from_id(ctx, value))
-        .unwrap_or_else(|| lower_expr(ctx, expr));
+    let value = match (prelowered, declared_scalar_element(ctx, sig)) {
+        // Binding one collected argument to a declared scalar variadic (`int ...$items`) as an
+        // ordinary scalar parameter binds it: `"3"` becomes `3`, and a value php refuses raises
+        // its `TypeError`. Without this the string's pointer was stored as the integer.
+        (prelowered, Some((element_sig, index))) => {
+            let value = match prelowered {
+                Some(value) => lowered_value_from_id(ctx, value),
+                None => lower_expr(ctx, expr),
+            };
+            bind_variadic_scalar_element(ctx, &element_sig, index, value, expr.span)
+        }
+        (Some(value), None) => lowered_value_from_id(ctx, value),
+        (None, None) => lower_expr(ctx, expr),
+    };
     coerce_variadic_tail_value(ctx, value, array_ty, expr.span)
+}
+
+/// Binds one collected argument to a declared scalar variadic (`int ...$items`) as an ordinary
+/// scalar parameter binds it: `"3"` becomes `3`, and a value php refuses raises its
+/// `TypeError`. Without this the string's pointer was stored as the integer.
+fn bind_variadic_scalar_element(
+    ctx: &mut LoweringContext<'_, '_>,
+    element_sig: &FunctionSig,
+    index: usize,
+    value: LoweredValue,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let element = element_sig.params[index].1.clone();
+    if ctx.builder.value_php_type(value.value).codegen_repr() == element {
+        return value;
+    }
+    let boxed = if matches!(
+        ctx.builder.value_php_type(value.value).codegen_repr(),
+        PhpType::Mixed
+    ) {
+        value
+    } else {
+        ctx.box_value_as_mixed(value, PhpType::Mixed, Some(span))
+    };
+    if let Some(converted) = super::scalar_param_guards::guard_scalar_param(
+        ctx,
+        element_sig,
+        index,
+        boxed,
+        super::scalar_param_guards::GuardSource::Unrecorded,
+        span,
+        false,
+        &[],
+    ) {
+        return converted;
+    }
+    let cast = match element {
+        PhpType::Int => CastType::Int,
+        PhpType::Float => CastType::Float,
+        PhpType::Str => CastType::String,
+        _ => CastType::Bool,
+    };
+    super::call_arg_coercion::apply_scalar_param_cast(ctx, cast, boxed, &element, Some(span))
+}
+
+/// Returns a signature whose variadic slot takes one declared scalar element, with that slot's
+/// index, when the variadic is declared `int`, `float`, `string` or `bool`.
+fn declared_scalar_element(
+    ctx: &LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+) -> Option<(FunctionSig, usize)> {
+    let name = sig.variadic.as_ref()?;
+    let index = sig.params.iter().position(|(param, _)| param == name)?;
+    let element = ctx.type_expr_to_php_type_for_value(
+        crate::types::signatures::variadic_source_element_type_expr(sig)?,
+    );
+    if !matches!(element, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool) {
+        return None;
+    }
+    let mut element_sig = sig.clone();
+    element_sig.params[index].1 = element;
+    // The runtime scalar check covers regular parameters only, so the slot is presented as one.
+    element_sig.variadic = None;
+    Some((element_sig, index))
 }
 
 /// Returns whether the synthetic variadic parameter slot is by-reference.

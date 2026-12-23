@@ -1,12 +1,17 @@
 //! Purpose:
-//! Transfers fresh numeric boxes into assignment copies without allocating
+//! Transfers owned Mixed boxes into assignment copies without allocating
 //! a second Mixed cell or releasing the transferred owner.
 //!
 //! Called from:
 //! - `driver::optimize_module()` after the ordinary optimization fixed point.
 //!
 //! Key details:
-//! - Checked integer and dynamic numeric add/sub/mul return independent numeric cells.
+//! - Checked integer and dynamic numeric add/sub/mul return independent numeric cells, so their
+//!   copy is dropped statically.
+//! - Any other owned temporary whose clone is immediately followed by its release becomes a
+//!   take (`MixedClone` carrying `Bool(true)`): the runtime moves the box when it is uniquely
+//!   owned and not a reference wrapper, and otherwise clones and releases as before. An acquired
+//!   source is shared by construction and keeps its copy.
 //! - The source must be used only by the clone and its adjacent release.
 //! - No integer-sink specialization runs after this ownership-only rewrite.
 
@@ -17,7 +22,7 @@ use crate::ir::{DataPool, Function, Immediate, IrHeapKind, IrType, MixedNumericO
 use super::driver::IrPass;
 use super::rewrite::{count_value_uses, neutralize_to_nop, replace_all_uses};
 
-/// Removes redundant copies of independently allocated numeric Mixed cells.
+/// Removes redundant copies of owned Mixed cells that die at the copy.
 pub struct FreshMixedTransfer;
 
 impl IrPass for FreshMixedTransfer {
@@ -41,6 +46,7 @@ impl IrPass for FreshMixedTransfer {
         let uses = count_value_uses(function);
         let mut replacements = HashMap::default();
         let mut removed = Vec::new();
+        let mut takes = Vec::new();
 
         for block in &function.blocks {
             let mut preceding = HashSet::default();
@@ -71,8 +77,7 @@ impl IrPass for FreshMixedTransfer {
                 let fresh_numeric = matches!(producer.op, Op::ICheckedAdd | Op::ICheckedSub | Op::ICheckedMul)
                     || (producer.op == Op::MixedNumericBinop && matches!(producer.immediate,
                         Some(Immediate::MixedNumericOp(MixedNumericOp::Add | MixedNumericOp::Sub | MixedNumericOp::Mul))));
-                if !fresh_numeric || !preceding.contains(&producer_id)
-                {
+                if !preceding.contains(&producer_id) {
                     continue;
                 }
                 let next = block.instructions[position + 1..].iter().copied().find(|id| {
@@ -85,13 +90,21 @@ impl IrPass for FreshMixedTransfer {
                 {
                     continue;
                 }
-                replacements.insert(result, source);
-                removed.extend([clone_id, release_id]);
+                if fresh_numeric {
+                    replacements.insert(result, source);
+                    removed.extend([clone_id, release_id]);
+                } else if !may_live_in_a_frame_cell(producer.op) && producer.op != Op::Acquire {
+                    takes.push(clone_id);
+                    removed.push(release_id);
+                }
             }
         }
 
-        if replacements.is_empty() {
+        if removed.is_empty() {
             return false;
+        }
+        for id in takes {
+            function.instructions[id.as_raw() as usize].immediate = Some(Immediate::Bool(true));
         }
         replace_all_uses(function, &replacements);
         for id in removed {
@@ -99,4 +112,11 @@ impl IrPass for FreshMixedTransfer {
         }
         true
     }
+}
+
+/// Producers whose result the numeric stack allocator may keep in a frame cell, where a take
+/// would have no heap owner to move.
+fn may_live_in_a_frame_cell(op: Op) -> bool {
+    matches!(op, Op::ICheckedAdd | Op::ICheckedSub | Op::ICheckedMul | Op::ICheckedPow | Op::ICheckedDiv
+        | Op::MixedNumericBinop | Op::MixedMinMax | Op::MixedAddInt | Op::MixedSubInt)
 }

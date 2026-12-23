@@ -32,6 +32,7 @@ use crate::{
     web_prelude,
 };
 
+mod ahead_of_walk;
 mod artifact_io;
 pub(crate) use artifact_io::write_artifact;
 mod backend;
@@ -242,6 +243,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     if web_application && !ini_overrides.iter().any(|(name, _)| name == "html_errors") {
         ini_overrides.push(("html_errors".to_string(), "1".to_string()));
     }
+    // php refuses an unknown `date.timezone` at startup and keeps UTC.
+    let last_timezone = ini_overrides.iter().rev().find(|(name, _)| name == "date.timezone");
+    if let Some((_, value)) = last_timezone {
+        if crate::types::checker::canonical_timezone_id(value).is_none() {
+            eprintln!("Warning: PHP Startup: Invalid date.timezone value '{value}', using 'UTC' instead");
+            ini_overrides.retain(|(name, _)| name != "date.timezone");
+        }
+    }
     codegen::set_ini_overrides(ini_overrides.clone());
     crate::superglobals::set_compiling_for_web(web);
     // The SAPI also reaches the LEXER: php's CLI removes a leading `#!` line from every file it
@@ -302,6 +311,15 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                  give the build its own directory with --output-dir DIR",
                 produced.display()
             );
+            process::exit(1);
+        }
+    }
+    // A build that links needs a current native lock. A lock the manifest or this compiler
+    // already contradicts would only be refused at link time, after the whole compilation.
+    if !check_only && !emit_ir && !emit_asm && !entry.is_virtual() {
+        if let Err(error) = crate::native_deps::check_project_lock(Path::new(filename), target) {
+            crate::progress::clear();
+            eprintln!("{error}");
             process::exit(1);
         }
     }
@@ -442,6 +460,21 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // gets its prelude as if the entry file used it.
     crate::progress::phase("autoload-prelude-probe");
     let phase_started = Instant::now();
+    let preload_cache_enabled = crate::opcache::state::opcache_cache_enabled_with_overrides(
+        php_version.version_id(),
+        web,
+        &ini_overrides,
+    );
+    let ahead_of_walk = std::cell::OnceCell::new();
+    let compile_ahead_of_walk = || {
+        ahead_of_walk::AheadOfWalk::compile(
+            &ini_overrides,
+            preload_cache_enabled,
+            parent,
+            &defines,
+            &autoload_registry,
+        )
+    };
     let autoloaded_preludes = if entry.is_repl_host() {
         autoload::prelude_probe::AutoloadedPreludes::default()
     } else {
@@ -450,6 +483,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             parent,
             &autoload_registry,
             &defines,
+            |entry| match ahead_of_walk.get_or_init(compile_ahead_of_walk) {
+                Ok(ahead) => ahead.ahead_of(entry),
+                Err(_) => entry,
+            },
         )
     };
     timings.record_since("autoload-prelude-probe", phase_started);
@@ -1182,72 +1219,21 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // its own pass, already spells it `Composer\\Autoload\\ClassLoader`.
     crate::progress::phase("opcache-preload");
     let phase_started = Instant::now();
-    let mut preload_compiled_whole: Vec<std::path::PathBuf> = Vec::new();
-    let mut preload_include_units: Vec<crate::ir::IncludeUnit> = Vec::new();
-    let mut preload_class_files: crate::fast_hash::FastMap<String, String> =
-        crate::fast_hash::FastMap::default();
-    let preload_cache_enabled = crate::opcache::state::opcache_cache_enabled_with_overrides(
-        php_version.version_id(),
-        web,
-        &ini_overrides,
-    );
-    let ast = match preloaded_declarations(
-        &ini_overrides,
-        preload_cache_enabled,
-        parent,
-        &defines,
-        &autoload_registry,
-    ) {
-        Ok(Some(preloaded)) => {
-            preload_compiled_whole = preloaded.compiled_whole;
-            preload_include_units = preloaded.include_units;
-            preload_class_files = preloaded.class_files;
-            let declared = crate::opcache_preload_sources::declared_names(&ast);
-            let mut combined = crate::opcache_preload_sources::without_redeclarations(
-                preloaded.declarations,
-                &declared,
-            );
-            combined.extend(ast);
-            combined
-        }
-        Ok(None) => ast,
+    // Errors are reported here, where the preload's place in the pipeline is.
+    let mut ahead = match ahead_of_walk.into_inner().unwrap_or_else(compile_ahead_of_walk) {
+        Ok(ahead) => ahead,
         Err(e) => {
             crate::progress::clear();
             errors::report(&e);
             process::exit(1);
         }
     };
+    let ast = ahead.ahead_of(ast);
+    let mut preload_compiled_whole = std::mem::take(&mut ahead.compiled_whole);
+    let mut preload_include_units = std::mem::take(&mut ahead.include_units);
+    let preload_class_files = std::mem::take(&mut ahead.class_files);
     timings.record_since("opcache-preload", phase_started);
     decl_trace("after opcache-preload", &ast);
-
-    // A no-interpreter binary has no interpreter to run a file it did not compile, and an include
-    // path computed at run time can name any of the project's data files
-    // (`opcache_preload_sources::project_data_units`). Built BEFORE the autoload pass, so the
-    // classes their bodies name (a bundle's `Resources/config/*.php` names every service class
-    // as `X::class`) are walked like any other reference.
-    let ast = if crate::no_interpreter::is_enabled() {
-        let mut ast = ast;
-        if let Some(root) = crate::autoload::project_root(parent) {
-            match crate::opcache_preload_sources::project_data_units(
-                &root,
-                &defines,
-                &preload_include_units,
-            ) {
-                Ok((functions, units)) => {
-                    ast.splice(0..0, functions);
-                    preload_include_units.extend(units);
-                }
-                Err(e) => {
-                    crate::progress::clear();
-                    errors::report(&e);
-                    process::exit(1);
-                }
-            }
-        }
-        ast
-    } else {
-        ast
-    };
 
     crate::progress::phase("autoload-run");
     let phase_started = Instant::now();
@@ -1931,7 +1917,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         let path = remembered.path.canonicalize().unwrap_or(remembered.path);
         let missing = crate::opcache_preload_sources::parent_of_missing_parent_refusal(&remembered.reason);
         if let (true, Some(parent)) = (crate::no_interpreter::is_enabled() && deferrable_class_files.contains(&path), missing) {
-            add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &path, parent);
+            add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &path, &parent);
         }
         if !deferrable_class_files.contains(&path) || !deferred_class_files.insert(path.clone()) {
             continue;
@@ -2273,7 +2259,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                     .unwrap_or_else(|_| PathBuf::from(path));
                 let missing = crate::opcache_preload_sources::parent_of_missing_parent_refusal(message);
                 if let (true, Some(parent)) = (crate::no_interpreter::is_enabled(), missing) {
-                    add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &canonical, parent);
+                    add_missing_parent_unit(&mut ast, &mut preload_include_units, &mut late_units, &canonical, &parent);
                 }
                 if declares_only_probed_classes(&canonical, &deferral_class_files, &probe_only_names, &mut canonical_declaring_paths) {
                     probe_only_deferred.insert(canonical.clone());
@@ -2534,6 +2520,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         return;
     }
 
+    // Names an activation event declares, read before the optimizer can cut an unreachable one.
+    let mut declared_activations = crate::conditional_classes::activation_names(&ast);
     crate::progress::phase("opt-prop");
     let phase_started = Instant::now();
     // A call that binds a `mixed`/union argument to a declared scalar parameter can throw
@@ -2819,7 +2807,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         if source_units.contains_key(&canonical) {
             continue;
         }
-        let source = match crate::source::read_physical_source(path) {
+        // The code of a literal `eval` compiled ahead of time is named like php names it and is
+        // no file: its unit carries no text.
+        let read = if crate::literal_eval_inline::is_fragment_path(path) {
+            Ok(String::new())
+        } else {
+            crate::source::read_physical_source(path)
+        };
+        let source = match read {
             Ok(source) => source,
             Err(error) => {
                 crate::progress::clear();
@@ -2906,6 +2901,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
     };
     ir_module.web_application = web_application;
+    ir_module.declared_activations = std::mem::take(&mut declared_activations);
     crate::phpext::class_helpers::lower(&mut ir_module, &exported_classes);
     ir_module.declared_class_source_files =
         std::mem::take(&mut entry_included_sources.class_likes);
@@ -3611,13 +3607,14 @@ fn add_missing_parent_unit(
 
 /// Whether a checker refusal is a declaration php itself rejects when it loads the file: an
 /// override whose signature is incompatible with the method it overrides, or a parent class-like
-/// no file declares (symfony/framework-bundle's `KernelBrowser` over the dev-only browser-kit):
-/// php raises `Class "…" not found` when the file is loaded, and the build without the interpreter sees every file
+/// no file declares (symfony/framework-bundle's `KernelBrowser` over the dev-only browser-kit,
+/// symfony/cache's `Psr16Cache` over psr/simple-cache): php raises `Class "…" not found` or
+/// `Interface "…" not found` when the file is loaded, and the build without the interpreter sees every file
 /// the autoloader could load.
 fn php_refuses_to_load(message: &str) -> bool {
     message.contains("when overriding")
         || message.contains("must be compatible with")
-        || message.contains("Unknown class referenced during inheritance flattening")
+        || crate::opcache_preload_sources::parent_of_missing_parent_refusal(message).is_some()
 }
 
 /// The first parent of a class declared in `path`: what loading that file asks the autoloaders

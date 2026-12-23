@@ -20,6 +20,7 @@ use crate::support::*;
 /// syntax, `function_exists` and Reflection, with a clean heap at exit.
 #[test]
 fn test_eval_runtime_bridge_builtins_match_php() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r#"<?php
 function run(string $code): mixed { return eval($code); }
@@ -67,6 +68,7 @@ foreach ($cases as $i => $code) {
 /// of `ArgumentCountError` for too few and too many arguments, and a strict-mode `TypeError`.
 #[test]
 fn test_eval_runtime_bridge_internal_function_errors() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function run(string $code): mixed { return eval($code); }

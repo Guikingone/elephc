@@ -37,7 +37,10 @@ pub use error::{NativeError, NativeErrorKind};
 pub use orchestration::NativeRunOutput;
 pub use project::{discover_for_source, ProjectPaths};
 pub use requirements::NativeRequirement;
-pub use resolver::{resolve_for_compilation, resolve_for_compilation_in_cache, ResolvedNativePackage};
+pub use resolver::{
+    check_project_lock, resolve_for_compilation, resolve_for_compilation_in_cache,
+    ResolvedNativePackage,
+};
 pub use toolchain::NativeToolchain;
 /// Shared with `php_ext`, which compiles hosted extensions with the same target
 /// toolchain. Re-exported rather than reimplemented so both paths keep the same

@@ -19,9 +19,17 @@ use crate::types::checker::builtins::io::common;
 builtin! {
     contract: "stream_copy_to_stream",
     check: check,
-    semantics: crate::builtins::semantics::runtime_fn_semantics(
-        crate::ir::RuntimeFnId::StreamCopyToStream,
-    ),
+    semantics: semantics(),
+}
+
+/// Keeps a nullable `$length` unconverted: a null held in a boxed value means no limit, which a
+/// cast to `int` at the call would turn into a limit of zero bytes.
+const fn semantics() -> crate::builtins::semantics::BuiltinSemantics {
+    let mut semantics =
+        crate::builtins::semantics::runtime_fn_semantics(crate::ir::RuntimeFnId::StreamCopyToStream);
+    semantics.argument_lowering =
+        crate::builtins::semantics::BuiltinArgumentLowering::PreserveNullable;
+    semantics
 }
 
 /// Validates both stream resource arguments, optional length (int|null), and optional offset (int).

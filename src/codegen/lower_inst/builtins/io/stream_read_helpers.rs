@@ -225,10 +225,7 @@ pub(super) fn materialize_stream_copy_length(
 ) -> Result<()> {
     if inst.operands.len() >= 3 {
         let length = expect_operand(inst, 2)?;
-        require_optional_int(
-            ctx.load_value_to_result(length)?.codegen_repr(),
-            "stream_copy_to_stream length",
-        )?;
+        load_optional_length(ctx, length, "stream_copy_to_stream length")?;
     } else {
         abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), -1);
     }

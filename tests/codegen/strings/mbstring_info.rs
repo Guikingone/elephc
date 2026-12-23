@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Shares all result shapes through namespaced, named, first-class, and dynamic callable forms.
 #[test]
 fn test_mbstring_info_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace RequestInformation;
 echo Mb_GeT_InFo(type: "LaNgUaGe"), "\n";
@@ -53,6 +54,7 @@ echo json_encode($before), "\n";
 /// Reads state after Stringable selector callbacks and distinguishes invalid selectors from null.
 #[test]
 fn test_mbstring_info_state_and_errors() {
+    let _eval = with_eval();
     let body = r#"
 class InformationSelector {
     public function __toString(): string { mb_scrub(chr(255) . chr(255), "UTF-8"); return "illegal_chars"; }
@@ -87,6 +89,7 @@ fn test_mbstring_info_result_ownership() {
 /// Checks eval information-result ownership independently of the native fixture's timeout.
 #[test]
 fn test_mbstring_info_result_ownership_eval() {
+    let _eval = with_eval();
     check_mbstring_info_result_ownership(true);
 }
 

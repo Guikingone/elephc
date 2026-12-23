@@ -45,6 +45,7 @@ pub(crate) mod declared_callables;
 mod scalar_literals;
 mod element_values;
 pub(crate) use element_values::{container_element_type, project_element_value};
+mod literal_in_array;
 mod local_values;
 pub(crate) use local_values::lower_local_value;
 mod numeric_binary;
@@ -139,6 +140,7 @@ mod match_expr;
 mod append_updates;
 pub(crate) use append_updates::store_alias as store_append_update_cell;
 mod array_access;
+mod array_path_read;
 mod string_offset_owners;
 pub(in crate::ir_lower) mod array_access_types;
 mod ternary_cast;
@@ -370,6 +372,7 @@ pub(crate) use call_operand_owners::{
 pub(crate) use property_access::singular_object_class;
 pub(crate) use enum_argument_guards::{
     guard_declared_callable_return, guard_declared_callable_value,
+    guard_strict_string_operands, string_parameter_takes_array,
     guard_declared_callable_variadic_entry,
     guard_reference_argument_value, guard_reference_parameter_entry,
     reference_parameter_needs_entry_guard,

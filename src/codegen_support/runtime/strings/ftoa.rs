@@ -337,7 +337,7 @@ pub fn emit_ftoa_repr(emitter: &mut Emitter) {
     emitter.instruction("b __rt_ftoa_repr_classify");                           // share the classification
     emitter.label_global("__rt_ftoa_shortest");
     emitter.instruction("mov w0, #0x145");                                      // 'E' marker with the shortest digits whatever serialize_precision says
-    emitter.label("__rt_ftoa_repr_classify");
+    emitter.label_shared("__rt_ftoa_repr_classify");                        // stays a symbol: `__rt_ftoa_repr` branches in from its own atom
 
     // -- classify the double through its raw bits: finite, infinite, or NaN --
     emitter.instruction("fmov x9, d0");                                         // raw IEEE-754 bit pattern of the value
@@ -397,7 +397,7 @@ fn emit_ftoa_repr_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_ftoa_repr_classify");                         // share the classification
     emitter.label_global("__rt_ftoa_shortest");
     emitter.instruction("mov edi, 0x145");                                      // 'E' marker with the shortest digits whatever serialize_precision says
-    emitter.label("__rt_ftoa_repr_classify");
+    emitter.label_shared("__rt_ftoa_repr_classify");                        // stays a symbol: `__rt_ftoa_repr` branches in from its own atom
 
     emitter.instruction("movq r9, xmm0");                                       // raw IEEE-754 bit pattern of the value
     emitter.instruction("movabs r10, 0x7fffffffffffffff");                      // mask that drops the sign bit

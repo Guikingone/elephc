@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Preserves anchored matches, PHP parameter names, callable dispatch, and multibyte subject validation.
 #[test]
 fn test_mbstring_regex_match_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace RegexMatch;
 echo (Mb_ErEg_MaTcH('ab', 'abc') ? "y" : "n"), ":";
@@ -54,6 +55,7 @@ var_dump(mb_ereg_match(".", chr(250) . chr(64)));
 /// Applies Stringable side effects before matching and preserves catchable argument and option errors.
 #[test]
 fn test_mbstring_regex_match_runtime_errors() {
+    let _eval = with_eval();
     let body = r#"
 class RegexPattern {
     public function __toString(): string { mb_regex_set_options("i"); return "abc"; }
@@ -82,6 +84,7 @@ var_dump(mb_ereg_match("a", "abc"));
 /// Enables opaque eval matching and progressive searches with mbstring while keeping PCRE2 independent.
 #[test]
 fn test_mbstring_regex_match_forced_eval_capability() {
+    let _eval = with_eval();
     for enabled in [false, true] {
         let dir = make_cli_test_dir("elephc_mbregex_eval_capability");
         let php = dir.join("main.php");
