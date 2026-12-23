@@ -1027,6 +1027,7 @@ pub(super) fn lower_new_dynamic(
             .is_some_and(|class| crate::ir_lower::reflection::canonical_builtin_reflection_class_name(class).is_some())
         && args.len() == 1
         && is_spread_arg(&args[0]);
+    promote_dynamic_constructor_reference_locals(ctx, &args);
     let planned = if reflection_body_with_runtime_args {
         None
     } else {
@@ -1206,6 +1207,30 @@ fn any_constructor_binds_site_argument_by_reference(ctx: &LoweringContext<'_, '_
     })
 }
 
+/// Boxes the locals `new $class(...)` may bind by reference (the checker's promotion sites)
+/// before the construction branches on the class, so every arm sees the same reference cell.
+fn promote_dynamic_constructor_reference_locals(ctx: &mut LoweringContext<'_, '_>, args: &[Expr]) {
+    for arg in args {
+        let ExprKind::Variable(name) = &arg.kind else {
+            continue;
+        };
+        if ctx.is_ref_bound_local(name)
+            || !ctx.boxed_reference_promotion_is_authorized(name, arg.span)
+        {
+            continue;
+        }
+        if !ctx.local_is_promotable_to_ref_cell(name) {
+            if !ctx.local_can_own_reference_cell(name) {
+                continue;
+            }
+            // php creates a variable the call brings into existence as null.
+            let null = super::scalar_literals::lower_null(ctx, arg);
+            ctx.store_local(name, null, PhpType::Mixed, Some(arg.span));
+        }
+        ctx.promote_local_mixed_ref_cell(name, Some(arg.span));
+    }
+}
+
 /// Lowers dynamic object construction.
 pub(super) fn lower_new_dynamic_object(
     ctx: &mut LoweringContext<'_, '_>,
@@ -1217,6 +1242,7 @@ pub(super) fn lower_new_dynamic_object(
 ) -> LoweredValue {
     let class_name = lower_expr(ctx, class_name);
     crate::ir_lower::property_default_errors::for_dynamic_class(ctx, class_name, expr.span);
+    promote_dynamic_constructor_reference_locals(ctx, args);
     if let Some(value) = lower_planned_collector_new(
         ctx, class_name, fallback_class.as_str(), None, args, expr,
     ) {
