@@ -81,6 +81,7 @@ fn test_simplexml_computed_indexed_incdec_native_bundle() {
 /// Eval still invokes compiled incdec helpers and performs its own compound writes.
 #[test]
 fn test_simplexml_computed_indexed_incdec_eval_bundle() {
+    let _eval = with_eval();
     assert_computed_indexed_incdec(true);
 }
 
@@ -288,6 +289,7 @@ restore_error_handler();
 /// Saved missing views report the indirect notice and leave the document unchanged on failure.
 #[test]
 fn test_simplexml_saved_empty_dimension_write_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_saved_empty_dimension_write_bundle") { return; }
     let source = r###"<?php
 set_error_handler(function(int $level, string $message): bool { echo $level, ':', $message, '|'; return true; });
@@ -422,4 +424,15 @@ restore_error_handler();
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
     assert!(!out.stderr.contains("Warning:") && !out.stderr.contains("Notice:"), "{}", out.stderr);
+}
+
+/// A default build refuses a computed `eval()` over XML, the construct this file's bundles opt
+/// into.
+#[test]
+fn test_simplexml_dimension_eval_is_refused_by_default() {
+    if skip_without_xml_native("test_simplexml_dimension_eval_is_refused_by_default") { return; }
+    assert_needs_eval_opt_in(
+        r#"<?php $xml = new SimpleXMLElement('<r><a>1</a></r>');
+$code = $argc > 0 ? 'echo $xml->a;' : ''; eval($code);"#,
+    );
 }

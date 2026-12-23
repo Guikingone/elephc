@@ -110,7 +110,7 @@ check(new It());
 /// Verifies computed eval does not duplicate a program's own global locale functions.
 #[test]
 fn test_computed_eval_keeps_global_locale_declarations() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 function setlocale(int $category, mixed $locales, mixed ...$rest): string|false { return "custom"; }
 function nl_langinfo(int $item): string|false { return "custom"; }
 $code = $argc > 0 ? 'var_dump(setlocale(0, "C"), nl_langinfo(0));' : '';

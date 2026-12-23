@@ -100,5 +100,6 @@ real still there: yes
 /// Interpreted code throws php's `ValueError` or answers `false` per builtin, never truncating.
 #[test]
 fn test_eval_nul_byte_paths_throw_or_answer_false_like_php() {
+    let _eval = with_eval();
     assert_eq!(compile_and_run(EVAL_NUL_PHP), EVAL_NUL_EXPECTED);
 }

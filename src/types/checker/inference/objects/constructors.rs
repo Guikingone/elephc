@@ -1339,7 +1339,7 @@ impl Checker {
 
         let function_name = self
             .canonical_function_name_folded(name)
-            .or_else(|| crate::name_resolver::canonical_builtin_function_name(name))
+            .or_else(|| crate::types::checker::builtins::callable_builtin_function_name(name))
             .unwrap_or_else(|| name.trim_start_matches('\\').to_string());
         let target = CallableTarget::Function(Name::from(function_name));
         self.resolve_first_class_callable_sig(&target, span, env)

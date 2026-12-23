@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool, strict: bool) -> String {
 /// Preserves map ranges and exposes named, namespaced, case-insensitive, and callable forms.
 #[test]
 fn test_mbstring_entities_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace NumericEntities;
 $map = [128, 1114111, 0, 4294967295];
@@ -42,6 +43,7 @@ echo mb_encode_numericentity("unchanged", []), "\n";
 /// Converts UTF-16 bytes and embedded NULs without truncating input or output strings.
 #[test]
 fn test_mbstring_entities_binary_and_substitution() {
+    let _eval = with_eval();
     let body = r#"
 $map = [0, 1114111, 0, 4294967295];
 $binary = "A" . chr(0) . chr(233) . chr(0) . chr(43) . chr(115);
@@ -60,6 +62,7 @@ echo mb_decode_numericentity("&#x1F600;&#x110000;", [0, 4294967295, 0, 429496729
 /// Validates the encoding before map size and rejects unsupported elements without Stringable calls.
 #[test]
 fn test_mbstring_entities_validation_order() {
+    let _eval = with_eval();
     let body = r#"
 class EntityRejected { public function __toString(): string { echo "unexpected\n"; return "1"; } }
 try { mb_encode_numericentity("", [1], "bad"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
@@ -76,6 +79,7 @@ try { mb_encode_numericentity("A", [0, 100, [], 255]); } catch (ValueError $e) {
 /// Uses map integer-conversion warnings in strict native callers and weak eval callers alike.
 #[test]
 fn test_mbstring_entities_map_warnings() {
+    let _eval = with_eval();
     let body = r#"
 echo mb_encode_numericentity("A", [null, "100", true, -1]), "\n";
 echo mb_encode_numericentity("A", [0, 100, "12bad", 255]), "\n";
@@ -94,6 +98,7 @@ echo mb_encode_numericentity("A", [0, 100, 100000000000000000000.0, 4294967295])
 /// Reads map references after the encoding argument's Stringable callback updates their storage.
 #[test]
 fn test_mbstring_entities_outer_reference_callback() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let binding = if eval { "$offset = 0; $map = [0, 100, &$offset, 255];" }
             else { "$map = [0, 100, 0, 255]; $offset =& $map[2];" };
@@ -121,6 +126,7 @@ fn test_mbstring_entities_map_ownership() {
 /// Checks eval entity map ownership independently of the native fixture's timeout.
 #[test]
 fn test_mbstring_entities_map_ownership_eval() {
+    let _eval = with_eval();
     check_mbstring_entities_map_ownership(true);
 }
 

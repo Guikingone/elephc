@@ -108,6 +108,7 @@ echo $f->buffer("hello"), "\n";
 /// Invalid data metadata warns and returns false without changing accepted payload decoding.
 #[test]
 fn test_fileinfo_data_url_metadata_validation() {
+    let _eval = with_eval();
     if fileinfo_native::skip("test_fileinfo_data_url_metadata_validation") { return; }
     let out = compile_and_run(r#"<?php
 $f = new finfo(FILEINFO_MIME_TYPE);

@@ -4517,6 +4517,7 @@ eval('function ser($a) {
 /// killed every page that iterates a form.
 #[test]
 fn test_by_reference_constructor_argument_from_a_property_stays_linked() {
+    let _eval = with_eval();
     let out = compile_cli_files_and_run(&[("composer.json", r###"{"autoload":{"psr-4":{"Acme\\":"src/"}}}
 "###), ("main.php", r###"<?php
 class Loader {

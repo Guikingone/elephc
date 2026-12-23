@@ -12,6 +12,7 @@ use crate::support::*;
 /// A native class-or-false signature accepts its false branch as well as its object branch.
 #[test]
 fn test_eval_native_function_and_method_false_union_returns() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class NativeFalseValue { public string $label = 'value'; }
 function nativeFalseFactory(bool $create): NativeFalseValue|false {

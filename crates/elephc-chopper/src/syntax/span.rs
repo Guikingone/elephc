@@ -226,7 +226,9 @@ impl Span {
     /// identity 0: the pipeline registers the entry file there before the resolver rewinds.
     pub fn reset_source_ids() {
         NEXT_SOURCE_ID.with(|next| next.set(1));
-        SOURCE_PATHS.with(|paths| paths.borrow_mut().retain(|id, _| *id == 0));
+        // Synthetic identities (literal `eval` fragments) come from a counter that is never
+        // rewound, and are registered before include resolution rewinds the other one.
+        SOURCE_PATHS.with(|paths| paths.borrow_mut().retain(|id, _| *id == 0 || *id > SOURCE_ID_MASK));
     }
 
     /// Returns every file path recorded on this thread since the last reset, by source identity.

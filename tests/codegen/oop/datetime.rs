@@ -1530,11 +1530,32 @@ echo "end\n";
     assert_eq!(compile_and_run(&eval_source), expected);
 }
 
+/// A default build compiles a literal `eval()` of a builtin constant as ordinary code, which
+/// provides the constant and reports its deprecation as `php -n` does.
+#[test]
+fn test_literal_eval_of_a_deprecated_builtin_constant_in_a_default_build() {
+    for (read, expected) in [
+        ("MYSQLI_NO_DATA", "DEP:Constant MYSQLI_NO_DATA is deprecated since 8.1, as it was unused\n"),
+        (
+            "PDO::SQLITE_DETERMINISTIC",
+            "DEP:Constant PDO::SQLITE_DETERMINISTIC is deprecated since 8.5, use Pdo\\Sqlite::DETERMINISTIC instead\n",
+        ),
+    ] {
+        let out = compile_and_run(&format!(
+            r#"<?php set_error_handler(function (int $l, string $m): bool {{ echo "DEP:", $m, "\n"; return true; }});
+try {{ eval('return {read};'); }} catch (Error $e) {{ echo $e->getMessage(), "\n"; }}
+"#
+        ));
+        assert_eq!(out, expected);
+    }
+}
+
 /// A deprecated predefined constant that the program does not define (`MYSQLI_NO_DATA` without
 /// mysqli) only throws PHP's undefined-constant `Error` from `eval()`; the deprecation belongs
 /// to a fetch that finds the constant.
 #[test]
 fn test_eval_undefined_deprecated_constant_only_throws() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php set_error_handler(function (int $l, string $m): bool { echo "DEP:", $m, "\n"; return true; });
 try { eval('return MYSQLI_NO_DATA;'); } catch (Error $e) { echo $e->getMessage(), "\n"; }
@@ -1562,6 +1583,7 @@ echo Pgsql::TRANSACTION_IDLE, "\n";
 "#,
     );
     assert_eq!(out, "9\n9\n");
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 set_error_handler(function (int $l, string $m): bool { echo "DEP:", $m, "\n"; return true; });

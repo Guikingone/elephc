@@ -7,6 +7,7 @@
 //! Key details:
 //! - Value copies outlive the receiver and retire the callee's transferred cell lease.
 
+use crate::support::with_eval;
 use crate::support::compile_and_run_with_heap_debug;
 
 /// Exceptional cancellation retires the inner lease before the catch unsets its source binding.
@@ -118,6 +119,7 @@ unset($unique, $original, $shared, $map);
 /// Eval native calls preserve nullable-integer reference tags, hidden argument reads and variadics.
 #[test]
 fn test_eval_native_nullable_integer_reference_arguments_preserve_both_words() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function nativeMaybeReference(?int &$value, ?int $replacement): void {
     echo json_encode($value), ':'; $value = $replacement;
@@ -229,6 +231,7 @@ $holder = new ErasedReferenceCandidate(); snapshotErasedReferenceCandidate($hold
 /// Native method bridges update typed aliases even when they rewrite the imported box in place.
 #[test]
 fn test_eval_native_method_reference_writeback_dirties_typed_snapshots() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class NativeDirtySnapshotBox {
     public string $text = 'a';
@@ -261,6 +264,7 @@ unset($source);
 /// Rejected assignments are catchable inside eval, and unset detaches typed property aliases.
 #[test]
 fn test_eval_typed_native_aliases_reject_invalid_values_and_detach_on_unset() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class CheckedNativeScopeAliases {
     public stdClass $node;
@@ -297,6 +301,7 @@ checkedNativeScopeAliases($argc > 0);
 /// Opaque eval mutates the same boxed array group while by-value snapshots keep their contents.
 #[test]
 fn test_eval_array_reference_snapshots_reload_in_place_writes() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 function mutateNativeArrayReference(bool $run): void {
     $items = [1, 2];
@@ -321,6 +326,7 @@ mutateNativeArrayReference($argc > 0);
 /// Nullable integer aliases convert weak scalar assignments without retaining a borrowed string.
 #[test]
 fn test_eval_nullable_integer_alias_reload_preserves_only_integer_and_null_tags() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class EvalNullableIntegerAlias {
     public ?int $number = null;
@@ -344,6 +350,7 @@ unset($number, $box, $source);
 /// Actual scope writes preserve raw locals and native aliases even with a full or colliding mask.
 #[test]
 fn test_eval_unaccessed_native_reference_aliases_keep_conditional_bindings() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class ConditionalNativeAlias {
     public mixed $value = 'before';
@@ -378,6 +385,7 @@ exerciseConditionalNativeAlias(true, $argc > 0);
 /// Eval writes preserve native aliases and snapshots, and unset detaches surviving aliases.
 #[test]
 fn test_eval_native_reference_property_payloads_and_aliases() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class NativeEvalReferencePayloads {
     public mixed $value = null;
@@ -421,6 +429,7 @@ unset($box, $value, $text, $number, $weight, $maybe, $source);
 /// Scalar, array and object reference returns become owned eval values, including static calls.
 #[test]
 fn test_eval_native_reference_method_returns_copy_and_release_cells_bundle() {
+    let _eval = with_eval();
     let out = compile_and_run_with_heap_debug(r#"<?php
 class NativeEvalReferenceReturns {
     public int $number = 7;

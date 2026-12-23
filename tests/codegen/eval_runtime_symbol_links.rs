@@ -10,6 +10,7 @@ use crate::support::*;
 /// user-defined interfaces, and answers false for an absent name.
 #[test]
 fn test_eval_interface_probe_links_without_static_interface_inventory() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 $function = "interface_exists";

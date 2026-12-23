@@ -317,6 +317,16 @@ pub(crate) fn emit_runtime_data_user(
     out.push_str(".globl _fiber_error_class_id\n_fiber_error_class_id:\n");
     out.push_str(&format!("    .quad {}\n", fiber_error_class_id));
 
+    // php reports an uncaught `ParseError` or `CompileError` (that exact class) as the compile
+    // diagnostic it stands for, without "Uncaught" or a trace; the report compares these ids.
+    for (symbol, class_name) in [
+        ("_parse_error_class_id", "ParseError"),
+        ("_compile_error_class_id", "CompileError"),
+    ] {
+        let class_id = all_class_id_by_name.get(class_name).copied().unwrap_or(u64::MAX);
+        out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .quad {class_id}\n"));
+    }
+
     let generator_class_id = all_class_id_by_name
         .get("Generator")
         .copied()

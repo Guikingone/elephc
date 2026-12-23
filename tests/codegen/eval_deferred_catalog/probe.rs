@@ -57,6 +57,7 @@ fn run_publication_probe_with_ir_opt(source: &str, ir_opt: bool) -> String {
 /// The catalog stays absent through 512 numeric evals, then publishes once before the next flush.
 #[test]
 fn test_deferred_native_catalog_budget_publication_boundary() {
+    let _eval = with_eval();
     let source = r#"<?php
 extern function __elephc_test_catalog_publications(): int;
 function run(int $n) {
@@ -99,6 +100,7 @@ fn test_deferred_native_catalog_probe_assembles_all_targets() {
 /// Verifies both runtime tag gates and late publication with a target-native ABI counter.
 #[test]
 fn test_deferred_native_catalog_float_then_string_publication_count() {
+    let _eval = with_eval();
     let source = r#"<?php
 extern function __elephc_test_catalog_publications(): int;
 function run($initial) {
@@ -117,6 +119,7 @@ echo run('1.5'), ':', __elephc_test_catalog_publications();
 /// A hash-mask collision can retain an unused object until the next scope flush releases it.
 #[test]
 fn test_deferred_native_catalog_initializes_before_scope_flush_destructor() {
+    let _eval = with_eval();
     assert_eq!(elephc_magician::eval_ir::eval_scope_name_mask("sum"),
         elephc_magician::eval_ir::eval_scope_name_mask("held73"));
     let source = r#"<?php

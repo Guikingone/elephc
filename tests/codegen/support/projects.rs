@@ -100,6 +100,7 @@ fn generate_project_asm(
     runtime_features.heap_debug = heap_debug;
     runtime_features.handler_state |= generated_user_asm.handler_state;
     runtime_features.object_clone |= generated_user_asm.object_clone;
+    runtime_features.addcslashes |= generated_user_asm.addcslashes;
     let user_asm = generated_user_asm.asm.into_string();
     let runtime_asm =
         elephc::codegen::generate_runtime_with_features(heap_size, target(), runtime_features);

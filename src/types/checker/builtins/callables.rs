@@ -22,7 +22,7 @@ use crate::types::call_args;
 use crate::types::checker::type_compat::unions::normalize_union_members;
 use crate::types::{FunctionSig, PhpType, TypeEnv};
 
-use super::canonical_builtin_function_name;
+use super::callable_builtin_function_name;
 use super::super::Checker;
 
 mod preg_replace_callback;
@@ -1324,7 +1324,7 @@ fn check_callback_builtin_call_in_engine_frame(
         // variant groups only — builtins are resolved one level up, where a call expression is
         // inferred — so `array_map('strlen', $a)` reported "Undefined function: strlen" inside
         // any function body (and, on `origin/main`, at the top level too).
-        if let Some(builtin_name) = canonical_builtin_function_name(cb_name) {
+        if let Some(builtin_name) = callable_builtin_function_name(cb_name) {
             // An opaque element (a `mixed` or not-yet-known array) is a `never` placeholder so a
             // USER callback's declaration is not compared against it. A builtin has no
             // declaration to defer: it takes the value gradually and checks it at run time, as
@@ -1902,6 +1902,11 @@ fn check_call_user_func_array_callback(
         }
     }
     if let ExprKind::StringLiteral(cb_name) = &args[0].kind {
+        if super::names_language_construct(cb_name) {
+            // Resolved, and refused, when it runs.
+            checker.infer_type(&args[1], env)?;
+            return Ok(PhpType::Mixed);
+        }
         if let Some(extern_name) = checker.canonical_extern_function_name_folded(cb_name) {
             if let Some(elems) = static_args.as_deref() {
                 let ret_ty =
@@ -1912,7 +1917,7 @@ fn check_call_user_func_array_callback(
                 return Ok(sig.return_type);
             }
         }
-        if let Some(builtin_name) = canonical_builtin_function_name(cb_name) {
+        if let Some(builtin_name) = callable_builtin_function_name(cb_name) {
             if let Some(elems) = static_args.as_deref() {
                 if let Some(sig) = crate::types::first_class_callable_builtin_sig(&builtin_name) {
                     validate_static_cufa_reference_arguments(
@@ -2289,7 +2294,7 @@ fn check_call_user_func_callback(
                 checker.check_extern_function_call(&extern_name, &args[1..], span, env)?;
             return Ok(ret_ty);
         }
-        if let Some(builtin_name) = canonical_builtin_function_name(cb_name) {
+        if let Some(builtin_name) = callable_builtin_function_name(cb_name) {
             if let Some(ret_ty) =
                 checker.check_builtin(&builtin_name, &args[1..], span, env)?
             {
@@ -2383,9 +2388,10 @@ fn check_call_user_func_callback(
             )
         });
         if canonical_function_name.is_none()
-            && checker.eval_barrier_active
-            && !cb_name.contains("::")
-            && has_only_positional_arguments
+            && (super::names_language_construct(&cb_name)
+                || checker.eval_barrier_active
+                    && !cb_name.contains("::")
+                    && has_only_positional_arguments)
         {
             // `eval()` may publish a free function after static declaration collection. The EIR
             // lowering owns this exact string-literal shape through `EvalFunctionCall`; keep the

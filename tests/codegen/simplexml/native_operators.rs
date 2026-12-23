@@ -13,6 +13,7 @@ use crate::support::*;
 /// Typed ordinary updates preserve scalar writes and expression results while XML is loaded.
 #[test]
 fn test_simplexml_ordinary_typed_update_bridge_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_ordinary_typed_update_bridge_bundle") { return; }
     let setup = r#"<?php
 class OrdinaryXmlEnabledCounter {
@@ -306,4 +307,15 @@ $xml->g--; $xml->f--;
 echo $xml->asXML(), '|';
 "#);
     assert_eq!(out, "<?xml version=\"1.0\"?>\n<r><f>5</f><missing/><g/></r>\n|");
+}
+
+/// A default build refuses a computed `eval()` over XML, the construct this file's bundles opt
+/// into.
+#[test]
+fn test_simplexml_typed_update_eval_is_refused_by_default() {
+    if skip_without_xml_native("test_simplexml_typed_update_eval_is_refused_by_default") { return; }
+    assert_needs_eval_opt_in(
+        r#"<?php $xml = new SimpleXMLElement('<r><a>1</a></r>');
+$code = $argc > 0 ? 'echo $xml->a;' : ''; eval($code);"#,
+    );
 }

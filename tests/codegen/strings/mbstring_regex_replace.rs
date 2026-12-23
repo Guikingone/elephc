@@ -20,6 +20,7 @@ fn program(source: &str, eval: bool) -> String {
 /// Checks namespaced/named/callable calls, capture expansion, encoding snapshots, and cache invalidation.
 #[test]
 fn test_mbstring_regex_replace_public_calls() {
+    let _eval = with_eval();
     for eval in [false, true] {
         assert_eq!(compile_and_run(&program(include_str!("fixtures/mbstring_replace_public.php"), eval)),
             include_str!("fixtures/mbstring_replace_public.out"), "eval={eval}");
@@ -29,6 +30,7 @@ fn test_mbstring_regex_replace_public_calls() {
 /// Checks dynamic arity/types, null subjects, nullable options, deprecations, and search-limit warnings.
 #[test]
 fn test_mbstring_regex_replace_runtime_errors() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let output = compile_and_run_capture(&program(include_str!("fixtures/mbstring_replace_errors.php"), eval));
         assert!(output.success, "eval={eval}: {}\n{}", output.stderr, output.stdout);
@@ -44,6 +46,7 @@ fn test_mbstring_regex_replace_runtime_errors() {
 /// Preserves retained strings across later replacements and releases every fresh result under heap debugging.
 #[test]
 fn test_mbstring_regex_replace_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 for ($i = 0; $i < 32; $i++) {
     $result = mb_eregi_replace("(café)", "[\\1]", "CAFÉ café");
