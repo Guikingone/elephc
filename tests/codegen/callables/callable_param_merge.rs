@@ -281,6 +281,42 @@ echo "\n";
     assert_eq!(out, "a1b\n[arg]\n<first>infirstr\n[joined]\n3\ncond\n34\n");
 }
 
+/// An eval in a method call's arguments runs after php read the receiver: reassigning the
+/// variable inside it does not change the object called, and a receiver that is no object throws
+/// before the eval runs. Arguments of a function, static method or `new` the file declares compile
+/// too. The expected output is `php -n`'s.
+#[test]
+fn test_literal_eval_in_call_arguments_keeps_the_callee_php_resolved() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public function __construct(public string $n) {} public function m($x) { return $this->n . $x; }
+    public static function s($x) { return "s" . $x; } }
+function f($x) { return "f" . $x; }
+$o = new A('first'); $p = new A('second');
+echo $o->m(eval('$o = $p; return "!";')), "\n";
+echo $o->m(eval('return "?";')), "\n";
+function pick(int $k) { if ($k > 5) { return new A('x'); } if ($k > 3) { return false; } return null; }
+foreach ([$argc - 1, $argc + 3] as $k) {
+    $none = pick($k);
+    try { echo $none->m(eval('echo "ran "; return 1;')); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+}
+echo f(eval('return 1;')), A::s(eval('return 2;')), (new A(eval('return "n";')))->n, strlen(eval('return "abc";')), "\n";
+"#,
+    );
+    assert_eq!(out, "first!\nsecond?\nCall to a member function m() on null\nCall to a member function m() on false\nf1s2n3\n");
+}
+
+/// php refuses an unknown function, class or static method before it evaluates the arguments, so
+/// an eval is not moved out of the arguments of a target the file does not show to exist.
+#[test]
+fn test_literal_eval_in_arguments_of_an_unknown_callee_still_needs_the_interpreter() {
+    for call in ["nofunc", "Nope::m", "new Nope"] {
+        let source = format!("<?php\n{call}(eval('echo \"ran\"; return 1;'));\n");
+        let refused = std::panic::catch_unwind(|| compile_and_run(&source));
+        assert!(refused.is_err(), "{call} must not compile without the interpreter");
+    }
+}
+
 /// A literal `eval()` php may skip (`&&`, `||`, `??`, `?:`, a ternary branch) runs only when php
 /// runs it, and one under `@` runs with `error_reporting` masked and restored, after a throw too.
 /// The expected output is `php -n`'s.

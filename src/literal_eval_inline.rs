@@ -187,6 +187,7 @@ pub fn apply(program: Program, path: &Path, source: &str) -> Program {
         canonical.parent().map(|dir| dir.display().to_string()).unwrap_or_default(),
         eligible,
     );
+    pass.targets = hoist::Targets::of(&program);
     walk_program(program, &mut pass)
 }
 
@@ -204,12 +205,22 @@ struct InlineEval {
     opened: usize,
     /// `(scope id, variable)` to the literal an eligible assignment already seen gave it.
     bound: RefCell<HashMap<(usize, String), String>>,
+    /// The callees the file shows to exist, whose arguments an eval may be moved out of.
+    targets: hoist::Targets,
 }
 
 impl InlineEval {
     /// Builds the pass for one file with the assignments it may read through `eval($var)`.
     fn new(file: String, dir: String, eligible: HashSet<(u32, u32)>) -> Self {
-        InlineEval { file, dir, eligible, scopes: vec![0], opened: 0, bound: RefCell::new(HashMap::new()) }
+        InlineEval {
+            file,
+            dir,
+            eligible,
+            scopes: vec![0],
+            opened: 0,
+            bound: RefCell::new(HashMap::new()),
+            targets: hoist::Targets::default(),
+        }
     }
 
     /// Opens a function, method or closure scope.
@@ -483,7 +494,7 @@ impl InlineEval {
     /// temporary ahead of it; returns `stmt` unchanged when there is none to move.
     fn hoisted(&self, stmt: Stmt) -> Stmt {
         let compiles = |expr: &Expr| self.eval_source(expr).is_some();
-        let Some(split) = hoist::split_leading_eval(&stmt, &compiles) else {
+        let Some(split) = hoist::split_leading_eval(&stmt, &compiles, &self.targets) else {
             return stmt;
         };
         let (span, source_mode, strict_types) = (stmt.span, stmt.source_mode, stmt.strict_types);

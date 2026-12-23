@@ -9,6 +9,9 @@
 //! - Only an `eval` php evaluates before anything observable is moved. An operand that runs
 //!   before it is moved into a temporary ahead of it (a binary operand) or must be an
 //!   effect-free literal (a call argument, which may be bound by reference).
+//! - php resolves the callee before it evaluates the arguments. An eval leaves a call's arguments
+//!   only when the file shows the target exists (`targets::Targets`); a method call's receiver
+//!   is copied ahead of the eval and refused there when it is not an object.
 //! - An operand php may skip (`&&`, `||`, `??`, `?:`, a ternary branch) becomes an `if` that
 //!   computes it only when php would, and `@expr` becomes a `try` with `error_reporting`
 //!   masked around it, as php masks it.
@@ -16,9 +19,13 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub(super) use targets::Targets;
+
 use crate::parser::ast::visit::{walk_nodes, Node};
 use crate::parser::ast::{BinOp, CastType, Expr, ExprKind, Stmt, StmtKind};
 use crate::span::Span;
+
+mod targets;
 
 /// Numbers the temporaries the hoisting introduces.
 static HOIST_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -37,11 +44,15 @@ const SILENCE_MASK: i64 = 4437;
 /// Splits `stmt` into the statements computing the operands up to its first inner `eval` that
 /// `compiles` accepts, that eval's value, and the statement reading the temporary, which is last.
 /// Returns `None` when the statement holds no such eval.
-pub(super) fn split_leading_eval(stmt: &Stmt, compiles: &dyn Fn(&Expr) -> bool) -> Option<Vec<Stmt>> {
+pub(super) fn split_leading_eval(
+    stmt: &Stmt,
+    compiles: &dyn Fn(&Expr) -> bool,
+    targets: &Targets,
+) -> Option<Vec<Stmt>> {
     let mut rewritten = stmt.clone();
     let tmp = next_temporary();
     let mut operands = Vec::new();
-    let mut take = Take { compiles, tmp: &tmp, operands: &mut operands, at: stmt };
+    let mut take = Take { compiles, targets, tmp: &tmp, operands: &mut operands, at: stmt };
     let found = match &mut rewritten.kind {
         StmtKind::If { condition, .. } => take.from(condition),
         StmtKind::ExprStmt(expr) | StmtKind::Echo(expr) | StmtKind::Throw(expr) => {
@@ -66,6 +77,8 @@ pub(super) fn split_leading_eval(stmt: &Stmt, compiles: &dyn Fn(&Expr) -> bool) 
 struct Take<'a> {
     /// Whether an expression is an `eval` the inline pass compiles.
     compiles: &'a dyn Fn(&Expr) -> bool,
+    /// The callees the file shows to exist.
+    targets: &'a Targets,
     /// The temporary that replaces the eval.
     tmp: &'a str,
     /// Statements computing the operands moved ahead of the eval, in evaluation order.
@@ -186,22 +199,77 @@ impl Take<'_> {
             ExprKind::Match { subject: inner, .. }
             | ExprKind::PropertyAccess { object: inner, .. } => self.from(inner),
             ExprKind::ArrayAccess { array, .. } => self.from(array),
-            ExprKind::MethodCall { object, args, .. } => {
+            ExprKind::MethodCall { object, method, args } => {
                 if let Some(found) = self.from(object) {
                     return Some(found);
                 }
-                // The receiver is read before the arguments: only a variable can stay in place.
+                // The receiver is read before the arguments: only a variable can be copied first.
                 if !matches!(object.kind, ExprKind::Variable(_) | ExprKind::This) {
                     return None;
                 }
+                let before = self.operands.len();
+                let found = self.from_list(args)?;
+                if matches!(object.kind, ExprKind::Variable(_)) {
+                    let receiver = self.receiver(object, method);
+                    self.operands.splice(before..before, receiver);
+                }
+                Some(found)
+            }
+            ExprKind::FunctionCall { name, args } if self.targets.function(name) => {
                 self.from_list(args)
             }
-            ExprKind::FunctionCall { args, .. }
-            | ExprKind::StaticMethodCall { args, .. }
-            | ExprKind::NewObject { args, .. }
-            | ExprKind::ArrayLiteral(args) => self.from_list(args),
+            ExprKind::StaticMethodCall { receiver, method, args }
+                if self.targets.static_method(receiver, method) =>
+            {
+                self.from_list(args)
+            }
+            ExprKind::NewObject { class_name, args } if self.targets.class(class_name) => {
+                self.from_list(args)
+            }
+            ExprKind::ArrayLiteral(args) => self.from_list(args),
             _ => None,
         }
+    }
+
+    /// Copies the variable receiver of `->method()` into a temporary ahead of the arguments, so
+    /// an eval that reassigns it does not change the object called, and raises php's error there
+    /// when it holds no object. `object` becomes a read of the temporary.
+    fn receiver(&self, object: &mut Expr, method: &str) -> Vec<Stmt> {
+        use crate::synthetic_class::{e_binop, e_call, e_new_fq, e_not, e_str, e_var, s_if, s_throw};
+        let span = object.span;
+        let name = next_temporary();
+        let variable = Expr::new(ExprKind::Variable(name.clone()), span);
+        let moved = std::mem::replace(object, variable);
+        let boolean_name = Expr::new(
+            ExprKind::Ternary {
+                condition: Box::new(e_var(&name)),
+                then_expr: Box::new(e_str("true")),
+                else_expr: Box::new(e_str("false")),
+            },
+            span,
+        );
+        let kind = Expr::new(
+            ExprKind::Ternary {
+                condition: Box::new(e_call("is_bool", vec![e_var(&name)])),
+                then_expr: Box::new(boolean_name),
+                else_expr: Box::new(e_call("get_debug_type", vec![e_var(&name)])),
+            },
+            span,
+        );
+        let message = e_binop(
+            e_str(&format!("Call to a member function {method}() on ")),
+            BinOp::Concat,
+            kind,
+        );
+        let mut error = e_new_fq("\\Error", vec![message]);
+        error.span = self.at.span;
+        let refused = s_if(
+            e_not(e_call("is_object", vec![e_var(&name)])),
+            vec![self.place(s_throw(error))],
+            Vec::new(),
+            None,
+        );
+        vec![self.set(&name, moved), self.place(refused)]
     }
 
     /// Searches an argument or element list up to the first entry that is not a literal.
