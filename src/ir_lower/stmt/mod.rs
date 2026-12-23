@@ -379,6 +379,9 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
         // shape so a missing inner bucket is auto-vivified and a local bucket can be detached
         // before mutation; every other synthetic group keeps ordinary block lowering.
         StmtKind::Synthetic(body) => {
+            if rebind_property_reference(ctx, stmt) {
+                return;
+            }
             if let Some(boundary) = super::scoped_writes::begin_group(ctx, body) {
                 // A WeakMap append keeps its captures' scope but must still reach the entry
                 // alias: the generic read/push/write-back would drop the entry's reference cell.

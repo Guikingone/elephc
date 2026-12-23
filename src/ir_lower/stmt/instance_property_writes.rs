@@ -174,6 +174,67 @@ fn lower_reference_property_bind(
     crate::ir_lower::expr::lower_ref_assign_property(ctx, source, &target, span);
 }
 
+/// Prepares the parser's `$object->property =& $local` pair (write the value, then bind the
+/// local to the property): a readonly property refuses the bind with php's "indirectly" text,
+/// and otherwise the property's old cell is detached so an earlier alias of it keeps its value.
+///
+/// Returns true when the statement has been fully lowered. A source that already is a reference
+/// keeps its own cell, so the pair is left as it is.
+pub(super) fn rebind_property_reference(
+    ctx: &mut LoweringContext<'_, '_>,
+    stmt: &crate::parser::ast::Stmt,
+) -> bool {
+    // Matched here rather than by `param_property_reference_pair`: constant propagation may
+    // have replaced the written variable with its value.
+    let crate::parser::ast::StmtKind::Synthetic(pair) = &stmt.kind else {
+        return false;
+    };
+    let [assign, bind] = pair.as_slice() else {
+        return false;
+    };
+    let (
+        crate::parser::ast::StmtKind::PropertyAssign { object, property, .. },
+        crate::parser::ast::StmtKind::RefAssign { target: source, source: bound },
+    ) = (&assign.kind, &bind.kind)
+    else {
+        return false;
+    };
+    if !matches!(&bound.kind, ExprKind::PropertyAccess { object: bound_object, property: bound_property }
+        if bound_property == property && bound_object.kind == object.kind)
+    {
+        return false;
+    }
+    let span = pair[0].span;
+    if let Some((class_name, property_name)) = ctx.throw_access_site(span).and_then(|info| {
+        if let ThrowAccessKind::ReadonlyProperty { class_name, property, .. } = &info.kind {
+            Some((class_name.clone(), property.clone()))
+        } else {
+            None
+        }
+    }) {
+        let message = format!(
+            "Cannot indirectly modify readonly property {}::${}",
+            class_name, property_name
+        );
+        crate::ir_lower::stmt::lower_throw_access_error_expr(ctx, &message, span);
+        return true;
+    }
+    let declared = crate::ir_lower::expr::place_object_class_name(ctx, object)
+        .and_then(|class| ctx.classes.get(class.trim_start_matches('\\')))
+        .is_some_and(|info| info.visible_property_index(property).is_some());
+    if declared && !ctx.is_ref_bound_local(source) {
+        let target = Expr::new(
+            ExprKind::PropertyAccess {
+                object: object.clone(),
+                property: property.to_string(),
+            },
+            span,
+        );
+        crate::ir_lower::expr::lower_unset_property_access(ctx, object, property, &target);
+    }
+    false
+}
+
 /// Converts a `Stringable` object written to a Throwable's `$message` into its string.
 ///
 /// php's `AutowiringFailedException` hands `$this->message` to an anonymous class that stores the
