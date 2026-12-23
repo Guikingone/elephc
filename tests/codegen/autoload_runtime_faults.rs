@@ -151,8 +151,9 @@ fn test_a_property_read_in_a_used_trait_is_demoted() {
 }
 
 /// The member is resolved against the RUN-TIME object: a subclass declaring the method or
-/// property (here declared by a literal `eval()`, which the build compiles) is dispatched to, exactly as php does, while the base class still gets php's Error. This is
-/// what rules out compiling the call as an unconditional `throw`.
+/// property (here declared by a literal `eval()`, which the build compiles) is dispatched to,
+/// exactly as php does, while the base class still gets php's Error. This is what rules out
+/// compiling the call as an unconditional `throw`.
 #[test]
 fn test_a_runtime_subclass_declaring_the_member_is_dispatched_to() {
     let main = format!(
