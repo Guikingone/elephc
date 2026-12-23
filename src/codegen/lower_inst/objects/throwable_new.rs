@@ -291,6 +291,9 @@ fn emit_throwable_runtime_line_aarch64(
         "str {}, [{}, #{}]",
         scratch_reg, payload_reg, THROWABLE_CREATION_LINE_OFFSET
     ));                                                                         // store the one-based caller line of the internal function
+    crate::codegen_support::throwable_layout::emit_file_from_published_site(
+        ctx.emitter, payload_reg, scratch_reg, "x10",
+    );
 }
 
 /// Writes the caller line published by `prepare_call_site` into an x86_64 Throwable payload.
@@ -306,6 +309,9 @@ fn emit_throwable_runtime_line_x86_64(
         "mov QWORD PTR [{} + {}], {}",
         payload_reg, THROWABLE_CREATION_LINE_OFFSET, scratch_reg
     ));                                                                         // store the one-based caller line of the internal function
+    crate::codegen_support::throwable_layout::emit_file_from_published_site(
+        ctx.emitter, payload_reg, scratch_reg, scratch_reg,
+    );
 }
 
 /// Writes an AArch64 Throwable creation line into the payload, via `scratch_reg`.

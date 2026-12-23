@@ -570,7 +570,7 @@ pub(crate) const THROWABLE_CREATION_LINE_OFFSET: u64 = super::throwable_layout::
 /// Keeping this flag in the metadata word also preserves it through object cloning.
 pub(crate) const THROWABLE_SCANNED_LOCATION_FLAG: u64 = 1 << 63;
 
-/// Records the prepared CALL SITE as a freshly allocated Throwable's creation location.
+/// Records the prepared CALL SITE (file and line) as a freshly allocated Throwable's location.
 ///
 /// A throw raised by a runtime builtin is created at the call that reached it:
 /// `prepare_call_site` published that site into `php_site` immediately before the
@@ -588,6 +588,7 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction("stp x9, x10, [sp, #-16]!");                    // preserve scratch across the call-site load
+            super::throwable_layout::emit_file_from_published_site(emitter, payload_reg, "x9", "x10");
             super::abi::emit_load_symbol_to_reg(emitter, "x9", &site, 0);
             emitter.instruction(&format!("cbz x9, {no_site}"));                 // no published site: the line stays 0
             emitter.instruction("ldr x9, [x9, #8]");                            // the site record's line word
@@ -600,6 +601,7 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
         }
         Arch::X86_64 => {
             emitter.instruction("push r11");                                    // preserve scratch across the call-site load
+            super::throwable_layout::emit_file_from_published_site(emitter, payload_reg, "r11", "r11");
             super::abi::emit_load_symbol_to_reg(emitter, "r11", &site, 0);
             emitter.instruction("test r11, r11");                               // is a call site published?
             emitter.instruction(&format!("jz {no_site}"));                      // no published site: the line stays 0
