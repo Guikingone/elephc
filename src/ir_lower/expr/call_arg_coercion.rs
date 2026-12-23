@@ -1734,8 +1734,9 @@ fn coerce_scalar_arg_to_param_storage_at_call(
             ctx,
             value,
             &format!(
-                "{} must be of type {}, null given",
-                super::scalar_param_guards::argument_designation(index + 1, param_name),
+                "Argument #{} (${}) must be of type {}, null given",
+                index + 1,
+                param_name,
                 declared_param_ty
             ),
             arg.span,
@@ -2451,9 +2452,10 @@ fn bind_boxed_value_to_scalar_param(
             .unwrap_or_else(|| "call".to_string());
         let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
         let prefix = format!(
-            "{}(): {} must be of type {}, ",
+            "{}(): Argument #{} (${}) must be of type {}, ",
             callable,
-            super::scalar_param_guards::argument_designation(index + 1, param_name),
+            index + 1,
+            param_name,
             crate::types::diagnostic_names::php_type_name(declared_param_ty),
         );
         let suffix = format!(" given{}", called_in_clause(ctx, arg.span.line));
@@ -4330,9 +4332,10 @@ fn guard_union_argument(
     let expected_name = crate::types::diagnostic_names::php_type_name(&declared);
     let prefix = Expr::new(
         ExprKind::StringLiteral(format!(
-            "{}(): {} must be of type {}, ",
+            "{}(): Argument #{} (${}) must be of type {}, ",
             callable,
-            super::scalar_param_guards::argument_designation(index + 1, param_name),
+            index + 1,
+            param_name,
             expected_name,
         )),
         arg.span,
