@@ -57,7 +57,7 @@ echo count(readStaticLifetimeReflector(constructStaticLifetimeReflector()));
     let enum_owner = &module.class_infos["ReflectionEnum"];
     for method in ["getmethods", "getproperties", "getconstants", "getstaticproperties"] {
         assert_eq!(enum_owner.method_declaring_classes.get(method).map(String::as_str),
-            Some("ReflectionEnum"), "{target}: {method} must read the populated enum slots");
+            Some("ReflectionClass"), "{target}: {method} is inherited, not duplicated per enum");
     }
     let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     let constructor = assembly.split_once("@fn name=constructStaticLifetimeReflector ").unwrap().1

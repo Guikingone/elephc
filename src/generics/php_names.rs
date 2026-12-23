@@ -131,8 +131,8 @@ mod tests {
         classes
     }
 
-    /// Every instantiation of a PHPDoc class template reports the template's written name, and
-    /// the bare reading answers name lookups.
+    /// A PHPDoc class template is not a template: `new` of it instantiates nothing, so no
+    /// compiled name differs from the written one (`crate::docblock::DocView`).
     #[test]
     fn docblock_class_instantiations_report_the_template_name() {
         let classes = instantiated_classes(
@@ -141,25 +141,17 @@ mod tests {
              function take(Box $b): int { return 1; } \
              new Box(5); new Box('x');",
         );
-        let box_name = Some("Box".to_string());
-        assert_eq!(
-            classes,
-            vec![
-                ("Box<int>".to_string(), box_name.clone(), false),
-                ("Box<mixed>".to_string(), box_name.clone(), true),
-                ("Box<string>".to_string(), box_name, false),
-            ]
-        );
+        assert_eq!(classes, Vec::<(String, Option<String>, bool)>::new());
     }
 
-    /// A sole instantiation answers name lookups when the bare reading was never built.
+    /// A sole construction of a PHPDoc class template instantiates nothing either.
     #[test]
     fn sole_docblock_instantiation_owns_the_template_name() {
         let classes = instantiated_classes(
             "<?php /** @template T */ class Box { /** @param T $v */ \
              public function __construct(public $v) {} } new Box(5);",
         );
-        assert_eq!(classes, vec![("Box<int>".to_string(), Some("Box".to_string()), true)]);
+        assert_eq!(classes, Vec::<(String, Option<String>, bool)>::new());
     }
 
     /// Native generic classes keep their instantiated names.

@@ -29,6 +29,12 @@ use crate::parser::ast::{
     StmtKind, TypeExpr, Visibility,
 };
 
+/// Spells a compiler-generated local's marker so it stays part of the name: `#` would start a
+/// comment and leave the printed source unparseable.
+fn printable_generated_names(source: &str) -> String {
+    source.replace("#gen", "__elephc_gen")
+}
+
 /// Renders a whole program as PHP source, one declaration after another.
 pub fn print_program(program: &Program) -> String {
     let mut out = String::new();
@@ -36,7 +42,7 @@ pub fn print_program(program: &Program) -> String {
         out.push_str(&statement(stmt, 0));
         out.push('\n');
     }
-    out
+    printable_generated_names(&out)
 }
 
 /// Renders one expression as PHP source — for the baked LITERALS (a configuration array, a
@@ -1239,7 +1245,11 @@ mod tests {
         let tokens = crate::lexer::tokenize(&source)
             .unwrap_or_else(|error| panic!("{label}: printed source must tokenize: {error:?}"));
         let reparsed = crate::parser::parse_internal(&tokens)
-            .unwrap_or_else(|error| panic!("{label}: printed source must parse: {error:?}"));
+            .unwrap_or_else(|error| {
+                let line = (error.span.line as usize).saturating_sub(1);
+                let near: Vec<_> = source.lines().skip(line.saturating_sub(3)).take(5).collect();
+                panic!("{label}: printed source must parse: {error:?}\n{}", near.join("\n"))
+            });
         assert_eq!(
             program.len(),
             reparsed.len(),
@@ -1253,8 +1263,8 @@ mod tests {
                 _ => "<statement>".to_string(),
             };
             assert_eq!(
-                strip_spans(&format!("{:?}", built)),
-                strip_spans(&format!("{:?}", parsed)),
+                printable_generated_names(&strip_spans(&format!("{:?}", built))),
+                printable_generated_names(&strip_spans(&format!("{:?}", parsed))),
                 "{label}: {name} changed across the round trip"
             );
         }

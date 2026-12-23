@@ -581,18 +581,17 @@ pub(crate) const THROWABLE_SCANNED_LOCATION_FLAG: u64 = 1 << 63;
 pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter, payload_reg: &str) {
     // `prepare_call_site` publishes the site as a pointer to a `{file, line}` record in
     // `php_site`; the line is its second word, and a null pointer (no site yet) records 0.
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let no_site = format!("L__rt_throwable_line_no_site_{id}");
+    // A numeric local label: a counter would name it differently each time the same runtime is
+    // generated in one process, and the runtime cache keys on the assembly text.
     let site = super::abi::php_site_symbol(&emitter.target);
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction("stp x9, x10, [sp, #-16]!");                    // preserve scratch across the call-site load
             super::throwable_layout::emit_file_from_published_site(emitter, payload_reg, "x9", "x10");
             super::abi::emit_load_symbol_to_reg(emitter, "x9", &site, 0);
-            emitter.instruction(&format!("cbz x9, {no_site}"));                 // no published site: the line stays 0
+            emitter.instruction("cbz x9, 77f");                                     // no published site: the line stays 0
             emitter.instruction("ldr x9, [x9, #8]");                            // the site record's line word
-            emitter.label(&no_site);
+            emitter.label("77");
             emitter.instruction(&format!(
                 "str x9, [{}, #{}]",
                 payload_reg, THROWABLE_CREATION_LINE_OFFSET
@@ -604,9 +603,9 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
             super::throwable_layout::emit_file_from_published_site(emitter, payload_reg, "r11", "r11");
             super::abi::emit_load_symbol_to_reg(emitter, "r11", &site, 0);
             emitter.instruction("test r11, r11");                               // is a call site published?
-            emitter.instruction(&format!("jz {no_site}"));                      // no published site: the line stays 0
+            emitter.instruction("jz 77f");                                          // no published site: the line stays 0
             emitter.instruction("mov r11, QWORD PTR [r11 + 8]");                // the site record's line word
-            emitter.label(&no_site);
+            emitter.label("77");
             emitter.instruction(&format!(
                 "mov QWORD PTR [{} + {}], r11",
                 payload_reg, THROWABLE_CREATION_LINE_OFFSET

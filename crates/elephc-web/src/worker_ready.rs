@@ -138,9 +138,14 @@ pub(crate) fn take_ready(index: usize) -> bool {
 mod tests {
     use super::*;
 
+    /// The slot table and the owned index are process globals, so one test uses them at a time:
+    /// another test's smaller `init` puts this one's index out of range.
+    static TABLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A mark in the owning slot is observed once by `take_ready` and then cleared.
     #[test]
     fn ready_flag_is_taken_once() {
+        let _table = TABLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         init(2);
         reset(1);
         set_self(1);
@@ -154,6 +159,7 @@ mod tests {
     /// A published deadline expires once for the master scan, and clearing it disarms the worker.
     #[test]
     fn deadline_expires_once_and_clears() {
+        let _table = TABLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         init(3);
         reset(2);
         set_self(2);

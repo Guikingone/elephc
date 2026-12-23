@@ -103,11 +103,7 @@ fn nested_literal_defaults_emit_owned_containers_on_all_targets() {
         assert_eq!(assembly.matches("__rt_hash_new").count(), 2, "{name}");
         assert_eq!(assembly.matches("__rt_array_push_refcounted").count(), 3, "{name}");
         assert_eq!(assembly.matches("__rt_hash_set").count(), 1, "{name}");
-        let float_tag = match target.arch {
-            Arch::AArch64 => "mov x11, #2",
-            Arch::X86_64 => "mov r12, 2",
-        };
-        assert!(assembly.contains(float_tag), "{name}: missing float element metadata");
+        assert!(assembly.contains("__rt_array_stamp_2"), "{name}: missing float element metadata");
         assert!(assembly.contains("__rt_decref"), "{name}: missing transferred-owner cleanup");
     }
 }

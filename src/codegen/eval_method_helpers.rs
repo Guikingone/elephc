@@ -3288,9 +3288,13 @@ mod catalog_tests {
                     emit_box_method_result(&Module::new(target), &mut emitter, &return_ty,
                         true, false, true, source, "reference_method");
                     let asm = emitter.output();
-                    let copy = if return_ty == PhpType::Mixed {
-                        "__rt_mixed_clone"
-                    } else { "__rt_mixed_from_value" };
+                    // A `mixed`-element array is boxed through the shared routine, which retains
+                    // the container the same way.
+                    let copy = match &return_ty {
+                        PhpType::Mixed => "__rt_mixed_clone",
+                        PhpType::Array(_) => "__rt_mixed_box_container_3",
+                        _ => "__rt_mixed_from_value",
+                    };
                     assert!(asm.find(copy).unwrap() < asm.find("__rt_reference_cell_owner").unwrap(),
                         "{target:?}: {return_ty:?}: {asm}");
                     assert!(asm.find("__rt_reference_cell_owner").unwrap()
