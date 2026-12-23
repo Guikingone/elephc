@@ -481,3 +481,65 @@ fn debug_net_fails_a_request_served_a_cached_object() {
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(!response.contains("q=a"), "{response}");
 }
+
+/// Under a declared handler `$_SERVER` follows php-fpm's order (environment, request keys ending
+/// in `PHP_SELF`, `REQUEST_TIME_FLOAT`, `REQUEST_TIME`, then the entry's boot additions), a request
+/// key wins over an environment entry of the same name, `$_ENV` keeps the boot additions, and
+/// nothing a request writes to either reaches the next one.
+///
+/// Order measured on `php-fpm` 8.5 with `clear_env = no`: environment first, FastCGI params next,
+/// then `PHP_SELF,REQUEST_TIME_FLOAT,REQUEST_TIME`.
+#[test]
+fn server_and_env_keep_fpm_order_and_boot_additions_without_leaking() {
+    let fixture = Fixture(make_test_dir("web_application_runner_superglobal_order"));
+    let source = r#"<?php
+namespace Symfony\Component\Runtime {
+    interface RunnerInterface { public function run(): int; }
+}
+namespace App {
+    final class Runner implements \Symfony\Component\Runtime\RunnerInterface {
+        public function run(): int {
+            $keys = array_keys($_SERVER);
+            $position = array_flip($keys);
+            echo 'order=', (int) ($position['ELEPHC_T_ENV'] < $position['REQUEST_METHOD']),
+                (int) ($position['SERVER_SOFTWARE'] < $position['REQUEST_METHOD']),
+                ' tail=', implode(',', array_slice($keys, -5)),
+                ' software=', $_SERVER['SERVER_SOFTWARE'],
+                ' proxy=', (int) isset($_SERVER['HTTP_PROXY']),
+                ' env=', $_ENV['ELEPHC_T_ENV'], ':', $_ENV['BOOT_ENV'] ?? '-',
+                ' boot=', $_SERVER['BOOT_ADD'] ?? '-',
+                ' leak=', $_SERVER['LEAK'] ?? '-', $_ENV['LEAK'] ?? '-';
+            $_SERVER['LEAK'] = 's';
+            $_ENV['LEAK'] = 'e';
+            $_ENV['BOOT_ENV'] = 'changed';
+            return 0;
+        }
+    }
+}
+namespace {
+    $_SERVER['BOOT_ADD'] = 'added';
+    $_ENV['BOOT_ENV'] = 'booted';
+    exit((new \App\Runner())->run());
+}
+"#;
+    let binary = compile_web_with_flags(
+        &fixture.0,
+        source,
+        "app",
+        &["--web-lifecycle=application", "--strict-php", &format!("--web-handler={HANDLER}")],
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server: ServerGuard = Command::new(&binary)
+        .env("ELEPHC_T_ENV", "from-env")
+        .env("SERVER_SOFTWARE", "from-env")
+        .env("HTTP_PROXY", "from-env")
+        .arg("--listen").arg(&addr)
+        .arg("--workers").arg("1")
+        .spawn_group()
+        .expect("failed to spawn web server");
+    wait_until_ready(&addr);
+    let expected = "order=11 tail=PHP_SELF,REQUEST_TIME_FLOAT,REQUEST_TIME,PATH_TRANSLATED,BOOT_ADD \
+         software=elephc proxy=0 env=from-env:booted boot=added leak=--";
+    assert_eq!(body(&addr, "/?a=1"), expected);
+    assert_eq!(body(&addr, "/?a=2"), expected, "a request leaked into the next one");
+}

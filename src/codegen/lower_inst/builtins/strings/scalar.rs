@@ -521,6 +521,17 @@ pub(super) fn load_mixed_weak_int_null_as_max(
     emit_mixed_weak_int(ctx, value, context, Some(i64::MAX))
 }
 
+/// Casts a boxed weak integer argument, mapping runtime null to `null_value` (a caller's own
+/// "no limit" sentinel).
+pub(crate) fn load_mixed_weak_int_null_as(
+    ctx: &mut FunctionContext<'_>,
+    value: ValueId,
+    context: &str,
+    null_value: i64,
+) -> Result<()> {
+    emit_mixed_weak_int(ctx, value, context, Some(null_value))
+}
+
 /// Casts a boxed weak integer argument while preserving null policy and float diagnostics.
 fn emit_mixed_weak_int(
     ctx: &mut FunctionContext<'_>,

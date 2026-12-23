@@ -10225,3 +10225,47 @@ var_dump(fopen("/nonexistent-elephc/x.txt", "r"));
     );
     assert_eq!(out, expected);
 }
+
+/// A `?int` length that reaches `stream_get_contents`/`stream_copy_to_stream` boxed (here through
+/// `min()`) is converted at the call, and runtime null reads everything (Symfony's JsonStreamer
+/// splitter passes such a value).
+#[test]
+fn test_stream_length_from_a_boxed_nullable_int_means_no_limit_when_null() {
+    let out = compile_and_run(
+        r#"<?php
+function read(?int $length): string {
+    $s = fopen('php://memory', 'w+');
+    fwrite($s, 'abcdef');
+    $d = fopen('php://memory', 'w+');
+    rewind($s);
+    $mixed = [$length];
+    $first = stream_get_contents($s, null === $length ? 4 : min(4, $length), 0);
+    $all = stream_get_contents($s, $mixed[0], 0);
+    rewind($s);
+    stream_copy_to_stream($s, $d, $mixed[0]);
+    rewind($d);
+    return $first . '|' . $all . '|' . stream_get_contents($d);
+}
+echo read($argc > 0 ? 2 : null), "\n";
+echo read($argc > 0 ? null : 2), "\n";
+function lim(int $k): ?int { return [0 => null, 1 => 3, 2 => 0, 3 => -1, 4 => -2, 5 => 100][$k]; }
+for ($k = 0; $k < 6; $k++) {
+    $f = fopen('php://memory', 'w+');
+    fwrite($f, 'abcdefgh');
+    rewind($f);
+    fread($f, $argc);
+    try { echo '[', stream_get_contents($f, lim($k)), ']'; } catch (ValueError $e) { echo $e->getMessage(); }
+    rewind($f);
+    try { echo '[', stream_get_contents($f, lim($k), 2), ']'; } catch (ValueError $e) { echo 'V'; }
+    rewind($f);
+    $o = fopen('php://memory', 'w+');
+    echo stream_copy_to_stream($f, $o, lim($k)), "\n";
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "ab|ab|ab\nabcd|abcdef|abcdef\n[bcdefgh][cdefgh]8\n[bcd][cde]3\n[][]0\n[bcdefgh][cdefgh]8\n\
+         [stream_get_contents(): Argument #2 ($length) must be greater than or equal to -1[V8\n[bcdefgh][cdefgh]8\n"
+    );
+}

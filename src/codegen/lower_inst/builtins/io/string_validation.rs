@@ -8,6 +8,8 @@
 //! - Preserves target-aware ABI handling, runtime calls, and result ownership.
 
 use super::*;
+use crate::codegen::lower_inst::builtins::strings::load_mixed_weak_int_null_as;
+use crate::codegen::sentinels::TAGGED_SCALAR_TAG_NULL;
 
 /// Loads a string SSA value into the target string result registers, coercing
 /// any scalar to its PHP string form. Shared with `system::lower_header`.
@@ -158,6 +160,35 @@ pub(super) fn require_optional_int(ty: PhpType, name: &str) -> Result<()> {
         name,
         ty
     )))
+}
+
+/// Loads a `?int` length argument into the integer result register, with runtime null turned into
+/// the stream readers' "no limit" sentinel (-1). A boxed or tagged value is converted here.
+pub(super) fn load_optional_length(
+    ctx: &mut FunctionContext<'_>,
+    value: ValueId,
+    name: &str,
+) -> Result<()> {
+    match ctx.value_php_type(value)?.codegen_repr() {
+        PhpType::Mixed => load_mixed_weak_int_null_as(ctx, value, name, -1),
+        PhpType::TaggedScalar => {
+            ctx.load_value_to_result(value)?;
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => {
+                    abi::emit_load_int_immediate(ctx.emitter, "x9", -1);
+                    ctx.emitter.instruction(&format!("cmp x1, #{}", TAGGED_SCALAR_TAG_NULL)); // check whether the optional length is runtime null
+                    ctx.emitter.instruction("csel x0, x9, x0, eq");                             // map runtime null to the no-limit sentinel
+                }
+                Arch::X86_64 => {
+                    abi::emit_load_int_immediate(ctx.emitter, "r11", -1);
+                    ctx.emitter.instruction(&format!("cmp rdx, {}", TAGGED_SCALAR_TAG_NULL)); // check whether the optional length is runtime null
+                    ctx.emitter.instruction("cmove rax, r11");                                  // map runtime null to the no-limit sentinel
+                }
+            }
+            Ok(())
+        }
+        _ => require_optional_int(ctx.load_value_to_result(value)?.codegen_repr(), name),
+    }
 }
 
 /// Verifies that a scalar flag argument has an integer-like representation.

@@ -685,3 +685,42 @@ for ($k = 0; $k < 3; $k++) { run($argc + $k); }
     assert_eq!(output.stdout, "235\n235\n235\n");
     assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
 }
+
+/// A strict `in_array()` over a literal scalar list answers as php does, evaluates its needle once
+/// and leaves an owned needle intact. Expected output from `php -n` on the same program.
+#[test]
+fn test_in_array_strict_literal_list_matches_php() {
+    let out = compile_and_run(r#"<?php
+function probe(mixed $v): string {
+    return (in_array($v, ['a', 'CONTENT_TYPE', 1, 2.5, null], true) ? 'y' : 'n')
+        . (in_array($v, ['1', '2.5'], true) ? 'y' : 'n')
+        . (in_array($v, [true, false], true) ? 'y' : 'n');
+}
+function next_value(): string { echo '[called]'; return 'b' . 'c'; }
+foreach (['a', 'A', 1, '1', 2.5, '2.5', null, 0, false, true, [], 'CONTENT_TYPE', ''] as $v) {
+    echo probe($v), ' ';
+}
+echo "\n", in_array(next_value(), ['x', 'bc', 'y'], true) ? 'found' : 'missing', ' ';
+echo in_array(next_value(), ['x'], true) ? 'found' : 'missing', "\n";
+$owned = str_repeat('k', 3);
+for ($i = 0; $i < 3; $i++) { echo (int) in_array($owned . $i, ['kkk1', 'zz'], true); }
+echo ' ', $owned, "\n";
+"#);
+    assert_eq!(out, "ynn nnn ynn nyn ynn nyn ynn nnn nny nny nnn ynn nnn \n[called]found [called]missing\n010 kkk\n");
+}
+
+/// A boxed value compared with a string (both operand orders, `===` and `!==`) answers as php for
+/// every payload type. Expected output from `php -n` on the same program.
+#[test]
+fn test_strict_eq_boxed_value_against_string_matches_php() {
+    let out = compile_and_run(r#"<?php
+function cmp(mixed $v, string $s): string {
+    return ($v === $s ? '1' : '0') . ($s === $v ? '1' : '0') . ($v !== $s ? '1' : '0') . ($v === 'a' ? '1' : '0') . ('1' !== $v ? '1' : '0');
+}
+class S { public function __toString(): string { return 'a'; } }
+$values = ['a', 'A', '', '1', 1, 1.0, true, false, null, [], ['a'], new S(), 'a' . str_repeat('b', (int) isset($argv[9]))];
+foreach ($values as $v) { echo cmp($v, 'a'), ' ', cmp($v, ''), ' ', cmp($v, str_repeat('1', 1)), '|'; }
+echo "\n";
+"#);
+    assert_eq!(out, "11011 00111 00111|00101 00101 00101|00101 11001 00101|00100 00100 11000|00101 00101 00101|00101 00101 00101|00101 00101 00101|00101 00101 00101|00101 00101 00101|00101 00101 00101|00101 00101 00101|00101 00101 00101|11011 00111 00111|\n");
+}

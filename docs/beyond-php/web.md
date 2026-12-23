@@ -100,6 +100,11 @@ every request and readable inside any function scope (no `global` needed):
   `SERVER_PORT`, `SERVER_NAME`, `SERVER_PROTOCOL`, `REQUEST_TIME`, `REQUEST_TIME_FLOAT`,
   `REQUEST_SCHEME`, `DOCUMENT_ROOT`, `SCRIPT_FILENAME`, `SCRIPT_NAME`, `PHP_SELF`,
   `GATEWAY_INTERFACE`, and `SERVER_SOFTWARE`.
+  The request keys end with `PHP_SELF`, `REQUEST_TIME_FLOAT` and `REQUEST_TIME`, as
+  php-fpm's and `php -S`'s do. Under a declared application handler (`--web-handler`)
+  the process environment comes first, then the request keys (which win over an
+  environment entry of the same name), then what the entry added at boot, as in php-fpm
+  with `clear_env = no`. `HTTP_*` environment entries are never copied in.
 - **`$_GET`** — the query string, parsed by the same engine as `parse_str()` and with
   PHP's rules (`php -S` 8.5 was the reference): `a[b]=1` is `$_GET['a']['b']`, `c[]=2&c[]=3`
   is the list `[2, 3]`, a `.` or space in a name becomes `_`, leading spaces are dropped,

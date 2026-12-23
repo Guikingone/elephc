@@ -130,3 +130,49 @@ fn test_heap_small_bins_persistent_churn_has_bounded_probes() {
     let output = assemble_and_run(&user, &runtime_obj, &dir, &requirements, &default_link_paths(), &[]);
     assert_eq!(output, "0");
 }
+
+/// The `--web` arena reset drops every bin without walking the parked blocks: outside
+/// `--heap-debug` nothing reads their marks, so the reset costs the same however many blocks a
+/// request left behind.
+#[test]
+fn test_heap_bins_clear_does_not_walk_parked_blocks() {
+    let dir = make_cli_test_dir("elephc_bins_clear_probes");
+    let (user, runtime, requirements) =
+        compile_source_to_asm_with_options("<?php", &dir, 8 * 1024 * 1024, false, false);
+    let runtime = instrument(&runtime, "__rt_heap_bins_clear_chain", "_bins_clear_probes");
+    let mut asm = String::new();
+    instruction(&mut asm, "sub sp, sp, #64", "sub rsp, 64");
+    // Two small blocks with a later allocation above them, so both are parked rather than
+    // returned to the bump pointer.
+    for slot in [0, 8, 16] {
+        instruction(&mut asm, "mov x0, #40", "mov eax, 40");
+        instruction(&mut asm, "bl __rt_heap_alloc", "call __rt_heap_alloc");
+        instruction(&mut asm, &format!("str x0, [sp, #{slot}]"), &format!("mov QWORD PTR [rsp + {slot}], rax"));
+    }
+    for slot in [0, 8] {
+        instruction(&mut asm, &format!("ldr x0, [sp, #{slot}]"), &format!("mov rax, QWORD PTR [rsp + {slot}]"));
+        instruction(&mut asm, "bl __rt_heap_free", "call __rt_heap_free");
+    }
+    instruction(&mut asm, "bl __rt_heap_bins_clear", "call __rt_heap_bins_clear");
+    address(&mut asm, "x9", "r8", "_bins_clear_probes");
+    instruction(&mut asm, "ldr x0, [x9]", "mov rax, QWORD PTR [r8]");
+    instruction(&mut asm, "bl __rt_itoa", "call __rt_itoa");
+    if target().arch == Arch::AArch64 {
+        instruction(&mut asm, "mov x0, #1", "");
+        if target().platform == Platform::Linux {
+            instruction(&mut asm, "mov x8, #64", "");
+            instruction(&mut asm, "svc #0", "");
+        } else {
+            instruction(&mut asm, "mov x16, #4", "");
+            instruction(&mut asm, "svc #0x80", "");
+        }
+    } else {
+        asm.push_str("    mov rsi, rax\n    mov edi, 1\n    mov eax, 1\n    syscall\n");
+    }
+    instruction(&mut asm, "add sp, sp, #64", "add rsp, 64");
+    let user = inject_main_exit_harness(&user, &asm);
+    let runtime_obj = runtime_obj_for_asm(&runtime);
+    let output = assemble_and_run(&user, &runtime_obj, &dir, &requirements, &default_link_paths(), &[]);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(output, "0");
+}

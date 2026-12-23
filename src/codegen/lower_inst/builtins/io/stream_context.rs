@@ -8,6 +8,7 @@
 //! - Preserves target-aware ABI handling, runtime calls, and result ownership.
 
 use super::*;
+use crate::codegen::lower_inst::exceptions::{emit_value_error_unless, ValueGuard};
 
 use crate::ir::ResourceCleanupKind;
 
@@ -499,10 +500,13 @@ pub(crate) fn lower_stream_get_contents(
     emit_stream_get_contents_frame_enter(ctx);
     emit_stream_get_contents_save_fd(ctx);
     let length = expect_operand(inst, 1)?;
-    require_optional_int(
-        ctx.load_value_to_result(length)?.codegen_repr(),
-        "stream_get_contents length",
-    )?;
+    load_optional_length(ctx, length, "stream_get_contents length")?;
+    let length_reg = abi::int_result_reg(ctx.emitter);
+    emit_value_error_unless(
+        ctx,
+        ValueGuard::SignedAtLeast(length_reg, -1),
+        "stream_get_contents(): Argument #2 ($length) must be greater than or equal to -1",
+    );
     emit_stream_get_contents_save_length(ctx);
 
     if inst.operands.len() == 3 {

@@ -6140,7 +6140,6 @@ pub(crate) fn web_declarations_with_environment(
             decl_stmt_bootstrap_6a(),
             decl_stmt_bootstrap_6b(),
             decl_stmt_bootstrap_6c(),
-            decl_stmt_bootstrap_6d(),
             decl_stmt_bootstrap_7(),
             decl_stmt_bootstrap_8(),
             decl_stmt_bootstrap_9(),
@@ -6149,11 +6148,13 @@ pub(crate) fn web_declarations_with_environment(
             decl_stmt_bootstrap_12(),
             decl_stmt_bootstrap_13(),
             decl_stmt_bootstrap_14(),
-            decl_stmt_bootstrap_15(),
-            decl_stmt_bootstrap_15a(),
             decl_stmt_bootstrap_16(),
             decl_stmt_bootstrap_17(),
             decl_stmt_bootstrap_18(),
+            // php-fpm and `php -S` end the request keys with these three.
+            decl_stmt_bootstrap_6d(),
+            decl_stmt_bootstrap_15a(),
+            decl_stmt_bootstrap_15(),
             decl_stmt_bootstrap_45(),
             decl_stmt_input_limits(&startup_core_ini(ini_overrides, "max_input_vars", "1000")),
             decl_stmt_input_nesting(&startup_core_ini(

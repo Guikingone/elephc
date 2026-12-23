@@ -12,7 +12,10 @@
 //! - The restore runs right after the handler returns, while that request's heap is still intact.
 //!   Every change goes through `std::env::{set_var, remove_var}`, so the environment ends up
 //!   holding only libc-owned strings.
+//! - A request that leaves the environment alone costs one byte comparison per entry: the raw
+//!   entries are kept in libc's order, and the name-keyed baseline is consulted only when they differ.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
@@ -41,6 +44,63 @@ unsafe fn current_environ() -> *const *mut std::ffi::c_char {
 /// The environment as it was before the first request this process served.
 static BASELINE: OnceLock<HashMap<OsString, OsString>> = OnceLock::new();
 
+thread_local! {
+    /// The raw entries last found equal to the baseline, in libc's order; `None` until a restore
+    /// has found some, so an emptied environment is never mistaken for an unchanged one.
+    static UNCHANGED_ENTRIES: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
+}
+
+/// Calls `visit` with every raw `NAME=value` entry of the environment; stops when it returns false.
+fn for_each_entry(mut visit: impl FnMut(&[u8]) -> bool) -> bool {
+    // SAFETY: libc keeps the `environ` pointer valid for the process lifetime; the scan below
+    // reads each NUL-terminated entry and never mutates or retains the pointers.
+    let entries = unsafe { current_environ() };
+    if entries.is_null() {
+        return false;
+    }
+    let mut offset = 0usize;
+    loop {
+        // SAFETY: the environment vector is NUL-terminated by a null pointer entry.
+        let entry = unsafe { *entries.add(offset) };
+        if entry.is_null() {
+            return true;
+        }
+        offset += 1;
+        // SAFETY: every environment entry points at a NUL-terminated C string.
+        if !visit(unsafe { CStr::from_ptr(entry) }.to_bytes()) {
+            return false;
+        }
+    }
+}
+
+/// Returns whether the environment holds exactly the remembered entries, in the same order.
+/// Allocates nothing.
+fn entries_unchanged(remembered: Option<&[Vec<u8>]>) -> bool {
+    let Some(remembered) = remembered else {
+        return false;
+    };
+    let mut index = 0usize;
+    let all_equal = for_each_entry(|entry| {
+        let equal = remembered.get(index).is_some_and(|known| known == entry);
+        index += 1;
+        equal
+    });
+    all_equal && index == remembered.len()
+}
+
+/// Remembers the current entries so the next unchanged request is recognized without lookups.
+fn remember_entries() {
+    UNCHANGED_ENTRIES.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let remembered = slot.get_or_insert_with(Vec::new);
+        remembered.clear();
+        for_each_entry(|entry| {
+            remembered.push(entry.to_vec());
+            true
+        });
+    });
+}
+
 /// Records the baseline environment once, before the first request runs.
 pub(crate) fn capture_baseline() {
     BASELINE.get_or_init(|| std::env::vars_os().collect());
@@ -58,44 +118,24 @@ fn is_runtime_managed(name: &std::ffi::OsStr) -> bool {
 }
 
 /// Returns whether the process environment still matches the captured baseline, skipping the
-/// runtime-managed `TZ` entry and allocating nothing for untouched variables.
+/// runtime-managed `TZ` entry and allocating nothing.
 fn environment_matches_baseline(baseline: &HashMap<OsString, OsString>) -> bool {
-    // SAFETY: libc keeps the `environ` pointer valid for the process lifetime; the scan below
-    // reads each NUL-terminated entry and never mutates or retains the pointers.
-    let entries = unsafe { current_environ() };
-    if entries.is_null() {
-        return false;
-    }
     let expected = baseline.len() - usize::from(baseline.keys().any(|name| is_runtime_managed(name)));
     let mut seen = 0usize;
-    let mut offset = 0usize;
-    loop {
-        // SAFETY: the environment vector is NUL-terminated by a null pointer entry.
-        let entry = unsafe { *entries.add(offset) };
-        if entry.is_null() {
-            break;
-        }
-        offset += 1;
-        // SAFETY: every environment entry points at a NUL-terminated C string.
-        let bytes = unsafe { CStr::from_ptr(entry) }.to_bytes();
+    let all_known = for_each_entry(|bytes| {
         let Some(eq) = bytes.iter().position(|byte| *byte == b'=') else {
-            continue;
+            return true;
         };
         let (name, value) = bytes.split_at(eq);
-        let value = &value[1..];
         if name == b"TZ" {
-            continue;
-        }
-        let name = OsStr::from_bytes(name);
-        let Some(original) = baseline.get(name) else {
-            return false;
-        };
-        if original.as_os_str().as_bytes() != value {
-            return false;
+            return true;
         }
         seen += 1;
-    }
-    seen == expected
+        baseline
+            .get(OsStr::from_bytes(name))
+            .is_some_and(|original| original.as_os_str().as_bytes() == &value[1..])
+    });
+    all_known && seen == expected
 }
 
 /// Undoes every environment change the request just made: added variables are removed, changed
@@ -104,7 +144,11 @@ pub(crate) fn restore_baseline() {
     let Some(baseline) = BASELINE.get() else {
         return;
     };
+    if UNCHANGED_ENTRIES.with(|cell| entries_unchanged(cell.borrow().as_deref())) {
+        return;
+    }
     if environment_matches_baseline(baseline) {
+        remember_entries();
         return;
     }
     for (name, value) in std::env::vars_os() {
@@ -131,6 +175,32 @@ pub(crate) fn restore_baseline() {
 mod tests {
     use super::*;
 
+    /// A first request that removes every variable, before any request left the environment alone,
+    /// gets all of them back. Runs in its own process: emptying this one would break other tests.
+    #[test]
+    fn restore_brings_back_an_emptied_environment() {
+        const CHILD: &str = "ELEPHC_WEB_ENV_EMPTIED_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "request_env::tests::restore_brings_back_an_emptied_environment"])
+                .env(CHILD, "1")
+                .status()
+                .expect("spawn the child test");
+            assert!(status.success());
+            return;
+        }
+        capture_baseline();
+        let baseline: Vec<_> = std::env::vars_os().collect();
+        assert!(!baseline.is_empty());
+        for (name, _) in &baseline {
+            std::env::remove_var(name);
+        }
+        restore_baseline();
+        for (name, value) in &baseline {
+            assert_eq!(std::env::var_os(name).as_ref(), Some(value));
+        }
+    }
+
     /// A request's additions, changes and removals are all undone; untouched variables stay.
     #[test]
     fn restore_returns_the_environment_to_its_baseline() {
@@ -149,5 +219,14 @@ mod tests {
         assert_eq!(std::env::var("ELEPHC_WEB_ENV_CHANGED").as_deref(), Ok("before"));
         assert_eq!(std::env::var("ELEPHC_WEB_ENV_REMOVED").as_deref(), Ok("present"));
         assert!(std::env::var_os("ELEPHC_WEB_ENV_ADDED").is_none());
+
+        // A request that changes nothing is recognized from the remembered entries, and one
+        // that rewrites a value in place afterwards is still undone.
+        restore_baseline();
+        assert!(UNCHANGED_ENTRIES.with(|cell| entries_unchanged(cell.borrow().as_deref())));
+        std::env::set_var("ELEPHC_WEB_ENV_KEPT", "gone");
+        assert!(!UNCHANGED_ENTRIES.with(|cell| entries_unchanged(cell.borrow().as_deref())));
+        restore_baseline();
+        assert_eq!(std::env::var("ELEPHC_WEB_ENV_KEPT").as_deref(), Ok("kept"));
     }
 }

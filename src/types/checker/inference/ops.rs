@@ -1217,6 +1217,19 @@ impl Checker {
             _ => {}
         }
         if let Some(sig) = self.resolve_expr_callable_sig(callee, env)? {
+            // An element's signature is recorded under its array's name, so it describes the
+            // LAST closure stored there, not necessarily the one this key holds: an argument
+            // count it refuses is left to the call itself (php's `ArgumentCountError`).
+            if matches!(callee.kind, ExprKind::ArrayAccess { .. })
+                && !accepts_positional_count(&sig, args)
+            {
+                self.require_valid_unresolved_call_argument_order(args, "callable expression")?;
+                self.record_unresolved_callee_argument_aliases(args);
+                for arg in args {
+                    self.infer_descriptor_call_arg_type(arg, env)?;
+                }
+                return Ok(PhpType::Mixed);
+            }
             let descriptor_dispatch = self.expr_callable_requires_descriptor_binder(callee);
             let ret_ty = if descriptor_dispatch {
                 self.check_known_callable_call_allowing_by_ref_spread(
@@ -2208,4 +2221,13 @@ fn literal_int_division_type(left: &Expr, right: &Expr) -> Option<PhpType> {
         Some(0) => PhpType::Int,
         _ => PhpType::Float,
     })
+}
+
+/// Returns whether plain positional `args` fit `sig`'s arity; spreads and named arguments are
+/// decided by the argument planner and count as fitting.
+fn accepts_positional_count(sig: &FunctionSig, args: &[Expr]) -> bool {
+    args.iter()
+        .any(|arg| matches!(arg.kind, ExprKind::Spread(_) | ExprKind::NamedArg { .. }))
+        || (args.len() >= crate::types::call_args::required_param_count(sig)
+            && (sig.variadic.is_some() || args.len() <= sig.params.len()))
 }

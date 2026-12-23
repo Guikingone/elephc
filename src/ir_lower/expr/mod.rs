@@ -44,6 +44,7 @@ pub(crate) mod declared_callables;
 mod scalar_literals;
 mod element_values;
 pub(crate) use element_values::{container_element_type, project_element_value};
+mod literal_in_array;
 mod local_values;
 pub(crate) use local_values::lower_local_value;
 mod numeric_binary;

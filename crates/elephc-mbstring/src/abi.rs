@@ -108,7 +108,14 @@ pub extern "C" fn elephc_mbstring_reset_v1() {
         // A request that wrote neither the mbstring settings nor the mbregex session still holds
         // the initial state: rebuilding both (a clone of the whole INI table) is the cost this skips.
         let request_dirty = REQUEST.with(|state| state.take_dirty());
-        if request_dirty { REQUEST.with(|state| state.reset_to(ini::initial_state())); }
+        // Output alone writes the response progress; that is rebuilt without touching the settings.
+        let response_dirty = REQUEST.with(|state| state.take_part_dirty());
+        if request_dirty {
+            REQUEST.with(|state| state.reset_to(ini::initial_state()));
+        } else if response_dirty {
+            REQUEST.with(|state| state.borrow_part_mut().reset_response());
+            REQUEST.with(|state| state.take_part_dirty());
+        }
         REGEX.with(|regex| {
             if !request_dirty && !regex.take_dirty() { return; }
             regex.configure_encoding(ini::initial_state().ini_regex_encoding());
