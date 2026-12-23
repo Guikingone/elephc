@@ -665,7 +665,7 @@ fn globals_key_exists_operand(tokens: &[SpannedToken], pos: usize, span: Span) -
     let Some(Token::StringLiteral(key)) = token(3) else {
         return None;
     };
-    if !crate::syntax::globals_array::is_php_variable_name(key) {
+    if !crate::syntax::globals_array::is_aliasable_key(key) {
         return None;
     }
     let written = crate::syntax::globals_array::written_call(key, span);

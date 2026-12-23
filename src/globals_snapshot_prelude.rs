@@ -61,11 +61,13 @@ pub(crate) fn needed_by(program: &Program) -> bool {
 fn global_names(program: &Program) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut add = |name: &str| {
+        // A statement spells `$GLOBALS['x'] = ...` with the alias name: the global is `x`.
+        let name = crate::globals_array::alias_target(name).unwrap_or(name);
         if name != "this"
             && name != "GLOBALS"
             && !crate::superglobals::is_superglobal(name)
             && !name.starts_with(crate::globals_dynamic::TEMP_PREFIX)
-            && crate::globals_array::is_php_variable_name(name)
+            && crate::globals_array::is_aliasable_key(name)
         {
             names.insert(name.to_string());
         }

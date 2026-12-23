@@ -360,7 +360,9 @@ pub(super) fn guard_mixed_string_builtin_args(
     args: &[Expr],
     span: Span,
 ) {
-    if span.line == 0
+    // A strict file judges the lowered operands instead (`guard_strict_string_operands`).
+    if ctx.php_strict_types
+        || span.line == 0
         || args.is_empty()
         || crate::types::call_args::has_named_args(args)
         || args.iter().any(is_spread_arg)
@@ -397,13 +399,11 @@ pub(super) fn guard_mixed_string_builtin_args(
 /// stringable object converts and any other raises php's `TypeError` naming its own class. Only
 /// repeatable-read arguments are rewritten, so reading one again changes nothing. Returns the
 /// lowered call when an argument was rewritten, `None` otherwise.
-///
-/// Under `declare(strict_types=1)` php accepts no object at all for a `string` parameter, not even
-/// a stringable one: the `TypeError` is thrown here and the call lowers into an unreachable block.
 pub(super) fn lower_object_string_arg(
     ctx: &mut LoweringContext<'_, '_>, name: &Name, args: &[Expr], expr: &Expr,
 ) -> Option<LoweredValue> {
-    if expr.span.line == 0 || args.is_empty() || crate::types::call_args::has_named_args(args)
+    // A strict file converts no object; `guard_strict_string_operands` refuses it.
+    if ctx.php_strict_types || expr.span.line == 0 || args.is_empty() || crate::types::call_args::has_named_args(args)
         || args.iter().any(is_spread_arg)
     {
         return None;
@@ -427,13 +427,6 @@ pub(super) fn lower_object_string_arg(
             ref_place_args::static_place_type(ctx, arg).map(|ty| ty.codegen_repr())
         else { continue };
         let class_name = class_name.trim_start_matches('\\');
-        if ctx.php_strict_types {
-            let exception = super::lower_expr(ctx, &object_string_type_error(arg, def.name, index, param.name));
-            ctx.builder.terminate(Terminator::Throw { value: exception.value });
-            let after = ctx.builder.create_named_block("string.arg.object.unreachable", Vec::new());
-            ctx.builder.position_at_end(after);
-            return None;
-        }
         // `object` (empty name) and a class that is itself stringable keep the direct conversion.
         let stringable = class_name.is_empty() || ctx.classes.get(class_name).is_some_and(|info| {
             info.methods.contains_key(&php_symbol_key("__toString"))
@@ -793,8 +786,10 @@ pub(super) fn lower_builtin_call_args(
     let normalized =
         declared_callable_callbacks_as_descriptors(ctx, sig, args, &callback_positions);
     let args = normalized.as_deref().unwrap_or(args);
-    let operands = borrowed_string_args::try_lower(ctx, name, sig, args)
-        .unwrap_or_else(|| lower_planned_builtin_call_args(ctx, name, sig, args));
+    let operands = lower_strict_string_args(ctx, name, sig, args).unwrap_or_else(|| {
+        borrowed_string_args::try_lower(ctx, name, sig, args)
+            .unwrap_or_else(|| lower_planned_builtin_call_args(ctx, name, sig, args))
+    });
     let canonical = php_symbol_key(name.trim_start_matches('\\'));
     let operands = preg_match_args::normalize_operands(ctx, &canonical, args, operands);
     let def = crate::builtins::registry::lookup(&canonical);
@@ -826,6 +821,70 @@ pub(super) fn lower_builtin_call_args(
     let span = ctx.call_site_span.unwrap_or_else(|| args.first().map_or_else(Span::dummy, |arg| arg.span));
     super::int_keyed_hash_adapters::adapt_operands(ctx, &canonical, &mut operands, span);
     normalize_invokable_object_callbacks(ctx, sig, args, operands)
+}
+
+/// Lowers a strict file's builtin call that hands a `string` parameter something not known to be
+/// a string: the slot is bound without conversion, the evaluated values are judged by
+/// `guard_strict_string_operands`, and only then converted. Returns `None` (nothing emitted) for
+/// every other call.
+fn lower_strict_string_args(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    sig: Option<&FunctionSig>,
+    args: &[Expr],
+) -> Option<Vec<crate::ir::ValueId>> {
+    let span = ctx.call_site_span.or_else(|| args.first().map(|arg| arg.span))?;
+    if !ctx.php_strict_types || !span.is_from_source() || args.iter().any(is_spread_arg) {
+        return None;
+    }
+    let sig = sig?;
+    let def = crate::builtins::registry::lookup(&php_symbol_key(name.trim_start_matches('\\')))?;
+    let takes_array = super::string_parameter_takes_array(def.name);
+    let mut slots: Vec<usize> = def.spec.params.iter().zip(&sig.params).enumerate()
+        .filter(|(index, (param, (_, ty)))| {
+            !param.by_ref && matches!(param.ty, elephc_builtin_contract::TypeSpec::Str)
+                && *ty == PhpType::Str && !sig.ref_params.get(*index).copied().unwrap_or(false)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let mut unproven = false;
+    for (position, arg) in args.iter().enumerate() {
+        let (slot, value) = match &arg.kind {
+            ExprKind::NamedArg { name, value } => (
+                sig.params.iter().position(|(parameter, _)| parameter == name),
+                value.as_ref(),
+            ),
+            _ => (Some(position), arg),
+        };
+        let Some(slot) = slot.filter(|slot| slots.contains(slot)) else { continue };
+        match super::merge_temps::materialized_expr_type_for_merge(ctx, value).codegen_repr() {
+            PhpType::Str => {}
+            // An array subject or search list keeps its own lowering.
+            PhpType::Array(_) | PhpType::AssocArray { .. } if takes_array => {
+                slots.retain(|kept| *kept != slot);
+            }
+            _ => unproven = true,
+        }
+    }
+    if !unproven {
+        return None;
+    }
+    let mut storage = sig.clone();
+    for slot in &slots {
+        storage.params[*slot].1 = PhpType::Mixed;
+    }
+    let mut operands = lower_planned_builtin_call_args(ctx, name, Some(&storage), args);
+    super::guard_strict_string_operands(ctx, def, &operands, span);
+    for slot in slots {
+        let Some(&value) = operands.get(slot) else { continue };
+        if ctx.builder.value_php_type(value).codegen_repr() == PhpType::Str {
+            continue;
+        }
+        let lowered = LoweredValue { value, ir_type: ctx.builder.value_type(value) };
+        let converted = super::coerce_to_string_at_span(ctx, lowered, Some(span));
+        operands[slot] = super::call_operand_owners::root_evaluated_call_argument(ctx, converted, span).value;
+    }
+    Some(operands)
 }
 
 /// Turns an invokable-object callback operand (`array_map($this->doubler, ...)`, `usort($a, new

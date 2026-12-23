@@ -242,6 +242,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     if web_application && !ini_overrides.iter().any(|(name, _)| name == "html_errors") {
         ini_overrides.push(("html_errors".to_string(), "1".to_string()));
     }
+    // php refuses an unknown `date.timezone` at startup and keeps UTC.
+    let last_timezone = ini_overrides.iter().rev().find(|(name, _)| name == "date.timezone");
+    if let Some((_, value)) = last_timezone {
+        if crate::types::checker::canonical_timezone_id(value).is_none() {
+            eprintln!("Warning: PHP Startup: Invalid date.timezone value '{value}', using 'UTC' instead");
+            ini_overrides.retain(|(name, _)| name != "date.timezone");
+        }
+    }
     codegen::set_ini_overrides(ini_overrides.clone());
     crate::superglobals::set_compiling_for_web(web);
     // The SAPI also reaches the LEXER: php's CLI removes a leading `#!` line from every file it
@@ -302,6 +310,15 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
                  give the build its own directory with --output-dir DIR",
                 produced.display()
             );
+            process::exit(1);
+        }
+    }
+    // A build that links needs a current native lock. A lock the manifest or this compiler
+    // already contradicts would only be refused at link time, after the whole compilation.
+    if !check_only && !emit_ir && !emit_asm && !entry.is_virtual() {
+        if let Err(error) = crate::native_deps::check_project_lock(Path::new(filename), target) {
+            crate::progress::clear();
+            eprintln!("{error}");
             process::exit(1);
         }
     }
@@ -2534,6 +2551,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         return;
     }
 
+    // Names an activation event declares, read before the optimizer can cut an unreachable one.
+    let mut declared_activations = crate::conditional_classes::activation_names(&ast);
     crate::progress::phase("opt-prop");
     let phase_started = Instant::now();
     // A call that binds a `mixed`/union argument to a declared scalar parameter can throw
@@ -2913,6 +2932,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
     };
     ir_module.web_application = web_application;
+    ir_module.declared_activations = std::mem::take(&mut declared_activations);
     crate::phpext::class_helpers::lower(&mut ir_module, &exported_classes);
     ir_module.declared_class_source_files =
         std::mem::take(&mut entry_included_sources.class_likes);

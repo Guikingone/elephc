@@ -474,6 +474,86 @@ try { echo d(new Sub), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n
     );
 }
 
+/// A strict file refuses every non-string for a builtin `string` parameter, whether it arrives as
+/// a `mixed` variable, a call result, a `new` expression or a named argument (php -n output).
+#[test]
+fn test_strict_types_refuses_non_string_values_and_results() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+declare(strict_types=1);
+class S { public function __toString(): string { return "hello"; } }
+function make(): S { return new S; }
+function mix(int $i): mixed { return [new S, 5, 1.5, true, null, "abc", ['x']][$i]; }
+function t(Closure $c): void { try { var_dump($c()); } catch (TypeError $e) { echo $e->getMessage(), "\n"; } }
+t(fn() => strlen(new S));
+t(fn() => strlen(make()));
+for ($i = 0; $i < 7; $i++) {
+    $v = mix($i);
+    t(fn() => strlen($v));
+    t(fn() => strlen(mix($i)));
+    t(fn() => strtoupper(mix($i)));
+    if ($i < 6) { t(fn() => str_replace("a", "b", mix($i))); }
+    t(fn() => str_pad(mix($i), 6, "-"));
+}
+$x = mix(0);
+try { echo strlen($x); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+try { echo ucfirst(string: mix(1)); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+echo "\n";
+t(fn() => htmlspecialchars(mix(5), ENT_QUOTES, mix(4)));
+t(fn() => preg_quote(mix(5), mix(4)));
+t(fn() => preg_quote(mix(5), mix(1)));
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        r#"strlen(): Argument #1 ($string) must be of type string, S given
+strlen(): Argument #1 ($string) must be of type string, S given
+strlen(): Argument #1 ($string) must be of type string, S given
+strlen(): Argument #1 ($string) must be of type string, S given
+strtoupper(): Argument #1 ($string) must be of type string, S given
+str_replace(): Argument #3 ($subject) must be of type array|string, S given
+str_pad(): Argument #1 ($string) must be of type string, S given
+strlen(): Argument #1 ($string) must be of type string, int given
+strlen(): Argument #1 ($string) must be of type string, int given
+strtoupper(): Argument #1 ($string) must be of type string, int given
+str_replace(): Argument #3 ($subject) must be of type array|string, int given
+str_pad(): Argument #1 ($string) must be of type string, int given
+strlen(): Argument #1 ($string) must be of type string, float given
+strlen(): Argument #1 ($string) must be of type string, float given
+strtoupper(): Argument #1 ($string) must be of type string, float given
+str_replace(): Argument #3 ($subject) must be of type array|string, float given
+str_pad(): Argument #1 ($string) must be of type string, float given
+strlen(): Argument #1 ($string) must be of type string, true given
+strlen(): Argument #1 ($string) must be of type string, true given
+strtoupper(): Argument #1 ($string) must be of type string, true given
+str_replace(): Argument #3 ($subject) must be of type array|string, true given
+str_pad(): Argument #1 ($string) must be of type string, true given
+strlen(): Argument #1 ($string) must be of type string, null given
+strlen(): Argument #1 ($string) must be of type string, null given
+strtoupper(): Argument #1 ($string) must be of type string, null given
+str_replace(): Argument #3 ($subject) must be of type array|string, null given
+str_pad(): Argument #1 ($string) must be of type string, null given
+int(3)
+int(3)
+string(3) "ABC"
+string(3) "bbc"
+string(6) "abc---"
+strlen(): Argument #1 ($string) must be of type string, array given
+strlen(): Argument #1 ($string) must be of type string, array given
+strtoupper(): Argument #1 ($string) must be of type string, array given
+str_pad(): Argument #1 ($string) must be of type string, array given
+strlen(): Argument #1 ($string) must be of type string, S given
+ucfirst(): Argument #1 ($string) must be of type string, int given
+
+string(3) "abc"
+string(3) "abc"
+preg_quote(): Argument #2 ($delimiter) must be of type ?string, int given
+"#,
+    );
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
 /// Method and static-method results, and an object without a string conversion, reaching a builtin
 /// `string` parameter follow php: null deprecation, array `TypeError`, object `TypeError` (not a
 /// compile error), while a `Stringable` object still converts (php -n output, clean heap).

@@ -124,7 +124,7 @@ pub(super) fn datetime_get_offset() -> ClassMethod {
             Stmt::assign("__saved", call("date_default_timezone_get", Vec::new())),
             // date_default_timezone_set($this->timezone_name);
             expr_stmt(call(
-                "date_default_timezone_set",
+                "__elephc_date_default_timezone_set",
                 vec![e_self_call(
                     "__elephc_display_timezone",
                     vec![
@@ -139,7 +139,7 @@ pub(super) fn datetime_get_offset() -> ClassMethod {
                 call("intval", vec![call("date", vec![z_spec, this_property("timestamp")])]),
             ),
             // date_default_timezone_set($__saved);  (restore the previous default)
-            expr_stmt(call("date_default_timezone_set", vec![var("__saved")])),
+            expr_stmt(call("__elephc_date_default_timezone_set", vec![var("__saved")])),
             return_expr(var("__off")),
         ],
     )

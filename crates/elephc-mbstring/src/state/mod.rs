@@ -90,6 +90,9 @@ impl Default for State {
 }
 
 impl State {
+    /// Clears response progress (sent flag, origin, explicit MIME type), keeping the startup defaults.
+    pub(crate) fn reset_response(&mut self) { self.response = self.response.startup_reset(); }
+
     /// Returns the current language without altering auto expansion or active detection order.
     pub fn language(&self) -> Language { self.language }
 

@@ -119,3 +119,51 @@ boom($argv[1], $argv[1] === 'count' ? new Target : 5);
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Errors raised by code that has no file of its own (a prelude class body, a runtime helper)
+/// name the included file and line of the statement that reached it: a `DateTimeZone` and a
+/// `DateTime` constructor, `mb_strlen()`, `json_decode()` with `JSON_THROW_ON_ERROR` and
+/// `random_int()`. A raise in the entry file afterwards names the entry file again.
+#[test]
+fn test_errors_raised_by_library_code_name_the_calling_included_file() {
+    let out = compile_cli_files_and_run(
+        &[
+            (
+                "lib/raise.php",
+                r#"<?php
+function raise(string $kind, string $arg): void {
+    switch ($kind) {
+        case 'zone': new DateTimeZone($arg); break;
+        case 'date': new DateTime($arg); break;
+        case 'mb': mb_strlen("a", $arg); break;
+        case 'json': json_decode($arg, false, 512, JSON_THROW_ON_ERROR); break;
+        case 'random': random_int(5, strlen($arg)); break;
+    }
+}
+"#,
+            ),
+            (
+                "main.php",
+                r#"<?php
+require __DIR__ . '/lib/raise.php';
+function show(string $kind, Throwable $e): void {
+    echo $kind, ': ', get_class($e), '|', basename($e->getFile()), ':', $e->getLine(), "\n";
+}
+foreach (['zone' => 'no/zone', 'date' => 'nonsense here', 'mb' => 'bogus', 'json' => '{', 'random' => 'x'] as $kind => $arg) {
+    try { raise($kind, $arg); echo "$kind: none\n"; }
+    catch (Throwable $e) { show($kind, $e); }
+}
+try { new DateTimeZone('no/zone'); }
+catch (Throwable $e) { show('entry', $e); }
+"#,
+            ),
+        ],
+        "main.php",
+    );
+    assert_eq!(
+        out,
+        "zone: DateInvalidTimeZoneException|raise.php:4\ndate: DateMalformedStringException|raise.php:5\n\
+         mb: ValueError|raise.php:6\njson: JsonException|raise.php:7\nrandom: ValueError|raise.php:8\n\
+         entry: DateInvalidTimeZoneException|main.php:10\n"
+    );
+}

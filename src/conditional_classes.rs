@@ -340,6 +340,19 @@ impl Hoister {
     }
 }
 
+/// The (kind, lookup key) of every activation event in `program`.
+pub(crate) fn activation_names(
+    program: &[Stmt],
+) -> crate::fast_hash::FastSet<(crate::parser::ast::ClassLikeKind, String)> {
+    let mut names = crate::fast_hash::FastSet::default();
+    crate::parser::ast::visit::walk_stmts(program, &mut |statement| {
+        if let StmtKind::ClassLikeActivate { name, kind, .. } = &statement.kind {
+            names.insert((*kind, php_symbol_key(name.trim_start_matches('\\'))));
+        }
+    });
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

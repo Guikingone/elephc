@@ -434,11 +434,11 @@ pub(super) fn datetime_zone_get_offset() -> ClassMethod {
             // $__saved = date_default_timezone_get();
             Stmt::assign("__saved", call("date_default_timezone_get", Vec::new())),
             // date_default_timezone_set($__name);
-            expr_stmt(call("date_default_timezone_set", vec![var("__name")])),
+            expr_stmt(call("__elephc_date_default_timezone_set", vec![var("__name")])),
             // $__off = intval(date("Z", $datetime->getTimestamp()));
             Stmt::assign("__off", call("intval", vec![call("date", vec![z_spec, dt_ts])])),
             // date_default_timezone_set($__saved);  (restore the previous default)
-            expr_stmt(call("date_default_timezone_set", vec![var("__saved")])),
+            expr_stmt(call("__elephc_date_default_timezone_set", vec![var("__saved")])),
             return_expr(var("__off")),
         ],
     )

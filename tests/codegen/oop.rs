@@ -26,6 +26,8 @@ mod lexical_property_defaults;
 #[path = "oop/nested_default_review.rs"]
 mod nested_default_review;
 mod nested_default_grok_scope;
+#[path = "oop/mixed_receiver_defaults.rs"]
+mod mixed_receiver_defaults;
 mod nested_default_review_boundaries;
 mod nested_default_compound_review;
 mod nested_default_numeric_review;

@@ -61,3 +61,29 @@ fn rewrite_needs_the_injected_declarations() {
     let before = format!("{:?}", program.len());
     assert_eq!(format!("{:?}", intercept_calls(program, &HandlerSpec::parse("X::run")).expect("intercepts").len()), before);
 }
+
+/// Counts the statements of `handle()` that build `$_ENV` by a binary operation (a fresh array per
+/// request): the boot template must be assigned as it stands, sharing one array copy-on-write.
+#[test]
+fn handle_assigns_the_boot_env_template_without_rebuilding_it() {
+    let program = declarations(true, &HandlerSpec::parse("Runner::run"));
+    let (mut assignments, mut rebuilt) = (0, 0);
+    walk_nodes(&program, &mut |node| {
+        if let Node::Stmt(Stmt { kind: StmtKind::ClassDecl { methods, .. }, .. }) = node {
+            for method in methods.iter().filter(|method| method.name == "handle") {
+                walk_nodes(&method.body, &mut |node| {
+                    if let Node::Stmt(Stmt { kind: StmtKind::Assign { name, value }, .. }) = node {
+                        if name == "_ENV" {
+                            assignments += 1;
+                            rebuilt += usize::from(matches!(
+                                value.kind,
+                                crate::parser::ast::ExprKind::BinaryOp { .. }
+                            ));
+                        }
+                    }
+                });
+            }
+        }
+    });
+    assert_eq!((assignments, rebuilt), (1, 0));
+}

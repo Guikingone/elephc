@@ -18,6 +18,8 @@ mod magic_methods;
 mod reflection;
 mod timezone_ids;
 
+pub(crate) use timezone_ids::{canonical_timezone_id, timezone_id_table};
+
 /// Metadata for a builtin PHP interface declaration.
 ///
 /// `name` is the fully-qualified interface name. `extends` lists parent interfaces.

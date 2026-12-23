@@ -279,6 +279,9 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
         return value;
     }
     super::late_bound_call::guard_runtime_function_binding(ctx, name.as_str(), expr);
+    if let Some(value) = super::literal_in_array::lower_literal_in_array(ctx, name, args, expr) {
+        return value;
+    }
     // `define(...["X", 7])` is `define("X", 7)` after php's compile-time unpack expansion.
     if php_symbol_key(name.as_str().trim_start_matches('\\')) == "define" {
         if let Some(plain) = crate::builtins::literal_define_arguments(args) {

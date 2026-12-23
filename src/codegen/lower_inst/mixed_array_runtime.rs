@@ -30,6 +30,57 @@ pub(super) fn lower_binary_runtime_call(ctx: &mut FunctionContext<'_>, inst: &In
     }
 }
 
+/// Lowers a path read: materializes every key as a normalized pair on the stack, then calls
+/// `__rt_mixed_path_get`, which answers an owned cell or a null pointer.
+pub(super) fn lower_mixed_path_get(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    let receiver = expect_operand(inst, 0)?;
+    let count = inst.operands.len() - 1;
+    abi::emit_reserve_temporary_stack(ctx.emitter, count * 16);
+    for index in 0..count {
+        let key = expect_operand(inst, index + 1)?;
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                hashes::materialize_hash_key_aarch64(ctx, key)?;
+                abi::emit_store_to_sp(ctx.emitter, "x1", index * 16);
+                abi::emit_store_to_sp(ctx.emitter, "x2", index * 16 + 8);
+            }
+            Arch::X86_64 => {
+                hashes::materialize_hash_key_x86_64(ctx, key)?;
+                abi::emit_store_to_sp(ctx.emitter, "rsi", index * 16);
+                abi::emit_store_to_sp(ctx.emitter, "rdx", index * 16 + 8);
+            }
+        }
+    }
+    let first = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    let pairs = abi::int_arg_reg_name(ctx.emitter.target, 1);
+    let length = abi::int_arg_reg_name(ctx.emitter.target, 2);
+    ctx.load_value_to_reg(receiver, first)?;
+    abi::emit_temporary_stack_address(ctx.emitter, pairs, 0);
+    abi::emit_load_int_immediate(ctx.emitter, length, count as i64);
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_path_get");
+    abi::emit_release_temporary_stack(ctx.emitter, count * 16);
+    store_if_result(ctx, inst)
+}
+
+/// Lowers the test for a path read's null pointer.
+pub(super) fn lower_mixed_path_hit(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    let value = expect_operand(inst, 0)?;
+    ctx.load_value_to_result(value)?;
+    let result = abi::int_result_reg(ctx.emitter);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cmp {result}, #0"));              // did the walk answer a cell?
+            ctx.emitter.instruction(&format!("cset {result}, ne"));             // 1 for a cell, 0 for the null pointer
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {result}, {result}"));       // did the walk answer a cell?
+            ctx.emitter.instruction("setne al");                                // 1 for a cell, 0 for the null pointer
+            ctx.emitter.instruction("movzx eax, al");                           // widen the flag to the integer result
+        }
+    }
+    store_if_result(ctx, inst)
+}
+
 /// Lowers `$mixed[$key]` through the shared boxed Mixed array/hash/stdClass reader.
 pub(super) fn lower_mixed_array_runtime_get(
     ctx: &mut FunctionContext<'_>,

@@ -344,6 +344,7 @@ arrays::emit_hash_sort_require_scalars(emitter);
     objects::emit_magic_set_guard(emitter);
     objects::emit_mixed_cell_autovivify_array(emitter);
     objects::emit_mixed_array_get(emitter);
+    objects::emit_mixed_path_get(emitter);
     objects::emit_throw_object_not_array(emitter);
     objects::emit_throw_buffer_as_value(emitter);
     objects::emit_mixed_object_offset_unset(emitter);
