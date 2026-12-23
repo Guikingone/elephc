@@ -134,6 +134,33 @@ fn fresh_mixed_transfer_rejects_acquired_source() {
     assert!(!transfer(&mut function));
 }
 
+/// A non-numeric owned temporary dying at its copy becomes a runtime-checked take, once, and
+/// only when its release directly follows.
+#[test]
+fn fresh_mixed_transfer_takes_owned_temporaries() {
+    for gap in [false, true] {
+        let mut function = Function::new("take".to_string(), IrType::Heap(IrHeapKind::Mixed), PhpType::Mixed);
+        let mut builder = Builder::new(&mut function);
+        let entry = builder.create_named_block("entry", vec![]);
+        builder.set_entry(entry);
+        builder.position_at_end(entry);
+        let number = builder.emit_const_i64(7);
+        let source = boxed(&mut builder, Op::MixedBox, vec![number], Ownership::Owned);
+        let copy = boxed(&mut builder, Op::MixedClone, vec![source], Ownership::Owned);
+        if gap {
+            builder.emit(Op::EchoValue, vec![number], None, IrType::Void, PhpType::Void, Ownership::NonHeap);
+        }
+        release(&mut builder, source);
+        builder.terminate(Terminator::Return { value: Some(copy) });
+        assert_eq!(transfer(&mut function), !gap);
+        let clone = &function.instructions[2];
+        assert_eq!(clone.op, Op::MixedClone);
+        assert_eq!(clone.immediate, (!gap).then_some(Immediate::Bool(true)));
+        assert!(validate_function(&function).is_ok());
+        assert!(!transfer(&mut function));
+    }
+}
+
 /// Removing a clone must not make an implicit integer sink change overflow handling.
 #[test]
 fn fresh_mixed_transfer_runs_after_integer_sinks() {

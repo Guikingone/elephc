@@ -6771,6 +6771,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                     | Op::ResourceToStr
                     | Op::MixedBox
                     | Op::MixedClone
+                    | Op::MixedPathGet
                     | Op::LoadRefCellValue
                     | Op::ArrayToMixed
                     | Op::ArrayToPointerWords
