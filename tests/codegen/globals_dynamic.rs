@@ -245,3 +245,29 @@ echo mix(["5", "6"]), "\n";
 
     assert_eq!(out, "7 4.5 12x f\n15\nTypeError\n11\n");
 }
+
+/// Verifies a variadic declared with a nullable scalar or a scalar union converts each collected
+/// argument, and that a refused one is named by its position without a parameter name.
+#[test]
+fn test_nullable_and_union_variadics_coerce_and_number_each_argument() {
+    let out = compile_and_run(
+        r#"<?php
+function ni(?int ...$x) { return json_encode($x); }
+function un(int|string ...$x) { return json_encode($x); }
+function ub(int|false ...$x) { return json_encode($x); }
+function one(int $a, int ...$x) { return $a . json_encode($x); }
+echo ni("3", null, 4.0), un("3", 4, 2.0, true), ub("3", false), one("1", "2", 3), "\n";
+try { ni(1, 2, "x"); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
+try { one(1, 2, "x"); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
+try { ub(1, ...[[]]); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
+"#,
+    );
+
+    assert_eq!(
+        out,
+        "[3,null,4][\"3\",4,2,1][3,false]1[2,3]\n\
+         ni(): Argument #3 must be of type ?int, string given\n\
+         one(): Argument #3 must be of type int, string given\n\
+         ub(): Argument #2 must be of type int|false, array given\n"
+    );
+}

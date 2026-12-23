@@ -215,6 +215,13 @@ pub(crate) fn param_decl_site(callee: &str, index: usize) -> Option<Span> {
     })
 }
 
+/// Returns where the last parameter of `callee` is declared, if known.
+fn last_param_decl_site(callee: &str) -> Option<Span> {
+    PARAM_DECL_LINES.with(|slot| {
+        slot.borrow().get(&crate::names::php_symbol_key(callee)).and_then(|sites| sites.last().copied())
+    })
+}
+
 /// Spells the callee of a parameter `TypeError`: an anonymous class's method is named by the
 /// class alone (`class@anonymous`, `Parent@anonymous`), as PHP prints it, because the NUL in
 /// the class's runtime name ends the string before `::method`.
@@ -253,6 +260,16 @@ pub(super) fn method_guard_description(
         .and_then(|info| info.method_decls.iter().find(|decl| crate::names::php_symbol_key(&decl.name) == key))
         .map_or(method, |decl| decl.name.as_str());
     format!("{declaring}::{spelled}")
+}
+
+/// Returns how a refusal names an argument: `Argument #2 ($name)`, or `Argument #2` for one a
+/// variadic collects, which has no name.
+pub(super) fn argument_designation(position: usize, name: &str) -> String {
+    if name.is_empty() {
+        format!("Argument #{position}")
+    } else {
+        format!("Argument #{position} (${name})")
+    }
 }
 
 /// Where the decision to guard one operand comes from.
@@ -476,9 +493,9 @@ pub(super) fn guard_scalar_param(
     // `strict_types=1`) has no such suffix.
     let line = ctx.call_site_span.map_or(span.line, |call| call.line);
     let prefix = format!(
-        "{}(): Argument #{argument} (${}) must be of type {}, ",
+        "{}(): {} must be of type {}, ",
         guard_callee_label(ctx, &callable),
-        sig.params[index].0,
+        argument_designation(argument, &sig.params[index].0),
         crate::types::diagnostic_names::php_type_name(&declared),
     );
     let suffix = if is_internal_uri_callee(&callable) || is_internal_class_callee(ctx, &callable) {
@@ -489,6 +506,10 @@ pub(super) fn guard_scalar_param(
     // The instruction's span is the site its diagnostics report: an `int` binding's precision
     // deprecation names the parameter's declaration file and line, as in PHP.
     let diagnostic_span = match declared {
+        // A collected argument has no name; the variadic that declares it is the last parameter.
+        PhpType::Int if sig.params[index].0.is_empty() => {
+            last_param_decl_site(&callable).unwrap_or(span)
+        }
         PhpType::Int => param_decl_site(&callable, index).unwrap_or(span),
         _ => span,
     };

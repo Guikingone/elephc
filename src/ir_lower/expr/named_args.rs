@@ -613,6 +613,8 @@ fn lower_planned_source_arg_value(
         lower_variadic_tail_source_value(
             ctx,
             sig,
+            0,
+            None,
             source.expr(),
             true,
             None,

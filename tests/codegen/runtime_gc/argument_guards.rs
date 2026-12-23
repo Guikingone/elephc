@@ -190,3 +190,25 @@ try {
         output.stderr
     );
 }
+
+/// Verifies an element a scalar variadic refuses frees the collector being filled: the
+/// `TypeError` used to unwind past it.
+#[test]
+fn test_refused_variadic_element_frees_the_collector() {
+    let output = compile_and_run_with_heap_debug(
+        r#"<?php
+function ints(int ...$x) { return array_sum($x); }
+foreach (["x", "3x", null, []] as $bad) {
+    try { echo ints(1, $bad); } catch (TypeError $e) { echo "T"; }
+}
+"#,
+    );
+
+    assert!(output.success, "{}", output.stderr);
+    assert_eq!(output.stdout, "TTTT");
+    assert!(
+        output.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "{}",
+        output.stderr
+    );
+}
