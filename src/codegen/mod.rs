@@ -1257,6 +1257,13 @@ echo twice(3), "\n";
             "freed pages are returned to the system once the module is released"
         );
         assert_eq!(MODULES_RELEASED_EARLY.with(|count| count.get()), before + 2, "an owned module goes once");
-        assert_eq!(reference, released, "releasing the module does not change the assembly");
+        if reference != released {
+            let at = reference.lines().zip(released.lines()).take_while(|(a, b)| a == b).count();
+            let near = |asm: &str| asm.lines().skip(at.saturating_sub(8)).take(16).collect::<Vec<_>>().join("\n");
+            panic!(
+                "releasing the module changes the assembly from line {}:\n--- borrowed\n{}\n--- owned\n{}",
+                at + 1, near(&reference), near(&released),
+            );
+        }
     }
 }

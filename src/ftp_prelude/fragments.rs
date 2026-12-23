@@ -80,7 +80,7 @@ extern "elephc_ftp" {
 extern function elephc_stream_path_has_user_wrapper(string $path, int $path_len): int;
 extern function elephc_runtime_has_warning_handler(): int;
 
-/**
+/*
  * Owns one bridge session and the state php-src keeps beside it in ftpbuf_t.
  *
  * The session lives in its own object rather than in FTP\Connection so that it is
@@ -134,7 +134,7 @@ final class __elephc_ftp_session
 }
 
 namespace FTP {
-    /**
+    /*
      * One FTP connection. php-src gives the class no methods and no constructor:
      * objects come from ftp_connect() / ftp_ssl_connect() only, cannot be cloned or
      * serialized, and take no dynamic properties.
@@ -174,7 +174,7 @@ namespace FTP {
     }
 }
 
-/**
+/*
  * Copies $length bytes of the bridge's thread-local output buffer into a PHP string.
  * A negative length is a failed bridge call and reads as the empty string.
  */
@@ -186,7 +186,7 @@ function __elephc_ftp_out(int $length): string
     return __elephc_ptr_read_string(elephc_ftp_out_ptr(), $length);
 }
 
-/**
+/*
  * Raises every warning the bridge queued, the ones php-src raises inside ftp.c,
  * under the PHP function the program called.
  */
@@ -199,7 +199,7 @@ function __elephc_ftp_warnings(string $function): void
     }
 }
 
-/**
+/*
  * php-src's `if (*ftp->inbuf) php_error_docref(NULL, E_WARNING, "%s", ftp->inbuf)`:
  * the server's last reply text becomes the warning of a failed call.
  */
@@ -235,7 +235,7 @@ function __elephc_ftp_finish_local_transfer(mixed $stream, int $handle, string $
     }
 }
 
-/**
+/*
  * Finishes a command whose bridge status is 1 on success: replays queued warnings,
  * and on failure raises the reply text.
  */
@@ -249,7 +249,7 @@ function __elephc_ftp_result(int $handle, string $function, int $status): bool
     return false;
 }
 
-/**
+/*
  * Finishes a command that left a string of $length bytes in the output buffer, or
  * returned a negative length on failure.
  */
@@ -264,7 +264,7 @@ function __elephc_ftp_string_result(int $handle, string $function, int $length):
     return $_value;
 }
 
-/**
+/*
  * Spells a value the way zend_zval_value_name() does in an argument TypeError.
  * PHP 8.3 started naming the two boolean values instead of their type.
  */
@@ -300,7 +300,7 @@ function __elephc_ftp_type_name(mixed $value): string
     return gettype($value);
 }
 
-/**
+/*
  * Checks the $ftp argument: php-src's "O" parameter of class FTP\Connection.
  */
 function __elephc_ftp_connection(mixed $ftp, string $function): \FTP\Connection
@@ -311,7 +311,7 @@ function __elephc_ftp_connection(mixed $ftp, string $function): \FTP\Connection
     return $ftp;
 }
 
-/**
+/*
  * php-src's GET_FTPBUF: the session of an open connection.
  */
 function __elephc_ftp_live_session(mixed $ftp, string $function): \__elephc_ftp_session
@@ -324,7 +324,7 @@ function __elephc_ftp_live_session(mixed $ftp, string $function): \__elephc_ftp_
     return $_session;
 }
 
-/**
+/*
  * php-src's GET_FTPBUF, for the functions that only need the bridge handle.
  */
 function __elephc_ftp_handle(mixed $ftp, string $function): int
@@ -332,7 +332,7 @@ function __elephc_ftp_handle(mixed $ftp, string $function): int
     return __elephc_ftp_live_session($ftp, $function)->handle;
 }
 
-/**
+/*
  * php-src's "p" parameter: a path must not contain a NUL byte.
  */
 function __elephc_ftp_path(string $value, string $function, int $argument, string $name): void
@@ -342,7 +342,7 @@ function __elephc_ftp_path(string $value, string $function, int $argument, strin
     }
 }
 
-/**
+/*
  * php-src's XTYPE: the transfer mode is always reported as argument 4.
  */
 function __elephc_ftp_mode(int $mode, string $function): void
@@ -352,7 +352,7 @@ function __elephc_ftp_mode(int $mode, string $function): void
     }
 }
 
-/**
+/*
  * php-src's PHP_Z_PARAM_STREAM: the argument must be an open stream resource.
  */
 function __elephc_ftp_stream(mixed $stream, string $function, int $argument): void
@@ -365,7 +365,7 @@ function __elephc_ftp_stream(mixed $stream, string $function, int $argument): vo
     }
 }
 
-/**
+/*
  * Opens through PHP streams. Let user wrappers report their own warnings and
  * emit the outer open failure under the FTP function's name.
  */
@@ -398,7 +398,7 @@ function __elephc_ftp_open_local(string $path, string $mode, string $function): 
     return false;
 }
 
-/**
+/*
  * Collects the $count lines the bridge left in its list buffer.
  */
 function __elephc_ftp_lines(int $count): array
@@ -410,7 +410,7 @@ function __elephc_ftp_lines(int $count): array
     return $_lines;
 }
 
-/**
+/*
  * php-src's ftp_mlsd_parse_line(): one MLSD line as facts keyed by name, with the
  * pathname under "name". A malformed line warns and is skipped (false).
  */
@@ -441,7 +441,7 @@ function __elephc_ftp_mlsd_line(string $line): array|false
     return $_entry;
 }
 
-/**
+/*
  * Opens a control connection for ftp_connect() ($ssl 0) or ftp_ssl_connect() ($ssl 1).
  */
 function __elephc_ftp_open(string $function, string $hostname, int $port, int $timeout, int $ssl): mixed
@@ -460,7 +460,7 @@ function __elephc_ftp_open(string $function, string $hostname, int $port, int $t
     return \FTP\Connection::__elephc_create($_handle);
 }
 
-/**
+/*
  * Closes a connection for ftp_close() and its alias ftp_quit().
  */
 function __elephc_ftp_shutdown(mixed $ftp, string $function): bool
@@ -481,7 +481,7 @@ function __elephc_ftp_shutdown(mixed $ftp, string $function): bool
     return $_status === 1;
 }
 
-/**
+/*
  * php-src's handling of the $offset of a download into an open stream: honours
  * FTP_AUTOSEEK and FTP_AUTORESUME and returns the restart position to request.
  */
@@ -502,7 +502,7 @@ function __elephc_ftp_seek_download(int $handle, mixed $stream, int $offset): in
     return $offset;
 }
 
-/**
+/*
  * php-src's handling of the $offset of an upload: FTP_AUTORESUME asks the server for
  * the size already stored, and the input stream is moved to the restart position.
  */
@@ -527,7 +527,7 @@ function __elephc_ftp_seek_upload(int $handle, string $function, mixed $stream, 
     return $offset;
 }
 
-/**
+/*
  * Opens the local file of ftp_get() / ftp_nb_get() the way php-src does: for a
  * resumed download it tries to open the existing file for update first, and falls
  * back to creating it. Returns [stream|false, restart position].
@@ -558,7 +558,7 @@ function __elephc_ftp_open_download(int $handle, string $function, string $local
     return [__elephc_ftp_open_local($local, $_write_mode, $function), $offset];
 }
 
-/**
+/*
  * php-src's ftp_get(): downloads $remote into $stream. The bridge receives and
  * translates each chunk; the write happens here so stream wrappers and filters run,
  * and may re-enter ftp functions while the connection is marked in use.
@@ -613,7 +613,7 @@ function __elephc_ftp_download(int $handle, string $function, mixed $stream, str
     }
 }
 
-/**
+/*
  * php-src's ftp_send_stream_to_data_socket(): reads $stream and sends it on the data
  * connection. ASCII mode turns each LF into CR LF and, like php-src's line reader,
  * keeps reading until a 4096-byte buffer is full or the stream ends. With $once it
@@ -666,7 +666,7 @@ function __elephc_ftp_send_stream(int $handle, mixed $stream, int $mode, bool $o
     return true;
 }
 
-/**
+/*
  * php-src's ftp_put() and ftp_append(): uploads $stream to $remote.
  */
 function __elephc_ftp_upload(int $handle, string $function, bool $append, mixed $stream, string $remote, int $mode, int $offset): bool
@@ -694,7 +694,7 @@ function __elephc_ftp_upload(int $handle, string $function, bool $append, mixed 
     return $_status === 1;
 }
 
-/**
+/*
  * php-src's ftp_nb_continue_read(): one step of a non-blocking download.
  */
 function __elephc_ftp_nb_read(\__elephc_ftp_session $session, string $function): int
@@ -741,7 +741,7 @@ function __elephc_ftp_nb_read(\__elephc_ftp_session $session, string $function):
     return $_status;
 }
 
-/**
+/*
  * php-src's ftp_nb_get(): starts a non-blocking download and runs its first step.
  */
 function __elephc_ftp_nb_download(\__elephc_ftp_session $session, string $function, mixed $stream, string $remote, int $mode, int $offset): int
@@ -755,7 +755,7 @@ function __elephc_ftp_nb_download(\__elephc_ftp_session $session, string $functi
     return __elephc_ftp_nb_read($session, $function);
 }
 
-/**
+/*
  * php-src's ftp_nb_continue_write(): one step of a non-blocking upload.
  */
 function __elephc_ftp_nb_write(\__elephc_ftp_session $session, string $function): int
@@ -786,7 +786,7 @@ function __elephc_ftp_nb_write(\__elephc_ftp_session $session, string $function)
     return $_status;
 }
 
-/**
+/*
  * php-src's ftp_nb_put(): starts a non-blocking upload and runs its first step.
  */
 function __elephc_ftp_nb_upload(\__elephc_ftp_session $session, string $function, mixed $stream, string $remote, int $mode, int $offset): int
@@ -800,7 +800,7 @@ function __elephc_ftp_nb_upload(\__elephc_ftp_session $session, string $function
     return __elephc_ftp_nb_write($session, $function);
 }
 
-/**
+/*
  * The guard of the four ftp_nb_* starters against a transfer already running on the
  * connection. PHP 8.6 turned the warning into an Error.
  */
@@ -826,37 +826,37 @@ function ftp_ssl_connect(string $hostname, int $port = 21, int $timeout = 90): m
     return __elephc_ftp_open("ftp_ssl_connect", $hostname, $port, $timeout, 1);
 }
 
-function ftp_login(mixed $ftp, string $username, string $password): bool
+function ftp_login(\FTP\Connection $ftp, string $username, string $password): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_login");
     return __elephc_ftp_result($_handle, "ftp_login", elephc_ftp_login($_handle, $username, strlen($username), $password, strlen($password)));
 }
 
-function ftp_pwd(mixed $ftp): string|false
+function ftp_pwd(\FTP\Connection $ftp): string|false
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_pwd");
     return __elephc_ftp_string_result($_handle, "ftp_pwd", elephc_ftp_pwd($_handle));
 }
 
-function ftp_cdup(mixed $ftp): bool
+function ftp_cdup(\FTP\Connection $ftp): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_cdup");
     return __elephc_ftp_result($_handle, "ftp_cdup", elephc_ftp_cdup($_handle));
 }
 
-function ftp_chdir(mixed $ftp, string $directory): bool
+function ftp_chdir(\FTP\Connection $ftp, string $directory): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_chdir");
     return __elephc_ftp_result($_handle, "ftp_chdir", elephc_ftp_chdir($_handle, $directory, strlen($directory)));
 }
 
-function ftp_exec(mixed $ftp, string $command): bool
+function ftp_exec(\FTP\Connection $ftp, string $command): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_exec");
     return __elephc_ftp_result($_handle, "ftp_exec", elephc_ftp_exec($_handle, $command, strlen($command)));
 }
 
-function ftp_raw(mixed $ftp, string $command): ?array
+function ftp_raw(\FTP\Connection $ftp, string $command): ?array
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_raw");
     $_count = elephc_ftp_raw($_handle, $command, strlen($command));
@@ -868,19 +868,19 @@ function ftp_raw(mixed $ftp, string $command): ?array
     return $_lines;
 }
 
-function ftp_mkdir(mixed $ftp, string $directory): string|false
+function ftp_mkdir(\FTP\Connection $ftp, string $directory): string|false
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_mkdir");
     return __elephc_ftp_string_result($_handle, "ftp_mkdir", elephc_ftp_mkdir($_handle, $directory, strlen($directory)));
 }
 
-function ftp_rmdir(mixed $ftp, string $directory): bool
+function ftp_rmdir(\FTP\Connection $ftp, string $directory): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_rmdir");
     return __elephc_ftp_result($_handle, "ftp_rmdir", elephc_ftp_rmdir($_handle, $directory, strlen($directory)));
 }
 
-function ftp_chmod(mixed $ftp, int $permissions, string $filename): int|false
+function ftp_chmod(\FTP\Connection $ftp, int $permissions, string $filename): int|false
 {
     __elephc_ftp_connection($ftp, "ftp_chmod");
     __elephc_ftp_path($filename, "ftp_chmod", 3, "filename");
@@ -891,7 +891,7 @@ function ftp_chmod(mixed $ftp, int $permissions, string $filename): int|false
     return $permissions;
 }
 
-function ftp_alloc(mixed $ftp, int $size, mixed &$response = null): bool
+function ftp_alloc(\FTP\Connection $ftp, int $size, mixed &$response = null): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_alloc");
     $_status = elephc_ftp_alloc($_handle, $size);
@@ -907,7 +907,7 @@ function ftp_alloc(mixed $ftp, int $size, mixed &$response = null): bool
     return ($_status & 1) === 1;
 }
 
-function ftp_nlist(mixed $ftp, string $directory): array|false
+function ftp_nlist(\FTP\Connection $ftp, string $directory): array|false
 {
     __elephc_ftp_connection($ftp, "ftp_nlist");
     __elephc_ftp_path($directory, "ftp_nlist", 2, "directory");
@@ -921,7 +921,7 @@ function ftp_nlist(mixed $ftp, string $directory): array|false
     return $_lines;
 }
 
-function ftp_rawlist(mixed $ftp, string $directory, bool $recursive = false): array|false
+function ftp_rawlist(\FTP\Connection $ftp, string $directory, bool $recursive = false): array|false
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_rawlist");
     $_count = elephc_ftp_list($_handle, $recursive ? 2 : 1, $directory, strlen($directory));
@@ -933,7 +933,7 @@ function ftp_rawlist(mixed $ftp, string $directory, bool $recursive = false): ar
     return $_lines;
 }
 
-function ftp_mlsd(mixed $ftp, string $directory): array|false
+function ftp_mlsd(\FTP\Connection $ftp, string $directory): array|false
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_mlsd");
     $_count = elephc_ftp_list($_handle, 3, $directory, strlen($directory));
@@ -952,13 +952,13 @@ function ftp_mlsd(mixed $ftp, string $directory): array|false
     return $_entries;
 }
 
-function ftp_systype(mixed $ftp): string|false
+function ftp_systype(\FTP\Connection $ftp): string|false
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_systype");
     return __elephc_ftp_string_result($_handle, "ftp_systype", elephc_ftp_systype($_handle));
 }
 
-function ftp_fget(mixed $ftp, $stream, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): bool
+function ftp_fget(\FTP\Connection $ftp, $stream, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): bool
 {
     __elephc_ftp_connection($ftp, "ftp_fget");
     __elephc_ftp_stream($stream, "ftp_fget", 2);
@@ -972,7 +972,7 @@ function ftp_fget(mixed $ftp, $stream, string $remote_filename, int $mode = FTP_
     return $_done;
 }
 
-function ftp_nb_fget(mixed $ftp, $stream, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): int|false
+function ftp_nb_fget(\FTP\Connection $ftp, $stream, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): int|false
 {
     __elephc_ftp_connection($ftp, "ftp_nb_fget");
     __elephc_ftp_stream($stream, "ftp_nb_fget", 2);
@@ -992,7 +992,7 @@ function ftp_nb_fget(mixed $ftp, $stream, string $remote_filename, int $mode = F
     return $_status;
 }
 
-function ftp_pasv(mixed $ftp, bool $enable): bool
+function ftp_pasv(\FTP\Connection $ftp, bool $enable): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_pasv");
     $_status = elephc_ftp_pasv($_handle, $enable ? 1 : 0);
@@ -1000,7 +1000,7 @@ function ftp_pasv(mixed $ftp, bool $enable): bool
     return $_status === 1;
 }
 
-function ftp_get(mixed $ftp, string $local_filename, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): bool
+function ftp_get(\FTP\Connection $ftp, string $local_filename, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): bool
 {
     __elephc_ftp_connection($ftp, "ftp_get");
     __elephc_ftp_path($local_filename, "ftp_get", 2, "local_filename");
@@ -1025,7 +1025,7 @@ function ftp_get(mixed $ftp, string $local_filename, string $remote_filename, in
     return $_done;
 }
 
-function ftp_nb_get(mixed $ftp, string $local_filename, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): int|false
+function ftp_nb_get(\FTP\Connection $ftp, string $local_filename, string $remote_filename, int $mode = FTP_BINARY, int $offset = 0): int|false
 {
     $_session = __elephc_ftp_live_session($ftp, "ftp_nb_get");
     $_handle = $_session->handle;
@@ -1056,7 +1056,7 @@ function ftp_nb_get(mixed $ftp, string $local_filename, string $remote_filename,
     return $_status;
 }
 
-function ftp_nb_continue(mixed $ftp): int
+function ftp_nb_continue(\FTP\Connection $ftp): int
 {
     $_session = __elephc_ftp_live_session($ftp, "ftp_nb_continue");
     $_handle = $_session->handle;
@@ -1086,7 +1086,7 @@ function ftp_nb_continue(mixed $ftp): int
     return $_status;
 }
 
-function ftp_fput(mixed $ftp, string $remote_filename, $stream, int $mode = FTP_BINARY, int $offset = 0): bool
+function ftp_fput(\FTP\Connection $ftp, string $remote_filename, $stream, int $mode = FTP_BINARY, int $offset = 0): bool
 {
     __elephc_ftp_connection($ftp, "ftp_fput");
     __elephc_ftp_stream($stream, "ftp_fput", 3);
@@ -1104,7 +1104,7 @@ function ftp_fput(mixed $ftp, string $remote_filename, $stream, int $mode = FTP_
     return $_done;
 }
 
-function ftp_nb_fput(mixed $ftp, string $remote_filename, $stream, int $mode = FTP_BINARY, int $offset = 0): int|false
+function ftp_nb_fput(\FTP\Connection $ftp, string $remote_filename, $stream, int $mode = FTP_BINARY, int $offset = 0): int|false
 {
     __elephc_ftp_connection($ftp, "ftp_nb_fput");
     __elephc_ftp_stream($stream, "ftp_nb_fput", 3);
@@ -1128,7 +1128,7 @@ function ftp_nb_fput(mixed $ftp, string $remote_filename, $stream, int $mode = F
     return $_status;
 }
 
-function ftp_put(mixed $ftp, string $remote_filename, string $local_filename, int $mode = FTP_BINARY, int $offset = 0): bool
+function ftp_put(\FTP\Connection $ftp, string $remote_filename, string $local_filename, int $mode = FTP_BINARY, int $offset = 0): bool
 {
     __elephc_ftp_connection($ftp, "ftp_put");
     __elephc_ftp_path($remote_filename, "ftp_put", 2, "remote_filename");
@@ -1149,7 +1149,7 @@ function ftp_put(mixed $ftp, string $remote_filename, string $local_filename, in
     return $_done;
 }
 
-function ftp_append(mixed $ftp, string $remote_filename, string $local_filename, int $mode = FTP_BINARY): bool
+function ftp_append(\FTP\Connection $ftp, string $remote_filename, string $local_filename, int $mode = FTP_BINARY): bool
 {
     __elephc_ftp_connection($ftp, "ftp_append");
     __elephc_ftp_path($remote_filename, "ftp_append", 2, "remote_filename");
@@ -1169,7 +1169,7 @@ function ftp_append(mixed $ftp, string $remote_filename, string $local_filename,
     return $_done;
 }
 
-function ftp_nb_put(mixed $ftp, string $remote_filename, string $local_filename, int $mode = FTP_BINARY, int $offset = 0): int|false
+function ftp_nb_put(\FTP\Connection $ftp, string $remote_filename, string $local_filename, int $mode = FTP_BINARY, int $offset = 0): int|false
 {
     __elephc_ftp_connection($ftp, "ftp_nb_put");
     __elephc_ftp_path($remote_filename, "ftp_nb_put", 2, "remote_filename");
@@ -1203,7 +1203,7 @@ function ftp_nb_put(mixed $ftp, string $remote_filename, string $local_filename,
     return $_status;
 }
 
-function ftp_size(mixed $ftp, string $filename): int
+function ftp_size(\FTP\Connection $ftp, string $filename): int
 {
     __elephc_ftp_connection($ftp, "ftp_size");
     __elephc_ftp_path($filename, "ftp_size", 2, "filename");
@@ -1213,7 +1213,7 @@ function ftp_size(mixed $ftp, string $filename): int
     return $_size;
 }
 
-function ftp_mdtm(mixed $ftp, string $filename): int
+function ftp_mdtm(\FTP\Connection $ftp, string $filename): int
 {
     __elephc_ftp_connection($ftp, "ftp_mdtm");
     __elephc_ftp_path($filename, "ftp_mdtm", 2, "filename");
@@ -1223,35 +1223,35 @@ function ftp_mdtm(mixed $ftp, string $filename): int
     return $_time;
 }
 
-function ftp_rename(mixed $ftp, string $from, string $to): bool
+function ftp_rename(\FTP\Connection $ftp, string $from, string $to): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_rename");
     return __elephc_ftp_result($_handle, "ftp_rename", elephc_ftp_rename($_handle, $from, strlen($from), $to, strlen($to)));
 }
 
-function ftp_delete(mixed $ftp, string $filename): bool
+function ftp_delete(\FTP\Connection $ftp, string $filename): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_delete");
     return __elephc_ftp_result($_handle, "ftp_delete", elephc_ftp_delete($_handle, $filename, strlen($filename)));
 }
 
-function ftp_site(mixed $ftp, string $command): bool
+function ftp_site(\FTP\Connection $ftp, string $command): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_site");
     return __elephc_ftp_result($_handle, "ftp_site", elephc_ftp_site($_handle, $command, strlen($command)));
 }
 
-function ftp_close(mixed $ftp): bool
+function ftp_close(\FTP\Connection $ftp): bool
 {
     return __elephc_ftp_shutdown($ftp, "ftp_close");
 }
 
-function ftp_quit(mixed $ftp): bool
+function ftp_quit(\FTP\Connection $ftp): bool
 {
     return __elephc_ftp_shutdown($ftp, "ftp_quit");
 }
 
-function ftp_set_option(mixed $ftp, int $option, $value): bool
+function ftp_set_option(\FTP\Connection $ftp, int $option, $value): bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_set_option");
     if ($option === FTP_TIMEOUT_SEC) {
@@ -1284,7 +1284,7 @@ function ftp_set_option(mixed $ftp, int $option, $value): bool
     throw new ValueError('ftp_set_option(): Argument #2 ($option) must be one of FTP_TIMEOUT_SEC, FTP_AUTOSEEK, or FTP_USEPASVADDRESS');
 }
 
-function ftp_get_option(mixed $ftp, int $option): int|bool
+function ftp_get_option(\FTP\Connection $ftp, int $option): int|bool
 {
     $_handle = __elephc_ftp_handle($ftp, "ftp_get_option");
     if ($option === FTP_TIMEOUT_SEC) {

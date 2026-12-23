@@ -55,8 +55,9 @@ writeNullableReflectionOwnershipMirror($argc > 1 ? $method : null);
         .0;
     assert_eq!(
         attribute_body.matches("__rt_str_persist").count(),
-        2,
-        "{name}: private and public attribute names need separate allocations"
+        3,
+        "{name}: the private name, the public name and the `__toString` rendering each need their \
+         own allocation"
     );
     let owner_body = asm.split_once(&owner_label).unwrap().1;
     for (class, property) in [

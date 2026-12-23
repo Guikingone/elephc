@@ -253,7 +253,8 @@ mod tests {
         .is_err());
     }
 
-    /// TOKEN_PARSE ignores static unpack contents; the checker still rejects the order.
+    /// What a literal unpack contains is a run-time `Error` in php, so neither TOKEN_PARSE nor
+    /// the checker refuses it at compile time.
     #[test]
     fn dynamic_call_order_ignores_static_unpack_contents() {
         let key = Expr::new(ExprKind::StringLiteral("a".into()), Span::dummy());
@@ -266,7 +267,7 @@ mod tests {
         );
         let unpack = Expr::new(ExprKind::Spread(Box::new(array)), Span::dummy());
         assert!(validate_dynamic_call_argument_order(&[unpack.clone()], "Dynamic method call").is_ok());
-        assert!(validate_unresolved_call_argument_order(&[unpack]).is_err());
+        assert!(validate_unresolved_call_argument_order(&[unpack]).is_ok());
     }
 
     /// Verifies integer-like string keys stay positional while real names are named.
