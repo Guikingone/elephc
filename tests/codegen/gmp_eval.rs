@@ -115,6 +115,7 @@ __ELEPHC_EVAL__
 eval($code);
 "#;
 
+    let _eval = with_eval();
     let out = compile_and_run_capture_merged_with_gmp(source);
     assert!(out.success, "stderr: {}", out.stderr);
     assert_eq!(
@@ -157,6 +158,7 @@ echo gmp_strval(gmp_add(gmp_init(5), null)), "\n";
 __ELEPHC_EVAL__ : '';
 eval($weak);
 "#;
+    let _eval = with_eval();
     let out = compile_and_run_capture_merged_with_gmp(source);
     assert!(out.success, "stderr: {}", out.stderr);
     assert!(out.stdout.contains("strict:1"), "{}", out.stdout);
@@ -176,6 +178,8 @@ var_dump(GMP_VERSION === "6.3.0");
 __ELEPHC_EVAL__ : '';
 eval($code);
 "#;
+    assert_needs_eval_opt_in(source);
+    let _eval = with_eval();
     let out = compile_and_run_capture_merged_with_gmp(source);
     assert!(out.success, "stderr: {}", out.stderr);
     assert_eq!(out.stdout, "int(0)\nint(1)\nstring(5) \"6.3.0\"\nbool(true)\n");
@@ -202,6 +206,7 @@ try { gmp_div_q(10, 3, "0"); echo "bad\n"; } catch (TypeError $e) { echo "strict
 __ELEPHC_EVAL__ : '';
 eval($strict);
 "#;
+    let _eval = with_eval();
     let out = compile_and_run_capture_merged_with_gmp(source);
     assert!(out.success, "stderr: {}", out.stderr);
     assert_eq!(out.stdout, "3\nstrict-rejected\n");

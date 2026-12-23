@@ -136,6 +136,8 @@ var_dump(empty(str_repeat('x', 3)), empty(str_repeat('', 3)));
     let body = renamed.strip_prefix("<?php").unwrap().replace('\\', "\\\\").replace('\'', "\\'");
     let eval = format!("<?php $source = $argc > 0 ? '{body}' : ''; eval($source);");
     let expected = "bool(false)\nbool(true)\nstring(1) \"d\"\nbool(true)\nbool(true)\nbool(true)\nbool(false)\nint(5)\nbool(false)\nbool(false)\nbool(false)\nbool(true)\n";
+    assert_needs_eval_opt_in(&eval);
+    let _eval = with_eval();
     assert_bundle_with(&[
         BundleCase { name: "reference_isset_aot", source, expected },
         BundleCase { name: "reference_isset_eval", source: &eval, expected },

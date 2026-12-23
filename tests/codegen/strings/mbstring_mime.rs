@@ -37,6 +37,10 @@ catch (Throwable $error) { echo get_class($error), ":", $error->getMessage(), "\
 ValueError:Header name \"Bad Name\" contains invalid characters\n\
 TypeError:Header name cannot be numeric, 42 given\n";
     for eval in [false, true] {
+        if eval {
+            assert_needs_eval_opt_in(&program(body, eval));
+        }
+        let _eval = eval.then(with_eval);
         assert_eq!(compile_and_run(&program(body, eval)), expected, "eval={eval}");
     }
 }

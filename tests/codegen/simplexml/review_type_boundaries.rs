@@ -13,6 +13,7 @@ use crate::support::*;
 /// Opaque receivers select collectors without changing eval overrides or reference arguments.
 #[test]
 fn test_simplexml_selected_variadic_method_signature_after_eval_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_selected_variadic_method_signature_after_eval_bundle") { return; }
     let out = compile_and_run_with_heap_debug(r#"<?php
 class SourceVariadicXml extends SimpleXMLElement {

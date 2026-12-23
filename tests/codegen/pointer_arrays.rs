@@ -798,6 +798,9 @@ $args = [[null, null]];
 /// same, and the caller's array and variable keep their values.
 #[test]
 fn test_pointer_array_parameter_conversion_reads_reference_elements() {
+    // The conversion under test sits on the `eval()` boundary; a default build compiles this
+    // literal `eval()` as ordinary code, which hands `take()` a statically typed `array<mixed>`.
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 packed class Vec2 { public int $x; public int $y; }

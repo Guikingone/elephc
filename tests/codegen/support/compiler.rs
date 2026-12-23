@@ -66,6 +66,32 @@ pub(crate) fn compile_and_run_capture_with_eval(source: &str) -> ProgramOutput {
     compile_and_run_capture(source)
 }
 
+/// Asserts that a default build refuses a fixture because it needs the interpreter.
+///
+/// The twin of an opted-in test: the same source, compiled as `elephc build` compiles it.
+pub(crate) fn assert_needs_eval_opt_in(source: &str) {
+    assert!(!eval_requested(), "the refusal is asserted on a default build");
+    let refused = std::panic::catch_unwind(|| compile_and_run(source))
+        .expect_err("a default build must refuse a fixture that needs the interpreter");
+    let message = refused.downcast_ref::<String>().map(String::as_str).unwrap_or_default();
+    assert!(message.contains("the program still needs the interpreter"), "{message}");
+    assert!(message.contains("rebuild with --with-eval"), "{message}");
+}
+
+/// Asserts the default build's refusal of `source`, then compiles and runs it with the
+/// interpreter linked.
+pub(crate) fn compile_and_run_opting_into_eval(source: &str) -> String {
+    assert_needs_eval_opt_in(source);
+    compile_and_run_with_eval(source)
+}
+
+/// Like [`compile_and_run_opting_into_eval`], under `--heap-debug`.
+pub(crate) fn compile_and_run_with_heap_debug_opting_into_eval(source: &str) -> ProgramOutput {
+    assert_needs_eval_opt_in(source);
+    let _eval = with_eval();
+    compile_and_run_with_heap_debug(source)
+}
+
 /// Resets the one-shot GMP override even when the compile panics.
 struct ForceGmpGuard;
 

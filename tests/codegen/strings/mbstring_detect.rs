@@ -88,6 +88,10 @@ try { mb_detect_encoding("", []); } catch (ValueError $error) { echo $error->get
 try { mb_detect_encoding("", "bad"); } catch (ValueError $error) { echo $error->getMessage(), "\n"; }
 "#;
     for eval in [false, true] {
+        if eval {
+            assert_needs_eval_opt_in(&program(body, eval));
+        }
+        let _eval = eval.then(with_eval);
         assert_eq!(compile_and_run(&program(body, eval)), "ASCII\nUTF-8\nUTF-8\nbad\nmb_detect_encoding(): Argument #2 ($encodings) contains invalid encoding \"bad\"\nmb_detect_encoding(): Argument #2 ($encodings) must specify at least one encoding\nmb_detect_encoding(): Argument #2 ($encodings) contains invalid encoding \"bad\"\n");
     }
 }
