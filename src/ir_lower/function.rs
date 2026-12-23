@@ -1746,8 +1746,14 @@ pub(crate) fn lower_eval_native_default_helpers(
             .into_iter()
             .map(|(name, scope, default, result)| (name, scope, default, false, result)))
         .collect();
+    #[cfg(test)]
+    {
+        module.default_helper_function_visits += module.functions.len();
+    }
+    let mut lowered_names: crate::fast_hash::FastSet<String> =
+        module.functions.iter().map(|function| function.name.clone()).collect();
     for (function_name, default_scope, default, for_reflection, result_ty) in specs {
-        if module.functions.iter().any(|function| function.name == function_name) {
+        if !lowered_names.insert(function_name.clone()) {
             continue;
         }
         let mut function = Function::new(
@@ -1858,6 +1864,24 @@ pub(crate) fn lower_eval_native_default_helpers(
         add_closures(module, closures);
         module.add_function(function);
     }
+    index_param_default_helpers(module);
+}
+
+/// Records each lowered omitted-argument default helper with its result type, in one pass over
+/// the functions, so a dispatch candidate finds its helper without scanning them.
+fn index_param_default_helpers(module: &mut Module) {
+    #[cfg(test)]
+    {
+        module.default_helper_function_visits += module.functions.len();
+    }
+    module.param_default_helpers = module
+        .functions
+        .iter()
+        .filter(|function| {
+            function.name.starts_with(crate::codegen::stageable_defaults::PARAM_DEFAULT_HELPER_PREFIX)
+        })
+        .map(|function| (function.name.clone(), function.return_php_type.clone()))
+        .collect();
 }
 
 /// Returns the name of the reflection twin of default helper `helper`.

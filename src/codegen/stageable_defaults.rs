@@ -13,9 +13,12 @@
 use crate::ir::Module;
 use crate::types::PhpType;
 
+/// Prefix every omitted-argument default helper's name starts with.
+pub(crate) const PARAM_DEFAULT_HELPER_PREFIX: &str = "__elephc_param_default\\";
+
 /// Name of the helper evaluating parameter `index` of `method_key` as declared by `class_id`.
 pub(crate) fn param_default_helper_name(class_id: u64, method_key: &str, index: usize) -> String {
-    format!("__elephc_param_default\\{class_id}\\{method_key}\\{index}")
+    format!("{PARAM_DEFAULT_HELPER_PREFIX}{class_id}\\{method_key}\\{index}")
 }
 
 /// Folds a constant-expression default to the literal it names, when that literal is one the

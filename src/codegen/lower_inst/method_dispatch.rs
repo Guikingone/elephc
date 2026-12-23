@@ -1425,8 +1425,8 @@ fn default_helper_for(
     let declaring = class_info.method_impl_classes.get(method_key).map_or(class_name, String::as_str);
     let class_id = ctx.module.class_infos.get(declaring)?.class_id;
     let name = param_default_helper_name(class_id, method_key, index);
-    let helper = ctx.module.functions.iter().find(|function| function.name == name)?;
-    (helper.return_php_type.codegen_repr() == param_ty.codegen_repr()).then_some(name)
+    let result = ctx.module.param_default_helpers.get(&name)?;
+    (result.codegen_repr() == param_ty.codegen_repr()).then_some(name)
 }
 
 /// Preserves the unboxed object payload or routes non-object `Mixed` receivers to fatal.
