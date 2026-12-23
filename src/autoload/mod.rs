@@ -1259,6 +1259,13 @@ fn load_autoloaded_file_with_functions(
     let remembered = LOADED_FILES.with(|files| files.borrow_mut().remove(path));
     if let Some((loaded_with, loaded)) = remembered {
         if loaded_with == *defines {
+            // The probe walks twice (eager files first), so a copy it takes stays for the
+            // real walk.
+            if REMEMBER_LOADED_FILES.with(std::cell::Cell::get) {
+                LOADED_FILES.with(|files| {
+                    files.borrow_mut().insert(path.to_path_buf(), (loaded_with, loaded.clone()));
+                });
+            }
             return Ok(loaded);
         }
     }

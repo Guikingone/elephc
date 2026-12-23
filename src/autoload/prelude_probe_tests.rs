@@ -23,7 +23,7 @@ fn autoloaded_prelude_groups(
     registry: &Registry,
     defines: &crate::fast_hash::FastSet<String>,
 ) -> crate::fast_hash::FastSet<&'static str> {
-    autoloaded_preludes(program, base_dir, registry, defines).groups
+    autoloaded_preludes(program, base_dir, registry, defines, |entry| entry).groups
 }
 
 /// Runs the probe over `files` (path, source) added to the project, with `extra_autoload` merged
@@ -43,7 +43,7 @@ fn functions_for(
     }
     let defines = crate::fast_hash::FastSet::default();
     let (registry, program) = Registry::build(&project.0, parse("<?php new App\\Probe();"));
-    autoloaded_preludes(&program, &project.0, &registry, &defines).functions
+    autoloaded_preludes(&program, &project.0, &registry, &defines, |entry| entry).functions
 }
 
 /// Owns the small Composer project used to exercise a real probe and autoload pass.

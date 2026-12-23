@@ -19,7 +19,11 @@
 //!   `--with-<crate>` gives, without forcing the whole surface past reachability pruning.
 //! - The files the copy parsed are kept for the real walk, which takes them instead of parsing
 //!   them again, so their source IDs and anonymous-class numbers stay taken and are not reused.
-//! - A probe failure is not reported here: the real pass hits the same error and reports it.
+//! - The copy must hold every root the real walk starts from. Preload declarations and the
+//!   project's data files are compiled ahead of that walk, so the caller adds them
+//!   (`compiled_ahead`): a class only a bundle's config file names (`SodiumVault`) was otherwise
+//!   walked for real and never probed, and its prelude was missing at code generation.
+//! - A probe failure is reported as a warning: it leaves every prelude of the closure out.
 //! - The web groups (environment observers, exception handler registration) come from one usage
 //!   scan of the closure: `crate::web_prelude::autoloaded_web_groups`. The web environment group
 //!   retains process entries when an autoloaded file observes them.
@@ -202,24 +206,43 @@ fn declares_global_function(stmts: &[Stmt], namespaced: bool, name: &str) -> boo
 
 /// Returns the prelude groups and per-function facts of the autoload closure.
 ///
-/// `program` is the include-resolved entry program, before any prelude is injected. Returns an
-/// empty result when nothing is autoloadable or the probe cannot finish.
+/// `program` is the include-resolved entry program, before any prelude is injected.
+/// `compiled_ahead` receives that program name-resolved and returns it with everything else the
+/// build compiles before the real autoload walk. It runs after the eager files are walked, so
+/// what it resolves sees the same global functions it would in the real pipeline. Returns an
+/// empty result when nothing is autoloadable or, with a warning, when the probe cannot finish.
 pub fn autoloaded_preludes(
     program: &Program,
     base_dir: &Path,
     registry: &Registry,
     defines: &HashSet<String>,
+    compiled_ahead: impl FnOnce(Program) -> Program,
 ) -> AutoloadedPreludes {
     if registry.is_empty() {
         return AutoloadedPreludes::default();
     }
     // What this walk parses is kept for the real walk, spans and anonymous class names included,
     // so its source identities stay taken: the two walks must never hand one out twice.
+    let walk = |program| {
+        super::run_collecting_included_with_defines(program, base_dir, registry, defines)
+    };
     let closure = super::remembering_loaded_files(|| {
-        crate::name_resolver::resolve(program.clone()).ok().and_then(|resolved| {
-            super::run_collecting_included_with_defines(resolved, base_dir, registry, defines).ok()
-        })
+        let resolved = crate::name_resolver::resolve(program.clone())?;
+        walk(Vec::new())?;
+        walk(compiled_ahead(resolved))
     });
+    let closure = closure
+        .map_err(|error| {
+            crate::errors::report_warning(&crate::errors::CompileWarning::new(
+                error.span,
+                &format!(
+                    "autoload: the standard-library probe could not finish ({}); support for \
+                     functions only autoloaded files use may be missing",
+                    error.message
+                ),
+            ));
+        })
+        .ok();
     // The walk's source identities stay taken (the real walk reuses its files); what the usage
     // detectors below parse, literal eval fragments included, is discarded.
     let span_counters = Span::counters_checkpoint();
