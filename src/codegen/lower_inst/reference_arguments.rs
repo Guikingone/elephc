@@ -1467,15 +1467,15 @@ fn emit_heap_ref_writeback(ctx: &mut FunctionContext<'_>, writeback: &RefArgWrit
 }
 
 /// Writes the string a callee left in a boxed writeback cell back into the caller's string local.
-///
 /// A scalar the callee stored converts to string, as php converts it for the typed property the
-/// local aliases. The string is persisted into an owned copy first. The cell lease is released before the local is touched (nothing of the old value runs
-/// yet), the copy is published in the local, and only then is the previous string freed through
-/// `__rt_heap_free_safe`, which accepts literals and concat scratch. The local may be a raw slot,
-/// a ref-cell pointer (`$r = &$t`, a property or element reference) or a dynamic slot;
-/// `load_local_to_result` and `store_current_result_to_local` pick the live representation.
-/// On entry the boxed value is in the result register and the caller's cell slot is the top of
-/// the temporary stack; on exit that slot is zeroed and still the top, as for heap writebacks.
+/// local aliases. The string is persisted into an owned copy first. The cell lease is released
+/// before the local is touched (nothing of the old value runs yet), the copy is published in the
+/// local, and only then is the previous string freed through `__rt_heap_free_safe`, which accepts
+/// literals and concat scratch. The local may be a raw slot, a ref-cell pointer (`$r = &$t`, a
+/// property or element reference) or a dynamic slot; `load_local_to_result` and
+/// `store_current_result_to_local` pick the live representation. On entry the boxed value is in the
+/// result register and the caller's cell slot is the top of the temporary stack; on exit that slot
+/// is zeroed and still the top, as for heap writebacks.
 fn emit_string_ref_writeback(ctx: &mut FunctionContext<'_>, writeback: &RefArgWriteback) -> Result<()> {
     emit_ref_writeback_scalar_guard(ctx);
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);

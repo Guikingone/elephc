@@ -3804,7 +3804,8 @@ echo viaNullable($o), byValue($o), "\n";
     assert_eq!(out, "55\n");
 }
 
-/// Verifies an integer-form numeric string binds to `int` exactly (PHP_INT_MAX, 2^53 + 1) and that one outside the range is a TypeError, for a property store and a parameter.
+/// Verifies an integer-form numeric string binds to `int` exactly (PHP_INT_MAX, 2^53 + 1) and that
+/// one outside the range is a TypeError, for a property store and a parameter.
 #[test]
 fn test_numeric_string_bound_to_int_keeps_every_integer_digit() {
     let out = compile_and_run(
@@ -3823,7 +3824,8 @@ foreach ($cases as $i => $v) {
     assert_eq!(out, "0 prop 9223372036854775807\n0 param 9223372036854775807\n1 prop TypeError\n1 param TypeError\n2 prop -9223372036854775808\n2 param -9223372036854775808\n3 prop -9223372036854775808\n3 param -9223372036854775808\n4 prop 9007199254740993\n4 param 9007199254740993\n5 prop 42\n5 param 42\n6 prop -7\n6 param -7\n7 prop 100\n7 param 100\n8 prop TypeError\n8 param TypeError\n9 prop TypeError\n9 param TypeError\n10 prop 0\n10 param 0\n");
 }
 
-/// Verifies `$receiver->p =& $x` evaluates a side-effecting receiver once and does not keep the object alive past what php does.
+/// Verifies `$receiver->p =& $x` evaluates a side-effecting receiver once and does not keep the
+/// object alive past what php does.
 #[test]
 fn test_property_reference_bind_releases_a_temporary_receiver_like_php() {
     let out = compile_and_run(
@@ -3880,4 +3882,32 @@ $k = 1; (new C)->m($k); var_dump($k);"#);
         let out = compile_and_run(&source);
         assert_eq!(out, "string:changed\nstring(7) \"changed\"\nstring:changed\nstring(7) \"changed\"\nstring:name\nstring(4) \"name\"\nstring:y\nstring(1) \"y\"\nstring:z\nstring(1) \"z\"\nstring:changed\nstring(7) \"changed\"\ninteger:42\nint(42)\nint(2)\nint(1)\nint(3)\nstring(7) \"closure\"\n");
     }
+}
+
+/// Verifies that `$object->property =& $local` follows PHP's order: a refused value leaves the
+/// property and its aliases untouched, `__set` does not run, and the old value is released once
+/// the property holds its successor.
+#[test]
+fn test_property_rebinding_checks_the_value_before_detaching_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class M { public ?int $p = 1; private array $d = []; public function __set($n, $v) { echo "SET $n\n"; $this->d[$n] = $v; } public function __get($n) { echo "GET $n\n"; return 0; } public function __unset($n) { echo "UNSET $n\n"; } }
+class T { public int $n = 5; public ?D $o = null; public string $s = 'old'; }
+class D { public function __construct(public string $n) {} public function __destruct() { echo "~{$this->n}\n"; } }
+function one($argc) { $m = new M; $x = $argc + 6; $m->p =& $x; $x++; echo $m->p, "\n"; }
+function two($argc) { $t = new T; $x = $argc > 0 ? 'abc' : 3; try { $t->n =& $x; } catch (TypeError $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } echo $t->n, "\n"; }
+function three($argc) { $t = new T; $t->o = new D('a'); $y = new D('b' . $argc); $t->o =& $y; echo "bound\n"; $y = null; echo $t->o === null ? "null\n" : "obj\n"; echo "end\n"; }
+function four($argc) { $t = new T; $a =& $t->s; $b = 'new' . $argc; $t->s =& $b; $b .= '!'; echo $a, ' ', $t->s, "\n"; $a = 'z'; echo $t->s, "\n"; }
+function five($argc) { $t = new T; $x = '9007199254740993'; $t->n =& $x; var_dump($t->n, $x); }
+function six($argc) { $t = new T; $x =& $t->n; $t->n =& $x; $x = 9; echo $t->n, "\n"; }
+function seven($argc) { $o = new stdClass; $x = $argc; $o->q =& $x; $x = 8; echo $o->q, "\n"; $o->q =& $x; $x = 10; echo $o->q, "\n"; }
+class H { public ?P $o = null; }
+class P { public ?H $h = null; public function __construct(public string $n) {} public function __destruct() { echo "~{$this->n} sees ", $this->h === null ? "?" : $this->h->o->n, "\n"; } }
+function eight($argc) { $h = new H; $h->o = new P('old'); $h->o->h = $h; $y = new P('new' . $argc); $h->o =& $y; echo "bound ", $h->o->n, "\n"; $h->o = null; $y = null; gc_collect_cycles(); echo "end\n"; }
+function nine($argc) { $t = new T; $a =& $t->n; $x = $argc > 0 ? 'abc' : 3; try { $t->n =& $x; } catch (TypeError $e) { echo "refused\n"; } $a = 11; echo $t->n, "\n"; }
+one($argc); two($argc); three($argc); four($argc); five($argc); six($argc); seven($argc);
+eight($argc); nine($argc);
+"#,
+    );
+    assert_eq!(out, "8\nTypeError: Cannot assign string to property T::$n of type int\n5\n~a\nbound\n~b1\nnull\nend\nold new1!\nnew1!\nint(9007199254740993)\nint(9007199254740993)\n9\n8\n10\n~old sees new1\nbound new1\n~new1 sees ?\nend\nrefused\n11\n");
 }

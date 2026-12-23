@@ -174,29 +174,30 @@ fn lower_reference_property_bind(
     crate::ir_lower::expr::lower_ref_assign_property(ctx, source, &target, span);
 }
 
-/// Prepares the parser's `$object->property =& $local` pair (write the value, then bind the
-/// local to the property): a readonly property refuses the bind with php's "indirectly" text,
-/// and otherwise the property's old cell is detached so an earlier alias of it keeps its value.
+/// Lowers the parser's `$object->property =& $local` pair (write the value, then bind the
+/// local to the property) in php's order: the value is judged against the property type while
+/// the property is untouched, the property then gets a cell of its own holding its current
+/// value (so earlier aliases keep theirs), and only then is the value written and bound. A throw
+/// leaves the old value and its aliases as they were, and no accessor runs. A readonly property
+/// refuses the bind with php's "indirectly" text.
 ///
-/// Returns true when the statement has been fully lowered. A source that already is a reference
-/// keeps its own cell, so the pair is left as it is.
+/// Returns false when the statement is not that pair, or needs no preparation.
 pub(super) fn rebind_property_reference(
     ctx: &mut LoweringContext<'_, '_>,
     stmt: &crate::parser::ast::Stmt,
 ) -> bool {
-    // Matched here rather than by `param_property_reference_pair`: constant propagation may
-    // have replaced the written variable with its value.
-    let crate::parser::ast::StmtKind::Synthetic(pair) = &stmt.kind else {
+    // Matched here rather than by `param_property_reference_pair`: constant propagation replaces
+    // the written variable with its value, and that is still this statement.
+    let StmtKind::Synthetic(pair) = &stmt.kind else {
         return false;
     };
-    let [assign, bind] = pair.as_slice() else {
+    let [write, bind] = pair.as_slice() else {
         return false;
     };
-    let (
-        crate::parser::ast::StmtKind::PropertyAssign { object, property, .. },
-        crate::parser::ast::StmtKind::RefAssign { target: source, source: bound },
-    ) = (&assign.kind, &bind.kind)
-    else {
+    let StmtKind::PropertyAssign { object, property, value } = &write.kind else {
+        return false;
+    };
+    let StmtKind::RefAssign { target: source, source: bound } = &bind.kind else {
         return false;
     };
     if !matches!(&bound.kind, ExprKind::PropertyAccess { object: bound_object, property: bound_property }
@@ -204,7 +205,7 @@ pub(super) fn rebind_property_reference(
     {
         return false;
     }
-    let span = pair[0].span;
+    let span = write.span;
     if let Some((class_name, property_name)) = ctx.throw_access_site(span).and_then(|info| {
         if let ThrowAccessKind::ReadonlyProperty { class_name, property, .. } = &info.kind {
             Some((class_name.clone(), property.clone()))
@@ -222,17 +223,101 @@ pub(super) fn rebind_property_reference(
     let declared = crate::ir_lower::expr::place_object_class_name(ctx, object)
         .and_then(|class| ctx.classes.get(class.trim_start_matches('\\')))
         .is_some_and(|info| info.visible_property_index(property).is_some());
-    if declared && !ctx.is_ref_bound_local(source) {
-        let target = Expr::new(
-            ExprKind::PropertyAccess {
-                object: object.clone(),
-                property: property.to_string(),
-            },
-            span,
-        );
-        crate::ir_lower::expr::lower_unset_property_access(ctx, object, property, &target);
+    if !declared || ctx.is_ref_bound_local(source) {
+        return false;
     }
-    false
+    let stem = format!("__eir_rebind{}_{}", span.line, span.col);
+    let variable = |name: &str| Expr::new(ExprKind::Variable(name.to_string()), span);
+    let statement = |kind: StmtKind| crate::parser::ast::Stmt::new(kind, span);
+    // The right-hand side is evaluated once, before anything about the property changes.
+    let value_name = format!("{stem}_value");
+    crate::ir_lower::stmt::lower_stmt(
+        ctx,
+        &statement(StmtKind::Assign { name: value_name.clone(), value: value.clone() }),
+    );
+    let receiver = crate::ir_lower::expr::lower_property_write_receiver(ctx, object);
+    let receiver = crate::ir_lower::expr::refine_member_receiver_at_span(ctx, receiver, span);
+    let candidate = ctx.load_local(&value_name, Some(span));
+    let candidate = if ctx.builder.value_php_type(candidate.value).codegen_repr() == PhpType::Mixed {
+        candidate
+    } else {
+        ctx.emit_value(Op::MixedBox, vec![candidate.value], None, PhpType::Mixed,
+            Op::MixedBox.default_effects(), Some(span))
+    };
+    let data = ctx.intern_string(property);
+    let flags = ctx.builder.emit_const_i64(i64::from(ctx.php_strict_types));
+    ctx.emit_void(
+        Op::PropertyStoreGuard,
+        vec![receiver.value, candidate.value, flags],
+        Some(Immediate::Data(data)),
+        Op::PropertyStoreGuard.default_effects(),
+        Some(span),
+    );
+    crate::ir_lower::ownership::release_if_owned(ctx, candidate, Some(span));
+    // An uninitialized slot has no alias to detach.
+    let initialized = ctx.emit_value(Op::PropInitialized, vec![receiver.value],
+        Some(Immediate::Data(data)), PhpType::Bool, Op::PropInitialized.default_effects(), Some(span));
+    let detach = ctx.builder.create_named_block("property.rebind.detach", Vec::new());
+    let write_block = ctx.builder.create_named_block("property.rebind.write", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: initialized.value, then_target: detach, then_args: Vec::new(),
+        else_target: write_block, else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(detach);
+    let held = format!("{stem}_held");
+    let alias = format!("{stem}_alias");
+    let current = Expr::new(
+        ExprKind::PropertyAccess { object: object.clone(), property: property.to_string() },
+        span,
+    );
+    crate::ir_lower::stmt::lower_stmt(
+        ctx,
+        &statement(StmtKind::Assign { name: held.clone(), value: current }),
+    );
+    crate::ir_lower::stmt::lower_stmt(
+        ctx,
+        &statement(StmtKind::RefAssign { target: alias.clone(), source: variable(&held) }),
+    );
+    let owner = ctx
+        .ref_cell_owner_slot(&held)
+        .or_else(|| ctx.local_slots.get(&held).copied())
+        .expect("reference local has a cell owner");
+    let cell = ctx.emit_value(
+        Op::LoadLocalRefCellPtr,
+        Vec::new(),
+        Some(Immediate::LocalSlot(owner)),
+        PhpType::Pointer(None),
+        Op::LoadLocalRefCellPtr.default_effects(),
+        Some(span),
+    );
+    ctx.emit_void(
+        Op::BindPropertyRefCell,
+        vec![receiver.value, cell.value],
+        Some(Immediate::Data(data)),
+        Op::BindPropertyRefCell.default_effects(),
+        Some(span),
+    );
+    let unset = Expr::new(
+        ExprKind::FunctionCall {
+            name: crate::names::Name::unqualified("unset"),
+            args: vec![variable(&alias), variable(&held)],
+        },
+        span,
+    );
+    crate::ir_lower::stmt::lower_stmt(ctx, &statement(StmtKind::ExprStmt(unset)));
+    ctx.builder.terminate(Terminator::Br { target: write_block, args: Vec::new() });
+    ctx.builder.position_at_end(write_block);
+    lower_property_assign(ctx, object, property, &variable(&value_name), span);
+    crate::ir_lower::stmt::lower_stmt(ctx, bind);
+    let unset = Expr::new(
+        ExprKind::FunctionCall {
+            name: crate::names::Name::unqualified("unset"),
+            args: vec![variable(&value_name)],
+        },
+        span,
+    );
+    crate::ir_lower::stmt::lower_stmt(ctx, &statement(StmtKind::ExprStmt(unset)));
+    true
 }
 
 /// Converts a `Stringable` object written to a Throwable's `$message` into its string.
