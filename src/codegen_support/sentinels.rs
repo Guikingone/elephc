@@ -588,7 +588,7 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
         Arch::AArch64 => {
             emitter.instruction("stp x9, x10, [sp, #-16]!");                    // preserve scratch across the call-site load
             super::abi::emit_load_symbol_to_reg(emitter, "x9", &site, 0);
-            emitter.instruction("cbz x9, 77f");                                     // no published site: the line stays 0
+            emitter.instruction("cbz x9, 77f");                                 // no published site: the line stays 0
             emitter.instruction("ldr x9, [x9, #8]");                            // the site record's line word
             emitter.label("77");
             emitter.instruction(&format!(
@@ -601,7 +601,7 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
             emitter.instruction("push r11");                                    // preserve scratch across the call-site load
             super::abi::emit_load_symbol_to_reg(emitter, "r11", &site, 0);
             emitter.instruction("test r11, r11");                               // is a call site published?
-            emitter.instruction("jz 77f");                                          // no published site: the line stays 0
+            emitter.instruction("jz 77f");                                      // no published site: the line stays 0
             emitter.instruction("mov r11, QWORD PTR [r11 + 8]");                // the site record's line word
             emitter.label("77");
             emitter.instruction(&format!(
