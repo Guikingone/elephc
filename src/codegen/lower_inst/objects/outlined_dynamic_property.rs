@@ -35,7 +35,8 @@
 //!   read helper's frame holds no such local and could not tell, so such a body's reads, writes
 //!   and removals go through a synthetic helper taking the hidden scope capture as one more
 //!   parameter of the same name: the lowering inside resolves and gates exactly as the site
-//!   would. The DeepClone polyfill's hydrators (`Closure::bind`-scoped `$o->$name = $v`) were
+//!   would. The arms of a scope split know their scope, so they take that scope's ordinary
+//!   helper instead. The DeepClone polyfill's hydrators (`Closure::bind`-scoped `$o->$name = $v`) were
 //!   ~3 M instructions on a small Symfony probe before this, one whole-program ladder per site;
 //!   a read was 830 000 lines per site in the Symfony Demo's `OptionsResolverIntrospector`.
 //! - Writes and removals (`$mixed->{$name} = $boxed`, `unset($mixed->{$name})`) are shared the same
@@ -304,9 +305,12 @@ fn dyn_scope_groups(ctx: &FunctionContext<'_>) -> std::sync::Arc<DynScopeGroups>
     })
 }
 
-/// The scope's lexical class, without a leading backslash.
+/// The scope's lexical class, without a leading backslash: the owner a runtime-scope split arm
+/// stands in for when one is being lowered, else the body's own.
 fn lexical_scope(ctx: &FunctionContext<'_>) -> Option<String> {
-    ctx.function.lexical_class.as_deref().map(|class| class.trim_start_matches('\\').to_string())
+    ctx.scope_override
+        .or(ctx.function.lexical_class.as_deref())
+        .map(|class| class.trim_start_matches('\\').to_string())
 }
 
 /// Whether the override pair `(class_name, property)` belongs to the body's own scope alone: the
@@ -373,10 +377,19 @@ pub(super) fn try_lower_outlined_mixed_prop_get(
     object: ValueId,
     property_value: ValueId,
 ) -> Result<bool> {
-    if outlining_disabled() || super::property_resolution::is_compound_self_read(inst) || inst.result_php_type.codegen_repr() != PhpType::Mixed {
+    // A compound assignment's own read differs from an ordinary one only in not warning about a
+    // receiver that cannot take the write, which only value reads do.
+    let silences_receiver_warning = super::property_resolution::is_compound_self_read(inst)
+        && property_fetch_mode(inst).is_read();
+    if outlining_disabled() || silences_receiver_warning || inst.result_php_type.codegen_repr() != PhpType::Mixed {
         return Ok(false);
     }
-    if let Some(scope_slot) = ctx.local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL) {
+    // A runtime-scope split arm knows its scope exactly, so it takes that scope's helper like a
+    // method body does; only the unsplit remainder needs the helper that reads the scope at runtime.
+    let runtime_scope_slot = ctx
+        .local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL)
+        .filter(|_| ctx.scope_override.is_none());
+    if let Some(scope_slot) = runtime_scope_slot {
         if inside_function_helper(ctx, GET_PREFIX)
             || ctx.value_php_type(object)?.codegen_repr() != PhpType::Mixed
             || ctx.value_php_type(property_value)?.codegen_repr() != PhpType::Str
@@ -476,7 +489,7 @@ fn scope_overrides_with(
     arm_exists: impl Fn(&FunctionContext<'_>, &str, &str) -> bool,
 ) -> Option<crate::fast_hash::FastSet<(String, String)>> {
     let mut pairs = crate::fast_hash::FastSet::default();
-    let Some(lexical) = ctx.function.lexical_class.as_deref() else {
+    let Some(lexical) = ctx.scope_override.or(ctx.function.lexical_class.as_deref()) else {
         return Some(pairs);
     };
     if lexical.trim_start_matches('\\').eq_ignore_ascii_case("ReflectionProperty") {

@@ -218,7 +218,7 @@ impl Checker {
                         self.warnings
                             .push(crate::errors::CompileWarning::new(expr.span, &message));
                     }
-                    return self.infer_constant_initializer_type(cn, &value_expr);
+                    return self.infer_constant_initializer_type(cn, name, &value_expr);
                 }
             }
             current_class = self.classes.get(cn).and_then(|i| i.parent.clone());
@@ -230,13 +230,13 @@ impl Checker {
         if let Some(interfaces) = interfaces {
             for iface_name in &interfaces {
                 if let Some((owner, value, type_expr)) = self.lookup_interface_constant(iface_name, name) {
-                    return self.infer_interface_constant_type(&owner, &value, type_expr.as_ref(), expr.span);
+                    return self.infer_interface_constant_type((&owner, name), &value, type_expr.as_ref(), expr.span);
                 }
             }
         }
         // Direct interface receiver (`Limits::MAX`).
         if let Some((owner, value, type_expr)) = self.lookup_interface_constant(&class_name, name) {
-            return self.infer_interface_constant_type(&owner, &value, type_expr.as_ref(), expr.span);
+            return self.infer_interface_constant_type((&owner, name), &value, type_expr.as_ref(), expr.span);
         }
         // On an enum, a `::name` that is neither a declared case nor a constant is an undefined
         // case — report that rather than the generic class-constant message.
@@ -295,20 +295,30 @@ impl Checker {
     }
 
     /// Infers a constant initializer in its declaration scope and restores the consumer scope.
-    fn infer_constant_initializer_type(&mut self, owner: &str, value: &Expr) -> Result<PhpType, CompileError> {
+    /// A constant that leads back to itself is gradual: php throws "Cannot declare
+    /// self-referencing constant" when the read runs, not while compiling.
+    fn infer_constant_initializer_type(
+        &mut self, owner: &str, name: &str, value: &Expr,
+    ) -> Result<PhpType, CompileError> {
+        let key = (owner.to_string(), name.to_string());
+        if self.resolving_constants.contains(&key) {
+            return Ok(PhpType::Mixed);
+        }
+        self.resolving_constants.push(key);
         let previous = self.current_class.replace(owner.to_string());
         let result = self.infer_type(value, &TypeEnv::default());
         self.current_class = previous;
+        self.resolving_constants.pop();
         result
     }
 
     /// Resolves a declared interface constant type or initializer in the original interface.
     fn infer_interface_constant_type(
-        &mut self, owner: &str, value: &Expr,
+        &mut self, (owner, name): (&str, &str), value: &Expr,
         declared: Option<&crate::parser::ast::TypeExpr>, span: Span,
     ) -> Result<PhpType, CompileError> {
         let Some(declared) = declared else {
-            return self.infer_constant_initializer_type(owner, value);
+            return self.infer_constant_initializer_type(owner, name, value);
         };
         let previous = self.current_class.replace(owner.to_string());
         let result = self.resolve_type_expr(declared, span);

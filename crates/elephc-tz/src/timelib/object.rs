@@ -8,7 +8,8 @@
 //!
 //! Key details:
 //! - Request: `mode \x01 zonekind \x01 seconds \x01 micros \x01 zone \x01 input`; `mode` is `C`
-//!   (construct) or `M` (modify). `zonekind` is `0` (the default zone name), `1` (an explicit tz
+//!   (construct), `M` (modify), `T` (setTime),
+//!   `D` (setDate), `P`/`F` (`date_parse`, `date_parse_from_format`, answered by `super::record`) or `I` (the DST flag of a fixed zone, answered in `seconds`). `zonekind` is `0` (the default zone name), `1` (an explicit tz
 //!   identifier) or `2` (an explicit fixed offset or abbreviation). `input` is last and may hold
 //!   any byte.
 //! - Answer: `ok \x01 seconds \x01 micros \x01 zone \x01 fixed \x01 warnings \x01 errors \x01
@@ -84,6 +85,9 @@ fn local_time(sec: i64, us: i64, zone: &ObjectZone) -> Time {
     t.sse = sec;
     t.dst = dst;
     t.is_localtime = true;
+    // `timelib_unixtime2local` marks the zone as known, which is what lets
+    // `do_adjust_timezone` keep the object's DST flag inside a repeated hour.
+    t.have_zone = 1;
     match zone {
         ObjectZone::Id(zone_ref) => {
             t.zone_type = ZONE_ID;
@@ -128,7 +132,7 @@ fn zone_name(t: &Time, default_name: &str) -> (String, bool) {
 }
 
 /// Serializes scanner messages as `position \x02 text` pairs.
-fn diagnostics(messages: &[Message]) -> String {
+pub(super) fn diagnostics(messages: &[Message]) -> String {
     messages
         .iter()
         .map(|m| format!("{}\x02{}", m.position, m.message))
@@ -232,6 +236,24 @@ fn modify(input: &[u8], kind: u8, name: &str, sec: i64, us: i64) -> Vec<u8> {
     answer(&parsed, Some((time.sse, time.us, zone_label, fixed)), b"")
 }
 
+/// `setTime()` (`T`, input `h:i:s:us`) and `setDate()` (`D`, input `y:m:d`): php writes the
+/// fields into the object's own time and runs `timelib_update_ts`, so the DST flag carries over.
+fn set_fields(mode: u8, input: &[u8], kind: u8, name: &str, sec: i64, us: i64) -> Vec<u8> {
+    let zone = object_zone(kind, name);
+    let mut time = local_time(sec, us, &zone);
+    let text = String::from_utf8_lossy(input);
+    let mut values = text.split(':').map(|v| v.parse::<i64>().unwrap_or(0));
+    let mut next = || values.next().unwrap_or(0);
+    if mode == b'T' {
+        (time.h, time.i, time.s, time.us) = (next(), next(), next(), next());
+    } else {
+        (time.y, time.m, time.d) = (next(), next(), next());
+    }
+    calc::update_ts(&mut time, &None);
+    let (zone_label, fixed) = zone_name(&time, name);
+    answer(&super::parse(b"now"), Some((time.sse, time.us, zone_label, fixed)), b"")
+}
+
 /// Answers one request (see the module preamble). A malformed request yields an empty answer.
 pub fn answer_request(request: &[u8]) -> Vec<u8> {
     let mut fields = request.splitn(6, |&c| c == 1);
@@ -246,6 +268,16 @@ pub fn answer_request(request: &[u8]) -> Vec<u8> {
     match mode {
         b"C" => construct(input, kind, &name, clock()),
         b"M" => modify(input, kind, &name, sec, us),
+        // `format('I')` of a fixed zone: the abbreviation's DST flag, 0 for an offset.
+        b"I" => {
+            let dst = zone::lookup_abbr(&name).map_or(0, |(_, dst)| dst);
+            answer(&super::parse(b"now"), Some((dst, 0, name.clone(), true)), b"")
+        }
+        // `date_parse()` and `date_parse_from_format()`; for `F` the zone field holds the
+        // byte length of the format that leads the input.
+        b"P" => super::record::parsed(input),
+        b"F" => super::record::parsed_from_format(input, name.parse().unwrap_or(0)),
+        b"T" | b"D" => set_fields(mode[0], input, kind, &name, sec, us),
         _ => Vec::new(),
     }
 }
@@ -270,6 +302,17 @@ mod tests {
             let out = fields(answer_request(request.as_bytes()));
             assert_eq!(out[..5], ["1", "79200", "0", "+02:00", "1"], "kind {kind}");
         }
+    }
+
+    /// Inside the repeated hour `modify()` and `setTime()` keep the side the object was on.
+    #[test]
+    fn repeated_hour_keeps_the_objects_dst_flag() {
+        // 2025-10-25 00:00 and 2025-10-26 05:00 in Europe/Paris: before and after the change.
+        let (summer, winter) = (1_761_343_200, 1_761_451_200);
+        let ask = |request: String| fields(answer_request(request.as_bytes()))[1].clone();
+        assert_eq!(ask(format!("M\x011\x01{summer}\x010\x01Europe/Paris\x012025-10-26 02:30")), "1761438600");
+        assert_eq!(ask(format!("M\x011\x01{winter}\x010\x01Europe/Paris\x012025-10-26 02:30")), "1761442200");
+        assert_eq!(ask(format!("T\x011\x01{winter}\x010\x01Europe/Paris\x012:30:0:0")), "1761442200");
     }
 
     /// Blank input is accepted like "now"; only the empty string fails, and only for `modify()`

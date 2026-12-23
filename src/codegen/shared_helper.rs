@@ -227,7 +227,7 @@ pub(super) fn helper_function(label: &str, return_php_type: PhpType) -> Function
 }
 
 /// Saves the link register and the reserved nested-call register.
-fn emit_helper_entry(ctx: &mut FunctionContext<'_>) {
+pub(super) fn emit_helper_entry(ctx: &mut FunctionContext<'_>) {
     let nested = abi::nested_call_reg(ctx.emitter);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {

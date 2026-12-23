@@ -1040,6 +1040,7 @@ dependencies = [
  "elephc-phar",
  "elephc-proc",
  "elephc-process-context",
+ "elephc-tz",
  "flate2",
  "inventory",
  "libc",

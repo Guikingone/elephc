@@ -251,6 +251,20 @@ impl Span {
         NEXT_SYNTHETIC_SOURCE_ID.with(|next| next.set(checkpoint.next_synthetic_source_id));
     }
 
+    /// The next synthetic line number, to hand back with [`Span::restore_synthetic_lines`].
+    pub fn synthetic_lines_checkpoint() -> u32 {
+        NEXT_SYNTHETIC_LINE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Takes the synthetic line counter back to `checkpoint`, so work whose result was thrown
+    /// away does not shift the numbering of the work that follows it.
+    ///
+    /// Only sound when nothing still alive carries a span minted after the checkpoint, and no
+    /// other thread is minting: a failed type check over a borrowed program is such a case.
+    pub fn restore_synthetic_lines(checkpoint: u32) {
+        NEXT_SYNTHETIC_LINE.store(checkpoint, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Returns a source identity for a synthetic parse that [`Span::reset_source_ids`] must not
     /// rewind.
     ///
