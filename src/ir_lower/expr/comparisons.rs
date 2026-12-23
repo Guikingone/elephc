@@ -127,6 +127,9 @@ fn lower_compare_values(
             BinOp::GtEq => (rhs.value, lhs.value, cmp_predicate(&BinOp::LtEq)),
             _ => (lhs.value, rhs.value, cmp_predicate(op)),
         };
+        let pins = if pin_operands && ordering_can_call_to_string(ctx, first, second) {
+            pin_in_flight_owners(ctx, &[first, second], expr.span)
+        } else { Vec::new() };
         let comparison = ctx.emit_value(
             Op::Spaceship,
             vec![first, second],
@@ -135,6 +138,7 @@ fn lower_compare_values(
             Op::Spaceship.default_effects(),
             Some(expr.span),
         );
+        unpin_in_flight_owners(ctx, pins, expr.span);
         let zero = lower_int_literal(ctx, 0, expr);
         let result = ctx.emit_value(
             Op::ICmp,
@@ -168,10 +172,13 @@ fn lower_compare_values(
     } else if matches!(opcode, Op::ICmp) {
         lhs = coerce_to_int(ctx, lhs, left);
         rhs = coerce_to_int(ctx, rhs, right);
-    } else if matches!(opcode, Op::PhpRelCmp) && object_ordering {
+    } else if matches!(opcode, Op::PhpRelCmp) && object_ordering
+        || matches!(opcode, Op::Spaceship) && ordering_can_call_to_string(ctx, lhs.value, rhs.value)
+    {
         // The shared ordering helper dispatches on runtime tags. A plain object slot and a
         // null slot are not tagged; box them so `__rt_php_compare` sees their runtime kinds
-        // instead of rejecting the operands.
+        // instead of rejecting the operands. A box made here, not inside the backend, is also
+        // one the lowering can release when a `__toString` throws.
         for operand in [&mut lhs, &mut rhs] {
             if !matches!(
                 ctx.builder.value_php_type(operand.value).codegen_repr(),
@@ -191,7 +198,11 @@ fn lower_compare_values(
         ctx.guard_owned_local_views(&[lhs, rhs], expr.span)
     } else { Vec::new() };
     // Numeric conversion can call a throwing warning handler before operand cleanup.
-    let comparison_pins = if pin_operands && matches!(opcode, Op::LooseEq | Op::LooseNotEq) {
+    let comparison_pins = if pin_operands
+        && (matches!(opcode, Op::LooseEq | Op::LooseNotEq)
+            || matches!(opcode, Op::PhpRelCmp | Op::Spaceship)
+                && ordering_can_call_to_string(ctx, lhs.value, rhs.value))
+    {
         pin_in_flight_owners(ctx, &[lhs.value, rhs.value], expr.span)
     } else { Vec::new() };
     let result = ctx.emit_value(
@@ -215,6 +226,20 @@ fn lower_compare_values(
         release_binary_operand_temporary(ctx, rhs, expr.span);
     }
     result
+}
+
+/// Returns whether ordering two operands can run a `__toString` method, which may throw while
+/// the operands are still owned by the comparison. Programs without one pay nothing.
+fn ordering_can_call_to_string(ctx: &LoweringContext<'_, '_>, lhs: ValueId, rhs: ValueId) -> bool {
+    let kind = |value| ctx.builder.value_php_type(value).codegen_repr();
+    let (lhs, rhs) = (kind(lhs), kind(rhs));
+    let object = |ty: &PhpType| matches!(ty, PhpType::Object(_) | PhpType::Mixed);
+    let string = |ty: &PhpType| matches!(ty, PhpType::Str | PhpType::Mixed);
+    (object(&lhs) && string(&rhs) || string(&lhs) && object(&rhs))
+        && (ctx.has_eval_barrier()
+            || ctx.classes.values().any(|class| {
+                !class.is_internal && class.methods.contains_key("__tostring")
+            }))
 }
 
 /// Returns whether ordered operands need PHP's runtime comparison table rather than a typed opcode.

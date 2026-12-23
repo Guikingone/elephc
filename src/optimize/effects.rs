@@ -52,6 +52,17 @@ fn binary_op_may_throw(op: &BinOp, right: &Expr) -> bool {
     }
 }
 
+/// Ordering runs an object's `__toString` against a string, and that method may throw. A numeric,
+/// boolean or null operand rules the pair out, as do two literals.
+fn ordering_may_call_to_string(left: &Expr, op: &BinOp, right: &Expr) -> bool {
+    let never_text = |expr: &Expr| matches!(expr.kind, ExprKind::IntLiteral(_)
+        | ExprKind::FloatLiteral(_) | ExprKind::BoolLiteral(_) | ExprKind::Null);
+    matches!(op, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq | BinOp::Spaceship)
+        && !never_text(left)
+        && !never_text(right)
+        && !(literal_scalar_operand(left) && literal_scalar_operand(right))
+}
+
 /// Excludes literal scalar operands while retaining operations that can dispatch object handlers.
 pub(super) fn internal_arithmetic_candidate(left: &Expr, op: &BinOp, right: &Expr) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Pow)
@@ -453,6 +464,7 @@ pub(super) fn expr_effect(expr: &Expr) -> Effect {
                 // Object-to-number warnings can call a handler that mutates globals or throws.
                 operands.with_side_effects().with_may_throw().with_writes_globals()
             } else if binary_op_may_throw(op, right)
+                || ordering_may_call_to_string(left, op, right)
                 || (internal_object_operators_available() && internal_arithmetic_candidate(left, op, right))
                 || (matches!(op, BinOp::And | BinOp::Or | BinOp::Xor)
                     && (internal_conversion_may_throw(left) || internal_conversion_may_throw(right))) {
