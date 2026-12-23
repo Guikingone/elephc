@@ -461,3 +461,21 @@ eval($s);
 "#);
     assert_eq!(out, "empty;e;");
 }
+
+/// A nested write through an erased receiver into an initialized `iterable` property keeps the
+/// property's array: the slot read is a borrow, so boxing it must not release its share.
+#[test]
+fn test_erased_nested_write_into_iterable_property_keeps_the_array() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class NestedIterable { public iterable $items; }
+function write(mixed $box): void { $box->items['a'][] = 'x'; $box->items['a'][] = 'y'; }
+$box = new NestedIterable();
+$box->items = ['a' => []];
+write($box);
+$box->items[] = 'z';
+echo json_encode($box->items), "\n";
+"#);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "{\"a\":[\"x\",\"y\"],\"0\":\"z\"}\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

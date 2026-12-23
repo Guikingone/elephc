@@ -1661,31 +1661,23 @@ bool(false)
 ");
 }
 
-/// Program globals live in compile-time-named symbols, so a runtime `$GLOBALS` key cannot
-/// address one. Lowering refuses every dynamic read, write, unset and nested-write form instead
-/// of silently touching a detached `$GLOBALS` projection.
+/// A computed `$GLOBALS` key reads, writes, nested-writes and unsets the program global the key
+/// names at run time. Expected output is `php -n` 8.5's.
 #[test]
-fn globals_array_dynamic_key_is_a_compile_error() {
-    for source in [
-        r#"<?php $key = "x" . $argv[1]; $GLOBALS[$key] = 1;"#,
-        r#"<?php $key = "x" . $argv[1]; echo $GLOBALS[$key];"#,
-        r#"<?php $key = "x" . $argv[1]; unset($GLOBALS[$key]);"#,
-        r#"<?php $key = "x" . $argv[1]; $GLOBALS[$key][0] = 1;"#,
-    ] {
-        let result = std::panic::catch_unwind(|| compile_and_run(source));
-        let message = match result {
-            Err(payload) => payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|value| value.to_string()))
-                .unwrap_or_default(),
-            Ok(output) => panic!("expected a compile error for {source:?}, got {output:?}"),
-        };
-        assert!(
-            message.contains("Dynamic $GLOBALS keys are not supported"),
-            "got: {message}"
-        );
-    }
+fn globals_array_dynamic_key_reads_and_writes() {
+    let out = compile_and_run(
+        r#"<?php
+$key = "x" . $argc; $GLOBALS[$key] = 1; var_dump($x1 ?? null);
+echo $GLOBALS[$key], "\n";
+function f($key) { $GLOBALS[$key][0] = 5; return $GLOBALS[$key]; }
+var_dump(f("arr"), $arr);
+unset($GLOBALS[$key]); var_dump(isset($GLOBALS[$key]), array_key_exists("x1", $GLOBALS));
+"#,
+    );
+    assert_eq!(
+        out,
+        "int(1)\n1\narray(1) {\n  [0]=>\n  int(5)\n}\narray(1) {\n  [0]=>\n  int(5)\n}\nbool(false)\nbool(false)\n"
+    );
 }
 
 /// Nested element writes, appends, compound updates and unset through `$GLOBALS['name']`
