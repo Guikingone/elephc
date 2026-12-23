@@ -356,14 +356,17 @@ fn eval_reflection_resolved_callable_new(
             .map(Some);
         }
     }
-    if eval_builtin_uses_owned_arguments(&lookup_name) {
-        let object = values.new_object("ReflectionFunction")?;
-        let result = eval_native_constructor_with_evaluated_args(
-            "ReflectionFunction", object, positional_args(args), context, values,
-        ).and_then(|()| values.object_identity(object));
-        return match result {
+    // These builtins are invoked through the shared eval binding, so the reflector is built from
+    // the contract and keeps the name. Constructing it through the generated constructor would
+    // come back here for the same name and recurse until the stack runs out.
+    if let Some(contract) = elephc_builtin_contract::lookup(&lookup_name)
+        .filter(|_| eval_builtin_uses_owned_arguments(&lookup_name))
+    {
+        let object = eval_reflection_builtin_function_object_result(
+            invoke_method, contract, context, values,
+        )?;
+        return match values.object_identity(object) {
             Ok(identity) => {
-                // Keep native reflection metadata while routing invocation through the shared eval binding.
                 context.register_eval_reflection_function(identity, &lookup_name);
                 Ok(Some(object))
             }
