@@ -37,3 +37,20 @@ echo memberOnTarget($argc, ['one' => 1], $argc > 0),
         assert!(asm.contains("in_array(): Argument #2 ($haystack) must be of type array"), "{target}");
     }
 }
+
+/// A strict scan of a literal scalar list is comparisons: no array is allocated per call.
+#[test]
+fn literal_strict_membership_builds_no_array() {
+    let source = r#"<?php
+function isContentKey(string $key): bool {
+    return in_array($key, ['CONTENT_TYPE', 'CONTENT_LENGTH', 'CONTENT_MD5'], true);
+}
+echo isContentKey($argv[0]);
+"#;
+    let module = super::lower_source(source);
+    let function = module.functions.iter().find(|f| f.name == "iscontentkey" || f.name == "isContentKey").expect("function");
+    let ops: Vec<_> = function.instructions.iter().map(|inst| inst.op).collect();
+    assert!(!ops.contains(&crate::ir::Op::ArrayNew), "{ops:?}");
+    assert!(!ops.contains(&crate::ir::Op::RuntimeCall), "{ops:?}");
+    assert_eq!(ops.iter().filter(|op| **op == crate::ir::Op::StrictEq).count(), 3, "{ops:?}");
+}

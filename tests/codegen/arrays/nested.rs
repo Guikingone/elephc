@@ -685,3 +685,26 @@ for ($k = 0; $k < 3; $k++) { run($argc + $k); }
     assert_eq!(output.stdout, "235\n235\n235\n");
     assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
 }
+
+/// A strict `in_array()` over a literal scalar list answers as php does, evaluates its needle once
+/// and leaves an owned needle intact. Expected output from `php -n` on the same program.
+#[test]
+fn test_in_array_strict_literal_list_matches_php() {
+    let out = compile_and_run(r#"<?php
+function probe(mixed $v): string {
+    return (in_array($v, ['a', 'CONTENT_TYPE', 1, 2.5, null], true) ? 'y' : 'n')
+        . (in_array($v, ['1', '2.5'], true) ? 'y' : 'n')
+        . (in_array($v, [true, false], true) ? 'y' : 'n');
+}
+function next_value(): string { echo '[called]'; return 'b' . 'c'; }
+foreach (['a', 'A', 1, '1', 2.5, '2.5', null, 0, false, true, [], 'CONTENT_TYPE', ''] as $v) {
+    echo probe($v), ' ';
+}
+echo "\n", in_array(next_value(), ['x', 'bc', 'y'], true) ? 'found' : 'missing', ' ';
+echo in_array(next_value(), ['x'], true) ? 'found' : 'missing', "\n";
+$owned = str_repeat('k', 3);
+for ($i = 0; $i < 3; $i++) { echo (int) in_array($owned . $i, ['kkk1', 'zz'], true); }
+echo ' ', $owned, "\n";
+"#);
+    assert_eq!(out, "ynn nnn ynn nyn ynn nyn ynn nnn nny nny nnn ynn nnn \n[called]found [called]missing\n010 kkk\n");
+}
