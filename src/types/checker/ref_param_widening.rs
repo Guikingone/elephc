@@ -1115,6 +1115,19 @@ fn collect_local_stores_in_stmt<'a>(stmt: &'a Stmt, out: &mut HashMap<&str, Vec<
             }
             collect_local_stores_in_expr(value, out);
         }
+        StmtKind::ListUnpack { vars, value } => {
+            // `[$a, $b] = [$b, $a]` stores the item at each position; any other source is
+            // recorded whole, so that its targets are not taken to keep a plain scalar.
+            for (position, name) in vars.iter().enumerate() {
+                if let Some(values) = out.get_mut(name.as_str()) {
+                    values.push(match &value.kind {
+                        ExprKind::ArrayLiteral(items) => items.get(position).unwrap_or(value),
+                        _ => value,
+                    });
+                }
+            }
+            collect_local_stores_in_expr(value, out);
+        }
         StmtKind::ExprStmt(expr) | StmtKind::Echo(expr) | StmtKind::Throw(expr) => {
             collect_local_stores_in_expr(expr, out)
         }
@@ -1156,7 +1169,21 @@ fn collect_local_stores_in_stmt<'a>(stmt: &'a Stmt, out: &mut HashMap<&str, Vec<
             }
             collect_local_stores(body, out);
         }
-        StmtKind::Foreach { array, body, .. } => {
+        StmtKind::Foreach {
+            array,
+            key_var,
+            value_var,
+            value_by_ref,
+            body,
+        } => {
+            // A by-value `foreach` writes its key and value variables on every turn. A
+            // by-reference value only rebinds the name, which is not a store into the cell.
+            if !value_by_ref {
+                record_foreach_stores(value_var, array, false, out);
+            }
+            if let Some(key_var) = key_var {
+                record_foreach_stores(key_var, array, true, out);
+            }
             collect_local_stores_in_expr(array, out);
             collect_local_stores(body, out);
         }
@@ -1203,6 +1230,23 @@ fn collect_local_stores_in_stmt<'a>(stmt: &'a Stmt, out: &mut HashMap<&str, Vec<
             }
         }
         _ => {}
+    }
+}
+
+/// Records what a `foreach` writes into `name`: each item of a literal subject, or the subject
+/// itself when the items (or the keys) cannot be listed.
+fn record_foreach_stores<'a>(
+    name: &str,
+    array: &'a Expr,
+    is_key: bool,
+    out: &mut HashMap<&str, Vec<&'a Expr>>,
+) {
+    let Some(values) = out.get_mut(name) else {
+        return;
+    };
+    match &array.kind {
+        ExprKind::ArrayLiteral(items) if !is_key => values.extend(items.iter()),
+        _ => values.push(array),
     }
 }
 

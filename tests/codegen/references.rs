@@ -3848,3 +3848,36 @@ echo "end\n";
     );
     assert_eq!(out, "make a\ndestruct a\nafter\nint(5)\nint(7)\ndestruct k\nend\n");
 }
+
+/// Verifies that `foreach` and destructuring stores into a by-reference scalar parameter keep the
+/// stored value's type, as PHP does, with and without `strict_types`.
+#[test]
+fn test_foreach_and_destructuring_stores_reach_a_by_ref_scalar_parameter() {
+    for header in ["<?php", "<?php declare(strict_types=1);"] {
+        let source = format!("{header}\n{}", r#"function mixedCall(): mixed { return 'changed'; }
+function fe(int &$v) { foreach ([mixedCall()] as $v) {} echo gettype($v), ':', $v, "\n"; }
+function ld(int &$v) { [$v] = [mixedCall()]; echo gettype($v), ':', $v, "\n"; }
+function fk(int &$k) { foreach (['name' => 1] as $k => $unused) {} echo gettype($k), ':', $k, "\n"; }
+function fd(int &$v, array $items) { foreach ($items as $v) {} echo gettype($v), ':', $v, "\n"; }
+function un(float &$v, array $items) { [$v] = $items; echo gettype($v), ':', $v, "\n"; }
+function ky(int &$v) { ['n' => $v] = ['n' => mixedCall()]; echo gettype($v), ':', $v, "\n"; }
+function nest(string &$v) { [[$v]] = [[42]]; echo gettype($v), ':', $v, "\n"; }
+function swap(int &$a, int &$b) { [$a, $b] = [$b, $a]; }
+class C {
+    public static function s(bool &$v) { foreach ([mixedCall(), 3] as $v) {} }
+    public function m(int &$v) { $f = function () use (&$v) { foreach (['closure'] as $v) {} }; $f(); }
+}
+$a = 1; fe($a); var_dump($a);
+$b = 1; ld($b); var_dump($b);
+$c = 1; fk($c); var_dump($c);
+$d = 1; fd($d, ['x', 'y']); var_dump($d);
+$e = 1.5; un($e, ['z']); var_dump($e);
+$f = 1; ky($f); var_dump($f);
+$g = 'a'; nest($g); var_dump($g);
+$h = 1; $i = 2; swap($h, $i); var_dump($h, $i);
+$j = true; C::s($j); var_dump($j);
+$k = 1; (new C)->m($k); var_dump($k);"#);
+        let out = compile_and_run(&source);
+        assert_eq!(out, "string:changed\nstring(7) \"changed\"\nstring:changed\nstring(7) \"changed\"\nstring:name\nstring(4) \"name\"\nstring:y\nstring(1) \"y\"\nstring:z\nstring(1) \"z\"\nstring:changed\nstring(7) \"changed\"\ninteger:42\nint(42)\nint(2)\nint(1)\nint(3)\nstring(7) \"closure\"\n");
+    }
+}
