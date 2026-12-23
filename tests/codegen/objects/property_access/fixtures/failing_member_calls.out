@@ -1,0 +1,20 @@
+ArgumentCountError: Too few arguments to function A::two()
+Error: Call to undefined method A::nope()
+2
+Error: Call to undefined method B::nope()
+Error: Call to undefined method C::two() @5
+Error: Call to undefined method C::nope()
+Error: Call to a member function two() on int @5
+Error: Call to a member function nope() on int
+Error: Call to a member function two() on string @5
+Error: Call to a member function nope() on string
+Error: Call to a member function two() on float @5
+Error: Call to a member function nope() on float
+Error: Call to a member function two() on true @5
+Error: Call to a member function nope() on true
+Error: Call to a member function two() on null @5
+Error: Call to a member function nope() on null
+Error: Call to a member function two() on array @5
+Error: Call to a member function nope() on array
+Error: Call to undefined method Closure::two() @5
+Error: Call to undefined method Closure::nope()

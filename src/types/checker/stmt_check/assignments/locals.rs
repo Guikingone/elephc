@@ -509,7 +509,23 @@ pub(super) fn check_ref_assign(
             ));
         };
         checker.invalidate_local_flow_narrowing(source_name, env);
-        checker.infer_type(source, env)?;
+        let source_ty = checker.infer_type(source, env)?;
+        // A global's cell holds a boxed value. A typed by-reference parameter is the caller's
+        // raw storage: binding the global to it would silently detach the two.
+        if checker.active_external_ref_bindings.contains(source_name)
+            && !checker.untyped_ref_params.contains(source_name)
+            && !checker.by_ref_capture_boxed_locals.contains(source_name)
+            && source_ty.codegen_repr() != PhpType::Mixed
+        {
+            let global = crate::globals_array::alias_target(target).unwrap_or(target);
+            return Err(CompileError::new(
+                span,
+                &format!(
+                    "Cannot bind $GLOBALS['{global}'] to the by-reference parameter or capture \
+                     ${source_name}: its {source_ty} storage belongs to the caller. Declare it mixed"
+                ),
+            ));
+        }
         return Ok(());
     }
     checker.invalidate_local_flow_narrowing(target, env);

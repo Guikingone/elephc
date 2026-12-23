@@ -109,6 +109,7 @@ pub(crate) fn inject_builtin_datetime(
                     let mut methods = vec![
                         datetime_zone_constructor(),
                         datetime_zone_get_name(),
+                        datetime_zone_json_projection(),
                         datetime_zone_get_offset(),
                         datetime_zone_list_identifiers(),
                         datetime_zone_from_parts(),

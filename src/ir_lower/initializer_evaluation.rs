@@ -54,13 +54,16 @@ pub(crate) struct InitializerFrame {
     lone_global: Option<Span>,
     /// Once-flag key of a cached evaluation, or `None` when every evaluation reports.
     once: Option<String>,
+    /// Whether this is a class constant read by executed code rather than by an initializer:
+    /// php does not count that read when it looks for a self-reference.
+    direct: bool,
 }
 
 impl InitializerFrame {
     /// Returns the frame of a top-level evaluation whose initializer is one bare global
     /// constant at `lone_global` (after php-src's compile-time folding), if it is.
     pub(crate) fn top(scoped: bool, base: LineSource, lone_global: Option<Span>, once: Option<String>) -> Self {
-        Self { scoped, base, override_line: None, lone_global, once }
+        Self { scoped, base, override_line: None, lone_global, once, direct: false }
     }
 
     /// [`Self::top`] for an initializer php-src does not fold at compile time (a parameter
@@ -91,6 +94,7 @@ impl InitializerFrame {
             override_line,
             lone_global,
             once: Some(class_constant_once_key(owner, name)),
+            direct: outer.is_none(),
         }
     }
 
@@ -145,6 +149,22 @@ pub(crate) fn with_frame<T>(frame: InitializerFrame, f: impl FnOnce() -> T) -> T
     FRAMES.with(|frames| frames.borrow_mut().push(frame));
     let _pop = Pop;
     f()
+}
+
+/// Returns whether an initializer already reached class constant `owner::name` in the
+/// evaluation in progress, so that reading it again would lead back to itself.
+pub(crate) fn is_evaluating_class_constant(owner: &str, name: &str) -> bool {
+    let key = class_constant_once_key(owner, name);
+    FRAMES.with(|frames| frames.borrow().iter().any(|frame| !frame.direct && frame.once.as_deref() == Some(&key)))
+}
+
+/// Returns the class whose constant the innermost initializer frame evaluates.
+pub(crate) fn current_constant_class() -> Option<String> {
+    FRAMES.with(|frames| {
+        let frames = frames.borrow();
+        let key = frames.last()?.once.as_deref()?;
+        key.rsplit_once("::").map(|(class, _)| class.to_string())
+    })
 }
 
 /// Returns the innermost initializer evaluation being lowered, if any.

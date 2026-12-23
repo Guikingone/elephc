@@ -3750,7 +3750,22 @@ fn direct_closure_return_expr_type(
                 return PhpType::Mixed;
             }
             if let Some(value) = ctx.scoped_constant_value(&class_name, name) {
-                return direct_closure_return_expr_type(&value, captures, params, ctx);
+                use crate::ir_lower::initializer_evaluation::{
+                    current_frame, is_evaluating_class_constant, with_frame, InitializerFrame,
+                };
+                let owner = ctx
+                    .scoped_constant_owner(&class_name, name)
+                    .unwrap_or_else(|| class_name.to_string());
+                // A constant that leads back to itself throws when read; it has no type.
+                if is_evaluating_class_constant(&owner, name) {
+                    return PhpType::Mixed;
+                }
+                let frame = InitializerFrame::class_constant(
+                    current_frame().as_ref(), expr.span, &owner, name, None,
+                );
+                return with_frame(frame, || {
+                    direct_closure_return_expr_type(&value, captures, params, ctx)
+                });
             }
         }
     }

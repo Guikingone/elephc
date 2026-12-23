@@ -8,8 +8,19 @@
 //! - Declared slots stay quiet when uninitialized; magic getters bypass isset guards.
 //! - Missing dynamic slots become null through their actual owning hash storage.
 //! - All argument registers and stack operations use the shared target ABI helpers.
+//! - A boxed receiver's per-class hash/`__get` arms do not depend on the site, so they live once
+//!   in a synthetic `(receiver, name) -> Mixed` helper; sites keep only the arms of the classes
+//!   that declare their name. `ELEPHC_NO_OUTLINED_DYNAMIC_PROPS=1` keeps them inline.
 
 use super::*;
+use crate::codegen::shared_state::{DynamicPropHelperKind, MethodCallHelperTemplate};
+use crate::ir::{IrHeapKind, IrType, Ownership};
+
+/// Readable part of the shared fallback's entry symbol.
+const FALLBACK_PREFIX: &str = "quiet_prop_fallback";
+
+/// Smallest number of per-class arms worth a call.
+const MIN_FALLBACK_ARMS: usize = 3;
 
 /// Dispatches the captured receiver/name without compile-time-only member query builtins.
 pub(super) fn lower(
@@ -28,9 +39,15 @@ pub(super) fn lower(
             );
         }
     }
-    let candidates = declared_mixed_property_get_candidates(
-        ctx, PropertyFetchMode::QuietRead, known_name.as_deref(), inst, None,
-    )?;
+    // Inside the shared fallback the declared-slot arms were already tried by the calling site.
+    let inside_fallback = inside_fallback_helper(ctx);
+    let candidates = if inside_fallback {
+        Vec::new()
+    } else {
+        declared_mixed_property_get_candidates(
+            ctx, PropertyFetchMode::QuietRead, known_name.as_deref(), inst, None,
+        )?
+    };
     // Only classes that can answer from dynamic hash storage or a `__get()` accessor need an
     // arm of their own. Every other class reaches the same unsupported-missing-property error,
     // emitted once instead of once per class of the program.
@@ -42,6 +59,8 @@ pub(super) fn lower(
         }
     }
     classes.sort_by_key(|(_, id)| *id);
+    let share = !inside_fallback && shares_fallback(ctx, inst, object, name, classes.len())?;
+    let fallback = ctx.next_label("unset_prop_fallback");
     let labels = classes.iter().map(|_| ctx.next_label("unset_prop_class")).collect::<Vec<_>>();
     let slot_labels = candidates.iter().map(|_| ctx.next_label("unset_prop_slot")).collect::<Vec<_>>();
     let scalar = ctx.next_label("unset_prop_scalar");
@@ -61,11 +80,13 @@ pub(super) fn lower(
             ctx, candidate.candidate.class_id, &candidate.candidate.slot.property, label,
         );
     }
-    for ((_, id), label) in classes.iter().zip(&labels) {
-        emit_branch_if_stacked_object_class_matches(ctx, *id, 16, label);
+    if !share {
+        for ((_, id), label) in classes.iter().zip(&labels) {
+            emit_branch_if_stacked_object_class_matches(ctx, *id, 16, label);
+        }
     }
     let default_error = ctx.next_label("unset_prop_default_error");
-    abi::emit_jump(ctx.emitter, &default_error);
+    abi::emit_jump(ctx.emitter, if share { &fallback } else { &default_error });
 
     for (candidate, label) in candidates.iter().zip(&slot_labels) {
         ctx.emitter.label(label);
@@ -95,13 +116,19 @@ pub(super) fn lower(
                     abi::emit_jump(ctx.emitter, &default_error);
                     continue;
                 };
-                abi::emit_jump(ctx.emitter, &labels[position]);
+                abi::emit_jump(ctx.emitter, if share { &fallback } else { &labels[position] });
                 continue;
             }
         }
         abi::emit_jump(ctx.emitter, &done);
     }
-    for ((class, _), label) in classes.iter().zip(&labels) {
+    if share {
+        ctx.emitter.label(&fallback);
+        abi::emit_release_temporary_stack(ctx.emitter, 32);
+        call_shared_fallback(ctx, inst, object, name)?;
+        abi::emit_jump(ctx.emitter, &done);
+    }
+    for ((class, _), label) in classes.iter().zip(&labels).filter(|_| !share) {
         ctx.emitter.label(label);
         read_dynamic(ctx, inst, object, name, class)?;
         abi::emit_jump(ctx.emitter, &done);
@@ -118,6 +145,79 @@ pub(super) fn lower(
     emit_dynamic_property_miss_result(ctx, inst);
     ctx.emitter.label(&done);
     store_if_result(ctx, inst)
+}
+
+/// Returns whether the body being lowered IS the shared fallback helper.
+fn inside_fallback_helper(ctx: &FunctionContext<'_>) -> bool {
+    ctx.function.flags.is_synthetic && ctx.function.name.contains(&format!("_{}_", FALLBACK_PREFIX))
+}
+
+/// Returns whether this site may hand its per-class arms to the shared fallback: a boxed receiver,
+/// a string name and an owned boxed result, outside a body that can fall back to the interpreter.
+fn shares_fallback(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    object: ValueId,
+    name: ValueId,
+    arms: usize,
+) -> Result<bool> {
+    Ok(arms >= MIN_FALLBACK_ARMS
+        && std::env::var_os("ELEPHC_NO_OUTLINED_DYNAMIC_PROPS").is_none()
+        && !builtins::has_eval_context(ctx)
+        && ctx.local_slot_by_name(crate::names::CLOSURE_SCOPE_LOCAL).is_none()
+        && matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+        && ctx.value_php_type(name)?.codegen_repr() == PhpType::Str
+        && inst.result_type == IrType::Heap(IrHeapKind::Mixed)
+        && inst.result_ownership == Ownership::Owned
+        && inst.result_php_type.codegen_repr() == PhpType::Mixed)
+}
+
+/// Calls the shared fallback with the site's receiver and name; the owned cell is left in the
+/// result register.
+fn call_shared_fallback(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    object: ValueId,
+    name: ValueId,
+) -> Result<()> {
+    let strict_php = super::super::instruction_strict_php_profile(inst);
+    let key = format!("{FALLBACK_PREFIX}:{strict_php}");
+    let label = ctx.keyed_global_label(&key, FALLBACK_PREFIX);
+    ctx.shared.request_dynamic_prop_helper(&key, &label, DynamicPropHelperKind::MixedMethodCall, None);
+    let operands = vec![
+        (ctx.value_ir_type(object)?, ctx.raw_value_php_type(object)?),
+        (ctx.value_ir_type(name)?, ctx.raw_value_php_type(name)?),
+    ];
+    ctx.shared
+        .method_call_templates
+        .entry(key)
+        .or_insert_with(|| MethodCallHelperTemplate {
+            op: inst.op,
+            immediate: inst.immediate.clone(),
+            operands: operands.clone(),
+            result_type: inst.result_type.clone(),
+            result_php_type: inst.result_php_type.to_php(),
+            result_ownership: inst.result_ownership,
+        });
+    let params = [PhpType::Mixed, PhpType::Str];
+    let args = super::super::materialize_direct_call_args_with_refs_and_options(
+        ctx,
+        &[object, name],
+        &params,
+        &[false, false],
+        true,
+        RefArgCellLifetime::CallOnly,
+    )?;
+    let pad = direct_call_stack_pad_bytes(ctx, args.overflow_bytes);
+    abi::emit_reserve_temporary_stack(ctx.emitter, pad);
+    abi::emit_call_label(ctx.emitter, &label);
+    abi::emit_release_temporary_stack(ctx.emitter, pad);
+    abi::emit_release_temporary_stack(ctx.emitter, args.overflow_bytes);
+    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    emit_call_arg_temp_cleanups(ctx, &args, None)?;
+    emit_ref_arg_writebacks(ctx, &args)?;
+    abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    Ok(())
 }
 
 /// Checks dynamic storage before invoking a getter or creating a missing null field.
