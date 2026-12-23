@@ -199,6 +199,7 @@ mod buffer_length;
 mod generators;
 mod instanceof_coercions;
 mod merge_temps;
+mod nullable_builtin_scalars;
 mod array_splice;
 
 use array_splice::lower_array_splice_args;
