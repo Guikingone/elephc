@@ -26,10 +26,11 @@ fn foreach_receiver_lease_covers_every_exit() {
         let result = execute_program_outcome_with_context(
             &mut context, &program, &mut scope, &mut values,
         );
-        if body.contains("missingForeachBody") || body.starts_with("throw") {
+        // An unmatched `match` throws php's catchable `UnhandledMatchError`, like `throw`.
+        if body.contains("missingForeachBody") || body.starts_with("throw") || body.starts_with("echo match") {
             assert!(matches!(result, Ok(EvalOutcome::Throwable(_))), "{source}");
         } else {
-            assert_eq!(result.is_err(), body.starts_with("echo match"), "{source}");
+            assert!(result.is_ok(), "{source}");
         }
         let arrays = values.values.iter().filter_map(|(id, value)| {
             matches!(value, FakeValue::Array(_)).then_some(*id)

@@ -13,6 +13,7 @@ use crate::support::*;
 /// A present dynamic key wins; a missing key invokes its class's getter or isset hook.
 #[test]
 fn test_mixed_magic_hash_entry_precedes_accessors_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 #[AllowDynamicProperties]
 class MixedHashMagic {
@@ -56,6 +57,7 @@ unset($object);
 /// Getter reads copy reference results and retain borrowed static boxes before later cleanup.
 #[test]
 fn test_mixed_magic_hash_getter_return_owners_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class MixedGetterOwnerReference {
     private mixed $data = ['a' => 1, 'b' => 2];

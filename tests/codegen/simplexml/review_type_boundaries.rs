@@ -148,6 +148,7 @@ unset($first, $second, $root);
 /// Both native class lineages and nullable reads preserve PHP results and strict heap cleanup.
 #[test]
 fn test_simplexml_review_type_boundaries_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_review_type_boundaries_bundle") { return; }
     // Prefix incdec is intentionally covered only by compiled PHP until Magician supports that
     // syntax. The eval fixture retains every supported arithmetic and compound-update boundary.
@@ -175,6 +176,7 @@ fn test_simplexml_review_type_boundaries_bundle() {
 /// Retains the native boundary corpus independently of the shared program's later eval barrier.
 #[test]
 fn test_simplexml_type_boundaries_native_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_type_boundaries_native_bundle") { return; }
     let marker = "$box = new BoundaryXmlBox();";
     assert_eq!(BOUNDARIES.matches(marker).count(), 1);
@@ -220,6 +222,7 @@ fn test_simplexml_type_boundaries_native_bundle() {
 /// Isolates eval boundary owners without dropping the original shared native/eval regression.
 #[test]
 fn test_simplexml_type_boundaries_eval_bundle() {
+    let _eval = with_eval();
     if skip_without_xml_native("test_simplexml_type_boundaries_eval_bundle") { return; }
     let source = opaque_fixture(&boundary_property_checkpoints(BOUNDARIES).replace("BoundaryXml", "EvalBoundaryXml"));
     let source = format!("<?php class IndependentBoundaryXmlCapability extends SimpleXMLElement {{}}\n{}",
