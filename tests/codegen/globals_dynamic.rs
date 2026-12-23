@@ -257,8 +257,9 @@ function un(int|string ...$x) { return json_encode($x); }
 function ub(int|false ...$x) { return json_encode($x); }
 function one(int $a, int ...$x) { return $a . json_encode($x); }
 echo ni("3", null, 4.0), un("3", 4, 2.0, true), ub("3", false), one("1", "2", 3), "\n";
-try { ni(1, 2, "x"); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
-try { one(1, 2, "x"); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
+$x = $argc > 9 ? "1" : "x";
+try { ni(1, 2, $x); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
+try { one(1, 2, $x); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
 try { ub(1, ...[[]]); } catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
 "#,
     );
