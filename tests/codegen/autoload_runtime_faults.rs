@@ -174,6 +174,27 @@ fn test_a_runtime_subclass_declaring_the_member_is_dispatched_to() {
     assert_eq!(stderr.matches("note: autoload: ").count(), 0, "{stderr}");
 }
 
+/// The same dispatch against a subclass the compiler really never saw: the `eval()` string is
+/// computed, so only the interpreter (asked for here) declares `LateWalker`, when it runs.
+#[test]
+fn test_a_subclass_only_the_interpreter_declares_is_dispatched_to() {
+    let _eval = with_eval();
+    let main = format!(
+        "{AUTOLOADER}$body = \"class LateWalker extends Walker {{ public \\$extra = \\\"late\\\"; public function walkWhenClauseExpression(Clause \\$c): string {{ return \\\"late-walked\\\"; }} }}\";\neval($argc > 5 ? \"\" : $body);\n$clause = new Clause();\n$late = 'Late' . ($argc > 5 ? '' : 'Walker');\necho $clause->dispatch(new $late()), \"\\n\";\nvar_dump($clause->readMissing(new $late()));\ntry {{ echo $clause->dispatch(new Walker()), \"\\n\"; }} catch (\\Error $e) {{ echo get_class($e), \": \", $e->getMessage(), \"\\n\"; }}\necho \"done\\n\";\n"
+    );
+    let walker = "<?php\nclass Walker {\n    public int $v = 3;\n}\n";
+    let clause = "<?php\nclass Clause {\n    public function dispatch(Walker $w): string { return $w->walkWhenClauseExpression($this); }\n    public function readMissing(Walker $w): mixed { return $w->extra; }\n}\n";
+    let (stderr, out) = compile_cli_files_and_run_with_compile_stderr(
+        &[("main.php", &main), ("src/Walker.php", walker), ("src/Clause.php", clause)],
+        "main.php",
+    );
+    assert_eq!(
+        out,
+        "late-walked\nstring(4) \"late\"\nError: Call to undefined method Walker::walkWhenClauseExpression()\ndone\n"
+    );
+    assert!(!stderr.contains("is not compiled"), "{stderr}");
+}
+
 /// A property read through a union of classes where one member lacks it (Doctrine's
 /// `SchemaTool::gatherColumnOptions()`: `isset($mapping->enumType)` over
 /// `JoinColumnMapping|FieldMapping|...`) is resolved by name when it runs: the declaring member

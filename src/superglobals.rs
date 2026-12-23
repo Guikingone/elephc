@@ -196,9 +196,14 @@ fn variables_order(ini: &[(String, String)]) -> &str {
         .unwrap_or("EGPCS")
 }
 
+/// Returns whether the effective `variables_order` names `letter`, in either case as php does.
+fn variables_order_has(ini: &[(String, String)], letter: char) -> bool {
+    variables_order(ini).chars().any(|order| order.eq_ignore_ascii_case(&letter))
+}
+
 /// Returns whether `variables_order` asks for `$_ENV` to be filled from the process environment.
 pub(crate) fn env_in_variables_order(ini: &[(String, String)]) -> bool {
-    variables_order(ini).contains('E')
+    variables_order_has(ini, 'E')
 }
 
 /// Gives a CLI program the superglobals PHP's CLI SAPI would already have created,
@@ -288,7 +293,7 @@ pub fn seed_cli_populated_superglobals(
         spelled.insert("_ENV".to_string());
     }
     let ini = crate::codegen_support::ini_overrides();
-    let server_enabled = variables_order(&ini).contains('S');
+    let server_enabled = variables_order_has(&ini, 'S');
     let env_enabled = env_in_variables_order(&ini);
     let mut seeds: Vec<Stmt> = Vec::new();
     for name in CLI_POPULATED_SUPERGLOBALS.iter().filter(|name| spelled.contains(**name)) {
@@ -474,5 +479,21 @@ mod tests {
         let seeded = seeded_names("<?php echo count($_GET);");
         set_compiling_for_web(false);
         assert!(seeded.is_empty());
+    }
+
+    /// php reads the letters of `variables_order` in either case (`php -n -d variables_order=e`
+    /// fills `$_ENV`, `gpcs` fills `$_SERVER`), and the last override wins.
+    #[test]
+    fn variables_order_letters_match_in_either_case() {
+        let ini = |value: &str| vec![("variables_order".to_string(), value.to_string())];
+        for (value, env, server) in
+            [("e", true, false), ("gpcs", false, true), ("egpcs", true, true), ("GPCS", false, true)]
+        {
+            assert_eq!(env_in_variables_order(&ini(value)), env, "{value}");
+            assert_eq!(variables_order_has(&ini(value), 'S'), server, "{value}");
+        }
+        assert!(env_in_variables_order(&[]));
+        let twice = [ini("GPCS"), ini("e")].concat();
+        assert!(env_in_variables_order(&twice));
     }
 }
