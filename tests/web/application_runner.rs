@@ -543,3 +543,57 @@ namespace {
     assert_eq!(body(&addr, "/?a=1"), expected);
     assert_eq!(body(&addr, "/?a=2"), expected, "a request leaked into the next one");
 }
+
+/// Without `E` in `variables_order` php leaves `$_ENV` empty (measured on `php -S`), in both
+/// lifecycles: only what the program writes is there, while `getenv()` still reads the environment.
+#[test]
+fn env_is_not_filled_without_e_in_variables_order() {
+    let classic = r#"<?php
+echo 'env=', count($_ENV), ' filter=', var_export(filter_input(INPUT_ENV, 'ELEPHC_T_ENV'), true),
+    ' get=', getenv('ELEPHC_T_ENV');
+"#;
+    let application = r#"<?php
+namespace Symfony\Component\Runtime {
+    interface RunnerInterface { public function run(): int; }
+}
+namespace App {
+    final class Runner implements \Symfony\Component\Runtime\RunnerInterface {
+        public function run(): int {
+            echo 'env=', implode(',', array_keys($_ENV)), ':', $_ENV['BOOT_ENV'],
+                ' get=', getenv('ELEPHC_T_ENV');
+            return 0;
+        }
+    }
+}
+namespace {
+    $_ENV['BOOT_ENV'] = 'booted';
+    exit((new \App\Runner())->run());
+}
+"#;
+    let handler = format!("--web-handler={HANDLER}");
+    let cases: [(&str, &str, &[&str], &str); 2] = [
+        ("web_env_order_classic", classic, &[], "env=0 filter=NULL get=from-env"),
+        (
+            "web_env_order_application",
+            application,
+            &["--web-lifecycle=application", &handler],
+            "env=BOOT_ENV:booted get=from-env",
+        ),
+    ];
+    for (name, source, lifecycle, expected) in cases {
+        let fixture = Fixture(make_test_dir(name));
+        let mut flags = vec!["--ini", "variables_order=GPCS"];
+        flags.extend_from_slice(lifecycle);
+        let binary = compile_web_with_flags(&fixture.0, source, "app", &flags);
+        let addr = format!("127.0.0.1:{}", free_port());
+        let _server: ServerGuard = Command::new(&binary)
+            .env("ELEPHC_T_ENV", "from-env")
+            .arg("--listen").arg(&addr)
+            .arg("--workers").arg("1")
+            .spawn_group()
+            .expect("failed to spawn web server");
+        wait_until_ready(&addr);
+        assert_eq!(body(&addr, "/"), expected, "{name}");
+        assert_eq!(body(&addr, "/"), expected, "{name}: second request");
+    }
+}
