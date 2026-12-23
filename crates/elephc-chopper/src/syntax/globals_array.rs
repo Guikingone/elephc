@@ -22,7 +22,7 @@
 //!   That is what makes this sound where a naive `$GLOBALS['x']` -> `$x`
 //!   desugaring is not — PHP keeps a function's local `$x` and `$GLOBALS['x']`
 //!   strictly separate, and an injected `global $x;` would fuse them.
-//! - Only keys that are valid PHP variable names are aliased. A READ of the whole
+//! - Every literal key without a leading backslash is aliased. A READ of the whole
 //!   array (`array_keys($GLOBALS)`) or through a computed key (`$GLOBALS[$name]`)
 //!   becomes a call of [`SNAPSHOT_FUNCTION`], the build without the interpreter's set globals as an
 //!   array (`crate::globals_snapshot_prelude`). Every write shape other than a
@@ -139,24 +139,19 @@ pub fn is_write_token(token: Option<&crate::syntax::lexer::Token>) -> bool {
     )
 }
 
-/// Returns true when `key` is a name a PHP variable can actually have.
+/// Returns true when `$GLOBALS[key]` can be aliased onto its own global symbol.
 ///
-/// PHP's grammar for a variable name is `[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*`.
-/// A `$GLOBALS` key outside that set (`$GLOBALS['a b']`) names a global that no
-/// `$name` syntax can reach, so it is refused rather than aliased.
-pub fn is_php_variable_name(key: &str) -> bool {
-    let mut bytes = key.bytes();
-    match bytes.next() {
-        Some(b) if b.is_ascii_alphabetic() || b == b'_' || b >= 0x80 => {}
-        _ => return false,
-    }
-    bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80)
+/// Every string is a global name in PHP, identifier or not (`'a-b'`, `'1x'`, `''`), and the
+/// symbol mangling is injective over them. A leading backslash is the exception: symbol
+/// naming strips it, so that key would share the unprefixed global's storage.
+pub fn is_aliasable_key(key: &str) -> bool {
+    !key.starts_with('\\')
 }
 
 /// Builds the internal alias variable name for `$GLOBALS[key]`.
 ///
-/// The caller must have checked [`is_php_variable_name`]; the spelling is only
-/// unambiguous for keys that contain no `]`.
+/// The caller must have checked [`is_aliasable_key`]. [`alias_target`] strips one prefix
+/// and one suffix, so a key holding brackets round-trips.
 pub fn alias_name(key: &str) -> String {
     format!("{ALIAS_PREFIX}{key}{ALIAS_SUFFIX}")
 }
@@ -212,19 +207,17 @@ mod tests {
     fn alias_spelling_is_unreachable_for_php_source() {
         // `[` cannot occur in a PHP variable name, so no user program can
         // declare a local that collides with an alias.
-        assert!(!is_php_variable_name("GLOBALS[app]"));
+        assert!(alias_name("app").contains('['));
     }
 
-    /// Verifies PHP variable-name validation accepts identifiers and rejects invalid spellings.
+    /// Any string key is aliasable except one with a leading backslash.
     #[test]
-    fn php_variable_name_matches_php_grammar() {
-        assert!(is_php_variable_name("app"));
-        assert!(is_php_variable_name("_x9"));
-        assert!(is_php_variable_name("__autoload_files"));
-        assert!(!is_php_variable_name(""));
-        assert!(!is_php_variable_name("9lives"));
-        assert!(!is_php_variable_name("has space"));
-        assert!(!is_php_variable_name("a-b"));
+    fn non_identifier_keys_are_aliasable() {
+        for key in ["app", "9lives", "has space", "a-b", "", "x]y"] {
+            assert!(is_aliasable_key(key), "{key}");
+            assert_eq!(alias_target(&alias_name(key)), Some(key));
+        }
+        assert!(!is_aliasable_key("\\app"));
     }
 
     /// Verifies diagnostics render aliases with `$GLOBALS` syntax and locals with `$` syntax.
