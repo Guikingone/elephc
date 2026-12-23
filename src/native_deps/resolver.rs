@@ -95,6 +95,28 @@ fn feature_label(package: &str) -> &str {
     }
 }
 
+/// Returns the required package names in requirement order, each once.
+fn distinct_package_names(requirements: &[NativeRequirement]) -> Vec<&str> {
+    let mut seen = BTreeSet::new();
+    requirements
+        .iter()
+        .map(NativeRequirement::package_name)
+        .filter(|name| seen.insert(*name))
+        .collect()
+}
+
+/// Returns every required package the manifest does not declare, so one build names them all.
+/// Catalog dependencies of a missing package are declared by `native add` itself.
+fn undeclared_packages<'a>(
+    requirements: &'a [NativeRequirement],
+    manifest: &ManifestDocument,
+) -> Vec<&'a str> {
+    distinct_package_names(requirements)
+        .into_iter()
+        .filter(|name| !manifest.dependencies().contains_key(*name))
+        .collect()
+}
+
 /// Pure read-only resolver with injected cache and toolchain identity for tests and integration.
 pub(crate) fn resolve_for_compilation_with(
     source: &Path,
@@ -108,19 +130,33 @@ pub(crate) fn resolve_for_compilation_with(
     }
     let first_package = requirements[0].package_name();
     let feature = feature_label(first_package);
+    let every_package = distinct_package_names(requirements);
     let search_root = source
         .parent()
         .and_then(|parent| std::fs::canonicalize(parent).ok())
         .unwrap_or_else(|| source.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
     let project = discover_for_source(source)?.ok_or_else(|| {
-        NativeError::new(
-            NativeErrorKind::Project,
-            format!("{feature} support requires managed native package {first_package}"),
-        )
-        .with_missing_project(&search_root)
-        .with_recovery(format!("elephc native add {first_package}"))
+        let message = if every_package.len() == 1 {
+            format!("{feature} support requires managed native package {first_package}")
+        } else {
+            format!("this program requires managed native packages {}", every_package.join(", "))
+        };
+        NativeError::new(NativeErrorKind::Project, message)
+            .with_missing_project(&search_root)
+            .with_recovery(format!("elephc native add {}", every_package.join(" ")))
     })?;
     let manifest = ManifestDocument::load(&project.manifest)?;
+    let undeclared = undeclared_packages(requirements, &manifest);
+    if !undeclared.is_empty() {
+        let noun = if undeclared.len() == 1 { "package" } else { "packages" };
+        return Err(NativeError::new(
+            NativeErrorKind::Manifest,
+            format!("project does not declare required native {noun} {}", undeclared.join(", ")),
+        )
+        .with_path(&project.manifest)
+        .with_project(&project.root)
+        .with_recovery(format!("elephc native add {}", undeclared.join(" "))));
+    }
     let lock_recovery = format!("elephc native install --target {}", target.as_str());
     let artifact_recovery =
         format!("elephc native install --locked --target {}", target.as_str());
@@ -555,6 +591,31 @@ mod tests {
         assert!(rendered.contains("does not declare required native package pcre2"));
         assert!(rendered.contains(&format!("project: {}", root.display())));
         assert!(rendered.contains("elephc native add pcre2"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Verifies every undeclared requirement is named at once, with one `native add` line.
+    #[test]
+    fn every_undeclared_package_is_reported_at_once() {
+        let root = project_fixture(
+            "undeclared-many",
+            "[native]\nschema = 1\n[native.dependencies]\npcre2 = \"10.47\"\n",
+            true,
+        );
+        let cache = CacheLayout::from_values(&root, Some(root.join("cache").as_os_str()), None, None)
+            .unwrap();
+        let requirements = ["pcre2", "curl", "libxml2", "curl", "gmp"].map(NativeRequirement::package);
+        let rendered = resolve_for_compilation_with(
+            &root.join("main.php"),
+            Target::detect_host(),
+            &requirements,
+            &cache,
+            &FixedToolchains,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(rendered.contains("does not declare required native packages curl, libxml2, gmp"), "{rendered}");
+        assert!(rendered.contains("elephc native add curl libxml2 gmp"), "{rendered}");
         fs::remove_dir_all(root).unwrap();
     }
 
