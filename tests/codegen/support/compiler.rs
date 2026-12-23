@@ -1769,7 +1769,14 @@ fn compile_heap_debug_with_asm(source: &str, heap_size: usize) -> (ProgramOutput
     let (user_asm, runtime_asm, required_libraries) =
         compile_source_to_asm_with_options(source, &dir, heap_size, false, true);
     let runtime_obj = runtime_obj_for_asm(&runtime_asm);
-    let output = assemble_and_run_capture(
+    // A fixture that names a display mode wants the binary's streams exactly as written; the
+    // default capture splits the stdout display copy back onto stderr.
+    let capture = if elephc::codegen_support::startup_display_errors().is_some() {
+        assemble_and_run_capture_raw
+    } else {
+        assemble_and_run_capture
+    };
+    let output = capture(
         &user_asm,
         &runtime_obj,
         &dir,

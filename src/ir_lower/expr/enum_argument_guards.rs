@@ -400,12 +400,25 @@ pub(crate) fn guard_declared_callable_value(
     suffix: &str,
     span: Span,
 ) {
+    guard_value(ctx, value, |checked| accepts_type(declared, checked, span), prefix, suffix, span);
+}
+
+/// The check behind `guard_declared_callable_value`, over whatever acceptance expression
+/// `accepts` builds for the checked value.
+fn guard_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    accepts: impl FnOnce(&Expr) -> Option<Expr>,
+    prefix: String,
+    suffix: &str,
+    span: Span,
+) {
     let value_type = ctx.builder.value_php_type(value.value);
     let temp = ctx.declare_hidden_temp(value_type.clone());
     let copy = crate::ir_lower::ownership::acquire_if_refcounted(ctx, value, Some(span));
     store_value_into_temp(ctx, &temp, value_type, copy, span);
     let checked = Expr::new(ExprKind::Variable(temp.clone()), span);
-    let Some(accepted) = accepts_type(declared, &checked, span) else {
+    let Some(accepted) = accepts(&checked) else {
         release_checked_copy(ctx, &temp, span);
         return;
     };
@@ -432,6 +445,84 @@ pub(crate) fn guard_declared_callable_value(
     ctx.builder.position_at_end(ok);
     crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
     release_checked_copy(ctx, &temp, span);
+}
+
+/// Builtins whose contract records `string` where php declares `array|string`. Their lowering
+/// reads the subject's runtime shape, so no operand of theirs is converted to a string first.
+pub(crate) fn string_parameter_takes_array(function: &str) -> bool {
+    matches!(function,
+        "str_replace" | "str_ireplace" | "substr_replace" | "preg_replace" | "preg_replace_callback")
+}
+
+/// Builtin parameters (by zero-based position) whose contract records `string` where php
+/// declares `?string`.
+fn string_parameter_takes_null(function: &str, index: usize) -> bool {
+    matches!((function, index),
+        ("error_log", 2 | 3) | ("header_remove", 0) | ("htmlentities" | "htmlspecialchars", 2)
+            | ("number_format", 2 | 3) | ("preg_quote", 1))
+}
+
+/// Refuses, as php does under `declare(strict_types=1)`, a value that is not a string reaching a
+/// builtin's `string` parameter: an object (stringable or not), an int, a float, a bool or null,
+/// whether it comes from a variable, a call result or a `new` expression.
+///
+/// Runs on the lowered operands, so every argument is already evaluated, and judges them in
+/// parameter order. An operand whose static type is a string costs nothing.
+pub(crate) fn guard_strict_string_operands(
+    ctx: &mut LoweringContext<'_, '_>,
+    def: &crate::builtins::registry::BuiltinDef,
+    operands: &[crate::ir::ValueId],
+    span: Span,
+) {
+    if !ctx.php_strict_types || !span.is_from_source() {
+        return;
+    }
+    let takes_array = string_parameter_takes_array(def.name);
+    for (index, (operand, param)) in operands.iter().zip(def.spec.params).enumerate() {
+        if param.by_ref || !matches!(param.ty, elephc_builtin_contract::TypeSpec::Str) {
+            continue;
+        }
+        if !matches!(
+            ctx.builder.value_php_type(*operand).codegen_repr(),
+            PhpType::Mixed | PhpType::Object(_) | PhpType::Int | PhpType::Float
+                | PhpType::Bool | PhpType::Void
+        ) {
+            continue;
+        }
+        let value = LoweredValue { value: *operand, ir_type: ctx.builder.value_type(*operand) };
+        let prefix = |expected: &str| format!(
+            "{}(): Argument #{} (${}) must be of type {expected}, ",
+            def.name, index + 1, param.name,
+        );
+        if takes_array {
+            // php takes an array here, but only a statically typed one has a lowering: refuse a
+            // boxed array rather than search the word "Array".
+            let not_array = |checked: &Expr| Some(Expr::new(
+                ExprKind::Not(Box::new(predicate("is_array", checked, span))), span,
+            ));
+            guard_value(ctx, value, not_array, prefix("string"), " given", span);
+        }
+        // Not `accepts_type(Str)`, which is the coercive rule and takes every scalar.
+        let takes_null = string_parameter_takes_null(def.name, index);
+        let accepts = |checked: &Expr| {
+            let either = |left, right| Expr::new(ExprKind::BinaryOp {
+                left: Box::new(left), op: BinOp::Or, right: Box::new(right),
+            }, span);
+            let string = either(
+                predicate("is_string", checked, span),
+                predicate("is_resource", checked, span),
+            );
+            Some(if takes_null { either(string, predicate("is_null", checked, span)) } else { string })
+        };
+        let expected = if takes_array {
+            "array|string"
+        } else if takes_null {
+            "?string"
+        } else {
+            "string"
+        };
+        guard_value(ctx, value, accepts, prefix(expected), " given", span);
+    }
 }
 
 /// Releases the copy a check read and clears its slot, so the checked value dies when its

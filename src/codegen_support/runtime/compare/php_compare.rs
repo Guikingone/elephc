@@ -241,6 +241,17 @@ fn emit_php_compare_aarch64(emitter: &mut Emitter) {
 
     // -- containers, objects, resources and callables --
     emitter.label("__rt_pcmp_nonscalar");
+    // -- an object against a string compares through __toString --
+    emitter.instruction("cmp x0, #6");                                          // is the left operand an object?
+    emitter.instruction("b.ne __rt_pcmp_string_left");                          // only the right one can be
+    emitter.instruction("cmp x3, #1");                                          // is the other operand a string?
+    emitter.instruction("b.eq __rt_pcmp_object_string");                        // convert the left object
+    emitter.label("__rt_pcmp_string_left");
+    emitter.instruction("cmp x0, #1");                                          // is the left operand a string?
+    emitter.instruction("b.ne __rt_pcmp_no_object_string");                     // no object/string pair
+    emitter.instruction("cmp x3, #6");                                          // is the right operand an object?
+    emitter.instruction("b.eq __rt_pcmp_string_object");                        // convert the right object
+    emitter.label("__rt_pcmp_no_object_string");
     emitter.instruction("orr x11, x9, x10");                                    // is exactly one operand a comparable scalar?
     emitter.instruction("cbnz x11, __rt_pcmp_scalar_rank");                     // a scalar against a non-scalar uses the coarse ranking
     // -- two non-scalars: arrays and objects order through the program's comparator --
@@ -268,6 +279,29 @@ fn emit_php_compare_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x9, #1");                                          // an uncomparable pair answers like an unordered NaN
     emitter.instruction("str x9, [sp, #104]");                                  // every relational operator is false for it
     emitter.instruction("b __rt_pcmp_pos");                                     // and `<=>` reports 1, as php's ZEND_UNCOMPARABLE
+    // -- object against string: box both, the helper consumes the boxes --
+    for (label, object, string, ranks, less, greater) in [
+        ("__rt_pcmp_object_string", 0, 24, "__rt_pcmp_pos", "__rt_pcmp_neg", "__rt_pcmp_pos"),
+        ("__rt_pcmp_string_object", 24, 0, "__rt_pcmp_neg", "__rt_pcmp_pos", "__rt_pcmp_neg"),
+    ] {
+        emitter.label(label);
+        emitter.instruction(&format!("ldr x0, [sp, #{object}]"));               // borrow the object's tag
+        emitter.instruction(&format!("ldp x1, x2, [sp, #{}]", object + 8));     // borrow the object's payload words
+        emitter.instruction("bl __rt_mixed_from_value");                        // box the object, retaining it
+        emitter.instruction("str x0, [sp, #56]");                               // park it across the string boxing
+        emitter.instruction(&format!("ldr x0, [sp, #{string}]"));               // borrow the string's tag
+        emitter.instruction(&format!("ldp x1, x2, [sp, #{}]", string + 8));     // borrow the string's payload words
+        emitter.instruction("bl __rt_mixed_from_value");                        // box the string
+        emitter.instruction("mov x1, x0");                                      // pass the boxed string second
+        emitter.instruction("ldr x0, [sp, #56]");                               // pass the boxed object first
+        emitter.instruction("bl __rt_obj_str_compare");                         // -1, 0, 1, or 2 without __toString
+        emitter.instruction("cmp x0, #2");                                      // does the class publish __toString?
+        emitter.instruction(&format!("b.eq {ranks}"));                          // without it the object ranks above the string
+        emitter.instruction("cmp x0, #0");                                      // read the converted comparison
+        emitter.instruction(&format!("b.lt {less}"));                           // the object's text sorts first
+        emitter.instruction(&format!("b.gt {greater}"));                        // the object's text sorts last
+        emitter.instruction("b __rt_pcmp_zero");                                // both texts compare equal
+    }
     emitter.label("__rt_pcmp_scalar_rank");
     emitter.instruction("cbz x9, __rt_pcmp_pos");                               // a non-scalar left operand ranks above a scalar
     emitter.instruction("b __rt_pcmp_neg");                                     // a non-scalar right operand ranks above a scalar
@@ -617,6 +651,17 @@ fn emit_php_compare_x86_64(emitter: &mut Emitter) {
 
     // -- containers, objects, resources and callables --
     emitter.label("__rt_pcmp_nonscalar");
+    // -- an object against a string compares through __toString --
+    emitter.instruction("cmp rdi, 6");                                          // is the left operand an object?
+    emitter.instruction("jne __rt_pcmp_string_left_x86");                       // only the right one can be
+    emitter.instruction("cmp rcx, 1");                                          // is the other operand a string?
+    emitter.instruction("je __rt_pcmp_object_string_x86");                      // convert the left object
+    emitter.label("__rt_pcmp_string_left_x86");
+    emitter.instruction("cmp rdi, 1");                                          // is the left operand a string?
+    emitter.instruction("jne __rt_pcmp_no_object_string_x86");                  // no object/string pair
+    emitter.instruction("cmp rcx, 6");                                          // is the right operand an object?
+    emitter.instruction("je __rt_pcmp_string_object_x86");                      // convert the right object
+    emitter.label("__rt_pcmp_no_object_string_x86");
     emitter.instruction("mov rax, r10");                                        // copy the left predicate for the combined tests
     emitter.instruction("or rax, r11");                                         // is exactly one operand a comparable scalar?
     emitter.instruction("jnz __rt_pcmp_scalar_rank");                           // a scalar against a non-scalar uses the coarse ranking
@@ -646,6 +691,31 @@ fn emit_php_compare_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jne __rt_pcmp_done");                                  // return the comparator's three-way ordering
     emitter.instruction("mov QWORD PTR [rbp - 112], 1");                        // an uncomparable pair answers like an unordered NaN
     emitter.instruction("jmp __rt_pcmp_pos");                                   // `<=>` reports 1, as php's ZEND_UNCOMPARABLE
+    // -- object against string: box both, the helper consumes the boxes --
+    for (label, object, string, ranks, less, greater) in [
+        ("__rt_pcmp_object_string_x86", 8, 32, "__rt_pcmp_pos", "__rt_pcmp_neg", "__rt_pcmp_pos"),
+        ("__rt_pcmp_string_object_x86", 32, 8, "__rt_pcmp_neg", "__rt_pcmp_pos", "__rt_pcmp_neg"),
+    ] {
+        emitter.label(label);
+        emitter.instruction(&format!("mov rax, QWORD PTR [rbp - {object}]"));   // borrow the object's tag
+        emitter.instruction(&format!("mov rdi, QWORD PTR [rbp - {}]", object + 8)); // borrow the object's payload word
+        emitter.instruction(&format!("mov rsi, QWORD PTR [rbp - {}]", object + 16)); // borrow the object's high word
+        emitter.instruction("call __rt_mixed_from_value");                      // box the object, retaining it
+        emitter.instruction("mov QWORD PTR [rbp - 64], rax");                   // park it across the string boxing
+        emitter.instruction(&format!("mov rax, QWORD PTR [rbp - {string}]"));   // borrow the string's tag
+        emitter.instruction(&format!("mov rdi, QWORD PTR [rbp - {}]", string + 8)); // borrow the string pointer
+        emitter.instruction(&format!("mov rsi, QWORD PTR [rbp - {}]", string + 16)); // borrow the string length
+        emitter.instruction("call __rt_mixed_from_value");                      // box the string
+        emitter.instruction("mov rsi, rax");                                    // pass the boxed string second
+        emitter.instruction("mov rdi, QWORD PTR [rbp - 64]");                   // pass the boxed object first
+        emitter.instruction("call __rt_obj_str_compare");                       // -1, 0, 1, or 2 without __toString
+        emitter.instruction("cmp rax, 2");                                      // does the class publish __toString?
+        emitter.instruction(&format!("je {ranks}"));                            // without it the object ranks above the string
+        emitter.instruction("cmp rax, 0");                                      // read the converted comparison
+        emitter.instruction(&format!("jl {less}"));                             // the object's text sorts first
+        emitter.instruction(&format!("jg {greater}"));                          // the object's text sorts last
+        emitter.instruction("jmp __rt_pcmp_zero");                              // both texts compare equal
+    }
     emitter.label("__rt_pcmp_scalar_rank");
     emitter.instruction("test r10, r10");                                       // is the left operand the non-scalar one?
     emitter.instruction("jz __rt_pcmp_pos");                                    // a non-scalar left operand ranks above a scalar

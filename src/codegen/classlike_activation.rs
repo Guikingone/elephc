@@ -95,6 +95,7 @@ pub(super) fn activation_keys(
         activation_events(module)
             .iter()
             .map(|event| (event.kind, php_symbol_key(event.name.trim_start_matches('\\'))))
+            .chain(module.declared_activations.iter().cloned())
             .collect()
     })
 }

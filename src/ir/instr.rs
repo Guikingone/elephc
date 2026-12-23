@@ -2116,7 +2116,9 @@ impl Op {
             // `<<` / `>>` throw `ArithmeticError` for a negative shift count.
             IDiv | ISDiv | ISMod => E::MAY_FATAL | E::MAY_THROW,
             IShl | IShrA | FDiv => E::MAY_THROW,
-            Spaceship => E::READS_HEAP | E::ALLOC_HEAP | E::REFCOUNT_OP | E::MAY_DEOPT,
+            Spaceship => {
+                E::READS_HEAP | E::ALLOC_HEAP | E::REFCOUNT_OP | E::MAY_DEOPT | E::MAY_THROW
+            }
             PtrCheckNonnull => E::MAY_FATAL,
             PropertyStoreGuard => E::READS_HEAP | E::MAY_THROW | E::MAY_FATAL,
             ICheckedAdd | ICheckedSub | ICheckedMul | ICheckedPow => E::ALLOC_HEAP | E::READS_HEAP,
@@ -2397,9 +2399,11 @@ impl Op {
                 | E::ALLOC_HEAP | E::REFCOUNT_OP | E::MAY_THROW | E::MAY_FATAL | E::MAY_DEOPT,
             SplRuntimeCall | DynamicObjectNew | DynamicObjectNewMixed
             | StaticMethodCall
-            | MixedNumericBinop | PhpRelCmp => {
+            | MixedNumericBinop => {
                 E::READS_HEAP | E::MAY_DEOPT
             }
+            // Ordering an object against a string runs its `__toString`, which may throw.
+            PhpRelCmp => E::READS_HEAP | E::MAY_DEOPT | E::MAY_THROW,
             InstanceOfDynamic => E::READS_HEAP | E::MAY_THROW | E::MAY_DEOPT,
             // Object/number conversion can invoke an arbitrary PHP warning handler.
             LooseEq | LooseNotEq => E::READS_HEAP | E::MAY_DEOPT | E::MAY_WARN | E::MAY_THROW,
