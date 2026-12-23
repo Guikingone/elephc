@@ -21,6 +21,7 @@ mod closure_scopes;
 pub(crate) mod module_index;
 mod context;
 mod diagnostics;
+mod dispatch_defaults;
 mod effect_refinement;
 mod effects_lookup;
 mod eval_reference_layouts;
