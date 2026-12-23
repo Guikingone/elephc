@@ -15,13 +15,14 @@ pub(super) fn lower_referenced_builtin_spl_methods(
     check_result: &CheckResult,
     constants: &crate::fast_hash::FastMap<String, (ExprKind, PhpType)>,
     fiber_return_sigs: &crate::fast_hash::FastMap<String, crate::types::FunctionSig>,
+    scanned: &mut SplScanProgress,
 ) {
     // Each round scans only the bodies the previous round appended: what an already-scanned body
     // requires depends on its own instructions and the (fixed) class table alone, and every
-    // round used to rescan the whole module (half of a Symfony build's lowering phase).
-    let mut scanned = SplScanProgress::default();
+    // round used to rescan the whole module (half of a Symfony build's lowering phase). A later
+    // sweep passes the same `scanned` back and reads only the bodies added since.
     loop {
-        let mut methods = referenced_builtin_spl_methods(module, &mut scanned);
+        let mut methods = referenced_builtin_spl_methods(module, scanned);
         methods.sort();
         methods.dedup();
         // A key names one method, static or not: checking only the instance flavour re-lowered a
@@ -278,6 +279,22 @@ pub(super) fn referenced_builtin_spl_methods(
                         session_unserialize = true;
                     } else {
                         dynamic_new_without_constructor_mixed = true;
+                    }
+                }
+                // A `clone` expression is a `CloneWith` call, and its hook dispatch names the
+                // Throwable `__clone()` whatever the operand's class is. A body appended after
+                // the first sweep (a date method) reaches it here.
+                Op::RuntimeCall
+                    if super::eval_aot::typed_builtin_target(inst)
+                        == Some(crate::ir::RuntimeFnId::CloneWith) =>
+                {
+                    for class_name in ["Exception", "Error"] {
+                        push_supported_builtin_spl_method_for_receiver(
+                            &mut methods,
+                            module,
+                            class_name,
+                            &php_method_key("__clone"),
+                        );
                     }
                 }
                 Op::DynamicObjectNewMixed => dynamic_new_mixed = true,
