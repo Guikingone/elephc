@@ -85,6 +85,12 @@ pub(crate) fn declarations(env_snapshot: bool, spec: &HandlerSpec) -> Program {
 
 /// `Elephc\Web\HandlerApplication`: serves each request by replaying the retained receiver's method.
 fn application_class(spec: &HandlerSpec) -> Stmt {
+    let env_enabled = crate::superglobals::env_in_variables_order(&crate::codegen_support::ini_overrides());
+    let boot_env = if env_enabled {
+        e_binop(e_var("environment"), BinOp::Add, e_var("_ENV"))
+    } else {
+        e_var("_ENV")
+    };
     class("HandlerApplication")
         .final_()
         .implements("\\Elephc\\Web\\WorkerApplication")
@@ -123,7 +129,7 @@ fn application_class(spec: &HandlerSpec) -> Stmt {
                     s_prop_assign(e_this(), "bootServer", e_var("server")),
                     // The request's `$_ENV` is the process environment, with the entry's
                     // own values only where the environment has no entry of that name.
-                    s_prop_assign(e_this(), "bootEnv", e_binop(e_var("environment"), BinOp::Add, e_var("_ENV"))),
+                    s_prop_assign(e_this(), "bootEnv", boot_env),
                 ]),
         )
         .method(

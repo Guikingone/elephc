@@ -46,8 +46,6 @@ fn test_members_nothing_declares_raise_phps_error_when_their_line_runs() {
         "Clause.php was handed to the autoloader:\n{stderr}"
     );
     for expected in [
-        "the call to `->walkWhenClauseExpression()` is resolved by name when it runs",
-        "the call to `?->walkWhenClauseExpression()` is resolved by name when it runs",
         "php's Error `Call to undefined method Walker::nothing()` is thrown when it runs",
         "php's Error `Access to undeclared static property Walker::$count` is thrown when it runs",
     ] {
@@ -56,9 +54,11 @@ fn test_members_nothing_declares_raise_phps_error_when_their_line_runs() {
             "missing note `{expected}` in:\n{stderr}"
         );
     }
+    // The checker compiles the two undefined method calls as php's run-time `Error` itself, so
+    // nothing is demoted for them and they have no note.
     assert_eq!(
         stderr.matches("note: autoload: ").count(),
-        4,
+        2,
         "one note per demoted construct (the undefined constants need none: they are run-time lookups):\n{stderr}"
     );
 }
@@ -150,9 +150,8 @@ fn test_a_property_read_in_a_used_trait_is_demoted() {
     assert!(!stderr.contains("is not compiled"), "{stderr}");
 }
 
-/// The member is resolved against the RUN-TIME object: a subclass the compiler never saw (here
-/// declared by `eval()`, so only the interpreter has it) that declares the method or property
-/// is dispatched to, exactly as php does, while the base class still gets php's Error. This is
+/// The member is resolved against the RUN-TIME object: a subclass declaring the method or
+/// property (here declared by a literal `eval()`, which the build compiles) is dispatched to, exactly as php does, while the base class still gets php's Error. This is
 /// what rules out compiling the call as an unconditional `throw`.
 #[test]
 fn test_a_runtime_subclass_declaring_the_member_is_dispatched_to() {
@@ -170,9 +169,9 @@ fn test_a_runtime_subclass_declaring_the_member_is_dispatched_to() {
         "late-walked\nstring(4) \"late\"\nError: Call to undefined method Walker::walkWhenClauseExpression()\ndone\n"
     );
     assert!(!stderr.contains("is not compiled"), "{stderr}");
-    // One note, for the by-name property read: the undefined method call is compiled as php's
-    // run-time `Error` by the checker itself (dispatching to the run-time subclass all the same).
-    assert_eq!(stderr.matches("note: autoload: ").count(), 1, "{stderr}");
+    // No note: the undefined method call is compiled as php's run-time `Error` by the checker
+    // itself, and the property read is one a compiled subclass declares. Neither is demoted.
+    assert_eq!(stderr.matches("note: autoload: ").count(), 0, "{stderr}");
 }
 
 /// A property read through a union of classes where one member lacks it (Doctrine's
