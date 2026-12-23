@@ -147,7 +147,7 @@ pub fn run_collecting_included_with_defines_and_sources(
     defines: &HashSet<String>,
 ) -> Result<(Program, Vec<PathBuf>, DeclarationSourceFiles), CompileError> {
     crate::compiler_stack::with_compiler_stack(|| {
-        run_collecting_included_on_compiler_stack(program, base_dir, registry, defines)
+        run_collecting_included_on_compiler_stack(program, base_dir, registry, defines, true)
     })
     .map(|(mut program, files, sources)| {
         // An alias of an interface another file declares is known as one only now.
@@ -156,12 +156,27 @@ pub fn run_collecting_included_with_defines_and_sources(
     })
 }
 
+/// Reads the eager `files` entries and publishes the global functions they declare, as the start
+/// of a walk does, for a caller that name-resolves other sources before its walk
+/// (`prelude_probe`). Loads no class file.
+fn publish_eager_globals(
+    base_dir: &Path,
+    registry: &Registry,
+    defines: &HashSet<String>,
+) -> Result<(), CompileError> {
+    crate::compiler_stack::with_compiler_stack(|| {
+        run_collecting_included_on_compiler_stack(Vec::new(), base_dir, registry, defines, false)
+    })
+    .map(|_| ())
+}
+
 /// Expands autoloads after the public entry point has established the recursive stack budget.
 fn run_collecting_included_on_compiler_stack(
     mut program: Program,
     base_dir: &Path,
     registry: &Registry,
     defines: &HashSet<String>,
+    load_classes: bool,
 ) -> Result<(Program, Vec<PathBuf>, DeclarationSourceFiles), CompileError> {
     if registry.is_empty() {
         // No eager file declares anything for this compile: forget a previous compile's names on
@@ -334,7 +349,7 @@ fn run_collecting_included_on_compiler_stack(
     // name three times). A namespaced declaration is excluded: PHP falls back to the global
     // namespace only, never to another one.
 
-    loop {
+    while load_classes {
         let mut declared = collect_declared_fqns(&program);
         seed_builtin_declared_fqns(&mut declared);
         let known_functions = collect_declared_functions(&program);
@@ -933,6 +948,42 @@ fn report_conditional_class_file(path: &Path, class_like: &str) {
     ));
 }
 
+/// Marks a missing dependency of `target` as an interface or a trait, as
+/// `opcache_preload_sources::missing_parent_unit` reads it, so loading the file reports the kind
+/// php names.
+fn missing_with_kind(program: &Program, target: &str, missing: String) -> String {
+    let target_key = crate::names::php_symbol_key(target.trim_start_matches('\\'));
+    let missing_key = crate::names::php_symbol_key(&missing);
+    let names = |name: &crate::names::Name| {
+        crate::names::php_symbol_key(name.as_canonical().trim_start_matches('\\')) == missing_key
+    };
+    let declares_target = |name: &str| {
+        crate::names::php_symbol_key(name.trim_start_matches('\\')) == target_key
+    };
+    let mark = program.iter().find_map(|stmt| match &stmt.kind {
+        StmtKind::ClassDecl { name, implements, trait_uses, .. } if declares_target(name) => {
+            if implements.iter().any(&names) {
+                Some(crate::opcache_preload_sources::MISSING_INTERFACE_MARK)
+            } else if trait_uses.iter().any(|used| used.trait_names.iter().any(&names)) {
+                Some(crate::opcache_preload_sources::MISSING_TRAIT_MARK)
+            } else {
+                None
+            }
+        }
+        StmtKind::InterfaceDecl { name, .. } if declares_target(name) => {
+            Some(crate::opcache_preload_sources::MISSING_INTERFACE_MARK)
+        }
+        StmtKind::EnumDecl { name, .. } if declares_target(name) => {
+            Some(crate::opcache_preload_sources::MISSING_INTERFACE_MARK)
+        }
+        StmtKind::TraitDecl { name, .. } if declares_target(name) => {
+            Some(crate::opcache_preload_sources::MISSING_TRAIT_MARK)
+        }
+        _ => None,
+    });
+    format!("{}{missing}", mark.unwrap_or_default())
+}
+
 /// Finds the direct class-like dependencies of the requested declaration in one loaded source.
 fn direct_binding_dependencies(program: &Program, target: &str) -> Option<Vec<String>> {
     let target_key = crate::names::php_symbol_key(target.trim_start_matches('\\'));
@@ -1075,7 +1126,9 @@ fn load_autoloaded_bundle(
     }
     if let Some(missing) = first_unbindable_dependency(&loaded, fqn, declared, registry) {
         if crate::no_interpreter::is_enabled() {
-            declaration_sources.unbindable_class_files.push((canonical.to_path_buf(), missing));
+            declaration_sources
+                .unbindable_class_files
+                .push((canonical.to_path_buf(), missing_with_kind(&loaded, fqn, missing)));
             deferred.push(canonical.to_path_buf());
         }
         return Ok(Vec::new());

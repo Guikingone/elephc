@@ -228,7 +228,7 @@ pub fn autoloaded_preludes(
     };
     let closure = super::remembering_loaded_files(|| {
         let resolved = crate::name_resolver::resolve(program.clone())?;
-        walk(Vec::new())?;
+        super::publish_eager_globals(base_dir, registry, defines)?;
         walk(compiled_ahead(resolved))
     });
     let closure = closure

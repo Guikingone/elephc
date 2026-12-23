@@ -844,7 +844,10 @@ const MISSING_INTERFACE_REFUSALS: [&str; 2] = [
 
 /// Marks a missing name as an interface's, so loading the file reports `Interface "X" not found`
 /// as php does. A class name cannot hold a space.
-const MISSING_INTERFACE_MARK: &str = "interface ";
+pub(crate) const MISSING_INTERFACE_MARK: &str = "interface ";
+
+/// Same for a trait no file declares: php reports `Trait "X" not found`.
+pub(crate) const MISSING_TRAIT_MARK: &str = "trait ";
 
 /// The unit of a class file whose parent no file declares.
 ///
@@ -853,9 +856,12 @@ const MISSING_INTERFACE_MARK: &str = "interface ";
 /// asks the autoloaders for the parent and then fails, and Symfony's `ClassExistenceResource` relies
 /// on that first step: its autoloader is what turns the failure into a `ReflectionException`.
 pub fn missing_parent_unit(canonical: &Path, parent: &str) -> (Stmt, crate::ir::IncludeUnit) {
-    let (kind, parent) = match parent.strip_prefix(MISSING_INTERFACE_MARK) {
-        Some(interface) => ("Interface", interface),
-        None => ("Class", parent),
+    let (kind, parent) = if let Some(interface) = parent.strip_prefix(MISSING_INTERFACE_MARK) {
+        ("Interface", interface)
+    } else if let Some(used) = parent.strip_prefix(MISSING_TRAIT_MARK) {
+        ("Trait", used)
+    } else {
+        ("Class", parent)
     };
     let parent = parent.trim().trim_start_matches('\\');
     let span = Span::dummy();
