@@ -1199,9 +1199,6 @@ pub(super) fn emit_ref_arg_writebacks_guarding_result(
                 emit_heap_ref_writeback(ctx, writeback)?;
             }
             PhpType::Str => {
-                // The cell's box is unboxed first: the writeback guard reads the runtime tag
-                // from the first result register and the string payload from the next two.
-                abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
                 emit_string_ref_writeback(ctx, writeback)?;
             }
             _ => {
@@ -1254,6 +1251,31 @@ fn emit_ref_writeback_tag_guard(ctx: &mut FunctionContext<'_>, expected_tag: u8)
         b"Fatal error: a by-reference argument was replaced by a value its typed variable cannot hold\n",
     );
     ctx.emitter.label(&ok);
+}
+
+/// Fatals unless the boxed value in the result register is a scalar (int, string, float or
+/// bool), which php converts to the string the typed destination declares. The box stays in the
+/// result register.
+fn emit_ref_writeback_scalar_guard(ctx: &mut FunctionContext<'_>) {
+    let ok = ctx.next_label("ref_writeback_scalar_ok");
+    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("cmp x0, #3");                              // tags 0..=3 are int, string, float and bool
+            ctx.emitter.instruction(&format!("b.ls {}", ok));                   // a scalar converts to the declared string
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("cmp rax, 3");                              // tags 0..=3 are int, string, float and bool
+            ctx.emitter.instruction(&format!("jbe {}", ok));                    // a scalar converts to the declared string
+        }
+    }
+    super::objects::emit_fatal_message(
+        ctx,
+        b"Fatal error: a by-reference argument was replaced by a value its typed variable cannot hold\n",
+    );
+    ctx.emitter.label(&ok);
+    abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
 }
 
 /// Produces an OWNED `array<element>` for the writeback from the unboxed array payload in the
@@ -1466,21 +1488,20 @@ fn emit_heap_ref_writeback(ctx: &mut FunctionContext<'_>, writeback: &RefArgWrit
 
 /// Writes the string a callee left in a boxed writeback cell back into the caller's string local.
 ///
-/// The unboxed string still belongs to the cell's box, so it is persisted into an owned copy
-/// first. The cell lease is released before the local is touched (nothing of the old value runs
+/// A scalar the callee stored converts to string, as php converts it for the typed property the
+/// local aliases. The string is persisted into an owned copy first. The cell lease is released before the local is touched (nothing of the old value runs
 /// yet), the copy is published in the local, and only then is the previous string freed through
 /// `__rt_heap_free_safe`, which accepts literals and concat scratch. The local may be a raw slot,
 /// a ref-cell pointer (`$r = &$t`, a property or element reference) or a dynamic slot;
 /// `load_local_to_result` and `store_current_result_to_local` pick the live representation.
-/// On entry the unboxed tag/payload registers are live and the caller's cell slot is the top of
+/// On entry the boxed value is in the result register and the caller's cell slot is the top of
 /// the temporary stack; on exit that slot is zeroed and still the top, as for heap writebacks.
 fn emit_string_ref_writeback(ctx: &mut FunctionContext<'_>, writeback: &RefArgWriteback) -> Result<()> {
-    emit_ref_writeback_tag_guard(ctx, crate::codegen_support::runtime_value_tag(&PhpType::Str));
+    emit_ref_writeback_scalar_guard(ctx);
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
-    if ctx.emitter.target.arch == Arch::X86_64 {
-        abi::emit_reg_move(ctx.emitter, ptr_reg, mixed_unbox_low_payload_reg(ctx));
-    }
-    abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    let string_payload = ctx.next_label("ref_arg_writeback_string_payload");
+    let string_persist = ctx.next_label("ref_arg_writeback_string_persist");
+    abi::emit_owned_mixed_string(ctx.emitter, &string_payload, &string_persist);
     abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_result_reg(ctx.emitter), 16);
     abi::emit_call_label(ctx.emitter, "__rt_reference_cell_release");

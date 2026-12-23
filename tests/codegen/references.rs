@@ -3803,3 +3803,48 @@ echo viaNullable($o), byValue($o), "\n";
     );
     assert_eq!(out, "55\n");
 }
+
+/// Verifies an integer-form numeric string binds to `int` exactly (PHP_INT_MAX, 2^53 + 1) and that one outside the range is a TypeError, for a property store and a parameter.
+#[test]
+fn test_numeric_string_bound_to_int_keeps_every_integer_digit() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $n = 0; }
+function take(int $x): void { echo $x, "\n"; }
+$cases = ["9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809",
+    "9007199254740993", " +42 ", "\n-7\t", "1e2", "12abc", "99999999999999999999999", "0"];
+foreach ($cases as $i => $v) {
+    $c = new C();
+    try { $c->n = $v; echo $i, " prop ", $c->n, "\n"; } catch (TypeError $e) { echo $i, " prop TypeError\n"; }
+    try { echo $i, " param "; take($v); } catch (TypeError $e) { echo "TypeError\n"; }
+}
+"#,
+    );
+    assert_eq!(out, "0 prop 9223372036854775807\n0 param 9223372036854775807\n1 prop TypeError\n1 param TypeError\n2 prop -9223372036854775808\n2 param -9223372036854775808\n3 prop -9223372036854775808\n3 param -9223372036854775808\n4 prop 9007199254740993\n4 param 9007199254740993\n5 prop 42\n5 param 42\n6 prop -7\n6 param -7\n7 prop 100\n7 param 100\n8 prop TypeError\n8 param TypeError\n9 prop TypeError\n9 param TypeError\n10 prop 0\n10 param 0\n");
+}
+
+/// Verifies `$receiver->p =& $x` evaluates a side-effecting receiver once and does not keep the object alive past what php does.
+#[test]
+fn test_property_reference_bind_releases_a_temporary_receiver_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $p = 0; function __construct(public string $n = 'c') {} function __destruct(){ echo "destruct {$this->n}\n"; } }
+function make(string $n): C { echo "make $n\n"; return new C($n); }
+function run(): void {
+    $x = 1;
+    make("a")->p =& $x;
+    echo "after\n";
+    $x = 5;
+    var_dump($x);
+    $kept = [new C('k')];
+    $y = 2;
+    $kept[0 + 0]->p =& $y;
+    $y = 7;
+    var_dump($kept[0]->p);
+}
+run();
+echo "end\n";
+"#,
+    );
+    assert_eq!(out, "make a\ndestruct a\nafter\nint(5)\nint(7)\ndestruct k\nend\n");
+}
