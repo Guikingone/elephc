@@ -138,6 +138,7 @@ mod match_expr;
 mod append_updates;
 pub(crate) use append_updates::store_alias as store_append_update_cell;
 mod array_access;
+mod array_path_read;
 mod string_offset_owners;
 pub(in crate::ir_lower) mod array_access_types;
 mod ternary_cast;
