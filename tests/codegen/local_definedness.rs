@@ -968,3 +968,26 @@ echo $w, "\n";
     );
     assert_eq!(out, "a2\nb3\nT\n");
 }
+
+/// Two closures capturing one local by reference in separate branches share its value. The
+/// second branch does not find the local statically assigned after the join, and seeding its
+/// reference cell with NULL erased what the first branch had stored (Symfony's
+/// `Application::find()` then suggested commands from a null list).
+#[test]
+fn test_by_ref_capture_in_a_later_branch_keeps_the_value() {
+    let out = compile_and_run(
+        r#"<?php
+function run(array $names) {
+    if (count($names) > 1) {
+        $list = array_flip($names);
+        array_filter($names, function ($n) use (&$list) { $list[$n] = "v$n"; return true; });
+    }
+    if (count($names) > 1) {
+        echo implode(',', array_map(function ($n) use (&$list) { return $list[$n]; }, $names)), "\n";
+    }
+}
+run(['b', 'a']);
+"#,
+    );
+    assert_eq!(out, "vb,va\n");
+}

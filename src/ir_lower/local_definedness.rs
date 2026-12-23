@@ -514,6 +514,53 @@ pub(crate) fn define_before_increment(ctx: &mut LoweringContext<'_, '_>, name: &
     note_defined(ctx, name);
 }
 
+/// Creates `$name` as NULL before a `use (&$name)` capture, but only where it does not exist.
+///
+/// A variable assigned in an earlier branch is not statically initialized after the join, yet it
+/// may well hold a value at run time: storing NULL unconditionally erased it (the second closure
+/// of Symfony's `Application::find()` captured a null command list). Returns `false` when the
+/// body tracks no definedness for the name, leaving the caller's static decision in place.
+pub(crate) fn define_for_reference_capture(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    span: Span,
+) -> bool {
+    let Some(flag) = read_guard(ctx, name) else {
+        return ctx
+            .definedness
+            .flag(name)
+            .is_some_and(|flag| ctx.definedness_flag_is_known_set(flag));
+    };
+    let defined = load_flag(ctx, flag, span);
+    let split_initialized = ctx.initialized_slots_snapshot();
+    let split_types = ctx.local_types_snapshot();
+    let undefined_block = ctx.builder.create_named_block("var.undefined", Vec::new());
+    let merge = ctx.builder.create_named_block("var.defined", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: defined.value,
+        then_target: merge,
+        then_args: Vec::new(),
+        else_target: undefined_block,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(undefined_block);
+    let assign = Stmt::new(
+        StmtKind::Assign {
+            name: name.to_string(),
+            value: Expr::new(ExprKind::Null, span),
+        },
+        span,
+    );
+    crate::ir_lower::stmt::lower_stmt(ctx, &assign);
+    branch_to(ctx, merge);
+    ctx.builder.position_at_end(merge);
+    ctx.restore_initialized_slots(split_initialized);
+    ctx.restore_local_types(split_types);
+    ctx.set_local_type(name, PhpType::Mixed);
+    note_defined(ctx, name);
+    true
+}
+
 /// Raises php's `Undefined variable $x` when the flag says the variable does not exist.
 fn warn_unless_defined(ctx: &mut LoweringContext<'_, '_>, name: &str, flag: LocalSlotId, span: Span) {
     let defined = load_flag(ctx, flag, span);
