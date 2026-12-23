@@ -711,7 +711,10 @@ pub(crate) fn compile_and_run_files_expect_failure(
     let resolved = elephc::lazy_static_defaults::apply(resolved);
     // Mirrors `pipeline::compile`: guard the direct `assert()` calls with `zend.assertions`.
     let resolved = elephc::assertions::apply(resolved);
-    let resolved = elephc::optimize::fold_constants(resolved);
+    let resolved = elephc::optimize::fold_constants_for_target(resolved, target());
+    // Mirrors `pipeline::compile`: conditional declarations bind where they run.
+    let resolved =
+        elephc::conditional_functions::bind_conditional_declarations(resolved, target());
     let check_result =
         elephc::types::check_with_target(&resolved, target()).expect("type check failed");
     // Mirrors `pipeline::compile`: runtime scalar-parameter guard sites stay observable to

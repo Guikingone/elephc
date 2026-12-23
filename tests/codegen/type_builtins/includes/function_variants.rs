@@ -1061,3 +1061,55 @@ if (!function_exists('guarded_once_value')) {
     ], "main.php", &[&[], &["nested"]]);
     assert_eq!(outputs, ["ok:1", "ok:1"]);
 }
+
+/// Verifies the polyfill pattern: a guarded declaration and another file's plain declaration of
+/// the same name are candidates of one function, and whichever runs binds it (`php -n`).
+#[test]
+fn test_guarded_polyfill_and_included_declaration_bind_in_execution_order() {
+    let guard = "<?php if (!function_exists('poly')) { function poly() { return 'from a'; } }";
+    let plain = "<?php function poly() { return 'from b'; }";
+    for (main, expected) in [
+        ("require 'a.php'; if ($argc > 5) { require 'b.php'; } echo poly();", "from a"),
+        ("if ($argc > 0) { require 'b.php'; } require 'a.php'; echo poly();", "from b"),
+        ("if (!function_exists('poly')) { require 'b.php'; } require 'a.php'; echo poly();", "from b"),
+        ("require 'a.php'; if (!function_exists('poly')) { require 'b.php'; } echo poly();", "from a"),
+        (
+            "echo function_exists('poly') ? 'yes ' : 'no '; if ($argc > 5) { require 'b.php'; } \
+             require 'c.php'; require 'a.php'; echo function_exists('poly') ? 'yes ' : 'no ', poly();",
+            "no yes from c",
+        ),
+    ] {
+        let main = format!("<?php {main}");
+        let out = compile_and_run_files(
+            &[
+                ("main.php", &main),
+                ("a.php", guard),
+                ("b.php", plain),
+                ("c.php", "<?php if (!function_exists('poly')) { function poly() { return 'from c'; } }"),
+            ],
+            "main.php",
+        );
+        assert_eq!(out, expected, "{main}");
+    }
+}
+
+/// Verifies an unguarded conditional declaration and another file's declaration of one name raise
+/// php's redeclaration fatal at run time, in either order.
+#[test]
+fn test_unguarded_redeclaration_across_files_is_a_runtime_fatal() {
+    for main in [
+        "<?php require 'b.php'; echo poly(); require 'u.php'; echo 'unreached';",
+        "<?php require 'u.php'; echo poly(); require 'b.php'; echo 'unreached';",
+    ] {
+        let out = compile_and_run_files_expect_failure(
+            &[
+                ("main.php", main),
+                ("b.php", "<?php function poly() { return 'from b'; }"),
+                ("u.php", "<?php if ($argc > 0) { function poly() { return 'from u'; } }"),
+            ],
+            "main.php",
+        );
+        assert!(out.contains("Cannot redeclare function poly()"), "{main}: {out}");
+        assert!(!out.contains("unreached"), "{main}: {out}");
+    }
+}

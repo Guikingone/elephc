@@ -15,6 +15,9 @@
 //!   a runtime "active variant" pointer; each declaration compiles under its own private symbol and
 //!   a `FunctionVariantMark` stores its address where the declaration used to sit. This pass routes
 //!   conditional declarations into that same mechanism instead of inventing a second one.
+//! - A name an include-loaded variant group already owns (another file declares it outright) takes
+//!   the conditional declarations as further variants of that group, so whichever statement runs
+//!   binds the function. Both kinds of activation then raise php's fatal when the name is taken.
 //! - A conditional declaration of a name this build already provides as a builtin is left exactly
 //!   where it is: the checker refuses `Cannot redeclare built-in function` for a variant group, and
 //!   such a guard (`if (!function_exists('strlen'))`) is dead in a build that has the builtin.
@@ -24,7 +27,7 @@ use crate::fast_hash::FastSet as HashSet;
 
 use crate::codegen_support::platform::Target;
 use crate::names::php_symbol_key;
-use crate::parser::ast::{Program, Stmt, StmtKind};
+use crate::parser::ast::{ClassLikeKind, Program, Stmt, StmtKind};
 use crate::source::SourceMode;
 use crate::span::Span;
 
@@ -38,10 +41,16 @@ pub fn bind_conditional_declarations(program: Program, target: Target) -> Progra
     let mut bound = HashSet::default();
     let mut declared = BTreeMap::new();
     collect_unconditional_bindings(&program, false, &mut bound, &mut declared);
+    let shared = SharedName::collect(&program, &bound, &declared);
+    for key in shared.keys() {
+        bound.remove(key);
+    }
 
     let mut rewriter = Rewriter {
         declared,
         bound,
+        shared,
+        refused_at_activation: HashSet::default(),
         target,
         hoisted: Vec::new(),
         groups: BTreeMap::new(),
@@ -53,8 +62,10 @@ pub fn bind_conditional_declarations(program: Program, target: Target) -> Progra
         return program;
     }
 
-    let mut prefix = Vec::with_capacity(rewriter.hoisted.len() + rewriter.groups.len());
-    for (name, variants) in rewriter.groups {
+    let mut groups = rewriter.groups;
+    extend_groups(&mut program, &mut groups);
+    let mut prefix = Vec::with_capacity(rewriter.hoisted.len() + groups.len());
+    for (name, variants) in groups {
         prefix.push(Stmt::new(
             StmtKind::FunctionVariantGroup { name, variants },
             crate::span::Span::dummy(),
@@ -63,6 +74,112 @@ pub fn bind_conditional_declarations(program: Program, target: Target) -> Progra
     prefix.append(&mut rewriter.hoisted);
     prefix.append(&mut program);
     prefix
+}
+
+/// A function name that both an include-loaded variant group and a conditional declaration own.
+struct SharedName {
+    /// Where an included file declares it outright.
+    included: Option<Span>,
+    /// Where the program declares it conditionally first.
+    conditional: Option<Span>,
+}
+
+impl SharedName {
+    /// Finds the names, by symbol key, that only include variant groups bind at compile time and
+    /// that a conditional statement declares too.
+    fn collect(
+        program: &[Stmt],
+        bound: &HashSet<String>,
+        declared: &BTreeMap<String, Span>,
+    ) -> BTreeMap<String, SharedName> {
+        let mut members = BTreeMap::new();
+        collect_group_members(program, &mut members);
+        let mut spans = BTreeMap::new();
+        let mut conditionals = BTreeMap::new();
+        collect_declaration_spans(program, false, &mut spans, &mut conditionals);
+        members
+            .into_iter()
+            .filter(|(key, _)| bound.contains(key) && !declared.contains_key(key))
+            .filter_map(|(key, variants)| {
+                let conditional = conditionals.get(&key).copied()?;
+                let included = variants.iter().find_map(|variant| spans.get(variant)).copied();
+                Some((key, SharedName { included, conditional: Some(conditional) }))
+            })
+            .collect()
+    }
+}
+
+/// Records each variant group's member symbols by the public name's symbol key.
+fn collect_group_members(stmts: &[Stmt], members: &mut BTreeMap<String, Vec<String>>) {
+    for stmt in stmts {
+        if let StmtKind::FunctionVariantGroup { name, variants } = &stmt.kind {
+            members
+                .entry(php_symbol_key(name))
+                .or_default()
+                .extend(variants.iter().map(|variant| php_symbol_key(variant)));
+        }
+        for (body, _) in child_bodies(&stmt.kind, false) {
+            collect_group_members(body, members);
+        }
+    }
+}
+
+/// Records where every function is declared, and which names a conditional statement declares.
+fn collect_declaration_spans(
+    stmts: &[Stmt],
+    conditional: bool,
+    spans: &mut BTreeMap<String, Span>,
+    conditionals: &mut BTreeMap<String, Span>,
+) {
+    for stmt in stmts {
+        if let StmtKind::FunctionDecl { name, .. } = &stmt.kind {
+            let key = php_symbol_key(name);
+            spans.entry(key.clone()).or_insert(stmt.span);
+            if conditional {
+                conditionals.entry(key).or_insert(stmt.span);
+            }
+        }
+        for (body, body_conditional) in child_bodies(&stmt.kind, conditional) {
+            collect_declaration_spans(body, body_conditional, spans, conditionals);
+        }
+    }
+}
+
+/// Adds the new variants to the groups the program already has and drops those names from
+/// `groups`, which keeps one group per public name.
+fn extend_groups(stmts: &mut [Stmt], groups: &mut BTreeMap<String, Vec<String>>) {
+    for stmt in stmts {
+        match &mut stmt.kind {
+            StmtKind::FunctionVariantGroup { name, variants } => {
+                let key = php_symbol_key(name);
+                if let Some(found) = groups.keys().find(|group| php_symbol_key(group) == key).cloned() {
+                    variants.extend(groups.remove(&found).unwrap_or_default());
+                }
+            }
+            StmtKind::Synthetic(body)
+            | StmtKind::NamespaceBlock { body, .. }
+            | StmtKind::IncludeOnceGuard { body, .. } => extend_groups(body, groups),
+            _ => {}
+        }
+    }
+}
+
+/// `if (function_exists(name)) { <php's redeclaration fatal> }` ahead of the activation `mark`,
+/// for a name whose declarations can collide at run time.
+fn refusing_redeclaration(name: &str, previous: Option<Span>, mark: Stmt) -> Stmt {
+    use crate::synthetic_class::{e_call, e_str, s_if};
+    let shown = format!("{}()", name.trim_start_matches('\\'));
+    let fatal = redeclaration_fatal("function", &shown, previous, mark.span);
+    let exists = e_call("function_exists", vec![e_str(name.trim_start_matches('\\'))]);
+    let mut refusal = s_if(exists, vec![compile_fatal_stmt(&fatal, &mark)], Vec::new(), None);
+    refusal.span = mark.span;
+    refusal.source_mode = mark.source_mode;
+    refusal.strict_types = mark.strict_types;
+    let (span, source_mode, strict_types) = (mark.span, mark.source_mode, mark.strict_types);
+    let mut both = Stmt::new(StmtKind::Synthetic(vec![refusal, mark]), span);
+    both.source_mode = source_mode;
+    both.strict_types = strict_types;
+    both
 }
 
 /// Returns php's "Cannot redeclare" compile fatal for the declaration at `failing`, naming the
@@ -203,6 +320,11 @@ struct Rewriter {
     declared: BTreeMap<String, Span>,
     /// Symbol keys already bound at compile time, which this pass leaves alone.
     bound: HashSet<String>,
+    /// Names an include variant group and a conditional declaration share.
+    shared: BTreeMap<String, SharedName>,
+    /// Shared names whose activation event already carries the refusal, so the include's
+    /// variant mark that follows it must not ask again.
+    refused_at_activation: HashSet<String>,
     /// The build target, which decides whether a name is a builtin here.
     target: Target,
     /// Renamed declarations, to be emitted once at program top level.
@@ -253,14 +375,22 @@ impl Rewriter {
                         .entry(public_name.clone())
                         .or_default()
                         .push(variant.clone());
+                    let (source_mode, strict_types) = (stmt.source_mode, stmt.strict_types);
                     self.hoisted.push(stmt);
-                    return Stmt::new(
+                    let previous = self.shared.get(&php_symbol_key(&public_name)).map(|shared| shared.included);
+                    let mut mark = Stmt::new(
                         StmtKind::FunctionVariantMark {
-                            name: public_name,
+                            name: public_name.clone(),
                             variant,
                         },
                         span,
                     );
+                    mark.source_mode = source_mode;
+                    mark.strict_types = strict_types;
+                    return match previous {
+                        Some(previous) => refusing_redeclaration(&public_name, previous, mark),
+                        None => mark,
+                    };
                 }
                 // The name is already bound when the file is compiled: php's fatal is raised
                 // where this statement runs, and by no `catch` or `finally`.
@@ -276,6 +406,25 @@ impl Rewriter {
                     }
                 }
                 return stmt;
+            }
+        }
+        // An included file's own declaration, reached after a conditional one took the name. Its
+        // activation event makes `function_exists()` true, so the refusal stands ahead of it.
+        if let StmtKind::ClassLikeActivate { name, kind: ClassLikeKind::Function, .. } = &stmt.kind {
+            let key = php_symbol_key(name);
+            if let Some(shared) = self.shared.get(&key) {
+                let (name, previous) = (name.clone(), shared.conditional);
+                self.refused_at_activation.insert(key);
+                return refusing_redeclaration(&name, previous, stmt);
+            }
+        }
+        if let StmtKind::FunctionVariantMark { name, .. } = &stmt.kind {
+            let key = php_symbol_key(name);
+            if let Some(shared) = self.shared.get(&key) {
+                let (name, previous) = (name.clone(), shared.conditional);
+                if !self.refused_at_activation.remove(&key) {
+                    return refusing_redeclaration(&name, previous, stmt);
+                }
             }
         }
         let span = stmt.span;
