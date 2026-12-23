@@ -2039,3 +2039,30 @@ try { (new L([1]))->f(); } catch (\Throwable $e) { echo get_class($e), ':', $e->
     );
     assert_eq!(out, "/tmp\nInvalidArgumentException:Expected int\n");
 }
+
+/// Non-identifier `$GLOBALS` keys behave like any other global: nested append, `isset`,
+/// `array_key_exists`, `unset`, a computed-key read and the whole-array key list.
+#[test]
+fn globals_array_non_identifier_keys_unset_and_list() {
+    let out = compile_and_run(
+        r#"<?php
+$GLOBALS['a-b'] = 'x';
+$GLOBALS['a b'] = [1];
+$GLOBALS['a b'][] = 2;
+$GLOBALS['1x'] = 2;
+$GLOBALS[''] = 3;
+$GLOBALS['x]y'] = 4;
+function r() { echo $GLOBALS['a-b'], json_encode($GLOBALS['a b']), $GLOBALS['1x'], $GLOBALS[''], $GLOBALS['x]y'], "\n"; var_dump(isset($GLOBALS['a-b']), array_key_exists('a-b', $GLOBALS)); unset($GLOBALS['a-b']); var_dump(isset($GLOBALS['a-b']), array_key_exists('a-b', $GLOBALS)); }
+r();
+$GLOBALS['q-r'] = 5; $k = 'q-r'; echo $GLOBALS[$k], "\n";
+$found = [];
+foreach (array_keys($GLOBALS) as $key) { if (strpbrk($key, '- ]') !== false || $key === '' || $key === '1x') $found[] = "[$key]"; }
+sort($found, SORT_STRING);
+echo implode($found), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "x[1,2]234\nbool(true)\nbool(true)\nbool(false)\nbool(false)\n5\n[1x][][a b][q-r][x]y]\n"
+    );
+}
