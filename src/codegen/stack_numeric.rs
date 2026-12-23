@@ -249,7 +249,6 @@ impl Proof<'_> {
     /// box, so a frame cell holding the same words is an equivalent private copy.
     fn clone_box(&self, inst: &crate::ir::Instruction) -> bool {
         inst.op == Op::MixedClone
-            && inst.immediate.is_none()
             && inst.operands.len() == 1
             && inst.result_type == IrType::Heap(IrHeapKind::Mixed)
             && self.numeric_inputs(&inst.operands)

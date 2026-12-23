@@ -600,13 +600,18 @@ pub(super) fn lower_mixed_clone(ctx: &mut FunctionContext<'_>, inst: &Instructio
     }
     let value = expect_operand(inst, 0)?;
     let source_ir_type = ctx.value_ir_type(value)?;
+    let take = matches!(inst.immediate, Some(crate::ir::Immediate::Bool(true)));
     if matches!(
         source_ir_type,
         crate::ir::IrType::Heap(crate::ir::IrHeapKind::Mixed | crate::ir::IrHeapKind::Union)
     ) {
         load_value_to_first_int_arg(ctx, value)?;
-        let take = matches!(inst.immediate, Some(crate::ir::Immediate::Bool(true)));
         abi::emit_call_label(ctx.emitter, if take { "__rt_mixed_take" } else { "__rt_mixed_clone" });
+    } else if take {
+        // The take replaced the source's release, so boxing a copy here would leak it.
+        return Err(CodegenIrError::unsupported(
+            "mixed_clone take over a source that is not a boxed Mixed cell".to_string(),
+        ));
     } else {
         let source_ty = ctx.load_value_to_result(value)?;
         let raw_source_ty = ctx.raw_value_php_type(value)?;

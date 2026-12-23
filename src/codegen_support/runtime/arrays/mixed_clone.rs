@@ -61,7 +61,9 @@ pub fn emit_mixed_clone(emitter: &mut Emitter) {
 
 /// Emits `__rt_mixed_take`: `__rt_mixed_clone` followed by the release of the source, for a
 /// caller that owns one reference to it. A uniquely owned box that is not a reference wrapper is
-/// returned as is, which is the same value without the allocation.
+/// returned as is, which is the same value without the allocation. A string box moves only when
+/// its bytes are a uniquely owned string block: a view, concat scratch, a literal or an
+/// unadopted temporary is copied, as the clone always did.
 fn emit_mixed_take_aarch64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: mixed_take ---");
@@ -81,6 +83,22 @@ fn emit_mixed_take_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr w9, [x0, #-12]");                                  // the box refcount
     emitter.instruction("cmp w9, #1");                                          // is the caller its only owner?
     emitter.instruction("b.ne __rt_mixed_take_copy");                           // another holder keeps the box: copy
+    emitter.instruction("ldr x9, [x0]");                                        // the cell's tag
+    emitter.instruction("cmp x9, #1");                                          // only a string payload is copied by a clone
+    emitter.instruction("b.ne __rt_mixed_take_move");                           // every other payload is shared either way
+    emitter.instruction("ldr x11, [x0, #8]");                                   // the string bytes
+    crate::codegen_support::abi::emit_symbol_address(emitter, "x9", "_heap_buf");
+    emitter.instruction("sub x10, x11, x9");                                    // unsigned offset; below-base values wrap above the extent
+    crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "x9", "_heap_off", 0);
+    emitter.instruction("cmp x10, x9");                                         // literals and concat scratch live outside the heap
+    emitter.instruction("b.hs __rt_mixed_take_copy");                           // copy bytes the box does not own
+    emitter.instruction("ldr x9, [x11, #-8]");                                  // the block's kind word
+    emitter.instruction("cmp x9, #1");                                          // only a persisted string, not a temporary or an interior view
+    emitter.instruction("b.ne __rt_mixed_take_copy");                           // copy anything else
+    emitter.instruction("ldr w9, [x11, #-12]");                                 // the string block's refcount
+    emitter.instruction("cmp w9, #1");                                          // does this box alone hold it?
+    emitter.instruction("b.ne __rt_mixed_take_copy");                           // a shared block is copied
+    emitter.label("__rt_mixed_take_move");
     emitter.instruction("ret");                                                 // move the caller's reference to the destination
     emitter.label("__rt_mixed_take_copy");
     emitter.instruction("sub sp, sp, #32");                                     // reserve the source, the copy and the frame
@@ -122,6 +140,21 @@ fn emit_mixed_take_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jbe __rt_mixed_take_copy");                            // copy the referenced value
     emitter.instruction("cmp DWORD PTR [rax - 12], 1");                         // is the caller the only owner?
     emitter.instruction("jne __rt_mixed_take_copy");                            // another holder keeps the box: copy
+    emitter.instruction("cmp QWORD PTR [rax], 1");                              // only a string payload is copied by a clone
+    emitter.instruction("jne __rt_mixed_take_move");                            // every other payload is shared either way
+    emitter.instruction("mov r11, QWORD PTR [rax + 8]");                        // the string bytes
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_buf");
+    emitter.instruction("sub r11, r10");                                        // unsigned offset; below-base values wrap huge
+    crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_heap_off");
+    emitter.instruction("cmp r11, QWORD PTR [r10]");                            // literals and concat scratch live outside the heap
+    emitter.instruction("jae __rt_mixed_take_copy");                            // copy bytes the box does not own
+    emitter.instruction("mov r11, QWORD PTR [rax + 8]");                        // the string bytes again
+    emitter.instruction(&format!("mov r10, 0x{:x}", crate::codegen_support::sentinels::x86_64_heap_kind_word(1))); // the persisted-string kind word
+    emitter.instruction("cmp QWORD PTR [r11 - 8], r10");                        // only a persisted string, not a temporary or an interior view
+    emitter.instruction("jne __rt_mixed_take_copy");                            // copy anything else
+    emitter.instruction("cmp DWORD PTR [r11 - 12], 1");                         // does this box alone hold it?
+    emitter.instruction("jne __rt_mixed_take_copy");                            // a shared block is copied
+    emitter.label("__rt_mixed_take_move");
     emitter.instruction("ret");                                                 // move the caller's reference to the destination
     emitter.label("__rt_mixed_take_copy");
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer

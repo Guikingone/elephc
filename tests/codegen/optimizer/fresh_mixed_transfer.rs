@@ -259,3 +259,37 @@ echo $copy, $v[1];
     assert!(heap.contains("HEAP DEBUG: leak summary: clean"), "{heap}");
     assert!(plain_heap.contains("HEAP DEBUG: leak summary: clean"), "{plain_heap}");
 }
+
+/// A moved box keeps its string pointer, so a string the box does not own must still be copied:
+/// values read from functions, array reads, string functions and offsets survive later
+/// concatenations that reuse the scratch buffer.
+#[test]
+fn test_fresh_mixed_transfer_take_keeps_string_bytes() {
+    let source = r#"<?php
+function pick(array $l, int $i): mixed { return $l[0][$i]; }
+function made(int $n): mixed { $s = str_repeat('m', $n) . 'n'; return $s; }
+function offset(mixed $s): mixed { return $s[1]; }
+function trimmed(mixed $s): mixed { return trim($s); }
+function joined(mixed $a, mixed $b): mixed { return $a . $b; }
+function run(array $l, int $n): void {
+    $a = pick($l, 0);
+    $b = made($n);
+    $c = offset($a . 'xyz');
+    $d = trimmed('  padded' . $n . '  ');
+    $e = joined($a, $b);
+    $f = $l[0][1];
+    $g = $l[1]['k'] ?? 'none';
+    $h = ['q' . $n, 'r'];
+    [$i, $j] = $h;
+    for ($k = 0; $k < 50; $k++) { $scratch = str_repeat('#', 40) . $k . strtoupper('zzzzzzzz' . $k); }
+    echo $a, '|', $b, '|', $c, '|', $d, '|', $e, '|', $f, '|', $g, '|', $i, $j, '|', strlen($scratch);
+}
+run([['lit', 'two'], ['k' => 'kv']], $argc + 2);
+"#;
+    let (plain, plain_heap) = run_fixture(source, false);
+    let (optimized, heap) = run_fixture(source, true);
+    assert_eq!(optimized, "lit|mmmn|i|padded3|litmmmn|two|kv|q3r|52");
+    assert_eq!(plain, optimized);
+    assert!(heap.contains("HEAP DEBUG: leak summary: clean"), "{heap}");
+    assert!(plain_heap.contains("HEAP DEBUG: leak summary: clean"), "{plain_heap}");
+}
