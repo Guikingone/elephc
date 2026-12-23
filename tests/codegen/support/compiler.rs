@@ -635,6 +635,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         dir,
         &autoload_registry,
         defines,
+        |entry| entry,
     );
     let resolved = if source.contains("ini_get") || source.contains("ini_set") || source.contains("ini_alter") || source.contains("ini_restore") {
         let (resolved, _) = elephc::opcache_prelude::inject_if_used(

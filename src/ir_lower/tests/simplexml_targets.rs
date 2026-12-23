@@ -68,7 +68,7 @@ $without = __elephc_new_without_constructor($argc > 0 ? 'EvalConstructorlessTarg
     assert!(assembly.contains("Cannot instantiate abstract class NativeAbstractFactoryTargetXml"), "{target}: missing strict abstract allocation refusal");
     assert!(assembly.contains("__elephc_eval_try_allocate_native_object_v1"), "{target}: missing native factory allocation probe");
     assert!(assembly.contains("__elephc_eval_method_lookup_v1"), "{target}: missing early abstract method lookup probe");
-    assert!(assembly.contains("__elephc_eval_class_string_relation_v1"), "{target}: missing eval subclass relation probe");
+    assert!(assembly.contains("__elephc_eval_class_name_is_a"), "{target}: missing eval subclass relation probe");
 }
 
 supported_target_cases!(simplexml_constructorless_factories_probe_active_eval_classes, verify_simplexml_constructorless_factories_probe_active_eval_classes);

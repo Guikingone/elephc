@@ -3478,3 +3478,89 @@ fn static_literal_eval_in_a_method_with_locals_links_no_interpreter() {
     assert_eq!(text(&run(&dir).stdout), "{\"a\":\"1\\/d\\/a\",\"b\":\"1\\/d\\/b\"}\n");
     assert!(!links_interpreter(&dir), "a fully static literal eval must not link the interpreter");
 }
+
+/// Writes a project whose `Acme\Vault` is named only by a config file a dependency includes by a
+/// computed path, the way FrameworkBundle's `secrets.php` names `SodiumVault`.
+fn config_only_class_fixture(prefix: &str, method: &str) -> PathBuf {
+    let dir = make_test_dir(prefix);
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::create_dir_all(dir.join("config")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"Acme\\":"vendor/acme/"}}}"#)
+        .unwrap();
+    fs::write(
+        dir.join("vendor/autoload.php"),
+        "<?php\nspl_autoload_register(function (string $class): void { require __DIR__ . '/acme/' . substr($class, 5) . '.php'; });\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        "<?php\nnamespace Acme;\nclass Loader {\n    public static function load(string $file): mixed { return require $file; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Vault.php"),
+        format!("<?php\nnamespace Acme;\nclass Vault {{\n    public function run(): string {{\n{method}\n    }}\n}}\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("config/services.php"),
+        "<?php\nreturn static function (): string { return Acme\\Vault::class; };\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/autoload.php';\n$class = Acme\\Loader::load(__DIR__ . '/config/services.php')();\necho (new $class())->run(), \"\\n\";\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// A class only a config file names gets the standard-library preludes its methods need: the
+/// probe walks the project's data files like the real autoload walk does.
+#[test]
+fn no_interpreter_probes_the_classes_only_a_config_file_names() {
+    let dir = config_only_class_fixture(
+        "probe_config_class",
+        r#"        $hash = password_hash('x', \PASSWORD_BCRYPT, ['cost' => 4]);
+        $db = new \PDO('sqlite::memory:');
+        return var_export(password_verify('x', $hash), true) . ' ' . $db->query('SELECT 40 + 2')->fetchColumn();"#,
+    );
+    compile_ok(&dir, &[]);
+    assert_eq!(text(&run(&dir).stdout), "true 42\n");
+}
+
+/// A sodium call only a config-named class makes reaches the native package requirement: an
+/// undeclared libsodium is refused by name, not by an internal helper symbol.
+#[test]
+fn no_interpreter_names_libsodium_for_a_config_named_class() {
+    let dir = config_only_class_fixture(
+        "probe_config_sodium",
+        r#"        return sodium_bin2hex(sodium_crypto_box_keypair());"#,
+    );
+    let output = compile(&dir, &[]);
+    let report = format!("{}{}", text(&output.stdout), text(&output.stderr));
+    assert!(!output.status.success(), "libsodium is not declared:\n{report}");
+    assert!(report.contains("elephc native add libsodium"), "{report}");
+    assert!(!report.contains("__elephc_sodium"), "{report}");
+}
+
+/// A class file over an interface of a package that is not installed (symfony/cache's
+/// `Psr16Cache`) does not fail the build: php only fails when something loads it, and so does the
+/// binary, with php's own message.
+#[test]
+fn no_interpreter_class_file_over_a_missing_interface_fails_when_loaded() {
+    let dir = make_test_dir("cw_missing_interface");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nspl_autoload_register(function (string $class): void {\n    $file = __DIR__ . \"/src/\" . substr($class, 4) . \".php\";\n    if (str_starts_with($class, 'App\\\\') && is_file($file)) { require $file; }\n});\necho \"start\\n\";\ntry { var_dump(class_exists('App\\\\Cache')); } catch (Error $e) { echo $e->getMessage(), \"\\n\"; }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/Cache.php"), "<?php\nnamespace App;\nclass Cache implements \\Missing\\CacheInterface {}\n")
+        .unwrap();
+    let output = compile(&dir, &["@never-link-interpreter"]);
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
+}

@@ -80,11 +80,9 @@ mod tests {
     /// and the opposite on request 2, because the real figure had correctly restarted at zero
     /// while the live figure had not.
     ///
-    /// `_gc_peak` is asserted ABSENT on purpose: it is a process high-water mark, which is what
-    /// php's `memory_get_peak_usage()` is too, and clearing it per request would silently turn
-    /// it into something else.
+    /// `_gc_peak` is reset too: `memory_get_peak_usage()` answers per request, as php's does.
     #[test]
-    fn heap_arena_reset_clears_the_live_byte_counter_but_not_the_peak() {
+    fn heap_arena_reset_clears_the_live_byte_counter_and_the_peak() {
         for target in [
             Target::new(Platform::MacOS, Arch::AArch64),
             Target::new(Platform::Linux, Arch::X86_64),
@@ -104,7 +102,7 @@ mod tests {
             let off = asm.find("_heap_off").expect("the boundary must clear _heap_off");
             // Both belong to the same arena drop, so they are cleared together.
             assert!(live > off, "_gc_live is cleared with the arena, not before it");
-            assert!(!asm.contains("_gc_peak"), "the process peak must survive the boundary");
+            assert!(asm.contains("_gc_peak"), "the peak is a per-request figure");
         }
     }
 

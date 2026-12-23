@@ -152,17 +152,18 @@ $dynamic = new $name(ownerConstructorArgument(), new stdClass());
             "{target}: copying the named constructor result must retire its original box");
         let (call_index, call) = function.instructions.iter().enumerate()
             .find(|(_, inst)| inst.op == Op::DynamicObjectNewMixed).unwrap();
-        let operand = call.operands[1];
-        let slot = function.instructions[..call_index].iter().find_map(|inst| {
-            if inst.op == Op::StoreLocal && inst.operands == [operand] {
-                if let Some(Immediate::LocalSlot(slot)) = inst.immediate { return Some(slot); }
-            }
-            None
-        }).expect("dynamic constructor arguments must be visible to exception cleanup");
-        assert!(function.instructions[..call_index].iter().any(|inst| inst.op == Op::PushCallOperandOwner
-            && inst.immediate == Some(Immediate::LocalSlot(slot))), "{target}");
-        assert!(function.instructions[call_index + 1..].iter().any(|inst| inst.op == Op::ReleaseLocalSlot
-            && inst.immediate == Some(Immediate::LocalSlot(slot))), "{target}");
+        // The positional arguments travel in one container, rooted for unwind across the call
+        // and released after it.
+        let container = call.operands[1];
+        let guarded = function.instructions[..call_index].iter().find(|inst| {
+            inst.immediate == Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::ExceptionGuardOwned))
+                && inst.operands.first() == Some(&container)
+        }).and_then(|inst| inst.result).expect("dynamic constructor arguments must be visible to exception cleanup");
+        let after = &function.instructions[call_index + 1..];
+        assert!(after.iter().any(|inst| inst.op == Op::Release && inst.operands == [container]), "{target}");
+        assert!(after.iter().any(|inst| inst.immediate
+            == Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::ExceptionUnguardOwned))
+            && inst.operands.contains(&guarded)), "{target}");
     }
 }
 
