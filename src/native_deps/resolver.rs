@@ -17,7 +17,7 @@ use super::catalog;
 use super::error::{NativeError, NativeErrorKind};
 use super::lockfile::NativeLock;
 use super::manifest::ManifestDocument;
-use super::project::discover_for_source;
+use super::project::{discover_for_source, ProjectPaths};
 use super::receipt::{ArtifactReceipt, ReceiptIdentity};
 use super::requirements::NativeRequirement;
 use super::toolchain::{SystemToolchains, ToolchainProvider};
@@ -124,18 +124,7 @@ pub(crate) fn resolve_for_compilation_with(
     let lock_recovery = format!("elephc native install --target {}", target.as_str());
     let artifact_recovery =
         format!("elephc native install --locked --target {}", target.as_str());
-    let lock = NativeLock::load(&project.lock).map_err(|_| {
-        NativeError::new(NativeErrorKind::Lock, "native lock is missing or stale")
-            .with_path(&project.lock)
-            .with_project(&project.root)
-            .with_recovery(&lock_recovery)
-    })?;
-    lock.validate_current(&manifest).map_err(|error| {
-        error
-            .with_path(&project.lock)
-            .with_project(&project.root)
-            .with_default_recovery(&lock_recovery)
-    })?;
+    let lock = load_current_lock(&project, &manifest, target)?;
     let toolchain = toolchains.resolve(target).map_err(|error| {
         error
             .with_project(&project.root)
@@ -247,6 +236,46 @@ pub(crate) fn resolve_for_compilation_with(
         .into_iter()
         .filter_map(|name| by_name.remove(&name))
         .collect())
+}
+
+/// Rejects a project lock that already contradicts its manifest or this compiler's catalog,
+/// before any source is compiled: the same refusal resolution would give at link time.
+///
+/// Only an existing lock of a manifest that declares dependencies is judged; which packages the
+/// program needs, a missing lock, and project or manifest errors stay with resolution.
+pub fn check_project_lock(source: &Path, target: Target) -> Result<(), NativeError> {
+    let Ok(Some(project)) = discover_for_source(source) else {
+        return Ok(());
+    };
+    let Ok(manifest) = ManifestDocument::load(&project.manifest) else {
+        return Ok(());
+    };
+    if manifest.dependencies().is_empty() || !project.lock.exists() {
+        return Ok(());
+    }
+    load_current_lock(&project, &manifest, target).map(|_| ())
+}
+
+/// Loads the project lock and requires it to be what the manifest and catalog expand to now.
+fn load_current_lock(
+    project: &ProjectPaths,
+    manifest: &ManifestDocument,
+    target: Target,
+) -> Result<NativeLock, NativeError> {
+    let recovery = format!("elephc native install --target {}", target.as_str());
+    let lock = NativeLock::load(&project.lock).map_err(|_| {
+        NativeError::new(NativeErrorKind::Lock, "native lock is missing or stale")
+            .with_path(&project.lock)
+            .with_project(&project.root)
+            .with_recovery(&recovery)
+    })?;
+    lock.validate_current(manifest).map_err(|error| {
+        error
+            .with_path(&project.lock)
+            .with_project(&project.root)
+            .with_default_recovery(&recovery)
+    })?;
+    Ok(lock)
 }
 
 /// Orders resolved packages so every dependent archive precedes the archives it references.
@@ -475,6 +504,28 @@ mod tests {
         assert!(rendered.contains(&format!("project: {}", root.display())));
         assert!(rendered.contains("elephc native install --target"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Verifies the up-front check refuses a lock that contradicts its manifest, and leaves a
+    /// current lock and a project without a lock to resolution.
+    #[test]
+    fn project_lock_check_refuses_only_a_contradicted_lock() {
+        let manifest = "[native]\nschema = 1\n[native.dependencies]\npcre2 = \"10.47\"\n";
+        let current = project_fixture("early-lock-current", manifest, true);
+        check_project_lock(&current.join("main.php"), Target::detect_host()).unwrap();
+        let absent = project_fixture("early-lock-absent", manifest, false);
+        check_project_lock(&absent.join("main.php"), Target::detect_host()).unwrap();
+        let stale = project_fixture("early-lock-stale", manifest, true);
+        let lock = fs::read_to_string(stale.join("elephc.lock")).unwrap();
+        fs::write(stale.join("elephc.lock"), lock.replace("recipe = ", "recipe = 9")).unwrap();
+        let rendered = check_project_lock(&stale.join("main.php"), Target::detect_host())
+            .unwrap_err()
+            .to_string();
+        assert!(rendered.contains("native lock is missing or stale"), "{rendered}");
+        assert!(rendered.contains("elephc native install --target"), "{rendered}");
+        for root in [current, absent, stale] {
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     /// Verifies undeclared requirements use the same project/recovery diagnostic shape.

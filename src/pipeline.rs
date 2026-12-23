@@ -305,6 +305,15 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             process::exit(1);
         }
     }
+    // A build that links needs a current native lock. A lock the manifest or this compiler
+    // already contradicts would only be refused at link time, after the whole compilation.
+    if !check_only && !emit_ir && !emit_asm && !entry.is_virtual() {
+        if let Err(error) = crate::native_deps::check_project_lock(Path::new(filename), target) {
+            crate::progress::clear();
+            eprintln!("{error}");
+            process::exit(1);
+        }
+    }
     // BEFORE ANY WORK RUNS. Every generated path is derived from the source filename, so a
     // tree someone else controls chooses them; refusing a symlink destination up front is
     // the only way to cover the ones an external assembler or linker writes, which this
