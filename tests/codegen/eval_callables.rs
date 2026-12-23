@@ -15,7 +15,7 @@
 
 use crate::support::{
     compile_and_run, compile_and_run_capture, compile_and_run_with_heap_debug,
-    compile_and_run_with_regex,
+    compile_and_run_with_regex, compile_and_run_with_eval,
 };
 
 /// Interpreted object-method callable arrays release the receiver their array read retained.
@@ -3514,4 +3514,24 @@ $g = 3; $b = call_user_func_array($callback, ["value" => &$g]); return $b . ":" 
 "#,
     );
     assert_eq!(out, "5:integer:5|5:integer:5");
+}
+
+/// Runtime-sourced eval reaches a native static factory named as a callable array or string, and a
+/// compiled invokable object handed to a `callable` parameter, compiled or eval-declared.
+#[test]
+fn test_eval_calls_native_static_factory_and_invokable_object() {
+    let out = compile_and_run_with_eval(
+        r#"<?php
+class EvalNativeInvokable { public function __invoke($x) { return "inv:" . $x; } }
+function takesEvalNativeInvokable(callable $c) { return $c("y"); }
+$o = new EvalNativeInvokable;
+$code = $argc > 0 ? '$a = call_user_func(["SplFixedArray", "fromArray"], [1,2,3]); echo $a->getSize(), "\n";
+$f = ["SplFixedArray", "fromArray"]; echo $f([4,5])->getSize(), "\n";
+$g = "SplFixedArray::fromArray"; echo $g([1])[0], "\n";
+echo takesEvalNativeInvokable($o), "\n"; echo call_user_func($o, "z"), "\n";
+function evalDeclaredTaker(callable $c) { return $c("w"); } echo evalDeclaredTaker($o), "\n";' : '';
+eval($code);
+"#,
+    );
+    assert_eq!(out, "3\n2\n1\ninv:y\ninv:z\ninv:w\n");
 }
