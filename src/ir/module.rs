@@ -312,6 +312,9 @@ pub struct Module {
     pub declared_trait_source_lines: HashMap<String, u32>,
     pub declared_function_source_lines: HashMap<String, (u32, u32)>,
     pub declared_class_source_files: HashMap<String, String>,
+    /// Every name an activation event declared before the AST optimizer ran. An event cut as
+    /// unreachable (a declaration after `throw`) still leaves its name undeclared at run time.
+    pub declared_activations: HashSet<(crate::parser::ast::ClassLikeKind, String)>,
     pub declared_function_source_files: HashMap<String, String>,
     pub declared_trait_uses: HashMap<String, Vec<String>>,
     pub declared_trait_method_names: HashMap<String, Vec<String>>,
@@ -738,6 +741,7 @@ impl Module {
             declared_trait_source_lines: HashMap::default(),
             declared_function_source_lines: HashMap::default(),
             declared_class_source_files: HashMap::default(),
+            declared_activations: Default::default(),
             declared_function_source_files: HashMap::default(),
             declared_trait_uses: HashMap::default(),
             declared_trait_method_names: HashMap::default(),

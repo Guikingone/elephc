@@ -2521,6 +2521,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         return;
     }
 
+    // Names an activation event declares, read before the optimizer can cut an unreachable one.
+    let mut declared_activations = crate::conditional_classes::activation_names(&ast);
     crate::progress::phase("opt-prop");
     let phase_started = Instant::now();
     // A call that binds a `mixed`/union argument to a declared scalar parameter can throw
@@ -2893,6 +2895,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
     };
     ir_module.web_application = web_application;
+    ir_module.declared_activations = std::mem::take(&mut declared_activations);
     crate::phpext::class_helpers::lower(&mut ir_module, &exported_classes);
     ir_module.declared_class_source_files =
         std::mem::take(&mut entry_included_sources.class_likes);
