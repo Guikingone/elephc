@@ -3457,3 +3457,67 @@ fn static_literal_eval_in_a_method_with_locals_links_no_interpreter() {
     assert_eq!(text(&run(&dir).stdout), "{\"a\":\"1\\/d\\/a\",\"b\":\"1\\/d\\/b\"}\n");
     assert!(!links_interpreter(&dir), "a fully static literal eval must not link the interpreter");
 }
+
+/// A file written at run time with the bytes of a compiled unit, in a directory the build never
+/// saw, runs that unit: same value, its own `_once` identity, as php answers it. A file with other
+/// content throws an `Error` asking for a rebuild (elephc only: php would parse it).
+#[test]
+fn no_interpreter_include_of_a_rewritten_cache_file_runs_the_unit_with_the_same_bytes() {
+    let dir = make_test_dir("include_twins");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(dir.join("cache/routes.php"), "<?php\nreturn ['home' => '/', 'n' => 3];\n").unwrap();
+    fs::write(dir.join("cache/other.php"), "<?php\nreturn 'other';\n").unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nopcache_compile_file(__DIR__ . '/routes.php');\nopcache_compile_file(__DIR__ . '/other.php');\n",
+    )
+    .unwrap();
+    // The includes of computed paths sit in a dependency, as a framework's do.
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function probe(string $base, string $out, string $name): void {
+    file_put_contents($out . '/' . $name, file_get_contents($base . '/cache/' . $name));
+    var_dump(require $out . '/' . $name);
+    var_dump(include_once $out . '/' . $name);
+    var_dump(include $out . '/' . $name);
+}
+function run(string $base, int $run): void {
+    $out = $base . '/fresh' . $run;
+    @mkdir($out);
+    probe($base, $out, 'routes.php');
+    probe($base, $out, 'other.php');
+    var_dump(require_once $out . '/../fresh' . $run . '/routes.php');
+    file_put_contents($out . '/routes.php', "<?php\nreturn 'changed';\n");
+    try {
+        var_dump(require $out . '/routes.php');
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+    var_dump(@include $out . '/missing.php');
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("cache/preload.php").display());
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(!links_interpreter(&dir), "matching by content links no interpreter");
+    let ours = run(&dir);
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    let theirs = text(&php.stdout).replace(
+        "string(7) \"changed\"\n",
+        "Cannot include 'DIR/fresh1/routes.php': its content is not one this build compiled; rebuild the application\n",
+    );
+    assert_eq!(text(&ours.stdout), theirs, "{}", text(&ours.stderr));
+}

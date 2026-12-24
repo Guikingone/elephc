@@ -1841,6 +1841,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             }
         }
     }
+    // A computed include can name a file written again elsewhere with the bytes of a compiled
+    // unit: one function answers those by content (`include_twins`).
+    let twins = crate::include_twins::declarations(&ast, &preload_include_units);
+    ast.splice(0..0, twins);
     // Taken before any deferral removes a declaration: `runtime_faults` must know which compiled
     // classes a deferred class descended from, and nothing else keeps that once it is gone.
     let class_parent_edges = crate::autoload::deferral::class_parent_edges(&ast);

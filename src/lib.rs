@@ -9,6 +9,7 @@
 //! - Public module boundaries here are part of the crate-facing compiler API.
 
 pub use elephc_chopper::syntax::{compiler_stack, lexer, names, parser, span};
+pub mod include_twins;
 pub mod no_interpreter;
 mod reflection_table;
 mod mapped_file;
