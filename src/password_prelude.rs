@@ -692,6 +692,17 @@ mod tests {
         detect::program_uses_password(&program)
     }
 
+    /// A namespaced, unqualified `PASSWORD_BCRYPT` falls back to the global one, so the resolved
+    /// program still needs the surface that declares it.
+    #[test]
+    fn detector_sees_a_namespaced_reference_through_its_global_fallback() {
+        let tokens = crate::lexer::tokenize("<?php namespace App; echo PASSWORD_BCRYPT;")
+            .expect("fixture tokenizes");
+        let program = crate::parser::parse(&tokens).expect("fixture parses");
+        let resolved = crate::name_resolver::resolve(program).expect("fixture resolves");
+        assert!(detect::program_uses_password(&resolved));
+    }
+
     /// Verifies direct, indirect and integer-selector references inject the core surface.
     #[test]
     fn detector_matches_direct_and_indirect_password_references() {
