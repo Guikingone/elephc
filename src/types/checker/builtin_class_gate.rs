@@ -49,9 +49,8 @@ pub(crate) const ALWAYS_REGISTERED_THROWABLES: &[&str] = &[
 ///
 /// `AssertionError` is the exception: `assert()` raises it through `_assertion_error_class_id`,
 /// so `throwables_to_register` also registers it for a program that calls `assert` or spells the
-/// name as a callable string. An unmatched `match` ends in `Terminator::Fatal` rather than
-/// throwing `UnhandledMatchError` — a real gap against reference PHP, and closing it will give
-/// the class the EIR reference that makes it survive this gate on its own.
+/// name as a callable string. `UnhandledMatchError` is also registered for a program holding a
+/// `match` without `default`.
 const UNRAISED_THROWABLES: &[&str] = &[
     "AssertionError",
     "UnhandledMatchError",
@@ -176,6 +175,10 @@ pub(crate) fn throwables_to_register(
     // the runtime falls back to `Error`.
     if usage.references("assert") || usage.literals.contains(&php_symbol_key("assert")) {
         wanted.insert("AssertionError".to_string());
+    }
+    // A `match` without `default` throws it from code generation.
+    if crate::unhandled_match_prelude::program_has_open_match(program) {
+        insert_with_ancestors("UnhandledMatchError", &mut wanted);
     }
     if spl_pulls_in_every_exception(spl_surface_registered) {
         for (name, _) in SPL_EXCEPTION_PARENTS {

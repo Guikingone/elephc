@@ -67,6 +67,7 @@ mod stream_select_prelude;
 mod min_max_prelude;
 mod spread_prelude;
 mod count_recursive_prelude;
+pub mod unhandled_match_prelude;
 mod numeric_string_arg_prelude;
 mod array_fill_keys_prelude;
 mod preg_array_prelude;

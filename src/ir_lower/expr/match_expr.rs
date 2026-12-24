@@ -112,8 +112,14 @@ pub(super) fn lower_match(
         );
         join.leave_arm(ctx);
     } else if !ctx.builder.insertion_block_is_terminated() {
-        let message = ctx.intern_string("Fatal error: unhandled match case\n");
-        ctx.builder.terminate(Terminator::Fatal { message });
+        // Without the helper the program has no source `match` missing its `default`: the only
+        // such matches left are the ones the optimizer rebuilds around an arm it knows is taken.
+        if ctx.functions.contains_key(crate::unhandled_match_prelude::UNHANDLED_MATCH_MESSAGE) {
+            lower_unhandled_match(ctx, subject, unhandled_match_span(subject_span, arms));
+        } else {
+            let message = ctx.intern_string("Fatal error: unhandled match case\n");
+            ctx.builder.terminate(Terminator::Fatal { message });
+        }
     }
     join.finish(ctx, merge, expr.span);
     if let Some(owner) = subject_owner {
@@ -122,3 +128,47 @@ pub(super) fn lower_match(
     take_owned_temp(ctx, &temp_name, expr.span)
 }
 
+
+/// Throws `UnhandledMatchError` for `subject`, located at `span`.
+///
+/// The subject is boxed for the message helper; the box is rooted, so the unwinding that
+/// follows releases it like the subject itself.
+fn lower_unhandled_match(ctx: &mut LoweringContext<'_, '_>, subject: LoweredValue, span: Span) {
+    let subject = if ctx.builder.value_php_type(subject.value).codegen_repr() == PhpType::Mixed {
+        subject
+    } else {
+        let boxed = ctx.emit_value(
+            Op::MixedBox,
+            vec![subject.value],
+            None,
+            PhpType::Mixed,
+            Op::MixedBox.default_effects(),
+            Some(span),
+        );
+        root_owned_call_operand(ctx, boxed, span).0
+    };
+    ctx.emit_void(
+        Op::ThrowUnhandledMatch,
+        vec![subject.value],
+        None,
+        Op::ThrowUnhandledMatch.default_effects(),
+        Some(span),
+    );
+    ctx.builder.terminate(Terminator::Unreachable);
+}
+
+/// The line php names in an `UnhandledMatchError`.
+///
+/// Two or more conditions that are all integer literals, or all string literals, compile to a
+/// jump table whose miss belongs to the subject's line, as does a `match` without arms. Any other
+/// `match` tests its conditions one by one and the miss belongs to the last one's line.
+fn unhandled_match_span(subject: Span, arms: &[(Vec<Expr>, Expr)]) -> Span {
+    let conditions = || arms.iter().flat_map(|(conditions, _)| conditions);
+    let jump_table = conditions().count() >= 2
+        && (conditions().all(|c| matches!(c.kind, ExprKind::IntLiteral(_)))
+            || conditions().all(|c| matches!(c.kind, ExprKind::StringLiteral(_))));
+    match conditions().last() {
+        Some(last) if !jump_table => last.span,
+        _ => subject,
+    }
+}

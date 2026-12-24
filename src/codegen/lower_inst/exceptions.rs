@@ -350,6 +350,18 @@ pub(super) fn emit_error_from_string_result(ctx: &mut FunctionContext<'_>) {
     emit_dynamic_throwable_object(ctx, "_spl_error_class_id", None);
 }
 
+/// Throws `UnhandledMatchError` whose message already sits in the string-result registers.
+pub(super) fn emit_unhandled_match_error_from_string_result(ctx: &mut FunctionContext<'_>) {
+    let symbol = "_spl_unhandled_match_error_class_id";
+    if emit_dynamic_throw_through_helper(ctx, "UnhandledMatchError", symbol) {
+        return;
+    }
+    let (message_ptr_reg, message_len_reg) = abi::string_result_regs(ctx.emitter);
+    abi::emit_push_reg_pair(ctx.emitter, message_ptr_reg, message_len_reg);
+    emit_uncaught_dynamic_throwable_fatal_if_no_handler(ctx, "UnhandledMatchError");
+    emit_dynamic_throwable_object(ctx, symbol, None);
+}
+
 /// Throws a catchable PHP `ValueError` whose message already sits in the string-result registers.
 ///
 /// The static `emit_value_error()` covers the builtin guards whose wording is fixed. A few of
