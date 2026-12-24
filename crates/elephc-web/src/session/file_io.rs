@@ -33,13 +33,14 @@
 use super::id::{read_random, validate_session_id};
 use super::state::{
     cstr_to_string, input_bytes, opt_ptr, publish_bytes, set_cstr, tls_ptr, GC_DIVISOR, GC_PROBABILITY,
-    RET_STRING, SESSION_FD, SESSION_ID, SESSION_SNAPSHOT,
+    HELD_KEY, RET_STRING, SESSION_FD, SESSION_ID, SESSION_SNAPSHOT,
 };
 use std::ffi::c_char;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::mem::ManuallyDrop;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::os::unix::io::{AsRawFd, IntoRawFd};
+use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd};
 use std::path::PathBuf;
 
 /// Result of the most recent binary-safe files-handler read operation.
@@ -54,6 +55,25 @@ pub(super) unsafe fn release_lock() {
         libc::close(fd);
         core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), -1);
     }
+    *tls_ptr(&HELD_KEY) = None;
+}
+
+/// Returns the descriptor held for this save path and id. A descriptor held for any
+/// other one is released, so an operation on one id can never read or write the record
+/// of another. As php-src's `ps_files_open`, this compares the key, not the file: a
+/// record unlinked or replaced while held keeps receiving this request's writes, so a
+/// session destroyed elsewhere does not come back.
+unsafe fn held_fd_for(save_path: &str, id: &str) -> Option<i32> {
+    let fd = *core::ptr::addr_of!(SESSION_FD);
+    if fd < 0 {
+        return None;
+    }
+    let same = matches!(&*tls_ptr(&HELD_KEY), Some((path, key)) if path == save_path && key == id);
+    if same {
+        return Some(fd);
+    }
+    release_lock();
+    None
 }
 
 /// Builds the full path for a session file: `<save_path>/sess_<id>`.
@@ -182,6 +202,8 @@ pub(super) fn try_lock_exclusive(fd: i32) -> bool {
 /// When `read_and_close=1`, releases the lock and closes the fd immediately
 /// after reading (no write will happen at handler end). Publishes the exact file
 /// bytes in the shared pointer/length transfer buffer and returns its pointer.
+/// A second read of the held file reuses its descriptor: locking a second one
+/// would wait on this process's own lock for ever.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_read_bytes(
     id_ptr: *const c_char,
@@ -205,33 +227,37 @@ pub unsafe extern "C" fn elephc_web_session_read_bytes(
         return publish_bytes(&[]);
     };
 
-    // Open with O_RDWR | O_CREAT, mode 0600.
-    let file = match open_session_file(&path, config.mode) {
-        Ok(f) => f,
-        Err(_) => return publish_bytes(&[]),
+    let fd = match held_fd_for(&sp, &id) {
+        Some(fd) => fd,
+        None => {
+            // Open with O_RDWR | O_CREAT, mode 0600.
+            let Ok(file) = open_session_file(&path, config.mode) else {
+                return publish_bytes(&[]);
+            };
+            // Acquire exclusive lock (blocks until the lock is available).
+            if !lock_exclusive(file.as_raw_fd()) {
+                return publish_bytes(&[]);
+            }
+            // Hold the fd open with the lock for later write/destroy/abort.
+            let fd = file.into_raw_fd();
+            core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), fd);
+            *tls_ptr(&HELD_KEY) = Some((sp.clone(), id.clone()));
+            fd
+        }
     };
 
-    let fd = file.as_raw_fd();
-    // Acquire exclusive lock (blocks until the lock is available).
-    if !lock_exclusive(fd) {
-        return publish_bytes(&[]);
-    }
-
-    // Read the full content.
+    // Read the full content, leaving the descriptor owned by SESSION_FD.
+    let file = ManuallyDrop::new(fs::File::from_raw_fd(fd));
     let mut data = Vec::new();
-    if (&file).read_to_end(&mut data).is_err() {
+    let mut reader: &fs::File = &file;
+    if reader.seek(SeekFrom::Start(0)).is_err() || reader.read_to_end(&mut data).is_err() {
+        release_lock();
         return publish_bytes(&[]);
     }
 
     if read_and_close != 0 {
         // Read-and-close: release lock and close fd immediately.
-        drop(file);
-        // fd is closed by drop; flock is released on close.
-    } else {
-        // Hold the fd open with the lock for later write/destroy/abort.
-        // Convert the File into a raw fd we own (leak the File wrapper).
-        let raw_fd = file.into_raw_fd();
-        core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), raw_fd);
+        release_lock();
     }
 
     // Store the snapshot for session_reset/session_abort.
@@ -303,8 +329,7 @@ pub unsafe extern "C" fn elephc_web_session_write_bytes(
     };
     let data = input_bytes(data_ptr, data_len);
 
-    let fd = *core::ptr::addr_of!(SESSION_FD);
-    if fd >= 0 {
+    if let Some(fd) = held_fd_for(&sp, &id) {
         // Primary path (BUG-3): in-place write on the held fd/inode.
         let mut offset = 0usize;
         let mut ok = libc::ftruncate(fd, 0) == 0;
@@ -766,6 +791,91 @@ mod tests {
             elephc_web_session_read_bytes(id.as_ptr(), path.as_ptr(), 1);
             assert_eq!(elephc_web_session_last_read_ok(), 1);
             elephc_web_session_destroy(id.as_ptr(), path.as_ptr());
+        }
+    }
+
+    /// Verifies a second read of the held id returns its data instead of waiting on
+    /// this process's own lock, and that a write for another id (a regenerated one)
+    /// leaves the held record alone.
+    #[test]
+    fn held_descriptor_serves_only_its_own_id() {
+        let _g = lock();
+        unsafe {
+            elephc_web_session_reset();
+            let dir = std::env::temp_dir().join(format!(
+                "elephc_session_held_{}_{}",
+                std::process::id(),
+                read_random_u64()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let sp = std::ffi::CString::new(dir.to_string_lossy().into_owned()).unwrap();
+            let old = std::ffi::CString::new("heldold").unwrap();
+            let new = std::ffi::CString::new("heldnew").unwrap();
+            fs::write(dir.join("sess_heldold"), "v|i:1;").unwrap();
+
+            elephc_web_session_read(old.as_ptr(), sp.as_ptr(), 0);
+            elephc_web_session_read(old.as_ptr(), sp.as_ptr(), 0);
+            assert_eq!(elephc_web_session_last_read_ok(), 1);
+            assert_eq!((*tls_ptr(&SESSION_SNAPSHOT)).as_slice(), b"v|i:1;");
+
+            let data = std::ffi::CString::new("v|i:2;").unwrap();
+            assert_eq!(elephc_web_session_write(new.as_ptr(), sp.as_ptr(), data.as_ptr()), 1);
+            assert_eq!(*core::ptr::addr_of!(SESSION_FD), -1);
+            assert_eq!(fs::read_to_string(dir.join("sess_heldold")).unwrap(), "v|i:1;");
+            assert_eq!(fs::read_to_string(dir.join("sess_heldnew")).unwrap(), "v|i:2;");
+
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Verifies a record unlinked or replaced while held is still the one read and
+    /// written, as php does: the destroyed session is not created again and the
+    /// replacement keeps its content. The same id under another save path is another
+    /// record.
+    #[test]
+    fn held_descriptor_follows_the_key_not_the_file() {
+        let _g = lock();
+        unsafe {
+            elephc_web_session_reset();
+            let dir = std::env::temp_dir().join(format!(
+                "elephc_session_key_{}_{}",
+                std::process::id(),
+                read_random_u64()
+            ));
+            fs::create_dir_all(dir.join("other")).unwrap();
+            let sp = std::ffi::CString::new(dir.to_string_lossy().into_owned()).unwrap();
+            let other = std::ffi::CString::new(dir.join("other").to_string_lossy().into_owned())
+                .unwrap();
+            let id = std::ffi::CString::new("keyid").unwrap();
+            let file = dir.join("sess_keyid");
+            let data = std::ffi::CString::new("v|i:2;").unwrap();
+            let read = || {
+                elephc_web_session_read(id.as_ptr(), sp.as_ptr(), 0);
+                (*tls_ptr(&SESSION_SNAPSHOT)).clone()
+            };
+
+            fs::write(&file, "v|i:1;").unwrap();
+            read();
+            fs::remove_file(&file).unwrap();
+            assert_eq!(read(), b"v|i:1;");
+            assert_eq!(elephc_web_session_write(id.as_ptr(), sp.as_ptr(), data.as_ptr()), 1);
+            assert!(!file.exists(), "a destroyed record must stay destroyed");
+
+            fs::write(&file, "v|i:1;").unwrap();
+            read();
+            fs::remove_file(&file).unwrap();
+            fs::write(&file, "theirs|i:9;").unwrap();
+            assert_eq!(elephc_web_session_write(id.as_ptr(), sp.as_ptr(), data.as_ptr()), 1);
+            assert_eq!(fs::read_to_string(&file).unwrap(), "theirs|i:9;");
+
+            read();
+            elephc_web_session_read(id.as_ptr(), other.as_ptr(), 0);
+            assert_eq!((*tls_ptr(&SESSION_SNAPSHOT)).as_slice(), b"");
+            assert_eq!(fs::read_to_string(&file).unwrap(), "theirs|i:9;");
+
+            elephc_web_session_reset();
+            assert!((*tls_ptr(&HELD_KEY)).is_none());
+            let _ = fs::remove_dir_all(&dir);
         }
     }
 
