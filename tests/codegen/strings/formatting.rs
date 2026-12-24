@@ -1274,3 +1274,25 @@ fn test_builtins_keep_a_runtime_null_scalar_argument() {
     expected.push_str("bc|a");
     assert_eq!(compile_and_run(&source), expected);
 }
+
+/// `touch()` reads its two nullable fields itself, and `gmmktime()` resolves each boxed field on its
+/// own: two mixed arguments at once keep their values.
+#[test]
+fn test_builtins_with_two_nullable_scalars_take_mixed_values() {
+    let out = compile_and_run(
+        r#"<?php
+function v(int $i): mixed { $all = [null, 100, '200']; return $all[$i]; }
+$f = 'touched_probe.txt';
+foreach ([[0, 0], [1, 0], [1, 2], [2, 1], [1, 1]] as [$a, $b]) {
+    $m = v($argc - 1 + $a); $t = v($argc - 1 + $b);
+    clearstatcache();
+    try { touch($f, $m, $t); clearstatcache(); echo $m === null ? (filemtime($f) > 1000000 ? 'now' : 'old') : filemtime($f), ',', $t === null ? (fileatime($f) === filemtime($f) ? 'same' : 'diff') : fileatime($f), "\n"; }
+    catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+unlink($f);
+function k(mixed $a, mixed $b) { return gmmktime(5, $a, 0, 1, $b, 2020); }
+echo k($argc, 2), "\n";
+"#,
+    );
+    assert_eq!(out, "now,same\n100,same\n100,200\n200,100\n100,100\n1577941260\n");
+}

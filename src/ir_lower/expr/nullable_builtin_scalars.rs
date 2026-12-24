@@ -9,9 +9,9 @@
 //! - A builtin's codegen signature types a nullable scalar as the plain scalar, so converting a
 //!   null argument at binding time turned it into `0`, `0.0` or `false` (`substr($s, 1, $n)`
 //!   returned `""` for a null `$n`).
-//! - Such an argument is bound unconverted, then the call branches once on it: the null arm
-//!   passes a literal `null`, which every backend reads as the default, the other arm the
-//!   converted scalar. Backends never see a null-bearing operand.
+//! - Such an argument is bound unconverted and branched on once: a `mktime()` field resolves to
+//!   an `int` before the single call; any other builtin emits its call once per arm. Backends
+//!   never see a null-bearing operand. Arguments are evaluated once, before the branch.
 
 use super::*;
 use elephc_builtin_contract::TypeSpec;
@@ -96,17 +96,31 @@ pub(super) fn keep_runtime_nulls(
     refined
 }
 
-/// Lowers one registry builtin call, branching on each operand of a nullable scalar parameter
-/// that may be null at run time.
+/// Lowers one registry builtin call whose operands may be null at run time.
+///
+/// The `mktime()` family replaces a null field by the current one, a plain `int`, so each operand
+/// is resolved on its own into an `int` and the call is emitted once. Every other builtin with a
+/// nullable scalar parameter has at most one that its backend cannot read as a boxed null: the
+/// call is emitted twice, once with the null spelled for the backend.
 pub(super) fn lower_splitting_nulls(
     ctx: &mut LoweringContext<'_, '_>,
     def: &'static crate::builtins::registry::BuiltinDef,
-    operands: Vec<crate::ir::ValueId>,
+    mut operands: Vec<crate::ir::ValueId>,
     php_type: &PhpType,
     span: Span,
 ) -> LoweredBuiltinValue {
+    if is_mktime(def.name) {
+        for index in 1..operands.len() {
+            operands[index] = resolve_mktime_field(ctx, def, operands[index], index, span);
+        }
+        return lower_call(ctx, def, &operands, php_type, span);
+    }
     let split = operands.iter().enumerate().find_map(|(index, operand)| {
         let param = def.spec.params.get(index).filter(|param| !param.by_ref)?;
+        // `touch()` reads its tagged `?int` operands itself.
+        if def.name == "touch" {
+            return None;
+        }
         let target = nullable_scalar(def.name, index, &param.ty)?;
         let ty = ctx.builder.value_php_type(*operand);
         // A literal `null` most backends read themselves; these reject it.
@@ -117,11 +131,103 @@ pub(super) fn lower_splitting_nulls(
         return lower_call(ctx, def, &operands, php_type, span);
     };
     if literal_null {
-        let operands = null_operands(ctx, def, &operands, index, span);
-        return lower_splitting_nulls(ctx, def, operands, php_type, span);
+        let operands = null_operands(ctx, &operands, index, def.name, span);
+        return lower_call(ctx, def, &operands, php_type, span);
     }
     let value = operands[index];
     let value = LoweredValue { value, ir_type: ctx.builder.value_type(value) };
+    let result = branch_on_null(
+        ctx,
+        value,
+        php_type,
+        span,
+        |ctx| {
+            let call = null_operands(ctx, &operands, index, def.name, span);
+            let result = lower_call(ctx, def, &call, php_type, span);
+            LoweredValue { value: result.value, ir_type: ctx.builder.value_type(result.value) }
+        },
+        |ctx| {
+            let mut call = operands.clone();
+            call[index] = convert_non_null(ctx, value, &target, span).value;
+            let result = lower_call(ctx, def, &call, php_type, span);
+            LoweredValue { value: result.value, ir_type: ctx.builder.value_type(result.value) }
+        },
+    );
+    LoweredBuiltinValue { value: result.value }
+}
+
+/// Converts the non-null value of a nullable scalar argument to the scalar its parameter takes.
+/// This is the one place these arguments are converted.
+fn convert_non_null(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    target: &PhpType,
+    span: Span,
+) -> LoweredValue {
+    match target {
+        PhpType::Float => coerce_to_float_at_span(ctx, value, Some(span)),
+        PhpType::Bool => lower_truthy_bool(ctx, value, Some(span)),
+        _ => coerce_to_int_at_span(ctx, value, Some(span)),
+    }
+}
+
+/// Resolves one `mktime()` field into a plain `int`: the argument, or the current date field where
+/// it is null.
+fn resolve_mktime_field(
+    ctx: &mut LoweringContext<'_, '_>,
+    def: &'static crate::builtins::registry::BuiltinDef,
+    operand: crate::ir::ValueId,
+    index: usize,
+    span: Span,
+) -> crate::ir::ValueId {
+    let ty = ctx.builder.value_php_type(operand);
+    if ty == PhpType::Void {
+        return current_date_field(ctx, def.name, index, span).value;
+    }
+    if !may_be_runtime_null(&ty) {
+        return operand;
+    }
+    let value = LoweredValue { value: operand, ir_type: ctx.builder.value_type(operand) };
+    branch_on_null(
+        ctx,
+        value,
+        &PhpType::Int,
+        span,
+        |ctx| current_date_field(ctx, def.name, index, span),
+        |ctx| convert_non_null(ctx, value, &PhpType::Int, span),
+    )
+    .value
+}
+
+/// Reads the current value of one `mktime()` field, in UTC for `gmmktime()`.
+fn current_date_field(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    index: usize,
+    span: Span,
+) -> LoweredValue {
+    let format = ["G", "i", "s", "n", "j", "Y"][index];
+    let formatter = if name.contains("gmmktime") { "gmdate" } else { "date" };
+    let call = Expr::new(
+        ExprKind::FunctionCall {
+            name: crate::names::Name::unqualified(formatter),
+            args: vec![Expr::new(ExprKind::StringLiteral(format.to_string()), span)],
+        },
+        span,
+    );
+    let text = super::lower_expr(ctx, &call);
+    coerce_to_int_at_span(ctx, text, Some(span))
+}
+
+/// Branches on `value` being null, merging what each arm lowers into one `result_type` value.
+fn branch_on_null(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    result_type: &PhpType,
+    span: Span,
+    null_arm: impl FnOnce(&mut LoweringContext<'_, '_>) -> LoweredValue,
+    value_arm: impl FnOnce(&mut LoweringContext<'_, '_>) -> LoweredValue,
+) -> LoweredValue {
     let is_null = ctx.emit_value(
         Op::IsNull,
         vec![value.value],
@@ -130,7 +236,7 @@ pub(super) fn lower_splitting_nulls(
         Op::IsNull.default_effects(),
         Some(span),
     );
-    let temp_name = ctx.declare_owned_hidden_temp(php_type.clone());
+    let temp_name = ctx.declare_owned_hidden_temp(result_type.clone());
     let before = ctx.initialized_slots_snapshot();
     let null_block = ctx.builder.create_named_block("builtin_null.null", Vec::new());
     let value_block = ctx.builder.create_named_block("builtin_null.value", Vec::new());
@@ -145,64 +251,44 @@ pub(super) fn lower_splitting_nulls(
 
     ctx.builder.position_at_end(null_block);
     ctx.restore_initialized_slots(before.clone());
-    let null_call = null_operands(ctx, def, &operands, index, span);
-    let after_null = lower_arm(ctx, def, null_call, php_type, &temp_name, span);
+    let result = null_arm(ctx);
+    store_value_into_temp(ctx, &temp_name, result_type.clone(), result, span);
+    let after_null = ctx.initialized_slots_snapshot();
     branch_to(ctx, merge_block);
 
     ctx.builder.position_at_end(value_block);
     ctx.restore_initialized_slots(before.clone());
-    let converted = match target {
-        PhpType::Float => coerce_to_float_at_span(ctx, value, Some(span)),
-        PhpType::Bool => lower_truthy_bool(ctx, value, Some(span)),
-        _ => coerce_to_int_at_span(ctx, value, Some(span)),
-    };
-    let mut value_call = operands.clone();
-    value_call[index] = converted.value;
-    let after_value = lower_arm(ctx, def, value_call, php_type, &temp_name, span);
+    let result = value_arm(ctx);
+    store_value_into_temp(ctx, &temp_name, result_type.clone(), result, span);
+    let after_value = ctx.initialized_slots_snapshot();
     branch_to(ctx, merge_block);
 
     ctx.builder.position_at_end(merge_block);
     ctx.restore_initialized_slots(merge_initialized_slots_for_expr(
         &before, after_null, true, after_value, true,
     ));
-    let result = take_owned_temp(ctx, &temp_name, span);
-    LoweredBuiltinValue { value: result.value }
+    take_owned_temp(ctx, &temp_name, span)
 }
 
 /// Whether the backend of this builtin cannot take a null operand at `index` as such.
 fn needs_replacement(name: &str, index: usize, count: usize) -> bool {
     match name {
-        _ if is_mktime(name) => true,
         "umask" | "strtotime" | "localtime" | "fgets" | "fwrite" | "fputs" => index + 1 == count,
         _ => false,
     }
 }
 
-/// Builds the operand list meaning "operand `index` is null": the current date field for the
-/// `mktime()` family, the argument omitted where the backend only knows that spelling, and a
-/// literal `null` everywhere else.
+/// Builds the operand list meaning "operand `index` is null": the argument omitted where the
+/// backend only knows that spelling, and a literal `null` everywhere else.
 fn null_operands(
     ctx: &mut LoweringContext<'_, '_>,
-    def: &'static crate::builtins::registry::BuiltinDef,
     operands: &[crate::ir::ValueId],
     index: usize,
+    name: &str,
     span: Span,
 ) -> Vec<crate::ir::ValueId> {
     let mut call = operands.to_vec();
-    if is_mktime(def.name) {
-        let format = ["G", "i", "s", "n", "j", "Y"][index];
-        let formatter = if def.name.contains("gmmktime") { "gmdate" } else { "date" };
-        let format = Expr::new(ExprKind::StringLiteral(format.to_string()), span);
-        let call_expr = Expr::new(
-            ExprKind::FunctionCall {
-                name: crate::names::Name::unqualified(formatter),
-                args: vec![format],
-            },
-            span,
-        );
-        let text = super::lower_expr(ctx, &call_expr);
-        call[index] = coerce_to_int_at_span(ctx, text, Some(span)).value;
-    } else if needs_replacement(def.name, index, operands.len()) {
+    if needs_replacement(name, index, operands.len()) {
         call.truncate(index);
     } else {
         call[index] = ctx
@@ -217,22 +303,6 @@ fn null_operands(
             .value;
     }
     call
-}
-
-/// Lowers one arm of the branch with its operand list, stores its result in the merge temporary
-/// and returns the slots initialized at its end.
-fn lower_arm(
-    ctx: &mut LoweringContext<'_, '_>,
-    def: &'static crate::builtins::registry::BuiltinDef,
-    arm: Vec<crate::ir::ValueId>,
-    php_type: &PhpType,
-    temp_name: &str,
-    span: Span,
-) -> HashSet<crate::ir::LocalSlotId> {
-    let result = lower_splitting_nulls(ctx, def, arm, php_type, span);
-    let result = LoweredValue { value: result.value, ir_type: ctx.builder.value_type(result.value) };
-    store_value_into_temp(ctx, temp_name, php_type.clone(), result, span);
-    ctx.initialized_slots_snapshot()
 }
 
 /// Runs the builtin's own lowering hook.
