@@ -378,6 +378,7 @@ fn module_throws(module: &Module) -> bool {
                     matches!(
                         inst.op,
                         Op::ThrowException | Op::ThrowError | Op::ThrowErrorValue | Op::ThrowTypeError
+                            | Op::ThrowUnhandledMatch
                     )
                 })
         })

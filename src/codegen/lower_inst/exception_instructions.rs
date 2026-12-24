@@ -64,6 +64,18 @@ pub(super) fn lower_throw_error_value(ctx: &mut FunctionContext<'_>, inst: &Inst
     exceptions::emit_error_value(ctx, message)
 }
 
+/// Words the message of an unmatched subject with the compiled helper, then throws
+/// `UnhandledMatchError` from this statement.
+pub(super) fn lower_throw_unhandled_match(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    let subject = expect_operand(inst, 0)?;
+    let arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    ctx.load_value_to_reg(subject, arg)?;
+    let helper = crate::names::function_symbol(crate::unhandled_match_prelude::UNHANDLED_MATCH_MESSAGE);
+    abi::emit_call_label(ctx.emitter, &helper);
+    exceptions::emit_unhandled_match_error_from_string_result(ctx);
+    Ok(())
+}
+
 /// Pushes an EIR exception handler and branches to the handler block after `longjmp`.
 pub(super) fn lower_try_push_handler(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     let token = expect_i64(inst)?;

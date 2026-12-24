@@ -6756,3 +6756,29 @@ fn test_web_include_list_activates_the_listed_file_per_request() {
         assert_eq!(raw_response_body(&response), "0:loaded:body\n", "{response}");
     }
 }
+
+/// A request value that no `match` arm accepts answers as php does, caught or not, and the
+/// same worker serves the next request.
+#[test]
+fn test_web_unmatched_match_throws_and_the_worker_keeps_serving() {
+    let dir = make_test_dir("web_unhandled_match");
+    let source = r#"<?php
+$k = $_GET['k'] ?? 'a';
+$pick = fn() => match ($k) { 'a' => 'A', 'b' => 'B' };
+if (isset($_GET['bare'])) { echo $pick(); }
+else { try { echo $pick(); } catch (\Throwable $e) { http_response_code(500); echo get_class($e), ': ', $e->getMessage(); } }
+"#;
+    let bin = compile_web(&dir, source, "app");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&bin, &addr, "1");
+    for _ in 0..3 {
+        let caught = http_get(&addr, "/?k=z");
+        assert!(caught.starts_with("HTTP/1.1 500"), "{caught}");
+        assert_eq!(raw_response_body(&caught), "UnhandledMatchError: Unhandled match case 'z'", "{caught}");
+        let uncaught = http_get(&addr, "/?k=z&bare=1");
+        assert!(uncaught.starts_with("HTTP/1.1 500"), "{uncaught}");
+        let next = http_get(&addr, "/?k=b");
+        assert!(next.starts_with("HTTP/1.1 200"), "{next}");
+        assert_eq!(raw_response_body(&next), "B", "{next}");
+    }
+}
