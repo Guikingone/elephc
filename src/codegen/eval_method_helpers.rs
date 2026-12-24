@@ -1506,8 +1506,8 @@ fn emit_aarch64_builtin_throwable_method_bodies(
             abi::emit_call_label(emitter, "__rt_mixed_box_raw");                // the box adopts the construction reference, no extra retain
             abi::emit_jump(emitter, done_label);
             emitter.label(&stored_label);
-            abi::emit_load_int_immediate(emitter, "x0", 4);
-            abi::emit_load_int_immediate(emitter, "x2", 0);
+            emitter.instruction("mov x0, x1");                                  // the slot holds a boxed cell
+            abi::emit_call_label(emitter, "__rt_mixed_unbox");                  // x0 = tag, x1/x2 = the frame list
         } else {
             let (string_label, string_len) = data.add_string(b"");
             abi::emit_symbol_address(emitter, "x1", &string_label);
@@ -1633,8 +1633,9 @@ fn emit_x86_64_builtin_throwable_method_bodies(
             abi::emit_call_label(emitter, "__rt_mixed_box_raw");                // the box adopts the construction reference, no extra retain
             abi::emit_jump(emitter, done_label);
             emitter.label(&stored_label);
-            abi::emit_load_int_immediate(emitter, "rsi", 0);
-            abi::emit_load_int_immediate(emitter, "rax", 4);
+            emitter.instruction("mov rax, rdi");                                // the slot holds a boxed cell
+            abi::emit_call_label(emitter, "__rt_mixed_unbox");                  // rax = tag, rdi/rdx = the frame list
+            emitter.instruction("mov rsi, rdx");                                // move the high word where the boxer reads it
         } else {
             let (string_label, string_len) = data.add_string(b"");
             abi::emit_symbol_address(emitter, "rdi", &string_label);

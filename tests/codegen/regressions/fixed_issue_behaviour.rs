@@ -561,3 +561,42 @@ echo implode(",", array_keys($d)), "|", count($d), "\n";
     );
     assert_eq!(out, "-3,-2,-1\n1,2,3\n-5,-4|2\n");
 }
+
+/// A trace written through `ReflectionProperty` and a trace recorded at `new` read the same way:
+/// by `getTrace()`, the array cast and `unserialize()`. Symfony's `ClassNotFoundError` writes it.
+#[test]
+fn test_throwable_trace_slot_reads_the_same_after_a_reflection_write() {
+    let source = r#"<?php
+function show($t): string { return is_array($t) ? json_encode(array_map('get_debug_type', $t)) : get_debug_type($t); }
+function boot(): void { throw new Error('a'); }
+try { boot(); } catch (Error $e) {
+    $r = new ReflectionProperty(Error::class, 'trace');
+    echo show($r->getValue($e)), show($e->getTrace()), show(((array) $e)["\0Error\0trace"]), "\n";
+    $r->setValue($e, [['function' => 'f'], ['function' => 'g']]);
+    echo show($r->getValue($e)), show($e->getTrace()), show(((array) $e)["\0Error\0trace"]), "\n";
+    echo show(unserialize(serialize($e))->getTrace()), show(get_mangled_object_vars($e)["\0Error\0trace"]), "\n";
+}
+"#;
+    assert_eq!(compile_and_run(source), "[\"array\"][\"array\"][\"array\"]\n[\"array\",\"array\"][\"array\",\"array\"][\"array\",\"array\"]\n[\"array\",\"array\"][\"array\",\"array\"]\n");
+}
+
+/// An `Error` elephc raises itself (a missing class, a modulo by zero, a method on null)
+/// records the frames php records.
+#[test]
+fn test_runtime_raised_errors_record_their_frames() {
+    let source = r#"<?php
+function newdyn(string $n) { new $n(); }
+function newstatic() { new Nope\Missing(); }
+function div(int $a) { return 1 % $a; }
+function meth(?object $o) { $o->go(); }
+function run(Closure $c) {
+    try { $c(); } catch (Error $e) { echo get_class($e), ' ', count($e->getTrace()), ' ', $e->getLine(), "\n"; }
+}
+$x = $argc > 0 ? 'Nope' : 'stdClass';
+run(fn() => newdyn($x));
+run(fn() => newstatic());
+run(fn() => div($argc - 1));
+run(fn() => meth($argc > 5 ? new stdClass : null));
+"#;
+    assert_eq!(compile_and_run(source), "Error 3 2\nError 3 3\nDivisionByZeroError 3 4\nError 3 5\n");
+}
