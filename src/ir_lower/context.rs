@@ -2298,6 +2298,18 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             return PhpType::Mixed;
         }
         let key = (self.loop_storage_scope.clone(), name.to_string());
+        // A variable that becomes a reference array element is a boxed cell later on, so it is
+        // one from its first store: widening it at the promotion left the calls already lowered
+        // passing the box's address as a raw scalar cell.
+        if self.array_referenced_locals.contains(name)
+            && !self.builder.function().params.iter().any(|param| param.name == name)
+            && matches!(
+                php_type.codegen_repr(),
+                PhpType::Bool | PhpType::Int | PhpType::Float | PhpType::Str
+            )
+        {
+            return PhpType::Mixed;
+        }
         if let Some(required) = self.by_ref_local_storage_types.get(&key) {
             return required.clone();
         }

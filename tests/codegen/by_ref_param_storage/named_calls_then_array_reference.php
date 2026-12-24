@@ -1,0 +1,4 @@
+<?php
+class Reg { static function compute(callable $cb, $item, bool &$save, ?Closure $set = null, ?int $beta = null) { if ($save) { $save = false; if ($set) $set($item); } return $cb($item, $save); } }
+$cb = function ($i, bool &$s) { $s = !$s; return "$i"; }; $s = true; echo Reg::compute($cb, 'a', $s), json_encode($s); $s = false; echo Reg::compute($cb, 'b', $s), json_encode($s), "\n";
+class M { public bool $flag = true; public int $c = 0; function go($cb) { return Reg::compute($cb, 'm', $this->flag); } static function st($i, bool &$s) { $s = true; return 'st'; } } $m = new M; echo $m->go(['M', 'st']), json_encode($m->flag), $m->go('M::st'), json_encode($m->flag), $m->go(M::st(...)), json_encode($m->flag), "\n"; $s = true; echo call_user_func_array(['Reg', 'compute'], [$cb, 'z', &$s]), json_encode($s), "\n";

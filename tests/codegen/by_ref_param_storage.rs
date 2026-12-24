@@ -58,14 +58,74 @@ fixture!(
     test_narrowed_by_ref_bool_reaches_func_args, "func_args_after_narrowing"
 );
 fixture!(
-    /// Verifies a by-ref parameter detached by `unset` can be rebound and hold any type.
-    test_detached_by_ref_parameter_takes_new_storage, "detached"
+    /// Verifies a local passed by reference early and bound into an array later stays one cell.
+    test_named_calls_then_array_reference, "named_calls_then_array_reference"
+);
+fixture!(
+    /// Verifies a by-ref bool parameter handed to an unknown callee taking `&$x`.
+    test_by_ref_parameter_to_untyped_reference_callee, "untyped_reference_callee"
 );
 fixture!(
     /// Verifies a by-ref object parameter forwarded to an unknown callee taking the class.
     test_by_ref_object_parameter_forwarded, "object_parameter_forwarded"
 );
 fixture!(
-    /// Verifies a by-ref bool parameter handed to an unknown callee taking `&$x`.
-    test_by_ref_parameter_to_untyped_reference_callee, "untyped_reference_callee"
+    /// Verifies raw by-ref calls made before an array literal element takes the local's reference.
+    test_reference_promotion_after_calls_arr, "promotion_arr"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before `$r = &$s` takes the local's reference.
+    test_reference_promotion_after_calls_ref, "promotion_ref"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before `$a[] = &$s` takes the local's reference.
+    test_reference_promotion_after_calls_push, "promotion_push"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before a `use (&$s)` capture takes the local's reference.
+    test_reference_promotion_after_calls_use, "promotion_use"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before a by-reference foreach takes the local's reference.
+    test_reference_promotion_after_calls_each, "promotion_each"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before `global` takes the local's reference.
+    test_reference_promotion_after_calls_glob, "promotion_glob"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before `static` takes the local's reference.
+    test_reference_promotion_after_calls_stat, "promotion_stat"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before an unknown callee takes the local's reference.
+    test_reference_promotion_after_calls_unk, "promotion_unk"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before an array element bound later in a loop takes the local's reference.
+    test_reference_promotion_after_calls_loop, "promotion_loop"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before a main-scope array element takes the local's reference.
+    test_reference_promotion_after_calls_mainarr, "promotion_mainarr"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before `$r = &$s` later in a loop takes the local's reference.
+    test_reference_promotion_after_calls_lref, "promotion_lref"
+);
+fixture!(
+    /// Verifies raw by-ref calls made before a capture later in a loop takes the local's reference.
+    test_reference_promotion_after_calls_luse, "promotion_luse"
+);
+fixture!(
+    /// Verifies a by-ref parameter detached by `unset` can be rebound and hold any type.
+    test_detached_by_ref_parameter_takes_new_storage, "detached"
+);
+fixture!(
+    /// Verifies `$o->p = &$s` after raw by-ref calls shares one cell.
+    test_reference_promotion_after_calls_property, "property_bind"
+);
+fixture!(
+    /// Verifies the property bind sitting later in a loop.
+    test_reference_promotion_after_calls_property_loop, "property_bind_loop"
 );
