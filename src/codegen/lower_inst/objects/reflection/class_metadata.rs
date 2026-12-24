@@ -314,7 +314,7 @@ pub(super) fn reflection_class_metadata_for_name(
         return Ok(ReflectionOwnerMetadata {
             rendered_to_string: None,
             reflected_name: Some(trait_name.to_string()),
-            doc_comment: None,
+            doc_comment: ctx.module.doc_comments.classlike(trait_name),
             attr_names: Vec::new(),
             attr_args: Vec::new(),
             interface_names: Vec::new(),

@@ -45,6 +45,7 @@ pub(in crate::ir_lower) use eval_demand::EvalDemand;
 /// runtime and can reach anything, including through an `include`.
 pub(crate) use runtime_features::eval_literal_call_requires_bridge;
 mod declaration_metadata;
+mod doc_comments;
 mod runtime_bindings;
 mod function_declarations;
 mod class_methods;
