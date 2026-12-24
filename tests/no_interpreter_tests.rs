@@ -3971,3 +3971,51 @@ class Base {}
     );
     assert_eq!(out, "load Child\nload Base\nhi\n");
 }
+
+/// The autoload fixture of the startup tests: a project class (compiled as a root) extends the
+/// library parent, and names the library child only inside a method. The child is referenced,
+/// the parent is compiled with the project class, and no loader is registered at startup.
+const EAGER_CHILD_FILES: &[(&str, &str)] = &[
+    ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/","Lib\\":"vendor/lib/"}}}"#),
+    ("autoload.php", r#"<?php
+spl_autoload_register(function (string $c): void {
+    echo "<$c>";
+    [$root, $name] = explode('\\', $c);
+    require __DIR__ . ($root === 'App' ? '/src/' : '/vendor/lib/') . $name . '.php';
+});
+"#),
+    ("vendor/lib/Stub.php", "<?php\nnamespace Lib;\nclass Stub { }\n"),
+    ("vendor/lib/Link.php", "<?php\nnamespace Lib;\nclass Link extends Stub { public function hi(): string { return 'link'; } }\n"),
+    ("src/Uses.php", "<?php\nnamespace App;\nclass Uses extends \\Lib\\Stub { public function make(): object { return new \\Lib\\Link(); } }\n"),
+];
+
+/// A class declared at startup has its parent declared first, never asked of a loader: none is
+/// registered yet, and the program died with `Class "Lib\Stub" not found` before its first line.
+#[test]
+fn test_a_startup_declared_child_does_not_ask_loaders_for_its_parent() {
+    let mut files = EAGER_CHILD_FILES.to_vec();
+    files.push(("main.php", "<?php\necho \"start\\n\";\nrequire __DIR__ . '/autoload.php';\necho \"done\\n\";\n"));
+    let out = run_files("a_startup_declared_child_does_not_ask_loaders", &files);
+    assert_eq!(out, "start\ndone\n");
+}
+
+/// A preload that compiles a child before its parent declares both, without any loader.
+#[test]
+fn test_a_preload_declares_a_child_compiled_before_its_parent() {
+    let dir = make_test_dir("a_preload_declares_a_child_compiled_before_its_parent");
+    let preload_script = "<?php\nopcache_compile_file(__DIR__ . '/vendor/lib/Link.php');\nopcache_compile_file(__DIR__ . '/vendor/lib/Stub.php');\n";
+    let main = r#"<?php
+echo "start\n";
+var_dump(class_exists('Lib\\Link', false), class_exists('Lib\\Stub', false));
+require __DIR__ . '/autoload.php';
+echo (new Lib\Link())->hi(), "\n";
+"#;
+    for (path, body) in EAGER_CHILD_FILES.iter().copied().chain([("pre.php", preload_script), ("main.php", main)]) {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    let preload = format!("opcache.preload={}", dir.join("pre.php").display());
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert_eq!(text(&run(&dir).stdout), "start\nbool(true)\nbool(true)\nlink\n");
+}

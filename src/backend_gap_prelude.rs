@@ -789,6 +789,19 @@ function setproctitle(string $title): bool { return __elephc_cli_set_process_tit
 /// Reachability group every backend-gap helper is recorded under.
 pub const BACKEND_GAP_GROUP: &str = "backend_gap";
 
+/// Whether the program names the autoload functions that make a class miss recoverable. Such a
+/// program guards the first use of a class, and `crate::autoload` leaves every class it compiles
+/// for it undeclared until that use, as php does.
+pub(crate) fn program_guards_class_use(usage: &crate::ast_usage::Usage) -> bool {
+    // With the interpreter linked only a registration can queue a loader.
+    let calls: &[&str] = if crate::no_interpreter::is_enabled() {
+        &["spl_autoload_register", "spl_autoload_unregister", "spl_autoload_functions", "spl_autoload_call"]
+    } else {
+        &["spl_autoload_register"]
+    };
+    calls.iter().any(|name| usage.references(name))
+}
+
 pub fn inject_if_used(
     program: Program,
     inventory: &mut crate::optimize::reachability::PreludeInventory,
@@ -845,18 +858,14 @@ pub fn inject_if_used(
     if usage.references("array_search") {
         sources.push(ARRAY_SEARCH_MIXED_SRC);
     }
-    if crate::no_interpreter::is_enabled()
-        && ["spl_autoload_register", "spl_autoload_unregister", "spl_autoload_functions", "spl_autoload_call"]
-            .iter()
-            .any(|name| usage.references(name))
-    {
-        sources.push(AUTOLOAD_CHAIN_SRC);
+    if program_guards_class_use(&usage) {
         needs_class_guard = true;
-        needs_autoload_lookup = true;
-    } else if !crate::no_interpreter::is_enabled() && usage.references("spl_autoload_register") {
         // A build that links the interpreter has no compiled chain: the guard asks the
         // interpreter's queue (`spl_autoload_call`).
-        needs_class_guard = true;
+        if crate::no_interpreter::is_enabled() {
+            sources.push(AUTOLOAD_CHAIN_SRC);
+            needs_autoload_lookup = true;
+        }
     }
     if usage.references("cli_set_process_title") || usage.references("setproctitle") {
         sources.push(CLI_SET_PROCESS_TITLE_SRC);
