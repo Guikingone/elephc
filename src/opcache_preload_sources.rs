@@ -1402,6 +1402,47 @@ fn collect_include_exprs(expr: &Expr, span: Span, out: &mut Program) {
     }
 }
 
+/// Returns the directories of generated code a preload script stands for: its own, and that of
+/// every preload script it requires, followed transitively.
+///
+/// A required file is itself a preload script when it declares nothing and requires files, as
+/// Symfony's `App_KernelProdContainer.preload.php` does when an application's own script at the
+/// project root requires it: the dumped container beside it is generated code, not the project's.
+pub fn preload_script_directories(script: &Path, defines: &HashSet<String>) -> Vec<PathBuf> {
+    let mut directories = Vec::new();
+    let mut seen = HashSet::default();
+    let mut pending = vec![script.to_path_buf()];
+    while let Some(script) = pending.pop() {
+        let Ok(script) = crate::source::canonical(&script) else {
+            continue;
+        };
+        if !seen.insert(script.clone()) {
+            continue;
+        }
+        let Some(program) = parse_physical_file(&script, defines) else {
+            continue;
+        };
+        if seen.len() > 1
+            && (!declared_names(&program).is_empty() || include_statements(&program).is_empty())
+        {
+            continue;
+        }
+        if let Some(directory) = script.parent() {
+            directories.push(directory.to_path_buf());
+        }
+        for include in include_statements(&program) {
+            if let StmtKind::Include { path, .. } = &include.kind {
+                if let Some(target) = fold_literal_path(path).map(PathBuf::from) {
+                    if target.is_absolute() {
+                        pending.push(target);
+                    }
+                }
+            }
+        }
+    }
+    directories
+}
+
 /// Resolves the `opcache.preload` directive to a path.
 ///
 /// A relative directive is resolved against the entry file's directory: php resolves a relative
