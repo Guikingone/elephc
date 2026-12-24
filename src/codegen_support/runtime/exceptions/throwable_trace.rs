@@ -12,11 +12,9 @@
 //!   it creates its first context. A zero slot or a null answer (no interpreter frame live) falls
 //!   back to `__rt_throwable_native_trace`, which walks the compiled activation chain the same way
 //!   `debug_backtrace()` does. A Throwable created in compiled code used to keep `[]`.
-//! - The callback hands back an OWNED boxed Mixed array. The helper keeps an owned reference to
-//!   the array payload, releases the box, releases whatever the slot held before (the empty array
-//!   a class-declared default stores, or nothing in a zeroed compact payload), and then stores the
-//!   array. `__rt_object_free_deep` releases it with the object, since the slot is declared
-//!   `array`.
+//! - The slot is a Mixed property and always holds a boxed cell, as a `ReflectionProperty` write
+//!   leaves it. The callback's owned box is stored as it is; the compiled frames' array is boxed.
+//!   Whatever the slot held before is released first.
 //! - Input is the object pointer in `x0`/`rax`; every caller-saved register is clobbered.
 
 use crate::codegen_support::abi;
@@ -142,7 +140,7 @@ fn emit_throwable_native_trace_x86_64(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // return to the capture helper
 }
 
-/// ARM64 body. Frame: `[sp]` object, `[sp+8]` returned box, `[sp+16]` array payload.
+/// ARM64 body. Frame: `[sp]` object, `[sp+8]` returned box, `[sp+16]` box to publish.
 fn emit_throwable_capture_trace_aarch64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: throwable_capture_trace ---");
@@ -163,21 +161,22 @@ fn emit_throwable_capture_trace_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cmp x0, #5");                                          // an associative array is accepted as well
     emitter.instruction("b.ne __rt_throwable_capture_trace_release_box");       // anything else is dropped
     emitter.label("__rt_throwable_capture_trace_store");
-    emitter.instruction("str x1, [sp, #16]");                                   // keep the array payload
-    emitter.instruction("mov x0, x1");                                          // the slot takes its own reference to the array
-    emitter.instruction("bl __rt_incref");                                      // retain the array for the Throwable
-    emitter.instruction("ldr x0, [sp, #8]");                                    // reload the returned box
-    emitter.instruction("bl __rt_decref_mixed");                                // release the box; the array survives on the slot's reference
+    emitter.instruction("ldr x10, [sp, #8]");                                   // the slot takes the returned box itself
+    emitter.instruction("str x10, [sp, #16]");                                  // keep it for publication
     emitter.label("__rt_throwable_capture_trace_publish");
     emitter.instruction("ldr x9, [sp, #0]");                                    // reload the Throwable
     emitter.instruction(&format!("ldr x0, [x9, #{}]", TRACE_OFFSET));            // load whatever the trace slot held before
     emitter.instruction("bl __rt_decref_any");                                  // release it (a declared empty array, or nothing)
     emitter.instruction("ldr x9, [sp, #0]");                                    // reload the Throwable
-    emitter.instruction("ldr x10, [sp, #16]");                                  // reload the retained array payload
+    emitter.instruction("ldr x10, [sp, #16]");                                  // reload the boxed frame list
     emitter.instruction(&format!("str x10, [x9, #{}]", TRACE_OFFSET));           // publish the frames as the Throwable's trace
     emitter.instruction("b __rt_throwable_capture_trace_done");                 // finish
     emitter.label("__rt_throwable_capture_trace_native");
     emitter.instruction("bl __rt_throwable_native_trace");                      // x0 = owned array of the compiled frames
+    emitter.instruction("mov x1, x0");                                          // the box adopts the array
+    emitter.instruction("mov x0, #4");                                          // runtime tag 4: an indexed array
+    emitter.instruction("mov x2, #0");                                          // arrays have no high payload word
+    emitter.instruction("bl __rt_mixed_box_raw");                               // the slot is a Mixed property: store a boxed cell
     emitter.instruction("str x0, [sp, #16]");                                   // the slot takes this sole reference
     emitter.instruction("b __rt_throwable_capture_trace_publish");              // replace the declared empty trace
     emitter.label("__rt_throwable_capture_trace_release_box");
@@ -189,7 +188,7 @@ fn emit_throwable_capture_trace_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // return to the allocating site
 }
 
-/// x86_64 body. Frame: `[rbp-8]` object, `[rbp-16]` returned box, `[rbp-24]` array payload.
+/// x86_64 body. Frame: `[rbp-8]` object, `[rbp-16]` returned box, `[rbp-24]` box to publish.
 fn emit_throwable_capture_trace_x86_64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: throwable_capture_trace ---");
@@ -213,21 +212,22 @@ fn emit_throwable_capture_trace_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp rax, 5");                                          // an associative array is accepted as well
     emitter.instruction("jne __rt_throwable_capture_trace_release_box");        // anything else is dropped
     emitter.label("__rt_throwable_capture_trace_store");
-    emitter.instruction("mov QWORD PTR [rbp - 24], rdi");                       // keep the array payload
-    emitter.instruction("mov rax, rdi");                                        // the slot takes its own reference to the array
-    emitter.instruction("call __rt_incref");                                    // retain the array for the Throwable
-    emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // reload the returned box
-    emitter.instruction("call __rt_decref_mixed");                              // release the box; the array survives on the slot's reference
+    emitter.instruction("mov r11, QWORD PTR [rbp - 16]");                       // the slot takes the returned box itself
+    emitter.instruction("mov QWORD PTR [rbp - 24], r11");                       // keep it for publication
     emitter.label("__rt_throwable_capture_trace_publish");
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the Throwable
     emitter.instruction(&format!("mov rax, QWORD PTR [r10 + {}]", TRACE_OFFSET)); // load whatever the trace slot held before
     emitter.instruction("call __rt_decref_any");                                // release it (a declared empty array, or nothing)
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the Throwable
-    emitter.instruction("mov r11, QWORD PTR [rbp - 24]");                       // reload the retained array payload
+    emitter.instruction("mov r11, QWORD PTR [rbp - 24]");                       // reload the boxed frame list
     emitter.instruction(&format!("mov QWORD PTR [r10 + {}], r11", TRACE_OFFSET)); // publish the frames as the Throwable's trace
     emitter.instruction("jmp __rt_throwable_capture_trace_done");               // finish
     emitter.label("__rt_throwable_capture_trace_native");
     emitter.instruction("call __rt_throwable_native_trace");                    // rax = owned array of the compiled frames
+    emitter.instruction("mov rdi, rax");                                        // the box adopts the array
+    emitter.instruction("mov rsi, 0");                                          // arrays have no high payload word
+    emitter.instruction("mov rax, 4");                                          // runtime tag 4: an indexed array
+    emitter.instruction("call __rt_mixed_box_raw");                             // the slot is a Mixed property: store a boxed cell
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // the slot takes this sole reference
     emitter.instruction("jmp __rt_throwable_capture_trace_publish");            // replace the declared empty trace
     emitter.label("__rt_throwable_capture_trace_release_box");

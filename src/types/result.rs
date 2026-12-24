@@ -365,6 +365,9 @@ pub struct CheckResult {
     pub buffer_read_sites: HashSet<Span>,
     /// Call/`new` sites with an argument whose scalar-parameter binding can raise `TypeError`.
     pub binding_type_error_sites: HashSet<Span>,
+    /// Operators whose operand types the checker could not prove free of a `TypeError` or a
+    /// warning; see `Checker::operand_throw_sites`. Only the optimizer reads it.
+    pub operand_throw_sites: HashSet<Span>,
     /// See `Checker::scalar_guard_arg_sites`: arguments whose parameter binding, and returned
     /// expressions whose declared scalar return, can throw `TypeError` at run time, kept
     /// observable by the post-typecheck optimizer.

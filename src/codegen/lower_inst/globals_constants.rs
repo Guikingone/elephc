@@ -660,13 +660,26 @@ fn mixed_box_payload_type(source_ty: PhpType, raw_source_ty: PhpType) -> PhpType
     }
 }
 
+/// Returns the type of the value a slot's reference cell physically holds.
+///
+/// A by-reference parameter's cell is the caller's, laid out as the ABI signature says. That can
+/// differ from the type the body reads it as: an object parameter is a boxed cell read as the
+/// class, and a marker that advertised a raw object made the callee read the box as the object.
+fn ref_cell_payload_type(ctx: &FunctionContext<'_>, slot: LocalSlotId) -> Result<PhpType> {
+    let parameter = ctx.function.params.get(slot.as_raw() as usize).filter(|param| param.by_ref);
+    match parameter {
+        Some(param) if !param.variadic => Ok(param.php_type.codegen_repr()),
+        _ => Ok(ctx.local_php_type(slot)?.codegen_repr()),
+    }
+}
+
 /// Lowers an invoker-only by-reference argument marker for descriptor calls.
 pub(super) fn lower_invoker_ref_arg(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     if let Some(Immediate::GlobalName(data)) = inst.immediate {
         return lower_global_array_ref_marker(ctx, inst, data);
     }
     let slot = expect_local_slot(inst)?;
-    let source_ty = ctx.local_php_type(slot)?.codegen_repr();
+    let source_ty = ref_cell_payload_type(ctx, slot)?;
     let ref_cell_reg = abi::secondary_scratch_reg(ctx.emitter);
     let marker_tag_reg = abi::tertiary_scratch_reg(ctx.emitter);
     let source_tag_reg = abi::symbol_scratch_reg(ctx.emitter);
@@ -695,7 +708,7 @@ pub(super) fn lower_array_local_ref_cell(
     inst: &Instruction,
 ) -> Result<()> {
     let slot = expect_local_slot(inst)?;
-    let source_ty = ctx.local_php_type(slot)?.codegen_repr();
+    let source_ty = ref_cell_payload_type(ctx, slot)?;
     let ref_cell_reg = abi::secondary_scratch_reg(ctx.emitter);
     ctx.materialize_local_storage_address(slot, ref_cell_reg)?;
     abi::emit_reg_move(ctx.emitter, abi::int_result_reg(ctx.emitter), ref_cell_reg);

@@ -813,6 +813,23 @@ impl Checker {
                 stores.entry(name).or_default().extend(values);
             }
         }
+        // A raw scalar parameter handed to a callee chosen at run time needs a boxed cell: the
+        // callee may take it as an untyped `&$x` and store any type into the caller's variable.
+        let mut handed_to_unknown: Vec<&str> = Vec::new();
+        crate::parser::ast::visit::walk_nodes(body, &mut |node| {
+            let crate::parser::ast::visit::Node::Expr(expr) = node else {
+                return;
+            };
+            let (ExprKind::ClosureCall { args, .. } | ExprKind::ExprCall { args, .. }) = &expr.kind
+            else {
+                return;
+            };
+            for arg in args {
+                if let ExprKind::Variable(passed) = &arg.kind {
+                    handed_to_unknown.push(passed.as_str());
+                }
+            }
+        });
         // A `array &$p` parameter's callers may hand it a HASH (`function f(array $params)` fed a
         // `['id' => 1]` route-parameter map hands it on). The indexed-only builtins below rebuild
         // or drop entries by POSITION and renumber integer keys, so over hash storage they read
@@ -904,7 +921,14 @@ impl Checker {
                 && positional_receivers.contains(&name);
             let captures_into_scalar =
                 declared_is_raw_scalar(&declared) && regex_outputs.contains(&name);
-            if widens || promotes_to_hash || positional_on_array || captures_into_scalar {
+            // Not `?int`: its two-word cell has no write-back from a boxed one yet (elephc-x2qi).
+            let escapes_to_unknown = matches!(
+                declared,
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+            ) && handed_to_unknown.contains(&name);
+            if widens || promotes_to_hash || positional_on_array || captures_into_scalar
+                || escapes_to_unknown
+            {
                 widened.push((scope.to_string(), name.to_string()));
             }
         }

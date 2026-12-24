@@ -485,6 +485,7 @@ mod tests {
             declared_static_properties: HashSet::default(),
             boxed_static_declared_types: HashMap::default(),
             boxed_property_declared_types: HashMap::default(),
+            widened_property_declarations: HashMap::default(),
             final_static_properties: HashSet::default(),
             method_decls: Vec::new(),
             methods,

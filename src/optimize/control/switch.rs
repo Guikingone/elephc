@@ -59,7 +59,11 @@ pub(crate) fn prune_switch_stmt(
     let cases = normalize_switch_cases(drop_shadowed_switch_patterns(normalize_switch_cases(cases)));
     let default = normalize_optional_block(default);
 
-    if cases.iter().all(|(_, body)| body.is_empty()) && default.is_none() {
+    // Case expressions that do something, and comparisons that may run user code, stay even
+    // with nothing to do after them.
+    let compares = crate::optimize::binding_decisions::is_scalar_guard_site(subject.span)
+        || cases.iter().flat_map(|(patterns, _)| patterns).any(expr_is_observable);
+    if !compares && cases.iter().all(|(_, body)| body.is_empty()) && default.is_none() {
         return expr_to_effect_stmt(subject);
     }
 

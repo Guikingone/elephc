@@ -509,6 +509,8 @@ fn emit_static_exception_at(
             len,
         );
     }
+    let result_reg = abi::int_result_reg(ctx.emitter);
+    super::objects::throwable_new::emit_throwable_trace_capture(ctx, result_reg);
     abi::emit_store_reg_to_symbol(ctx.emitter, abi::int_result_reg(ctx.emitter), "_exc_value", 0);
     // This is an inline PHP-frame guard, so the runtime entry needs an ordinary call.
     // On x86_64 its prologue relies on the return address for SysV stack alignment.
@@ -772,6 +774,8 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 None => emit_throwable_file_and_code(ctx),
             }
             abi::emit_release_temporary_stack(ctx.emitter, 16);
+            // php records the frames of an Error it raises itself, as of a `new`.
+            crate::codegen::lower_inst::emit_throwable_trace_capture(ctx, "x0");
             abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
             abi::emit_call_label(ctx.emitter, "__rt_throw_current");
         }
@@ -808,6 +812,8 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 None => emit_throwable_file_and_code(ctx),
             }
             abi::emit_release_temporary_stack(ctx.emitter, 16);
+            // php records the frames of an Error it raises itself, as of a `new`.
+            crate::codegen::lower_inst::emit_throwable_trace_capture(ctx, "rax");
             abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
             abi::emit_call_label(ctx.emitter, "__rt_throw_current");
         }

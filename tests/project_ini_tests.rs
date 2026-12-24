@@ -141,6 +141,25 @@ fn ini_entries_of_the_project_manifest_act_like_ini_flags() {
     assert_eq!(from_manifest, from_flags, "an [ini] entry is exactly one --ini flag");
 }
 
+/// A relative `opcache.preload` of the manifest is read from the manifest's directory, so the
+/// project builds from another directory.
+#[test]
+fn a_relative_preload_of_the_manifest_resolves_from_the_manifest_directory() {
+    let root = make_test_dir("project_ini_preload");
+    let elsewhere = make_test_dir("project_ini_preload_elsewhere");
+    fs::create_dir_all(root.join("config")).unwrap();
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::write(
+        root.join("elephc.toml"),
+        "[ini]\nopcache.enable_cli = true\n\"opcache.preload\" = \"config/preload.php\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("config/preload.php"), "<?php\nfunction preloaded(): string { return 'yes'; }\n").unwrap();
+    let source = root.join("bin/main.php");
+    fs::write(&source, "<?php\necho preloaded(), \"\\n\";\n").unwrap();
+    assert_eq!(compile_and_run(&elsewhere, &source, &[]), "yes\n");
+}
+
 /// The merged list is checked again after `[ini]` entries are prepended: a manifest
 /// `memory_limit` below PHP's startup floor is refused, reported, and leaves the default.
 #[test]

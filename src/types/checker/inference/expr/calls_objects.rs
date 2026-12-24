@@ -134,6 +134,7 @@ impl Checker {
             }
             ExprKind::BitNot(inner) => {
                 let ty = self.infer_type(inner, env)?;
+                self.note_unary_throw_site(expr, true, inner, &ty);
                 if let Some(class) = crate::types::object_operators::operator_class(&ty)
                     .or_else(|| crate::types::object_operators::cast_class_with_classes(&ty, &self.classes)) {
                     if class.operators.is_some_and(|ops| ops.bit_not.is_some()) {

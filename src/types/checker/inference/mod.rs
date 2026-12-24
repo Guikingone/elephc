@@ -12,6 +12,7 @@ pub(in crate::types::checker) mod expr;
 pub(super) use expr::{ConditionalFlow, FlowSnapshot};
 /// Inference for operators: binary ops, instanceof, closures, pipe, and expr calls.
 mod objects;
+mod operand_throws;
 #[cfg(test)]
 pub(crate) use objects::INTERFACE_IMPLEMENTATION_SIG_COPIES;
 /// Inference for objects: property access, method calls, constructors, and class constants.

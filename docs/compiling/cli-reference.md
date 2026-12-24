@@ -1026,8 +1026,10 @@ These fail the compile, with a message naming the file:
 - a file the project search refuses, such as a symlinked `elephc.toml`.
 
 A `--ini` on the command line wins over the file for the same directive. String
-values are passed through unchanged, so a relative path means what it means
-with `--ini`. `examples/project-ini` is a program compiled this way; it prints
+values are passed through unchanged, with one exception: a relative
+`opcache.preload` in the file names a script from the directory of
+`elephc.toml`, so the project builds from anywhere. A relative `--ini` value is
+read as before. `examples/project-ini` is a program compiled this way; it prints
 what PHP prints with the same values given as `-d` flags.
 
 The same file lists the capabilities every build of the project carries, in the

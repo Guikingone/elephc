@@ -4388,6 +4388,138 @@ fn no_interpreter_include_list_rejects_unusable_entries() {
     assert!(format!("{}{}", text(&refused.stdout), text(&refused.stderr)).contains("incldue"));
 }
 
+/// Listed files include one another as a container cache does: a loader that returns early on
+/// `class_exists` or `include_once`s its siblings, requires by `__DIR__` and by a computed path,
+/// two loaders sharing a third file, and a class whose parent is a listed sibling.
+#[test]
+fn no_interpreter_include_list_accepts_listed_files_that_include_one_another() {
+    let dir = make_test_dir("list_nested");
+    fs::create_dir_all(dir.join("cache/sub")).unwrap();
+    let files = [
+        (
+            "cache/dev.php",
+            "<?php\nif (class_exists(\\N\\C::class, false)) {\n    return 'again';\n} elseif (!include __DIR__ . '/sub/C.php') {\n    return 'missing';\n}\nrequire_once __DIR__ . '/sub/Helper.php';\ninclude_once __DIR__ . '/sub/Base.php';\ninclude_once __DIR__ . '/sub/Child.php';\nreturn (new \\N\\C())->get() . (new Helper())->get() . (new Child())->both();\n",
+        ),
+        (
+            "cache/test.php",
+            "<?php\nrequire __DIR__ . '/sub/Helper.php';\n$name = 'Base';\nrequire __DIR__ . '/sub/' . $name . '.php';\nreturn (new Helper())->get() . (new Base())->name();\n",
+        ),
+        ("cache/sub/C.php", "<?php\nnamespace N;\n\nclass C\n{\n    public function get(): string { return 'got'; }\n}\n"),
+        ("cache/sub/Helper.php", "<?php\nclass Helper\n{\n    public function get(): string { return 'help'; }\n}\n"),
+        ("cache/sub/Base.php", "<?php\nclass Base\n{\n    public function name(): string { return static::class; }\n}\n"),
+        ("cache/sub/Child.php", "<?php\nclass Child extends Base\n{\n    public function both(): string { return parent::name() . get_parent_class($this); }\n}\n"),
+    ];
+    for (name, source) in files {
+        fs::write(dir.join(name), source).unwrap();
+    }
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nfunction seen(): void { var_dump(class_exists('N\\\\C', false), class_exists('Helper', false), class_exists('Base', false), class_exists('Child', false)); }\nforeach (array_slice($argv, 1) as $n) {\n    seen();\n    var_dump(require __DIR__ . '/cache/' . $n . '.php');\n    seen();\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    for envs in [&["dev", "dev"][..], &["test"][..]] {
+        let ours = Command::new(dir.join("main")).args(envs).current_dir(&dir).output().unwrap();
+        let php = Command::new("php")
+            .args(["-n", "-d", "display_errors=stderr"])
+            .arg(dir.join("main.php"))
+            .args(envs)
+            .current_dir(&dir)
+            .output()
+            .expect("php must be installed to pin the reference behaviour");
+        assert_eq!(text(&ours.stdout), text(&php.stdout), "{envs:?}: {}", text(&ours.stderr));
+    }
+}
+
+/// A method family split between a `[build] include` file and the ordinary closure is widened as
+/// one: a class that counts its arguments, in either half, widens its parent and siblings of the
+/// other half, so surplus arguments reach it and the build accepts the overrides.
+#[test]
+fn no_interpreter_include_list_shares_argument_introspection_with_the_closure() {
+    let dir = make_test_dir("list_func_args");
+    fs::create_dir_all(dir.join("listed")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nclass Base { public function push($a) { return \"base:$a\"; } public function pull($a) { return \"base:$a\"; } }\nclass Near extends Base { public function push($a) { return \"near:$a\"; } public function pull($a) { return 'near:' . implode(',', func_get_args()); } }\nfunction run(Base $b): void { echo $b->push(1, 2, 3), ' ', $b->pull(4, 5), \"\\n\"; }\n$name = 'Far';\nrequire __DIR__ . '/listed/' . $name . '.php';\nrun(new Base());\nrun(new Near());\nrun(new Far());\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("listed/Far.php"),
+        "<?php\nclass Far extends Base { public function push($a) { return \"far:$a:\" . func_num_args() . ':' . implode(',', func_get_args()); } public function pull($a) { return \"far:$a\"; } }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"listed\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    let ours = Command::new(dir.join("main")).current_dir(&dir).output().unwrap();
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    assert_eq!(text(&ours.stdout), text(&php.stdout), "{}", text(&ours.stderr));
+}
+
+/// A `config/preload.php` that requires the generated preload under `if (file_exists(…))`, as
+/// Symfony's does: the guard is decided at build time, the generated script is followed like a
+/// preload script, and a file it shares with the program is declared once. A missing generated
+/// script runs the other arm, or preloads nothing.
+#[test]
+fn no_interpreter_preload_wrapper_follows_the_generated_preload_behind_file_exists() {
+    let dir = make_test_dir("preload_wrapper");
+    for sub in ["config", "var/cache/prod/C", "vendor/composer"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    let generated = "var/cache/prod/App.preload.php";
+    let files = [
+        (
+            "config/preload.php",
+            "<?php\nif (file_exists(dirname(__DIR__) . '/var/cache/prod/App.preload.php')) {\n    require dirname(__DIR__) . '/var/cache/prod/App.preload.php';\n} else {\n    require dirname(__DIR__) . '/fallback.php';\n}\n",
+        ),
+        (
+            generated,
+            "<?php\nif (in_array(PHP_SAPI, ['nothing'], true)) {\n    return;\n}\nrequire dirname(__DIR__, 3) . '/vendor/autoload.php';\nrequire __DIR__ . '/C/Service.php';\n$classes = [];\n$classes[] = 'Composer\\Autoload\\ClassLoader';\n",
+        ),
+        (
+            "vendor/autoload.php",
+            "<?php\nrequire_once __DIR__ . '/composer/ClassLoader.php';\nreturn new \\Composer\\Autoload\\ClassLoader();\n",
+        ),
+        (
+            "vendor/composer/ClassLoader.php",
+            "<?php\nnamespace Composer\\Autoload;\nclass ClassLoader { public function name(): string { return 'loader'; } }\n",
+        ),
+        ("var/cache/prod/C/Service.php", "<?php\nclass Service { public function name(): string { return 'service'; } }\n"),
+        ("fallback.php", "<?php\nclass Fallback {}\n"),
+        (
+            "main.php",
+            "<?php\n$loader = require __DIR__ . '/vendor/autoload.php';\necho $loader->name(), \"\\n\";\nvar_dump(class_exists('Service'), class_exists('Fallback'));\n",
+        ),
+        (
+            "elephc.toml",
+            "[ini]\n\"opcache.enable_cli\" = true\n\"opcache.preload\" = \"config/preload.php\"\n",
+        ),
+    ];
+    for (name, source) in files {
+        fs::write(dir.join(name), source).unwrap();
+    }
+    for present in [true, false] {
+        if !present {
+            fs::remove_file(dir.join(generated)).unwrap();
+        }
+        compile_ok(&dir, &[]);
+        let ours = Command::new(dir.join("main")).current_dir(&dir).output().unwrap();
+        let php = Command::new("php")
+            .args(["-n", "-d", "display_errors=stderr", "-d", "opcache.enable_cli=1", "-d"])
+            .arg(format!("opcache.preload={}", dir.join("config/preload.php").display()))
+            .arg(dir.join("main.php"))
+            .current_dir(&dir)
+            .output()
+            .expect("php must be installed to pin the reference behaviour");
+        assert_eq!(text(&ours.stdout), text(&php.stdout), "generated preload present: {present}: {}", text(&ours.stderr));
+    }
+}
+
 /// An absent and an empty list leave the generated assembly byte-identical.
 #[test]
 fn no_interpreter_empty_include_list_changes_no_assembly() {

@@ -14,8 +14,9 @@
 //!   an `[ini]` table, sets nothing, and a lone `.php` file still needs no manifest.
 //! - EACH ENTRY IS EXACTLY ONE `--ini KEY=VALUE`: the same key rules, the value passed
 //!   verbatim, the same consumers (OPcache, mbstring startup settings, core defaults). Only the
-//!   spelling changes, so nothing downstream knows or cares where a value came from — a
-//!   relative path, for instance, is read exactly as it would be from `--ini`.
+//!   spelling changes, so nothing downstream knows or cares where a value came from. The one
+//!   exception is a relative `opcache.preload`: written in the manifest, it names a file from
+//!   the manifest's directory, wherever the compile command runs.
 //! - THE COMMAND LINE WINS. Its `--ini` entries come after these, and every consumer reads the
 //!   LAST value of a repeated key.
 //! - A dotted key is a nested table in TOML, so `opcache.enable_cli = true` inside `[ini]`
@@ -55,7 +56,23 @@ pub(crate) fn project_ini_overrides(source: &Path) -> Result<Vec<(String, String
     };
     let text = std::fs::read_to_string(&project.manifest)
         .map_err(|error| format!("cannot read {}: {error}", project.manifest.display()))?;
-    ini_entries(&text).map_err(|message| format!("{}: {message}", project.manifest.display()))
+    let mut entries =
+        ini_entries(&text).map_err(|message| format!("{}: {message}", project.manifest.display()))?;
+    anchor_preload(&mut entries, project.manifest.parent().unwrap_or(Path::new(".")))?;
+    Ok(entries)
+}
+
+/// Makes a relative `opcache.preload` of the manifest absolute from the manifest's directory.
+fn anchor_preload(entries: &mut [(String, String)], directory: &Path) -> Result<(), String> {
+    let directory = if directory.as_os_str().is_empty() { Path::new(".") } else { directory };
+    for (key, value) in entries {
+        if key.eq_ignore_ascii_case("opcache.preload") && !value.trim().is_empty() {
+            let path = std::path::absolute(directory.join(value.trim()))
+                .map_err(|error| format!("cannot resolve opcache.preload `{value}`: {error}"))?;
+            *value = path.to_string_lossy().into_owned();
+        }
+    }
+    Ok(())
 }
 
 /// Parses the `[ini]` table of one manifest's text into `--ini` pairs.

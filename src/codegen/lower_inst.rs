@@ -68,7 +68,7 @@ mod offset_unset;
 mod closure_binding;
 mod iterators;
 pub(in crate::codegen) mod objects;
-pub(in crate::codegen) use objects::{constructor_forwards_parent, CONSTRUCTOR_FORWARD_FACT_LIMIT};
+pub(in crate::codegen) use objects::{constructor_forwards_parent, emit_throwable_trace_capture, CONSTRUCTOR_FORWARD_FACT_LIMIT};
 #[cfg(test)]
 pub(crate) use objects::MIXED_READ_SEARCHES;
 #[cfg(test)]

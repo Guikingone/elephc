@@ -11,12 +11,13 @@ use super::*;
 
 /// Returns whether an untyped fixed slot can carry the post-`unset()` marker.
 ///
-/// Type checking widens only reachable untyped slots to boxed `Mixed`. Packed fields and
-/// reference-cell slots keep their distinct layouts and must never be interpreted this way.
+/// Type checking widens only reachable untyped slots to boxed `Mixed`. Packed fields keep their
+/// distinct layout and must never be interpreted this way. A reference-cell slot keeps the marker
+/// in cell[0], where `unset()` publishes it in a fresh cell; every reader of the marker picks the
+/// address by `slot.is_reference`.
 pub(super) fn slot_supports_untyped_unset_marker(slot: &PropertySlot) -> bool {
     !slot.is_declared
         && !slot.is_packed
-        && !slot.is_reference
         && slot.php_type.codegen_repr() == PhpType::Mixed
 }
 

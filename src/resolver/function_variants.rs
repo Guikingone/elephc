@@ -257,6 +257,12 @@ pub(crate) fn with_exclusive_files<T>(files: HashSet<PathBuf>, resolve: impl FnO
     result
 }
 
+/// Whether the resolution under way is of files declared alternatives of one another. Their
+/// loaders include one another by path, so a file reached by several of them declares once.
+pub(super) fn resolving_exclusive_files() -> bool {
+    EXCLUSIVE_FILES.with(|cell| !cell.borrow().is_empty())
+}
+
 /// Whether every declaration of a name comes from a different file of the exclusive set.
 fn from_distinct_exclusive_files(occurrences: &[FunctionOccurrence]) -> bool {
     EXCLUSIVE_FILES.with(|cell| {

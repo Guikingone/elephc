@@ -52,8 +52,9 @@ fn binary_op_may_throw(op: &BinOp, right: &Expr) -> bool {
     }
 }
 
-/// Ordering runs an object's `__toString` against a string, and that method may throw. A numeric,
-/// boolean or null operand rules the pair out, as do two literals.
+/// Ordering runs an object's `__toString` against a string, or an internal comparator between two
+/// objects, and either may throw. A numeric, boolean or null operand rules the pair out, as do two
+/// literals.
 fn ordering_may_call_to_string(left: &Expr, op: &BinOp, right: &Expr) -> bool {
     let never_text = |expr: &Expr| matches!(expr.kind, ExprKind::IntLiteral(_)
         | ExprKind::FloatLiteral(_) | ExprKind::BoolLiteral(_) | ExprKind::Null);
@@ -433,13 +434,21 @@ pub(super) fn expr_effect(expr: &Expr) -> Effect {
         }
         ExprKind::Negate(inner) | ExprKind::BitNot(inner) => {
             let effect = expr_effect(inner);
-            if internal_object_operators_available() && !literal_scalar_operand(inner) {
+            if super::binding_decisions::is_scalar_guard_site(expr.span)
+                || internal_object_operators_available() && !literal_scalar_operand(inner)
+            {
                 effect.with_may_throw()
             } else { effect }
         }
         ExprKind::Not(inner)
         | ExprKind::Cast { target: CastType::Bool | CastType::Array, expr: inner } => condition_effect(inner),
         ExprKind::Cast { target: CastType::String, expr: inner } => string_cast_effect(inner),
+        // An object converted to a number warns, and an error handler may throw from it.
+        ExprKind::Cast { target: CastType::Int | CastType::Float, expr: inner }
+            if super::binding_decisions::is_scalar_guard_site(expr.span) =>
+        {
+            expr_effect(inner).with_side_effects().with_may_throw().with_writes_globals()
+        }
         ExprKind::ErrorSuppress(inner)
         | ExprKind::Cast { expr: inner, .. }
         | ExprKind::PtrCast { expr: inner, .. } => expr_effect(inner),
@@ -458,12 +467,17 @@ pub(super) fn expr_effect(expr: &Expr) -> Effect {
             .with_may_throw(),
         ExprKind::BinaryOp { left, op, right } => {
             let operands = expr_effect(left).combine(expr_effect(right));
-            if matches!(op, BinOp::Eq | BinOp::NotEq)
+            if matches!(op, BinOp::Concat) && super::binding_decisions::is_scalar_guard_site(expr.span) {
+                // `__toString` can print, write globals or throw; an array warns.
+                operands.with_side_effects().with_may_throw().with_writes_globals()
+            } else if matches!(op, BinOp::Eq | BinOp::NotEq)
                 && (!literal_scalar_operand(left) || !literal_scalar_operand(right))
             {
                 // Object-to-number warnings can call a handler that mutates globals or throws.
                 operands.with_side_effects().with_may_throw().with_writes_globals()
             } else if binary_op_may_throw(op, right)
+                // The checker could not prove the operand types safe (`TypeError`, warning).
+                || super::binding_decisions::is_scalar_guard_site(expr.span)
                 || ordering_may_call_to_string(left, op, right)
                 || (internal_object_operators_available() && internal_arithmetic_candidate(left, op, right))
                 || (matches!(op, BinOp::And | BinOp::Or | BinOp::Xor)
@@ -507,7 +521,8 @@ pub(super) fn expr_effect(expr: &Expr) -> Effect {
         | ExprKind::PostDecrement(name) => {
             // A declared `int` local refuses an overflowed step (the checker records it).
             let effect = typed_local_store_effect(expr, Effect::PURE.with_side_effects());
-            if is_reference_volatile(name) {
+            // An array or an object refuses the step with a `TypeError`.
+            if is_reference_volatile(name) || super::binding_decisions::is_scalar_guard_site(expr.span) {
                 effect.with_may_throw().with_writes_globals()
             } else { effect }
         }
