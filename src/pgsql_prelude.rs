@@ -34,7 +34,7 @@ pub(crate) fn usage_flags(program: &[Stmt]) -> (bool, bool) {
         )
     };
     let reflects_module = usage.literals.contains("pgsql")
-        && (["get_extension_funcs"]
+        && (["extension_loaded", "get_extension_funcs", "phpversion"]
             .iter()
             .any(|n| usage.functions.contains(*n))
             || usage.classes.contains("reflectionextension"));

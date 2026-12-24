@@ -118,8 +118,8 @@ fn with_pdo_reports_pdo_extension_loaded() {
     );
 }
 
-/// Verifies a program that uses nothing of PDO still reports it, since elephc's own bridge serves it
-/// with no outside package, while curl, which needs a managed package, stays unloaded.
+/// Verifies the same program compiled WITHOUT `--with-pdo` (and not using PDO) reports the
+/// PDO extension as not loaded, confirming reporting tracks the actual link set.
 #[test]
 fn without_pdo_reports_pdo_extension_not_loaded() {
     let dir = make_test_dir("ext_no_pdo");
@@ -131,8 +131,8 @@ fn without_pdo_reports_pdo_extension_not_loaded() {
     let bin = compile_with_flags(&dir, src, "app", &[]);
     let out = run_binary(&bin);
     assert_eq!(
-        out, "bool(true)\nbool(true)\nbool(true)\nbool(false)\n",
-        "without pdo usage: PDO loaded (both APIs), json loaded, undeclared curl not loaded"
+        out, "bool(false)\nbool(false)\nbool(true)\nbool(false)\n",
+        "without pdo: PDO not loaded (both APIs), json loaded, curl not loaded"
     );
 }
 
@@ -152,8 +152,8 @@ fn hash_usage_reports_hash_extension_loaded() {
     assert_eq!(
         out,
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
-         bool(true)\nbool(true)\nbool(true)\n",
-        "using hash(): hash loaded (both APIs), PDO loaded"
+         bool(true)\nbool(true)\nbool(false)\n",
+        "using hash(): hash loaded (both APIs), PDO not loaded"
     );
 }
 
@@ -218,14 +218,14 @@ fn with_bcmath_reports_extension_loaded() {
     assert_eq!(run_binary(&bin), "yes");
 }
 
-/// Verifies a program that names no `ftp_*` function still reports ftp: its bridge needs no outside
-/// package, so the module is one the program could use.
+/// Verifies a bridge-free program does not report ftp merely because its names are known,
+/// even when it reads the predefined `FTP_*` constants.
 #[test]
 fn unused_ftp_reports_extension_not_loaded() {
     let dir = make_test_dir("ext_no_ftp");
     let src = "<?php echo FTP_BINARY, '|', extension_loaded('ftp') ? 'yes' : 'no';";
     let bin = compile_with_flags(&dir, src, "app", &[]);
-    assert_eq!(run_binary(&bin), "2|yes");
+    assert_eq!(run_binary(&bin), "2|no");
 }
 
 /// Verifies naming an `ftp_*` function auto-links the bridge and exposes its extension name.
@@ -248,14 +248,15 @@ fn with_ftp_reports_extension_loaded() {
     assert_eq!(run_binary(&bin), "yes");
 }
 
-/// Verifies a program that names no `readline*` function still reports readline, served by a bridge
-/// that needs no outside package.
+/// Verifies a bridge-free program does not report readline merely because its constant is
+/// predefined. The name is built from two literals: the bare literal `'readline'` names
+/// the `readline()` function, which links the bridge.
 #[test]
 fn unused_readline_reports_extension_not_loaded() {
     let dir = make_test_dir("ext_no_readline");
     let src = "<?php echo READLINE_LIB, '|', extension_loaded('read' . 'line') ? 'yes' : 'no';";
     let bin = compile_with_flags(&dir, src, "app", &[]);
-    assert_eq!(run_binary(&bin), "readline|yes");
+    assert_eq!(run_binary(&bin), "readline|no");
 }
 
 /// Verifies naming a `readline*` function auto-links the bridge and exposes its extension
@@ -280,8 +281,10 @@ fn with_readline_reports_extension_loaded() {
     assert_eq!(run_binary(&bin), "yes");
 }
 
-/// Verifies a PDO program reports PDO from its injected surface, and mysqli, which needs no outside
-/// package either.
+/// Verifies a program that auto-detects PDO usage (no `--with-pdo`) reports the PDO
+/// extension from the injected PHP surface — and does NOT report mysqli, even though
+/// both surfaces link the same `elephc_pdo` archive. Guards the surface-based
+/// reporting split: the linked archive alone must not imply any PHP extension.
 #[test]
 fn pdo_usage_still_reports_pdo_without_mysqli() {
     let dir = make_test_dir("ext_pdo_not_mysqli");
@@ -291,13 +294,14 @@ fn pdo_usage_still_reports_pdo_without_mysqli() {
     let bin = compile_with_flags(&dir, src, "app", &[]);
     let out = run_binary(&bin);
     assert_eq!(
-        out, "bool(true)\nbool(true)\n",
-        "PDO usage: PDO loaded from the injected surface, mysqli loaded too"
+        out, "bool(true)\nbool(false)\n",
+        "PDO usage: PDO loaded from the injected surface, mysqli not loaded"
     );
 }
 
-/// Verifies a mysqli-only program reports mysqli and PDO, both served without an outside package, and
-/// never mysqlnd.
+/// Verifies a mysqli-only program reports mysqli — and not PDO — even though both
+/// surfaces link the same `elephc_pdo` archive: reporting tracks the injected PHP
+/// surface, not the staticlib.
 #[test]
 fn mysqli_usage_reports_mysqli_not_pdo() {
     let dir = make_test_dir("ext_mysqli_not_pdo");
@@ -308,8 +312,8 @@ fn mysqli_usage_reports_mysqli_not_pdo() {
     let bin = compile_with_flags(&dir, src, "app", &[]);
     let out = run_binary(&bin);
     assert_eq!(
-        out, "bool(true)\nbool(true)\nbool(false)\n",
-        "mysqli usage: mysqli loaded, PDO loaded, mysqlnd never reported"
+        out, "bool(true)\nbool(false)\nbool(false)\n",
+        "mysqli usage: mysqli loaded, PDO not loaded, mysqlnd never reported"
     );
 }
 
@@ -326,8 +330,8 @@ fn with_mysqli_force_injects_without_static_new() {
     let out = run_binary(&bin);
     assert_eq!(
         out,
-        "bool(true)\nbool(true)\nbool(true)\nbool(false)\n",
-        "--with-mysqli: mysqli class + extension present, PDO class absent"
+        "bool(true)\nbool(true)\nbool(false)\nbool(false)\n",
+        "--with-mysqli: mysqli class + extension present, PDO absent"
     );
 }
 
@@ -429,9 +433,10 @@ fn extension_name_matching_is_case_insensitive() {
     );
 }
 
-/// Verifies a program that uses nothing reports core modules and those elephc's bridges serve alone
-/// (PDO, hash), and not the ones that need a managed package the project does not declare (openssl,
-/// curl).
+/// Verifies a bridge-free CLI program reports its built-in json/session/hash modules while
+/// leaving bridge-backed extensions (PDO/openssl/curl) unloaded. `hash` is always built into php
+/// (`php -n` reports it) and elephc reports it too; the other three are a documented divergence:
+/// php's static build has them, elephc reports them only when this program links their bridge.
 #[test]
 fn bridge_free_program_reports_only_core_extensions() {
     let dir = make_test_dir("ext_core_only");
@@ -446,8 +451,8 @@ fn bridge_free_program_reports_only_core_extensions() {
     let out = run_binary(&bin);
     assert_eq!(
         out,
-        "bool(true)\nbool(true)\nbool(true)\nbool(true)\nbool(false)\nbool(false)\n",
-        "json/session/PDO/hash loaded; modules needing an outside package are not"
+        "bool(true)\nbool(true)\nbool(false)\nbool(true)\nbool(false)\nbool(false)\n",
+        "CLI core json/session/hash loaded; no bridge extensions reported"
     );
 }
 
@@ -549,8 +554,8 @@ const DYNAMIC_LINKED_BRIDGE_PROBE: &str = "<?php \
             echo $x, '=', extension_loaded($x) ? 'T' : 'F', ' '; \
         }";
 
-/// Verifies the dynamic path answers like the literal one without `--with-pdo`: PDO is loaded and
-/// curl, whose package is not declared, is not.
+/// Verifies the dynamic path consults the per-compilation linked-bridge set, not just the
+/// core list: without `--with-pdo`, PDO is not loaded.
 ///
 /// One compile per test: the `--with-pdo` half links the whole PDO archive, and the two
 /// compiles together ran past nextest's per-test budget on the macOS runners.
@@ -560,8 +565,8 @@ fn dynamic_argument_reports_unlinked_pdo() {
     let bin = compile_with_flags(&without, DYNAMIC_LINKED_BRIDGE_PROBE, "app", &[]);
     assert_eq!(
         run_binary(&bin),
-        "json=T curl=F PDO=T pcre=T ",
-        "dynamic loop without --with-pdo: PDO served by its bridge"
+        "json=T curl=F PDO=F pcre=T ",
+        "dynamic loop without --with-pdo: PDO not linked"
     );
 }
 
@@ -632,8 +637,8 @@ fn get_loaded_extensions_dynamic_flag_tracks_linked_bridges() {
     let bin = compile_with_flags(&without, src, "app", &[]);
     assert_eq!(
         run_binary(&bin),
-        "TFT",
-        "without --with-pdo the regular list still has PDO; the Zend list has Zend OPcache only"
+        "FFT",
+        "without --with-pdo neither list mentions PDO; the Zend list still has Zend OPcache"
     );
 
     let with = make_test_dir("ext_dyn_flag_pdo");
@@ -641,7 +646,7 @@ fn get_loaded_extensions_dynamic_flag_tracks_linked_bridges() {
     assert_eq!(
         run_binary(&bin),
         "TFT",
-        "with --with-pdo the regular list keeps PDO while the Zend list is unaffected"
+        "with --with-pdo the regular list gains PDO while the Zend list is unaffected"
     );
 }
 

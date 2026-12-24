@@ -17,11 +17,19 @@ pub(crate) fn is_host_function(name: &str) -> bool {
 /// Collects exact class, function and callable references before prelude injection.
 pub fn program_uses_surface(program: &[Stmt]) -> bool {
     let usage = crate::prelude_prune::usage::collect(program);
-    usage
-        .functions
-        .iter()
-        .chain(&usage.callable_slot_literals)
-        .any(|name| is_host_function(name))
+    let probes_extension = usage.functions.contains("extension_loaded")
+        && usage.literals.iter().any(|literal| {
+            matches!(
+                literal.to_ascii_lowercase().as_str(),
+                "sysvmsg" | "sysvsem" | "sysvshm"
+            )
+        });
+    probes_extension
+        || usage
+            .functions
+            .iter()
+            .chain(&usage.callable_slot_literals)
+            .any(|name| is_host_function(name))
         || usage.classes.iter().any(|name| {
             matches!(
                 name.as_str(),

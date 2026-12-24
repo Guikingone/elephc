@@ -255,35 +255,21 @@ impl PhpModule {
                 | Self::Date
                 | Self::Exif
                 | Self::Fileinfo
-                | Self::Filter
-                | Self::Ftp
                 | Self::Gmp
-                | Self::Hash
                 | Self::Iconv
-                | Self::Intl
                 | Self::Json
                 | Self::Mbstring
                 | Self::Pcntl
                 | Self::Pcre
                 | Self::Pdo
-                | Self::Mysqli
-                | Self::Pgsql
                 | Self::Random
-                | Self::Readline
                 | Self::Reflection
                 | Self::Session
-                | Self::Simplexml
-                | Self::Sodium
                 | Self::Spl
-                | Self::Sysvmsg
-                | Self::Sysvsem
-                | Self::Sysvshm
-                | Self::Tidy
                 | Self::Tokenizer
                 | Self::Xml
                 | Self::Xmlwriter
                 | Self::ZendOpcache
-                | Self::Zip
         )
     }
 }

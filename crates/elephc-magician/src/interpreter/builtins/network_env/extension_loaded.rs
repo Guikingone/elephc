@@ -52,18 +52,6 @@ fn core_loaded_extensions() -> &'static [&'static str] {
                 if name.eq_ignore_ascii_case("xml") || name.eq_ignore_ascii_case("xmlwriter") {
                     continue;
                 }
-                // Eval reaches these through the functions the host registered (a managed package
-                // or a bridge the program linked), which the surface and bridge probes below
-                // read. `hash` and `filter` are not listed: eval implements them itself.
-                if [
-                    "ftp", "intl", "mysqli", "pgsql", "readline", "simplexml", "sodium", "sysvmsg",
-                    "sysvsem", "sysvshm", "tidy", "zip",
-                ]
-                .iter()
-                .any(|hosted| name.eq_ignore_ascii_case(hosted))
-                {
-                    continue;
-                }
                 let implemented = module.is_engine_surface()
                     || elephc_builtin_contract::module_php_functions(module).all(|contract| {
                         // A name-resolver rewrite (`date_create`, `cal_days_in_month`, …) reaches
@@ -251,14 +239,13 @@ mod curl_extension_tests {
         assert_eq!(eval_extension_is_loaded("Curl"), cfg!(feature = "curl"));
     }
 
-    /// Extensions eval can only reach through the host report `false` without it, while `hash`,
-    /// which eval implements itself, is loaded as it is in the compiled half of a program.
+    /// The pre-existing bridge-backed extensions must still report `false` unconditionally
+    /// — `curl` is a deliberate, singular exception, not a template for widening this list.
     #[test]
     fn other_bridge_backed_extensions_still_report_false() {
         assert!(!eval_extension_is_loaded("PDO"));
+        assert!(!eval_extension_is_loaded("hash"));
         assert!(!eval_extension_is_loaded("openssl"));
-        assert!(eval_extension_is_loaded("hash"));
-        assert!(eval_extension_is_loaded("filter"));
     }
 
     /// No extension whose php-src function surface elephc declares only PARTLY may be reported.

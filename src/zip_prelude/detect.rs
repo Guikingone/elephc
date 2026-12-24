@@ -89,6 +89,7 @@ fn name_lookup_refs_zip(name: &Name, args: &[Expr]) -> bool {
             | "interface_exists"
             | "trait_exists"
             | "function_exists"
+            | "extension_loaded"
     ) {
         return false;
     }
@@ -680,6 +681,7 @@ mod tests {
             "<?php namespace App; use ReflectionFunction as Ref; new Ref('zip_read');",
             "<?php new ReflectionParameter(parameter: 'ZipArchive', function: 'zip_close');",
             "<?php var_dump(class_exists('ZipArchive'));",
+            "<?php var_dump(extension_loaded('zip'));",
             "<?php var_dump(function_exists('zip_open'));",
             r"<?php fopen('zip://archive.zip#entry', 'rb');",
             r"<?php file_get_contents('zip://archive.zip#entry');",
@@ -705,8 +707,6 @@ mod tests {
             "<?php namespace App; class ReflectionFunction { public function __construct(string $name) {} } new ReflectionFunction('zip_close');",
             "<?php function custom($zip_close) {} new ReflectionParameter(function: 'custom', parameter: 'zip_close');",
             r#"<?php echo "see docs at zip://example\n";"#,
-            // Asking whether the module is there never pulls its package in.
-            "<?php var_dump(extension_loaded('zip'));",
         ] {
             let tokens = crate::lexer::tokenize(source).unwrap();
             let ast = crate::parser::parse(&tokens).unwrap();

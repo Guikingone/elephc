@@ -938,24 +938,12 @@ pub(in crate::codegen::lower_inst) fn always_loaded_extension_names(
         if names.iter().any(|existing| existing.eq_ignore_ascii_case(name)) {
             continue;
         }
-        if module.is_engine_surface() || module_is_available(ctx, module, strict_php) {
+        if module.is_engine_surface() || module_functions_all_exist(ctx, module, strict_php) {
             names.push(name.to_string());
         }
     }
     names.sort_by_key(|name| elephc_builtin_contract::php_registration_rank(name));
     names
-}
-
-/// Returns whether a complete module can be served by this compilation: the project declares
-/// every managed package it needs, and its builtins exist. Asking links nothing: a function a
-/// prelude declares is injected by the program's own reference to it, not by this question.
-fn module_is_available(
-    ctx: &FunctionContext<'_>,
-    module: elephc_builtin_contract::PhpModule,
-    strict_php: bool,
-) -> bool {
-    crate::linker::extension_packages_declared(module.display_name())
-        && module_functions_all_exist(ctx, module, strict_php)
 }
 
 /// Returns whether every PHP function the module owns exists in this compilation.
@@ -975,8 +963,7 @@ fn module_functions_all_exist(
 ) -> bool {
     let target = ctx.emitter.target;
     elephc_builtin_contract::module_php_functions(module).all(|contract| {
-        contract.kind == elephc_builtin_contract::BuiltinKind::PreludeProvided
-            || literal_function_exists(ctx, contract.name, strict_php)
+        literal_function_exists(ctx, contract.name, strict_php)
             || crate::types::checker::builtins::builtin_absent_by_php_platform_rule(
                 contract.name,
                 target,
@@ -1025,7 +1012,8 @@ pub(in crate::codegen::lower_inst) fn extension_is_loaded(
         if module.is_engine_surface() {
             return true;
         }
-        module.covers_php_function_surface() && module_is_available(ctx, module, strict_php)
+        module.covers_php_function_surface()
+            && module_functions_all_exist(ctx, module, strict_php)
     })
 }
 
