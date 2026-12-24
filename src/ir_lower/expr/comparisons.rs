@@ -127,7 +127,7 @@ fn lower_compare_values(
             BinOp::GtEq => (rhs.value, lhs.value, cmp_predicate(&BinOp::LtEq)),
             _ => (lhs.value, rhs.value, cmp_predicate(op)),
         };
-        let pins = if pin_operands && ordering_can_call_to_string(ctx, first, second) {
+        let pins = if pin_operands && ordering_can_throw(ctx, first, second) {
             pin_in_flight_owners(ctx, &[first, second], expr.span)
         } else { Vec::new() };
         let comparison = ctx.emit_value(
@@ -173,7 +173,7 @@ fn lower_compare_values(
         lhs = coerce_to_int(ctx, lhs, left);
         rhs = coerce_to_int(ctx, rhs, right);
     } else if matches!(opcode, Op::PhpRelCmp) && object_ordering
-        || matches!(opcode, Op::Spaceship) && ordering_can_call_to_string(ctx, lhs.value, rhs.value)
+        || matches!(opcode, Op::Spaceship) && ordering_can_throw(ctx, lhs.value, rhs.value)
     {
         // The shared ordering helper dispatches on runtime tags. A plain object slot and a
         // null slot are not tagged; box them so `__rt_php_compare` sees their runtime kinds
@@ -201,7 +201,7 @@ fn lower_compare_values(
     let comparison_pins = if pin_operands
         && (matches!(opcode, Op::LooseEq | Op::LooseNotEq)
             || matches!(opcode, Op::PhpRelCmp | Op::Spaceship)
-                && ordering_can_call_to_string(ctx, lhs.value, rhs.value))
+                && ordering_can_throw(ctx, lhs.value, rhs.value))
     {
         pin_in_flight_owners(ctx, &[lhs.value, rhs.value], expr.span)
     } else { Vec::new() };
@@ -240,6 +240,18 @@ fn ordering_can_call_to_string(ctx: &LoweringContext<'_, '_>, lhs: ValueId, rhs:
             || ctx.classes.values().any(|class| {
                 !class.is_internal && class.methods.contains_key("__tostring")
             }))
+}
+
+/// Returns whether ordering this pair can throw with its operands still live: a `__toString`
+/// against a string, or an internal comparator between two objects (two `DateTimeZone`s of
+/// different kinds raise `DateException`). Owned operands are pinned for the unwind then.
+fn ordering_can_throw(ctx: &LoweringContext<'_, '_>, lhs: ValueId, rhs: ValueId) -> bool {
+    let object = |value| matches!(
+        ctx.builder.value_php_type(value).codegen_repr(),
+        PhpType::Object(_) | PhpType::Mixed
+    );
+    ordering_can_call_to_string(ctx, lhs, rhs)
+        || object(lhs) && object(rhs) && ctx.classes.contains_key("DateTimeZone")
 }
 
 /// Returns whether ordered operands need PHP's runtime comparison table rather than a typed opcode.

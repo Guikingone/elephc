@@ -273,7 +273,11 @@ fn decl_fn_elephc_var_export_str() -> Stmt {
 /// compiler storage. A subclass keeps its own public properties first, matching PHP.
 fn datetime_export() -> Stmt {
     s_if(
-        e_call("is_a", vec![e_var("value"), e_str("DateTimeInterface")]),
+        e_binop(
+            e_call("is_a", vec![e_var("value"), e_str("DateTimeInterface")]),
+            BinOp::Or,
+            e_call("is_a", vec![e_var("value"), e_str("DateTimeZone")]),
+        ),
         vec![
             s_assign(
                 "dt_props",
@@ -293,6 +297,27 @@ fn datetime_export() -> Stmt {
                 "dt_value",
                 vec![
                     s_assign("dt_key_text", e_cast(CastType::String, e_var("dt_key"))),
+                    // A protected or private property of a subclass is exported under its name.
+                    s_if(
+                        e_binop(
+                            e_call("strpos", vec![e_var("dt_key_text"), e_str("\0")]),
+                            BinOp::StrictEq,
+                            e_int(0),
+                        ),
+                        vec![s_assign(
+                            "dt_key_text",
+                            e_call("substr", vec![
+                                e_var("dt_key_text"),
+                                e_binop(
+                                    e_call("strrpos", vec![e_var("dt_key_text"), e_str("\0")]),
+                                    BinOp::Add,
+                                    e_int(1),
+                                ),
+                            ]),
+                        )],
+                        vec![],
+                        None,
+                    ),
                     s_assign(
                         "out",
                         e_binop(
