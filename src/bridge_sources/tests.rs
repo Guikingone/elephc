@@ -10,6 +10,7 @@
 
 use super::*;
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// An isolated source tree with deterministic timestamps and automatic temporary cleanup.
 struct Tree(PathBuf);
@@ -17,8 +18,11 @@ struct Tree(PathBuf);
 impl Tree {
     /// Creates a uniquely named root for a synthetic Cargo workspace.
     fn new() -> Self {
+        // The clock is coarser than the threads: two tests can read the same nanosecond.
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("elephc-bridge-inputs-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("elephc-bridge-inputs-{}-{nonce}-{sequence}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

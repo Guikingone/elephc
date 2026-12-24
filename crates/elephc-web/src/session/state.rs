@@ -1117,20 +1117,12 @@ pub unsafe extern "C" fn elephc_web_session_reset() {
 
 // ── Shared test infrastructure (used by every session submodule's tests) ──
 
-/// Serializes tests that touch shared session process-statics across every
-/// session submodule (`state`, `file_io`, `id`, `wire_format`). Without this,
-/// parallel tests would race on the global session state (name, ID, status,
-/// cookie params, fd, etc.) and produce spurious assertion failures.
-#[cfg(test)]
-pub(super) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Acquires the shared test serialization lock. Every state-touching test in
-/// any session submodule calls this (via `state::test_lock`) at the top of the
-/// test body. Uses `lock().unwrap_or_else` to recover from poison (a prior
-/// test's panic should not cascade).
+/// Acquires the lock shared by every test of this crate that touches process-wide state.
+/// Every state-touching test in any session submodule calls this (via `state::test_lock`) at
+/// the top of the test body.
 #[cfg(test)]
 pub(super) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-    TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    crate::test_state::lock()
 }
 
 #[cfg(test)]

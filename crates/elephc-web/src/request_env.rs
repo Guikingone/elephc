@@ -179,6 +179,7 @@ mod tests {
     /// gets all of them back. Runs in its own process: emptying this one would break other tests.
     #[test]
     fn restore_brings_back_an_emptied_environment() {
+        let _state = crate::test_state::lock();
         const CHILD: &str = "ELEPHC_WEB_ENV_EMPTIED_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
@@ -204,6 +205,7 @@ mod tests {
     /// A request's additions, changes and removals are all undone; untouched variables stay.
     #[test]
     fn restore_returns_the_environment_to_its_baseline() {
+        let _state = crate::test_state::lock();
         std::env::set_var("ELEPHC_WEB_ENV_KEPT", "kept");
         std::env::set_var("ELEPHC_WEB_ENV_CHANGED", "before");
         std::env::set_var("ELEPHC_WEB_ENV_REMOVED", "present");

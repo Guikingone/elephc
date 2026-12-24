@@ -2508,6 +2508,25 @@ mod tests {
     /// A live socket is refused, then its stale file is replaced after close.
     #[test]
     fn unix_probe_refuses_live_and_replaces_stale() {
+        // Runs alone in a child process: `bind_unix_master` narrows the process umask, which
+        // strips the owner's search bit from directories other tests create meanwhile, and a
+        // child those tests spawn holds the live socket open until it execs.
+        if std::env::var_os("ELEPHC_UNIX_PROBE_CHILD").is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "listener::tests::unix_probe_refuses_live_and_replaces_stale",
+                ])
+                .env("ELEPHC_UNIX_PROBE_CHILD", "1")
+                .output()
+                .expect("spawn isolated unix probe");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "isolated unix probe failed:\n{stdout}"
+            );
+            return;
+        }
         let path = test_socket_path("probe");
         let _ = std::fs::remove_file(&path);
         let live = bind_unix_master(&path).unwrap();
