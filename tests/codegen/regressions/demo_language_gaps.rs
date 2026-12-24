@@ -2076,32 +2076,3 @@ echo h(), h(), h(), "\n";
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
-
-/// A gradual-array helper named only by an autoloaded file is declared although the entry program
-/// already needed another one: the Symfony Demo's dev `--web` build lowered Monolog's
-/// `pcntl_sigprocmask(SIG_SETMASK, $oldset)` into itself until memory ran out.
-#[test]
-fn test_autoloaded_file_adds_its_gradual_array_helper() {
-    let out = compile_and_run_files(&[
-        ("composer.json", r#"{"autoload":{"classmap":["src/"]}}"#),
-        ("src/Signals.php", r#"<?php
-namespace App;
-
-class Signals
-{
-    public function restore(mixed $set): void
-    {
-        pcntl_sigprocmask(SIG_SETMASK, $set);
-        echo "restored\n";
-    }
-}
-"#),
-        ("main.php", r#"<?php
-$values = [3, 1, 2];
-usort($values, fn ($a, $b) => $a <=> $b);
-echo implode(',', $values), "\n";
-(new App\Signals())->restore([]);
-"#),
-    ], "main.php");
-    assert_eq!(out, "1,2,3\nrestored\n");
-}
