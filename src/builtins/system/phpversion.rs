@@ -74,13 +74,9 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     let Some(arg) = cx.args.first() else {
         return Ok(PhpType::Str);
     };
-    let ty = cx.checker.infer_type(arg, cx.env)?;
-    if ty.codegen_repr() != PhpType::Str {
-        return Err(CompileError::new(
-            cx.span,
-            "phpversion() extension argument must be string",
-        ));
-    }
+    // A name that is not a `string` is bound at run time by
+    // `crate::runtime_value_builtin_prelude`.
+    cx.checker.infer_type(arg, cx.env)?;
     Ok(cx
         .checker
         .normalize_union_type(vec![PhpType::Str, PhpType::False]))

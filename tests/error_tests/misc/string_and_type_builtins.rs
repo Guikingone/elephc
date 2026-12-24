@@ -424,19 +424,12 @@ expect_builtin_arity_error!(
     "strtr(): Argument #2 ($from) must be of type string, array given"
 );
 
-// Tests str_word_count() rejecting a $format that elephc cannot resolve at compile time.
-expect_builtin_arity_error!(
-    test_error_str_word_count_non_literal_format,
-    "<?php $f = strlen(\"ab\"); str_word_count(\"a b\", $f);",
-    "str_word_count() format argument must be an integer literal in AOT mode"
-);
-
-// Tests count_chars() rejecting a $mode that elephc cannot resolve at compile time.
-expect_builtin_arity_error!(
-    test_error_count_chars_non_literal_mode,
-    "<?php $m = strlen(\"ab\"); count_chars(\"ab\", $m);",
-    "count_chars() mode argument must be an integer literal in AOT mode"
-);
+/// A `$format` or `$mode` known only at run time is accepted, as php accepts it.
+#[test]
+fn test_value_dependent_string_builtins_accept_run_time_values() {
+    expect_no_error("<?php $f = strlen(\"ab\"); str_word_count(\"a b\", $f);");
+    expect_no_error("<?php $m = strlen(\"ab\"); count_chars(\"ab\", $m);");
+}
 
 // str_replace() implements php's array subject (`tests/codegen/strings/transform.rs`,
 // `test_str_replace_array_subject_answers_an_array`), so it is no longer refused here.

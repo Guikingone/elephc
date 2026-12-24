@@ -417,13 +417,19 @@ pub(super) fn lower_static_callable_call(
             let intl_mismatch = if intl_surface && statically_positional {
                 sig.as_ref().and_then(|sig| {
                     let regular = crate::types::call_args::regular_param_count(sig);
+                    // php declares the replacement builtins' string parameters `array|string`.
+                    let takes_array = super::string_parameter_takes_array(&php_symbol_key(
+                        function_name.trim_start_matches('\\'),
+                    ));
                     callback_args.iter().enumerate().find_map(|(index, arg)| {
                         if index >= regular {
                             return None;
                         }
                         let (parameter, expected) = sig.params.get(index)?;
                         let actual = callable_argument_static_type(ctx, arg);
-                        callable_argument_is_clearly_incompatible(ctx, expected, &actual)
+                        let taken_array = takes_array
+                            && matches!(actual, PhpType::Array(_) | PhpType::AssocArray { .. });
+                        (!taken_array && callable_argument_is_clearly_incompatible(ctx, expected, &actual))
                             .then(|| (index, parameter.clone(), expected.clone(), actual))
                     })
                 })
@@ -560,6 +566,25 @@ pub(super) fn lower_static_callable_call(
                     }
                 }
             }
+            // A `str_replace()` family operand of run-time shape takes the helper a direct call
+            // does, before the narrowed `string` contract could refuse an array php accepts.
+            if let Some(value) = compat_preludes::lower_gradual_array_string_builtin(
+                ctx,
+                &php_symbol_key(function_name.trim_start_matches('\\')),
+                callback_args,
+                expr,
+            ) {
+                return Some(value);
+            }
+            // So does a flag or selector argument known only at run time.
+            if let Some(value) = compat_preludes::lower_runtime_value_builtin(
+                ctx,
+                &php_symbol_key(function_name.trim_start_matches('\\')),
+                callback_args,
+                expr,
+            ) {
+                return Some(value);
+            }
             let builtin_mismatch = if enforce_signature
                 && statically_positional
                 // The `preg_replace*()` array forms are answered by their helper below; the
@@ -568,13 +593,19 @@ pub(super) fn lower_static_callable_call(
             {
                 sig.as_ref().and_then(|sig| {
                     let regular = crate::types::call_args::regular_param_count(sig);
+                    // php declares the replacement builtins' string parameters `array|string`.
+                    let takes_array = super::string_parameter_takes_array(&php_symbol_key(
+                        function_name.trim_start_matches('\\'),
+                    ));
                     callback_args.iter().enumerate().find_map(|(index, arg)| {
                         if index >= regular {
                             return None;
                         }
                         let (parameter, expected) = sig.params.get(index)?;
                         let actual = callable_argument_static_type(ctx, arg);
-                        callable_argument_is_clearly_incompatible(ctx, expected, &actual)
+                        let taken_array = takes_array
+                            && matches!(actual, PhpType::Array(_) | PhpType::AssocArray { .. });
+                        (!taken_array && callable_argument_is_clearly_incompatible(ctx, expected, &actual))
                             .then(|| (index, parameter.clone(), expected.clone(), actual))
                     })
                 })
@@ -615,10 +646,14 @@ pub(super) fn lower_static_callable_call(
                 ));
             }
             if let Some(helper) = preg_array_helper_for_callable(ctx, &function_name, callback_args) {
+                let mut call_args = callback_args.to_vec();
+                if ctx.php_strict_types {
+                    call_args.push(compat_preludes::strict_argument(expr.span));
+                }
                 return Some(lower_function_call(
                     ctx,
                     &crate::names::Name::unqualified(helper),
-                    callback_args,
+                    &call_args,
                     expr,
                 ));
             }

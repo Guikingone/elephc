@@ -75,59 +75,14 @@ fn test_error_spl_classes_wrong_args() {
     );
 }
 
-// Tests that `spl_autoload_extensions()` rejects integer as first argument.
-// The setter form only accepts a string literal or null.
-/// Verifies that error SPL autoload extensions rejects integer setter.
+/// Any setter value is accepted at compile time: php converts a scalar and throws its
+/// `TypeError` for an array or an object when the call runs.
 #[test]
-fn test_error_spl_autoload_extensions_rejects_int_setter() {
-    expect_error(
-        "<?php spl_autoload_extensions(123);",
-        "spl_autoload_extensions() argument must be a string literal or null",
-    );
-}
-
-// Tests that `spl_autoload_extensions()` rejects boolean as first argument.
-// The setter form only accepts a string literal or null.
-/// Verifies that error SPL autoload extensions rejects boolean setter.
-#[test]
-fn test_error_spl_autoload_extensions_rejects_bool_setter() {
-    expect_error(
-        "<?php spl_autoload_extensions(true);",
-        "spl_autoload_extensions() argument must be a string literal or null",
-    );
-}
-
-// Tests that `spl_autoload_extensions()` rejects array as first argument.
-// The setter form only accepts a string literal or null.
-/// Verifies that error SPL autoload extensions rejects array setter.
-#[test]
-fn test_error_spl_autoload_extensions_rejects_array_setter() {
-    expect_error(
-        "<?php spl_autoload_extensions([\".php\"]);",
-        "spl_autoload_extensions() argument must be a string literal or null",
-    );
-}
-
-// Tests that `spl_autoload_extensions()` rejects object as first argument.
-// The setter form only accepts a string literal or null.
-/// Verifies that error SPL autoload extensions rejects object setter.
-#[test]
-fn test_error_spl_autoload_extensions_rejects_object_setter() {
-    expect_error(
-        "<?php class Box {} spl_autoload_extensions(new Box());",
-        "spl_autoload_extensions() argument must be a string literal or null",
-    );
-}
-
-// Tests that `spl_autoload_extensions()` rejects a dynamic string variable.
-// The setter form only accepts a string literal or null, not a runtime value.
-/// Verifies that error SPL autoload extensions rejects dynamic string setter.
-#[test]
-fn test_error_spl_autoload_extensions_rejects_dynamic_string_setter() {
-    expect_error(
-        "<?php $ext = \".php\"; spl_autoload_extensions($ext);",
-        "spl_autoload_extensions() argument must be a string literal or null",
-    );
+fn test_spl_autoload_extensions_accepts_any_setter_value() {
+    expect_no_error("<?php spl_autoload_extensions(123);");
+    expect_no_error("<?php spl_autoload_extensions([\".php\"]);");
+    expect_no_error("<?php class Box {} spl_autoload_extensions(new Box());");
+    expect_no_error("<?php $ext = \".php\"; spl_autoload_extensions($ext);");
 }
 
 /// Verifies that object identity still rejects a definite scalar statically.
