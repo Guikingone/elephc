@@ -88,6 +88,26 @@ impl Checker {
         }
     }
 
+    /// Records, on the subject's span, a `switch` whose loose case comparison may run user code,
+    /// so the optimizer keeps the comparisons and the `catch` around them.
+    pub(in crate::types::checker) fn note_switch_throw_site(
+        &mut self,
+        subject: &Expr,
+        subject_ty: &PhpType,
+        value_ty: &PhpType,
+    ) {
+        if !(scalar_type(subject_ty) && scalar_type(value_ty)) {
+            self.record_operand_throw_site(subject.span);
+        }
+    }
+
+    /// Records a `++` or `--` of a variable that may hold an array or an object.
+    pub(super) fn note_incdec_throw_site(&mut self, span: Span, ty: Option<&PhpType>) {
+        if ty.is_some_and(|ty| !scalar_type(ty) && !ty.is_int_float_union()) {
+            self.record_operand_throw_site(span);
+        }
+    }
+
     /// Records a unary minus or `~` whose operand may make it raise.
     pub(super) fn note_unary_throw_site(&mut self, expr: &Expr, bit_not: bool, inner: &Expr, ty: &PhpType) {
         let safe = if bit_not {
