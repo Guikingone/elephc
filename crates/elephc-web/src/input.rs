@@ -306,6 +306,7 @@ mod tests {
     /// Verifies repeated cookie queries hand back the latest text and a valid pointer.
     #[test]
     fn cookie_query_pointer_tracks_the_latest_header() {
+        let _state = crate::test_state::lock();
         unsafe {
             let a = CString::new("a=1").unwrap();
             let b = CString::new("b=2").unwrap();

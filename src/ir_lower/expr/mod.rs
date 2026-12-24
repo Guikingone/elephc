@@ -39,6 +39,7 @@ use array_merge_values::lower_array_value_for_merge;
 mod late_bound_call;
 mod nullsafe_chain;
 mod ref_place_args;
+pub(in crate::ir_lower) use ref_place_args::place_object_class_name;
 mod boxed_user_sort;
 pub(crate) mod declared_callables;
 mod scalar_literals;
@@ -199,6 +200,7 @@ mod buffer_length;
 mod generators;
 mod instanceof_coercions;
 mod merge_temps;
+mod nullable_builtin_scalars;
 mod array_splice;
 
 use array_splice::lower_array_splice_args;

@@ -420,3 +420,36 @@ echo $first, $second;
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
     }
 }
+
+/// `$receiver->p =& $x` on a boxed receiver (a nullable hop or local) emits on every target.
+#[test]
+fn boxed_receiver_property_rebinding_emits_on_every_target() {
+    let source = r#"<?php
+class RebindNode { public ?RebindNode $next = null; public int $value = 0; }
+function rebindThroughHop(RebindNode $node, int $seed): void {
+    $local = $seed;
+    $node->next->value =& $local;
+}
+function rebindThroughLocal(?RebindNode $node, int $seed): void {
+    $local = $seed;
+    $node->value =& $local;
+}
+"#;
+    for name in TARGETS {
+        let module = super::lower_source_at_for_target(
+            source,
+            Path::new("main.php"),
+            Path::new("."),
+            Target::parse(name).unwrap(),
+        );
+        for function in ["rebindThroughHop", "rebindThroughLocal"] {
+            let function = module.functions.iter().find(|candidate| candidate.name == function).unwrap();
+            assert!(
+                function.instructions.iter().any(|inst| inst.op == Op::BindPropertyRefCell),
+                "{name}: the property is rebound"
+            );
+        }
+        crate::codegen::generate_user_asm_from_ir(&module, false, false)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
+}

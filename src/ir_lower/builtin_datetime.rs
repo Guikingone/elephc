@@ -271,22 +271,12 @@ fn lower_eval_date_alias_methods_if_needed(
     if !module_uses_eval(module) {
         return;
     }
-    // Two routes run PHP the compiler has not lowered: an `eval()` fragment, answered by what its
-    // source names (`eval_fragments_may_reach_dates`), and a runtime `include`/`require`, which
-    // names nothing. The second is a `RuntimeCall(DynamicInclude)`, not an `Op::Eval*`, so the
-    // fragment demand never sees it. The bridge flag alone does not decide: a literal fragment
-    // that names no date surface needs the bridge and leaves the date assembly out.
-    //
-    // Measured, `php -n` 8.5.6 as the oracle: a runtime-included file doing
-    // `new DateTimeImmutable("2020-01-02 03:04:05")` then `new DateInterval("P1D")` printed
-    // `Fatal error: eval() runtime failed` and exited 1, where PHP printed
-    // `2020-01-02;2020-01-03;done`. Under `ELEPHC_EVAL_TRACE=1` the binary named the depth
-    // exactly: `phase=native_constructor stage=signature class="DateTimeImmutable"
-    // details=Some((2, 2, 0, true))` — the signature was known and bridge-supported — followed by
-    // `phase=native_constructor_error stage=construct`. Signature present, body absent.
-    if !crate::ir_lower::program::module_has_dynamic_include(module)
-        && !eval_fragments_may_reach_dates(module)
-    {
+    // The bridge flag alone is too wide: every literal eval the compiler cannot lower natively
+    // sets it, and its fragment names say what it can reach. A runtime include is the other way
+    // to run source the compiler never read, and it is no eval instruction: without the date
+    // constructors lowered here, `new DateTimeImmutable(...)` in an included file fails with
+    // "eval() runtime failed".
+    if !module_includes_at_runtime(module) && !eval_fragments_may_reach_dates(module) {
         return;
     }
     let mut methods = eval_date_alias_builtin_datetime_methods(module);
@@ -580,6 +570,12 @@ fn function_may_reach_date_surface(name: &str) -> bool {
             "gmdate" | "idate" | "strtotime" | "mktime" | "gmmktime" | "checkdate" | "strftime"
                 | "gmstrftime" | "strptime" | "localtime" | "getdate" | "gettimeofday"
         )
+}
+
+/// Returns true when a body includes a file whose path is only known at run time, so the
+/// interpreter runs source the compiler never read.
+fn module_includes_at_runtime(module: &Module) -> bool {
+    !module.no_interpreter && super::program::module_has_dynamic_include(module)
 }
 
 /// Returns true when the lowered module has any dependency on the eval bridge.

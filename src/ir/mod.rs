@@ -63,7 +63,7 @@ pub use instr::{
 };
 pub use module::{
     ClassTable, CloneOverrideApplicator, CompiledInclude, CompiledIncludeKind, ClosureScopeVariant,
-    ConstScalar, DataId, DataPool, EnumTable, ExternDecl, ExternParamDecl, IncludeUnit,
+    ConstScalar, DataId, DataPool, DocComments, DocMemberKind, EnumTable, ExternDecl, ExternParamDecl, IncludeUnit,
     InterfaceTable, Module, PackedLayoutTable, SharedBodies, TraitMethodInfo,
 };
 pub(crate) use module::{EmissionBodies, UserCallableEntries};

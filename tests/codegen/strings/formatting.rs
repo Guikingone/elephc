@@ -1237,3 +1237,62 @@ ValueError: The arguments array must contain 2 items, 1 given\n\
 x-y\n"
     );
 }
+
+/// A run-time `null` handed to a builtin's `?int` parameter means what php says it means (no
+/// length, the current value), from a `?int` parameter, a mixed value, a property, a variable
+/// that only holds null and a ternary. It used to be converted to `0`: `substr` returned an
+/// empty string, which made the compiled Symfony container builder word an error differently.
+#[test]
+fn test_builtins_keep_a_runtime_null_scalar_argument() {
+    let cases = [
+        ("substr('abcdef', 1, NUL)", "'bcdef'"),
+        ("mb_substr('abcdef', 1, NUL)", "'bcdef'"),
+        ("iconv_substr('abcd', 1, NUL)", "'bcd'"),
+        ("substr_count('aXbX', 'X', 0, NUL)", "2"),
+        ("substr_replace('abc', 'Z', 1, NUL)", "'aZ'"),
+        ("implode(',', array_slice([1,2,3], 1, NUL))", "'2,3'"),
+        ("mktime(1, 2, 3, NUL, 5, 2020) === mktime(1, 2, 3, (int) date('n'), 5, 2020)", "true"),
+        ("strlen(file_get_contents(__FILE__, false, null, 0, NUL)) > 2", "true"),
+        ("(umask(NUL) === umask()) && strtotime('+1 day', NUL) > 0 && localtime(NUL)[5] > 100", "true"),
+    ];
+    let mut source = String::from(
+        "<?php\nclass Holder { public ?int $p = null; }\n$o = new Holder;\n$n = $argc > 5 ? 3 : null;\n$only = null;\n",
+    );
+    let mut expected = String::new();
+    for (index, (call, value)) in cases.iter().enumerate() {
+        let parameter = call.replace("NUL", "$l");
+        source.push_str(&format!("function p{index}(?int $l) {{ return {parameter}; }}\n"));
+        source.push_str(&format!("$m = [null, 'a'][$argc > 5 ? 1 : 0];\nvar_export(p{index}(null));\n"));
+        for argument in ["$n", "$m", "$o->p", "$only", "($argc > 5 ? 1 : null)", "null"] {
+            source.push_str(&format!("var_export({});\n", call.replace("NUL", argument)));
+        }
+        source.push_str("echo \"\\n\";\n");
+        expected.push_str(&value.repeat(7));
+        expected.push('\n');
+    }
+    source.push_str("$i = null;\necho substr(length: $i, offset: 1, string: 'abc'), '|';\n$i = strrpos('a.b', '.');\necho substr('a.b', 0, $i);\n");
+    expected.push_str("bc|a");
+    assert_eq!(compile_and_run(&source), expected);
+}
+
+/// `touch()` reads its two nullable fields itself, and `gmmktime()` resolves each boxed field on its
+/// own: two mixed arguments at once keep their values.
+#[test]
+fn test_builtins_with_two_nullable_scalars_take_mixed_values() {
+    let out = compile_and_run(
+        r#"<?php
+function v(int $i): mixed { $all = [null, 100, '200']; return $all[$i]; }
+$f = 'touched_probe.txt';
+foreach ([[0, 0], [1, 0], [1, 2], [2, 1], [1, 1]] as [$a, $b]) {
+    $m = v($argc - 1 + $a); $t = v($argc - 1 + $b);
+    clearstatcache();
+    try { touch($f, $m, $t); clearstatcache(); echo $m === null ? (filemtime($f) > 1000000 ? 'now' : 'old') : filemtime($f), ',', $t === null ? (fileatime($f) === filemtime($f) ? 'same' : 'diff') : fileatime($f), "\n"; }
+    catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+unlink($f);
+function k(mixed $a, mixed $b) { return gmmktime(5, $a, 0, 1, $b, 2020); }
+echo k($argc, 2), "\n";
+"#,
+    );
+    assert_eq!(out, "now,same\n100,same\n100,200\n200,100\n100,100\n1577941260\n");
+}

@@ -628,3 +628,18 @@ forward(fn() => "fine");
          fine\n"
     );
 }
+
+/// Verifies `$argc` / `$argv` keep their values when the first thing main does with them is pass
+/// them to a callee chosen at run time, which may take its parameter by reference.
+#[test]
+fn test_dynamic_call_receives_and_keeps_process_argument_variables() {
+    let out = compile_and_run(
+        r#"<?php
+function count_arg(int $n) { return "n$n"; }
+function list_arg(array $v) { return 'v' . count($v); }
+foreach (['count_arg'] as $f) echo $f($argc), ';', $f($argc - 1), ';', $argc, "\n";
+foreach (['list_arg'] as $g) echo $g($argv), ';', count($argv), "\n";
+"#,
+    );
+    assert_eq!(out, "n1;n0;1\nv1;1\n");
+}

@@ -188,6 +188,47 @@ impl IntoIterator for SharedBodies {
     }
 }
 
+/// Which member namespace a doc comment belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DocMemberKind {
+    Method,
+    Property,
+    /// Class constants and enum cases, which share one namespace.
+    Constant,
+}
+
+/// Doc comments the reflectors answer with. Member keys are the declaring class-like (lowercase),
+/// the member kind and the member name (lowercase for methods); functions are keyed lowercase.
+#[derive(Clone, Debug, Default)]
+pub struct DocComments {
+    pub members: HashMap<(String, DocMemberKind, String), String>,
+    pub functions: HashMap<String, String>,
+    /// Traits and enums, whose declarations carry no doc comment of their own (lowercase).
+    pub classlikes: HashMap<String, String>,
+}
+
+impl DocComments {
+    /// Returns the doc comment of one member of `class_name`, when it has one.
+    pub fn member(&self, class_name: &str, kind: DocMemberKind, member: &str) -> Option<String> {
+        let member = match kind {
+            DocMemberKind::Method => member.to_ascii_lowercase(),
+            _ => member.to_string(),
+        };
+        let class = class_name.trim_start_matches('\\').to_ascii_lowercase();
+        self.members.get(&(class, kind, member)).cloned()
+    }
+
+    /// Returns the doc comment of one trait or enum, when it has one.
+    pub fn classlike(&self, name: &str) -> Option<String> {
+        self.classlikes.get(&name.trim_start_matches('\\').to_ascii_lowercase()).cloned()
+    }
+
+    /// Returns the doc comment of one function, when it has one.
+    pub fn function(&self, name: &str) -> Option<String> {
+        self.functions.get(&name.trim_start_matches('\\').to_ascii_lowercase()).cloned()
+    }
+}
+
 /// Complete EIR module for one compile target.
 #[derive(Debug, Clone)]
 pub struct Module {
@@ -320,6 +361,8 @@ pub struct Module {
     pub declared_trait_source_lines: HashMap<String, u32>,
     pub declared_function_source_lines: HashMap<String, (u32, u32)>,
     pub declared_class_source_files: HashMap<String, String>,
+    /// `/** ... */` blocks of members and functions, for the reflectors' `getDocComment()`.
+    pub doc_comments: DocComments,
     /// Every name an activation event declared before the AST optimizer ran. An event cut as
     /// unreachable (a declaration after `throw`) still leaves its name undeclared at run time.
     pub declared_activations: HashSet<(crate::parser::ast::ClassLikeKind, String)>,
@@ -752,6 +795,7 @@ impl Module {
             declared_trait_names: Vec::new(),
             declared_trait_source_lines: HashMap::default(),
             declared_function_source_lines: HashMap::default(),
+            doc_comments: DocComments::default(),
             declared_class_source_files: HashMap::default(),
             declared_activations: Default::default(),
             declared_function_source_files: HashMap::default(),

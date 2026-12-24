@@ -381,6 +381,8 @@ mod settype_foreach;
 mod static_object_exports;
 #[path = "runtime_gc/gmp_exception_operands.rs"]
 mod gmp_exception_operands;
+#[path = "runtime_gc/nullable_builtin_scalar_owners.rs"]
+mod nullable_builtin_scalar_owners;
 
 mod eval_reference_escape;
 mod leaf_unset_collection;

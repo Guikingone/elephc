@@ -968,3 +968,87 @@ echo $w, "\n";
     );
     assert_eq!(out, "a2\nb3\nT\n");
 }
+
+/// Two closures capturing one local by reference in separate branches share its value. The
+/// second branch does not find the local statically assigned after the join, and seeding its
+/// reference cell with NULL erased what the first branch had stored (Symfony's
+/// `Application::find()` then suggested commands from a null list).
+#[test]
+fn test_by_ref_capture_in_a_later_branch_keeps_the_value() {
+    let out = compile_and_run(
+        r#"<?php
+function run(array $names) {
+    if (count($names) > 1) {
+        $list = array_flip($names);
+        array_filter($names, function ($n) use (&$list) { $list[$n] = "v$n"; return true; });
+    }
+    if (count($names) > 1) {
+        echo implode(',', array_map(function ($n) use (&$list) { return $list[$n]; }, $names)), "\n";
+    }
+}
+run(['b', 'a']);
+"#,
+    );
+    assert_eq!(out, "vb,va\n");
+}
+
+/// An abbreviated command name resolves through several closures that capture the command list by
+/// reference in later branches, as Symfony's `Application::find()` does. The list was reset to NULL
+/// and each candidate warned "Undefined array key".
+#[test]
+fn test_by_ref_capture_keeps_command_list_across_abbreviation_branches() {
+    let out = compile_and_run(
+        r#"<?php
+class Cmd { function __construct(private string $n, private bool $h = false) {} function getName(): ?string { return $this->n; } function isHidden(): bool { return $this->h; } function getDescription(): string { return "d-" . $this->n; } }
+class Loader { public array $n = ['app:add' => 1, 'app:list' => 1, 'cache:clear' => 1]; function getNames(): array { return array_keys($this->n); } function get(string $n): Cmd { return new Cmd($n); } }
+class App {
+  private array $commands = []; private ?Loader $commandLoader;
+  function __construct(bool $l) { $this->commandLoader = $l ? new Loader : null; foreach (['about', 'abort', 'help'] as $c) $this->commands[$c] = new Cmd($c); }
+  function find(string $name): array {
+    $aliases = [];
+    $allCommands = $this->commandLoader ? array_merge($this->commandLoader->getNames(), array_keys($this->commands)) : array_keys($this->commands);
+    $commands = array_values(array_filter($allCommands, fn ($c) => str_starts_with($c, $name)));
+    sort($commands);
+    if (\count($commands) > 1) {
+      $commandList = $this->commandLoader ? array_merge(array_flip($this->commandLoader->getNames()), $this->commands) : $this->commands;
+      $commands = array_unique(array_filter($commands, function ($nameOrAlias) use (&$commandList, $commands, &$aliases) {
+        if (!$commandList[$nameOrAlias] instanceof Cmd) { $commandList[$nameOrAlias] = $this->commandLoader->get($nameOrAlias); }
+        $commandName = $commandList[$nameOrAlias]->getName();
+        $aliases[$nameOrAlias] = $commandName;
+        return $commandName === $nameOrAlias || !\in_array($commandName, $commands, true);
+      }));
+    }
+    if (\count($commands) > 1) {
+      $u = array_unique(array_map(function ($nameOrAlias) use (&$commandList) {
+        if (!$commandList[$nameOrAlias] instanceof Cmd) { $commandList[$nameOrAlias] = $this->commandLoader->get($nameOrAlias); }
+        return $commandList[$nameOrAlias]->getName();
+      }, $commands));
+      if (1 === \count($u)) { $commands = [reset($u)]; }
+    }
+    if (\count($commands) > 1) {
+      sort($commands);
+      $abbrevs = array_values($commands); $maxLen = 0;
+      foreach ($abbrevs as $abbrev) { $maxLen = max(strlen($abbrev), $maxLen); }
+      $abbrevs = array_map(static function ($cmd) use ($commandList, $maxLen, &$commands) {
+        if ($commandList[$cmd]->isHidden()) { unset($commands[array_search($cmd, $commands)]); return false; }
+        return str_pad($cmd, $maxLen, ' ') . ' ' . $commandList[$cmd]->getDescription();
+      }, array_values($commands));
+      return $abbrevs;
+    }
+    return $commands;
+  }
+}
+foreach ([true, false] as $l) foreach (['ab', 'app', 'he', 'a'] as $n) echo $n, ': ', json_encode((new App($l))->find($n)), "\n";
+"#,
+    );
+    let expected = r#"ab: ["abort d-abort","about d-about"]
+app: ["app:add  d-app:add","app:list d-app:list"]
+he: ["help"]
+a: ["abort    d-abort","about    d-about","app:add  d-app:add","app:list d-app:list"]
+ab: ["abort d-abort","about d-about"]
+app: []
+he: ["help"]
+a: ["abort d-abort","about d-about"]
+"#;
+    assert_eq!(out, expected);
+}

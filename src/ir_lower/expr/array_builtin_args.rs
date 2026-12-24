@@ -810,6 +810,8 @@ pub(super) fn lower_builtin_call_args(
     let normalized =
         declared_callable_callbacks_as_descriptors(ctx, sig, args, &callback_positions);
     let args = normalized.as_deref().unwrap_or(args);
+    let nullable_scalars = super::nullable_builtin_scalars::keep_runtime_nulls(ctx, name, sig, args);
+    let sig = nullable_scalars.as_ref().or(sig);
     let operands = lower_strict_string_args(ctx, name, sig, args).unwrap_or_else(|| {
         borrowed_string_args::try_lower(ctx, name, sig, args)
             .unwrap_or_else(|| lower_planned_builtin_call_args(ctx, name, sig, args))

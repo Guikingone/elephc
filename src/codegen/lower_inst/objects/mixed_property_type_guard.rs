@@ -780,6 +780,9 @@ pub(in crate::codegen::lower_inst) fn emit_string_result_into_int_or_jump(
     abi::emit_reserve_temporary_stack(ctx.emitter, STRING_TO_INT_FRAME_BYTES);
     abi::emit_store_to_sp(ctx.emitter, string_ptr_reg, STRING_TO_INT_PTR_OFFSET);
     abi::emit_store_to_sp(ctx.emitter, string_len_reg, STRING_TO_INT_LEN_OFFSET);
+    emit_exact_integer_form_jump(ctx, &accept_label);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, string_ptr_reg, STRING_TO_INT_PTR_OFFSET);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, string_len_reg, STRING_TO_INT_LEN_OFFSET);
     abi::emit_call_label(ctx.emitter, "__rt_str_to_number");
     let flag_reg = abi::int_result_reg(ctx.emitter);
     match ctx.emitter.target.arch {
@@ -825,6 +828,22 @@ pub(in crate::codegen::lower_inst) fn emit_string_result_into_int_or_jump(
     abi::emit_release_temporary_stack(ctx.emitter, STRING_TO_INT_FRAME_BYTES);
     abi::emit_jump(ctx.emitter, caller_refuse_label);
     ctx.emitter.label(&accept_label);
+}
+
+/// Binds an integer-form string that fits `int` without going through a double: leaves the value
+/// in the int-result register, releases the conversion frame and jumps to `accept_label`.
+/// Any other string falls through with the frame still reserved.
+fn emit_exact_integer_form_jump(ctx: &mut FunctionContext<'_>, accept_label: &str) {
+    let other_label = ctx.next_label("typed_prop_string_not_integer");
+    abi::emit_call_label(ctx.emitter, "__rt_str_exact_int");
+    abi::emit_branch_if_int_result_zero(ctx.emitter, &other_label);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => ctx.emitter.instruction("mov x0, x1"),                 // the exact value becomes the result
+        Arch::X86_64 => ctx.emitter.instruction("mov rax, rdx"),                // the exact value becomes the result
+    }
+    abi::emit_release_temporary_stack(ctx.emitter, STRING_TO_INT_FRAME_BYTES);
+    abi::emit_jump(ctx.emitter, accept_label);
+    ctx.emitter.label(&other_label);
 }
 
 /// Jumps to `exact_label` when truncating the float result to the saved integer lost nothing.

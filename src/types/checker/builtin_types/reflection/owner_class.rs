@@ -110,9 +110,19 @@ pub(super) fn builtin_reflection_owner_class(
         ));
     }
     if reflection_owner_has_doc_comment_method(name) {
-        methods.push(builtin_reflection_constant_false_union_method(
-            "getDocComment",
+        properties.push(builtin_property(
+            "__doc_comment",
+            Visibility::Private,
+            Some(TypeExpr::Str),
+            empty_string(),
         ));
+        properties.push(builtin_property(
+            "__has_doc_comment",
+            Visibility::Private,
+            Some(bool_type()),
+            false_bool(),
+        ));
+        methods.push(builtin_reflection_class_doc_comment_method());
     }
     if reflection_owner_has_extension_methods(name) {
         properties.push(builtin_property("__extension_name", Visibility::Private, Some(TypeExpr::Str), empty_string()));

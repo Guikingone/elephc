@@ -918,11 +918,16 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         check_result.local_binding_decision_spans(),
         check_result.branch_boxed_store_sites.clone(),
     );
-    // The Throwable string helpers are called from lowering only, like an export.
-    let mut empty_roots: HashSet<String> = elephc::throwable_string_prelude::FUNCTIONS
-        .iter()
-        .map(|name| name.to_string())
-        .collect();
+    // The Throwable string helpers are called from lowering only, like an export. Mirrors
+    // `pipeline::compile`: they are roots only for a program that can hold a Throwable.
+    let mut empty_roots: HashSet<String> = HashSet::default();
+    if elephc::throwable_string_prelude::helpers_needed(&optimized, &prelude_inventory, false) {
+        empty_roots.extend(
+            elephc::throwable_string_prelude::FUNCTIONS
+                .iter()
+                .map(|name| name.to_string()),
+        );
+    }
     // `assert($x)` is routed to its helper by lowering, as `pipeline::compile` roots it.
     empty_roots.insert(elephc::assert_prelude::ASSERT_ONE_ARG_NAME.to_string());
     // Mirrors `pipeline::compile`: a generic instantiation is reachable by construction but no

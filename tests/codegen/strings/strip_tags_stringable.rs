@@ -61,6 +61,7 @@ fn test_strip_tags_stringable_weak_callable_no_ir_opt() {
 /// Runtime-selected eval must convert eval-declared Stringable allow-lists too.
 #[test]
 fn test_strip_tags_stringable_weak_eval() {
+    let _eval = with_eval();
     assert_stringable(r#"<?php
 $source = $argc > 0 ? '
 class Allowed {

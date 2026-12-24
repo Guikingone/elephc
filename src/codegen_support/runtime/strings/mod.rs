@@ -22,6 +22,7 @@ mod str_eq;
 mod str_loose_eq;
 mod str_smart_cmp;
 mod locale_strtod;
+mod str_exact_int;
 mod str_to_number;
 mod numeric_value;
 mod str_to_int;
@@ -182,6 +183,7 @@ pub use str_loose_eq::emit_str_loose_eq;
 pub use str_smart_cmp::{emit_num_run_class, emit_str_numeric_ex, emit_str_smart_cmp};
 /// Emit case-insensitive string equality check.
 pub use locale_strtod::{emit_locale_strtod, emit_normalize_decimal_point};
+pub use str_exact_int::emit_str_exact_int;
 pub use str_to_number::emit_str_to_number;
 pub use numeric_value::emit_str_numeric_value;
 /// Emit string-to-int parameter coercion validation helper.
