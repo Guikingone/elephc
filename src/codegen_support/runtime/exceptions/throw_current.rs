@@ -287,13 +287,26 @@ fn emit_uncaught_exception_handler_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x0, x21");                                         // drop the raw array's construction owner
     emitter.instruction("bl __rt_decref_any");                                  // the boxed container now owns the array
 
+    // An instance-method invoker is bounded: a throw inside it RETURNS with the Throwable
+    // pending instead of unwinding, so the slot is emptied for the call and read back. Emptied
+    // before the invoker is loaded: an AArch64 symbol access clobbers x9.
+    abi::emit_load_symbol_to_reg(emitter, "x23", "_exc_value", 0);
+    abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);
     emitter.instruction(&format!("ldr x9, [x19, #{CALLABLE_DESC_INVOKER_OFFSET}]")); // load the handler's uniform invoker entry
     emitter.instruction("cbnz x9, 2f");                                         // continue only with a valid uniform invoker
+    abi::emit_store_reg_to_symbol(emitter, "x23", "_exc_value", 0);
     emitter.instruction("b __rt_report_uncaught_exception");                    // fall back to the safe fatal report through a linkable branch
     emitter.label("2");
     emitter.instruction("mov x0, x19");                                         // invoker argument 0 is the callable descriptor
     emitter.instruction("mov x1, x20");                                         // invoker argument 1 is the boxed argument array
     emitter.instruction("blr x9");                                              // execute the user exception handler exactly once
+    abi::emit_load_symbol_to_reg(emitter, "x10", "_exc_value", 0);
+    emitter.instruction("cbz x10, __rt_uncaught_handler_returned");             // the handler returned normally
+    emitter.instruction("mov x0, x23");                                         // the handler threw: drop the Throwable it was given
+    emitter.instruction("bl __rt_decref_any");                                  // its pending Throwable stays published
+    emitter.instruction("b __rt_report_uncaught_exception");                    // report it as uncaught, as php does (exit 255)
+    emitter.label("__rt_uncaught_handler_returned");
+    abi::emit_store_reg_to_symbol(emitter, "x23", "_exc_value", 0);
     emitter.instruction("bl __rt_decref_mixed");                                // release the handler's boxed return value
     emitter.instruction("mov x0, x20");                                         // release the boxed argument container
     emitter.instruction("bl __rt_decref_mixed");                                // deep-release its retained Throwable argument
@@ -351,7 +364,18 @@ fn emit_uncaught_exception_handler_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_report_uncaught_exception");                   // fall back to the safe fatal report
     emitter.instruction("mov rdi, r12");                                        // invoker argument 0 is the callable descriptor
     emitter.instruction("mov rsi, r14");                                        // invoker argument 1 is the boxed argument array
+    // See the AArch64 dispatcher: a bounded invoker returns with the Throwable pending.
+    abi::emit_load_symbol_to_reg(emitter, "rbx", "_exc_value", 0);
+    abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);
     emitter.instruction("call r10");                                            // execute the user exception handler exactly once
+    abi::emit_load_symbol_to_reg(emitter, "r10", "_exc_value", 0);
+    emitter.instruction("test r10, r10");                                       // did the handler throw?
+    emitter.instruction("jz __rt_uncaught_handler_returned");                   // no: it returned normally
+    emitter.instruction("mov rax, rbx");                                        // drop the Throwable it was given
+    emitter.instruction("call __rt_decref_any");                                // its pending Throwable stays published
+    emitter.instruction("jmp __rt_report_uncaught_exception");                  // report it as uncaught, as php does (exit 255)
+    emitter.label("__rt_uncaught_handler_returned");
+    abi::emit_store_reg_to_symbol(emitter, "rbx", "_exc_value", 0);
     emitter.instruction("call __rt_decref_mixed");                              // release the handler's boxed return value
     emitter.instruction("mov rax, r14");                                        // release the boxed argument container
     emitter.instruction("call __rt_decref_mixed");                              // deep-release its retained Throwable argument

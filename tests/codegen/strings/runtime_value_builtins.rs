@@ -193,3 +193,92 @@ fn test_class_implements_takes_a_run_time_autoload_flag() {
         "bool(true)\n",
     );
 }
+
+/// A run-time null is deprecated once, a `__toString()` runs once, a nullable parameter is named
+/// as php declares it, and a class relation asked about a missing name warns.
+#[test]
+fn test_run_time_names_are_bound_once_and_missing_classes_warn() {
+    let out = compile_and_run_with_heap_debug(
+        r##"<?php
+set_error_handler(function (int $n, string $m): bool { echo "[$n $m]\n"; return true; });
+class B {}
+class C extends B {}
+interface I {}
+trait T {}
+class S { function __toString(): string { echo "(cast)"; return 'standard'; } }
+function m($v) { return $v; }
+function t(callable $f) { try { echo json_encode($f()), "\n"; } catch (TypeError $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+$n = $argc > 9 ? 'x' : null;
+var_dump(function_exists($n), function_exists(m(null)), extension_loaded(m(null)), extension_loaded($n));
+t(fn() => extension_loaded(m(null)));
+t(fn() => function_exists(m(null)));
+t(fn() => extension_loaded(m(new S)));
+t(fn() => function_exists(new S));
+t(fn() => extension_loaded(m([])));
+t(fn() => phpversion(m([])));
+t(fn() => phpversion(m(new B)));
+t(fn() => spl_autoload_extensions(m([])));
+t(fn() => class_parents('Nope', false));
+t(fn() => class_parents('Nope'));
+t(fn() => class_implements(m('Nope'), false));
+t(fn() => class_uses(m('Nope'), m(true)));
+t(fn() => class_parents(m('\Nope')));
+t(fn() => class_parents('c'));
+t(fn() => class_parents('\C', false));
+t(fn() => class_implements('I'));
+t(fn() => class_uses('T'));
+t(fn() => class_parents(new C));
+t(fn() => class_parents(m(5)));
+t(fn() => class_uses(m(null), false));
+$f = 'class_parents';
+t(fn() => $f(m('Nope2'), false));
+t(fn() => array_map('class_parents', ['C', 'Nope3']));
+restore_error_handler();
+"##,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        r##"[8192 function_exists(): Passing null to parameter #1 ($function) of type string is deprecated]
+[8192 function_exists(): Passing null to parameter #1 ($function) of type string is deprecated]
+[8192 extension_loaded(): Passing null to parameter #1 ($extension) of type string is deprecated]
+[8192 extension_loaded(): Passing null to parameter #1 ($extension) of type string is deprecated]
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+[8192 extension_loaded(): Passing null to parameter #1 ($extension) of type string is deprecated]
+false
+[8192 function_exists(): Passing null to parameter #1 ($function) of type string is deprecated]
+false
+(cast)true
+(cast)false
+TypeError: extension_loaded(): Argument #1 ($extension) must be of type string, array given
+TypeError: phpversion(): Argument #1 ($extension) must be of type ?string, array given
+TypeError: phpversion(): Argument #1 ($extension) must be of type ?string, B given
+TypeError: spl_autoload_extensions(): Argument #1 ($file_extensions) must be of type ?string, array given
+[2 class_parents(): Class Nope does not exist]
+false
+[2 class_parents(): Class Nope does not exist and could not be loaded]
+false
+[2 class_implements(): Class Nope does not exist]
+false
+[2 class_uses(): Class Nope does not exist and could not be loaded]
+false
+[2 class_parents(): Class \Nope does not exist and could not be loaded]
+false
+{"B":"B"}
+{"B":"B"}
+[]
+[]
+{"B":"B"}
+TypeError: class_parents(): Argument #1 ($object_or_class) must be of type object|string, int given
+TypeError: class_uses(): Argument #1 ($object_or_class) must be of type object|string, null given
+[2 class_parents(): Class Nope2 does not exist]
+false
+[2 class_parents(): Class Nope3 does not exist and could not be loaded]
+[{"B":"B"},false]
+"##,
+    );
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}

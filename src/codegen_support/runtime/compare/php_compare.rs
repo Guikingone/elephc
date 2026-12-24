@@ -106,6 +106,41 @@ fn emit_php_truthy_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // return the truthiness flag
 }
 
+/// Calls a program comparator on the two boxes parked at `[sp,#56]`/`[sp,#64]` and leaves its
+/// answer at `[sp,#72]`. The comparator can throw (two `DateTimeZone`s of different kinds), so both
+/// boxes are published to the unwinder for the duration of the call.
+fn emit_guarded_comparator_aarch64(emitter: &mut Emitter, comparator: &str) {
+    emitter.instruction("sub sp, sp, #64");                                     // reserve two exceptional-owner records
+    emitter.instruction("ldr x0, [sp, #120]");                                  // the left box, above the two records
+    abi::emit_guard_owned_at_stack(emitter, "x0", "__rt_exception_release_owned", 0);
+    emitter.instruction("ldr x0, [sp, #128]");                                  // the right box, above the two records
+    abi::emit_guard_owned_at_stack(emitter, "x0", "__rt_exception_release_owned", 32);
+    emitter.instruction("ldr x0, [sp, #120]");                                  // pass the left boxed operand
+    emitter.instruction("ldr x1, [sp, #128]");                                  // pass the right boxed operand
+    abi::emit_call_label(emitter, &crate::names::function_symbol(comparator)); // x0 = the ordering answer
+    emitter.instruction("str x0, [sp, #136]");                                  // preserve the ordering across the guard and box release
+    abi::emit_unguard_owned_at_stack(emitter, 0);
+    abi::emit_unguard_owned_at_stack(emitter, 32);
+    emitter.instruction("add sp, sp, #64");                                     // release the exceptional-owner records
+}
+
+/// The x86_64 form of [`emit_guarded_comparator_aarch64`]: boxes at `[rbp-64]`/`[rbp-72]`, answer at
+/// `[rbp-80]`.
+fn emit_guarded_comparator_x86_64(emitter: &mut Emitter, comparator: &str) {
+    emitter.instruction("sub rsp, 64");                                         // reserve two exceptional-owner records
+    emitter.instruction("mov rax, QWORD PTR [rbp - 64]");                       // the left box
+    abi::emit_guard_owned_at_stack(emitter, "rax", "__rt_exception_release_owned", 0);
+    emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                       // the right box
+    abi::emit_guard_owned_at_stack(emitter, "rax", "__rt_exception_release_owned", 32);
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 64]");                       // pass the left boxed operand
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 72]");                       // pass the right boxed operand
+    abi::emit_call_label(emitter, &crate::names::function_symbol(comparator)); // rax = the ordering answer
+    emitter.instruction("mov QWORD PTR [rbp - 80], rax");                       // preserve the ordering across the guard and box release
+    abi::emit_unguard_owned_at_stack(emitter, 0);
+    abi::emit_unguard_owned_at_stack(emitter, 32);
+    emitter.instruction("add rsp, 64");                                         // release the exceptional-owner records
+}
+
 /// Emits the AArch64 PHP ordering comparison over two runtime value triples.
 ///
 /// Frame (128 bytes): `[sp,#0..#16]` left tag/lo/hi, `[sp,#24..#40]` right
@@ -142,10 +177,7 @@ fn emit_php_compare_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x1, x2, [sp, #32]");                               // borrow the saved right payload words
     emitter.instruction("bl __rt_mixed_from_value");                            // box the right operand for the typed comparator
     emitter.instruction("str x0, [sp, #64]");                                   // park the right box across the comparator call
-    emitter.instruction("ldr x0, [sp, #56]");                                   // pass the left boxed operand
-    emitter.instruction("ldr x1, [sp, #64]");                                   // pass the right boxed operand
-    abi::emit_call_label(emitter, &crate::names::function_symbol("__elephc_internal_object_compare")); // x0 = ordering, or 3 without an adapter
-    emitter.instruction("str x0, [sp, #72]");                                   // preserve the ordering across box release
+    emit_guarded_comparator_aarch64(emitter, "__elephc_internal_object_compare");
     emitter.instruction("ldr x0, [sp, #56]");                                   // reload the left box for release
     emitter.instruction("bl __rt_decref_mixed");                                // release the temporary left box
     emitter.instruction("ldr x0, [sp, #64]");                                   // reload the right box for release
@@ -263,10 +295,7 @@ fn emit_php_compare_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x1, x2, [sp, #32]");                               // borrow the saved right payload words
     emitter.instruction("bl __rt_mixed_from_value");                            // box the right operand for the ordering comparator
     emitter.instruction("str x0, [sp, #64]");                                   // park the right box across the comparator call
-    emitter.instruction("ldr x0, [sp, #56]");                                   // pass the left boxed operand
-    emitter.instruction("ldr x1, [sp, #64]");                                   // pass the right boxed operand
-    abi::emit_call_label(emitter, &crate::names::function_symbol("__elephc_internal_order_compare")); // x0 = ordering, 2 uncomparable, 3 unhandled
-    emitter.instruction("str x0, [sp, #72]");                                   // preserve the ordering across box release
+    emit_guarded_comparator_aarch64(emitter, "__elephc_internal_order_compare");
     emitter.instruction("ldr x0, [sp, #56]");                                   // reload the left box for release
     emitter.instruction("bl __rt_decref_mixed");                                // release the temporary left box
     emitter.instruction("ldr x0, [sp, #64]");                                   // reload the right box for release
@@ -543,10 +572,7 @@ fn emit_php_compare_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rsi, QWORD PTR [rbp - 48]");                       // borrow the saved right high word
     emitter.instruction("call __rt_mixed_from_value");                          // box the right operand for the typed comparator
     emitter.instruction("mov QWORD PTR [rbp - 72], rax");                       // park the right box across the comparator call
-    emitter.instruction("mov rdi, QWORD PTR [rbp - 64]");                       // pass the left boxed operand
-    emitter.instruction("mov rsi, QWORD PTR [rbp - 72]");                       // pass the right boxed operand
-    abi::emit_call_label(emitter, &crate::names::function_symbol("__elephc_internal_object_compare")); // rax = ordering, or 3 without an adapter
-    emitter.instruction("mov QWORD PTR [rbp - 80], rax");                       // preserve the ordering across box release
+    emit_guarded_comparator_x86_64(emitter, "__elephc_internal_object_compare");
     emitter.instruction("mov rax, QWORD PTR [rbp - 64]");                       // reload the left box for release
     emitter.instruction("call __rt_decref_mixed");                              // release the temporary left box
     emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                       // reload the right box for release
@@ -676,10 +702,7 @@ fn emit_php_compare_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rsi, QWORD PTR [rbp - 48]");                       // borrow the saved right high word
     emitter.instruction("call __rt_mixed_from_value");                          // box the right operand for the ordering comparator
     emitter.instruction("mov QWORD PTR [rbp - 72], rax");                       // park the right box across the comparator call
-    emitter.instruction("mov rdi, QWORD PTR [rbp - 64]");                       // pass the left boxed operand
-    emitter.instruction("mov rsi, QWORD PTR [rbp - 72]");                       // pass the right boxed operand
-    abi::emit_call_label(emitter, &crate::names::function_symbol("__elephc_internal_order_compare")); // rax = ordering, 2 uncomparable, 3 unhandled
-    emitter.instruction("mov QWORD PTR [rbp - 80], rax");                       // preserve the ordering across box release
+    emit_guarded_comparator_x86_64(emitter, "__elephc_internal_order_compare");
     emitter.instruction("mov rax, QWORD PTR [rbp - 64]");                       // reload the left box for release
     emitter.instruction("call __rt_decref_mixed");                              // release the temporary left box
     emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                       // reload the right box for release

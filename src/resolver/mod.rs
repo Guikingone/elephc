@@ -24,6 +24,7 @@ pub(crate) use engine_includes::inline_eval_fragment;
 mod exprs;
 mod files;
 mod function_variants;
+pub(crate) use function_variants::with_exclusive_files;
 mod include_path;
 mod included_scope;
 mod scoped_expression_include;

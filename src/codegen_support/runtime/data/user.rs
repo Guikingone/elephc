@@ -4987,7 +4987,7 @@ fn datetime_debug_info_owner(
 fn is_datetime_runtime_debug_info_class(name: &str) -> bool {
     matches!(
         php_symbol_key(name).as_str(),
-        "datetime" | "datetimeimmutable"
+        "datetime" | "datetimeimmutable" | "datetimezone"
     )
 }
 

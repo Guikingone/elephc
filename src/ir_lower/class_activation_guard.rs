@@ -32,7 +32,7 @@ use crate::parser::ast::{ClassLikeKind, Expr, ExprKind, Stmt, StmtKind, StaticRe
 
 /// Which `*_exists()` answers for a dependency; the guard helper's `$kind` argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DependencyKind {
+pub(crate) enum DependencyKind {
     Class = 0,
     Interface = 1,
     Trait = 2,
@@ -89,25 +89,12 @@ fn collect_dependencies(program: &[Stmt]) -> Dependencies {
         return dependencies;
     }
     crate::parser::ast::visit::walk_stmts(program, &mut |statement| {
-        let (name, parent, traits, interfaces) = match &statement.kind {
-            StmtKind::ClassDecl { name, extends, implements, trait_uses, .. } => {
-                (name, extends.as_ref(), Some(trait_uses), implements.as_slice())
-            }
-            StmtKind::EnumDecl { name, implements, trait_uses, .. } => {
-                (name, None, Some(trait_uses), implements.as_slice())
-            }
-            StmtKind::InterfaceDecl { name, extends, .. } => (name, None, None, extends.as_slice()),
-            StmtKind::TraitDecl { name, trait_uses, .. } => (name, None, Some(trait_uses), &[][..]),
-            _ => return,
+        let Some((name, named)) = declared_dependencies(statement) else {
+            return;
         };
-        let traits = traits.into_iter().flatten().flat_map(|used| used.trait_names.iter());
-        let named = parent
-            .into_iter()
-            .map(|name| (name, DependencyKind::Class))
-            .chain(traits.map(|name| (name, DependencyKind::Trait)))
-            .chain(interfaces.iter().map(|name| (name, DependencyKind::Interface)));
         let named: Vec<(String, DependencyKind)> = named
-            .map(|(name, kind)| (name.as_str().trim_start_matches('\\').to_string(), kind))
+            .into_iter()
+            .map(|(name, kind)| (name.to_string(), kind))
             .filter(|(name, _)| activated.contains(&php_symbol_key(name)))
             .collect();
         if !named.is_empty() {
@@ -115,6 +102,31 @@ fn collect_dependencies(program: &[Stmt]) -> Dependencies {
         }
     });
     dependencies
+}
+
+/// The name a class-like declaration declares, and the parent, traits and interfaces it names
+/// in the order php looks them up.
+pub(crate) fn declared_dependencies(statement: &Stmt) -> Option<(&str, Vec<(&str, DependencyKind)>)> {
+    let (name, parent, traits, interfaces) = match &statement.kind {
+        StmtKind::ClassDecl { name, extends, implements, trait_uses, .. } => {
+            (name, extends.as_ref(), Some(trait_uses), implements.as_slice())
+        }
+        StmtKind::EnumDecl { name, implements, trait_uses, .. } => {
+            (name, None, Some(trait_uses), implements.as_slice())
+        }
+        StmtKind::InterfaceDecl { name, extends, .. } => (name, None, None, extends.as_slice()),
+        StmtKind::TraitDecl { name, trait_uses, .. } => (name, None, Some(trait_uses), &[][..]),
+        _ => return None,
+    };
+    let traits = traits.into_iter().flatten().flat_map(|used| used.trait_names.iter());
+    let named = parent
+        .into_iter()
+        .map(|name| (name, DependencyKind::Class))
+        .chain(traits.map(|name| (name, DependencyKind::Trait)))
+        .chain(interfaces.iter().map(|name| (name, DependencyKind::Interface)))
+        .map(|(name, kind)| (name.as_str().trim_start_matches('\\'), kind))
+        .collect();
+    Some((name.as_str(), named))
 }
 
 /// Emits, ahead of the declaration of `name`, the load of every name it links against that
@@ -272,7 +284,8 @@ fn dynamic_receiver(expr: &Expr) -> Option<&Expr> {
         _ => return None,
     };
     let simple = match &receiver.kind {
-        ExprKind::Variable(_) => true,
+        // Constant propagation turns `new $n` into a literal name, which still loads the class.
+        ExprKind::Variable(_) | ExprKind::StringLiteral(_) => true,
         ExprKind::PropertyAccess { object, .. } => matches!(object.kind, ExprKind::This),
         _ => false,
     };

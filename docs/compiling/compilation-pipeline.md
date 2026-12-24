@@ -191,6 +191,16 @@ the entry program:
 The rest of a dependency is compiled only when something reaches it, so an
 unused component costs no build time and no binary size. No option is needed.
 
+### Files written again at run time
+
+A program may write a PHP file it was built with into another directory and
+include it from there, as a cache rebuild does. When a dependency includes a
+computed path that names an existing file the build never saw, the file is
+hashed (SHA-256) and the compiled unit with the same bytes runs, with `_once`
+tracked under the new path. A file with any other content throws an `Error`
+asking to rebuild the application. Files that read `__DIR__` or `__FILE__` are
+not matched this way yet.
+
 ### Class files left to the runtime autoloader
 
 php parses a class file only when something asks for the class; a native

@@ -446,6 +446,8 @@ pub(crate) struct CliConfig {
     /// Root every compile-time include must stay under (`--confine-includes <root>`, or
     /// `[build] confine_includes` in `elephc.toml`); `None` leaves includes unconfined, as php.
     pub(crate) confine_includes: Option<std::path::PathBuf>,
+    /// The files `[build] include` of `elephc.toml` names, compiled as include units.
+    pub(crate) build_include: Vec<crate::build_include::ListedFile>,
     /// Optional capabilities the user force-enabled with `--with-<name>` (short
     /// names such as `"pdo"` or `"regex"`). Bridge names force-link their
     /// staticlib; runtime capabilities enable their helper/native requirements.
@@ -1276,6 +1278,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         web_application,
         web_handler,
         confine_includes,
+        build_include: Vec::new(),
         with_crates,
         apm_collector,
         apm_transactions,

@@ -23,7 +23,7 @@ pub(in crate::ir_lower) fn lower_object_comparison_dispatch(module: &mut Module)
     for name in classes {
         let compare = elephc_builtin_contract::lookup_class(name)
             .and_then(|class| class.operators.and_then(|operators| operators.compare))
-            .or_else(|| intl_compare_method(name));
+            .or_else(|| internal_compare_method(name));
         let Some(method) = compare else { continue; };
         let condition = e_binop(e_instance_of(e_var("left"), name), BinOp::Or,
             e_instance_of(e_var("right"), name));
@@ -51,10 +51,10 @@ pub(in crate::ir_lower) fn lower_object_comparison_dispatch(module: &mut Module)
     module.add_function(function);
 }
 
-/// Returns the compare handler for a synthetic Intl class, which is not in the shared class
-/// catalog. Only the classes php-src gives a `compare_objects` handler are listed.
-fn intl_compare_method(name: &str) -> Option<&'static str> {
-    matches!(name, "IntlBreakIterator" | "IntlTimeZone").then_some("__elephc_compare")
+/// Returns the compare handler of a synthetic class whose catalog entry names none. Only classes
+/// php-src gives a `compare_objects` handler are listed.
+fn internal_compare_method(name: &str) -> Option<&'static str> {
+    matches!(name, "DateTimeZone" | "IntlBreakIterator" | "IntlTimeZone").then_some("__elephc_compare")
 }
 
 /// Symbol of the ordering comparator `__rt_php_compare` calls for two non-scalar operands.
@@ -106,6 +106,26 @@ pub(in crate::ir_lower) fn lower_order_comparison_dispatch(module: &mut Module) 
                 ),
                 s_return(e_binop(micros("left"), BinOp::Spaceship, micros("right"))),
             ],
+            Vec::new(),
+            None,
+        ));
+    }
+    if module.class_infos.contains_key("DateTimeZone") {
+        statements.push(s_if(
+            e_binop(
+                e_instance_of(e_var("left"), "DateTimeZone"),
+                BinOp::And,
+                e_instance_of(e_var("right"), "DateTimeZone"),
+            ),
+            vec![s_return(e_ternary(
+                e_binop(
+                    e_static_call("DateTimeZone", "__elephc_compare", vec![e_var("left"), e_var("right")]),
+                    BinOp::StrictEq,
+                    e_int(0),
+                ),
+                e_int(0),
+                e_int(2),
+            ))],
             Vec::new(),
             None,
         ));

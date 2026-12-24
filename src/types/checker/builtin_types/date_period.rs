@@ -264,13 +264,13 @@ fn class_const(name: &str, value: i64) -> ClassConst {
 /// The seven `DateInterval` components stored on `DatePeriod`, paired with the
 /// `DateInterval` property they mirror: (storage property, interval property).
 const INTERVAL_PARTS: [(&str, &str); 7] = [
-    ("iv_y", "y"),
-    ("iv_m", "m"),
-    ("iv_d", "d"),
-    ("iv_h", "h"),
-    ("iv_i", "i"),
-    ("iv_s", "s"),
-    ("iv_invert", "invert"),
+    ("__elephc_iv_y", "y"),
+    ("__elephc_iv_m", "m"),
+    ("__elephc_iv_d", "d"),
+    ("__elephc_iv_h", "h"),
+    ("__elephc_iv_i", "i"),
+    ("__elephc_iv_s", "s"),
+    ("__elephc_iv_invert", "invert"),
 ];
 
 /// Builds the statements that materialize a `$iv` local `DateInterval` from the
@@ -296,9 +296,9 @@ fn date_period_constructor() -> ClassMethod {
     // `mixed` so an int recurrence count or a DateTimeInterface end both pass the checker.
     let end_ty = Some(TypeExpr::Named(Name::unqualified("mixed")));
     let mut body = vec![
-        assign_this("startTs", mcall(var("start"), "getTimestamp", Vec::new())),
+        assign_this("__elephc_startTs", mcall(var("start"), "getTimestamp", Vec::new())),
         assign_this(
-            "startIsImmutable",
+            "__elephc_startIsImmutable",
             Expr::new(
                 ExprKind::InstanceOf {
                     value: Box::new(var("start")),
@@ -316,21 +316,21 @@ fn date_period_constructor() -> ClassMethod {
     body.push(if_else(
         call("is_int", vec![var("end")]),
         vec![
-            assign_this("useCount", int_lit(1)),
-            assign_this("recurrenceCount", cast_int(var("end"))),
-            assign_this("endTs", int_lit(0)),
+            assign_this("__elephc_useCount", int_lit(1)),
+            assign_this("__elephc_recurrenceCount", cast_int(var("end"))),
+            assign_this("__elephc_endTs", int_lit(0)),
         ],
         Some(vec![
-            assign_this("useCount", int_lit(0)),
-            assign_this("recurrenceCount", int_lit(0)),
-            assign_this("endTs", mcall(var("end"), "getTimestamp", Vec::new())),
+            assign_this("__elephc_useCount", int_lit(0)),
+            assign_this("__elephc_recurrenceCount", int_lit(0)),
+            assign_this("__elephc_endTs", mcall(var("end"), "getTimestamp", Vec::new())),
         ]),
     ));
     // EXCLUDE_START_DATE = 1, INCLUDE_END_DATE = 2 → keep only the relevant bit.
-    body.push(assign_this("excludeStart", bin(var("options"), BinOp::BitAnd, int_lit(1))));
-    body.push(assign_this("includeEnd", bin(var("options"), BinOp::BitAnd, int_lit(2))));
-    body.push(assign_this("curTs", this_prop("startTs")));
-    body.push(assign_this("idx", int_lit(0)));
+    body.push(assign_this("__elephc_excludeStart", bin(var("options"), BinOp::BitAnd, int_lit(1))));
+    body.push(assign_this("__elephc_includeEnd", bin(var("options"), BinOp::BitAnd, int_lit(2))));
+    body.push(assign_this("__elephc_curTs", this_prop("__elephc_startTs")));
+    body.push(assign_this("__elephc_idx", int_lit(0)));
     method(
         "__construct",
         vec![
@@ -349,9 +349,9 @@ fn date_period_constructor() -> ClassMethod {
 fn date_period_advance() -> ClassMethod {
     let mut body = build_interval_local();
     body.push(assign("tmp", new_obj("DateTime", Vec::new())));
-    body.push(expr_stmt(mcall(var("tmp"), "setTimestamp", vec![this_prop("curTs")])));
+    body.push(expr_stmt(mcall(var("tmp"), "setTimestamp", vec![this_prop("__elephc_curTs")])));
     body.push(expr_stmt(mcall(var("tmp"), "add", vec![var("iv")])));
-    body.push(assign_this("curTs", mcall(var("tmp"), "getTimestamp", Vec::new())));
+    body.push(assign_this("__elephc_curTs", mcall(var("tmp"), "getTimestamp", Vec::new())));
     method_vis("_advance", Visibility::Private, Vec::new(), Some(TypeExpr::Void), body)
 }
 
@@ -363,11 +363,11 @@ fn date_period_rewind() -> ClassMethod {
         Vec::new(),
         Some(TypeExpr::Void),
         vec![
-            assign_this("curTs", this_prop("startTs")),
-            assign_this("idx", int_lit(0)),
-            assign_this("started", int_lit(1)),
+            assign_this("__elephc_curTs", this_prop("__elephc_startTs")),
+            assign_this("__elephc_idx", int_lit(0)),
+            assign_this("__elephc_started", int_lit(1)),
             if_else(
-                this_prop("excludeStart"),
+                this_prop("__elephc_excludeStart"),
                 vec![expr_stmt(mcall(Expr::new(ExprKind::This, dummy()), "_advance", Vec::new()))],
                 None,
             ),
@@ -383,31 +383,31 @@ fn date_period_rewind() -> ClassMethod {
 /// before the end (`<=` when `INCLUDE_END_DATE` is set, `<` otherwise).
 fn date_period_valid() -> ClassMethod {
     let count_branch = vec![ret(bin(
-        this_prop("idx"),
+        this_prop("__elephc_idx"),
         BinOp::LtEq,
-        bin(this_prop("recurrenceCount"), BinOp::Sub, this_prop("excludeStart")),
+        bin(this_prop("__elephc_recurrenceCount"), BinOp::Sub, this_prop("__elephc_excludeStart")),
     ))];
     let date_branch = vec![if_else(
-        this_prop("includeEnd"),
-        vec![ret(bin(this_prop("curTs"), BinOp::LtEq, this_prop("endTs")))],
-        Some(vec![ret(bin(this_prop("curTs"), BinOp::Lt, this_prop("endTs")))]),
+        this_prop("__elephc_includeEnd"),
+        vec![ret(bin(this_prop("__elephc_curTs"), BinOp::LtEq, this_prop("__elephc_endTs")))],
+        Some(vec![ret(bin(this_prop("__elephc_curTs"), BinOp::Lt, this_prop("__elephc_endTs")))]),
     )];
     method(
         "valid",
         Vec::new(),
         Some(TypeExpr::Bool),
-        vec![if_else(this_prop("useCount"), count_branch, Some(date_branch))],
+        vec![if_else(this_prop("__elephc_useCount"), count_branch, Some(date_branch))],
     )
 }
 
 #[cfg(test)]
 const CURRENT_SRC: &str = r#"<?php
-if ($this->startIsImmutable) {
+if ($this->__elephc_startIsImmutable) {
     $d = new DateTimeImmutable();
-    return $d->setTimestamp($this->curTs);
+    return $d->setTimestamp($this->__elephc_curTs);
 }
 $d = new DateTime();
-$d->setTimestamp($this->curTs);
+$d->setTimestamp($this->__elephc_curTs);
 return $d;
 "#;
 
@@ -425,7 +425,7 @@ fn date_period_current() -> ClassMethod {
 
 /// `DatePeriod::key(): int` — returns the zero-based iteration index.
 fn date_period_key() -> ClassMethod {
-    method("key", Vec::new(), Some(TypeExpr::Int), vec![ret(this_prop("idx"))])
+    method("key", Vec::new(), Some(TypeExpr::Int), vec![ret(this_prop("__elephc_idx"))])
 }
 
 /// `DatePeriod::next(): void` — advances the cursor by one interval and bumps the index.
@@ -436,27 +436,27 @@ fn date_period_next() -> ClassMethod {
         Some(TypeExpr::Void),
         vec![
             expr_stmt(mcall(Expr::new(ExprKind::This, dummy()), "_advance", Vec::new())),
-            assign_this("idx", bin(this_prop("idx"), BinOp::Add, int_lit(1))),
+            assign_this("__elephc_idx", bin(this_prop("__elephc_idx"), BinOp::Add, int_lit(1))),
         ],
     )
 }
 
 #[cfg(test)]
 const GET_START_DATE_SRC: &str = r#"<?php
-if ($this->startIsImmutable) {
+if ($this->__elephc_startIsImmutable) {
     $d = new DateTimeImmutable();
-    return $d->setTimestamp($this->startTs);
+    return $d->setTimestamp($this->__elephc_startTs);
 }
 $d = new DateTime();
-$d->setTimestamp($this->startTs);
+$d->setTimestamp($this->__elephc_startTs);
 return $d;
 "#;
 
 #[cfg(test)]
 const GET_END_DATE_SRC: &str = r#"<?php
-if ($this->useCount) { return null; }
+if ($this->__elephc_useCount) { return null; }
 $d = $this->getStartDate();
-return $d->setTimestamp($this->endTs);
+return $d->setTimestamp($this->__elephc_endTs);
 "#;
 
 #[cfg(test)]
@@ -464,10 +464,10 @@ const MAGIC_GET_SRC: &str = r#"<?php
 if ($name === 'start') { return $this->getStartDate(); }
 if ($name === 'end') { return $this->getEndDate(); }
 if ($name === 'interval') { return $this->getDateInterval(); }
-if ($name === 'recurrences') { return $this->recurrenceCount + 1 - $this->excludeStart + ($this->includeEnd ? 1 : 0); }
-if ($name === 'include_start_date') { return $this->excludeStart === 0; }
-if ($name === 'include_end_date') { return $this->includeEnd !== 0; }
-if ($name === 'current') { return $this->started ? $this->current() : null; }
+if ($name === 'recurrences') { return $this->__elephc_recurrenceCount + 1 - $this->__elephc_excludeStart + ($this->__elephc_includeEnd ? 1 : 0); }
+if ($name === 'include_start_date') { return $this->__elephc_excludeStart === 0; }
+if ($name === 'include_end_date') { return $this->__elephc_includeEnd !== 0; }
+if ($name === 'current') { return $this->__elephc_started ? $this->current() : null; }
 return null;
 "#;
 
@@ -522,8 +522,8 @@ return ['start' => $this->__get('start'), 'current' => $this->__get('current'), 
 #[cfg(test)]
 const UNSERIALIZE_SRC: &str = r#"<?php
 $start = $data['start'];
-$this->startTs = $start->getTimestamp();
-$this->startIsImmutable = $start instanceof DateTimeImmutable;
+$this->__elephc_startTs = $start->getTimestamp();
+$this->__elephc_startIsImmutable = $start instanceof DateTimeImmutable;
 $iv = $data['interval'];
 $this->iv_y = $iv->y;
 $this->iv_m = $iv->m;
@@ -532,25 +532,25 @@ $this->iv_h = $iv->h;
 $this->iv_i = $iv->i;
 $this->iv_s = $iv->s;
 $this->iv_invert = $iv->invert;
-$this->excludeStart = $data['include_start_date'] ? 0 : 1;
-$this->includeEnd = $data['include_end_date'] ? 2 : 0;
+$this->__elephc_excludeStart = $data['include_start_date'] ? 0 : 1;
+$this->__elephc_includeEnd = $data['include_end_date'] ? 2 : 0;
 $end = $data['end'];
 if ($end === null) {
-    $this->useCount = 1;
-    $this->recurrenceCount = (int) $data['recurrences'] - 1 + $this->excludeStart - ($this->includeEnd ? 1 : 0);
-    $this->endTs = 0;
+    $this->__elephc_useCount = 1;
+    $this->__elephc_recurrenceCount = (int) $data['recurrences'] - 1 + $this->__elephc_excludeStart - ($this->__elephc_includeEnd ? 1 : 0);
+    $this->__elephc_endTs = 0;
 } else {
-    $this->useCount = 0;
-    $this->recurrenceCount = 0;
-    $this->endTs = $end->getTimestamp();
+    $this->__elephc_useCount = 0;
+    $this->__elephc_recurrenceCount = 0;
+    $this->__elephc_endTs = $end->getTimestamp();
 }
-$this->curTs = $this->startTs;
-$this->idx = 0;
-$this->started = 0;
+$this->__elephc_curTs = $this->__elephc_startTs;
+$this->__elephc_idx = 0;
+$this->__elephc_started = 0;
 $current = $data['current'];
 if ($current !== null) {
-    $this->curTs = $current->getTimestamp();
-    $this->started = 1;
+    $this->__elephc_curTs = $current->getTimestamp();
+    $this->__elephc_started = 1;
 }
 
 "#;
@@ -593,8 +593,8 @@ fn date_period_get_recurrences() -> ClassMethod {
         Vec::new(),
         Some(TypeExpr::Nullable(Box::new(TypeExpr::Int))),
         vec![if_else(
-            this_prop("useCount"),
-            vec![ret(this_prop("recurrenceCount"))],
+            this_prop("__elephc_useCount"),
+            vec![ret(this_prop("__elephc_recurrenceCount"))],
             Some(vec![ret(null_lit())]),
         )],
     )
@@ -750,20 +750,20 @@ fn date_period_methods() -> Vec<ClassMethod> {
 
 /// Builds the `DatePeriod` integer state properties.
 fn date_period_properties() -> Vec<ClassProperty> {
-    let mut props = vec![int_property("startTs"), int_property("endTs"), bool_property("startIsImmutable")];
+    let mut props = vec![int_property("__elephc_startTs"), int_property("__elephc_endTs"), bool_property("__elephc_startIsImmutable")];
     for (store, _) in INTERVAL_PARTS {
         props.push(int_property(store));
     }
-    props.push(int_property("excludeStart"));
-    props.push(int_property("includeEnd"));
-    props.push(int_property("curTs"));
-    props.push(int_property("idx"));
+    props.push(int_property("__elephc_excludeStart"));
+    props.push(int_property("__elephc_includeEnd"));
+    props.push(int_property("__elephc_curTs"));
+    props.push(int_property("__elephc_idx"));
     // useCount selects the count form; recurrenceCount holds its repeat count. php's public
     // `recurrences` property is a different number, answered by `__get`.
-    props.push(int_property("useCount"));
-    props.push(int_property("recurrenceCount"));
+    props.push(int_property("__elephc_useCount"));
+    props.push(int_property("__elephc_recurrenceCount"));
     // Set by `rewind()`: php's `current` property is null until iteration starts.
-    props.push(int_property("started"));
+    props.push(int_property("__elephc_started"));
     props
 }
 

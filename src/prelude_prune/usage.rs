@@ -1750,6 +1750,12 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             }
         }
         ExprKind::ConstRef(name) => {
+            // An unqualified constant in a namespace reads the global one when its own is not
+            // declared, so the global name is a use too: `PASSWORD_BCRYPT` in an autoloaded
+            // `App\Hasher` needs the password prelude.
+            if let Some(global) = name.function_fallback() {
+                usage.constants.insert(global.to_string());
+            }
             usage.constants.insert(
                 name.as_canonical()
                     .trim_start_matches('\\')

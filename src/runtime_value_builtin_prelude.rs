@@ -14,6 +14,7 @@
 //! - `strict` carries the CALLER's `strict_types`: the prelude itself is coercive.
 //! - Built as AST, never parsed from PHP source.
 
+use crate::names::Name;
 use crate::parser::ast::{BinOp, CastType, Expr, ExprKind, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_binop, e_bool, e_call, e_cast, e_instance_of, e_int, e_new, e_not, e_null, e_str, e_ternary,
@@ -72,6 +73,10 @@ pub(crate) fn helper_for_call(builtin: &str, args: &[Expr]) -> Option<&'static s
         }
     }
     let helper = helper_name(builtin)?;
+    // Whether the program declares the named class is only known at lowering.
+    if matches!(builtin, "class_implements" | "class_parents" | "class_uses") {
+        return Some(helper);
+    }
     let (position, name) = selector(builtin)?;
     let spread = args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_)));
     let is_name = matches!(
@@ -104,6 +109,11 @@ enum Scalar {
     Text,
 }
 
+/// The declared `mixed` of a defaulted parameter: a default alone would type it.
+fn mixed() -> TypeExpr {
+    TypeExpr::Named(Name::unqualified("mixed"))
+}
+
 /// `$left && $right`.
 fn and(left: Expr, right: Expr) -> Expr {
     e_binop(left, BinOp::And, right)
@@ -127,6 +137,15 @@ fn same(name: &str, value: Expr) -> Expr {
 /// `if ($condition) { return $value; }`
 fn return_if(condition: Expr, value: Expr) -> Stmt {
     s_if(condition, vec![s_return(value)], vec![], None)
+}
+
+/// What php's TypeError calls the value of `$name`: `true`, `false` or its debug type.
+fn given(name: &str) -> Expr {
+    e_ternary(
+        is("is_bool", name),
+        e_ternary(e_var(name), e_str("true"), e_str("false")),
+        e_call("get_debug_type", vec![e_var(name)]),
+    )
 }
 
 /// Binds `$name`, parameter `position` of `function`, to a scalar as php binds it: the
@@ -154,17 +173,18 @@ fn bind(function: &str, position: usize, name: &str, kind: Scalar) -> Vec<Stmt> 
     if kind == Scalar::Int {
         refused = or(refused, and(is("is_string", name), e_not(is("is_numeric", name))));
     }
+    // php shows the declared type, which is nullable for these two.
+    let shown = match function {
+        "phpversion" | "spl_autoload_extensions" => "?string",
+        _ => expected,
+    };
     let message = e_binop(
         e_binop(
             e_str(&format!(
-                "{function}(): Argument #{position} (${name}) must be of type {expected}, "
+                "{function}(): Argument #{position} (${name}) must be of type {shown}, "
             )),
             BinOp::Concat,
-            e_ternary(
-                is("is_bool", name),
-                e_ternary(e_var(name), e_str("true"), e_str("false")),
-                e_call("get_debug_type", vec![e_var(name)]),
-            ),
+            given(name),
         ),
         BinOp::Concat,
         e_str(" given"),
@@ -236,7 +256,7 @@ fn build(builtin: &str, helper: &str) -> Stmt {
             strict(
                 function(helper)
                     .param_untyped("string")
-                    .param_untyped("format")
+                    .param_default("format", mixed(), e_int(0))
                     .param_untyped_default("characters", e_null()),
             )
         }
@@ -251,7 +271,7 @@ fn build(builtin: &str, helper: &str) -> Stmt {
             body.push(throw_value_error(
                 "count_chars(): Argument #2 ($mode) must be between 0 and 4 (inclusive)",
             ));
-            strict(function(helper).param_untyped("string").param_untyped("mode"))
+            strict(function(helper).param_untyped("string").param_default("mode", mixed(), e_int(0)))
         }
         "array_chunk" => {
             body.extend(bind(builtin, 3, "preserve_keys", Scalar::Bool));
@@ -264,7 +284,7 @@ fn build(builtin: &str, helper: &str) -> Stmt {
                 function(helper)
                     .param_untyped("array")
                     .param_untyped("length")
-                    .param_untyped("preserve_keys"),
+                    .param_default("preserve_keys", mixed(), e_bool(false)),
             )
         }
         "array_slice" => {
@@ -281,17 +301,70 @@ fn build(builtin: &str, helper: &str) -> Stmt {
                 function(helper)
                     .param_untyped("array")
                     .param_untyped("offset")
-                    .param_untyped("length")
-                    .param_untyped("preserve_keys"),
+                    .param_default("length", mixed(), e_null())
+                    .param_default("preserve_keys", mixed(), e_bool(false)),
             )
         }
         "class_implements" | "class_parents" | "class_uses" => {
             body.extend(bind(builtin, 2, "autoload", Scalar::Bool));
             let call =
                 |autoload: bool| e_call(builtin, vec![e_var("object_or_class"), e_bool(autoload)]);
-            body.push(return_if(e_var("autoload"), call(true)));
-            body.push(s_return(call(false)));
-            strict(function(helper).param_untyped("object_or_class").param_untyped("autoload"))
+            body.push(s_if(
+                and(
+                    e_not(is("is_object", "object_or_class")),
+                    e_not(is("is_string", "object_or_class")),
+                ),
+                vec![s_throw(e_new(
+                    "TypeError",
+                    vec![e_binop(
+                        e_binop(
+                            e_str(&format!(
+                                "{builtin}(): Argument #1 ($object_or_class) must be of type \
+                                 object|string, "
+                            )),
+                            BinOp::Concat,
+                            given("object_or_class"),
+                        ),
+                        BinOp::Concat,
+                        e_str(" given"),
+                    )],
+                ))],
+                vec![],
+                None,
+            ));
+            body.push(s_if(
+                e_var("autoload"),
+                vec![s_assign("relations", call(true))],
+                vec![],
+                Some(vec![s_assign("relations", call(false))]),
+            ));
+            body.push(s_if(
+                same("relations", e_bool(false)),
+                vec![s_expr(e_call(
+                    "__elephc_builtin_warning",
+                    vec![e_binop(
+                        e_binop(
+                            e_binop(
+                                e_str(&format!("{builtin}(): Class ")),
+                                BinOp::Concat,
+                                e_var("object_or_class"),
+                            ),
+                            BinOp::Concat,
+                            e_str(" does not exist"),
+                        ),
+                        BinOp::Concat,
+                        e_ternary(e_var("autoload"), e_str(" and could not be loaded"), e_str("")),
+                    )],
+                ))],
+                vec![],
+                None,
+            ));
+            body.push(s_return(e_var("relations")));
+            strict(
+                function(helper)
+                    .param_untyped("object_or_class")
+                    .param_default("autoload", mixed(), e_bool(true)),
+            )
         }
         "extension_loaded" => {
             body.extend(bind(builtin, 1, "extension", Scalar::Text));
@@ -308,7 +381,7 @@ fn build(builtin: &str, helper: &str) -> Stmt {
             body.extend(bind(builtin, 1, "zend_extensions", Scalar::Bool));
             body.push(return_if(e_var("zend_extensions"), e_call(builtin, vec![e_bool(true)])));
             body.push(s_return(e_call(builtin, vec![e_bool(false)])));
-            strict(function(helper).param_untyped("zend_extensions"))
+            strict(function(helper).param_default("zend_extensions", mixed(), e_bool(false)))
         }
         "function_exists" => {
             body.extend(bind(builtin, 1, "function", Scalar::Text));

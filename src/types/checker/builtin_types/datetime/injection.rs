@@ -90,7 +90,7 @@ pub(crate) fn inject_builtin_datetime(
                 is_readonly_class: false,
                 properties: vec![
                     property(
-                        "name",
+                        "__elephc_name",
                         TypeExpr::Str,
                         Expr::new(ExprKind::StringLiteral("UTC".to_string()), dummy()),
                     ),
@@ -110,6 +110,11 @@ pub(crate) fn inject_builtin_datetime(
                         datetime_zone_constructor(),
                         datetime_zone_get_name(),
                         datetime_zone_json_projection(),
+                        datetime_zone_serialize(),
+                        datetime_zone_unserialize(),
+                        datetime_zone_debug_info(),
+                        datetime_zone_compare(),
+                        set_state("DateTimeZone"),
                         datetime_zone_get_offset(),
                         datetime_zone_list_identifiers(),
                         datetime_zone_from_parts(),
@@ -162,6 +167,7 @@ pub(crate) fn inject_builtin_datetime(
                     m.push(datetime_set_isodate());
                     m.push(datetime_date_create("DateTimeImmutable"));
                     m.push(datetime_serialize());
+                    m.push(set_state("DateTimeImmutable"));
                     m
                 },
                 attributes: Vec::new(),
@@ -183,6 +189,7 @@ pub(crate) fn inject_builtin_datetime(
         methods.push(datetime_set_isodate());
         methods.push(datetime_date_create("DateTime"));
         methods.push(datetime_serialize());
+        methods.push(set_state("DateTime"));
         methods.push(datetime_date_parse_from_format());
         methods.push(datetime_date_parse());
         methods.push(datetime_gettimeofday());

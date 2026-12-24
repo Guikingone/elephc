@@ -289,13 +289,19 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
         }
     }
     super::array_builtin_args::guard_iterable_variable_builtin_args(ctx, name.as_str(), args);
-    super::array_builtin_args::guard_mixed_string_builtin_args(ctx, name.as_str(), args, expr.span);
     super::array_builtin_args::guard_ord_empty_string(ctx, name.as_str(), args, expr.span);
-    if let Some(value) = super::array_builtin_args::lower_object_string_arg(ctx, name, args, expr) {
-        return value;
-    }
-    if let Some(value) = super::array_builtin_args::lower_call_result_string_arg(ctx, name, args, expr) {
-        return value;
+    // A run-time helper binds its argument itself; a check here would report it twice.
+    let builtin_key = php_symbol_key(name.as_str().trim_start_matches('\\'));
+    if ctx.functions.contains_key(&builtin_key)
+        || super::compat_preludes::runtime_value_helper(ctx, &builtin_key, args).is_none()
+    {
+        super::array_builtin_args::guard_mixed_string_builtin_args(ctx, name.as_str(), args, expr.span);
+        if let Some(value) = super::array_builtin_args::lower_object_string_arg(ctx, name, args, expr) {
+            return value;
+        }
+        if let Some(value) = super::array_builtin_args::lower_call_result_string_arg(ctx, name, args, expr) {
+            return value;
+        }
     }
     if let Some(value) = constants::lower_dynamic_constant_call(ctx, name, args, expr) {
         return value;
@@ -1541,12 +1547,16 @@ fn emit_builtin_call_value_with_target(
                 value: lowered.value,
                 ir_type: ctx.builder.value_type(lowered.value),
             };
+            // A call split on a null argument merges its arms through an owned temp, which holds
+            // its own copy or reference: the value taken out of it is an independent owner,
+            // whatever one arm of the builtin would alias.
+            let merged_owner = ctx.value_is_taken_owned_temp(raw_call.value);
             // Substring and trim calls can return interior views into their source string. When source-order
             // evaluation transferred a pinned temporary into the final call operand, letting
             // that pin flow through the result would either leak its base allocation forever
             // or free an interior pointer. Persist the view before retiring the base owner so
             // the result has an ordinary independent string lifetime.
-            let stabilizes_evaluation_pin = matches!(
+            let stabilizes_evaluation_pin = !merged_owner && matches!(
                 def.spec.semantics.lowering,
                 crate::builtins::semantics::BuiltinLowering::Runtime(
                     crate::ir::RuntimeCallTarget::Function(crate::ir::RuntimeFnId::Substr
@@ -1586,7 +1596,7 @@ fn emit_builtin_call_value_with_target(
             // Consumers make lifetime decisions during lowering, before final
             // ownership refinement. In particular, Fresh strings already own
             // heap storage and must not be persisted again as concat scratch.
-            if (detached_copy || matches!(
+            if (merged_owner || detached_copy || matches!(
                 def.spec.semantics.result_ownership,
                 crate::builtins::semantics::BuiltinResultOwnership::Fresh,
             )) && Ownership::php_type_needs_lifetime_tracking(
@@ -1594,7 +1604,7 @@ fn emit_builtin_call_value_with_target(
             ) {
                 ctx.builder.set_value_ownership(call.value, Ownership::Owned);
             }
-            let return_alias = if stabilizes_evaluation_pin || detached_copy {
+            let return_alias = if merged_owner || stabilizes_evaluation_pin || detached_copy {
                 ReturnArgAlias::None
             } else {
                 match def.spec.semantics.result_ownership {
