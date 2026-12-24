@@ -2700,6 +2700,8 @@ fn lower_body_into_function(
     ctx.builder.prune_untracked_release_local_slot_ops();
     // Pointer by-reference bindings need a pointer-word slot, which only the final storage shows.
     ctx.refuse_pointer_reference_bindings();
+    // A retirement pin must read the slot as the frame finally stores it.
+    ctx.builder.retype_retirement_pin_loads();
     // Likewise, erase provisional releases for concrete local loads unless a
     // later store widened their final frame slot to Mixed (issue #538).
     ctx.builder.prune_borrowed_local_load_release_ops();

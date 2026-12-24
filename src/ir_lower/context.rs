@@ -4081,6 +4081,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             self.local_types_mut().insert(name.to_string(), PhpType::Mixed);
         }
         let value = self.load_local(name, span);
+        self.builder.note_retirement_pin_load(value.value);
         if let Some(logical_type) = logical_type {
             self.local_types_mut().insert(name.to_string(), logical_type);
         }

@@ -240,3 +240,44 @@ string(3) "top"
     assert_eq!(out.stdout.trim_end(), expected.trim_end());
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A `foreach` (or `catch`) binding holds its old occupant until the new one is published, and reads it in the slot's final representation: a variable that held strings, ints, floats, nulls or objects and then walks arrays no longer converts the previous array to the earlier type (`Array to string conversion` before every element after the first, `elephc-gcr8`, Symfony's `DebugClassLoader::setReturnType`).
+#[test]
+fn test_loop_binding_retyped_by_a_later_loop_keeps_the_old_value_intact() {
+    let source = r####"<?php
+function base(string $s) { foreach (explode('|', $s) as $t) { echo $t; } foreach ([[1], [2], [3]] as $t) { echo $t[0]; } echo ' ', gettype($t), "\n"; }
+function keys(string $s) { foreach (explode('|', $s) as $k => $t) { echo $k, $t; } foreach (['x' => [1], 'y' => [2], 'z' => [3]] as $k => $t) { echo $k, $t[0]; } echo ' ', $k, $t[0], "\n"; }
+function intfirst(int $n) { foreach ([$n, $n + 1] as $t) { echo $t; } foreach ([[1], [2]] as $t) { echo $t[0]; } echo "\n"; }
+function floatfirst(float $n) { foreach ([$n, $n + 1] as $t) { echo $t; } foreach ([[1], [2]] as $t) { echo $t[0]; } echo "\n"; }
+function nullfirst(int $n) { foreach ([null, null] as $t) { echo gettype($t); } foreach ([[$n], [2]] as $t) { echo $t[0]; } echo "\n"; }
+class P { function __construct(public string $v) {} function __destruct() { echo "d", $this->v; } }
+function objfirst(string $s) { foreach ([new P($s . 'a'), new P($s . 'b')] as $t) { echo $t->v; } foreach ([[1], [2], [3]] as $t) { echo $t[0]; } echo "\n"; }
+function byref(string $s) { $a = [[1], [2], [3]]; foreach (explode('|', $s) as $t) { echo $t; } foreach ($a as &$t) { $t[0] += 1; } unset($t); foreach ($a as $t) { echo $t[0]; } echo "\n"; }
+function byrefnounset(string $s) { $a = [[1], [2], [3]]; foreach (explode('|', $s) as $t) { echo $t; } foreach ($a as &$t) { echo $t[0]; } echo gettype($t), "\n"; }
+function listed(string $s) { foreach (explode('|', $s) as $t) { echo $t; } foreach ([[1, 2], [3, 4]] as [$t, $u]) { echo $t, $u; } foreach ([['p'], ['q']] as list($t)) { echo $t; } echo "\n"; }
+function emptysecond(string $s) { foreach (explode('|', $s) as $t) { echo $t; } foreach (array_slice([[1]], 1) as $t) { echo $t[0]; } echo ' ', $t, "\n"; }
+function nested(string $s) { for ($i = 0; $i < 3; $i++) { foreach (explode('|', $s) as $t) { echo $t; } foreach (explode('|', $s . 'z') as $t) { echo $t; } foreach ([[1], [2]] as $t) { foreach ([$s, $s] as $t2) { echo $t[0]; } } } echo "\n"; }
+function caught(string $s) { foreach (explode('|', $s) as $e) { echo $e; } for ($i = 0; $i < 3; $i++) { try { throw new Exception("x$i"); } catch (Exception $e) { echo $e->getMessage(); } $e = [$i]; } echo ' ', $e[0], "\n"; }
+$s = $argv[0] ? 'a|b' : ''; $n = strlen($s);
+base($s); keys($s); intfirst($n); floatfirst($n + 0.5); nullfirst($n); objfirst($s); echo "\n"; byref($s); byrefnounset($s); listed($s); emptysecond($s); nested($s); caught($s);
+"####;
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "{}", out.stderr);
+    let expected = r####"ab123 array
+0a1bx1y2z3 z3
+3412
+3.54.512
+NULLNULL32
+a|baa|bbda|bada|bb123
+
+ab234
+ab123array
+ab1234pq
+ab b
+ababz1122ababz1122ababz1122
+abx0x1x2 2
+"####;
+    assert_eq!(out.stdout.trim_end(), expected.trim_end());
+    assert!(!out.stderr.contains("Warning:"), "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

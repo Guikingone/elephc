@@ -29,6 +29,8 @@ pub struct Builder<'f> {
     definedness_flags: crate::fast_hash::FastMap<String, LocalSlotId>,
     /// By-reference parameter slots whose representation is the caller's and cannot change.
     pinned_slots: Vec<LocalSlotId>,
+    /// Loads that only hold a slot's old occupant, retyped once final storage is known.
+    retirement_pin_loads: Vec<ValueId>,
 }
 
 impl<'f> Builder<'f> {
@@ -39,6 +41,7 @@ impl<'f> Builder<'f> {
             current: None,
             definedness_flags: crate::fast_hash::FastMap::default(),
             pinned_slots: Vec::new(),
+            retirement_pin_loads: Vec::new(),
         }
     }
 
@@ -506,6 +509,93 @@ impl<'f> Builder<'f> {
             inst.operands.clear();
             inst.immediate = None;
             inst.effects = Op::Nop.default_effects();
+        }
+    }
+
+    /// Records a load that only names a slot's occupant so it survives its own replacement.
+    pub fn note_retirement_pin_load(&mut self, value: ValueId) {
+        self.retirement_pin_loads.push(value);
+    }
+
+    /// Retypes retirement-pin loads, their retained copies and pin slots to the final storage.
+    ///
+    /// A `foreach` or `catch` binding holds the old occupant until the new one is published. Its
+    /// load is typed with the slot's storage at emission, and a later store can still widen the
+    /// slot: `$t` held strings in one loop and arrays in the next, so the second iteration read a
+    /// boxed array as a string and printed "Array to string conversion". The pin never observes
+    /// the payload, so it follows the final storage. Must run before the borrowed-load release
+    /// pruning, which then drops the release of what became a borrowed read.
+    pub fn retype_retirement_pin_loads(&mut self) {
+        for value in std::mem::take(&mut self.retirement_pin_loads) {
+            let index = value.as_raw() as usize;
+            let ValueDef::Instruction { inst, .. } = self.func.values[index].def else {
+                continue;
+            };
+            let load = &self.func.instructions[inst.as_raw() as usize];
+            if !matches!(load.op, Op::LoadLocal | Op::LoadStaticLocal) {
+                continue;
+            }
+            let Some(Immediate::LocalSlot(slot)) = load.immediate else {
+                continue;
+            };
+            let storage = self.func.locals[slot.as_raw() as usize].php_type.clone();
+            if storage.codegen_repr() == self.func.values[index].php_type.codegen_repr() {
+                continue;
+            }
+            self.retype_instruction_result(value, &storage);
+            let copies: Vec<ValueId> = self
+                .func
+                .instructions
+                .iter()
+                .filter(|inst| inst.op == Op::Acquire && inst.operands.first() == Some(&value))
+                .filter_map(|inst| inst.result)
+                .collect();
+            for copy in &copies {
+                self.retype_instruction_result(*copy, &storage);
+            }
+            let holders: Vec<LocalSlotId> = self
+                .func
+                .instructions
+                .iter()
+                .filter(|inst| {
+                    inst.op == Op::StoreLocal
+                        && inst.operands.first().is_some_and(|operand| {
+                            *operand == value || copies.contains(operand)
+                        })
+                })
+                .filter_map(|inst| match inst.immediate {
+                    Some(Immediate::LocalSlot(holder)) => Some(holder),
+                    _ => None,
+                })
+                .collect();
+            for holder in holders {
+                self.set_local_storage_type(holder, storage.clone());
+            }
+        }
+    }
+
+    /// Changes the PHP and IR type of an instruction's result value.
+    fn retype_instruction_result(&mut self, value: ValueId, php_type: &PhpType) {
+        let ir_type = local_storage_ir_type(php_type);
+        let index = value.as_raw() as usize;
+        self.func.values[index].php_type = php_type.clone();
+        self.func.values[index].ir_type = ir_type;
+        // A scalar pin that becomes a box gains an owner state; a held one keeps its own.
+        let previous = self.func.values[index].ownership;
+        let ownership = match previous {
+            Ownership::Owned | Ownership::MaybeOwned | Ownership::Borrowed
+                if Ownership::php_type_needs_lifetime_tracking(php_type) =>
+            {
+                previous
+            }
+            _ => Ownership::for_php_type(php_type),
+        };
+        self.func.values[index].ownership = ownership;
+        if let ValueDef::Instruction { inst, .. } = self.func.values[index].def {
+            let inst = &mut self.func.instructions[inst.as_raw() as usize];
+            inst.result_php_type = php_type.clone().into();
+            inst.result_type = ir_type;
+            inst.result_ownership = ownership;
         }
     }
 
