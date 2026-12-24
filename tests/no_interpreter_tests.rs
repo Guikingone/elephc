@@ -3594,3 +3594,353 @@ fn default_build_stays_closed_when_a_root_preload_requires_the_generated_one() {
     assert!(!links_interpreter(&dir), "the preload's computed include linked the interpreter");
     assert_eq!(text(&run(&dir).stdout), "factory\n");
 }
+
+/// Writes the files of one fixture, builds its `main.php` and returns what the binary prints.
+fn run_files(prefix: &str, files: &[(&str, &str)]) -> String {
+    let dir = make_test_dir(prefix);
+    for (path, body) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    compile_ok(&dir, &[]);
+    text(&run(&dir).stdout)
+}
+
+/// Parent, traits and interfaces load through the autoloader before the class is declared.
+#[test]
+fn test_dependencies_load_before_the_child_in_php_order() {
+    let out = run_files(
+        "dependencies_load_before_the_child_in_php_order",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch ($c) {
+        case 'GP': require __DIR__ . '/src/GP.php'; break;
+        case 'P': require __DIR__ . '/src/P.php'; break;
+        case 'I0': require __DIR__ . '/src/I0.php'; break;
+        case 'I': require __DIR__ . '/src/I.php'; break;
+        case 'J': require __DIR__ . '/src/J.php'; break;
+        case 'T2': require __DIR__ . '/src/T2.php'; break;
+        case 'T': require __DIR__ . '/src/T.php'; break;
+        case 'C': require __DIR__ . '/src/C.php'; break;
+        case 'E': require __DIR__ . '/src/E.php'; break;
+    }
+});
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+var_dump(class_exists("C"), class_exists("C", false), enum_exists("E"));
+$o = new C; echo get_parent_class($o), " ", ($o instanceof I0) ? 1 : 0, "\n";
+"#),
+            ("src/C.php", r#"<?php
+echo "file C\n"; class C extends P implements I, J { use T; } echo "end C\n";
+"#),
+            ("src/E.php", r#"<?php
+echo "file E\n"; enum E implements I { case A; }
+"#),
+            ("src/GP.php", r#"<?php
+echo "file GP\n"; class GP {}
+"#),
+            ("src/I.php", r#"<?php
+echo "file I\n"; interface I extends I0 {}
+"#),
+            ("src/I0.php", r#"<?php
+echo "file I0\n"; interface I0 {}
+"#),
+            ("src/J.php", r#"<?php
+echo "file J\n"; interface J {}
+"#),
+            ("src/P.php", r#"<?php
+echo "file P ", var_export(class_exists("C", false), true), "\n";
+class P extends GP {}
+"#),
+            ("src/T.php", r#"<?php
+echo "file T\n"; trait T { use T2; }
+"#),
+            ("src/T2.php", r#"<?php
+echo "file T2\n"; trait T2 {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load C
+file C
+load P
+file P false
+load GP
+file GP
+load T
+file T
+load T2
+file T2
+load I
+file I
+load I0
+file I0
+load J
+file J
+end C
+load E
+file E
+bool(true)
+bool(true)
+bool(true)
+P 1
+"#);
+}
+
+/// A parent, interface or trait no loader provides is a catchable Error and the child stays undeclared.
+#[test]
+fn test_missing_dependency_throws_and_leaves_the_child_undeclared() {
+    let out = run_files(
+        "missing_dependency_throws_and_leaves_the_child_undeclared",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch ($c) {
+        case 'C1': require __DIR__ . '/src/C1.php'; break;
+        case 'C2': require __DIR__ . '/src/C2.php'; break;
+        case 'C3': require __DIR__ . '/src/C3.php'; break;
+    }
+});
+function later(): void { require __DIR__ . '/src/P.php'; require __DIR__ . '/src/I.php'; require __DIR__ . '/src/T.php'; }
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+$p = $argc > 5 ? 'X' : 'C';
+foreach (['1', '2', '3'] as $k) {
+    $c = $p . $k;
+    try { var_dump(class_exists($c)); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), " ", basename($e->getFile()), ":", $e->getLine(), "\n"; }
+    var_dump(class_exists($c, false));
+}
+later();
+echo "after\n";
+"#),
+            ("src/C1.php", r#"<?php
+class C1 extends P {}
+"#),
+            ("src/C2.php", r#"<?php
+class C2 implements I {}
+"#),
+            ("src/C3.php", r#"<?php
+class C3 { use T; }
+"#),
+            ("src/I.php", r#"<?php
+interface I {}
+"#),
+            ("src/P.php", r#"<?php
+class P {}
+"#),
+            ("src/T.php", r#"<?php
+trait T {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load C1
+load P
+Error: Class "P" not found C1.php:2
+bool(false)
+load C2
+load I
+Error: Interface "I" not found C2.php:2
+bool(false)
+load C3
+load T
+Error: Trait "T" not found C3.php:2
+bool(false)
+after
+"#);
+}
+
+/// `new`, static call, constant, `class_exists()` and an anonymous class load dependencies once.
+#[test]
+fn test_every_runtime_named_use_loads_the_dependencies_once() {
+    let out = run_files(
+        "every_runtime_named_use_loads_the_dependencies_once",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch (ltrim($c, "\\")) {
+        case 'PNew': require __DIR__ . '/src/PNew.php'; break;
+        case 'CNew': require __DIR__ . '/src/CNew.php'; break;
+        case 'PCall': require __DIR__ . '/src/PCall.php'; break;
+        case 'CCall': require __DIR__ . '/src/CCall.php'; break;
+        case 'PConst': require __DIR__ . '/src/PConst.php'; break;
+        case 'CConst': require __DIR__ . '/src/CConst.php'; break;
+        case 'PExists': require __DIR__ . '/src/PExists.php'; break;
+        case 'CExists': require __DIR__ . '/src/CExists.php'; break;
+        case 'PIsA': require __DIR__ . '/src/PIsA.php'; break;
+        case 'CIsA': require __DIR__ . '/src/CIsA.php'; break;
+        case 'PUnser': require __DIR__ . '/src/PUnser.php'; break;
+        case 'CUnser': require __DIR__ . '/src/CUnser.php'; break;
+        case 'PRefl': require __DIR__ . '/src/PRefl.php'; break;
+        case 'CRefl': require __DIR__ . '/src/CRefl.php'; break;
+        case 'AP': require __DIR__ . '/src/AP.php'; break;
+        case 'AI': require __DIR__ . '/src/AI.php'; break;
+    }
+});
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+function run(string $c, string $p): void {
+    $n = $c . 'New'; echo get_parent_class(new $n), "\n";
+    $n = $c . 'Call'; echo $n::hi(), "\n";
+    $n = $c . 'Const'; echo $n::K, "\n";
+    $n = $c . 'Exists'; var_dump(class_exists($n), class_exists($p . 'Exists', false));
+    $o = new class extends AP implements AI {};
+    echo $o->who(), " ", ($o instanceof AI) ? 1 : 0, "\n";
+    var_dump(class_exists($c . 'New', false), class_exists($p . 'New', false));
+}
+$c = $argc > 5 ? 'X' : 'C';
+$p = $argc > 5 ? 'Y' : 'P';
+run($c, $p);
+run($c, $p);
+"#),
+            ("src/AI.php", r#"<?php
+echo "file AI\n";
+interface AI {}
+"#),
+            ("src/AP.php", r#"<?php
+echo "file AP\n";
+class AP { public function who() { return "anon child of AP"; } }
+"#),
+            ("src/CCall.php", r#"<?php
+class CCall extends PCall { const K = "kCall"; public static function hi() { return "hiCall"; } }
+"#),
+            ("src/CConst.php", r#"<?php
+class CConst extends PConst { const K = "kConst"; public static function hi() { return "hiConst"; } }
+"#),
+            ("src/CExists.php", r#"<?php
+class CExists extends PExists { const K = "kExists"; public static function hi() { return "hiExists"; } }
+"#),
+            ("src/CIsA.php", r#"<?php
+class CIsA extends PIsA { const K = "kIsA"; public static function hi() { return "hiIsA"; } }
+"#),
+            ("src/CNew.php", r#"<?php
+class CNew extends PNew { const K = "kNew"; public static function hi() { return "hiNew"; } }
+"#),
+            ("src/CRefl.php", r#"<?php
+class CRefl extends PRefl { const K = "kRefl"; public static function hi() { return "hiRefl"; } }
+"#),
+            ("src/CUnser.php", r#"<?php
+class CUnser extends PUnser { const K = "kUnser"; public static function hi() { return "hiUnser"; } }
+"#),
+            ("src/PCall.php", r#"<?php
+echo "file PCall ", var_export(class_exists("CCall", false), true), "\n";
+class PCall {}
+"#),
+            ("src/PConst.php", r#"<?php
+echo "file PConst ", var_export(class_exists("CConst", false), true), "\n";
+class PConst {}
+"#),
+            ("src/PExists.php", r#"<?php
+echo "file PExists ", var_export(class_exists("CExists", false), true), "\n";
+class PExists {}
+"#),
+            ("src/PIsA.php", r#"<?php
+echo "file PIsA ", var_export(class_exists("CIsA", false), true), "\n";
+class PIsA {}
+"#),
+            ("src/PNew.php", r#"<?php
+echo "file PNew ", var_export(class_exists("CNew", false), true), "\n";
+class PNew {}
+"#),
+            ("src/PRefl.php", r#"<?php
+echo "file PRefl ", var_export(class_exists("CRefl", false), true), "\n";
+class PRefl {}
+"#),
+            ("src/PUnser.php", r#"<?php
+echo "file PUnser ", var_export(class_exists("CUnser", false), true), "\n";
+class PUnser {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load CNew
+load PNew
+file PNew false
+PNew
+load CCall
+load PCall
+file PCall false
+hiCall
+load CConst
+load PConst
+file PConst false
+kConst
+load CExists
+load PExists
+file PExists false
+bool(true)
+bool(true)
+load AP
+file AP
+load AI
+file AI
+anon child of AP 1
+bool(true)
+bool(true)
+PNew
+hiCall
+kConst
+bool(true)
+bool(true)
+anon child of AP 1
+bool(true)
+bool(true)
+"#);
+}
+
+/// A class is bound while its file compiles only if its parent is declared already.
+#[test]
+fn test_a_class_binds_early_only_when_its_parent_is_declared() {
+    let out = run_files(
+        "a_class_binds_early_only_when_its_parent_is_declared",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch ($c) {
+        case 'Base': require __DIR__ . '/src/Base.php'; break;
+        case 'Known': require __DIR__ . '/src/Known.php'; break;
+        case 'Child': require __DIR__ . '/src/Child.php'; break;
+    }
+});
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+$c = $argc > 5 ? 'X' : 'Child';
+var_dump(class_exists($c), class_exists('Base', false));
+var_dump(class_exists($argc > 5 ? 'X' : 'Known'));
+require __DIR__ . '/src/Late.php';
+"#),
+            ("src/Base.php", r#"<?php
+echo "file Base ", var_export(class_exists("Child", false), true), "\n";
+class Base {}
+"#),
+            ("src/Child.php", r#"<?php
+class Child extends Base {}
+echo "end Child\n";
+"#),
+            ("src/Known.php", r#"<?php
+class Known {}
+"#),
+            ("src/Late.php", r#"<?php
+echo "before ", var_export(class_exists("Late", false), true), "\n";
+class Late extends Known {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load Child
+load Base
+file Base false
+end Child
+bool(true)
+bool(true)
+load Known
+bool(true)
+before true
+"#);
+}

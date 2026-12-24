@@ -1343,31 +1343,55 @@ fn autoload_lookup_declarations() -> Program {
     })
 }
 
-/// Builds `__elephc_class_guard(string $class): void`, the cold path of
-/// `crate::ir_lower::class_activation_guard`: the use site found the class's declaring file not
-/// yet included, so php runs the autoloaders, and a class they leave undeclared is the
-/// `Class "X" not found` Error. BUILT with synthetic spans (not parsed), so the Error's line is
-/// the user's call site, as with every other injected helper.
+/// Builds `__elephc_class_guard(string $class, int $kind = 0): void`, the cold path of
+/// `crate::ir_lower::class_activation_guard`: a use site found the class's declaring file not
+/// yet included, or a declaration names a parent (`$kind` 0), an interface (1) or a trait (2)
+/// that is not declared, so php runs the autoloaders, and a name they leave undeclared is the
+/// `Class "X" not found` Error of its kind. BUILT with synthetic spans (not parsed), so the
+/// Error's line is the user's call site, as with every other injected helper.
 fn class_guard_declarations() -> Program {
+    use crate::parser::ast::{BinOp, TypeExpr};
     use crate::synthetic_class::{
-        e_bool, e_call, e_concat_all, e_new_fq, e_not, e_str, e_var, function,
+        e_binop, e_bool, e_call, e_concat_all, e_int, e_new_fq, e_not, e_str, e_var, function,
         php_semantics_declarations, s_assign, s_expr, s_if, s_throw,
+    };
+    let declared = || {
+        let exists = |name: &str| e_call(name, vec![e_var("class"), e_bool(false)]);
+        let of_kind = |kind: i64, name: &str| {
+            e_binop(e_binop(e_var("kind"), BinOp::StrictEq, e_int(kind)), BinOp::And, exists(name))
+        };
+        e_binop(
+            e_binop(of_kind(0, "class_exists"), BinOp::Or, of_kind(1, "interface_exists")),
+            BinOp::Or,
+            of_kind(2, "trait_exists"),
+        )
+    };
+    let noun = |kind: i64, noun: &str, otherwise: Vec<crate::parser::ast::Stmt>| {
+        s_if(
+            e_binop(e_var("kind"), BinOp::StrictEq, e_int(kind)),
+            vec![s_assign("noun", e_str(noun))],
+            vec![],
+            Some(otherwise),
+        )
     };
     php_semantics_declarations(|| {
         vec![function(CLASS_GUARD_NAME)
-            .param("class", crate::parser::ast::TypeExpr::Str)
-            .returns(crate::parser::ast::TypeExpr::Void)
+            .param("class", TypeExpr::Str)
+            .param_default("kind", TypeExpr::Int, e_int(0))
+            .returns(TypeExpr::Void)
             .body(vec![s_if(
-                e_not(e_call("class_exists", vec![e_var("class"), e_bool(false)])),
+                e_not(declared()),
                 vec![
                 // The Error is built BEFORE the loaders run: its line is the call site the use
                 // published when it entered this helper, and the loaders' own calls overwrite it.
+                noun(1, "Interface", vec![noun(2, "Trait", vec![s_assign("noun", e_str("Class"))])]),
                 s_assign(
                     "error",
                     e_new_fq(
                         "Error",
                         vec![e_concat_all(vec![
-                            e_str("Class \""),
+                            e_var("noun"),
+                            e_str(" \""),
                             e_call("ltrim", vec![e_var("class"), e_str("\\")]),
                             e_str("\" not found"),
                         ])],
@@ -1379,12 +1403,7 @@ fn class_guard_declarations() -> Program {
                     if crate::no_interpreter::is_enabled() { AUTOLOAD_CALL_NAME } else { "spl_autoload_call" },
                     vec![e_var("class")],
                 )),
-                s_if(
-                    e_not(e_call("class_exists", vec![e_var("class"), e_bool(false)])),
-                    vec![s_throw(e_var("error"))],
-                    vec![],
-                    None,
-                ),
+                s_if(e_not(declared()), vec![s_throw(e_var("error"))], vec![], None),
                 ],
                 vec![],
                 None,

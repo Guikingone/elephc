@@ -629,7 +629,6 @@ interface_exists(''); trait_exists(''); enum_exists('');
         "main.php",
     );
     assert_eq!(out, "|load(1x)|||load(Foo)|load(Bar\\)||load()|load(é)|");
-||||||| 07e8a8bf07
 }
 
 /// `default_socket_timeout` is a directive every PHP has, with "60" as its default. HTTP
