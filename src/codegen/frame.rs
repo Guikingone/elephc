@@ -2077,6 +2077,7 @@ pub(super) fn emit_web_entry_stub(
     // installing twice costs two stores.
     emit_opcache_configuration(ctx);
     emit_web_preload_startup(ctx)?;
+    emit_web_static_root(ctx);
     let argc_reg = abi::int_arg_reg_name(target, 0);
     let argv_reg = abi::int_arg_reg_name(target, 1);
     let handler_reg = abi::int_arg_reg_name(target, 2);
@@ -2120,6 +2121,20 @@ pub(super) fn emit_web_entry_stub(
         crate::codegen::lower_inst::builtins::io::emit_application_stream_closer(ctx);
     }
     Ok(())
+}
+
+/// Hands the public directory to the bridge before the server forks; emits nothing without one.
+fn emit_web_static_root(ctx: &mut FunctionContext<'_>) {
+    let Some(directory) = ctx.module.web_static.clone() else {
+        return;
+    };
+    use std::os::unix::ffi::OsStrExt;
+    let (label, length) = ctx.data.add_string(directory.as_os_str().as_bytes());
+    let target = ctx.emitter.target;
+    ctx.emitter.comment("--web-static: the directory the server answers files from");
+    abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(target, 0), &label);
+    abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 1), length as i64);
+    abi::emit_call_label(ctx.emitter, &target.extern_symbol("elephc_web_set_static_root"));
 }
 
 /// Describes the generated native surface to the interpreter ONCE, in the master, before the fork.

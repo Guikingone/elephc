@@ -443,6 +443,8 @@ pub(crate) struct CliConfig {
     /// `Class::method` replayed per request by an application worker (`--web-handler`, or the
     /// `[web] handler` key of `elephc.toml`): the bootstrap records the call instead of running it.
     pub(crate) web_handler: Option<String>,
+    /// Directory whose files the web server answers itself (`--web-static`, or `[web] static`).
+    pub(crate) web_static: Option<std::path::PathBuf>,
     /// Root every compile-time include must stay under (`--confine-includes <root>`, or
     /// `[build] confine_includes` in `elephc.toml`); `None` leaves includes unconfined, as php.
     pub(crate) confine_includes: Option<std::path::PathBuf>,
@@ -852,6 +854,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     let mut web_isolation_explicit = false;
     let mut web_application = false;
     let mut web_handler: Option<String> = None;
+    let mut web_static: Option<std::path::PathBuf> = None;
     let mut confine_includes: Option<std::path::PathBuf> = None;
     let mut web_lifecycle_explicit = false;
     let mut quiet = false;
@@ -1105,6 +1108,13 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
             )));
         } else if let Some(value) = arg.strip_prefix("--confine-includes=") {
             confine_includes = Some(parse_confine_root(value));
+        } else if arg == "--web-static" {
+            i += 1;
+            web_static = Some(std::path::PathBuf::from(required_value(
+                &args, i, "Missing directory after --web-static",
+            )));
+        } else if let Some(value) = arg.strip_prefix("--web-static=") {
+            web_static = Some(std::path::PathBuf::from(value));
         } else if arg == "--web-handler" {
             i += 1;
             web_handler = Some(parse_web_handler(&required_value(
@@ -1214,6 +1224,9 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
     if web_lifecycle_explicit && !web {
         fail("--web-lifecycle requires --web (or --with-web)");
     }
+    if web_static.is_some() && !web {
+        fail("--web-static requires --web (or --with-web)");
+    }
     if web_handler.is_some() && !(web && web_application) {
         fail("--web-handler requires --web --web-lifecycle=application");
     }
@@ -1277,6 +1290,7 @@ pub(crate) fn parse_compile_args(args: &[String]) -> CliConfig {
         web_isolation,
         web_application,
         web_handler,
+        web_static,
         confine_includes,
         build_include: Vec::new(),
         with_crates,
