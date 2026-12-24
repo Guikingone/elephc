@@ -733,7 +733,9 @@ fn test_nullable_fallback_flow_r37_eval_loop_probes() {
         let source = format!("<?php for ($i = 0; $i < 3; $i++) {{ eval('$value = 42;'); echo $value; {probe} }}");
         check_source(&source).unwrap();
     }
-    expect_error("<?php for ($i = 0; $i < 3; $i++) { var_dump(isset($later)); $later = 42; }", "Undefined variable: $later");
+    // php accepts a probe before the first assignment: the name is `null` until the store
+    // (`tests/codegen/local_definedness.rs` checks the values).
+    check_source("<?php for ($i = 0; $i < 3; $i++) { var_dump(isset($later)); $later = 42; }").unwrap();
 }
 
 /// A successful store removes the missing-binding null from reused branch-local counters.

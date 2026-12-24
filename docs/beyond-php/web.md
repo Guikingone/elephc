@@ -272,6 +272,13 @@ defaults to `text/html`; elephc-web sets nothing unless you call `header()`).
 
 See `examples/web-response/` for a runnable demo.
 
+An uncaught `Throwable` is answered as `php -S` answers it. With `display_errors` on
+(the default), the `Fatal error: Uncaught …` report follows the output and the status
+stays what the script chose. With it off, nothing of the report reaches the client and
+the status is `500` unless the script chose another one. `log_errors` sends the report to
+the server's standard error (or the `error_log` file). A response already streamed to the
+client is cut off instead of being ended normally.
+
 ### `exit()` and `die()`
 
 `exit` / `die` ends the **request**, never the worker, in all three modes (default worker,

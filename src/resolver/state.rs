@@ -17,6 +17,8 @@ use crate::parser::ast::{Stmt, StmtKind, UseKind};
 /// Tracks active namespace, constants defined via `define()`, and `use const` imports for the current resolution scope.
 #[derive(Clone, Default)]
 pub(super) struct ResolveState {
+    /// Whether the statements being resolved can have a `$this`: a method or a closure body.
+    pub(super) this_bindable: bool,
     /// Constants registered via `define()`. Maps canonical name to canonical value.
     pub(super) constants: HashMap<String, String>,
     /// The current namespace prefix, if any.

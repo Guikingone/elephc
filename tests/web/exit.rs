@@ -70,7 +70,7 @@ switch ($path) {
     case '/dxglobal': ob_start(); echo "m;"; register_shutdown_function(function () { echo "s;"; $GLOBALS['g'] = new DX; }); break;
     case '/dxstatic': ob_start(); echo "m;"; hold(); break;
     case '/pid': echo getmypid(); exit;
-    case '/boom': throw new Exception('kaboom');
+    case '/boom': ini_set('display_errors', '0'); throw new Exception('kaboom');
     default: echo "plain";
 }
 "#;

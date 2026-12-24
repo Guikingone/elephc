@@ -26,6 +26,8 @@ mod files;
 mod function_variants;
 pub(crate) use function_variants::with_exclusive_files;
 mod include_path;
+mod included_scope;
+mod scoped_expression_include;
 pub(crate) mod path_eval;
 mod state;
 mod straight_line_paths;
@@ -249,6 +251,7 @@ fn resolve_collecting_includes_with_defines_and_sources_inner(
     let mut program = program;
     straight_line_paths::pin_straight_line_include_paths(&mut program, base_dir);
     if !has_includes(&program) {
+        reject_unexpanded_includes(&program)?;
         return Ok((program, Vec::new(), IncludedDeclarationSources::default()));
     }
 
@@ -299,6 +302,7 @@ fn resolve_collecting_includes_with_defines_and_sources_inner(
     included_files.sort();
 
     if discovery.declarations.is_empty() {
+        reject_unexpanded_includes(&resolved)?;
         return Ok((resolved, included_files, sources));
     }
 
@@ -315,5 +319,26 @@ fn resolve_collecting_includes_with_defines_and_sources_inner(
         prelude_span,
     )];
     resolved_with_prelude.extend(resolved);
+    reject_unexpanded_includes(&resolved_with_prelude)?;
     Ok((resolved_with_prelude, included_files, sources))
+}
+
+/// Fails the build with the line of an `include`/`require` the resolver walked past: every later
+/// pass assumes there is none left.
+fn reject_unexpanded_includes(program: &[Stmt]) -> Result<(), CompileError> {
+    let mut found = None;
+    crate::parser::ast::visit::walk_nodes(program, &mut |node| {
+        if let crate::parser::ast::visit::Node::Expr(expr) = node {
+            if matches!(expr.kind, crate::parser::ast::ExprKind::IncludeValue { .. }) {
+                found.get_or_insert(expr.span);
+            }
+        }
+    });
+    match found {
+        Some(span) => Err(CompileError::new(
+            span,
+            "include/require in this position cannot be compiled; assign it to a variable first",
+        )),
+        None => Ok(()),
+    }
 }

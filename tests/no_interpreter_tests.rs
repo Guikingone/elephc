@@ -379,6 +379,36 @@ fn default_build_stays_closed_for_a_computed_include_the_preload_brings_in() {
     assert_eq!(text(&run(&dir).stdout), "factory\n");
 }
 
+/// An application's preload script at the project root requires Symfony's generated one: the
+/// container beside the latter is still generated code, though the root holds the entry too.
+#[test]
+fn default_build_stays_closed_when_a_root_preload_requires_the_generated_one() {
+    let dir = make_test_dir("cw_nested_preload_include");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(
+        dir.join("cache/Container.php"),
+        "<?php\nclass Container {\n    public string $dir = __DIR__;\n    public function load(string $file) { return require $this->dir . '/' . $file; }\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("cache/factory.php"), "<?php\nreturn 'factory';\n").unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nrequire __DIR__ . '/Container.php';\nopcache_compile_file(__DIR__ . '/factory.php');\n",
+    )
+    .unwrap();
+    fs::write(dir.join("preload.php"), "<?php\nrequire __DIR__ . '/cache/preload.php';\n").unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n$c = new Container();\necho $c->load($argc > 5 ? 'none.php' : 'factory.php'), \"\\n\";\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("preload.php").display());
+    let output = compile(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
+    assert!(!links_interpreter(&dir), "the preload's computed include linked the interpreter");
+    assert_eq!(text(&run(&dir).stdout), "factory\n");
+}
+
 const PRELOAD: &str = r#"<?php
 require __DIR__ . '/decl.php';
 opcache_compile_file(__DIR__ . '/ret.php');
@@ -3629,34 +3659,280 @@ fn no_interpreter_class_file_over_a_missing_interface_fails_when_loaded() {
     assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
 }
 
-/// An application's preload script at the project root requires Symfony's generated one: the
-/// container beside the latter is still generated code, though the root holds the entry too.
+/// A vendor class named only by a file loaded with `require` is compiled with it.
 #[test]
-fn default_build_stays_closed_when_a_root_preload_requires_the_generated_one() {
-    let dir = make_test_dir("cw_nested_preload_include");
-    fs::create_dir_all(dir.join("cache")).unwrap();
+fn no_interpreter_walks_classes_named_by_a_required_file() {
+    let dir = make_test_dir("cw_required_file_class");
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::create_dir_all(dir.join("config")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"Acme\\":"vendor/acme/"}}}"#).unwrap();
     fs::write(
-        dir.join("cache/Container.php"),
-        "<?php\nclass Container {\n    public string $dir = __DIR__;\n    public function load(string $file) { return require $this->dir . '/' . $file; }\n}\n",
+        dir.join("vendor/autoload.php"),
+        "<?php\nspl_autoload_register(function (string $class): void {\n    if (str_starts_with($class, 'Acme\\\\')) { require __DIR__ . '/acme/' . substr($class, 5) . '.php'; }\n});\n",
     )
     .unwrap();
-    fs::write(dir.join("cache/factory.php"), "<?php\nreturn 'factory';\n").unwrap();
-    fs::write(
-        dir.join("cache/preload.php"),
-        "<?php\nrequire __DIR__ . '/Container.php';\nopcache_compile_file(__DIR__ . '/factory.php');\n",
-    )
-    .unwrap();
-    fs::write(dir.join("preload.php"), "<?php\nrequire __DIR__ . '/cache/preload.php';\n").unwrap();
+    fs::write(dir.join("vendor/acme/Vault.php"), "<?php\nnamespace Acme;\nclass Vault { public function keys(): int { return 64; } }\n").unwrap();
+    fs::write(dir.join("config/services.php"), "<?php\nreturn new Acme\\Vault();\n").unwrap();
     fs::write(
         dir.join("main.php"),
-        "<?php\n$c = new Container();\necho $c->load($argc > 5 ? 'none.php' : 'factory.php'), \"\\n\";\n",
+        "<?php\nrequire __DIR__ . '/vendor/autoload.php';\necho (require __DIR__ . '/config/services.php')->keys(), \"\\n\";\n",
     )
     .unwrap();
-    let preload = format!("opcache.preload={}", dir.join("preload.php").display());
-    let output = compile(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
-    assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
-    assert!(!links_interpreter(&dir), "the preload's computed include linked the interpreter");
-    assert_eq!(text(&run(&dir).stdout), "factory\n");
+    let output = compile(&dir, &["@never-link-interpreter"]);
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
+}
+
+/// A literal include is compiled wherever it stands in an expression, when its file is not one
+/// an include unit can answer (here it writes locals the caller then reads).
+#[test]
+fn no_interpreter_literal_include_is_found_in_every_expression_position() {
+    let dir = make_test_dir("cw_include_positions");
+    fs::write(dir.join("o.php"), "<?php\n$c = 'stdClass';\n$o = new $c();\n$seen = ($seen ?? 0) + 1;\nreturn get_class($o);\n").unwrap();
+    fs::write(dir.join("once.php"), "<?php\n$c = 'stdClass';\n$o = new $c();\nreturn get_class($o);\n").unwrap();
+    let main = r#"<?php
+function id($v) { return $v; }
+function two($a, $b) { echo $a, ' ', $b, "\n"; }
+function first() { echo "first "; return 'x'; }
+class K {
+    public $v;
+    public static $s;
+    public function __construct($v = null) { $this->v = $v ?? require __DIR__ . '/o.php'; }
+    public function m($v) { return $v; }
+    public static function n($v) { return $v; }
+}
+$n = null;
+echo strlen(require __DIR__ . '/o.php'), "\n";
+echo str_repeat('a', strlen(include __DIR__ . '/o.php')), "\n";
+two(first(), require __DIR__ . '/o.php');
+echo id(require __DIR__ . '/o.php'), (new K)->m(require __DIR__ . '/o.php'), K::n(require __DIR__ . '/o.php'), "\n";
+echo (new K(require __DIR__ . '/o.php'))->v, (new K)->v, "\n";
+$a = [1, require __DIR__ . '/o.php', 'k' => require __DIR__ . '/o.php'];
+$a[] = require __DIR__ . '/o.php';
+echo implode(',', $a), "\n";
+K::$s = require __DIR__ . '/o.php';
+echo K::$s, "\n";
+echo $argc > 0 ? require __DIR__ . '/o.php' : 'n', (require __DIR__ . '/o.php') ? 'y' : 'n', "\n";
+echo match ($argc) { 1 => require __DIR__ . '/o.php', default => 'n' }, $n ?? require __DIR__ . '/o.php', "\n";
+echo ($argc > 0 && require __DIR__ . '/o.php') ? 'y' : 'n', ($argc > 9 && require __DIR__ . '/o.php') ? 'y' : 'n', "\n";
+echo 'a' . (require __DIR__ . '/o.php') . 'b', first() . (require __DIR__ . '/o.php'), "\n";
+$arrow = fn() => require __DIR__ . '/o.php';
+$closure = function () { return strlen(require __DIR__ . '/o.php'); };
+echo $arrow(), $closure(), "\n";
+$i = 0;
+while ($i++ < 2 && strlen(require __DIR__ . '/o.php')) { echo 'w'; }
+foreach ([require __DIR__ . '/o.php'] as $v) { echo $v; }
+switch (strlen(require __DIR__ . '/o.php')) { case 8: echo 'y'; break; }
+echo "\n", $seen, "\n";
+echo strlen(require_once __DIR__ . '/once.php'), "\n";
+var_dump(id(include_once __DIR__ . '/once.php'));
+"#;
+    fs::write(dir.join("main.php"), main).unwrap();
+    let output = compile(&dir, &["@never-link-interpreter"]);
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
+}
+
+/// The standard output of `php -n` on the project, diagnostics included.
+fn php_plain_stdout(dir: &Path) -> String {
+    let output = Command::new("php")
+        .args(["-n", "-d", "display_errors=1"])
+        .arg(dir.join("main.php"))
+        .current_dir(dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    text(&output.stdout)
+}
+
+/// Writes each `(name, source)` pair into a fresh project, compiles its `main.php` without the
+/// interpreter and returns the directory.
+fn expression_include_project(prefix: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = make_test_dir(prefix);
+    for (name, source) in files {
+        fs::write(dir.join(name), source).unwrap();
+    }
+    let output = compile(&dir, &["@never-link-interpreter"]);
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    dir
+}
+
+/// A file required inside an expression runs in the caller's own frame: its variables, `$this`,
+/// warnings, exceptions, include-once answers and the order of the operands around it are those
+/// of `$x = require`. It ends with php's Error for `func_num_args()` at top level.
+/// The output is compared up to `Stack trace:`: include frames are missing there (elephc-nlaw).
+#[test]
+fn no_interpreter_expression_include_runs_in_the_callers_frame() {
+    let dir = expression_include_project(
+        "cw_include_frame",
+        &[
+            ("main.php", r#"<?php
+class S { public $v = 1; function go($n) { return array_merge(require __DIR__ . '/cfg.php', ['made2' => $made]); } static function st($n) { return json_encode(require __DIR__ . '/cfg.php'); } }
+function f($n) { $r = [1, 'x' => strtoupper(json_encode(require __DIR__ . '/cfg.php'))]; $r[] = $made; $r[] = isset($late) ? 'L' : 'nl'; return $r; }
+echo json_encode((new S)->go($argc)), ' ', S::st('s'), ' ', json_encode(f('q')), "\n";
+for ($i = 0; $i < 3; $i++) { $all[] = max(count(require __DIR__ . '/cfg.php'), $made); } echo implode(',', $all), " $made\n";
+echo strlen(include __DIR__ . '/warn.php'), ' ', $late, ' ', array_key_exists('z', get_defined_vars()) ? 'z' : 'no z', "\n";
+echo get_class(require __DIR__ . '/decl.php'), FromFile::A, from_file(), "\n";
+var_dump(is_array(require_once __DIR__ . '/cfg.php'), is_bool(require_once __DIR__ . '/cfg.php'));
+$t = $argc > 0 ? ['a' => include __DIR__ . '/cfg.php'] : null; echo json_encode($t), "\n";
+echo json_encode([require __DIR__ . '/nested.php']), "\n";
+try { print_r(require __DIR__ . '/thr.php'); } catch (RuntimeException $e) { echo $e->getMessage(), ' ', $before, ' ', basename($e->getFile()), ':', $e->getLine(), ' ', count($e->getTrace()), "\n"; }
+echo json_encode(@include __DIR__ . '/missing.php'), "\n";
+"#),
+            ("cfg.php", r#"<?php
+$made = ($made ?? 0) + 1;
+return ['n' => $n ?? 'none', 'made' => $made, 'this' => isset($this) ? get_class($this) : '-'];
+"#),
+            ("warn.php", r#"<?php
+$z = $undefined_one; $late = 'set by file'; return $z === null ? 'null' : 'x';
+"#),
+            ("decl.php", r#"<?php
+class FromFile { const A = 'cA'; } function from_file() { return 'ff'; } return new FromFile;
+"#),
+            ("nested.php", r#"<?php
+return ['in' => require __DIR__ . '/cfg.php', 'args' => func_num_args(), 'fn' => __FUNCTION__, 'line' => __LINE__];
+"#),
+            ("thr.php", r#"<?php
+$before = 'kept'; throw new RuntimeException('from file');
+"#),
+        ],
+    );
+    // php's warnings and the uncaught Error go to stdout under `-n`, as in the binary.
+    let compiled = text(&run(&dir).stdout);
+    let expected = php_plain_stdout(&dir);
+    // The stack trace of a compiled build does not list the include frames.
+    let head = |out: &str| out.split("Stack trace:").next().unwrap().to_string();
+    assert_eq!(head(&compiled), head(&expected));
+    assert!(head(&compiled).contains("func_num_args() must be called from a function context"), "{compiled}");
+}
+
+/// `$$name`, `extract()`, `compact()` and `get_defined_vars()` in a file required inside an
+/// expression see and set the caller's variables.
+#[test]
+fn no_interpreter_expression_include_shares_dynamic_variables() {
+    let dir = expression_include_project(
+        "cw_include_dynamic",
+        &[
+            ("main.php", r#"<?php
+function g($n, $m) { echo strtoupper(require __DIR__ . '/dyn.php'), "\n"; echo $dynamic ?? 'undef', ' ', $ex ?? 'undef', "\n"; return implode(',', array_keys(get_defined_vars())); }
+echo g(5, 6), "\n";
+"#),
+            ("dyn.php", r#"<?php
+$k = 'dynamic'; $$k = 'viaName'; extract(['ex' => 'viaExtract']); return implode(',', array_keys(get_defined_vars())) . '|' . implode(',', compact('n'));
+"#),
+        ],
+    );
+    // `get_defined_vars()` lists the same names; the order of the names only the file adds is a
+    // known difference (elephc-0uzx).
+    let sorted = |out: &str| {
+        out.lines()
+            .map(|line| {
+                let mut parts: Vec<&str> = line.split([',', '|']).collect();
+                parts.sort();
+                parts.join(",")
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sorted(&text(&run(&dir).stdout)), sorted(&php_stdout(&dir)));
+}
+
+/// A file required inside a generator, a ternary arm, a short circuit, a `??` operand, a match
+/// arm, a loop condition or an arrow function runs only when that place is evaluated, and its
+/// early `return` or `throw` behaves as in php.
+#[test]
+fn no_interpreter_expression_include_follows_control_flow() {
+    let dir = expression_include_project(
+        "cw_include_flow",
+        &[
+            ("main.php", r#"<?php
+function gen($n) { $x = [require __DIR__ . '/early.php']; yield $x[0]; $n = 5; yield (string) (require __DIR__ . '/early.php'); echo $hits, ' ', $tail ?? 'no tail', "\n"; }
+foreach (gen(1) as $v) { echo $v, "\n"; }
+function pick($n) { $s = [$n > 0 ? require __DIR__ . '/early.php' : 'none']; return $s[0] . ':' . ($tail ?? 'no tail') . ':' . ($hits ?? 0); }
+echo pick(0), ' ', pick(1), ' ', pick(2), "\n";
+function guard($n) { try { echo strlen(require __DIR__ . '/boom.php'); } catch (RuntimeException $e) { echo $e->getMessage(), ' ', $seen, "\n"; } }
+guard(7);
+function short($n) { $r = ($n > 9 && require __DIR__ . '/boom.php') ? 'y' : 'n'; $q = $n ?? require __DIR__ . '/boom.php'; return "$r $q " . ($seen ?? 'unseen'); }
+echo short(3), "\n";
+function arm($n) { return match (true) { $n > 1 => require __DIR__ . '/early.php', default => 'd' } . ' ' . ($hits ?? 0); }
+echo arm(1), ' ', arm(2), "\n";
+function loop($n) { $i = 0; while ($i < 3 && strlen(require __DIR__ . '/early.php')) { $i++; } return "$i $hits"; }
+echo loop(1), "\n";
+$arrow = fn($n) => 'a:' . (require __DIR__ . '/early.php');
+echo $arrow(3), "\n";
+"#),
+            ("early.php", r#"<?php
+$hits = ($hits ?? 0) + 1;
+if ($n > 1) { return 'early' . $n; }
+$tail = 'tail';
+return 'late' . $n;
+"#),
+            ("boom.php", r#"<?php
+$seen = ($seen ?? '') . 'b';
+throw new RuntimeException('boom ' . $n);
+"#),
+        ],
+    );
+    assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
+}
+
+/// A literal include in every child position an expression or a `yield` has, written with a
+/// relative path, is compiled in and behaves as in php. The resolver's walk has no wildcard, so
+/// a new `ExprKind` has to say how it carries one.
+#[test]
+fn no_interpreter_literal_include_in_every_child_position() {
+    let dir = make_test_dir("cw_include_positions");
+    fs::create_dir_all(dir.join("inc")).unwrap();
+    fs::write(dir.join("main.php"), r#"<?php
+class K { public $v = 'pv'; public static $s = 'sv'; const C = 'cv'; public function m($a = 'm') { return $a; } public static function st($a = 'st') { return $a; } public function __invoke() { return 'inv'; } }
+function id($v = null) { return $v; }
+echo (require 'inc/n.php') + 2, 4 - (require 'inc/n.php'), "\n";
+var_dump((require 'inc/o.php') instanceof K, (require 'inc/o.php') instanceof (require 'inc/c.php'));
+echo -(require 'inc/n.php'), !(require 'inc/n.php'), ~(require 'inc/n.php'), @(require 'inc/n.php'), "\n";
+echo print(require 'inc/s.php'), (int) (require 'inc/s.php'), "\n";
+echo (require 'inc/s.php') ?? 'd', (require 'inc/s.php') ?: 'd', (require 'inc/n.php') ? 't' : 'f', "\n";
+echo (require 'inc/s.php') |> strtoupper(...), 5 |> (require 'inc/f.php'), "\n";
+echo (require 'inc/a.php')['v'], ['q' => 'r', 'v' => 's'][require 'inc/s.php'], "\n";
+echo json_encode([require 'inc/n.php', (require 'inc/s.php') => require 'inc/n.php', ...(require 'inc/a.php')]), "\n";
+echo match (require 'inc/n.php') { require 'inc/n.php' => require 'inc/s.php', default => require 'inc/s.php' }, "\n";
+echo id(v: require 'inc/s.php'), id(...[require 'inc/s.php']), "\n";
+echo (require 'inc/f.php')(21), call_user_func(require 'inc/f.php', 4), "\n";
+$name = 'id'; echo $name(require 'inc/s.php'), "\n";
+$c = 'K'; $o = new K(require 'inc/s.php'); $d = new $c(require 'inc/s.php');
+print_r(new (require 'inc/c.php')); echo "\n";
+echo get_class(clone (require 'inc/o.php')), get_class(new (require 'inc/c.php')), "\n";
+echo (require 'inc/o.php')->v, (require 'inc/o.php')?->v, (require 'inc/o.php')->{require 'inc/s.php'}, (require 'inc/o.php')?->{require 'inc/s.php'}, "\n";
+echo (require 'inc/o.php')->m(require 'inc/s.php'), (require 'inc/o.php')?->m(require 'inc/s.php'), (require 'inc/o.php')?->{'m'}(require 'inc/s.php'), (require 'inc/o.php')->{'m'}(), "\n";
+echo K::st(require 'inc/s.php'), (require 'inc/c.php')::st(require 'inc/s.php'), (require 'inc/c.php')::C, (require 'inc/c.php')::$s, K::${(require 'inc/s.php') === 'v' ? 's' : 'x'}, "\n";
+echo (require 'inc/o.php')::class, (require 'inc/o.php')::C, "\n";
+$fc = (require 'inc/o.php')->m(...); echo $fc('fc'), "\n";
+$r = [&$o->v]; $x = 'a'; $x .= require 'inc/s.php'; $arr = []; $arr[require 'inc/s.php'] = require 'inc/n.php'; echo $x, json_encode($arr), "\n";
+function g1() { yield require 'inc/n.php'; yield (require 'inc/s.php') => require 'inc/n.php'; yield from require 'inc/a.php'; $got = yield include 'inc/s.php'; return require 'inc/s.php'; }
+$g = g1(); foreach ($g as $k => $v) { echo $k, '=', $v, ';'; } echo $g->getReturn(), "\n";
+$arrow = fn() => require 'inc/s.php'; $cl = function () { return require 'inc/s.php'; }; echo $arrow(), $cl(), "\n";
+try { throw (require 'inc/o.php') instanceof K ? new Exception(require 'inc/s.php') : null; } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+switch (require 'inc/n.php') { case require 'inc/n.php': echo 'sw'; break; } echo "\n";
+if (false) {} elseif (require 'inc/n.php') { echo 'ei'; } do {} while (!(require 'inc/n.php')); echo "\n";
+echo (static function () { static $z = 0; return isset((require 'inc/a.php')['v']) && !empty((require 'inc/a.php')['v']); })() ? 'yes' : 'no', "\n";
+echo "i{$o->m(require 'inc/s.php')}", "\n";
+"#).unwrap();
+    fs::write(dir.join("inc/n.php"), r#"<?php return 1;
+"#).unwrap();
+    fs::write(dir.join("inc/s.php"), r#"<?php return 'v';
+"#).unwrap();
+    fs::write(dir.join("inc/a.php"), r#"<?php return ['v' => 2, 'w' => 3];
+"#).unwrap();
+    fs::write(dir.join("inc/o.php"), r#"<?php return new K;
+"#).unwrap();
+    fs::write(dir.join("inc/f.php"), r#"<?php return function ($x = 0) { return $x * 2; };
+"#).unwrap();
+    fs::write(dir.join("inc/c.php"), r#"<?php return 'K';
+"#).unwrap();
+    let output = compile(&dir, &["@never-link-interpreter"]);
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(text(&run(&dir).stdout), php_plain_stdout(&dir));
 }
 
 /// Writes the files of one fixture, builds its `main.php` and returns what the binary prints.

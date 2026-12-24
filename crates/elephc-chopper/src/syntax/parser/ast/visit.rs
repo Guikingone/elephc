@@ -17,7 +17,10 @@
 //! - Parameter defaults, property defaults and class constants are constant expressions and are
 //!   not walked.
 
-use super::{ArrayEntry, CallableTarget, ClassMethod, Expr, ExprKind, InstanceOfTarget, Stmt, StmtKind};
+use super::{
+    ArrayEntry, CallableTarget, ClassMethod, Expr, ExprKind, InstanceOfTarget, StaticReceiver, Stmt,
+    StmtKind,
+};
 
 /// One node a walk reaches.
 #[derive(Clone, Copy)]
@@ -237,6 +240,10 @@ fn walk_exprs<'a>(exprs: &'a [Expr], visit: &mut dyn FnMut(Node<'a>)) {
 fn walk_expr<'a>(expr: &'a Expr, visit: &mut dyn FnMut(Node<'a>)) {
     visit(Node::Expr(expr));
     match &expr.kind {
+        // `$class::$property` carries its class expression inside the receiver.
+        ExprKind::StaticPropertyAccess { receiver: StaticReceiver::Dynamic(class), .. } => {
+            walk_expr(class, visit)
+        }
         ExprKind::StringLiteral(_)
         | ExprKind::IntLiteral(_)
         | ExprKind::FloatLiteral(_)
@@ -621,6 +628,10 @@ fn walk_exprs_mut(exprs: &mut [Expr], visit: &mut dyn FnMut(NodeMut<'_>)) {
 pub fn walk_expr_mut(expr: &mut Expr, visit: &mut dyn FnMut(NodeMut<'_>)) {
     visit(NodeMut::Expr(expr));
     match &mut expr.kind {
+        // `$class::$property` carries its class expression inside the receiver.
+        ExprKind::StaticPropertyAccess { receiver: StaticReceiver::Dynamic(class), .. } => {
+            walk_expr_mut(class, visit)
+        }
         ExprKind::StringLiteral(_)
         | ExprKind::IntLiteral(_)
         | ExprKind::FloatLiteral(_)

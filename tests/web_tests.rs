@@ -4613,7 +4613,7 @@ fn uncaught_exception_returns_500(name: &str, src: &str) {
 /// `uncaught_exception_returns_500`, in a directory the caller prepared.
 fn uncaught_exception_returns_500_in(dir: &Path, src: &str) {
     let dir = dir.to_path_buf();
-    let bin = compile_web(&dir, src, "app");
+    let bin = compile_web_with_flags(&dir, src, "app", &["--ini", "display_errors=0"]);
     let port = free_port();
     let addr = format!("127.0.0.1:{}", port);
     let mut child = spawn_server(&bin, &addr, "1");
@@ -4629,6 +4629,45 @@ fn uncaught_exception_returns_500_in(dir: &Path, src: &str) {
         "server must keep serving after a 500: {:?}",
         after
     );
+}
+
+/// A classic `--web` handler answers an uncaught Throwable as `php -S` does, for a thrown
+/// exception and for a call to a function no declaration activated: with `display_errors` on the
+/// report follows the output under the status the script chose, with it off the response is a 500
+/// (or the chosen status) without a word of it, and `log_errors` sends it to the server's log.
+#[test]
+fn web_uncaught_error_report_and_status_follow_display_errors() {
+    let dir = make_test_dir("web_uncaught_report");
+    let src = "<?php $p = $_SERVER['REQUEST_URI'] ?? '';\nif ($p === '/201') { http_response_code(201); }\necho 'before ';\nif ($p === '/def') { function nope() {} }\nif ($p === '/call') { nope(); }\nthrow new RuntimeException('kaboom');";
+    for (label, shown, flags) in [
+        ("on", true, &["--ini", "log_errors=0"][..]),
+        ("off", false, &["--ini", "display_errors=0", "--ini", "log_errors=1"][..]),
+    ] {
+        let bin = compile_web_with_flags(&dir, src, label, flags);
+        let addr = format!("127.0.0.1:{}", free_port());
+        let stderr_path = dir.join(format!("{label}.err"));
+        let stderr = fs::File::create(&stderr_path).unwrap();
+        let mut child = Command::new(&bin)
+            .args(["--listen", &addr, "--workers", "1"])
+            .stderr(stderr)
+            .spawn_group()
+            .expect("spawn");
+        wait_until_ready(&addr);
+        let responses = ["/", "/call", "/201"].map(|path| http_request(&addr, "GET", path, &[], ""));
+        let _ = child.kill();
+        let _ = child.wait();
+        let statuses = if shown { ["200", "200", "201"] } else { ["500", "500", "201"] };
+        let messages = ["kaboom", "Call to undefined function nope()", "kaboom"];
+        for ((response, status), text) in responses.iter().zip(statuses).zip(messages) {
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")), "{label}: {response:?}");
+            assert!(raw_response_body(response).starts_with("before "), "{label}: {response:?}");
+            assert_eq!(response.contains("Fatal error"), shown, "{label}: {response:?}");
+            assert_eq!(response.contains(text), shown, "{label}: {response:?}");
+        }
+        let log = fs::read_to_string(&stderr_path).unwrap();
+        assert_eq!(log.contains("PHP Fatal error:  Uncaught RuntimeException: kaboom"), !shown, "{label}: {log}");
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Verifies --max-execution-time kills a runaway handler (and the master respawns
@@ -5259,7 +5298,7 @@ fn web_uncaught_exception_reaches_the_registered_exception_handler() {
         echo 'before;'; \
         if (($_GET['t'] ?? '') === '1') { throw new Exception('boom'); } \
         echo 'ok';";
-    let bin = compile_web(&dir, src, "app");
+    let bin = compile_web_with_flags(&dir, src, "app", &["--ini", "display_errors=0"]);
     let addr = format!("127.0.0.1:{}", free_port());
     let mut child = spawn_server(&bin, &addr, "1");
     let handled = http_request(&addr, "GET", "/?t=1&h=1", &[], "");
@@ -5322,7 +5361,7 @@ fn web_namespaced_uncaught_exception_keeps_the_worker_and_ends_the_script() {
             if (($_GET['t'] ?? '') === '1') { Boom::go(); } \
         } \
         namespace Other { echo 'b'; }";
-    let bin = compile_web(&dir, src, "app");
+    let bin = compile_web_with_flags(&dir, src, "app", &["--ini", "display_errors=0"]);
     let addr = format!("127.0.0.1:{}", free_port());
     let mut child = spawn_server(&bin, &addr, "1");
     let plain = http_request(&addr, "GET", "/", &[], "");

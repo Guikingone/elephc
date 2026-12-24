@@ -595,13 +595,10 @@ allowed inside a probe too, so `isset($never['k'])` answers `false` instead of "
 non-array". Index and property-name subexpressions are *not* covered — PHP still warns about `$b`
 in `isset($a[$b])`, so that keeps the ordinary diagnostic, as does every read outside a probe.
 
-Acceptance is decided at the *end* of the top-level pass rather than at the probe. EIR lowering
-derives `main`'s local types from `CheckResult::global_env`, so a probed name is only representable
-while it stays `null` for the whole scope: it must finish the pass unbound, and the checker then
-seeds it as `null` so codegen answers from the slot type instead of reading storage no store ever
-initializes. A name that is *also* assigned at top level (`if (!isset($cfg)) { $cfg = 3; }`) would
-get that assigned type on a slot the probe reads before the store, so the original diagnostic is
-restored for it.
+The top-level pass records each name a probe tolerated and decides at the end. A name nothing ever
+assigns is bound `null` in `CheckResult::global_env`, so codegen answers from the slot type. A name
+that is also assigned at top level (`if (!isset($cfg)) { $cfg = 3; }`) is bound boxed `mixed` from the
+start of the final pass, so the probe finds `null` before the first store, as in PHP.
 
 ### Null-coalesce results
 

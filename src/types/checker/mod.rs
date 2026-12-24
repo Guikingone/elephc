@@ -1404,6 +1404,9 @@ pub(crate) struct Checker {
     /// A compiled `define()` writes native global storage, so EIR lowering must keep that lookup
     /// for these names even when an unrelated `eval()` makes the program eval-aware.
     pub native_defined_constants: HashSet<String>,
+    /// Top-level variables a `??`, `isset` or `empty` probed before their first assignment. The
+    /// next top-level walk binds them boxed `mixed` from the start, so the probe reads `null`.
+    pub probed_top_level_locals: std::collections::BTreeSet<String>,
     /// Names of the CURRENT body's locals that the syntactic pre-scan marked as whole-frame boxed
     /// `Mixed` storage, because they are assigned incompatible types across a branch.
     ///

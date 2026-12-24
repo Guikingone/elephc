@@ -969,6 +969,37 @@ echo $w, "\n";
     assert_eq!(out, "a2\nb3\nT\n");
 }
 
+/// A top-level variable probed with `??`, `isset` or `empty` before its first assignment is
+/// `null` there, then holds what is stored, also with `extract()` in the program.
+#[test]
+fn test_top_level_probe_before_first_assignment() {
+    let out = compile_and_run(r#"<?php
+$x = ($x ?? 0) + $argc; echo $x, "\n"; for ($i = 0; $i < 3; $i++) { $m = ($m ?? 0) + 1; } echo $m, "\n"; $l = isset($l) ? $l : 'd'; echo $l, "\n"; $e = empty($e) ? 'e' : $e; echo $e, "\n"; $q ??= 5; echo $q, "\n"; echo $never ?? 'n', "\n";
+"#);
+    assert_eq!(out, "1\n3\nd\ne\n5\nn\n");
+    let out = compile_and_run(r#"<?php
+if (!isset($cfg)) { $cfg = 'three'; } var_dump($cfg); echo $s ?? 'n', "\n"; $s = 's'; var_dump(isset($arr['k']), $arr ?? []); $arr = ['k' => 1]; var_dump($arr ?? []);
+$f = $f ?? 1.5; var_dump($f); $o = $o ?? new stdClass; var_dump($o); var_dump(isset($later)); $later = true;
+extract(['zz' => 1]); $w = ($w ?? 0) + $zz; var_dump($w);
+"#);
+    assert_eq!(out, "string(5) \"three\"\nn\nbool(false)\narray(0) {\n}\narray(1) {\n  [\"k\"]=>\n  int(1)\n}\nfloat(1.5)\nobject(stdClass)#1 (0) {\n}\nbool(false)\nint(1)\n");
+    let out = compile_and_run(r#"<?php
+function show() { global $g, $h; var_dump($g ?? 'unset', isset($h)); }
+show();
+$g = ($g ?? 10) + 1; $h = isset($h) ? $h : [1]; show(); var_dump($g, $h);
+if (empty($list)) { $list = []; } $list[] = 'a'; var_dump($list);
+for ($i = 0; $i < 3; $i++) { if (!isset($total)) { $total = 0; } $total += $i; } var_dump($total);
+$str = ($str ?? '') . 'x'; $str .= 'y'; var_dump($str, strlen($str));
+"#);
+    assert_eq!(out, "string(5) \"unset\"\nbool(false)\nint(11)\nbool(true)\nint(11)\narray(1) {\n  [0]=>\n  int(1)\n}\narray(1) {\n  [0]=>\n  string(1) \"a\"\n}\nint(3)\nstring(2) \"xy\"\nint(2)\n");
+    let out = compile_and_run(r#"<?php
+for ($i = 0; $i < 3; $i++) { var_dump(isset($later), $later ?? 'd', empty($later)); $later = 42; }
+for ($i = 0; $i < 2; $i++) { if (!isset($o)) { $o = new stdClass; $o->n = 0; } $o->n++; } var_dump($o->n);
+while (($k = ($k ?? 0) + 1) < 3) {} var_dump($k);
+"#);
+    assert_eq!(out, "bool(false)\nstring(1) \"d\"\nbool(true)\nbool(true)\nint(42)\nbool(false)\nbool(true)\nint(42)\nbool(false)\nint(2)\nint(3)\n");
+}
+
 /// Two closures capturing one local by reference in separate branches share its value. The
 /// second branch does not find the local statically assigned after the join, and seeding its
 /// reference cell with NULL erased what the first branch had stored (Symfony's

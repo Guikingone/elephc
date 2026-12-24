@@ -353,6 +353,10 @@ pub fn infer_expr_type_syntactic(expr: &Expr) -> PhpType {
         ExprKind::BoolLiteral(false) => PhpType::False,
         ExprKind::BoolLiteral(true) => PhpType::Bool,
         ExprKind::Null => PhpType::Void,
+        // The value of an include compiled inside an expression is typed by the file it runs,
+        // which its temporary does not exist yet to tell: the `int` fallback cast the string a
+        // `[require 'f.php']` returns to `0`.
+        ExprKind::Variable(name) if name.starts_with("__elephc_inc") => PhpType::Mixed,
         ExprKind::Cast {
             target: CastType::String,
             ..

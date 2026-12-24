@@ -3372,6 +3372,77 @@ fn the_web_preload_runs_once_at_startup_not_in_the_first_request() {
     );
 }
 
+/// What `opcache.preload` declares stays declared in every request of every worker, as under
+/// `php -S -d opcache.preload`: the request reset returns to the state the preload left, not to
+/// nothing. Its globals and `define()` constants do not survive the preload, as in php. A preload
+/// function the program never names must not leave its activation pointing at a pruned symbol.
+/// Expected lines are php 8.5's.
+#[test]
+fn web_preload_declarations_stay_declared_in_every_request() {
+    let preload_source = r#"<?php
+function from_preload(): string { return "declared"; }
+function never_named(): string { return "unused"; }
+interface PreI { const KI = 'ki'; }
+trait PreT { function t() { return 't'; } }
+class PreP { public static $n = 1; const C = 'c'; function hi() { return "hi"; } }
+class PreC extends PreP implements PreI { use PreT; }
+enum PreE: string { case A = 'a'; }
+define('PRE_DEF', 'd');
+const PRE_CONST = 'k';
+$preg = 'global';
+require __DIR__ . '/more.php';
+"#;
+    let full = r#"<?php
+$r = [];
+foreach (['from_preload', 'from_more'] as $f) $r[] = $f . '=' . (function_exists($f) ? $f() : 'no');
+foreach (['PreP', 'PreC', 'MoreC', 'PreE'] as $c) $r[] = $c . '=' . (class_exists($c, false) ? 1 : 0);
+$r[] = 'I=' . (interface_exists('PreI', false) ? 1 : 0) . ' T=' . (trait_exists('PreT', false) ? 1 : 0) . ' E=' . (enum_exists('PreE', false) ? 1 : 0);
+$r[] = 'def=' . (defined('PRE_DEF') ? constant('PRE_DEF') : 'no') . ' const=' . (defined('PRE_CONST') ? constant('PRE_CONST') : 'no');
+$r[] = 'g=' . ($GLOBALS['preg'] ?? 'no');
+$r[] = 'static=' . PreP::$n++ . PreP::$n . ' C=' . PreC::C . PreC::KI . (new PreC)->hi() . (new PreC)->t() . PreE::A->value;
+echo implode(' ', $r);
+"#;
+    let full_expected = "from_preload=declared from_more=more PreP=1 PreC=1 MoreC=1 PreE=1 \
+        I=1 T=1 E=1 def=no const=no g=no static=12 C=ckihita";
+    // A program that names only a class of the preload, so every preload function is pruned.
+    let class_only = r#"<?php echo "REQ:", (new PreC)->hi(), class_exists("PreC", false) ? 1 : 0;"#;
+    for (label, source, expected) in
+        [("full", full, full_expected), ("class", class_only, "REQ:hi1")]
+    {
+        let dir = make_test_dir(&format!("opcache_web_preload_declarations_{label}"));
+        std::fs::write(dir.join("preload.php"), preload_source).unwrap();
+        std::fs::write(
+            dir.join("more.php"),
+            "<?php\nfunction from_more() { return 'more'; }\nclass MoreC {}\n",
+        )
+        .unwrap();
+        let bin = compile_web_with_flags(
+            &dir,
+            source,
+            "app",
+            &[
+                "--ini",
+                "opcache.enable_cli=1",
+                "--ini",
+                &format!("opcache.preload={}", dir.join("preload.php").display()),
+            ],
+        );
+        for workers in ["1", "2"] {
+            let addr = format!("127.0.0.1:{}", free_port());
+            let server = spawn_server(&bin, &addr, workers);
+            let responses: Vec<String> = (0..4).map(|_| http_get(&addr, "/")).collect();
+            drop(server);
+            for (request, response) in responses.iter().enumerate() {
+                assert!(
+                    response.ends_with(expected),
+                    "{label}, {workers} workers, request {}: {response:?}",
+                    request + 1
+                );
+            }
+        }
+    }
+}
+
 /// Startup supplies an empty hidden collector when a preload captures or catches a trace.
 #[test]
 fn web_preload_initializes_hidden_trace_arguments() {

@@ -14,14 +14,8 @@
 //!   subexpressions keep the ordinary `Undefined variable` diagnostic.
 //! - A tolerated root is typed `PhpType::Void` (elephc's `null`), which is exactly what PHP
 //!   reports for a never-declared variable.
-//! - Acceptance is **deferred, not immediate**, for top-level code. EIR lowering derives main's
-//!   local types from `CheckResult::global_env`, so a probed name can only be lowered correctly
-//!   when it stays `null` for the whole scope: `global_env` must end the pass without a binding
-//!   for it, so the slot is typed `Void` and codegen answers from the type instead of reading
-//!   uninitialized storage. A name that is *also* assigned at top level
-//!   (`if (!isset($cfg)) { $cfg = 3; }`) would instead get that assigned type on a slot the probe
-//!   reads before any store, so `check_top_level_program` re-raises the original diagnostic for
-//!   it. See `Checker::pending_null_probe_roots`.
+//! - A top-level root is recorded so that, once the pass is over, a name nothing assigns is bound
+//!   to `null` in `global_env`. See `Checker::pending_null_probe_roots`.
 
 use crate::errors::CompileError;
 use crate::parser::ast::{Expr, ExprKind};
@@ -148,12 +142,6 @@ fn record_pending_root(checker: &mut Checker, name: &str, span: Span) {
         .push((name.to_string(), span));
 }
 
-/// Builds the diagnostic re-raised when a deferred probe root turns out to be assigned elsewhere
-/// in the same scope, so the tolerance is not backed by a representable `null` slot.
-pub(crate) fn unrepresentable_probe_root_error(name: &str, span: Span) -> CompileError {
-    CompileError::new(span, &format!("Undefined variable: ${}", name))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,13 +200,5 @@ mod tests {
         let env = TypeEnv::default();
         let arg = expr(ExprKind::IntLiteral(1));
         assert_eq!(undefined_probe_root_variable(&arg, &env), None);
-    }
-
-    /// The deferred diagnostic keeps the original wording, so a genuinely undefined variable is
-    /// reported identically whether or not a probe deferred the decision.
-    #[test]
-    fn deferred_diagnostic_matches_the_undefined_variable_wording() {
-        let error = unrepresentable_probe_root_error("cfg", Span::new(2, 5));
-        assert_eq!(error.message, "Undefined variable: $cfg");
     }
 }
