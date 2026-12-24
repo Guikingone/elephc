@@ -409,6 +409,8 @@ pub struct Module {
     pub web: bool,
     /// The web entry bootstraps a retained application after fork rather than per request.
     pub web_application: bool,
+    /// Public directory the `--web` server answers files from, recorded in the entry stub.
+    pub web_static: Option<std::path::PathBuf>,
     /// The checker's fact that the program can build objects of its own classes from data it
     /// does not write itself (`unserialize()` by any spelling, the session decoder, PDO and
     /// mysqli object fetches; `eval()` is tracked by the eval-demand analysis instead); see
@@ -824,6 +826,7 @@ impl Module {
             has_eval_instruction: false,
             web: false,
             web_application: false,
+            web_static: None,
             checker_hydrates_objects: false,
             clone_override_applicators: Vec::new(),
             class_method_lookup: ClassMethodIndex::default(),
