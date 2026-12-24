@@ -297,6 +297,24 @@ fn test_cast_binds_looser_than_exponent() {
     }
 }
 
+/// `clone (object) $x` casts, then clones: `(` after `clone` opens the call form only when it is
+/// not a cast. The clone binds the cast and leaves a following `===` outside, as PHP does.
+#[test]
+fn test_clone_of_a_cast_operand() {
+    for cast in ["object", "array", "int", "string", "bool", "float"] {
+        let stmts = parse_source(&format!("<?php echo clone ({cast}) $x === $y;"));
+        let ExprKind::BinaryOp { left, op, .. } = echoed_expr(&stmts) else {
+            panic!("expected a comparison for {cast}, got {:?}", echoed_expr(&stmts));
+        };
+        assert_eq!(*op, BinOp::StrictEq);
+        assert!(
+            matches!(&left.kind, ExprKind::Clone(inner) if matches!(inner.kind, ExprKind::Cast { .. })),
+            "expected clone of a {cast} cast, got {:?}",
+            left.kind
+        );
+    }
+}
+
 // --- Float ---
 
 /// Verifies that `<?php echo 3.14;` parses as `Stmt::echo(Expr::float_lit(3.14))`.

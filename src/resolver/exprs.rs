@@ -517,7 +517,31 @@ pub(super) fn resolve_expr(
                 args: resolve_exprs(args, base_dir, declared_once, include_chain, state, function_variants)?,
             }
         }
-        other => other,
+        ExprKind::Runtime(mut runtime) => {
+            for child in runtime.exprs_mut() {
+                let taken = std::mem::replace(child, Expr::new(ExprKind::Null, span));
+                *child = resolve_expr(taken, base_dir, declared_once, include_chain, state, function_variants)?;
+            }
+            ExprKind::Runtime(runtime)
+        }
+        // Leaves. Listed one by one so a new `ExprKind` fails to compile here instead of
+        // carrying an include past the resolver.
+        leaf @ (ExprKind::StringLiteral(_)
+        | ExprKind::IntLiteral(_)
+        | ExprKind::FloatLiteral(_)
+        | ExprKind::Variable(_)
+        | ExprKind::BoolLiteral(_)
+        | ExprKind::Null
+        | ExprKind::PreIncrement(_)
+        | ExprKind::PostIncrement(_)
+        | ExprKind::PreDecrement(_)
+        | ExprKind::PostDecrement(_)
+        | ExprKind::ConstRef(_)
+        | ExprKind::This
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::ClassConstant { .. }
+        | ExprKind::ScopedConstantAccess { .. }
+        | ExprKind::MagicConstant(_)) => leaf,
     };
     Ok(Expr::new(kind, span))
 }

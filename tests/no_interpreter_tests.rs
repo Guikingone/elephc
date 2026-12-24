@@ -3791,3 +3791,62 @@ throw new RuntimeException('boom ' . $n);
     );
     assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
 }
+
+/// A literal include in every child position an expression or a `yield` has, written with a
+/// relative path, is compiled in and behaves as in php. The resolver's walk has no wildcard, so
+/// a new `ExprKind` has to say how it carries one.
+#[test]
+fn no_interpreter_literal_include_in_every_child_position() {
+    let dir = make_test_dir("cw_include_positions");
+    fs::create_dir_all(dir.join("inc")).unwrap();
+    fs::write(dir.join("main.php"), r#"<?php
+class K { public $v = 'pv'; public static $s = 'sv'; const C = 'cv'; public function m($a = 'm') { return $a; } public static function st($a = 'st') { return $a; } public function __invoke() { return 'inv'; } }
+function id($v = null) { return $v; }
+echo (require 'inc/n.php') + 2, 4 - (require 'inc/n.php'), "\n";
+var_dump((require 'inc/o.php') instanceof K, (require 'inc/o.php') instanceof (require 'inc/c.php'));
+echo -(require 'inc/n.php'), !(require 'inc/n.php'), ~(require 'inc/n.php'), @(require 'inc/n.php'), "\n";
+echo print(require 'inc/s.php'), (int) (require 'inc/s.php'), "\n";
+echo (require 'inc/s.php') ?? 'd', (require 'inc/s.php') ?: 'd', (require 'inc/n.php') ? 't' : 'f', "\n";
+echo (require 'inc/s.php') |> strtoupper(...), 5 |> (require 'inc/f.php'), "\n";
+echo (require 'inc/a.php')['v'], ['q' => 'r', 'v' => 's'][require 'inc/s.php'], "\n";
+echo json_encode([require 'inc/n.php', (require 'inc/s.php') => require 'inc/n.php', ...(require 'inc/a.php')]), "\n";
+echo match (require 'inc/n.php') { require 'inc/n.php' => require 'inc/s.php', default => require 'inc/s.php' }, "\n";
+echo id(v: require 'inc/s.php'), id(...[require 'inc/s.php']), "\n";
+echo (require 'inc/f.php')(21), call_user_func(require 'inc/f.php', 4), "\n";
+$name = 'id'; echo $name(require 'inc/s.php'), "\n";
+$c = 'K'; $o = new K(require 'inc/s.php'); $d = new $c(require 'inc/s.php');
+var_dump(new (require 'inc/c.php'));
+echo get_class(clone (require 'inc/o.php')), get_class(new (require 'inc/c.php')), "\n";
+echo (require 'inc/o.php')->v, (require 'inc/o.php')?->v, (require 'inc/o.php')->{require 'inc/s.php'}, (require 'inc/o.php')?->{require 'inc/s.php'}, "\n";
+echo (require 'inc/o.php')->m(require 'inc/s.php'), (require 'inc/o.php')?->m(require 'inc/s.php'), (require 'inc/o.php')?->{'m'}(require 'inc/s.php'), (require 'inc/o.php')->{'m'}(), "\n";
+echo K::st(require 'inc/s.php'), (require 'inc/c.php')::st(require 'inc/s.php'), (require 'inc/c.php')::C, (require 'inc/c.php')::$s, K::${(require 'inc/s.php') === 'v' ? 's' : 'x'}, "\n";
+echo (require 'inc/o.php')::class, (require 'inc/o.php')::C, "\n";
+$fc = (require 'inc/o.php')->m(...); echo $fc('fc'), "\n";
+$r = [&$o->v]; $x = 'a'; $x .= require 'inc/s.php'; $arr = []; $arr[require 'inc/s.php'] = require 'inc/n.php'; echo $x, json_encode($arr), "\n";
+function g1() { yield require 'inc/n.php'; yield (require 'inc/s.php') => require 'inc/n.php'; yield from require 'inc/a.php'; $got = yield include 'inc/s.php'; return require 'inc/s.php'; }
+$g = g1(); foreach ($g as $k => $v) { echo $k, '=', $v, ';'; } echo $g->getReturn(), "\n";
+$arrow = fn() => require 'inc/s.php'; $cl = function () { return require 'inc/s.php'; }; echo $arrow(), $cl(), "\n";
+try { throw (require 'inc/o.php') instanceof K ? new Exception(require 'inc/s.php') : null; } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+for ($i = require 'inc/n.php'; $i < (require 'inc/a.php')['w']; $i += require 'inc/n.php') echo $i; echo "\n";
+switch (require 'inc/n.php') { case require 'inc/n.php': echo 'sw'; break; } echo "\n";
+if (false) {} elseif (require 'inc/n.php') { echo 'ei'; } do {} while (!(require 'inc/n.php')); echo "\n";
+echo (static function () { static $z = 0; return isset((require 'inc/a.php')['v']) && !empty((require 'inc/a.php')['v']); })() ? 'yes' : 'no', "\n";
+echo "i{$o->m(require 'inc/s.php')}", "\n";
+"#).unwrap();
+    fs::write(dir.join("inc/n.php"), r#"<?php return 1;
+"#).unwrap();
+    fs::write(dir.join("inc/s.php"), r#"<?php return 'v';
+"#).unwrap();
+    fs::write(dir.join("inc/a.php"), r#"<?php return ['v' => 2, 'w' => 3];
+"#).unwrap();
+    fs::write(dir.join("inc/o.php"), r#"<?php return new K;
+"#).unwrap();
+    fs::write(dir.join("inc/f.php"), r#"<?php return function ($x = 0) { return $x * 2; };
+"#).unwrap();
+    fs::write(dir.join("inc/c.php"), r#"<?php return 'K';
+"#).unwrap();
+    let output = compile(&dir, &["@never-link-interpreter"]);
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(text(&run(&dir).stdout), php_plain_stdout(&dir));
+}

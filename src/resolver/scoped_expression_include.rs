@@ -56,7 +56,11 @@ pub(super) fn expand_in_expression(
     let Ok(file) = crate::source::canonical(&resolve_path(&folded, base_dir)) else {
         return Ok(None);
     };
-    if crate::opcache_preload_sources::unit_file_is_eligible(&file, &state.conditional_defines) {
+    // An include unit answers an eligible file only under its absolute path; a relative one is
+    // resolved here, at compile time, like the statement form.
+    if std::path::Path::new(&folded).is_absolute()
+        && crate::opcache_preload_sources::unit_file_is_eligible(&file, &state.conditional_defines)
+    {
         return Ok(None);
     }
     let result = crate::names::generated_local_name(&format!(

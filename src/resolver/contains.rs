@@ -279,9 +279,12 @@ fn expr_has_includes(expr: &Expr) -> bool {
         | ExprKind::This
         | ExprKind::ClassConstant { .. }
         | ExprKind::ScopedConstantAccess { .. }
-        | ExprKind::Yield { .. }
-        | ExprKind::YieldFrom(_)
         | ExprKind::MagicConstant(_) => false,
+        ExprKind::Yield { key, value } => {
+            key.as_deref().is_some_and(expr_has_includes)
+                || value.as_deref().is_some_and(expr_has_includes)
+        }
+        ExprKind::YieldFrom(value) => expr_has_includes(value),
         ExprKind::DynamicStaticPropertyAccess { property, .. } => expr_has_includes(property),
         ExprKind::DynamicScopedConstantAccess { receiver, .. } => expr_has_includes(receiver),
     }
