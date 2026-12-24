@@ -100,8 +100,9 @@ pub(super) fn keep_runtime_nulls(
 ///
 /// The `mktime()` family replaces a null field by the current one, a plain `int`, so each operand
 /// is resolved on its own into an `int` and the call is emitted once. Every other builtin with a
-/// nullable scalar parameter has at most one that its backend cannot read as a boxed null: the
-/// call is emitted twice, once with the null spelled for the backend.
+/// nullable scalar parameter is split on the first possibly-null one: the call is emitted twice,
+/// once with the null spelled for the backend. `date_sunrise()` and `date_sunset()` take four
+/// `?float` and are not handled: a null coordinate differs from php (elephc-k2re).
 pub(super) fn lower_splitting_nulls(
     ctx: &mut LoweringContext<'_, '_>,
     def: &'static crate::builtins::registry::BuiltinDef,
@@ -158,17 +159,20 @@ pub(super) fn lower_splitting_nulls(
 
 /// Converts the non-null value of a nullable scalar argument to the scalar its parameter takes.
 /// This is the one place these arguments are converted.
+///
+/// The argument is only borrowed: the builtin call releases its operands itself, after the merge.
+/// Releasing the box here as well freed it twice.
 fn convert_non_null(
     ctx: &mut LoweringContext<'_, '_>,
     value: LoweredValue,
     target: &PhpType,
     span: Span,
 ) -> LoweredValue {
-    match target {
+    ctx.with_borrowed_write_operand(|ctx| match target {
         PhpType::Float => coerce_to_float_at_span(ctx, value, Some(span)),
         PhpType::Bool => lower_truthy_bool(ctx, value, Some(span)),
         _ => coerce_to_int_at_span(ctx, value, Some(span)),
-    }
+    })
 }
 
 /// Resolves one `mktime()` field into a plain `int`: the argument, or the current date field where
