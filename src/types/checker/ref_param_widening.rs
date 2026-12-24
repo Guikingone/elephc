@@ -731,10 +731,15 @@ impl Checker {
         // same calls dispatch on the runtime kind, which is what `mixed &$p` already does.
         // Laravel's `ResolvesRouteDependencies::spliceIntoParameters(array &$parameters, ...)`.
         let mut positional_receivers: Vec<&str> = Vec::new();
+        // `preg_match($re, $s, $p)` stores an array into `$p`, as a plain assignment would.
+        let mut regex_outputs: Vec<&str> = Vec::new();
         for_each_call(body, &mut |call| {
             let CallTarget::Function(name) = &call.target else {
                 return;
             };
+            if let Some(output) = regex_capture_output(name, call.args) {
+                regex_outputs.push(output);
+            }
             if !POSITIONAL_ARRAY_BUILTINS
                 .contains(&name.trim_start_matches('\\').to_ascii_lowercase().as_str())
             {
@@ -807,7 +812,9 @@ impl Checker {
                     .any(|index| index_is_string_key(index, params));
             let positional_on_array = matches!(declared.codegen_repr(), PhpType::Array(_))
                 && positional_receivers.contains(&name);
-            if widens || promotes_to_hash || positional_on_array {
+            let captures_into_scalar =
+                declared_is_raw_scalar(&declared) && regex_outputs.contains(&name);
+            if widens || promotes_to_hash || positional_on_array || captures_into_scalar {
                 widened.push((scope.to_string(), name.to_string()));
             }
         }
@@ -1547,6 +1554,25 @@ fn widen_signature_param(signature: &mut crate::types::FunctionSig, param: &str)
 /// name, so the bucket can never collide with a real one.
 fn element_write_bucket(name: &str) -> String {
     format!("{name}\u{0}[]")
+}
+
+/// Returns the variable a `preg_match` or `preg_match_all` call writes its captures into.
+fn regex_capture_output<'a>(callee: &str, args: &'a [Expr]) -> Option<&'a str> {
+    let callee = callee.trim_start_matches('\\');
+    if !callee.eq_ignore_ascii_case("preg_match") && !callee.eq_ignore_ascii_case("preg_match_all") {
+        return None;
+    }
+    let output = args
+        .iter()
+        .find_map(|arg| match &arg.kind {
+            ExprKind::NamedArg { name, value } if name == "matches" => Some(&**value),
+            _ => None,
+        })
+        .or_else(|| args.get(2))?;
+    match &output.kind {
+        ExprKind::Variable(name) => Some(name.as_str()),
+        _ => None,
+    }
 }
 
 /// Returns whether an element write's key is a string this pass can see without checking the body.

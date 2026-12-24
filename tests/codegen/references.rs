@@ -3911,3 +3911,84 @@ eight($argc); nine($argc);
     );
     assert_eq!(out, "8\nTypeError: Cannot assign string to property T::$n of type int\n5\n~a\nbound\n~b1\nnull\nend\nold new1!\nnew1!\nint(9007199254740993)\nint(9007199254740993)\n9\n8\n10\n~old sees new1\nbound new1\n~new1 sees ?\nend\nrefused\n11\n");
 }
+
+/// Verifies `preg_match` and `preg_match_all` captures written through a by-reference scalar
+/// parameter reach the caller as arrays, as PHP does.
+#[test]
+fn test_regex_captures_widen_a_by_ref_scalar_parameter() {
+    let out = compile_and_run(
+        r#"<?php
+function one(int &$p) { preg_match('/b+/', 'abbbc', $p); echo json_encode($p), "\n"; }
+function all(string &$p) { preg_match_all('/b/', 'abbbc', matches: $p); echo json_encode($p), "\n"; }
+$a = 3; one($a); var_dump($a);
+$b = 's'; all($b); echo json_encode($b), "\n";
+"#,
+    );
+    assert_eq!(out, "[\"bbb\"]\narray(1) {\n  [0]=>\n  string(3) \"bbb\"\n}\n[[\"b\",\"b\",\"b\"]]\n[[\"b\",\"b\",\"b\"]]\n");
+}
+
+/// Verifies `$o->next->v =& $x` through a nullable receiver, with an unset loop, a method result,
+/// an element, numeric conversion, a sort through the reference, clone and a closure capture.
+#[test]
+fn test_property_rebinding_through_a_nullable_receiver_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class N { public ?N $next = null; public int $v = 0; public static int $made = 0; public array $a = []; public function __construct(int $v) { $this->v = $v; self::$made++; } }
+function mk(int $v): N { echo "mk$v "; return new N($v); }
+$o = new N(1); $o->next = new N(2);
+for ($i = 0; $i < 3; $i++) { $x = $i * 10 + $argc; $o->next->v =& $x; $x++; echo $o->next->v, ' '; unset($x); } echo $o->next->v, "\n";
+$y = $argc; mk(5)->v =& $y; $y = 7; echo $y, ' ', N::$made, "\n";
+$arr = ['k' => $o]; $z = 'zz'; try { $arr['k']->v =& $z; } catch (TypeError $e) { echo $e->getMessage(), "\n"; } echo $o->v, "\n";
+$f = 2.0 * $argc; $o->v =& $f; var_dump($o->v, $f);
+$list = [3, 1, 2]; $o->a =& $list; sort($list); echo implode(',', $o->a), "\n"; $o->a[] = 9; echo implode(',', $list), "\n";
+$c = clone $o; $c->a[] = 10; echo count($o->a), ' ', count($list), "\n";
+function g(N $n) { $l = 40; $n->v =& $l; $fn = function () use (&$l) { $l++; }; $fn(); return $n->v; } echo g($o), ' ', $o->v, "\n";
+"#,
+    );
+    assert_eq!(out, "2 12 22 22\nmk5 7 3\nCannot assign string to property N::$v of type int\n1\nint(2)\nint(2)\n1,2,3\n1,2,3,9\n5 5\n41 41\n");
+}
+
+/// Verifies the same rebinding forms when the nullable receiver is first copied into a local.
+#[test]
+fn test_property_rebinding_through_a_nullable_local_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class N { public ?N $next = null; public int $v = 0; public static int $made = 0; public array $a = []; public function __construct(int $v) { $this->v = $v; self::$made++; } }
+function mk(int $v): N { echo "mk$v "; return new N($v); }
+$o = new N(1); $o->next = new N(2);
+for ($i = 0; $i < 3; $i++) { $x = $i * 10 + $argc; $t = $o->next; $t->v =& $x; $x++; echo $t->v, ' '; unset($x); } echo $t->v, "\n";
+$y = $argc; mk(5)->v =& $y; $y = 7; echo $y, ' ', N::$made, "\n";
+$arr = ['k' => $o]; $z = 'zz'; try { $o->v =& $z; } catch (TypeError $e) { echo $e->getMessage(), "\n"; } echo $o->v, "\n";
+$f = 2.0 * $argc; $o->v =& $f; var_dump($o->v, $f);
+$list = [3, 1, 2]; $o->a =& $list; sort($list); echo implode(',', $o->a), "\n"; $o->a[] = 9; echo implode(',', $list), "\n";
+$c = clone $o; $c->a[] = 10; echo count($o->a), ' ', count($list), "\n";
+function g(N $n) { $l = 40; $n->v =& $l; $fn = function () use (&$l) { $l++; }; $fn(); return $n->v; } echo g($o), ' ', $o->v, "\n";
+"#,
+    );
+    assert_eq!(out, "2 12 22 22\nmk5 7 3\nCannot assign string to property N::$v of type int\n1\nint(2)\nint(2)\n1,2,3\n1,2,3,9\n5 5\n41 41\n");
+}
+
+/// Verifies `=&` on a property of a receiver whose class is known only at run time (a union, an
+/// untyped or `mixed` parameter, `stdClass`, a static property, an element) and on `null`.
+#[test]
+fn test_property_rebinding_on_boxed_receivers_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public int $v = 1; public ?A $next = null; public static ?A $inst = null; public ?A $self = null; public function get(): ?A { return $this->self; } }
+class B { public int $v = 2; public ?A $next = null; }
+function pick(int $n): A|B { return $n > 0 ? new B : new A; }
+function untyped($o, int $n) { $x = $n; $o->v =& $x; $x++; echo $o->v, "\n"; }
+function nul(?A $o) { $x = 5; try { $o->v =& $x; } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+function mx(mixed $o, int $n) { $x = $n; try { $o->v =& $x; $x += 2; echo $o->v, "\n"; } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+$u = pick($argc); $a = $u->v; $x = 10; $u->v =& $x; $x++; echo $u->v, ' ', $a, "\n";
+untyped(new A, 20); untyped(new B, 30);
+$s = new stdClass; $s->v = 3; untyped($s, 40);
+A::$inst = new A; $y = 50; A::$inst->v =& $y; $y++; echo A::$inst->v, "\n";
+$r = new A; $r->self = new A; $z = 60; $r->get()->v =& $z; $z++; echo $r->get()->v, "\n";
+$arr = [new A]; $w = 70; $arr[0]->v =& $w; $w++; echo $arr[0]->v, "\n";
+nul(null); nul(new A);
+mx(null, 1); mx(new A, 80); mx(new B, 90); mx(new stdClass, 100);
+"#,
+    );
+    assert_eq!(out, "11 2\n21\n31\n41\n51\n61\n71\nError: Attempt to modify property \"v\" on null\nError: Attempt to modify property \"v\" on null\n82\n92\n102\n");
+}

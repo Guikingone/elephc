@@ -224,6 +224,15 @@ pub(super) fn rebind_property_reference(
         .and_then(|class| ctx.classes.get(class.trim_start_matches('\\')))
         .is_some_and(|info| info.visible_property_index(property).is_some());
     if !declared || ctx.is_ref_bound_local(source) {
+        // A boxed variable holding no object refuses the bind with php's "modify" Error, before
+        // the ordinary write below would word it "assign".
+        if matches!(&object.kind, ExprKind::Variable(name) if ctx.local_slots.contains_key(name)) {
+            let receiver = crate::ir_lower::expr::lower_expr(ctx, object);
+            crate::ir_lower::stmt::property_write_receiver::guard_write_receiver_not_null(
+                ctx, receiver, property, span,
+            );
+            crate::ir_lower::ownership::release_if_owned(ctx, receiver, Some(span));
+        }
         return false;
     }
     let stem = format!("__eir_rebind{}_{}", span.line, span.col);
@@ -237,6 +246,13 @@ pub(super) fn rebind_property_reference(
     );
     let receiver = crate::ir_lower::expr::lower_property_write_receiver(ctx, object);
     let receiver = crate::ir_lower::expr::refine_member_receiver_at_span(ctx, receiver, span);
+    // An owned receiver (a nullable hop) stays rooted until the property holds its new cell.
+    let (receiver, receiver_owner) =
+        crate::ir_lower::expr::root_owned_call_operand(ctx, receiver, span);
+    // php names a null receiver's failure "Attempt to modify", not "Attempt to assign".
+    crate::ir_lower::stmt::property_write_receiver::guard_write_receiver_not_null(
+        ctx, receiver, property, span,
+    );
     let candidate = ctx.load_local(&value_name, Some(span));
     let candidate = if ctx.builder.value_php_type(candidate.value).codegen_repr() == PhpType::Mixed {
         candidate
@@ -244,6 +260,9 @@ pub(super) fn rebind_property_reference(
         ctx.emit_value(Op::MixedBox, vec![candidate.value], None, PhpType::Mixed,
             Op::MixedBox.default_effects(), Some(span))
     };
+    // Rooted so that the guard's TypeError releases the box.
+    let (candidate, candidate_owner) =
+        crate::ir_lower::expr::root_owned_call_operand(ctx, candidate, span);
     let data = ctx.intern_string(property);
     let flags = ctx.builder.emit_const_i64(i64::from(ctx.php_strict_types));
     ctx.emit_void(
@@ -253,7 +272,10 @@ pub(super) fn rebind_property_reference(
         Op::PropertyStoreGuard.default_effects(),
         Some(span),
     );
-    crate::ir_lower::ownership::release_if_owned(ctx, candidate, Some(span));
+    match candidate_owner {
+        Some(owner) => crate::ir_lower::expr::retire_owned_call_operand(ctx, owner, span),
+        None => crate::ir_lower::ownership::release_if_owned(ctx, candidate, Some(span)),
+    }
     // An uninitialized slot has no alias to detach.
     let initialized = ctx.emit_value(Op::PropInitialized, vec![receiver.value],
         Some(Immediate::Data(data)), PhpType::Bool, Op::PropInitialized.default_effects(), Some(span));
@@ -317,6 +339,9 @@ pub(super) fn rebind_property_reference(
         span,
     );
     crate::ir_lower::stmt::lower_stmt(ctx, &statement(StmtKind::ExprStmt(unset)));
+    if let Some(owner) = receiver_owner {
+        crate::ir_lower::expr::retire_owned_call_operand(ctx, owner, span);
+    }
     true
 }
 

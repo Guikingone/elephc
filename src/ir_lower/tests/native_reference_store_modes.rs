@@ -53,7 +53,7 @@ supported_target_cases!(native_reference_store_modes, verify_native_reference_st
 #[test]
 fn native_scalar_reference_writes_refresh_body_value_views_on_every_target() {
     let source = "<?php function nativeScalarReplacement(): mixed { return 'changed'; } \
-        function nativeScalarInt(): mixed { return 7; } \
+        function nativeScalarInt(): int { return 7; } \
         function nativeScalarBodyView(int &$value): void { \
         [$value] = [nativeScalarInt()]; echo gettype($value), ':', $value; } \
         function nativeScalarBodyWidened(int &$value): void { \
@@ -63,11 +63,9 @@ fn native_scalar_reference_writes_refresh_body_value_views_on_every_target() {
         let mut module = super::lower_source_at_for_target(source, std::path::Path::new("main.php"),
             std::path::Path::new("."), crate::codegen::platform::Target::parse(target).unwrap());
         let function = module.functions.iter().find(|function| function.name == "nativeScalarBodyView").unwrap();
-        // An assignment that may store a string through an `int &` parameter widens it, since php
-        // keeps the string (`ref_param_widening`). The destructured store holds an int at run
-        // time, so php keeps the parameter an int. It stays a native cell only because widening
-        // does not see destructuring yet (elephc-35eo): once it does, this fixture needs another
-        // store to reach the native view.
+        // A store that may leave a string in an `int &` parameter widens it, since php keeps the
+        // string (`ref_param_widening`), for a plain assignment and for destructuring alike. The
+        // destructured call declares `int`, so that parameter keeps its native cell.
         let widened = module.functions.iter().find(|function| function.name == "nativeScalarBodyWidened").unwrap();
         assert_eq!(widened.params[0].php_type, crate::types::PhpType::Mixed, "{target}");
         assert_eq!(function.params[0].php_type, crate::types::PhpType::Int, "{target}");
