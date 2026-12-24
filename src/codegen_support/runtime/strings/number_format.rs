@@ -391,6 +391,62 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, r8");                                         // split the precision into four ASCII digits
     emitter.instruction("xor rdx, rdx");                                        // clear the high dividend half before the digit split
     emitter.instruction("mov r9, 1000");                                        // the first digit-split divisor
+    emitter.instruction("div r9");                                              // rax = thousands digit, rdx = precision below one thousand
+    emitter.instruction("add al, 48");                                          // convert the thousands digit to ASCII
+    emitter.instruction("mov BYTE PTR [rbp - 70], al");                         // append the thousands precision digit to the mini format string
+    emitter.instruction("mov rax, rdx");                                        // carry the remainder into the next division
+    emitter.instruction("xor rdx, rdx");                                        // clear the high dividend half before the next digit split
+    emitter.instruction("mov r9, 100");                                         // the second digit-split divisor
+    emitter.instruction("div r9");                                              // rax = hundreds digit, rdx = precision below one hundred
+    emitter.instruction("add al, 48");                                          // convert the hundreds digit to ASCII
+    emitter.instruction("mov BYTE PTR [rbp - 69], al");                         // append the hundreds precision digit to the mini format string
+    emitter.instruction("mov rax, rdx");                                        // carry the remainder into the last division
+    emitter.instruction("xor rdx, rdx");                                        // clear the high dividend half before the last digit split
+    emitter.instruction("mov r9, 10");                                          // the last digit-split divisor
+    emitter.instruction("div r9");                                              // rax = tens digit, rdx = units digit
+    emitter.instruction("add al, 48");                                          // convert the tens digit to ASCII
+    emitter.instruction("mov BYTE PTR [rbp - 68], al");                         // append the tens precision digit to the mini format string
+    emitter.instruction("add dl, 48");                                          // convert the units digit to ASCII
+    emitter.instruction("mov BYTE PTR [rbp - 67], dl");                         // append the units precision digit to the mini format string
+    emitter.instruction("mov BYTE PTR [rbp - 66], 102");                        // append the trailing 'f' format type so snprintf renders a fixed-point decimal string
+    emitter.instruction("mov BYTE PTR [rbp - 65], 0");                          // null-terminate the mini format string before handing it to snprintf
+    emitter.instruction("lea rdi, [rbp - 1536]");                               // point snprintf at the fixed local raw-decimal buffer that will be post-processed for thousands separators
+    emitter.instruction(&format!("mov esi, {}", RAW_BUFFER_BYTES));             // bound the raw-decimal buffer before the variadic snprintf call
+    emitter.instruction("lea rdx, [rbp - 72]");                                 // pass the mini format string to snprintf as the fixed-point format pointer
+    emitter.instruction("movsd xmm0, QWORD PTR [rbp - 128]");                   // reload the number, which the pre-round path may have replaced
+    emitter.instruction("mov eax, 1");                                          // advertise one live SIMD variadic register because the formatted number is passed in xmm0 on SysV x86_64
+    emitter.bl_c("snprintf");                                                   // render the raw fixed-point decimal string into the local snprintf buffer
+    emitter.instruction(&format!("cmp rax, {}", RAW_BUFFER_BYTES - 1));         // snprintf reports the untruncated length, which may exceed the buffer
+    emitter.instruction("jle __rt_nf_raw_len_ok_linux_x86_64");                 // keep the reported length when it actually fits
+    emitter.instruction(&format!("mov rax, {}", RAW_BUFFER_BYTES - 1));         // never scan past the raw buffer for a truncated result
+    emitter.label("__rt_nf_raw_len_ok_linux_x86_64");
+    emitter.instruction("mov QWORD PTR [rbp - 64], rax");                       // preserve the raw snprintf byte count before the thousands-separator pass consumes caller-saved registers
+    emitter.instruction("lea r10, [rbp - 1536]");                               // point at the raw snprintf output to count its integer digits
+    emitter.instruction("cmp BYTE PTR [r10], 45");                              // does the raw number start with a minus sign?
+    emitter.instruction("jne __rt_nf_presize_scan_linux_x86_64");               // no sign to skip
+    emitter.instruction("add r10, 1");                                          // skip the sign for the integer digit count
+    emitter.label("__rt_nf_presize_scan_linux_x86_64");
+    emitter.instruction("xor esi, esi");                                        // integer digit counter
+    emitter.label("__rt_nf_presize_loop_linux_x86_64");
+    emitter.instruction("movzx eax, BYTE PTR [r10 + rsi]");                     // next raw byte
+    emitter.instruction("cmp al, 46");                                          // decimal point ends the integer digits?
+    emitter.instruction("je __rt_nf_presize_done_linux_x86_64");                // yes → the integer digit count is known
+    emitter.instruction("test al, al");                                         // the terminator ends a number without decimals
+    emitter.instruction("jz __rt_nf_presize_done_linux_x86_64");                // stop at the terminator
+    emitter.instruction("add rsi, 1");                                          // count one more integer digit
+    emitter.instruction("jmp __rt_nf_presize_loop_linux_x86_64");               // scan the next byte
+    emitter.label("__rt_nf_presize_done_linux_x86_64");
+    emitter.instruction("mov r8, QWORD PTR [rbp - 64]");                        // start from the raw length
+    emitter.instruction("cmp al, 46");                                          // did the integer digits end at a decimal point?
+    emitter.instruction("jne __rt_nf_presize_nodot_linux_x86_64");              // no decimals: there is no point to replace
+    emitter.instruction("add r8, QWORD PTR [rbp - 32]");                        // the separator takes the place of the point
+    emitter.instruction("sub r8, 1");                                           // drop the point snprintf wrote
+    emitter.label("__rt_nf_presize_nodot_linux_x86_64");
+    emitter.instruction("test rsi, rsi");                                       // are there integer digits to group?
+    emitter.instruction("jz __rt_nf_presize_nosep_linux_x86_64");               // nothing to group
+    emitter.instruction("lea rax, [rsi - 1]");                                  // one separator between each pair of three-digit groups
+    emitter.instruction("xor edx, edx");                                        // clear the high dividend half
+    emitter.instruction("mov r9d, 3");                                          // group size
     emitter.instruction("div r9");                                              // rax = separator count = (digits - 1) / 3
     emitter.instruction("imul rax, QWORD PTR [rbp - 96]");                      // bytes taken by every separator
     emitter.instruction("add r8, rax");                                         // add the separators to the reservation
@@ -519,4 +575,36 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("pop rbx");                                             // restore the saved concat-buffer destination cursor register after the x86_64 number_format() helper finishes
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer before returning the x86_64 formatted string pair
     emitter.instruction("ret");                                                 // return the formatted string pointer and length in the standard x86_64 string result registers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen_support::platform::{Platform, Target};
+
+    /// Both arches round once, format once and run the same stages: an edit that drops a
+    /// stage of one arch leaves it assembling, so only the emitted text can tell.
+    #[test]
+    fn number_format_helper_has_every_stage_on_both_arches() {
+        for target in [
+            Target::new(Platform::MacOS, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::X86_64),
+        ] {
+            let mut emitter = Emitter::new(target);
+            emit_number_format(&mut emitter);
+            let asm = emitter.output();
+            let count = |needle: &str| asm.lines().filter(|line| line.contains(needle)).count();
+            assert_eq!(count("snprintf"), 1, "{target:?}");
+            assert_eq!(count("__rt_round_mode"), 1, "{target:?}");
+            assert_eq!(count("__rt_concat_reserve"), 1, "{target:?}");
+            assert_eq!(count("__rt_concat_publish"), 1, "{target:?}");
+            // The four precision digits and the '%', '.', 'f', NUL around them.
+            let format_bytes = count("mov BYTE PTR [rbp - 6") + count("mov BYTE PTR [rbp - 7")
+                + count("strb w9, [sp, #6") + count("strb w9, [sp, #70]")
+                + count("strb wzr, [sp, #71]") + count("strb w11, [sp, #6")
+                + count("strb w12, [sp, #6") + count("strb w13, [sp, #6")
+                + count("strb w14, [sp, #6");
+            assert_eq!(format_bytes, 8, "{target:?}");
+        }
+    }
 }
