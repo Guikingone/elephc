@@ -366,12 +366,18 @@ pub(super) fn lower_backend_gap_builtin_shape(
         } else {
             crate::preg_array_prelude::PREG_REPLACE_CALLBACK_FULL_NAME
         };
-        return Some(lower_function_call(
+        // The helpers are coercive: a strict caller's `TypeError` is raised before the call.
+        let (call_args, temps) = guard_strict_preg_operands(ctx, &builtin, args, expr);
+        let result = lower_function_call(
             ctx,
             &crate::names::Name::unqualified(helper),
-            args,
+            &call_args,
             expr,
-        ));
+        );
+        for temp in temps {
+            super::lazy_isset::release_evaluated_once(ctx, Some(temp), expr.span);
+        }
+        return Some(result);
     }
     // `array_search($k, $keys, strict: true)` (nette/utils' `Arrays::getKeyOffset`): its named
     // arguments are put in parameter order, so the call takes the positional routing below
@@ -1217,31 +1223,11 @@ pub(super) fn lower_backend_gap_builtin_shape(
             expr,
         ));
     }
-    // `str_replace()` over a gradual search or replace: see `crate::str_replace_count_prelude`.
-    if matches!(builtin.as_str(), "str_replace" | "str_ireplace")
-        && args.len() == 3
-        && !crate::types::call_args::has_named_args(args)
-        && !args.iter().any(is_spread_arg)
-        && args[..2].iter().any(|arg| {
-            match materialized_expr_type_for_merge(ctx, arg).codegen_repr() {
-                PhpType::Mixed | PhpType::Union(_) | PhpType::AssocArray { .. } => true,
-                PhpType::Array(element) => element.codegen_repr() != PhpType::Str,
-                _ => false,
-            }
-        })
-    {
-        return Some(lower_function_call(
-            ctx,
-            &crate::names::Name::unqualified(
-                if builtin == "str_ireplace" {
-                    crate::str_replace_count_prelude::STR_IREPLACE_COUNT_NAME
-                } else {
-                    crate::str_replace_count_prelude::STR_REPLACE_COUNT_NAME
-                },
-            ),
-            args,
-            expr,
-        ));
+    // `str_replace()` / `str_ireplace()` / `substr_replace()` over an operand whose shape is only
+    // known at run time: see `crate::array_string_builtin_prelude`. The native helpers read a
+    // string, or a statically typed string array, and nothing else.
+    if let Some(value) = lower_gradual_array_string_builtin(ctx, &builtin, args, expr) {
+        return Some(value);
     }
     // `fputcsv()` with a field list the native writer cannot render -- anything but an array of
     // strings: ints, floats, bools and null fields, or a gradual array -- takes the same prelude
@@ -1988,4 +1974,109 @@ fn rereadable_class_name(name: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Routes a positional `str_replace()`, `str_ireplace()` or `substr_replace()` whose `array|string`
+/// (or `array|int`) operands are not all of a shape the native helper reads to the run-time
+/// dispatching prelude. The caller's `strict_types` travels as the last argument.
+pub(super) fn lower_gradual_array_string_builtin(
+    ctx: &mut LoweringContext<'_, '_>,
+    builtin: &str,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    let helper = match (builtin, args.len()) {
+        ("str_replace", 3) => crate::array_string_builtin_prelude::STR_REPLACE_GRADUAL_NAME,
+        ("str_ireplace", 3) => crate::array_string_builtin_prelude::STR_IREPLACE_GRADUAL_NAME,
+        ("substr_replace", 3 | 4) => crate::array_string_builtin_prelude::SUBSTR_REPLACE_GRADUAL_NAME,
+        _ => return None,
+    };
+    if !ctx.functions.contains_key(&php_symbol_key(helper))
+        || crate::types::call_args::has_named_args(args)
+        || args.iter().any(is_spread_arg)
+    {
+        return None;
+    }
+    let types: Vec<PhpType> = args
+        .iter()
+        .map(|arg| materialized_expr_type_for_merge(ctx, arg).codegen_repr())
+        .collect();
+    let gradual = |ty: &PhpType| matches!(ty, PhpType::Mixed | PhpType::Union(_) | PhpType::AssocArray { .. });
+    let needs_dispatch = if builtin == "substr_replace" {
+        types.iter().enumerate().any(|(index, ty)| {
+            gradual(ty) || (index < 4 && matches!(ty, PhpType::Array(_)))
+        })
+    } else {
+        types.iter().enumerate().any(|(index, ty)| match ty {
+            PhpType::Array(element) => match element.codegen_repr() {
+                PhpType::Str => index == 1 && !matches!(types[0], PhpType::Array(_)),
+                PhpType::Mixed => index != 2,
+                _ => true,
+            },
+            other => gradual(other),
+        })
+    };
+    if !needs_dispatch {
+        return None;
+    }
+    let mut call_args = args.to_vec();
+    if builtin == "substr_replace" && call_args.len() == 3 {
+        call_args.push(Expr::new(ExprKind::Null, expr.span));
+    }
+    call_args.push(Expr::new(ExprKind::BoolLiteral(ctx.php_strict_types), expr.span));
+    Some(lower_function_call(
+        ctx,
+        &crate::names::Name::unqualified(helper),
+        &call_args,
+        expr,
+    ))
+}
+
+/// Raises, in a `strict_types` file, php's `TypeError` for a `preg_replace()` /
+/// `preg_replace_callback()` pattern, replacement or subject that is neither a string nor an
+/// array. Each checked operand is evaluated once, into a hidden temporary the rewritten call
+/// reads; returns those temporaries for release. A weak file, a named call, or one whose
+/// operands are all proven strings or arrays is left as written.
+fn guard_strict_preg_operands(
+    ctx: &mut LoweringContext<'_, '_>,
+    builtin: &str,
+    args: &[Expr],
+    expr: &Expr,
+) -> (Vec<Expr>, Vec<String>) {
+    let checked: &[usize] = if builtin == "preg_replace" { &[0, 1, 2] } else { &[0, 2] };
+    let unproven = ctx.php_strict_types
+        && !crate::types::call_args::has_named_args(args)
+        && checked.iter().filter_map(|index| args.get(*index)).any(|arg| {
+            !matches!(
+                materialized_expr_type_for_merge(ctx, arg).codegen_repr(),
+                PhpType::Str | PhpType::Array(_) | PhpType::AssocArray { .. }
+            )
+        });
+    let def = crate::builtins::registry::lookup(builtin);
+    let (true, Some(def)) = (unproven, def) else {
+        return (args.to_vec(), Vec::new());
+    };
+    let mut call_args = args.to_vec();
+    let mut temps = Vec::new();
+    let mut operands = Vec::new();
+    for (index, arg) in args.iter().enumerate().take(3) {
+        if !checked.contains(&index) {
+            // The callback stays as written; its slot is not judged.
+            operands.push(None);
+            continue;
+        }
+        let value = super::lower_expr(ctx, arg);
+        let ty = ctx.builder.value_php_type(value.value);
+        let temp = ctx.declare_hidden_temp(ty.clone());
+        super::merge_temps::store_value_into_temp(ctx, &temp, ty, value, arg.span);
+        call_args[index] = Expr::new(ExprKind::Variable(temp.clone()), arg.span);
+        operands.push(Some(super::lower_expr(ctx, &call_args[index]).value));
+        temps.push(temp);
+    }
+    // A slot that is not judged reads the first operand, which its non-string parameter ignores.
+    if let Some(first) = operands.first().copied().flatten() {
+        let operands: Vec<_> = operands.into_iter().map(|value| value.unwrap_or(first)).collect();
+        super::guard_strict_string_operands(ctx, def, &operands, expr.span);
+    }
+    (call_args, temps)
 }

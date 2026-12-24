@@ -960,6 +960,10 @@ pub fn inject_if_used(
     // And so is `str_replace()`'s by-reference `$count`, which the native helper does not keep.
     let needs_str_replace_count =
         usage.references("str_replace") || usage.references("str_ireplace");
+    // And so are the `array|string` operands of `str_replace()` and `substr_replace()` whose
+    // shape is only known at run time.
+    let needs_array_string_builtins =
+        needs_str_replace_count || usage.references("substr_replace");
     // And so is `implode()` over objects or floats, which the native joiners cannot render.
     let needs_implode_values = usage.references("implode") || usage.references("join");
     // And so is `array_sum()` / `array_product()` over anything but a list of ints or floats.
@@ -1013,6 +1017,7 @@ pub fn inject_if_used(
         && !needs_numeric_string_arg
         && !needs_array_fill_keys_mixed
         && !needs_str_replace_count
+        && !needs_array_string_builtins
         && !needs_htmlspecialchars
         && !needs_html_entity_decode
         && !needs_strtr_pairs
@@ -1145,6 +1150,11 @@ pub fn inject_if_used(
     }
     if needs_str_replace_count {
         let declarations = crate::str_replace_count_prelude::declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
+    if needs_array_string_builtins {
+        let declarations = crate::array_string_builtin_prelude::declarations();
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
         combined.extend(declarations);
     }

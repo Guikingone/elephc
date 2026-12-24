@@ -560,6 +560,19 @@ pub(super) fn lower_static_callable_call(
                     }
                 }
             }
+            // A `str_replace()` family operand of run-time shape takes the helper a direct call
+            // does, before the narrowed `string` contract could refuse an array php accepts.
+            if let Some(value) = compat_preludes::lower_gradual_array_string_builtin(
+                ctx,
+                &php_symbol_key(function_name.trim_start_matches('\\')),
+                callback_args,
+                expr,
+            ) {
+                return Some(value);
+            }
+            let takes_array = super::string_parameter_takes_array(
+                &php_symbol_key(function_name.trim_start_matches('\\')),
+            );
             let builtin_mismatch = if enforce_signature
                 && statically_positional
                 // The `preg_replace*()` array forms are answered by their helper below; the

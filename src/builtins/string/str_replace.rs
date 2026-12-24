@@ -80,6 +80,8 @@ pub(crate) fn subject_shaped_result_type(input: &BuiltinSemanticInput<'_>) -> Ph
         {
             PhpType::Array(Box::new(PhpType::Str))
         }
+        // A subject that may be an array at run time answers whatever it holds.
+        Some(PhpType::Mixed | PhpType::Union(_) | PhpType::AssocArray { .. }) => PhpType::Mixed,
         _ => PhpType::Str,
     }
 }

@@ -220,6 +220,9 @@ fn emit_string_arg_guard(
     let null_block = ctx.builder.create_named_block("string.arg.null", Vec::new());
     let typed_block = ctx.builder.create_named_block("string.arg.typed", Vec::new());
     let array_block = ctx.builder.create_named_block("string.arg.array", Vec::new());
+    // php declares these parameters `array|string`: an array is a value, not a `TypeError`.
+    let takes_array = super::string_parameter_takes_array(function);
+    let declared = if takes_array { "array|string" } else { "string" };
     let accepted = ctx.builder.create_named_block("string.arg.accepted", Vec::new());
     ctx.builder.terminate(Terminator::CondBr {
         cond: is_null.value, then_target: null_block, then_args: Vec::new(),
@@ -229,7 +232,7 @@ fn emit_string_arg_guard(
     ctx.builder.position_at_end(null_block);
     ctx.restore_initialized_slots(initialized.clone());
     let message = format!(
-        "Deprecated: {}(): Passing null to parameter #{} (${}) of type string is deprecated\n",
+        "Deprecated: {}(): Passing null to parameter #{} (${}) of type {declared} is deprecated\n",
         function, index + 1, parameter,
     );
     let data = ctx.intern_string(&message);
@@ -239,6 +242,15 @@ fn emit_string_arg_guard(
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(typed_block);
     ctx.restore_initialized_slots(initialized.clone());
+    if takes_array {
+        release_inspected_string_arg(ctx, value, span);
+        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+        ctx.builder.position_at_end(array_block);
+        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+        ctx.builder.position_at_end(accepted);
+        ctx.restore_initialized_slots(initialized);
+        return;
+    }
     let is_array = ctx.emit_value(Op::TypePredicate, vec![value.value],
         Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::Array)), PhpType::Bool,
         Op::TypePredicate.default_effects(), Some(span));
