@@ -1256,6 +1256,7 @@ mod tests {
     /// or left to break the response, and a header the HTTP stack cannot send is dropped alone.
     #[test]
     fn invalid_status_and_header_are_dropped_not_fatal() {
+        let _state = crate::test_state::lock();
         reset_response();
         unsafe {
             elephc_web_set_status(403);
@@ -1283,6 +1284,8 @@ mod tests {
     /// application one only with `display_errors` off and no other status chosen, as php-fpm does.
     #[test]
     fn exit_keeps_the_status_and_a_failure_status_follows_the_lifecycle() {
+        let _state = crate::test_state::lock();
+        reset_response();
         use core::sync::atomic::Ordering;
         assert_eq!(elephc_web_exit_pending(), 0);
         for (application, mode, chosen, expected) in [
@@ -1313,6 +1316,7 @@ mod tests {
     /// over the compile-time level, and parses php's spellings.
     #[test]
     fn output_buffering_env_is_read_once_and_wins() {
+        let _state = crate::test_state::lock();
         assert_eq!(parse_output_buffering("On"), 1);
         assert_eq!(parse_output_buffering("4096"), 4096);
         assert_eq!(parse_output_buffering("8K"), 8192);
@@ -1330,6 +1334,7 @@ mod tests {
     /// Verifies set_request round-trips through the C-ABI getters.
     #[test]
     fn request_getters_round_trip() {
+        let _state = crate::test_state::lock();
         use std::ffi::CStr;
         set_server_addr("127.0.0.1", 8080);
         set_request(
@@ -1417,6 +1422,7 @@ mod tests {
     /// Verifies the bridge response logic matches PHP header()/http_response_code().
     #[test]
     fn response_control_matches_php() {
+        let _state = crate::test_state::lock();
         unsafe {
             reset_response();
             assert_eq!(take_headers(), vec![("X-Powered-By".to_string(), powered_by())]);

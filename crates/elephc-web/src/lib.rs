@@ -32,6 +32,8 @@ mod uploads;
 mod worker;
 mod worker_ready;
 mod process;
+#[cfg(test)]
+mod test_state;
 
 pub use process::{elephc_web_application_popen, elephc_web_application_system};
 
