@@ -50,6 +50,7 @@ mod strftime;
 mod strptime;
 mod sun_sources;
 mod timezone;
+mod timezone_serialize;
 mod zone_parse;
 
 #[allow(unused_imports)]
@@ -88,6 +89,8 @@ use setter_helpers::*;
 use setters::*;
 #[allow(unused_imports)]
 use static_returns::*;
+#[allow(unused_imports)]
+use timezone_serialize::*;
 #[allow(unused_imports)]
 use strftime::*;
 #[allow(unused_imports)]

@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::synthetic_class::{
-    e_array_assoc, e_bool, e_call, e_int, e_str, e_ternary, e_this_prop, s_return,
+    e_bool,
 };
 
 /// `DateTimeZone::__construct(string $timezone = "UTC")` — stores the identifier verbatim.
@@ -267,34 +267,6 @@ pub(super) fn datetime_zone_from_parts() -> ClassMethod {
 /// `DateTimeZone::getName(): string` — returns the stored identifier.
 pub(super) fn datetime_zone_get_name() -> ClassMethod {
     method("getName", Vec::new(), Some(TypeExpr::Str), vec![return_expr(this_property("name"))])
-}
-
-/// `json_encode()`'s view of a zone: php's `timezone_type` (1 offset, 2 abbreviation,
-/// 3 identifier) and `timezone`. The method name selects the runtime's native JSON projection.
-pub(super) fn datetime_zone_json_projection() -> ClassMethod {
-    let first = || e_call("substr", vec![e_this_prop("name"), e_int(0), e_int(1)]);
-    let signed = binop_or(
-        first(), "+", first(), "-",
-    );
-    let kind = e_ternary(signed, e_int(1), e_ternary(e_this_prop("__elephc_fixed"), e_int(2), e_int(3)));
-    method(
-        "__elephc_json",
-        Vec::new(),
-        Some(crate::synthetic_class::t_mixed()),
-        vec![s_return(e_array_assoc(vec![
-            (e_str("timezone_type"), kind),
-            (e_str("timezone"), e_this_prop("name")),
-        ]))],
-    )
-}
-
-/// `$a === x || $b === y` over two string expressions.
-fn binop_or(a: Expr, x: &str, b: Expr, y: &str) -> Expr {
-    crate::synthetic_class::e_binop(
-        crate::synthetic_class::e_binop(a, BinOp::StrictEq, e_str(x)),
-        BinOp::Or,
-        crate::synthetic_class::e_binop(b, BinOp::StrictEq, e_str(y)),
-    )
 }
 
 /// `DateTimeZone::getOffset(DateTimeInterface $datetime): int` — UTC offset (seconds) of this zone

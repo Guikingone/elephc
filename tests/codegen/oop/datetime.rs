@@ -4296,3 +4296,80 @@ echo $i->format("U.u"), "\n";
         "@86400.5 1970-01-02 00:00:00.500000 86400\n@1.25 1970-01-01 00:00:01.250000 1\n@-1.5 1969-12-31 23:59:58.500000 -2\n@-0.25 1969-12-31 23:59:59.750000 -1\n@-1 1969-12-31 23:59:59.000000 -1\n@86400.123456 1970-01-02 00:00:00.123456 86400\n@5 1970-01-01 00:00:05.000000 5\n@0.000001 1970-01-01 00:00:00.000001 0\n@-0.000001 1969-12-31 23:59:59.999999 -1\n12.750000\n"
     );
 }
+
+/// `serialize()`, `unserialize()`, `__set_state()`, `var_export()`, `var_dump()`, `clone` and
+/// `json_encode()` of a `DateTimeZone` and of a subclass, for the three `timezone_type`s: a zone
+/// unserialized as UTC with no property. Expected output is php's.
+#[test]
+fn test_datetime_zone_serialization_round_trip() {
+    let out = compile_and_run(
+        r#"<?php
+class Z extends DateTimeZone { public $extra = 1; }
+foreach (["Europe/Paris", "+05:30", "CET"] as $n) {
+    $z = new DateTimeZone($argc > 0 ? $n : "UTC");
+    $s = serialize($z);
+    echo $s, "\n", unserialize($s)->getName(), " ", (clone $z)->getName(), " ", json_encode($z), "\n";
+    var_export($z); echo "\n";
+    var_dump($z);
+    echo DateTimeZone::__set_state($z->__serialize())->getName(), "\n";
+}
+$s = serialize(new Z("UTC"));
+$u = unserialize($s);
+echo $s, "\n", get_class($u), " ", $u->getName(), " ", $u->extra, "\n";
+echo json_encode($u), "\n";
+echo get_class(Z::__set_state(["timezone_type" => 3, "timezone" => "UTC"])), "\n";
+foreach (['O:12:"DateTimeZone":2:{s:13:"timezone_type";i:3;s:8:"timezone";s:3:"Bad";}', 'O:12:"DateTimeZone":0:{}'] as $bad) {
+    try { unserialize($bad); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        r#"O:12:"DateTimeZone":2:{s:13:"timezone_type";i:3;s:8:"timezone";s:12:"Europe/Paris";}
+Europe/Paris Europe/Paris {"timezone_type":3,"timezone":"Europe\/Paris"}
+\DateTimeZone::__set_state(array(
+   'timezone_type' => 3,
+   'timezone' => 'Europe/Paris',
+))
+object(DateTimeZone)#1 (2) {
+  ["timezone_type"]=>
+  int(3)
+  ["timezone"]=>
+  string(12) "Europe/Paris"
+}
+Europe/Paris
+O:12:"DateTimeZone":2:{s:13:"timezone_type";i:1;s:8:"timezone";s:6:"+05:30";}
++05:30 +05:30 {"timezone_type":1,"timezone":"+05:30"}
+\DateTimeZone::__set_state(array(
+   'timezone_type' => 1,
+   'timezone' => '+05:30',
+))
+object(DateTimeZone)#2 (2) {
+  ["timezone_type"]=>
+  int(1)
+  ["timezone"]=>
+  string(6) "+05:30"
+}
++05:30
+O:12:"DateTimeZone":2:{s:13:"timezone_type";i:2;s:8:"timezone";s:3:"CET";}
+CET CET {"timezone_type":2,"timezone":"CET"}
+\DateTimeZone::__set_state(array(
+   'timezone_type' => 2,
+   'timezone' => 'CET',
+))
+object(DateTimeZone)#1 (2) {
+  ["timezone_type"]=>
+  int(2)
+  ["timezone"]=>
+  string(3) "CET"
+}
+CET
+O:1:"Z":3:{s:13:"timezone_type";i:3;s:8:"timezone";s:3:"UTC";s:5:"extra";i:1;}
+Z UTC 1
+{"extra":1,"timezone_type":3,"timezone":"UTC"}
+DateTimeZone
+Invalid serialization data for DateTimeZone object
+Invalid serialization data for DateTimeZone object
+"#
+    );
+}
