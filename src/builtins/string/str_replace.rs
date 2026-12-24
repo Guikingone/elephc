@@ -7,7 +7,7 @@
 //!
 //! Key details:
 //! - The by-reference `$count` (fourth argument) is routed to
-//!   `crate::str_replace_count_prelude`, which counts as it replaces.
+//!   `crate::array_string_builtin_prelude`, which counts as it replaces.
 //! - The declared `string` return is only right for a STRING `$subject`. php answers an array
 //!   for an array `$subject`, and `subject_shaped_result_type` is what tells the checker and
 //!   EIR that — see its own comment for the miscompile it closes. `str_ireplace` shares it.

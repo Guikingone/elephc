@@ -372,6 +372,18 @@ pub(super) fn guard_mixed_string_builtin_args(
     args: &[Expr],
     span: Span,
 ) {
+    // These bind their operands, null and type refusals included, inside their prelude.
+    let helper = match php_symbol_key(name.trim_start_matches('\\')).as_str() {
+        "str_replace" | "str_ireplace" | "substr_replace" => {
+            Some(crate::array_string_builtin_prelude::STR_REPLACE_GRADUAL_NAME)
+        }
+        "preg_replace" => Some(crate::preg_array_prelude::PREG_REPLACE_FULL_NAME),
+        "preg_replace_callback" => Some(crate::preg_array_prelude::PREG_REPLACE_CALLBACK_FULL_NAME),
+        _ => None,
+    };
+    if helper.is_some_and(|helper| ctx.functions.contains_key(&php_symbol_key(helper))) {
+        return;
+    }
     // A strict file judges the lowered operands instead (`guard_strict_string_operands`).
     if ctx.php_strict_types
         || span.line == 0

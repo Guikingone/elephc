@@ -118,10 +118,10 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         // through the compatibility prelude rather than a native lowering, so the two arms are not
         // both available at the branch, and a hash has no `array_slice` lowering at all.
         let PhpType::Array(elem) = ty.clone() else {
-            return Err(CompileError::new(
-                cx.span,
-                "array_slice() preserve_keys argument must be a literal bool in AOT mode",
-            ));
+            if !matches!(ty, PhpType::AssocArray { .. } | PhpType::Mixed | PhpType::Union(_)) {
+                return Err(CompileError::new(cx.span, "array_slice() first argument must be array"));
+            }
+            return Ok(PhpType::Mixed);
         };
         let preserved = PhpType::AssocArray {
             key: Box::new(PhpType::Int),

@@ -1661,7 +1661,7 @@ impl RuntimeFnId {
                 truncate_callable_params(sig, 1);
                 set_callable_param_type(sig, 0, PhpType::Mixed);
             }
-            // The by-reference `$count` is served by `crate::str_replace_count_prelude` for a
+            // The by-reference `$count` is served by `crate::array_string_builtin_prelude` for a
             // DIRECT four-argument call; the native helper behind a callable wrapper takes three.
             // Their operands are `array|string` (and `$offset`/`$length` `array|int`): the wrapper
             // takes them boxed and lowers as the direct call, which dispatches on their shape.

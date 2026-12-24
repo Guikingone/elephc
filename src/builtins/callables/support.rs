@@ -33,7 +33,7 @@ pub(crate) fn check_class_like_exists(_cx: &mut BuiltinCheckCtx) -> Result<PhpTy
 /// Validates `class_implements` / `class_parents` / `class_uses` arguments.
 ///
 /// Infers the first argument and requires it to be an object or string.
-/// If present, infers and validates the second argument (autoload flag) as a literal bool or int.
+/// A second argument (autoload flag) that is not a literal answers `mixed`, the run-time helper.
 /// Returns the union `array<string,string>|bool` used by the PHP class-relation builtins.
 /// This hook is called with `lazy_check: true` so inference happens here, not in the common path.
 pub(crate) fn check_class_relation(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
@@ -51,10 +51,8 @@ pub(crate) fn check_class_relation(cx: &mut BuiltinCheckCtx) -> Result<PhpType, 
             autoload_arg.kind,
             ExprKind::BoolLiteral(_) | ExprKind::IntLiteral(_)
         ) {
-            return Err(CompileError::aot_literal_required(
-                cx.span,
-                &format!("{}() autoload argument must be a literal bool or int in AOT mode", cx.name),
-            ));
+            // The run-time helper answers with its boxed `array|false`.
+            return Ok(PhpType::Mixed);
         }
     }
     Ok(PhpType::Union(vec![

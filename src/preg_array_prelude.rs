@@ -32,6 +32,7 @@
 //! - A malformed pattern warns under the native call's name (`preg_replace()`), where php names
 //!   the function the program called (`preg_filter()`, `preg_replace_callback_array()`).
 
+use crate::array_string_builtin_prelude::bind_text_parameter;
 use crate::parser::ast::{BinOp, CastType, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array, e_binop, e_bool, e_call, e_cast, e_closure_call, e_index, e_int, e_new, e_not,
@@ -46,6 +47,12 @@ pub(crate) const PREG_REPLACE_FULL_NAME: &str = "__elephc_preg_replace_full";
 /// Reserved helper for `preg_replace_callback()` calls whose pattern or subject may be an array,
 /// or that pass `$flags`.
 pub(crate) const PREG_REPLACE_CALLBACK_FULL_NAME: &str = "__elephc_preg_replace_callback_full";
+
+/// Reserved entry an unpacked `preg_replace()` is routed to.
+pub(crate) const PREG_REPLACE_SPREAD_NAME: &str = "__elephc_preg_replace_spread";
+
+/// Reserved entry an unpacked `preg_replace_callback()` is routed to.
+pub(crate) const PREG_REPLACE_CALLBACK_SPREAD_NAME: &str = "__elephc_preg_replace_callback_spread";
 
 /// Applies every pattern to ONE string subject.
 const REPLACE_SUBJECT_NAME: &str = "__elephc_preg_replace_subject";
@@ -73,6 +80,12 @@ pub(crate) fn declarations() -> Program {
             callback_flagged(),
             callback_subject(),
             callback_full(),
+            spread_entry(PREG_REPLACE_SPREAD_NAME, PREG_REPLACE_FULL_NAME, "replacement"),
+            spread_entry(
+                PREG_REPLACE_CALLBACK_SPREAD_NAME,
+                PREG_REPLACE_CALLBACK_FULL_NAME,
+                "callback",
+            ),
             preg_filter(),
             preg_replace_callback_array(),
         ]
@@ -236,7 +249,10 @@ fn replace_subject() -> Stmt {
 /// Builds `__elephc_preg_replace_full($pattern, $replacement, $subject, $limit, &$count, $filter,
 /// $function)`.
 fn replace_full() -> Stmt {
-    let mut body = vec![s_if(
+    let mut body = bind_text_parameter("preg_replace", 1, "pattern");
+    body.extend(bind_text_parameter("preg_replace", 2, "replacement"));
+    body.extend(bind_text_parameter("preg_replace", 3, "subject"));
+    body.push(s_if(
         e_binop(is_array("replacement"), BinOp::And, e_not(is_array("pattern"))),
         vec![s_throw(e_new(
             "TypeError",
@@ -251,7 +267,7 @@ fn replace_full() -> Stmt {
         ))],
         Vec::new(),
         None,
-    )];
+    ));
     body.extend(over_subject(
         REPLACE_SUBJECT_NAME,
         "replacement",
@@ -266,6 +282,7 @@ fn replace_full() -> Stmt {
         .param_by_ref_default("count", Some(t_mixed()), e_null())
         .param_default("filter", TypeExpr::Bool, e_bool(false))
         .param_default("function", TypeExpr::Str, e_str("preg_replace"))
+        .param_default("strict", TypeExpr::Bool, e_bool(false))
         .body(body)
         .build()
 }
@@ -466,6 +483,9 @@ fn callback_subject() -> Stmt {
 /// Builds `__elephc_preg_replace_callback_full($pattern, $callback, $subject, $limit, &$count,
 /// $flags)`.
 fn callback_full() -> Stmt {
+    let mut body = bind_text_parameter("preg_replace_callback", 1, "pattern");
+    body.extend(bind_text_parameter("preg_replace_callback", 3, "subject"));
+    body.extend(over_subject(CALLBACK_SUBJECT_NAME, "callback", vec![e_var("flags")], None));
     function(PREG_REPLACE_CALLBACK_FULL_NAME)
         .param("pattern", t_mixed())
         .param("callback", t_mixed())
@@ -473,7 +493,48 @@ fn callback_full() -> Stmt {
         .param_default("limit", TypeExpr::Int, e_int(-1))
         .param_by_ref_default("count", Some(t_mixed()), e_null())
         .param_default("flags", TypeExpr::Int, e_int(0))
-        .body(over_subject(CALLBACK_SUBJECT_NAME, "callback", vec![e_var("flags")], None))
+        .param_default("strict", TypeExpr::Bool, e_bool(false))
+        .body(body)
+        .build()
+}
+
+/// Builds the entry an unpacked `preg_replace()` / `preg_replace_callback()` call takes: the same
+/// operands without the by-reference `$count`, which arguments cannot be unpacked into.
+fn spread_entry(name: &str, helper: &str, second: &str) -> Stmt {
+    function(name)
+        .param("pattern", t_mixed())
+        .param(second, t_mixed())
+        .param("subject", t_mixed())
+        .param_default("limit", TypeExpr::Int, e_int(-1))
+        .param_default("strict", TypeExpr::Bool, e_bool(false))
+        .body(vec![
+            s_assign("count", e_int(0)),
+            s_return(e_call(
+                helper,
+                if second == "replacement" {
+                    vec![
+                        e_var("pattern"),
+                        e_var(second),
+                        e_var("subject"),
+                        e_var("limit"),
+                        e_var("count"),
+                        e_bool(false),
+                        e_str("preg_replace"),
+                        e_var("strict"),
+                    ]
+                } else {
+                    vec![
+                        e_var("pattern"),
+                        e_var(second),
+                        e_var("subject"),
+                        e_var("limit"),
+                        e_var("count"),
+                        e_int(0),
+                        e_var("strict"),
+                    ]
+                },
+            )),
+        ])
         .build()
 }
 

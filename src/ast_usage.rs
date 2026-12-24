@@ -214,6 +214,10 @@ fn record_callable_builtin_helpers(usage: &mut Usage, name: &str) {
             record_name(usage, helper);
         }
     }
+    // Its wrapper passes every argument at run time.
+    if let Some(helper) = crate::runtime_value_builtin_prelude::helper_name(&builtin) {
+        record_name(usage, helper);
+    }
 }
 
 /// Records the prelude helpers the descriptor wrapper of one array builtin reaches.
@@ -672,6 +676,10 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             // Only the multi-array form of `array_map()` is lowered to its prelude helper, so
             // only that form pulls the helper (and its callable invokers) into the program.
             let bare = name.rsplit('\\').next().unwrap_or(&name);
+            // A flag or selector written as anything but a literal takes the run-time helper.
+            if let Some(helper) = crate::runtime_value_builtin_prelude::helper_for_call(bare, args) {
+                record_name(usage, helper);
+            }
             // Every `exec()` call is lowered to
             // its prelude helper, which strips trailing whitespace and fills the by-reference outputs.
             if bare == "exec" {

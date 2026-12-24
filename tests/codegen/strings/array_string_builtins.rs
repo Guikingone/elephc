@@ -253,3 +253,276 @@ array(1) {
 string(3) "xxx"
 "##);
 }
+
+/// Named, spread, callable and first-class forms bind the operands as a direct call does.
+#[test]
+fn test_replace_builtins_bind_alike_through_every_call_form() {
+    assert_clean_output(r##"<?php
+set_error_handler(function (int $n, string $m, string $f, int $l): bool { echo "[$n $m @$l] "; return true; });
+function mx(mixed $v): mixed { return $v; }
+function show(string $tag, callable $f): void {
+    echo $tag, ' ';
+    try { echo json_encode($f()), "\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+$cases = ['list' => ['a', 'b'], 'str' => 'a', 'int' => 1, 'null' => null, 'obj' => new stdClass];
+foreach ($cases as $k => $v) {
+    show("named-s $k", fn() => str_replace(subject: mx($v), search: mx('a'), replace: 'z'));
+    show("named-su $k", fn() => substr_replace(replace: 'z', offset: 1, string: mx($v)));
+    show("named-p $k", fn() => preg_replace(subject: mx($v), pattern: '/a/', replacement: 'z'));
+    show("fcc-s $k", function () use ($v) { $f = str_replace(...); return $f('a', 'z', $v); });
+    show("fcc-search $k", function () use ($v) { $f = str_replace(...); return $f($v, 'z', 'abab'); });
+    show("fcc-si $k", function () use ($v) { $f = str_ireplace(...); return $f('A', 'z', mx($v)); });
+    show("fcc-su $k", function () use ($v) { $f = substr_replace(...); return $f($v, 'z', 1); });
+    show("fcc-p $k", function () use ($v) { $f = preg_replace(...); return $f('/a/', 'z', $v); });
+    show("cuf-s $k", fn() => call_user_func('str_replace', 'a', 'z', $v));
+    show("cufa-su $k", fn() => call_user_func_array('substr_replace', [$v, 'z', 1]));
+    show("map-s $k", fn() => array_map('str_replace', ['a'], ['z'], [$v]));
+    show("spread-s $k", fn() => str_replace(...[mx('a'), 'z', mx($v)]));
+    show("spread-su $k", fn() => substr_replace(...[mx($v), 'z', 1]));
+    show("spread-p $k", fn() => preg_replace(...[mx('/a/'), 'z', mx($v)]));
+    show("partial-s $k", fn() => str_replace('a', 'z', ...[mx($v)]));
+    show("count-named $k", function () use ($v) { $n = 0; $o = str_replace(search: 'a', replace: 'z', subject: mx($v), count: $n); return [$o, $n]; });
+    show("str-callable $k", function () use ($v) { $f = 'str_replace'; return $f('a', 'z', $v); });
+}
+restore_error_handler();
+"##, r##"named-s list ["z","b"]
+named-su list ["az","bz"]
+named-p list ["z","b"]
+fcc-s list ["z","b"]
+fcc-search list "zzzz"
+fcc-si list ["z","b"]
+fcc-su list ["az","bz"]
+fcc-p list ["z","b"]
+cuf-s list ["z","b"]
+cufa-su list ["az","bz"]
+map-s list [["z","b"]]
+spread-s list ["z","b"]
+spread-su list ["az","bz"]
+spread-p list ["z","b"]
+partial-s list ["z","b"]
+count-named list [["z","b"],1]
+str-callable list ["z","b"]
+named-s str "z"
+named-su str "az"
+named-p str "z"
+fcc-s str "z"
+fcc-search str "zbzb"
+fcc-si str "z"
+fcc-su str "az"
+fcc-p str "z"
+cuf-s str "z"
+cufa-su str "az"
+map-s str ["z"]
+spread-s str "z"
+spread-su str "az"
+spread-p str "z"
+partial-s str "z"
+count-named str ["z",1]
+str-callable str "z"
+named-s int "1"
+named-su int "1z"
+named-p int "1"
+fcc-s int "1"
+fcc-search int "abab"
+fcc-si int "1"
+fcc-su int "1z"
+fcc-p int "1"
+cuf-s int "1"
+cufa-su int "1z"
+map-s int ["1"]
+spread-s int "1"
+spread-su int "1z"
+spread-p int "1"
+partial-s int "1"
+count-named int ["1",0]
+str-callable int "1"
+named-s null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @10] ""
+named-su null [8192 substr_replace(): Passing null to parameter #1 ($string) of type array|string is deprecated @11] "z"
+named-p null [8192 preg_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @12] ""
+fcc-s null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @13] ""
+fcc-search null [8192 str_replace(): Passing null to parameter #1 ($search) of type array|string is deprecated @14] "abab"
+fcc-si null [8192 str_ireplace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @15] ""
+fcc-su null [8192 substr_replace(): Passing null to parameter #1 ($string) of type array|string is deprecated @16] "z"
+fcc-p null [8192 preg_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @17] ""
+cuf-s null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @18] ""
+cufa-su null [8192 substr_replace(): Passing null to parameter #1 ($string) of type array|string is deprecated @19] "z"
+map-s null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @20] [""]
+spread-s null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @21] ""
+spread-su null [8192 substr_replace(): Passing null to parameter #1 ($string) of type array|string is deprecated @22] "z"
+spread-p null [8192 preg_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @23] ""
+partial-s null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @24] ""
+count-named null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @25] ["",0]
+str-callable null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @26] ""
+named-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+named-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+named-p obj TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+fcc-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+fcc-search obj TypeError: str_replace(): Argument #1 ($search) must be of type array|string, stdClass given
+fcc-si obj TypeError: str_ireplace(): Argument #3 ($subject) must be of type array|string, stdClass given
+fcc-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+fcc-p obj TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+cuf-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+cufa-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+map-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+spread-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+spread-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+spread-p obj TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+partial-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+count-named obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+str-callable obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+"##);
+}
+
+/// The same call forms in a `strict_types` file refuse what php refuses.
+#[test]
+fn test_replace_builtins_call_forms_under_strict_types() {
+    assert_clean_output(r##"<?php declare(strict_types=1);
+set_error_handler(function (int $n, string $m, string $f, int $l): bool { echo "[$n $m @$l] "; return true; });
+function mx(mixed $v): mixed { return $v; }
+function show(string $tag, callable $f): void {
+    echo $tag, ' ';
+    try { echo json_encode($f()), "\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+$cases = ['list' => ['a', 'b'], 'str' => 'a', 'int' => 1, 'null' => null, 'obj' => new stdClass];
+foreach ($cases as $k => $v) {
+    show("named-s $k", fn() => str_replace(subject: mx($v), search: mx('a'), replace: 'z'));
+    show("named-su $k", fn() => substr_replace(replace: 'z', offset: 1, string: mx($v)));
+    show("named-p $k", fn() => preg_replace(subject: mx($v), pattern: '/a/', replacement: 'z'));
+    show("fcc-s $k", function () use ($v) { $f = str_replace(...); return $f('a', 'z', $v); });
+    show("fcc-search $k", function () use ($v) { $f = str_replace(...); return $f($v, 'z', 'abab'); });
+    show("fcc-si $k", function () use ($v) { $f = str_ireplace(...); return $f('A', 'z', mx($v)); });
+    show("fcc-su $k", function () use ($v) { $f = substr_replace(...); return $f($v, 'z', 1); });
+    show("fcc-p $k", function () use ($v) { $f = preg_replace(...); return $f('/a/', 'z', $v); });
+    show("cuf-s $k", fn() => call_user_func('str_replace', 'a', 'z', $v));
+    show("cufa-su $k", fn() => call_user_func_array('substr_replace', [$v, 'z', 1]));
+    show("map-s $k", fn() => array_map('str_replace', ['a'], ['z'], [$v]));
+    show("spread-s $k", fn() => str_replace(...[mx('a'), 'z', mx($v)]));
+    show("spread-su $k", fn() => substr_replace(...[mx($v), 'z', 1]));
+    show("spread-p $k", fn() => preg_replace(...[mx('/a/'), 'z', mx($v)]));
+    show("partial-s $k", fn() => str_replace('a', 'z', ...[mx($v)]));
+    show("count-named $k", function () use ($v) { $n = 0; $o = str_replace(search: 'a', replace: 'z', subject: mx($v), count: $n); return [$o, $n]; });
+    show("str-callable $k", function () use ($v) { $f = 'str_replace'; return $f('a', 'z', $v); });
+}
+restore_error_handler();
+"##, r##"named-s list ["z","b"]
+named-su list ["az","bz"]
+named-p list ["z","b"]
+fcc-s list ["z","b"]
+fcc-search list "zzzz"
+fcc-si list ["z","b"]
+fcc-su list ["az","bz"]
+fcc-p list ["z","b"]
+cuf-s list ["z","b"]
+cufa-su list ["az","bz"]
+map-s list [["z","b"]]
+spread-s list ["z","b"]
+spread-su list ["az","bz"]
+spread-p list ["z","b"]
+partial-s list ["z","b"]
+count-named list [["z","b"],1]
+str-callable list ["z","b"]
+named-s str "z"
+named-su str "az"
+named-p str "z"
+fcc-s str "z"
+fcc-search str "zbzb"
+fcc-si str "z"
+fcc-su str "az"
+fcc-p str "z"
+cuf-s str "z"
+cufa-su str "az"
+map-s str ["z"]
+spread-s str "z"
+spread-su str "az"
+spread-p str "z"
+partial-s str "z"
+count-named str ["z",1]
+str-callable str "z"
+named-s int TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, int given
+named-su int TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, int given
+named-p int TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, int given
+fcc-s int TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, int given
+fcc-search int TypeError: str_replace(): Argument #1 ($search) must be of type array|string, int given
+fcc-si int TypeError: str_ireplace(): Argument #3 ($subject) must be of type array|string, int given
+fcc-su int TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, int given
+fcc-p int TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, int given
+cuf-s int TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, int given
+cufa-su int TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, int given
+map-s int ["1"]
+spread-s int TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, int given
+spread-su int TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, int given
+spread-p int TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, int given
+partial-s int TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, int given
+count-named int TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, int given
+str-callable int TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, int given
+named-s null TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, null given
+named-su null TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, null given
+named-p null TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, null given
+fcc-s null TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, null given
+fcc-search null TypeError: str_replace(): Argument #1 ($search) must be of type array|string, null given
+fcc-si null TypeError: str_ireplace(): Argument #3 ($subject) must be of type array|string, null given
+fcc-su null TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, null given
+fcc-p null TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, null given
+cuf-s null TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, null given
+cufa-su null TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, null given
+map-s null [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @20] [""]
+spread-s null TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, null given
+spread-su null TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, null given
+spread-p null TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, null given
+partial-s null TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, null given
+count-named null TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, null given
+str-callable null TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, null given
+named-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+named-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+named-p obj TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+fcc-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+fcc-search obj TypeError: str_replace(): Argument #1 ($search) must be of type array|string, stdClass given
+fcc-si obj TypeError: str_ireplace(): Argument #3 ($subject) must be of type array|string, stdClass given
+fcc-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+fcc-p obj TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+cuf-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+cufa-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+map-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+spread-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+spread-su obj TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+spread-p obj TypeError: preg_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+partial-s obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+count-named obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+str-callable obj TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+"##);
+}
+
+/// The `$count` form refuses, deprecates and converts as php does.
+#[test]
+fn test_replace_builtins_with_count_and_null_operands() {
+    assert_clean_output(r##"<?php
+set_error_handler(function (int $n, string $m, string $f, int $l): bool { echo "[$n $m @$l] "; return true; });
+function mx(mixed $v): mixed { return $v; }
+function t(callable $f): void { try { echo json_encode($f()), "\n"; } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } }
+t(function () { $o = str_replace(mx(['a','b']), mx([['n'], 'z']), mx('abab'), $c); return [$o, $c]; });
+t(function () { $o = str_replace(mx('a'), mx(['x']), mx('aaa'), $c); return [$o, $c]; });
+t(function () { $o = str_replace(mx(['a']), mx('x'), mx([['a'], 'ba']), $c); return [$o, $c]; });
+t(function () { $o = str_ireplace(mx(['A']), mx([['n']]), mx(''), $c); return [$o, $c]; });
+t(function () { $o = str_replace(mx(null), mx(null), mx(null), $c); return [$o, $c]; });
+t(function () { $o = str_replace(mx('a'), mx('b'), mx(new stdClass), $c); return [$o, $c]; });
+t(fn() => substr_replace(mx('abc'), mx('X'), mx(null)));
+t(fn() => substr_replace(mx(null), mx(null), mx(null), mx(null)));
+t(fn() => substr_replace(mx(new stdClass), mx(null), 1));
+t(fn() => preg_replace(mx(new stdClass), 'b', 'x'));
+t(fn() => preg_replace(mx('/a/'), mx('b'), mx(null)));
+t(fn() => preg_replace_callback(mx('/a/'), fn($m) => 'z', mx(null)));
+restore_error_handler();
+"##, r##"[2 Array to string conversion @5] ["ArrayzArrayz",4]
+TypeError: str_replace(): Argument #2 ($replace) must be of type string when argument #1 ($search) is a string
+[2 Array to string conversion @7] [["Arrxy","bx"],2]
+["",0]
+[8192 str_replace(): Passing null to parameter #1 ($search) of type array|string is deprecated @9] [8192 str_replace(): Passing null to parameter #2 ($replace) of type array|string is deprecated @9] [8192 str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @9] ["",0]
+TypeError: str_replace(): Argument #3 ($subject) must be of type array|string, stdClass given
+[8192 substr_replace(): Passing null to parameter #3 ($offset) of type array|int is deprecated @11] "X"
+[8192 substr_replace(): Passing null to parameter #1 ($string) of type array|string is deprecated @12] [8192 substr_replace(): Passing null to parameter #2 ($replace) of type array|string is deprecated @12] [8192 substr_replace(): Passing null to parameter #3 ($offset) of type array|int is deprecated @12] ""
+TypeError: substr_replace(): Argument #1 ($string) must be of type array|string, stdClass given
+TypeError: preg_replace(): Argument #1 ($pattern) must be of type array|string, stdClass given
+[8192 preg_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated @15] ""
+[8192 preg_replace_callback(): Passing null to parameter #3 ($subject) of type array|string is deprecated @16] ""
+"##);
+}

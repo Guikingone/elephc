@@ -43,10 +43,8 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         return Ok(tally);
     };
     let ExprKind::IntLiteral(mode) = mode.kind else {
-        return Err(CompileError::aot_literal_required(
-            cx.span,
-            "count_chars() mode argument must be an integer literal in AOT mode",
-        ));
+        // The run-time helper answers whichever shape the value picks.
+        return Ok(PhpType::Mixed);
     };
     match mode {
         3 | 4 => Ok(PhpType::Str),

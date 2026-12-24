@@ -156,3 +156,5 @@ mod mbstring_output_handler;
 
 #[path = "strings/mbstring_regex_settings.rs"]
 mod mbstring_regex_settings;
+#[path = "strings/runtime_value_builtins.rs"]
+mod runtime_value_builtins;

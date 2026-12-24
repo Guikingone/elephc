@@ -94,10 +94,10 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
             });
         }
         let PhpType::Array(elem_ty) = ty.clone() else {
-            return Err(CompileError::aot_literal_required(
-                cx.span,
-                "array_chunk() preserve_keys argument must be a literal bool in AOT mode",
-            ));
+            if !matches!(ty, PhpType::AssocArray { .. }) {
+                return Err(CompileError::new(cx.span, "array_chunk() first argument must be array"));
+            }
+            return Ok(PhpType::Mixed);
         };
         let preserved = PhpType::Array(Box::new(PhpType::AssocArray {
             key: Box::new(PhpType::Int),
