@@ -620,3 +620,18 @@ try { @thrower(); } catch (RuntimeException $e) { echo "caught ", error_reportin
     );
     assert_eq!(stdout, "30719\nsilenced 4437 inside\nr\nreported 30719 inside\nr\nsilenced 4437 fopen(/nonexistent/x): Failed to open stream: No such file or directory\n4437 30719\n1 3\ncaught 30719\n");
 }
+
+/// The interpreter's `error_reporting()` getter narrows the mask under `@` like compiled code.
+#[test]
+fn error_reporting_read_under_silence_inside_eval_keeps_only_the_fatal_levels() {
+    let _eval = crate::with_eval();
+    let (stdout, _) = compile_and_run(
+        "errsurface_eval_silenced",
+        r#"<?php
+$code = $argc > 0 ? 'echo @error_reporting(), " ", error_reporting(), "\n";' : '';
+eval($code);
+eval('set_error_handler(function (int $l, string $m) { echo error_reporting() & $l ? "reported" : "silenced", " ", error_reporting(), "\n"; return true; }); @trigger_error("x", E_USER_WARNING); trigger_error("y", E_USER_WARNING);');
+"#,
+    );
+    assert_eq!(stdout, "4437 30719\nsilenced 4437\nreported 30719\n");
+}
