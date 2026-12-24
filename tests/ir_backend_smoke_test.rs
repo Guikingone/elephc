@@ -5594,7 +5594,8 @@ echo class_implements("MissingEirRelation") === false ? "false" : "bad";
 "#;
     assert_eq!(
         compile_and_run_ir_backend("class_relation_builtins", source),
-        "array:array:array:array:false"
+        "array:array:array:array:\nWarning: class_implements(): Class MissingEirRelation does not \
+         exist and could not be loaded\nfalse"
     );
 }
 

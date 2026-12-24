@@ -2043,8 +2043,23 @@ pub(super) fn lower_runtime_value_builtin(
     args: &[Expr],
     expr: &Expr,
 ) -> Option<LoweredValue> {
+    let helper = runtime_value_helper(ctx, builtin, args)?;
+    let mut call_args = args.to_vec();
+    if ctx.php_strict_types {
+        call_args.push(strict_argument(expr.span));
+    }
+    Some(lower_function_call(ctx, &crate::names::Name::unqualified(helper), &call_args, expr))
+}
+
+/// The helper a call of `builtin` with `args` is routed to, when this call takes one. The
+/// helper binds the run-time value itself, so no diagnostic is emitted ahead of such a call.
+pub(super) fn runtime_value_helper(
+    ctx: &LoweringContext<'_, '_>,
+    builtin: &str,
+    args: &[Expr],
+) -> Option<&'static str> {
     let helper = crate::runtime_value_builtin_prelude::helper_name(builtin)?;
-    if !ctx.functions.contains_key(&php_symbol_key(helper)) {
+    if !ctx.functions.contains_key(&php_symbol_key(helper)) || ctx.builder.function().name == helper {
         return None;
     }
     let argument = |position: usize, name: &str| {
@@ -2072,8 +2087,17 @@ pub(super) fn lower_runtime_value_builtin(
     let at_run_time = match builtin {
         "str_word_count" => spread || argument(1, "format").is_some_and(|a| !is_literal(a)),
         "count_chars" => spread || argument(1, "mode").is_some_and(|a| !is_literal(a)),
+        // A name the program does not declare takes php's warning in the helper. A program that
+        // loads code at run time keeps the native path: only the caller can reach the classes
+        // the loaded code declares.
         "class_implements" | "class_parents" | "class_uses" => {
-            spread || argument(1, "autoload").is_some_and(|a| !is_literal(a))
+            spread
+                || argument(1, "autoload").is_some_and(|a| !is_literal(a))
+                || !ctx.program_loads_code_at_run_time()
+                    && argument(0, "object_or_class").is_some_and(|a| match &a.kind {
+                    ExprKind::StringLiteral(name) => !declares_class_like(ctx, name),
+                    _ => !matches!(type_of(a), PhpType::Object(_)),
+                })
         }
         // An indexed or boxed source already has both arms on the native path.
         "array_chunk" => {
@@ -2098,14 +2122,17 @@ pub(super) fn lower_runtime_value_builtin(
         }),
         _ => false,
     };
-    if !at_run_time {
-        return None;
-    }
-    let mut call_args = args.to_vec();
-    if ctx.php_strict_types {
-        call_args.push(strict_argument(expr.span));
-    }
-    Some(lower_function_call(ctx, &crate::names::Name::unqualified(helper), &call_args, expr))
+    at_run_time.then_some(helper)
+}
+
+/// Whether the program declares a class, interface, enum or trait named `name`.
+fn declares_class_like(ctx: &LoweringContext<'_, '_>, name: &str) -> bool {
+    let key = php_symbol_key(name.trim_start_matches('\\'));
+    let same = |declared: &String| php_symbol_key(declared.trim_start_matches('\\')) == key;
+    ctx.classes.keys().any(same)
+        || ctx.interfaces.keys().any(same)
+        || ctx.enums.keys().any(same)
+        || ctx.declared_trait_names.iter().any(same)
 }
 
 /// The `strict: true` argument a strict caller hands the replacement preludes.
