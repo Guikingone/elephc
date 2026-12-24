@@ -194,7 +194,7 @@ suite itself died of a signal, and `1` for a compile or usage error (including a
 
 | Command | Arguments and flags | Description |
 |---|---|---|
-| `native add` | `<package>[@<exact-version>] [--target TARGET] [--offline] [--manifest-path FILE]` | Declare, lock, and install one catalog package. |
+| `native add` | `<package>[@<exact-version>]... [--target TARGET] [--offline] [--manifest-path FILE]` | Declare, lock, and install catalog packages; several names are published together. |
 | `native install` | `[--target TARGET] [--locked] [--offline] [--manifest-path FILE]` | Materialize declared artifacts; without `--locked`, reconcile the lock from the manifest. |
 | `native update` | `[<package>[@<exact-version>]] [--target TARGET] [--offline] [--manifest-path FILE]` | Refresh one or every dependency from the current catalog and install it. |
 | `native remove` | `<package> [--manifest-path FILE]` | Remove a declaration and lock entry without deleting the shared cache. |

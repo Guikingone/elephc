@@ -35,7 +35,7 @@ pub(crate) fn run_native_command_with(
     toolchains: &dyn ToolchainProvider,
 ) -> Result<NativeRunOutput, NativeError> {
     match command {
-        NativeCommand::Add { package, version, options } => mutations::add(package, version.as_deref(), options, cwd, downloader, recipes, toolchains),
+        NativeCommand::Add { packages, options } => mutations::add(packages, options, cwd, downloader, recipes, toolchains),
         NativeCommand::Install { locked, options } => mutations::install(*locked, options, cwd, downloader, recipes, toolchains),
         NativeCommand::Update { package, version, options } => mutations::update(package.as_deref(), version.as_deref(), options, cwd, downloader, recipes, toolchains),
         NativeCommand::Remove { package, manifest_path } => mutations::remove(package, manifest_path.as_deref(), cwd),
