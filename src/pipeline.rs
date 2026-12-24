@@ -1758,13 +1758,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     let mut computed_include_sites: Vec<(String, Vec<PathBuf>)> = Vec::new();
     let mut computed_include_unbounded: Vec<(String, String)> = Vec::new();
     if crate::no_interpreter::is_enabled() {
-        // The directories of every `opcache.preload` script: their files are the framework's
-        // generated code, answered from the preload's units, not the project's own includes.
+        // The directories of every `opcache.preload` script, and of the preload scripts it
+        // requires: their files are the framework's generated code, answered from the preload's
+        // units, not the project's own includes.
         let preload_dirs: Vec<PathBuf> = ini_overrides
             .iter()
             .filter(|(key, _)| key.eq_ignore_ascii_case("opcache.preload"))
             .filter_map(|(_, directive)| crate::opcache_preload_sources::resolve_preload_path(directive, parent))
-            .filter_map(|path| crate::source::canonical(&path).ok()?.parent().map(Path::to_path_buf))
+            .flat_map(|path| crate::opcache_preload_sources::preload_script_directories(&path, &defines))
             .filter(|dir| crate::source::canonical(Path::new(filename)).map_or(true, |entry| !entry.starts_with(dir)))
             .collect();
         let found = crate::computed_include::analyze(&ast, &preload_dirs);

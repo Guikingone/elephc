@@ -3564,3 +3564,33 @@ fn no_interpreter_class_file_over_a_missing_interface_fails_when_loaded() {
     assert!(output.status.success(), "{stderr}");
     assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
 }
+
+/// An application's preload script at the project root requires Symfony's generated one: the
+/// container beside the latter is still generated code, though the root holds the entry too.
+#[test]
+fn default_build_stays_closed_when_a_root_preload_requires_the_generated_one() {
+    let dir = make_test_dir("cw_nested_preload_include");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(
+        dir.join("cache/Container.php"),
+        "<?php\nclass Container {\n    public string $dir = __DIR__;\n    public function load(string $file) { return require $this->dir . '/' . $file; }\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("cache/factory.php"), "<?php\nreturn 'factory';\n").unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nrequire __DIR__ . '/Container.php';\nopcache_compile_file(__DIR__ . '/factory.php');\n",
+    )
+    .unwrap();
+    fs::write(dir.join("preload.php"), "<?php\nrequire __DIR__ . '/cache/preload.php';\n").unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n$c = new Container();\necho $c->load($argc > 5 ? 'none.php' : 'factory.php'), \"\\n\";\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("preload.php").display());
+    let output = compile(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
+    assert!(!links_interpreter(&dir), "the preload's computed include linked the interpreter");
+    assert_eq!(text(&run(&dir).stdout), "factory\n");
+}
