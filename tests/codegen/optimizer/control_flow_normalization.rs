@@ -462,3 +462,38 @@ fn test_operator_warnings_turned_into_exceptions_keep_their_catch() {
     );
     assert_eq!(compile_and_run(&source), expected);
 }
+
+/// A `++`/`--` of an array and a `switch` whose comparison runs `__toString` keep
+/// their `catch`, and a `switch` of empty cases still evaluates what it compares.
+#[test]
+fn test_increment_and_switch_that_can_throw_keep_their_catch() {
+    let out = compile_and_run(
+        r#"<?php
+class S { function __toString(): string { throw new RuntimeException("ts"); } }
+class N { public $n; public static $s; }
+function v(string $json) { return json_decode($json, true); }
+function c(Throwable $t): string { return $t instanceof TypeError ? "T" : "R"; }
+function inc_pre($a) { try { ++$a; echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function inc_post($a) { try { $a++; echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function dec_pre($a) { try { --$a; echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function dec_post($a) { try { $a--; echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function inc_prop($o) { try { $o->n++; echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function inc_static() { try { N::$s++; echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function inc_element(array $a) { try { $a[0]++; echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function sw_empty($a) { try { switch ($a) { case "x": break; } echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function sw_bare($a) { try { switch ($a) { case "x": } echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function sw_default($a) { try { switch ($a) { case "x": break; default: break; } echo "n"; } catch (\Throwable $t) { echo c($t); } }
+foreach ([[], [1], 1] as $v) { inc_pre($v); inc_post($v); dec_pre($v); dec_post($v); echo "\n"; }
+$o = new N; $o->n = v("[]"); N::$s = v("[]");
+inc_prop($o); inc_static(); inc_element(v("[[]]")); inc_element(v("[1]")); echo "\n";
+foreach ([new S, "x", 1] as $v) { sw_empty($v); sw_bare($v); sw_default($v); echo "\n"; }
+function label(int $i): int { echo "l$i "; return $i; }
+function boom(): int { throw new LogicException("b"); }
+function sw_calls(int $a) { switch ($a) { case label(1): case label(2): break; case label(3): } echo "n "; }
+function sw_boom(int $a) { try { switch ($a) { case boom(): break; } echo "n"; } catch (\Throwable $t) { echo c($t); } }
+function sw_throw(int $a) { try { switch ($a) { case throw new LogicException("e"): break; } echo "n"; } catch (\Throwable $t) { echo c($t); } }
+sw_calls(2); sw_calls(9); echo "\n"; sw_boom(1); sw_throw(1); echo "\n";
+"#,
+    );
+    assert_eq!(out, "TTTT\nTTTT\nnnnn\nTTTn\nRRR\nnnn\nnnn\nl1 l2 n l1 l2 l3 n \nRR\n");
+}

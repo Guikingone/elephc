@@ -912,14 +912,15 @@ impl Checker {
                 cases,
                 default,
             } => {
-                self.infer_type_with_assignment_effects(subject, env)?;
+                let subject_ty = self.infer_type_with_assignment_effects(subject, env)?;
                 let mut errors = Vec::new();
                 let branch_entry_boxed_refs = self.boxed_ref_aliased_locals.clone();
                 let mut arm_entries = Vec::new();
                 for (values, _) in cases {
                     let mut entries = Vec::new();
                     for value in values {
-                        self.infer_type_with_assignment_effects(value, env)?;
+                        let value_ty = self.infer_type_with_assignment_effects(value, env)?;
+                        self.note_switch_throw_site(subject, &subject_ty, &value_ty);
                         self.record_switch_comparison_exception_flow(subject, value, env);
                         entries.push(self.snapshot_flow_exit(env));
                     }
