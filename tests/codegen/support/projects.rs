@@ -601,6 +601,8 @@ pub(crate) fn compile_expect_type_error(source: &str) -> String {
         false,
         &mut prelude_inventory,
     );
+    // Mirrors `pipeline::compile`: lowering refuses a gradual array helper it was not given.
+    let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::name_resolver::resolve(resolved).expect("name resolve failed");
     let resolved =
         elephc::autoload::run(resolved, &dir, &autoload_registry).expect("autoload failed");
@@ -704,6 +706,8 @@ pub(crate) fn compile_and_run_files_expect_failure(
         &mut prelude_inventory,
     );
     let resolved = elephc::random_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`: lowering refuses a gradual array helper it was not given.
+    let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::name_resolver::resolve(resolved).expect("name resolve failed");
     // Mirrors `pipeline::compile`: desugar `func_num_args`/`func_get_args`/`func_get_arg`
     // into a hidden variadic parameter plus plain PHP before the optimizer and the checker.
@@ -830,6 +834,8 @@ fn compile_and_run_files_with_defines_per_argv(
         &mut prelude_inventory,
     );
     let resolved = elephc::random_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
+    // Mirrors `pipeline::compile`: lowering refuses a gradual array helper it was not given.
+    let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::name_resolver::resolve(resolved).expect("name resolve failed");
     // Mirrors `pipeline::compile`: the entry file's own interfaces get their activation event
     // here and nowhere else. Without it every entry interface stayed inactive, so a class the
@@ -861,6 +867,7 @@ fn compile_and_run_files_with_defines_per_argv(
     // Likewise a random call (`random_bytes()`, `Random\Randomizer`) only an autoloaded or
     // included file makes.
     let resolved = elephc::random_prelude::inject_late_if_used(resolved, &mut prelude_inventory);
+    let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::object_cast_prelude::inject_if_used(resolved, &mut prelude_inventory)
         .expect("object-cast prelude injection failed");
     // Mirrors `pipeline::compile`: desugar `func_num_args`/`func_get_args`/`func_get_arg`
@@ -1220,6 +1227,8 @@ fn compile_and_run_with_stdin_mode(source: &str, stdin_data: &str, seekable: boo
     let locale_used = elephc::locale_prelude::program_uses_locale(&resolved);
     let resolved = elephc::locale_prelude::inject_if_used(resolved, locale_used, target().platform);
     let resolved = elephc::autoload::collect_aliases(resolved).expect("alias collection failed");
+    // Mirrors `pipeline::compile`: lowering refuses a gradual array helper it was not given.
+    let resolved = elephc::array_gradual_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::name_resolver::resolve(resolved).expect("name resolve failed");
     // Mirrors `pipeline::compile`: desugar `func_num_args`/`func_get_args`/`func_get_arg`
     // into a hidden variadic parameter plus plain PHP before the optimizer and the checker.
