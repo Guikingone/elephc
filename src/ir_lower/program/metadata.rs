@@ -34,6 +34,7 @@ pub(super) fn populate_metadata(module: &mut Module, program: &Program, check_re
     module.declared_trait_names = collect_declared_trait_names(program);
     module.declared_trait_source_lines = collect_declared_trait_source_lines(program);
     module.declared_function_source_lines = collect_declared_function_source_lines(program);
+    module.doc_comments = super::doc_comments::collect_doc_comments(program);
     module.declared_trait_uses = collect_declared_trait_uses(program);
     module.declared_trait_method_names = collect_declared_trait_method_names(program);
     module.declared_trait_methods = collect_declared_trait_methods(program);
@@ -56,6 +57,11 @@ pub(super) fn populate_metadata(module: &mut Module, program: &Program, check_re
     module.imported_trait_method_names = collect_imported_trait_method_names(program, &check_result.classes);
     module.class_infos = clone_classes_without_method_bodies(&check_result.classes);
     normalize_untyped_instance_storage_for_eir(&mut module.class_infos);
+    for (name, info) in module.class_infos.iter_mut() {
+        if info.doc_comment.is_none() {
+            info.doc_comment = module.doc_comments.classlike(name);
+        }
+    }
     normalize_class_method_signatures_for_eir(
         module,
         &check_result.callable_param_sigs,

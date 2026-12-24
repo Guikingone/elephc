@@ -121,6 +121,20 @@ fn canonical_class() -> Vec<Stmt> {
     ]
 }
 
+/// `if (<word> !== 0) { $this->__doc_comment = …; $this->__has_doc_comment = true; }`, from the
+/// member row's doc-comment pool.
+fn doc_comment_fill(word_index: usize) -> Stmt {
+    s_if(
+        e_binop(mw(word_index), BinOp::StrictNotEq, e_int(0)),
+        vec![
+            s_prop_assign(e_this(), "__doc_comment", pool_one(mw(word_index))),
+            s_prop_assign(e_this(), "__has_doc_comment", e_bool(true)),
+        ],
+        vec![],
+        None,
+    )
+}
+
 fn constant_constructor(kind: ConstantKind) -> ClassMethod {
     let key_kind = if kind == ConstantKind::Constant {
         member_kind::CONSTANT
@@ -191,6 +205,7 @@ fn constant_constructor(kind: ConstantKind) -> ClassMethod {
         body.push(s_prop_assign(e_this(), "__has_type", e_binop(mw(member::TYPE), BinOp::StrictNotEq, e_int(0))));
         body.push(s_prop_assign(e_this(), "__type", deferred_type_word()));
     }
+    body.push(doc_comment_fill(member::DOC));
     body.push(s_assign("value_node", mw(member::VALUE)));
     body.push(s_if(
         e_binop(e_var("value_node"), BinOp::StrictNotEq, e_int(0)),
@@ -327,6 +342,7 @@ fn property_constructor() -> ClassMethod {
         None,
     ));
     fill.push(s_prop_assign(e_this(), "__string", pool_one(mw(member::STRING))));
+    fill.push(doc_comment_fill(member::DOC));
     fill.push(s_assign("extras", mw(member::EXTRAS)));
     fill.push(s_if(
         e_binop(e_var("extras"), BinOp::StrictNotEq, e_int(0)),
@@ -535,6 +551,7 @@ fn method_constructor() -> ClassMethod {
     ));
     fill.push(s_prop_assign(e_this(), "__has_tentative_return_type", flag_set(member_flag::TENTATIVE)));
     fill.push(s_prop_assign(e_this(), "__string", pool_one(mw(member::STRING))));
+    fill.push(doc_comment_fill(member::METHOD_DOC));
     fill.push(s_prop_assign(e_this(), "__is_internal", flag_set(member_flag::INTERNAL)));
     fill.push(s_prop_assign(
         e_this(),
@@ -1125,6 +1142,7 @@ fn function_constructor() -> ClassMethod {
         e_binop(mw(member::TYPE), BinOp::StrictNotEq, e_int(0)),
     ));
     fill.push(s_prop_assign(e_this(), "__string", pool_one(mw(member::STRING))));
+    fill.push(doc_comment_fill(member::FUNCTION_DOC));
     fill.push(s_prop_assign(e_this(), "__is_internal", flag_set(member_flag::INTERNAL)));
     fill.push(s_prop_assign(
         e_this(),

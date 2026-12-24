@@ -27,7 +27,7 @@ use super::super::params::{
     looks_like_typed_param, parse_name_list, parse_type_expr, parse_type_param_list,
 };
 use super::super::blocks::parse_block;
-use super::super::{expect_semicolon, expect_token, parse_unqualified_name};
+use super::super::{expect_semicolon, expect_token, parse_unqualified_name, record_member_doc_comment};
 use super::method_params::parse_method_params;
 use super::traits::parse_trait_use;
 
@@ -203,11 +203,14 @@ fn parse_class_like_members(
 ) -> Result<(), CompileError> {
     let (trait_uses, properties, methods, constants, cases) = members;
 
+    let mut pending_doc = None;
     while *pos < tokens.len() && !matches!(tokens[*pos].0, Token::RBrace | Token::Eof) {
-        if matches!(tokens[*pos].0, Token::DocComment(_)) {
+        if let Token::DocComment(doc_comment) = &tokens[*pos].0 {
+            pending_doc = Some(doc_comment.clone());
             *pos += 1;
             continue;
         }
+        let doc_comment = pending_doc.take();
         *member_start = *pos;
         // Capture any `#[...]` attribute groups attached to the next member —
         // they're attached to the resulting property or method below.
@@ -274,6 +277,7 @@ fn parse_class_like_members(
                 None
             };
             expect_semicolon(tokens, pos)?;
+            record_member_doc_comment(member_span, &case_name, doc_comment);
             cases.push(EnumCaseDecl {
                 name: case_name,
                 value,
@@ -295,6 +299,7 @@ fn parse_class_like_members(
         modifiers.validate_for(ModifierTarget::of_member(tokens.get(*pos).map(|(t, _)| t)))?;
 
         if tokens[*pos].0 == Token::Const {
+            let first = constants.len();
             parse_constant_declarator_list(
                 tokens,
                 pos,
@@ -304,6 +309,10 @@ fn parse_class_like_members(
                 constants,
                 owner_kind,
             )?;
+            // php gives the docblock to the first constant of a comma-separated list only.
+            if let Some(constant) = constants.get(first) {
+                record_member_doc_comment(constant.span, &constant.name, doc_comment);
+            }
             continue;
         }
 
@@ -318,6 +327,7 @@ fn parse_class_like_members(
                 modifiers.is_final,
             )?;
             method.attributes = member_attributes;
+            record_member_doc_comment(method.span, &method.name, doc_comment);
             append_promoted_properties(properties, promoted_properties)?;
             methods.push(method);
             continue;
@@ -348,6 +358,8 @@ fn parse_class_like_members(
             // ";"`. `saw_comma` carries that: once the declaration has more than one name, the
             // tail must be a bare `;`.
             let mut saw_comma = false;
+            // php gives the docblock to the first property of a comma-separated list only.
+            let first_property = properties.len();
             loop {
                 let Some(Token::Variable(prop_name)) = tokens.get(*pos).map(|(t, _)| t.clone())
                 else {
@@ -475,6 +487,9 @@ fn parse_class_like_members(
                 if !more_declarators {
                     break;
                 }
+            }
+            if let Some(property) = properties.get(first_property) {
+                record_member_doc_comment(property.span, &property.name, doc_comment);
             }
             continue;
         }
@@ -1077,11 +1092,14 @@ fn parse_interface_members(
 ) -> Result<(), CompileError> {
     let (properties, methods, constants) = members;
 
+    let mut pending_doc = None;
     while *pos < tokens.len() && !matches!(tokens[*pos].0, Token::RBrace | Token::Eof) {
-        if matches!(tokens[*pos].0, Token::DocComment(_)) {
+        if let Token::DocComment(doc_comment) = &tokens[*pos].0 {
+            pending_doc = Some(doc_comment.clone());
             *pos += 1;
             continue;
         }
+        let doc_comment = pending_doc.take();
         *member_start = *pos;
         // Attributes may decorate interface methods (e.g. `#[Deprecated]`).
         let member_attributes = crate::syntax::parser::parse_attribute_lists(tokens, pos)?;
@@ -1098,6 +1116,7 @@ fn parse_interface_members(
         }
         modifiers.validate_for(ModifierTarget::of_member(tokens.get(*pos).map(|(t, _)| t)))?;
         if tokens[*pos].0 == Token::Const {
+            let first = constants.len();
             parse_constant_declarator_list(
                 tokens,
                 pos,
@@ -1107,6 +1126,9 @@ fn parse_interface_members(
                 constants,
                 "interface",
             )?;
+            if let Some(constant) = constants.get(first) {
+                record_member_doc_comment(constant.span, &constant.name, doc_comment);
+            }
             continue;
         }
         let type_expr = parse_optional_property_type(tokens, pos, member_span)?;
@@ -1189,6 +1211,7 @@ fn parse_interface_members(
                     ));
                 }
             }
+            record_member_doc_comment(member_span, &prop_name, doc_comment);
             properties.push(ClassProperty {
                 name: prop_name,
                 visibility: Visibility::Public,
@@ -1233,6 +1256,7 @@ fn parse_interface_members(
             ));
         }
         method.attributes = member_attributes;
+        record_member_doc_comment(method.span, &method.name, doc_comment);
         methods.push(method);
     }
 

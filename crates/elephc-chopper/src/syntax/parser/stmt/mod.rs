@@ -89,6 +89,13 @@ fn record_classlike_doc_comment(span: crate::syntax::span::Span, name: &str, doc
     }
 }
 
+/// Records the doc comment written before one class-like member, if it has one.
+fn record_member_doc_comment(span: crate::syntax::span::Span, name: &str, doc_comment: Option<String>) {
+    if let Some(doc_comment) = doc_comment {
+        record_classlike_doc_comment(span, name, doc_comment);
+    }
+}
+
 /// Returns the doc comment recorded for a declaration, given its span and (qualified) name.
 pub fn classlike_doc_comment(span: crate::syntax::span::Span, name: &str) -> Option<String> {
     let short = name.rsplit('\\').next().unwrap_or(name).to_ascii_lowercase();
@@ -184,6 +191,7 @@ pub fn parse_stmt(tokens: &[SpannedToken], pos: &mut usize) -> Result<Stmt, Comp
                 record_classlike_doc_comment(stmt.span, name, doc_comment);
             }
         }
+        StmtKind::FunctionDecl { name, .. } => record_member_doc_comment(stmt.span, name, doc_comment),
         _ => {}
     }
     let file_level = crate::syntax::parser::at_file_or_namespace_level();

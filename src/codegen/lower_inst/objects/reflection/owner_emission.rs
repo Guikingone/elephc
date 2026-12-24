@@ -9,6 +9,7 @@
 //! - Class-default Errors are retained until getDefaultProperties requests their values.
 
 use super::*;
+use crate::ir::DocMemberKind;
 use crate::codegen::shared_reflection::ReflectionOwnerKind;
 
 /// Releases generic defaults in the builtin Reflection prefix before metadata replaces them.
@@ -151,8 +152,8 @@ fn emit_reflection_owner_metadata_with_members(
                 emit_reflection_literal_string_property(ctx, reflected_name, offset, offset + 8);
             }
         }
-        if is_reflection_class_owner {
-            if let Some(doc_comment) = metadata.doc_comment.as_deref() {
+        if is_reflection_class_owner || reflection_owner_has_member_doc(class_name) {
+            if let Some(doc_comment) = owner_doc_comment(ctx, class_name, metadata).as_deref() {
                 emit_reflection_owner_string_property_by_name(
                     ctx,
                     class_name,
@@ -532,6 +533,44 @@ fn emit_reflection_owner_metadata_with_members(
     }
     emit_reflection_member_flag_properties(ctx, class_name, metadata.member_flags)?;
     Ok(())
+}
+
+/// Whether `class_name` is a function or member reflector that exposes `getDocComment()`.
+fn reflection_owner_has_member_doc(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "ReflectionFunction"
+            | "ReflectionMethod"
+            | "ReflectionProperty"
+            | "ReflectionClassConstant"
+            | "ReflectionEnumUnitCase"
+            | "ReflectionEnumBackedCase"
+    )
+}
+
+/// Returns the doc comment a reflector reports: the metadata's own for a class-like, else the one
+/// recorded for the reflected function or member of its declaring class.
+fn owner_doc_comment(
+    ctx: &FunctionContext<'_>,
+    class_name: &str,
+    metadata: &ReflectionOwnerMetadata,
+) -> Option<String> {
+    let kind = match class_name {
+        "ReflectionFunction" => {
+            return ctx.module.doc_comments.function(metadata.reflected_name.as_deref()?)
+        }
+        "ReflectionMethod" => DocMemberKind::Method,
+        "ReflectionProperty" => DocMemberKind::Property,
+        "ReflectionClassConstant" | "ReflectionEnumUnitCase" | "ReflectionEnumBackedCase" => {
+            DocMemberKind::Constant
+        }
+        _ => return metadata.doc_comment.clone(),
+    };
+    ctx.module.doc_comments.member(
+        metadata.parent_class_name.as_deref()?,
+        kind,
+        metadata.reflected_name.as_deref()?,
+    )
 }
 
 /// Populates the source-file and line slots shared by class-like and callable reflection owners.

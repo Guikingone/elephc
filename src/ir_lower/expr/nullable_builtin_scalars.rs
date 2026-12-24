@@ -101,8 +101,7 @@ pub(super) fn keep_runtime_nulls(
 /// The `mktime()` family replaces a null field by the current one, a plain `int`, so each operand
 /// is resolved on its own into an `int` and the call is emitted once. Every other builtin with a
 /// nullable scalar parameter is split on the first possibly-null one: the call is emitted twice,
-/// once with the null spelled for the backend. `date_sunrise()` and `date_sunset()` take four
-/// `?float` and are not handled: a null coordinate differs from php (elephc-k2re).
+/// once with the null spelled for the backend.
 pub(super) fn lower_splitting_nulls(
     ctx: &mut LoweringContext<'_, '_>,
     def: &'static crate::builtins::registry::BuiltinDef,

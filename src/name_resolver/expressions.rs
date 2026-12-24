@@ -1375,7 +1375,7 @@ fn rewrite_date_procedural_alias(
         }
         // date_sunrise($ts, ...) / date_sunset($ts, ...) -> DateTime::__elephc_date_sunfunc, with a
         // leading $which flag (0 = sunrise, 1 = sunset) prepended to the user's arguments. The
-        // synthetic method supplies ini defaults for any optional latitude/longitude/zenith/offset.
+        // synthetic method supplies the defaults for an omitted or null latitude/longitude/zenith/offset.
         "date_sunrise" | "date_sunset" if (1..=6).contains(&args.len()) => {
             let which = if bare == "date_sunset" { 1 } else { 0 };
             let span = args[0].span;
