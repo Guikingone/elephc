@@ -77,49 +77,51 @@ Symfony's `ErrorHandler`.
 ### Native packages
 
 The app links managed native packages, and elephc needs them declared by the project itself.
-`SodiumVault`, which the `secrets:*` commands use, needs libsodium. Declare them once, from the
-app directory (the first command creates the manifest `native add` writes into):
+Declare them once, from the app directory (the first command creates the manifest
+`native add` writes into):
 
 ```sh
 printf '[native]\nschema = 1\n\n[native.dependencies]\n' > elephc.toml
-for package in pcre2 libmagic libsodium; do elephc native add "$package"; done
+for package in pcre2 libmagic libsodium curl libssh2 nghttp2 openssl zlib libxml2 gmp \
+    oniguruma libpq libzip bzip2 xz icu; do
+  elephc native add "$package"
+done
 ```
 
-### The preload file
-
-elephc compiles a build without the interpreter: only the code reachable from the entry point, plus what
-`opcache.preload` names. Write a preload file, `elephc-preload.php`, at the app root. It lists:
-
-1. `require` of `var/cache/prod/App_KernelProdContainer.preload.php`, Symfony's own preload of the
-   DI container.
-2. `require_once` of every compiled Twig template under `var/cache/prod/twig/`. Write each one as
-   a literal path: `require` targets are resolved statically, so a loop or a glob preloads nothing.
-3. `opcache_compile_file()` of `var/cache/prod/App_KernelProdContainer.bundles.php` and
-   `var/cache/prod/url_matching_routes.php`. These are value-returning cache files that a request
-   reaches through computed paths.
-
-The template file names are content hashes, so regenerate the preload file after every
-`cache:clear` or `cache:warmup` that changes a template. Stale entries are skipped silently.
+A build that misses one stops before code generation and names every missing package, with the
+`elephc native add` command that declares them.
 
 ### Build
 
+Symfony's own preload of the DI container is the only preload a build needs. Rebuild the cache,
+then compile from the app directory. With `elephc` on the `PATH`:
+
 ```sh
-# from the repository root
-./target/release/elephc --web --timings \
-  --ini opcache.preload=$PWD/examples/symfony-app/elephc-preload.php \
-  examples/symfony-app/public/index.php
+cd examples/symfony-app
+export APP_ENV=prod APP_DEBUG=0
+php bin/console cache:clear
+elephc build --web --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
+  --ini opcache.preload="$PWD/var/cache/prod/App_KernelProdContainer.preload.php" \
+  public/index.php
 ```
 
-**`--ini opcache.preload=FILE` is ignored unless FILE is reachable from the entry point's
-statically resolved include graph.** The compiler warns once and continues, and the warning is
-easy to miss in a long build log. When it is ignored, the DI container is not compiled and the
-interpreter covers it silently. The binary still answers every route byte-identically, but about
-2.3 times slower. Check the binary's size, and check that it carries the container, before
-trusting a measurement.
+The binary is `public/index`. Run it from the app directory with the same `APP_ENV` and
+`APP_DEBUG`.
 
-For `bin/console`, give the build both preloads, the `dev` one first and the `prod` one last, and
-clear both caches before every build. A stale container dump from another debug mode is compiled
+For `bin/console`, add `--ini opcache.enable_cli=1` (php ignores `opcache.preload` on the command
+line without it) and give the build both preloads, the `dev` one first and the `prod` one last.
+Clear both caches before every build: a stale container dump from another debug mode is compiled
 too.
+
+```sh
+APP_ENV=dev APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=prod APP_DEBUG=0 elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
+  --ini opcache.enable_cli=1 \
+  --ini opcache.preload="$PWD/var/cache/dev/App_KernelDevContainer.preload.php" \
+  --ini opcache.preload="$PWD/var/cache/prod/App_KernelProdContainer.preload.php" \
+  bin/console
+```
 
 ## What is never committed
 

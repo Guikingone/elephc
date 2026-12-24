@@ -581,17 +581,7 @@ fn function_may_reach_date_surface(name: &str) -> bool {
 /// Returns true when a body includes a file whose path is only known at run time, so the
 /// interpreter runs source the compiler never read.
 fn module_includes_at_runtime(module: &Module) -> bool {
-    !module.no_interpreter
-        && super::program::all_lowered_functions(module).any(|function| {
-            function.instructions.iter().any(|inst| {
-                matches!(
-                    inst.immediate,
-                    Some(crate::ir::Immediate::RuntimeCall(
-                        crate::ir::RuntimeCallTarget::DynamicInclude { .. }
-                    ))
-                )
-            })
-        })
+    !module.no_interpreter && super::program::module_has_dynamic_include(module)
 }
 
 /// Returns true when the lowered module has any dependency on the eval bridge.

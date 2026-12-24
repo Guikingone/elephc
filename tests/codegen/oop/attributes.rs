@@ -5942,3 +5942,62 @@ echo count($reflected), ':', $reflected[0];
     );
     assert_eq!(out, "1:1:1:1");
 }
+
+/// `getDocComment()` answers the written block for methods, properties, constants, enum cases,
+/// functions, traits and trait members, on direct reflectors and on listed ones, and `false` for
+/// an undocumented member. It returned `false` for every member.
+#[test]
+fn test_reflection_member_doc_comments() {
+    let out = compile_and_run(
+        r#"<?php
+/** doc of fn */
+function f(): void {}
+/** trait doc */
+trait T {
+    /** trait method */
+    public function t(): void {}
+}
+class A {
+    use T { t as aliased; }
+    /** doc of C */
+    const C = 1, D = 2;
+    /** doc of p */
+    public int $p = 1, $q = 2;
+    /** doc of m */
+    public static function m(): void {}
+    public function none(): void {}
+}
+/** enum doc */
+enum E {
+    /** case doc */
+    case X;
+}
+$name = $argc > 0 ? "A" : "B";
+function d($v) { echo $v === false ? "false" : $v, "|"; }
+d((new ReflectionMethod(A::class, "m"))->getDocComment());
+d((new ReflectionMethod($name, "none"))->getDocComment());
+d((new ReflectionMethod($name, "t"))->getDocComment());
+d((new ReflectionMethod($name, "aliased"))->getDocComment());
+d((new ReflectionClass($name))->getMethod("m")->getDocComment());
+d((new ReflectionProperty(A::class, "p"))->getDocComment());
+d((new ReflectionProperty($name, "q"))->getDocComment());
+d((new ReflectionClass($name))->getProperty("p")->getDocComment());
+d((new ReflectionClassConstant(A::class, "C"))->getDocComment());
+d((new ReflectionClassConstant($name, "D"))->getDocComment());
+d((new ReflectionClass($name))->getReflectionConstant("C")->getDocComment());
+d((new ReflectionEnumUnitCase(E::class, "X"))->getDocComment());
+d((new ReflectionClass(E::class))->getDocComment());
+d((new ReflectionEnum(E::class))->getDocComment());
+d((new ReflectionClass("T"))->getDocComment());
+d((new ReflectionClass($argc > 0 ? "E" : "A"))->getDocComment());
+d((new ReflectionFunction("f"))->getDocComment());
+"#,
+    );
+    assert_eq!(
+        out,
+        "/** doc of m */|false|/** trait method */|/** trait method */|/** doc of m */|\
+         /** doc of p */|false|/** doc of p */|/** doc of C */|false|/** doc of C */|\
+         /** case doc */|/** enum doc */|/** enum doc */|/** trait doc */|/** enum doc */|\
+         /** doc of fn */|"
+    );
+}

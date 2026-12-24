@@ -3479,6 +3479,70 @@ fn static_literal_eval_in_a_method_with_locals_links_no_interpreter() {
     assert!(!links_interpreter(&dir), "a fully static literal eval must not link the interpreter");
 }
 
+/// A file written at run time with the bytes of a compiled unit, in a directory the build never
+/// saw, runs that unit: same value, its own `_once` identity, as php answers it. A file with other
+/// content throws an `Error` asking for a rebuild (elephc only: php would parse it).
+#[test]
+fn no_interpreter_include_of_a_rewritten_cache_file_runs_the_unit_with_the_same_bytes() {
+    let dir = make_test_dir("include_twins");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(dir.join("cache/routes.php"), "<?php\nreturn ['home' => '/', 'n' => 3];\n").unwrap();
+    fs::write(dir.join("cache/other.php"), "<?php\nreturn 'other';\n").unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nopcache_compile_file(__DIR__ . '/routes.php');\nopcache_compile_file(__DIR__ . '/other.php');\n",
+    )
+    .unwrap();
+    // The includes of computed paths sit in a dependency, as a framework's do.
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function probe(string $base, string $out, string $name): void {
+    file_put_contents($out . '/' . $name, file_get_contents($base . '/cache/' . $name));
+    var_dump(require $out . '/' . $name);
+    var_dump(include_once $out . '/' . $name);
+    var_dump(include $out . '/' . $name);
+}
+function run(string $base, int $run): void {
+    $out = $base . '/fresh' . $run;
+    @mkdir($out);
+    probe($base, $out, 'routes.php');
+    probe($base, $out, 'other.php');
+    var_dump(require_once $out . '/../fresh' . $run . '/routes.php');
+    file_put_contents($out . '/routes.php', "<?php\nreturn 'changed';\n");
+    try {
+        var_dump(require $out . '/routes.php');
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+    var_dump(@include $out . '/missing.php');
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("cache/preload.php").display());
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(!links_interpreter(&dir), "matching by content links no interpreter");
+    let ours = run(&dir);
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    let theirs = text(&php.stdout).replace(
+        "string(7) \"changed\"\n",
+        "Cannot include 'DIR/fresh1/routes.php': its content is not one this build compiled; rebuild the application\n",
+    );
+    assert_eq!(text(&ours.stdout), theirs, "{}", text(&ours.stderr));
+}
+
 /// Writes a project whose `Acme\Vault` is named only by a config file a dependency includes by a
 /// computed path, the way FrameworkBundle's `secrets.php` names `SodiumVault`.
 fn config_only_class_fixture(prefix: &str, method: &str) -> PathBuf {
@@ -3563,4 +3627,578 @@ fn no_interpreter_class_file_over_a_missing_interface_fails_when_loaded() {
     let stderr = text(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
+}
+
+/// An application's preload script at the project root requires Symfony's generated one: the
+/// container beside the latter is still generated code, though the root holds the entry too.
+#[test]
+fn default_build_stays_closed_when_a_root_preload_requires_the_generated_one() {
+    let dir = make_test_dir("cw_nested_preload_include");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(
+        dir.join("cache/Container.php"),
+        "<?php\nclass Container {\n    public string $dir = __DIR__;\n    public function load(string $file) { return require $this->dir . '/' . $file; }\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("cache/factory.php"), "<?php\nreturn 'factory';\n").unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nrequire __DIR__ . '/Container.php';\nopcache_compile_file(__DIR__ . '/factory.php');\n",
+    )
+    .unwrap();
+    fs::write(dir.join("preload.php"), "<?php\nrequire __DIR__ . '/cache/preload.php';\n").unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n$c = new Container();\necho $c->load($argc > 5 ? 'none.php' : 'factory.php'), \"\\n\";\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("preload.php").display());
+    let output = compile(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
+    assert!(!links_interpreter(&dir), "the preload's computed include linked the interpreter");
+    assert_eq!(text(&run(&dir).stdout), "factory\n");
+}
+
+/// Writes the files of one fixture, builds its `main.php` and returns what the binary prints.
+fn run_files(prefix: &str, files: &[(&str, &str)]) -> String {
+    let dir = make_test_dir(prefix);
+    for (path, body) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    compile_ok(&dir, &[]);
+    text(&run(&dir).stdout)
+}
+
+/// Parent, traits and interfaces load through the autoloader before the class is declared.
+#[test]
+fn test_dependencies_load_before_the_child_in_php_order() {
+    let out = run_files(
+        "dependencies_load_before_the_child_in_php_order",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch ($c) {
+        case 'GP': require __DIR__ . '/src/GP.php'; break;
+        case 'P': require __DIR__ . '/src/P.php'; break;
+        case 'I0': require __DIR__ . '/src/I0.php'; break;
+        case 'I': require __DIR__ . '/src/I.php'; break;
+        case 'J': require __DIR__ . '/src/J.php'; break;
+        case 'T2': require __DIR__ . '/src/T2.php'; break;
+        case 'T': require __DIR__ . '/src/T.php'; break;
+        case 'C': require __DIR__ . '/src/C.php'; break;
+        case 'E': require __DIR__ . '/src/E.php'; break;
+    }
+});
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+var_dump(class_exists("C"), class_exists("C", false), enum_exists("E"));
+$o = new C; echo get_parent_class($o), " ", ($o instanceof I0) ? 1 : 0, "\n";
+"#),
+            ("src/C.php", r#"<?php
+echo "file C\n"; class C extends P implements I, J { use T; } echo "end C\n";
+"#),
+            ("src/E.php", r#"<?php
+echo "file E\n"; enum E implements I { case A; }
+"#),
+            ("src/GP.php", r#"<?php
+echo "file GP\n"; class GP {}
+"#),
+            ("src/I.php", r#"<?php
+echo "file I\n"; interface I extends I0 {}
+"#),
+            ("src/I0.php", r#"<?php
+echo "file I0\n"; interface I0 {}
+"#),
+            ("src/J.php", r#"<?php
+echo "file J\n"; interface J {}
+"#),
+            ("src/P.php", r#"<?php
+echo "file P ", var_export(class_exists("C", false), true), "\n";
+class P extends GP {}
+"#),
+            ("src/T.php", r#"<?php
+echo "file T\n"; trait T { use T2; }
+"#),
+            ("src/T2.php", r#"<?php
+echo "file T2\n"; trait T2 {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load C
+file C
+load P
+file P false
+load GP
+file GP
+load T
+file T
+load T2
+file T2
+load I
+file I
+load I0
+file I0
+load J
+file J
+end C
+load E
+file E
+bool(true)
+bool(true)
+bool(true)
+P 1
+"#);
+}
+
+/// A parent, interface or trait no loader provides is a catchable Error and the child stays undeclared.
+#[test]
+fn test_missing_dependency_throws_and_leaves_the_child_undeclared() {
+    let out = run_files(
+        "missing_dependency_throws_and_leaves_the_child_undeclared",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch ($c) {
+        case 'C1': require __DIR__ . '/src/C1.php'; break;
+        case 'C2': require __DIR__ . '/src/C2.php'; break;
+        case 'C3': require __DIR__ . '/src/C3.php'; break;
+    }
+});
+function later(): void { require __DIR__ . '/src/P.php'; require __DIR__ . '/src/I.php'; require __DIR__ . '/src/T.php'; }
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+$p = $argc > 5 ? 'X' : 'C';
+foreach (['1', '2', '3'] as $k) {
+    $c = $p . $k;
+    try { var_dump(class_exists($c)); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), " ", basename($e->getFile()), ":", $e->getLine(), "\n"; }
+    var_dump(class_exists($c, false));
+}
+later();
+echo "after\n";
+"#),
+            ("src/C1.php", r#"<?php
+class C1 extends P {}
+"#),
+            ("src/C2.php", r#"<?php
+class C2 implements I {}
+"#),
+            ("src/C3.php", r#"<?php
+class C3 { use T; }
+"#),
+            ("src/I.php", r#"<?php
+interface I {}
+"#),
+            ("src/P.php", r#"<?php
+class P {}
+"#),
+            ("src/T.php", r#"<?php
+trait T {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load C1
+load P
+Error: Class "P" not found C1.php:2
+bool(false)
+load C2
+load I
+Error: Interface "I" not found C2.php:2
+bool(false)
+load C3
+load T
+Error: Trait "T" not found C3.php:2
+bool(false)
+after
+"#);
+}
+
+/// `new`, static call, constant, `class_exists()` and an anonymous class load dependencies once.
+#[test]
+fn test_every_runtime_named_use_loads_the_dependencies_once() {
+    let out = run_files(
+        "every_runtime_named_use_loads_the_dependencies_once",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch (ltrim($c, "\\")) {
+        case 'PNew': require __DIR__ . '/src/PNew.php'; break;
+        case 'CNew': require __DIR__ . '/src/CNew.php'; break;
+        case 'PCall': require __DIR__ . '/src/PCall.php'; break;
+        case 'CCall': require __DIR__ . '/src/CCall.php'; break;
+        case 'PConst': require __DIR__ . '/src/PConst.php'; break;
+        case 'CConst': require __DIR__ . '/src/CConst.php'; break;
+        case 'PExists': require __DIR__ . '/src/PExists.php'; break;
+        case 'CExists': require __DIR__ . '/src/CExists.php'; break;
+        case 'PIsA': require __DIR__ . '/src/PIsA.php'; break;
+        case 'CIsA': require __DIR__ . '/src/CIsA.php'; break;
+        case 'PUnser': require __DIR__ . '/src/PUnser.php'; break;
+        case 'CUnser': require __DIR__ . '/src/CUnser.php'; break;
+        case 'PRefl': require __DIR__ . '/src/PRefl.php'; break;
+        case 'CRefl': require __DIR__ . '/src/CRefl.php'; break;
+        case 'AP': require __DIR__ . '/src/AP.php'; break;
+        case 'AI': require __DIR__ . '/src/AI.php'; break;
+    }
+});
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+function run(string $c, string $p): void {
+    $n = $c . 'New'; echo get_parent_class(new $n), "\n";
+    $n = $c . 'Call'; echo $n::hi(), "\n";
+    $n = $c . 'Const'; echo $n::K, "\n";
+    $n = $c . 'Exists'; var_dump(class_exists($n), class_exists($p . 'Exists', false));
+    $o = new class extends AP implements AI {};
+    echo $o->who(), " ", ($o instanceof AI) ? 1 : 0, "\n";
+    var_dump(class_exists($c . 'New', false), class_exists($p . 'New', false));
+}
+$c = $argc > 5 ? 'X' : 'C';
+$p = $argc > 5 ? 'Y' : 'P';
+run($c, $p);
+run($c, $p);
+"#),
+            ("src/AI.php", r#"<?php
+echo "file AI\n";
+interface AI {}
+"#),
+            ("src/AP.php", r#"<?php
+echo "file AP\n";
+class AP { public function who() { return "anon child of AP"; } }
+"#),
+            ("src/CCall.php", r#"<?php
+class CCall extends PCall { const K = "kCall"; public static function hi() { return "hiCall"; } }
+"#),
+            ("src/CConst.php", r#"<?php
+class CConst extends PConst { const K = "kConst"; public static function hi() { return "hiConst"; } }
+"#),
+            ("src/CExists.php", r#"<?php
+class CExists extends PExists { const K = "kExists"; public static function hi() { return "hiExists"; } }
+"#),
+            ("src/CIsA.php", r#"<?php
+class CIsA extends PIsA { const K = "kIsA"; public static function hi() { return "hiIsA"; } }
+"#),
+            ("src/CNew.php", r#"<?php
+class CNew extends PNew { const K = "kNew"; public static function hi() { return "hiNew"; } }
+"#),
+            ("src/CRefl.php", r#"<?php
+class CRefl extends PRefl { const K = "kRefl"; public static function hi() { return "hiRefl"; } }
+"#),
+            ("src/CUnser.php", r#"<?php
+class CUnser extends PUnser { const K = "kUnser"; public static function hi() { return "hiUnser"; } }
+"#),
+            ("src/PCall.php", r#"<?php
+echo "file PCall ", var_export(class_exists("CCall", false), true), "\n";
+class PCall {}
+"#),
+            ("src/PConst.php", r#"<?php
+echo "file PConst ", var_export(class_exists("CConst", false), true), "\n";
+class PConst {}
+"#),
+            ("src/PExists.php", r#"<?php
+echo "file PExists ", var_export(class_exists("CExists", false), true), "\n";
+class PExists {}
+"#),
+            ("src/PIsA.php", r#"<?php
+echo "file PIsA ", var_export(class_exists("CIsA", false), true), "\n";
+class PIsA {}
+"#),
+            ("src/PNew.php", r#"<?php
+echo "file PNew ", var_export(class_exists("CNew", false), true), "\n";
+class PNew {}
+"#),
+            ("src/PRefl.php", r#"<?php
+echo "file PRefl ", var_export(class_exists("CRefl", false), true), "\n";
+class PRefl {}
+"#),
+            ("src/PUnser.php", r#"<?php
+echo "file PUnser ", var_export(class_exists("CUnser", false), true), "\n";
+class PUnser {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load CNew
+load PNew
+file PNew false
+PNew
+load CCall
+load PCall
+file PCall false
+hiCall
+load CConst
+load PConst
+file PConst false
+kConst
+load CExists
+load PExists
+file PExists false
+bool(true)
+bool(true)
+load AP
+file AP
+load AI
+file AI
+anon child of AP 1
+bool(true)
+bool(true)
+PNew
+hiCall
+kConst
+bool(true)
+bool(true)
+anon child of AP 1
+bool(true)
+bool(true)
+"#);
+}
+
+/// A class is bound while its file compiles only if its parent is declared already.
+#[test]
+fn test_a_class_binds_early_only_when_its_parent_is_declared() {
+    let out = run_files(
+        "a_class_binds_early_only_when_its_parent_is_declared",
+        &[
+            ("load.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    switch ($c) {
+        case 'Base': require __DIR__ . '/src/Base.php'; break;
+        case 'Known': require __DIR__ . '/src/Known.php'; break;
+        case 'Child': require __DIR__ . '/src/Child.php'; break;
+    }
+});
+"#),
+            ("main.php", r#"<?php
+require __DIR__ . '/load.php';
+$c = $argc > 5 ? 'X' : 'Child';
+var_dump(class_exists($c), class_exists('Base', false));
+var_dump(class_exists($argc > 5 ? 'X' : 'Known'));
+require __DIR__ . '/src/Late.php';
+"#),
+            ("src/Base.php", r#"<?php
+echo "file Base ", var_export(class_exists("Child", false), true), "\n";
+class Base {}
+"#),
+            ("src/Child.php", r#"<?php
+class Child extends Base {}
+echo "end Child\n";
+"#),
+            ("src/Known.php", r#"<?php
+class Known {}
+"#),
+            ("src/Late.php", r#"<?php
+echo "before ", var_export(class_exists("Late", false), true), "\n";
+class Late extends Known {}
+"#),
+        ],
+    );
+    assert_eq!(out, r#"load Child
+load Base
+file Base false
+end Child
+bool(true)
+bool(true)
+load Known
+bool(true)
+before true
+"#);
+}
+
+/// A project whose `elephc.toml` lists `entries`, with two cache directories that declare the
+/// same function, return different data under the same relative path, and hold byte-identical
+/// files. The includes of computed paths sit in a dependency, as a framework's do.
+fn listed_cache_fixture(prefix: &str, entries: &str) -> PathBuf {
+    let dir = make_test_dir(prefix);
+    fs::write(dir.join("elephc.toml"), format!("[build]\ninclude = {entries}\n")).unwrap();
+    for env in ["dev", "test"] {
+        let cache = dir.join("var").join(env);
+        fs::create_dir_all(cache.join("nested")).unwrap();
+        fs::write(cache.join("routes.php"), format!("<?php\necho \"loading {env}\\n\";\nreturn ['env' => '{env}'];\n")).unwrap();
+        fs::write(
+            cache.join("helpers.php"),
+            format!("<?php\nfunction cache_env(): string {{ return '{env}'; }}\nreturn 'helpers {env}';\n"),
+        )
+        .unwrap();
+        fs::write(cache.join("Template.php"), "<?php\nclass Template { public function render(): string { return 'body'; } }\n").unwrap();
+        fs::write(cache.join("nested/where.php"), "<?php\nreturn [__DIR__, __FILE__];\n").unwrap();
+        fs::write(cache.join("routes.php.meta"), "not php").unwrap();
+    }
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function run(string $base, string $env): void {
+    var_dump(function_exists('cache_env'), class_exists('Template', false));
+    $cache = $base . '/var/' . $env;
+    var_dump(require $cache . '/routes.php');
+    var_dump(require $cache . '/helpers.php');
+    var_dump(function_exists('cache_env'), cache_env());
+    require_once $cache . '/Template.php';
+    var_dump(class_exists('Template', false), (new Template())->render());
+    var_dump(str_replace($base, 'DIR', require $cache . '/nested/where.php'));
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argv[1]);\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// `[build] include` compiles the listed directories, files and globs: each run-time include gets
+/// the unit of its own path, and nothing of a listed file is visible or runs before it.
+#[test]
+fn no_interpreter_include_list_compiles_two_cache_directories_as_php_runs_them() {
+    for (prefix, entries) in [("list_dirs", r#"["var/dev", "var/test"]"#), ("list_glob", r#"["var/*/*.php", "var/**/where.php"]"#)] {
+        let dir = listed_cache_fixture(prefix, entries);
+        compile_ok(&dir, &[]);
+        assert!(!links_interpreter(&dir), "listed files are compiled, not interpreted");
+        for env in ["dev", "test"] {
+            let ours = Command::new(dir.join("main")).arg(env).current_dir(&dir).output().unwrap();
+            let php = Command::new("php")
+                .args(["-n", "-d", "display_errors=stderr"])
+                .arg(dir.join("main.php"))
+                .arg(env)
+                .current_dir(&dir)
+                .output()
+                .expect("php must be installed to pin the reference behaviour");
+            assert_eq!(text(&ours.stdout), text(&php.stdout), "{entries} {env}: {}", text(&ours.stderr));
+        }
+    }
+}
+
+/// Two listed files declaring one class name with different contents stop the build, naming the
+/// class, both files and the entry that brought the second.
+#[test]
+fn no_interpreter_include_list_reports_a_class_declared_with_two_contents() {
+    let dir = listed_cache_fixture("list_clash", r#"["var/dev", "var/test/Template.php"]"#);
+    fs::write(dir.join("var/test/Template.php"), "<?php\nclass Template { public function render(): string { return 'other'; } }\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+    for needle in ["class Template ", "var/dev/Template.php", "var/test/Template.php", "entry `var/test/Template.php`", "entry `var/dev`"] {
+        assert!(output.contains(needle), "missing {needle:?} in:\n{output}");
+    }
+}
+
+/// An entry that names nothing usable, or a misspelled key, stops the build naming it.
+#[test]
+fn no_interpreter_include_list_rejects_unusable_entries() {
+    for (entries, needle) in [
+        (r#"["var/prod"]"#, "`var/prod` does not exist"),
+        (r#"["var/*/*.twig"]"#, "`var/*/*.twig` matches no PHP file"),
+        (r#"["var/dev/routes.php.meta"]"#, "`var/dev/routes.php.meta` is not a PHP file"),
+        (r#"["../outside.php"]"#, "`../outside.php` leaves the project directory"),
+    ] {
+        let dir = listed_cache_fixture("list_bad", entries);
+        fs::write(dir.parent().unwrap().join("outside.php"), "<?php\nreturn 1;\n").unwrap();
+        let refused = compile(&dir, &[]);
+        assert!(!refused.status.success(), "{entries}");
+        let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+        assert!(output.contains(needle), "missing {needle:?} in:\n{output}");
+    }
+    let dir = listed_cache_fixture("list_key", "[]");
+    fs::write(dir.join("elephc.toml"), "[build]\nincldue = []\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    assert!(format!("{}{}", text(&refused.stdout), text(&refused.stderr)).contains("incldue"));
+}
+
+/// An absent and an empty list leave the generated assembly byte-identical.
+#[test]
+fn no_interpreter_empty_include_list_changes_no_assembly() {
+    let dir = make_test_dir("list_empty");
+    fs::write(dir.join("main.php"), "<?php\nfunction f(int $n): int { return $n * 2; }\necho f($argc), \"\\n\";\n").unwrap();
+    let mut listings = Vec::new();
+    for manifest in [None, Some("[build]\n"), Some("[build]\ninclude = []\n")] {
+        if let Some(manifest) = manifest {
+            fs::write(dir.join("elephc.toml"), manifest).unwrap();
+        }
+        compile_ok(&dir, &["--emit-asm"]);
+        listings.push(fs::read(dir.join("main.s")).unwrap());
+    }
+    assert!(listings[0] == listings[1] && listings[0] == listings[2], "assembly differs");
+}
+
+/// `new $n` whose name is a constant an arrow function captured still calls the autoloaders.
+#[test]
+fn test_a_constant_class_name_captured_by_an_arrow_function_autoloads() {
+    let out = run_files(
+        "constant_class_name_capture",
+        &[
+            ("main.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    if ($c === "Child") require __DIR__ . "/src/Child.php";
+    if ($c === "Base") require __DIR__ . "/src/Base.php";
+});
+$n = "Child";
+$f = fn() => (new $n)->hi();
+echo $f(), "\n";
+"#),
+            ("src/Child.php", r#"<?php
+class Child extends Base { public function hi() { return "hi"; } }
+"#),
+            ("src/Base.php", r#"<?php
+class Base {}
+"#),
+        ],
+    );
+    assert_eq!(out, "load Child\nload Base\nhi\n");
+}
+
+/// The autoload fixture of the startup tests: a project class (compiled as a root) extends the
+/// library parent, and names the library child only inside a method. The child is referenced,
+/// the parent is compiled with the project class, and no loader is registered at startup.
+const EAGER_CHILD_FILES: &[(&str, &str)] = &[
+    ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/","Lib\\":"vendor/lib/"}}}"#),
+    ("autoload.php", r#"<?php
+spl_autoload_register(function (string $c): void {
+    echo "<$c>";
+    [$root, $name] = explode('\\', $c);
+    require __DIR__ . ($root === 'App' ? '/src/' : '/vendor/lib/') . $name . '.php';
+});
+"#),
+    ("vendor/lib/Stub.php", "<?php\nnamespace Lib;\nclass Stub { }\n"),
+    ("vendor/lib/Link.php", "<?php\nnamespace Lib;\nclass Link extends Stub { public function hi(): string { return 'link'; } }\n"),
+    ("src/Uses.php", "<?php\nnamespace App;\nclass Uses extends \\Lib\\Stub { public function make(): object { return new \\Lib\\Link(); } }\n"),
+];
+
+/// A class declared at startup has its parent declared first, never asked of a loader: none is
+/// registered yet, and the program died with `Class "Lib\Stub" not found` before its first line.
+#[test]
+fn test_a_startup_declared_child_does_not_ask_loaders_for_its_parent() {
+    let mut files = EAGER_CHILD_FILES.to_vec();
+    files.push(("main.php", "<?php\necho \"start\\n\";\nrequire __DIR__ . '/autoload.php';\necho \"done\\n\";\n"));
+    let out = run_files("a_startup_declared_child_does_not_ask_loaders", &files);
+    assert_eq!(out, "start\ndone\n");
+}
+
+/// A preload that compiles a child before its parent declares both, without any loader.
+#[test]
+fn test_a_preload_declares_a_child_compiled_before_its_parent() {
+    let dir = make_test_dir("a_preload_declares_a_child_compiled_before_its_parent");
+    let preload_script = "<?php\nopcache_compile_file(__DIR__ . '/vendor/lib/Link.php');\nopcache_compile_file(__DIR__ . '/vendor/lib/Stub.php');\n";
+    let main = r#"<?php
+echo "start\n";
+var_dump(class_exists('Lib\\Link', false), class_exists('Lib\\Stub', false));
+require __DIR__ . '/autoload.php';
+echo (new Lib\Link())->hi(), "\n";
+"#;
+    for (path, body) in EAGER_CHILD_FILES.iter().copied().chain([("pre.php", preload_script), ("main.php", main)]) {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    let preload = format!("opcache.preload={}", dir.join("pre.php").display());
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert_eq!(text(&run(&dir).stdout), "start\nbool(true)\nbool(true)\nlink\n");
 }

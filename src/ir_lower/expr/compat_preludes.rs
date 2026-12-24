@@ -354,22 +354,28 @@ pub(super) fn lower_backend_gap_builtin_shape(
     // pass through as they are: the helpers' parameters carry php's names, which is why this
     // runs before the named-argument bail-out below.
     if (builtin == "preg_replace" || builtin == "preg_replace_callback")
-        && !args.iter().any(is_spread_arg)
         && expr.span.line != 0
-        && ctx
-            .builtin_call_types
-            .get(&(ctx.loop_storage_scope.clone(), expr.span))
-            .is_some_and(|checked| *checked == PhpType::Mixed)
+        && (args.iter().any(is_spread_arg)
+            || ctx
+                .builtin_call_types
+                .get(&(ctx.loop_storage_scope.clone(), expr.span))
+                .is_some_and(|checked| *checked == PhpType::Mixed))
     {
-        let helper = if builtin == "preg_replace" {
-            crate::preg_array_prelude::PREG_REPLACE_FULL_NAME
-        } else {
-            crate::preg_array_prelude::PREG_REPLACE_CALLBACK_FULL_NAME
+        let spread = args.iter().any(is_spread_arg);
+        let helper = match (builtin.as_str(), spread) {
+            ("preg_replace", false) => crate::preg_array_prelude::PREG_REPLACE_FULL_NAME,
+            ("preg_replace", true) => crate::preg_array_prelude::PREG_REPLACE_SPREAD_NAME,
+            (_, false) => crate::preg_array_prelude::PREG_REPLACE_CALLBACK_FULL_NAME,
+            (_, true) => crate::preg_array_prelude::PREG_REPLACE_CALLBACK_SPREAD_NAME,
         };
+        let mut call_args = args.to_vec();
+        if ctx.php_strict_types {
+            call_args.push(strict_argument(expr.span));
+        }
         return Some(lower_function_call(
             ctx,
             &crate::names::Name::unqualified(helper),
-            args,
+            &call_args,
             expr,
         ));
     }
@@ -421,23 +427,16 @@ pub(super) fn lower_backend_gap_builtin_shape(
             expr,
         ));
     }
-    // A NAMED `str_replace()` / `str_ireplace()` argument: the native helper takes three operands
-    // and the by-reference `$count` default would fill a fourth, so the prelude helper (whose
-    // parameters carry php's names, `$count` optional) binds the call by name.
-    if matches!(builtin.as_str(), "str_replace" | "str_ireplace")
-        && crate::types::call_args::has_named_args(args)
-        && !args.iter().any(is_spread_arg)
-    {
-        return Some(lower_function_call(
-            ctx,
-            &crate::names::Name::unqualified(if builtin == "str_ireplace" {
-                crate::str_replace_count_prelude::STR_IREPLACE_COUNT_NAME
-            } else {
-                crate::str_replace_count_prelude::STR_REPLACE_COUNT_NAME
-            }),
-            args,
-            expr,
-        ));
+    // `str_replace()` / `str_ireplace()` / `substr_replace()` over an operand whose shape is only
+    // known at run time, or with `$count`, named or spread arguments: see
+    // `crate::array_string_builtin_prelude`.
+    if let Some(value) = lower_gradual_array_string_builtin(ctx, &builtin, args, expr) {
+        return Some(value);
+    }
+    // A shape or flag argument known only at run time: see
+    // `crate::runtime_value_builtin_prelude`.
+    if let Some(value) = lower_runtime_value_builtin(ctx, &builtin, args, expr) {
+        return Some(value);
     }
     // `var_dump(...$list)`: the native lowering dumps one operand per source argument, so the
     // unpacked list would be dumped as one array. The helper dumps every packed argument.
@@ -1217,32 +1216,6 @@ pub(super) fn lower_backend_gap_builtin_shape(
             expr,
         ));
     }
-    // `str_replace()` over a gradual search or replace: see `crate::str_replace_count_prelude`.
-    if matches!(builtin.as_str(), "str_replace" | "str_ireplace")
-        && args.len() == 3
-        && !crate::types::call_args::has_named_args(args)
-        && !args.iter().any(is_spread_arg)
-        && args[..2].iter().any(|arg| {
-            match materialized_expr_type_for_merge(ctx, arg).codegen_repr() {
-                PhpType::Mixed | PhpType::Union(_) | PhpType::AssocArray { .. } => true,
-                PhpType::Array(element) => element.codegen_repr() != PhpType::Str,
-                _ => false,
-            }
-        })
-    {
-        return Some(lower_function_call(
-            ctx,
-            &crate::names::Name::unqualified(
-                if builtin == "str_ireplace" {
-                    crate::str_replace_count_prelude::STR_IREPLACE_COUNT_NAME
-                } else {
-                    crate::str_replace_count_prelude::STR_REPLACE_COUNT_NAME
-                },
-            ),
-            args,
-            expr,
-        ));
-    }
     // `fputcsv()` with a field list the native writer cannot render -- anything but an array of
     // strings: ints, floats, bools and null fields, or a gradual array -- takes the same prelude
     // as the long forms, which converts each field as php does.
@@ -1412,8 +1385,8 @@ pub(super) fn lower_backend_gap_builtin_shape(
 /// The prelude helper a direct call of `builtin` with `argc` arguments is routed to by arity.
 fn backend_gap_arity_helper(builtin: &str, argc: usize) -> Option<&'static str> {
     Some(match (builtin, argc) {
-        ("str_replace", 4) => crate::str_replace_count_prelude::STR_REPLACE_COUNT_NAME,
-        ("str_ireplace", 4) => crate::str_replace_count_prelude::STR_IREPLACE_COUNT_NAME,
+        ("str_replace", 4) => crate::array_string_builtin_prelude::STR_REPLACE_COUNT_NAME,
+        ("str_ireplace", 4) => crate::array_string_builtin_prelude::STR_IREPLACE_COUNT_NAME,
         ("exec", 1..=3) => crate::exec_prelude::EXEC_FULL_NAME,
         ("passthru", 2) => crate::exec_prelude::PASSTHRU_FULL_NAME,
         ("fputcsv", 5..=6) => crate::csv_prelude::FPUTCSV_FULL_NAME,
@@ -1988,4 +1961,187 @@ fn rereadable_class_name(name: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Routes `str_replace()`, `str_ireplace()` and `substr_replace()` to the run-time dispatching
+/// prelude when an `array|string` (or `array|int`) operand is not of a shape the native helper
+/// reads, when `$count` is passed, or when arguments are named or spread. The caller's
+/// `strict_types` travels as the named `strict` argument.
+pub(super) fn lower_gradual_array_string_builtin(
+    ctx: &mut LoweringContext<'_, '_>,
+    builtin: &str,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    use crate::array_string_builtin_prelude as prelude;
+    let (plain, counting) = match builtin {
+        "str_replace" => (prelude::STR_REPLACE_GRADUAL_NAME, prelude::STR_REPLACE_COUNT_NAME),
+        "str_ireplace" => (prelude::STR_IREPLACE_GRADUAL_NAME, prelude::STR_IREPLACE_COUNT_NAME),
+        "substr_replace" => (
+            prelude::SUBSTR_REPLACE_GRADUAL_NAME,
+            prelude::SUBSTR_REPLACE_GRADUAL_NAME,
+        ),
+        _ => return None,
+    };
+    if !ctx.functions.contains_key(&php_symbol_key(plain)) {
+        return None;
+    }
+    let spread = args.iter().any(is_spread_arg);
+    // A by-reference `$count` cannot be spread, so a spread call takes the plain helper.
+    let counts = builtin != "substr_replace"
+        && ((args.len() == 4 && !spread)
+            || args.iter().any(|arg| {
+                matches!(&arg.kind, ExprKind::NamedArg { name, .. } if name == "count")
+            }));
+    if !counts && !spread && !crate::types::call_args::has_named_args(args) {
+        let types: Vec<PhpType> = args
+            .iter()
+            .map(|arg| materialized_expr_type_for_merge(ctx, arg).codegen_repr())
+            .collect();
+        let gradual = |ty: &PhpType| {
+            matches!(ty, PhpType::Mixed | PhpType::Union(_) | PhpType::AssocArray { .. })
+        };
+        let needs_dispatch = if builtin == "substr_replace" {
+            types.iter().any(|ty| gradual(ty) || matches!(ty, PhpType::Array(_)))
+        } else {
+            // The native array-subject form reads only a string-array search AND replacement.
+            let string_list = |ty: &PhpType| {
+                matches!(ty, PhpType::Array(element) if element.codegen_repr() == PhpType::Str)
+            };
+            let narrow_subject = matches!(types.get(2), Some(PhpType::Array(_)))
+                && !(string_list(&types[0]) && string_list(&types[1]));
+            narrow_subject || types.iter().enumerate().any(|(index, ty)| match ty {
+                PhpType::Array(element) => match element.codegen_repr() {
+                    PhpType::Str => index == 1 && !matches!(types[0], PhpType::Array(_)),
+                    PhpType::Mixed => index != 2,
+                    _ => true,
+                },
+                other => gradual(other),
+            })
+        };
+        if !needs_dispatch {
+            return None;
+        }
+    }
+    let mut call_args = args.to_vec();
+    if ctx.php_strict_types {
+        call_args.push(strict_argument(expr.span));
+    }
+    Some(lower_function_call(
+        ctx,
+        &crate::names::Name::unqualified(if counts { counting } else { plain }),
+        &call_args,
+        expr,
+    ))
+}
+
+/// Routes a builtin whose lowering picks a shape from an argument VALUE to its run-time helper
+/// when that argument is not one the native lowering reads.
+pub(super) fn lower_runtime_value_builtin(
+    ctx: &mut LoweringContext<'_, '_>,
+    builtin: &str,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    let helper = runtime_value_helper(ctx, builtin, args)?;
+    let mut call_args = args.to_vec();
+    if ctx.php_strict_types {
+        call_args.push(strict_argument(expr.span));
+    }
+    Some(lower_function_call(ctx, &crate::names::Name::unqualified(helper), &call_args, expr))
+}
+
+/// The helper a call of `builtin` with `args` is routed to, when this call takes one. The
+/// helper binds the run-time value itself, so no diagnostic is emitted ahead of such a call.
+pub(super) fn runtime_value_helper(
+    ctx: &LoweringContext<'_, '_>,
+    builtin: &str,
+    args: &[Expr],
+) -> Option<&'static str> {
+    let helper = crate::runtime_value_builtin_prelude::helper_name(builtin)?;
+    if !ctx.functions.contains_key(&php_symbol_key(helper)) || ctx.builder.function().name == helper {
+        return None;
+    }
+    let argument = |position: usize, name: &str| {
+        args.iter()
+            .find_map(|arg| match &arg.kind {
+                ExprKind::NamedArg { name: given, value } if given == name => Some(value.as_ref()),
+                _ => None,
+            })
+            .or_else(|| {
+                args.get(position).filter(|arg| {
+                    !matches!(arg.kind, ExprKind::NamedArg { .. }) && !is_spread_arg(arg)
+                })
+            })
+    };
+    /// Whether the backend can read `expr` as a compile-time flag or selector.
+    fn is_literal(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::BoolLiteral(_) | ExprKind::IntLiteral(_) => true,
+            ExprKind::Assignment { value, .. } => is_literal(value),
+            _ => false,
+        }
+    }
+    let type_of = |expr: &Expr| materialized_expr_type_for_merge(ctx, expr).codegen_repr();
+    let spread = args.iter().any(is_spread_arg);
+    let at_run_time = match builtin {
+        "str_word_count" => spread || argument(1, "format").is_some_and(|a| !is_literal(a)),
+        "count_chars" => spread || argument(1, "mode").is_some_and(|a| !is_literal(a)),
+        // A name the program does not declare takes php's warning in the helper. A program that
+        // loads code at run time keeps the native path: only the caller can reach the classes
+        // the loaded code declares.
+        "class_implements" | "class_parents" | "class_uses" => {
+            spread
+                || argument(1, "autoload").is_some_and(|a| !is_literal(a))
+                || !ctx.program_loads_code_at_run_time()
+                    && argument(0, "object_or_class").is_some_and(|a| match &a.kind {
+                    ExprKind::StringLiteral(name) => !declares_class_like(ctx, name),
+                    _ => !matches!(type_of(a), PhpType::Object(_)),
+                })
+        }
+        // An indexed or boxed source already has both arms on the native path.
+        "array_chunk" => {
+            argument(2, "preserve_keys").is_some_and(|a| !is_literal(a))
+                && argument(0, "array")
+                    .is_some_and(|a| matches!(type_of(a), PhpType::AssocArray { .. }))
+        }
+        "array_slice" => {
+            argument(3, "preserve_keys").is_some_and(|a| !is_literal(a))
+                && argument(0, "array").is_some_and(|a| !matches!(type_of(a), PhpType::Array(_)))
+        }
+        "extension_loaded" => {
+            argument(0, "extension").is_some_and(|a| type_of(a) != PhpType::Str)
+        }
+        "phpversion" => argument(0, "extension").is_some_and(|a| type_of(a) != PhpType::Str),
+        "get_loaded_extensions" => argument(0, "zend_extensions").is_some_and(|a| {
+            !matches!(type_of(a), PhpType::Bool | PhpType::False | PhpType::Int)
+        }),
+        "function_exists" => argument(0, "function").is_some_and(|a| type_of(a) != PhpType::Str),
+        "spl_autoload_extensions" => argument(0, "file_extensions").is_some_and(|a| {
+            !matches!(a.kind, ExprKind::Null) && type_of(a) != PhpType::Str
+        }),
+        _ => false,
+    };
+    at_run_time.then_some(helper)
+}
+
+/// Whether the program declares a class, interface, enum or trait named `name`.
+fn declares_class_like(ctx: &LoweringContext<'_, '_>, name: &str) -> bool {
+    let key = php_symbol_key(name.trim_start_matches('\\'));
+    let same = |declared: &String| php_symbol_key(declared.trim_start_matches('\\')) == key;
+    ctx.classes.keys().any(same)
+        || ctx.interfaces.keys().any(same)
+        || ctx.enums.keys().any(same)
+        || ctx.declared_trait_names.iter().any(same)
+}
+
+/// The `strict: true` argument a strict caller hands the replacement preludes.
+pub(super) fn strict_argument(span: Span) -> Expr {
+    Expr::new(
+        ExprKind::NamedArg {
+            name: "strict".to_string(),
+            value: Box::new(Expr::new(ExprKind::BoolLiteral(true), span)),
+        },
+        span,
+    )
 }

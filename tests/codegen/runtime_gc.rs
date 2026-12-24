@@ -20,6 +20,8 @@ mod mixed_inc_dec_in_place;
 mod case_transform_owners;
 #[path = "runtime_gc/borrowed_numeric.rs"]
 mod borrowed_numeric;
+#[path = "runtime_gc/builtin_null_split_results.rs"]
+mod builtin_null_split_results;
 mod implicit_dispatch_receiver;
 mod property_write_receiver_lease;
 #[path = "runtime_gc/print_r_capture.rs"]
@@ -381,6 +383,8 @@ mod settype_foreach;
 mod static_object_exports;
 #[path = "runtime_gc/gmp_exception_operands.rs"]
 mod gmp_exception_operands;
+#[path = "runtime_gc/nullable_builtin_scalar_owners.rs"]
+mod nullable_builtin_scalar_owners;
 
 mod eval_reference_escape;
 mod leaf_unset_collection;

@@ -39,6 +39,7 @@ mod codegen {
     mod destructor_unwind_calls;
     mod reference_property_payload;
     mod references;
+    mod by_ref_param_storage;
     mod php_accepts_former_checker_refusals;
     mod runtime_gc;
     mod runtime_reachability;

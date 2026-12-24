@@ -2400,10 +2400,14 @@ pub(super) fn strptime() -> Vec<Stmt> {
 
 /// Reproduces `SUNFUNC_SRC`.
 pub(super) fn sunfunc() -> Vec<Stmt> {
+    let or_default = |param: &str, default: Expr| {
+        e_ternary(e_binop(e_var(param), BinOp::StrictEq, e_null()), default, e_var(param))
+    };
     vec![
-        s_assign("lat", e_ternary(e_binop(e_var("latitude"), BinOp::LtEq, e_neg(e_float(999.0))), e_float(31.7667), e_var("latitude"))),
-        s_assign("lon", e_ternary(e_binop(e_var("longitude"), BinOp::LtEq, e_neg(e_float(999.0))), e_float(35.2333), e_var("longitude"))),
-        s_assign("zen", e_ternary(e_binop(e_var("zenith"), BinOp::LtEq, e_neg(e_float(999.0))), e_binop(e_float(90.0), BinOp::Add, e_binop(e_float(50.0), BinOp::Div, e_float(60.0))), e_var("zenith"))),
+        s_assign("lat", or_default("latitude", e_float(31.7667))),
+        s_assign("lon", or_default("longitude", e_float(35.2333))),
+        s_assign("zen", or_default("zenith", e_binop(e_float(90.0), BinOp::Add, e_binop(e_float(50.0), BinOp::Div, e_float(60.0))))),
+        s_assign("off", or_default("utcOffset", e_binop(e_call("date", vec![e_str("Z"), e_var("timestamp")]), BinOp::Div, e_int(3600)))),
         s_assign("y", e_call("intval", vec![e_call("gmdate", vec![e_str("Y"), e_var("timestamp")])])),
         s_assign("mo", e_call("intval", vec![e_call("gmdate", vec![e_str("n"), e_var("timestamp")])])),
         s_assign("dy", e_call("intval", vec![e_call("gmdate", vec![e_str("j"), e_var("timestamp")])])),
@@ -2436,11 +2440,11 @@ pub(super) fn sunfunc() -> Vec<Stmt> {
         s_if(
             e_binop(e_var("which"), BinOp::Eq, e_int(0)),
             vec![
-                s_assign("N", e_binop(e_index(e_var("r"), e_str("hr")), BinOp::Add, e_var("utcOffset"))),
+                s_assign("N", e_binop(e_index(e_var("r"), e_str("hr")), BinOp::Add, e_var("off"))),
             ],
             vec![],
             Some(vec![
-            s_assign("N", e_binop(e_index(e_var("r"), e_str("hs")), BinOp::Add, e_var("utcOffset"))),
+            s_assign("N", e_binop(e_index(e_var("r"), e_str("hs")), BinOp::Add, e_var("off"))),
         ]),
         ),
         s_if(

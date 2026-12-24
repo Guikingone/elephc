@@ -65,6 +65,9 @@ fn emit_error_reporting_aarch64(module: &Module, emitter: &mut Emitter) {
     emitter.instruction(&format!("cbz x1, {done}"));                            // a zero replace flag makes this a read-only query
     crate::codegen_support::runtime::replace_reporting_mask(emitter, "x0", done);
     emitter.label(done);
+    crate::codegen_support::runtime::emit_silenced_reporting_mask(
+        emitter, "x10", "__elephc_eval_error_reporting_audible",
+    );
     emitter.instruction("mov x0, x10");                                         // return the reporting mask that was active on entry
     emitter.instruction("ret");                                                 // return to the magician runtime adapter
 }
@@ -78,6 +81,9 @@ fn emit_error_reporting_x86_64(module: &Module, emitter: &mut Emitter) {
     emitter.instruction(&format!("jz {done}"));                                 // preserve the global mask for query calls
     crate::codegen_support::runtime::replace_reporting_mask(emitter, "rdi", done);
     emitter.label(done);
+    crate::codegen_support::runtime::emit_silenced_reporting_mask(
+        emitter, "rax", "__elephc_eval_error_reporting_audible_x",
+    );
     emitter.instruction("ret");                                                 // return the prior reporting mask in rax
 }
 

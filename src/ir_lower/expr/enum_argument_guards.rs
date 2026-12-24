@@ -494,14 +494,6 @@ pub(crate) fn guard_strict_string_operands(
             "{}(): Argument #{} (${}) must be of type {expected}, ",
             def.name, index + 1, param.name,
         );
-        if takes_array {
-            // php takes an array here, but only a statically typed one has a lowering: refuse a
-            // boxed array rather than search the word "Array".
-            let not_array = |checked: &Expr| Some(Expr::new(
-                ExprKind::Not(Box::new(predicate("is_array", checked, span))), span,
-            ));
-            guard_value(ctx, value, not_array, prefix("string"), " given", span);
-        }
         // Not `accepts_type(Str)`, which is the coercive rule and takes every scalar.
         let takes_null = string_parameter_takes_null(def.name, index);
         let accepts = |checked: &Expr| {
@@ -512,6 +504,11 @@ pub(crate) fn guard_strict_string_operands(
                 predicate("is_string", checked, span),
                 predicate("is_resource", checked, span),
             );
+            let string = if takes_array {
+                either(string, predicate("is_array", checked, span))
+            } else {
+                string
+            };
             Some(if takes_null { either(string, predicate("is_null", checked, span)) } else { string })
         };
         let expected = if takes_array {

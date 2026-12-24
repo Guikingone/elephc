@@ -736,7 +736,10 @@ pub(super) fn reject_array_at_string_param(
     args: &[Expr],
     arg_types: &[PhpType],
 ) -> Option<(Span, String)> {
-    if name.eq_ignore_ascii_case("str_replace") || name.eq_ignore_ascii_case("str_ireplace") {
+    if ["str_replace", "str_ireplace", "substr_replace"]
+        .iter()
+        .any(|replacer| name.eq_ignore_ascii_case(replacer))
+    {
         return None;
     }
     let fixed = if variadic { params.len().saturating_sub(1) } else { params.len() };

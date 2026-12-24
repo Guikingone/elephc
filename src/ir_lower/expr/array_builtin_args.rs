@@ -220,6 +220,9 @@ fn emit_string_arg_guard(
     let null_block = ctx.builder.create_named_block("string.arg.null", Vec::new());
     let typed_block = ctx.builder.create_named_block("string.arg.typed", Vec::new());
     let array_block = ctx.builder.create_named_block("string.arg.array", Vec::new());
+    // php declares these parameters `array|string`: an array is a value, not a `TypeError`.
+    let takes_array = super::string_parameter_takes_array(function);
+    let declared = if takes_array { "array|string" } else { "string" };
     let accepted = ctx.builder.create_named_block("string.arg.accepted", Vec::new());
     ctx.builder.terminate(Terminator::CondBr {
         cond: is_null.value, then_target: null_block, then_args: Vec::new(),
@@ -229,7 +232,7 @@ fn emit_string_arg_guard(
     ctx.builder.position_at_end(null_block);
     ctx.restore_initialized_slots(initialized.clone());
     let message = format!(
-        "Deprecated: {}(): Passing null to parameter #{} (${}) of type string is deprecated\n",
+        "Deprecated: {}(): Passing null to parameter #{} (${}) of type {declared} is deprecated\n",
         function, index + 1, parameter,
     );
     let data = ctx.intern_string(&message);
@@ -239,6 +242,15 @@ fn emit_string_arg_guard(
     ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
     ctx.builder.position_at_end(typed_block);
     ctx.restore_initialized_slots(initialized.clone());
+    if takes_array {
+        release_inspected_string_arg(ctx, value, span);
+        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+        ctx.builder.position_at_end(array_block);
+        ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+        ctx.builder.position_at_end(accepted);
+        ctx.restore_initialized_slots(initialized);
+        return;
+    }
     let is_array = ctx.emit_value(Op::TypePredicate, vec![value.value],
         Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::Array)), PhpType::Bool,
         Op::TypePredicate.default_effects(), Some(span));
@@ -360,6 +372,18 @@ pub(super) fn guard_mixed_string_builtin_args(
     args: &[Expr],
     span: Span,
 ) {
+    // These bind their operands, null and type refusals included, inside their prelude.
+    let helper = match php_symbol_key(name.trim_start_matches('\\')).as_str() {
+        "str_replace" | "str_ireplace" | "substr_replace" => {
+            Some(crate::array_string_builtin_prelude::STR_REPLACE_GRADUAL_NAME)
+        }
+        "preg_replace" => Some(crate::preg_array_prelude::PREG_REPLACE_FULL_NAME),
+        "preg_replace_callback" => Some(crate::preg_array_prelude::PREG_REPLACE_CALLBACK_FULL_NAME),
+        _ => None,
+    };
+    if helper.is_some_and(|helper| ctx.functions.contains_key(&php_symbol_key(helper))) {
+        return;
+    }
     // A strict file judges the lowered operands instead (`guard_strict_string_operands`).
     if ctx.php_strict_types
         || span.line == 0
@@ -786,6 +810,8 @@ pub(super) fn lower_builtin_call_args(
     let normalized =
         declared_callable_callbacks_as_descriptors(ctx, sig, args, &callback_positions);
     let args = normalized.as_deref().unwrap_or(args);
+    let nullable_scalars = super::nullable_builtin_scalars::keep_runtime_nulls(ctx, name, sig, args);
+    let sig = nullable_scalars.as_ref().or(sig);
     let operands = lower_strict_string_args(ctx, name, sig, args).unwrap_or_else(|| {
         borrowed_string_args::try_lower(ctx, name, sig, args)
             .unwrap_or_else(|| lower_planned_builtin_call_args(ctx, name, sig, args))

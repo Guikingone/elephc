@@ -583,6 +583,17 @@ impl Checker {
             env,
             param_hints,
         )?;
+        // A reference has no type: a capture the body stores through, bound to nothing or `null`
+        // out there, is boxed from the start. Typed by its first store instead, a second one of
+        // another kind was refused (symfony/cache `RedisTrait`: a string or an array into
+        // `use (&$auth)`).
+        for capture in capture_refs {
+            if crate::ir_lower::body_writes_local(body, capture)
+                && matches!(closure_sig.env.get(capture), None | Some(PhpType::Void))
+            {
+                closure_sig.env.insert(capture.clone(), PhpType::Mixed);
+            }
+        }
         let mut closure_ref_params: Vec<String> = params
             .iter()
             .filter(|(_, _, _, is_ref)| *is_ref)

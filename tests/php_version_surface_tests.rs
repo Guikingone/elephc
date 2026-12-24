@@ -502,13 +502,13 @@ var_dump(phpversion($unknown));
     assert_eq!(out, "known-ok\nunknown-ok\ncase-ok\nbool(false)\n");
 }
 
-/// A non-string `phpversion()` argument and a wrong arity are rejected at compile time.
+/// A wrong `phpversion()` arity is rejected at compile time.
 ///
-/// Reference PHP raises `TypeError` / `ArgumentCountError` at runtime; elephc rejects both
+/// Reference PHP raises `ArgumentCountError` at runtime; elephc rejects it
 /// statically, which is strictly earlier. stderr is filtered to elephc's own diagnostics so the
 /// host linker cannot influence the assertion.
 #[test]
-fn phpversion_rejects_bad_arguments_at_compile_time() {
+fn phpversion_rejects_a_wrong_arity_at_compile_time() {
     let dir = make_test_dir("elephc_pv_bad");
     let too_many = compile_raw(&dir, "<?php phpversion(\"a\", \"b\");", "too_many", &[]);
     assert!(!too_many.status.success());
@@ -517,15 +517,6 @@ fn phpversion_rejects_bad_arguments_at_compile_time() {
             .contains("phpversion() takes 0 or 1 arguments"),
         "unexpected diagnostics: {}",
         String::from_utf8_lossy(&too_many.stderr),
-    );
-
-    let wrong_type = compile_raw(&dir, "<?php phpversion(1);", "wrong_type", &[]);
-    assert!(!wrong_type.status.success());
-    assert!(
-        elephc_diagnostics(&String::from_utf8_lossy(&wrong_type.stderr))
-            .contains("phpversion() extension argument must be string"),
-        "unexpected diagnostics: {}",
-        String::from_utf8_lossy(&wrong_type.stderr),
     );
 }
 

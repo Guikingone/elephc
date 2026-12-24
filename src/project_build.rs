@@ -14,6 +14,8 @@
 //!   listing nothing silently dropped. `web`, `apm` and `monitoring` have tables or flags of
 //!   their own and are refused here with a pointer to them.
 //! - Adding a name only ever adds a capability: the command line cannot remove one.
+//! - `[build] include` lists PHP files, directories or globs to compile as include units
+//!   (`crate::build_include`).
 //! - The `[web]` table carries `handler = "Class::method"`, the manifest spelling of
 //!   `--web-handler`: the method an application worker (`--web-lifecycle=application`) replays
 //!   per request. The command line wins; a build that is not an application worker ignores it.
@@ -30,6 +32,8 @@ struct BuildTable {
     with: Option<Vec<String>>,
     /// Directory (relative to the manifest) every compile-time include must stay under.
     confine_includes: Option<String>,
+    /// PHP files, directories or globs (relative to the manifest) compiled as include units.
+    include: Option<Vec<String>>,
 }
 
 /// `[web]`: how a `--web` build serves requests.
@@ -66,6 +70,16 @@ pub(crate) fn parse_confine_includes(text: &str, manifest_dir: &Path) -> Result<
         Some(root) if root.is_empty() => Err("[build] confine_includes: the root directory cannot be empty".to_string()),
         Some(root) => Ok(Some(manifest_dir.join(root))),
     }
+}
+
+/// Parses `[build] include` of one manifest's text: the entries as written.
+pub(crate) fn parse_include(text: &str) -> Result<Vec<String>, String> {
+    let document: toml::Table = toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
+    let Some(value) = document.get("build") else {
+        return Ok(Vec::new());
+    };
+    let table: BuildTable = value.clone().try_into().map_err(|error| format!("[build]: {error}"))?;
+    Ok(table.include.unwrap_or_default())
 }
 
 /// Parses the `[build]` table of one manifest's text into validated capability names.
@@ -137,6 +151,12 @@ pub(crate) fn apply_to_build(config: &mut crate::cli::CliConfig) -> Result<(), S
                 parse_confine_includes(&text, directory).map_err(|message| format!("{}: {message}", manifest.display()))?;
         }
     }
+    if let Some((manifest, text)) = project_manifest(Path::new(&config.filename))? {
+        let directory = manifest.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let describe = |message: String| format!("{}: {message}", manifest.display());
+        let entries = parse_include(&text).map_err(describe)?;
+        config.build_include = crate::build_include::resolve_entries(&entries, directory).map_err(describe)?;
+    }
     if config.web && config.web_application && config.web_handler.is_none() {
         if let Some((manifest, text)) = project_manifest(Path::new(&config.filename))? {
             config.web_handler = parse_web_handler(&text).map_err(|message| format!("{}: {message}", manifest.display()))?;
@@ -147,7 +167,7 @@ pub(crate) fn apply_to_build(config: &mut crate::cli::CliConfig) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, parse_confine_includes, parse_web_handler};
+    use super::{parse, parse_confine_includes, parse_include, parse_web_handler};
 
     /// `[build] confine_includes` resolves against the manifest directory and rejects an empty value.
     #[test]
@@ -158,6 +178,14 @@ mod tests {
         assert_eq!(parse_confine_includes("[ini]\nx = 1\n", dir).unwrap(), None);
         assert!(parse_confine_includes("[build]\nconfine_includes = \"\"\n", dir).is_err());
         assert!(parse("[build]\nconfine_includes = \"src\"\n").unwrap().is_empty());
+    }
+
+    /// `[build] include` keeps its entries as written and is empty when absent.
+    #[test]
+    fn include_entries_are_read_from_the_build_table() {
+        assert_eq!(parse_include("[build]\ninclude = [\"var/a\", \"var/b\"]\n").unwrap(), ["var/a", "var/b"]);
+        assert!(parse_include("[build]\nwith = []\n").unwrap().is_empty());
+        assert!(parse_include("[build]\ninclude = \"var/a\"\n").is_err());
     }
 
     /// `[web] handler` validates like `--web-handler` and is optional.

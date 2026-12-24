@@ -108,8 +108,15 @@ pub mod member {
     pub const TYPE: usize = 4;
     /// Address of the value node of a constant, an enum case or a property default (0: none).
     pub const VALUE: usize = 5;
-    /// Reserved doc-comment pool; function rows reuse this slot for their source filename.
+    /// Pool of one: a constant's or property's doc comment (0: none). Method and function rows
+    /// keep their source filename here and their doc comment in [`METHOD_DOC`] or
+    /// [`FUNCTION_DOC`].
     pub const DOC: usize = 6;
+    /// Pool of one: a method row's doc comment (0: none); method rows carry no value node, so the
+    /// word is free there.
+    pub const METHOD_DOC: usize = 5;
+    /// Pool of one: a function row's doc comment (0: none); function rows have no prototype.
+    pub const FUNCTION_DOC: usize = 13;
     /// Code address filling the slots that are not plain data (0: nothing to fill).
     pub const EXTRAS: usize = 7;
     /// Pool of one: the `__toString()` text.
@@ -149,7 +156,7 @@ pub mod member_flag {
     pub const PROMOTED: i64 = 128;
     pub const VIRTUAL: i64 = 256;
     pub const ENUM_CASE: i64 = 512;
-    // Bit 10 is reserved; member rows do not currently encode doc-comment presence.
+    // Bit 10 is reserved; a member's doc-comment pool word is zero when it has none.
     pub const HAS_DEFAULT: i64 = 2048;
     pub const HAS_HOOKS: i64 = 4096;
     pub const DEPRECATED: i64 = 8192;

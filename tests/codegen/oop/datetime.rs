@@ -4297,6 +4297,29 @@ echo $i->format("U.u"), "\n";
     );
 }
 
+/// Verifies `date_sunrise()`/`date_sunset()` with a null latitude, longitude, zenith or offset,
+/// literal or boxed: the ini defaults and the zone offset apply. Output matches `php -n`.
+#[test]
+fn test_date_sunrise_sunset_null_arguments() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED); date_default_timezone_set("UTC");
+function v(int $i): mixed { $a = [null, 31.7667, 35.2333, 90.833, 1.0, "4", 2.0]; return $a[$i]; }
+function t($ts, mixed $a, mixed $b, mixed $c, mixed $d) { echo date_sunrise($ts, 1, $a, $b, $c, $d), " ", date_sunset($ts, 1, $a, $b, $c, $d), "\n"; }
+$n = $argc - 1;
+t(1000000000, v($n+1), v($n+2), v($n+3), v($n+4));
+t(1000000000, v($n+6), v($n+5), v($n+3), v($n));
+t(1000000000, v($n), v($n+5), v($n+3), v($n+4));
+t(1000000000, v($n+6), v($n), v($n), v($n));
+echo date_sunrise(1000000000, 1, null, null, null, null), " ", date_sunrise(1000000000, 1, 31.7667, null), "\n";
+date_default_timezone_set("Asia/Kolkata");
+echo date_sunrise(1000000000), " ", date_sunrise(1000000000, 1, null, null, null, null), " ", date_sunrise(1000000000, 1, null, null, null, 0), " ", date_sunset(1000000000, 1, null, null, null, null), " ", date_sunrise(1000000000, 1, 31.7667, null), "\n";
+t(1000000000, v($n), v($n), v($n), v($n));
+"#,
+    );
+    assert_eq!(out, "04:18 16:54\n05:36 17:46\n06:23 18:59\n03:31 15:41\n03:18 03:18\n08:48 08:48 03:18 21:24 08:48\n08:48 21:24\n");
+}
+
 /// `serialize()`, `unserialize()`, `__set_state()`, `var_export()`, `var_dump()`, `clone` and
 /// `json_encode()` of a `DateTimeZone` and of a subclass, for the three `timezone_type`s: a zone
 /// unserialized as UTC with no property. Expected output is php's.

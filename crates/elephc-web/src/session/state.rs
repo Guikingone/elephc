@@ -92,6 +92,11 @@ thread_local! {
 /// Held session-file descriptor (`-1` = none). Kept open with `flock(LOCK_EX)`
 /// between `session_read` and `session_write`/`session_destroy`/`session_abort`.
 pub(super) static mut SESSION_FD: i32 = -1;
+thread_local! {
+    /// The `(save_path, id)` the held descriptor was opened for, php-src's `lastkey`;
+    /// cleared with the lock.
+    pub(super) static HELD_KEY: UnsafeCell<Option<(String, String)>> = const { UnsafeCell::new(None) };
+}
 
 // ── Extended session configuration (v3 additions) ──
 

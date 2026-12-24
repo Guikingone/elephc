@@ -13,14 +13,16 @@ use super::catalog::Directive;
 /// Stable indices in sorted Core directive storage.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
-pub enum Key { Separators, DateTimezone, DisplayErrors, FilterDefault, FilterFlags, HtmlErrors, MaxNesting, MaxVariables, OpenBaseDir, OutputBuffering, PcreBacktrackLimit, PcreJit, PcreRecursionLimit, Precision, SerializePrecision }
+pub enum Key { Separators, DateTimezone, SocketTimeout, DisplayErrors, FilterDefault, FilterFlags, HtmlErrors, MaxNesting, MaxVariables, OpenBaseDir, OutputBuffering, PcreBacktrackLimit, PcreJit, PcreRecursionLimit, Precision, SerializePrecision }
 
 /// Core declarations needed by the query parser and its diagnostic policy.
-pub const DIRECTIVES: [Directive; 15] = [
+pub const DIRECTIVES: [Directive; 16] = [
     Directive { name: "arg_separator.input", default: Some("&"), access: 6 },
     // ext/date's PHP_INI_ALL setting, kept in the Core store so `ini_get()`/`ini_set()`/
     // `ini_restore()` share it. The compiled wrappers validate the name and install the zone.
     Directive { name: "date.timezone", default: Some("UTC"), access: 7 },
+    // ext/standard's PHP_INI_ALL setting. HTTP clients read it as their default idle timeout.
+    Directive { name: "default_socket_timeout", default: Some("60"), access: 7 },
     Directive { name: "display_errors", default: Some("1"), access: 7 },
     Directive { name: "filter.default", default: Some("unsafe_raw"), access: 6 },
     Directive { name: "filter.default_flags", default: Some(""), access: 6 },
@@ -49,7 +51,7 @@ pub const DIRECTIVES: [Directive; 15] = [
 ];
 
 /// Core startup handler order, before extension INI registration.
-pub const REGISTRATION_ORDER: [Key; 15] = [Key::DateTimezone, Key::DisplayErrors, Key::HtmlErrors, Key::Separators, Key::FilterDefault, Key::FilterFlags, Key::MaxNesting, Key::MaxVariables, Key::OpenBaseDir, Key::OutputBuffering, Key::PcreBacktrackLimit, Key::PcreJit, Key::PcreRecursionLimit, Key::Precision, Key::SerializePrecision];
+pub const REGISTRATION_ORDER: [Key; 16] = [Key::DateTimezone, Key::SocketTimeout, Key::DisplayErrors, Key::HtmlErrors, Key::Separators, Key::FilterDefault, Key::FilterFlags, Key::MaxNesting, Key::MaxVariables, Key::OpenBaseDir, Key::OutputBuffering, Key::PcreBacktrackLimit, Key::PcreJit, Key::PcreRecursionLimit, Key::Precision, Key::SerializePrecision];
 
 /// Parses the Core `display_errors` directive into php's display mode.
 ///

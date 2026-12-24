@@ -70,6 +70,8 @@ mod openssl;
 mod sodium;
 #[path = "strings/password.rs"]
 mod password;
+#[path = "strings/array_string_builtins.rs"]
+mod array_string_builtins;
 #[path = "strings/parse_url.rs"]
 mod parse_url;
 #[path = "strings/implode_conversions.rs"]
@@ -154,3 +156,5 @@ mod mbstring_output_handler;
 
 #[path = "strings/mbstring_regex_settings.rs"]
 mod mbstring_regex_settings;
+#[path = "strings/runtime_value_builtins.rs"]
+mod runtime_value_builtins;

@@ -5,13 +5,11 @@
 //! - Checker, EIR, optimizer, ownership, and callable consumers through `crate::builtins::registry`.
 //!
 //! Key details:
-//! - A `check` hook is required to validate that the optional argument, when present,
-//!   is a string literal or null (the runtime only handles AOT-known extension strings).
+//! - A run-time argument is bound to `?string` by `crate::runtime_value_builtin_prelude`.
 //! - Returns the current extension string (`Str`) in all cases.
 
 use crate::builtins::spec::BuiltinCheckCtx;
 use crate::errors::CompileError;
-use crate::parser::ast::ExprKind;
 use crate::types::PhpType;
 
 builtin! {
@@ -22,16 +20,10 @@ builtin! {
     ),
 }
 
-/// Validates the optional argument is a string literal or null; returns `Str`.
+/// Returns `Str`; an argument that is not a literal takes the run-time helper.
 fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     if let Some(arg) = cx.args.first() {
         cx.checker.infer_type(arg, cx.env)?;
-        if !matches!(arg.kind, ExprKind::StringLiteral(_) | ExprKind::Null) {
-            return Err(CompileError::new(
-                cx.span,
-                "spl_autoload_extensions() argument must be a string literal or null",
-            ));
-        }
     }
     Ok(PhpType::Str)
 }

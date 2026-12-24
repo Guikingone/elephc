@@ -31,6 +31,34 @@ pub(crate) fn replace_reporting_mask(emitter: &mut Emitter, register: &str, unch
     abi::emit_store_reg_to_symbol(emitter, scratch, &flag, 0);
 }
 
+/// The levels `@` leaves in `error_reporting()`: `E_ERROR | E_PARSE | E_CORE_ERROR |
+/// E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR`.
+const SILENCED_REPORTING_MASK: i64 = 4437;
+
+/// Narrows a reporting mask read into `register` while an `@` expression is running, as php
+/// lowers the mask itself for that time: a user error handler tells a silenced diagnostic by it.
+/// `label` must be unique in the emitted object.
+pub(crate) fn emit_silenced_reporting_mask(emitter: &mut Emitter, register: &str, label: &str) {
+    let scratch = match emitter.target.arch {
+        Arch::AArch64 => "x12",
+        Arch::X86_64 => "r11",
+    };
+    abi::emit_load_symbol_to_reg(emitter, scratch, "_rt_diag_suppression", 0);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cbz {scratch}, {label}"));            // outside `@` the mask is read as it is
+            abi::emit_load_int_immediate(emitter, scratch, SILENCED_REPORTING_MASK);
+            emitter.instruction(&format!("and {register}, {register}, {scratch}")); // keep only the levels `@` cannot silence
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("test {scratch}, {scratch}"));         // is an `@` expression running?
+            emitter.instruction(&format!("jz {label}"));                        // outside `@` the mask is read as it is
+            emitter.instruction(&format!("and {register}, {SILENCED_REPORTING_MASK}")); // keep only the levels `@` cannot silence
+        }
+    }
+    emitter.label(label);
+}
+
 const FRAME: usize = 1024;
 const BUFFER: usize = 704;
 const LENGTH: usize = 712;

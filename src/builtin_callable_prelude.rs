@@ -36,10 +36,6 @@ pub const GROUP: &str = "builtin_callables";
 /// Name fragment of a wrapper, in front of the builtin's name.
 const WRAPPER_PREFIX: &str = "__elephc_callable_";
 
-/// Builtins whose checker demands a literal argument, which a wrapper's parameter is not.
-const LITERAL_ARGUMENT_BUILTINS: [&str; 6] =
-    ["array_chunk", "array_reverse", "array_slice", "class_implements", "class_parents", "class_uses"];
-
 /// Builtins that read their CALLER's frame or class scope. A wrapper has a frame and scope of its
 /// own, so its answer would be the wrapper's: `get_called_class` even fails the checker there,
 /// since the wrapper sits outside any class -- a bare `'get_called_class'` string in a program
@@ -181,7 +177,6 @@ fn literal(position: Option<&Expr>) -> Option<&str> {
 fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Option<Stmt> {
     let contract = elephc_builtin_contract::lookup(name)?;
     if crate::codegen_support::callable_dispatch::builtin_may_have_runtime_wrapper(name)
-        || LITERAL_ARGUMENT_BUILTINS.contains(&name)
         || CALLER_SCOPE_BUILTINS.contains(&name)
         || contract.name != name
         // A language construct or a dedicated syntax (`buffer_new`, `ptr_get`) is no function a

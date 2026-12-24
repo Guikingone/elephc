@@ -21,7 +21,7 @@
 use crate::parser::ast::{BinOp, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array, e_binop, e_bool, e_call, e_int, e_match, e_not, e_null, e_str, e_ternary, e_var, function,
-    php_semantics_declarations, s_assign, s_break, s_continue, s_if, s_return, s_while, t_nullable,
+    php_semantics_declarations, s_assign, s_break, s_continue, s_expr, s_if, s_return, s_while, t_nullable,
 };
 
 /// Reserved helper backing every `html_entity_decode()` call.
@@ -135,6 +135,42 @@ fn value_fn() -> Stmt {
         .returns(t_nullable(TypeExpr::Str))
         .body(vec![s_return(e_match(e_var("body"), arms, Some(e_null())))])
         .build()
+}
+
+/// Charset names php accepts, lowercased; any other one warns and decodes as UTF-8.
+const PHP_CHARSETS: &[&str] = &[
+    "utf-8", "utf8", "cp65001", "iso-8859-1", "iso8859-1", "latin1", "iso-8859-15", "iso8859-15",
+    "cp1252", "windows-1252", "1252", "big5", "950", "gb2312", "936", "big5-hkscs", "shift_jis",
+    "sjis", "932", "euc-jp", "eucjp", "koi8-r", "koi8-ru", "koi8r", "cp1251", "windows-1251",
+    "win-1251", "iso8859-5", "iso-8859-5", "cp866", "866", "ibm866", "macroman",
+];
+
+/// `if` an `$encoding` php does not know is given, raise php's warning.
+fn warn_unknown_charset() -> Stmt {
+    let given = e_binop(
+        e_binop(e_var("encoding"), BinOp::StrictNotEq, e_null()),
+        BinOp::And,
+        e_binop(e_var("encoding"), BinOp::StrictNotEq, e_str("")),
+    );
+    let known = e_call(
+        "in_array",
+        vec![
+            e_call("strtolower", vec![e_var("encoding")]),
+            e_array(PHP_CHARSETS.iter().map(|name| e_str(name)).collect()),
+            e_bool(true),
+        ],
+    );
+    let message = concat(vec![
+        e_str("html_entity_decode(): Charset \""),
+        e_var("encoding"),
+        e_str("\" is not supported, assuming UTF-8"),
+    ]);
+    s_if(
+        e_binop(given, BinOp::And, e_not(known)),
+        vec![s_expr(e_call("__elephc_builtin_warning", vec![message]))],
+        vec![],
+        None,
+    )
 }
 
 /// Builds `__elephc_html_entity_utf8(int $cp): string`, the UTF-8 bytes of one code point.
@@ -369,6 +405,7 @@ fn decode_fn() -> Stmt {
     loop_body.push(append("out", e_var("decoded")));
     loop_body.push(s_assign("offset", plus("semi", 1)));
     let body = vec![
+        warn_unknown_charset(),
         s_assign("out", e_str("")),
         s_assign("offset", e_int(0)),
         s_assign("length", e_call("strlen", vec![e_var("string")])),

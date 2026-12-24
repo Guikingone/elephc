@@ -38,6 +38,7 @@ macro_rules! supported_target_cases {
 }
 
 mod aggregate_operand_owners;
+mod nullable_builtin_scalars;
 mod region_lowering_complexity;
 mod boxed_operators;
 mod loose_comparison_batch;
