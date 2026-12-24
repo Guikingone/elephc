@@ -1848,7 +1848,10 @@ fn emit_web_preload_startup(ctx: &mut FunctionContext<'_>) -> crate::codegen::Re
         .comment("run opcache.preload once, before serving (php-src does this at startup)");
     // The func_args pass can add a hidden collector even though the source wrapper has no
     // parameters. Stage it through the normal PHP call ABI, including owner cleanup.
-    super::lower_inst::emit_synthetic_zero_arg_call(ctx, crate::web_prelude::PRELOAD_STARTUP_FN)
+    super::lower_inst::emit_synthetic_zero_arg_call(ctx, crate::web_prelude::PRELOAD_STARTUP_FN)?;
+    // The request reset clears the activation cells: record what the preload set in them.
+    abi::emit_call_label(ctx.emitter, super::web::PRELOAD_SNAPSHOT_LABEL);
+    Ok(())
 }
 
 /// Emits the request-boundary call that performs a deferred `opcache_reset()`.

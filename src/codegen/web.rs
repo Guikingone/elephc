@@ -243,9 +243,13 @@ impl LabelGen {
 /// Runs before the handler body's static-property/enum initializers, so it must
 /// release previous owners; managed bindings also detach their cell before PHP cleanup.
 pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &DataSection) {
+    let preload_cells = preload_activation_cells(module, data);
     let mut labels = LabelGen::new();
     emit_web_roots_routine(emitter, module, data, &mut labels, false);
     emit_web_roots_routine(emitter, module, data, &mut labels, true);
+    if let Some(cells) = &preload_cells {
+        emit_preload_snapshot_routine(emitter, cells);
+    }
     if emitter.target.arch == Arch::AArch64 {
         emitter.raw(".align 2");
     }
@@ -284,8 +288,11 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     }
     // Which declaration of a function an include or a conditional statement activated is request
     // state too: php starts each request with none of them declared.
-    for slot in data.comm_labels_with_prefix("_fn_variant_active_") {
-        abi::emit_store_zero_to_symbol(emitter, &slot, 0);
+    // With a preload, both this and the class-like activations are restored further down instead.
+    if preload_cells.is_none() {
+        for slot in data.comm_labels_with_prefix("_fn_variant_active_") {
+            abi::emit_store_zero_to_symbol(emitter, &slot, 0);
+        }
     }
     // Every `define()` guards its constant with a BSS "seen" flag. Constants are request state, so
     // the flag has to be clear again when request N+1 runs its own `define()`: with it left set,
@@ -333,7 +340,11 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     }
     emit_native_include_resets(emitter, module, data);
     emit_deferred_class_load_resets(emitter, module, data);
-    emit_native_classlike_activation_resets(emitter, module, data);
+    // What `opcache.preload` declared stays declared for every request, as in php.
+    match &preload_cells {
+        Some(cells) => emit_preload_cell_copies(emitter, cells, true),
+        None => emit_native_classlike_activation_resets(emitter, module, data),
+    }
 
     // Clear every lazy enum case slot so request N+1 re-materializes its cases on
     // demand instead of reusing request N's object. This keeps the pre-existing
@@ -638,6 +649,65 @@ fn emit_cstr_buffer_reset(emitter: &mut Emitter) {
     abi::emit_symbol_address(emitter, scratch, "_cstr_buf2");
     abi::emit_store_reg_to_symbol(emitter, scratch, "_cstr2_base", 0);
     abi::emit_store_imm_to_symbol(emitter, "_cstr2_cap", 0, 4096);
+}
+
+/// The `.comm` array that keeps the values `opcache.preload` left in the activation cells.
+const PRELOAD_CELLS_SYMBOL: &str = "_rt_web_preload_cells";
+
+/// Routine the server's startup calls once the preload has run.
+pub(super) const PRELOAD_SNAPSHOT_LABEL: &str = "__rt_web_snapshot_preload";
+
+/// The declaration-activation cells a `--web` binary with a preload has to restore per request:
+/// the active include variant of each function and the flag of each conditionally bound class.
+/// `None` without a preload, where a reset just clears them.
+fn preload_activation_cells(module: &Module, data: &DataSection) -> Option<Vec<String>> {
+    module
+        .functions
+        .iter()
+        .any(|function| function.name == crate::web_prelude::PRELOAD_STARTUP_FN)
+        .then(|| {
+            let mut cells: BTreeSet<String> =
+                data.comm_labels_with_prefix("_fn_variant_active_").into_iter().collect();
+            cells.extend(
+                super::classlike_activation::activation_events(module)
+                    .iter()
+                    .map(|event| classlike_activation_symbol(event.kind, &event.name))
+                    .filter(|cell| data.has_comm(cell)),
+            );
+            cells.into_iter().collect()
+        })
+}
+
+/// Emits the routine that records what the preload declared, and the storage it records into.
+fn emit_preload_snapshot_routine(emitter: &mut Emitter, cells: &[String]) {
+    let storage = crate::codegen_support::data_section::comm_directive(
+        PRELOAD_CELLS_SYMBOL,
+        8 * cells.len().max(1),
+        emitter.target,
+    );
+    emitter.raw(storage.trim_end());
+    if emitter.target.arch == Arch::AArch64 {
+        emitter.raw(".align 2");
+    }
+    emitter.blank();
+    emitter.comment("--- runtime: record what opcache.preload declared ---");
+    emitter.label_global(PRELOAD_SNAPSHOT_LABEL);
+    emit_preload_cell_copies(emitter, cells, false);
+    emitter.instruction("ret");                                                 // back to the server's startup code
+}
+
+/// Copies each activation cell into its slot of the preload record, or back from it.
+fn emit_preload_cell_copies(emitter: &mut Emitter, cells: &[String], restore: bool) {
+    let value = abi::temp_int_reg(emitter.target);
+    for (index, cell) in cells.iter().enumerate() {
+        if restore {
+            abi::emit_load_symbol_to_reg(emitter, value, PRELOAD_CELLS_SYMBOL, 8 * index);
+            abi::emit_store_reg_to_symbol(emitter, value, cell, 0);
+        } else {
+            abi::emit_load_symbol_to_reg(emitter, value, cell, 0);
+            abi::emit_store_reg_to_symbol(emitter, value, PRELOAD_CELLS_SYMBOL, 8 * index);
+        }
+    }
 }
 
 /// Clears request-active compiled interface bindings after PHP-visible cleanup.
