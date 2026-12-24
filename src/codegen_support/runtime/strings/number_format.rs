@@ -15,9 +15,11 @@
 //!   itself. That keeps a format that lands near the end of the 64 KiB concat scratch buffer from
 //!   spilling past it into the adjacent BSS globals, and lets a huge `$decimals` reach the
 //!   allocator's own "Allowed memory size" fatal exactly where php does.
+//! - The number goes through `__rt_round_mode` (PHP_ROUND_HALF_UP) before `snprintf`, which on
+//!   its own rounds an exact half to even. A zero or non-finite result loses its sign.
 //! - `$decimals` is a PHP integer, not a digit. A negative value is not an error in PHP: the
-//!   number is pre-rounded to that power of ten (half away from zero, on the magnitude) and then
-//!   formatted with no decimals, so `number_format(1234.5678, -1)` is `"1,230"`. The precision
+//!   number is rounded to that power of ten and then formatted with no decimals, so
+//!   `number_format(1234.5678, -1)` is `"1,230"`. The precision
 //!   actually handed to `snprintf` is therefore always in `0..=MAX_FORMAT_PRECISION` and is
 //!   written as four ASCII digits; the previous single-digit `'0' + N` shortcut turned `-1` into
 //!   `"%./f"` and `10` into `"%.:f"`, which is where the `"/f"` garbage came from.
@@ -50,21 +52,20 @@ const MAX_FORMAT_PRECISION: i64 = 1074;
 /// writing the result into storage reserved through `__rt_concat_reserve` and publishing the
 /// written length through `__rt_concat_publish`. Dispatches to target-specific implementations.
 ///
-/// Input registers (ARM64): `d0` = number, `x1` = decimals, `x2` = dec_point char, `x3` = thousands_sep (0=none)
+/// Input registers (ARM64): `d0` = number, `x1` = decimals, `x2`/`x3` = decimal separator pointer and
+/// length, `x4`/`x5` = thousands separator pointer and length (either may be empty)
 /// Output registers (ARM64): `x1` = string pointer, `x2` = string length
-/// Input registers (x86_64 SysV): `xmm0` = number, `rdi` = decimals, `rsi` = dec_point, `rdx` = thousands_sep
+/// Input registers (x86_64 SysV): `xmm0` = number, `rdi` = decimals, `rsi`/`rdx` = decimal separator
+/// pointer and length, `rcx`/`r8` = thousands separator pointer and length
 /// Output registers (x86_64 SysV): `rax` = string pointer, `rdx` = string length
 ///
 /// Stack frame layout (ARM64, 1536 bytes):
-///   `[sp+48]`     pre-round magnitude scratch (negative `$decimals` only)
-///   `[sp+56]`     pre-round sign flag (negative `$decimals` only)
+///   `[sp+16..47]` separator pointers and lengths
 ///   `[sp+64..71]` format string `"%.NNNNf\0"`
 ///   `[sp+72]`     result start ptr
 ///   `[sp+80]`     raw snprintf length
 ///   `[sp+88]`     number (double)
 ///   `[sp+96]`     decimals
-///   `[sp+104]`    dec_point char (one byte)
-///   `[sp+105]`    thousands_sep char (one byte)
 ///   `[sp+112]`    saved x29, x30
 ///   `[sp+128..1535]` snprintf buffer (`RAW_BUFFER_BYTES`)
 pub fn emit_number_format(emitter: &mut Emitter) {
@@ -74,15 +75,12 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     }
 
     // Stack frame layout (1536 bytes):
-    //   [sp+48]     pre-round magnitude / scale scratch (negative $decimals only)
-    //   [sp+56]     pre-round sign flag (negative $decimals only)
+    //   [sp+16..47] separator pointers and lengths
     //   [sp+64..71] format string "%.NNNNf\0"
     //   [sp+72]     result start ptr
     //   [sp+80]     raw_len
     //   [sp+88]     number (d0)
     //   [sp+96]     decimals
-    //   [sp+104]    dec_point char (one byte)
-    //   [sp+105]    thousands_sep char (one byte)
     //   [sp+112]    saved x29, x30
     //   [sp+128..1535] snprintf buffer (RAW_BUFFER_BYTES)
     emitter.blank();
@@ -97,40 +95,41 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     // -- save input arguments --
     emitter.instruction("str x1, [sp, #96]");                                   // save decimals count
     emitter.instruction("str d0, [sp, #88]");                                   // save the floating-point number
-    emitter.instruction("strb w2, [sp, #104]");                                 // save decimal point character as a byte so it cannot overlap the decimals slot
-    emitter.instruction("strb w3, [sp, #105]");                                 // save thousands separator character as its own byte
+    emitter.instruction("str x2, [sp, #16]");                                   // save the decimal separator pointer
+    emitter.instruction("str x3, [sp, #24]");                                   // save the decimal separator length
+    emitter.instruction("str x4, [sp, #32]");                                   // save the thousands separator pointer
+    emitter.instruction("str x5, [sp, #40]");                                   // save the thousands separator length
 
-    // -- negative $decimals: pre-round the magnitude to that power of ten, then use no decimals --
+    // -- round with PHP_ROUND_HALF_UP exactly like round(), negative $decimals included --
+    emitter.instruction("ldr d0, [sp, #88]");                                   // the number to round
+    emitter.instruction("ldr x0, [sp, #96]");                                   // precision is the requested decimals count
+    emitter.instruction("tbnz x0, #63, __rt_nf_round");                         // a negative precision always rounds
+    emitter.instruction("fabs d1, d0");                                         // magnitude of the number
+    emitter.instruction("movz x9, #0x4330, lsl #48");                           // bit pattern of 2^52
+    emitter.instruction("fmov d2, x9");                                         // from 2^52 every double is an integer
+    emitter.instruction("fcmp d1, d2");                                         // is there a fraction left to round?
+    emitter.instruction("b.ge __rt_nf_rounded");                                // no: php prints such a number as it is
+    emitter.label("__rt_nf_round");
+    emitter.instruction("mov x1, #1");                                          // PHP_ROUND_HALF_UP
+    emitter.instruction("bl __rt_round_mode");                                  // d0 = round($num, $decimals)
+    emitter.label("__rt_nf_rounded");
+
+    // -- php prints no sign on a zero or a non-finite result --
+    emitter.instruction("str d0, [sp, #88]");                                   // publish the rounded number for snprintf
+    emitter.instruction("fabs d1, d0");                                         // magnitude of the rounded number
+    emitter.instruction("movz x9, #0x7ff0, lsl #48");                           // bit pattern of +INF
+    emitter.instruction("fmov d2, x9");                                         // d2 = +INF
+    emitter.instruction("fcmp d1, d2");                                         // is the result infinite or NAN (unordered)?
+    emitter.instruction("b.hs __rt_nf_drop_sign");                              // php prints inf/nan without a sign
+    emitter.instruction("fcmp d0, #0.0");                                       // is the result a zero of either sign?
+    emitter.instruction("b.ne __rt_nf_sign_ready");                             // a finite non-zero number keeps its sign
+    emitter.label("__rt_nf_drop_sign");
+    emitter.instruction("str d1, [sp, #88]");                                   // keep the magnitude only, so -0 prints as 0
+    emitter.label("__rt_nf_sign_ready");
     emitter.instruction("ldr x9, [sp, #96]");                                   // load the requested decimals count
-    emitter.instruction("cmp x9, #0");                                          // is the caller asking for fewer significant digits?
+    emitter.instruction("cmp x9, #0");                                          // did rounding consume a negative precision?
     emitter.instruction("b.ge __rt_nf_precision_ready");                        // a non-negative precision goes straight to snprintf
-    emitter.instruction("ldr d0, [sp, #88]");                                   // reload the caller's number
-    emitter.instruction("fabs d1, d0");                                         // PHP rounds the magnitude, then reapplies the sign
-    emitter.instruction("str d1, [sp, #48]");                                   // park the magnitude across the libm calls
-    emitter.instruction("fcmp d0, #0.0");                                       // was the caller's number negative?
-    emitter.instruction("cset x10, mi");                                        // remember the sign so it can be restored after rounding
-    emitter.instruction("str x10, [sp, #56]");                                  // park the sign flag across the libm calls
-    emitter.instruction("neg x9, x9");                                          // the power of ten to round to is -$decimals
-    emitter.instruction("scvtf d1, x9");                                        // pass that power as the libm pow() exponent
-    emitter.instruction("mov x10, #10");                                        // the rounding base is ten
-    emitter.instruction("scvtf d0, x10");                                       // pass the base as the libm pow() mantissa argument
-    emitter.bl_c("pow");                                                        // d0 = 10 ** -$decimals
-    emitter.instruction("ldr d1, [sp, #48]");                                   // reload the parked magnitude
-    emitter.instruction("fdiv d1, d1, d0");                                     // scale the magnitude down to the requested precision
-    emitter.instruction("str d0, [sp, #48]");                                   // park the scale for the rescale step
-    emitter.instruction("fmov d2, #0.5");                                       // half-away-from-zero rounding adds a half before flooring
-    emitter.instruction("fadd d0, d1, d2");                                     // bias the scaled magnitude for PHP_ROUND_HALF_UP
-    emitter.instruction("frintm d0, d0");                                       // floor the biased magnitude, matching PHP on exact halves
-    emitter.instruction("fcmp d0, #0.0");                                       // did the requested precision round the value away entirely?
-    emitter.instruction("b.eq __rt_nf_precision_zero");                         // PHP prints a plain "0", never "-0", in that case
-    emitter.instruction("ldr d1, [sp, #48]");                                   // reload the parked scale
-    emitter.instruction("fmul d0, d0, d1");                                     // rescale the rounded magnitude back up
-    emitter.instruction("ldr x10, [sp, #56]");                                  // reload the parked sign flag
-    emitter.instruction("cbz x10, __rt_nf_precision_zero");                     // a positive number needs no sign restored
-    emitter.instruction("fneg d0, d0");                                         // restore the caller's sign on the rounded magnitude
-    emitter.label("__rt_nf_precision_zero");
-    emitter.instruction("str d0, [sp, #88]");                                   // publish the pre-rounded number for snprintf
-    emitter.instruction("str xzr, [sp, #96]");                                  // a pre-rounded value is formatted with no decimals
+    emitter.instruction("str xzr, [sp, #96]");                                  // a value rounded left of the point prints no decimals
     emitter.label("__rt_nf_precision_ready");
 
     // -- build format string "%.NNNNf" at [sp+64] --
@@ -195,13 +194,18 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     emitter.instruction("b __rt_nf_presize_loop");                              // scan the next byte
     emitter.label("__rt_nf_presize_done");
     emitter.instruction("ldr x0, [sp, #80]");                                   // start from the raw length
-    emitter.instruction("ldrb w15, [sp, #105]");                                // thousands separator byte
-    emitter.instruction("cbz x15, __rt_nf_presize_nosep");                      // no separator → no extra bytes for grouping
-    emitter.instruction("cbz x13, __rt_nf_presize_nosep");                      // no integer digits → nothing to group
+    emitter.instruction("cmp w14, #46");                                        // did the integer digits end at a decimal point?
+    emitter.instruction("b.ne __rt_nf_presize_nodot");                          // no decimals: there is no point to replace
+    emitter.instruction("ldr x15, [sp, #24]");                                  // decimal separator length
+    emitter.instruction("add x0, x0, x15");                                     // the separator takes the place of the point
+    emitter.instruction("sub x0, x0, #1");                                      // drop the point snprintf wrote
+    emitter.label("__rt_nf_presize_nodot");
+    emitter.instruction("ldr x15, [sp, #40]");                                  // thousands separator length
+    emitter.instruction("cbz x13, __rt_nf_presize_nosep");                      // no integer digits, nothing to group
     emitter.instruction("sub x14, x13, #1");                                    // one separator between each pair of three-digit groups
     emitter.instruction("mov x10, #3");                                         // group size
     emitter.instruction("udiv x14, x14, x10");                                  // separator count = (digits - 1) / 3
-    emitter.instruction("add x0, x0, x14");                                     // add the separators to the reservation
+    emitter.instruction("madd x0, x14, x15, x0");                               // add the bytes of every separator
     emitter.label("__rt_nf_presize_nosep");
     emitter.instruction("ldr x9, [sp, #96]");                                   // requested decimals
     emitter.instruction(&format!("subs x9, x9, #{}", MAX_FORMAT_PRECISION));    // zeros past the cap = decimals - cap
@@ -266,9 +270,14 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     emitter.instruction("cbz x16, __rt_nf_no_sep");                             // skip separator before first digit
     emitter.instruction("cmp x14, #0");                                         // check if current group is exhausted
     emitter.instruction("b.ne __rt_nf_no_sep");                                 // group not done, no separator yet
-    emitter.instruction("ldrb w9, [sp, #105]");                                 // load thousands separator char
-    emitter.instruction("cbz x9, __rt_nf_no_sep_reset");                        // skip if separator is 0 (none)
-    emitter.instruction("strb w9, [x10], #1");                                  // write separator to output, advance dest
+    emitter.instruction("ldr x9, [sp, #32]");                                   // thousands separator pointer
+    emitter.instruction("ldr x1, [sp, #40]");                                   // thousands separator length
+    emitter.label("__rt_nf_sep_copy");
+    emitter.instruction("cbz x1, __rt_nf_no_sep_reset");                        // every separator byte is written
+    emitter.instruction("ldrb w2, [x9], #1");                                   // load one separator byte
+    emitter.instruction("strb w2, [x10], #1");                                  // append it to the output
+    emitter.instruction("sub x1, x1, #1");                                      // one byte fewer
+    emitter.instruction("b __rt_nf_sep_copy");                                  // copy the next byte
     emitter.label("__rt_nf_no_sep_reset");
     emitter.instruction("mov x14, #3");                                         // reset group counter for next 3 digits
 
@@ -286,10 +295,18 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     emitter.instruction("cbz x12, __rt_nf_done");                               // if no decimal chars remain, done
     emitter.instruction("ldrb w9, [x15], #1");                                  // load next decimal char, advance source
     emitter.instruction("cmp w9, #46");                                         // check if it's '.' (snprintf decimal point)
-    emitter.instruction("b.ne __rt_nf_dec_store");                              // if not '.', store as-is
-    emitter.instruction("ldrb w9, [sp, #104]");                                 // replace with custom decimal point char
+    emitter.instruction("b.ne __rt_nf_dec_store");                              // if not the point, store as-is
+    emitter.instruction("ldr x1, [sp, #16]");                                   // decimal separator pointer
+    emitter.instruction("ldr x2, [sp, #24]");                                   // decimal separator length
+    emitter.label("__rt_nf_point_copy");
+    emitter.instruction("cbz x2, __rt_nf_dec_next");                            // every separator byte is written
+    emitter.instruction("ldrb w9, [x1], #1");                                   // load one separator byte
+    emitter.instruction("strb w9, [x10], #1");                                  // append it to the output
+    emitter.instruction("sub x2, x2, #1");                                      // one byte fewer
+    emitter.instruction("b __rt_nf_point_copy");                                // copy the next byte
     emitter.label("__rt_nf_dec_store");
     emitter.instruction("strb w9, [x10], #1");                                  // write char to output, advance dest
+    emitter.label("__rt_nf_dec_next");
     emitter.instruction("sub x12, x12, #1");                                    // decrement remaining chars
     emitter.instruction("b __rt_nf_copy_dec");                                  // continue copying decimal part
 
@@ -327,49 +344,41 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("push r13");                                            // preserve one more callee-saved register so the frame stays 16-byte aligned for the SysV snprintf call
     emitter.instruction("sub rsp, 1512");                                       // reserve local storage; the four 8-byte saves above plus this sub leave rsp 0-mod-16 (1536) before the SysV snprintf call
     emitter.instruction("mov QWORD PTR [rbp - 56], rdi");                       // preserve the requested decimal count across the intermediate formatting and copy loops
-    emitter.instruction("mov QWORD PTR [rbp - 48], rsi");                       // preserve the decimal-separator byte across the intermediate formatting and copy loops
-    emitter.instruction("mov QWORD PTR [rbp - 40], rdx");                       // preserve the thousands-separator byte across the intermediate formatting and copy loops
+    emitter.instruction("mov QWORD PTR [rbp - 48], rsi");                       // preserve the decimal separator pointer
+    emitter.instruction("mov QWORD PTR [rbp - 32], rdx");                       // preserve the decimal separator length
+    emitter.instruction("mov QWORD PTR [rbp - 40], rcx");                       // preserve the thousands separator pointer
+    emitter.instruction("mov QWORD PTR [rbp - 96], r8");                        // preserve the thousands separator length
     emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // park the caller's number so the pre-round libm calls cannot lose it
 
-    // -- negative $decimals: pre-round the magnitude to that power of ten, then use no decimals --
-    emitter.instruction("cmp QWORD PTR [rbp - 56], 0");                         // is the caller asking for fewer significant digits?
+    // -- round with PHP_ROUND_HALF_UP exactly like round(), negative $decimals included --
+    emitter.instruction("cmp QWORD PTR [rbp - 56], 0");                         // a negative precision always rounds
+    emitter.instruction("jl __rt_nf_round_linux_x86_64");                       // round left of the point
+    emitter.instruction("movq rax, xmm0");                                      // inspect the double bits
+    emitter.instruction("shl rax, 1");                                          // drop the sign
+    emitter.instruction("mov rcx, 0x8660000000000000");                         // 2^52 with its sign shifted out
+    emitter.instruction("cmp rax, rcx");                                        // is there a fraction left to round?
+    emitter.instruction("jae __rt_nf_rounded_linux_x86_64");                    // no: php prints such a number as it is
+    emitter.label("__rt_nf_round_linux_x86_64");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 56]");                       // precision is the requested decimals count
+    emitter.instruction("mov esi, 1");                                          // PHP_ROUND_HALF_UP
+    emitter.instruction("call __rt_round_mode");                                // xmm0 = round($num, $decimals); the number is still in xmm0
+    emitter.label("__rt_nf_rounded_linux_x86_64");
+
+    // -- php prints no sign on a zero or a non-finite result --
+    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // publish the rounded number for snprintf
+    emitter.instruction("movq rax, xmm0");                                      // inspect the rounded double's bits
+    emitter.instruction("shl rax, 1");                                          // shift the sign out: zero is left with all bits clear
+    emitter.instruction("jz __rt_nf_drop_sign_linux_x86_64");                   // a zero of either sign prints as 0
+    emitter.instruction("mov rcx, 0xffe0000000000000");                         // +INF with its sign shifted out
+    emitter.instruction("cmp rax, rcx");                                        // is the result infinite or NAN?
+    emitter.instruction("jb __rt_nf_sign_ready_linux_x86_64");                  // a finite non-zero number keeps its sign
+    emitter.label("__rt_nf_drop_sign_linux_x86_64");
+    emitter.instruction("shr rax, 1");                                          // shift back with the sign bit clear
+    emitter.instruction("mov QWORD PTR [rbp - 128], rax");                      // keep the magnitude only, so -0 prints as 0
+    emitter.label("__rt_nf_sign_ready_linux_x86_64");
+    emitter.instruction("cmp QWORD PTR [rbp - 56], 0");                         // did rounding consume a negative precision?
     emitter.instruction("jge __rt_nf_precision_ready_linux_x86_64");            // a non-negative precision goes straight to snprintf
-    emitter.instruction("movq rax, xmm0");                                      // inspect the raw double bits to split off the sign
-    emitter.instruction("mov r9, rax");                                         // copy the bits before the sign bit is cleared
-    emitter.instruction("shr r9, 63");                                          // isolate the sign bit as a 0/1 flag
-    emitter.instruction("mov QWORD PTR [rbp - 32], r9");                        // park the sign flag so it can be reapplied after rounding
-    emitter.instruction("btr rax, 63");                                         // clear the sign bit to obtain the magnitude, which PHP rounds
-    emitter.instruction("movq xmm0, rax");                                      // move the magnitude back into the floating-point register
-    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // park the magnitude across the libm calls
-    emitter.instruction("mov rax, QWORD PTR [rbp - 56]");                       // reload the negative decimals count
-    emitter.instruction("neg rax");                                             // the power of ten to round to is -$decimals
-    emitter.instruction("cvtsi2sd xmm1, rax");                                  // pass that power as the libm pow() exponent
-    emitter.instruction("mov eax, 10");                                         // the rounding base is ten
-    emitter.instruction("cvtsi2sd xmm0, eax");                                  // pass the base as the libm pow() mantissa argument
-    emitter.bl_c("pow");                                                        // xmm0 = 10 ** -$decimals
-    emitter.instruction("movsd xmm2, QWORD PTR [rbp - 128]");                   // reload the parked magnitude
-    emitter.instruction("divsd xmm2, xmm0");                                    // scale the magnitude down to the requested precision
-    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // park the scale for the rescale step
-    emitter.instruction("mov eax, 1");                                          // build 0.5 without an immediate double load
-    emitter.instruction("cvtsi2sd xmm1, eax");                                  // xmm1 = 1.0
-    emitter.instruction("mov eax, 2");                                          // the divisor that turns 1.0 into 0.5
-    emitter.instruction("cvtsi2sd xmm3, eax");                                  // xmm3 = 2.0
-    emitter.instruction("divsd xmm1, xmm3");                                    // xmm1 = 0.5, the half-away-from-zero bias
-    emitter.instruction("addsd xmm2, xmm1");                                    // bias the scaled magnitude for PHP_ROUND_HALF_UP
-    emitter.instruction("movapd xmm0, xmm2");                                   // hand the biased magnitude to libm floor()
-    emitter.bl_c("floor");                                                      // floor the biased magnitude, matching PHP on exact halves
-    emitter.instruction("xorpd xmm1, xmm1");                                    // build a zero to test the rounded magnitude against
-    emitter.instruction("ucomisd xmm0, xmm1");                                  // did the requested precision round the value away entirely?
-    emitter.instruction("je __rt_nf_precision_zero_linux_x86_64");              // PHP prints a plain "0", never "-0", in that case
-    emitter.instruction("mulsd xmm0, QWORD PTR [rbp - 128]");                   // rescale the rounded magnitude back up
-    emitter.instruction("cmp QWORD PTR [rbp - 32], 0");                         // was the caller's number negative?
-    emitter.instruction("je __rt_nf_precision_zero_linux_x86_64");              // a positive number needs no sign restored
-    emitter.instruction("movq rax, xmm0");                                      // inspect the rounded magnitude bits to restore the sign
-    emitter.instruction("btc rax, 63");                                         // flip the sign bit back on for a negative input
-    emitter.instruction("movq xmm0, rax");                                      // move the signed rounded value back into the floating-point register
-    emitter.label("__rt_nf_precision_zero_linux_x86_64");
-    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // publish the pre-rounded number for snprintf
-    emitter.instruction("mov QWORD PTR [rbp - 56], 0");                         // a pre-rounded value is formatted with no decimals
+    emitter.instruction("mov QWORD PTR [rbp - 56], 0");                         // a value rounded left of the point prints no decimals
     emitter.label("__rt_nf_precision_ready_linux_x86_64");
 
     emitter.instruction("mov BYTE PTR [rbp - 72], 37");                         // seed the mini format string with the leading '%' introducer
@@ -428,15 +437,18 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_nf_presize_loop_linux_x86_64");               // scan the next byte
     emitter.label("__rt_nf_presize_done_linux_x86_64");
     emitter.instruction("mov r8, QWORD PTR [rbp - 64]");                        // start from the raw length
-    emitter.instruction("mov r9, QWORD PTR [rbp - 40]");                        // thousands separator byte
-    emitter.instruction("test r9, r9");                                         // is grouping disabled?
-    emitter.instruction("jz __rt_nf_presize_nosep_linux_x86_64");               // no separator → no extra bytes for grouping
+    emitter.instruction("cmp al, 46");                                          // did the integer digits end at a decimal point?
+    emitter.instruction("jne __rt_nf_presize_nodot_linux_x86_64");              // no decimals: there is no point to replace
+    emitter.instruction("add r8, QWORD PTR [rbp - 32]");                        // the separator takes the place of the point
+    emitter.instruction("sub r8, 1");                                           // drop the point snprintf wrote
+    emitter.label("__rt_nf_presize_nodot_linux_x86_64");
     emitter.instruction("test rsi, rsi");                                       // are there integer digits to group?
     emitter.instruction("jz __rt_nf_presize_nosep_linux_x86_64");               // nothing to group
     emitter.instruction("lea rax, [rsi - 1]");                                  // one separator between each pair of three-digit groups
     emitter.instruction("xor edx, edx");                                        // clear the high dividend half
     emitter.instruction("mov r9d, 3");                                          // group size
     emitter.instruction("div r9");                                              // rax = separator count = (digits - 1) / 3
+    emitter.instruction("imul rax, QWORD PTR [rbp - 96]");                      // bytes taken by every separator
     emitter.instruction("add r8, rax");                                         // add the separators to the reservation
     emitter.label("__rt_nf_presize_nosep_linux_x86_64");
     emitter.instruction("mov rcx, QWORD PTR [rbp - 56]");                       // requested decimals
@@ -494,11 +506,17 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_nf_no_sep_linux_x86_64");                      // skip separator insertion before the first emitted integer digit
     emitter.instruction("test r8, r8");                                         // has the current thousands group been exhausted exactly at this copy position?
     emitter.instruction("jnz __rt_nf_no_sep_linux_x86_64");                     // skip separator insertion until the current thousands group has been exhausted
-    emitter.instruction("mov r9, QWORD PTR [rbp - 40]");                        // reload the configured thousands-separator byte before deciding whether to emit it
-    emitter.instruction("test r9, r9");                                         // is thousands grouping disabled because the configured separator byte is zero?
-    emitter.instruction("jz __rt_nf_no_sep_reset_linux_x86_64");                // skip emitting a separator when the caller requested no thousands separator
-    emitter.instruction("mov BYTE PTR [rbx], r9b");                             // append the configured thousands-separator byte to the concat buffer
-    emitter.instruction("add rbx, 1");                                          // advance the concat-buffer destination cursor after inserting one thousands separator byte
+    emitter.instruction("mov r9, QWORD PTR [rbp - 40]");                        // thousands separator pointer
+    emitter.instruction("mov rax, QWORD PTR [rbp - 96]");                       // thousands separator length
+    emitter.label("__rt_nf_sep_copy_linux_x86_64");
+    emitter.instruction("test rax, rax");                                       // is every separator byte written?
+    emitter.instruction("jz __rt_nf_no_sep_reset_linux_x86_64");                // the group boundary is done
+    emitter.instruction("movzx edx, BYTE PTR [r9]");                            // load one separator byte
+    emitter.instruction("mov BYTE PTR [rbx], dl");                              // append it to the output
+    emitter.instruction("add r9, 1");                                           // advance the separator cursor
+    emitter.instruction("add rbx, 1");                                          // advance the destination cursor
+    emitter.instruction("sub rax, 1");                                          // one byte fewer
+    emitter.instruction("jmp __rt_nf_sep_copy_linux_x86_64");                   // copy the next byte
     emitter.label("__rt_nf_no_sep_reset_linux_x86_64");
     emitter.instruction("mov r8, 3");                                           // reset the remaining width of the next thousands group after crossing a group boundary
 
@@ -518,12 +536,22 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("movzx eax, BYTE PTR [r11]");                           // load the next raw decimal-part byte before checking whether it is the snprintf decimal point
     emitter.instruction("add r11, 1");                                          // advance the raw formatted cursor after loading one decimal-part byte
     emitter.instruction("cmp al, 46");                                          // is the current decimal-part byte the '.' decimal-point separator emitted by snprintf?
-    emitter.instruction("jne __rt_nf_store_dec_linux_x86_64");                  // copy non-decimal-point bytes directly into the concat buffer without translation
-    emitter.instruction("mov r9, QWORD PTR [rbp - 48]");                        // reload the configured decimal-separator byte before replacing the snprintf decimal point
-    emitter.instruction("mov eax, r9d");                                        // replace the raw snprintf decimal-point byte with the configured decimal-separator byte
+    emitter.instruction("jne __rt_nf_store_dec_linux_x86_64");                  // copy bytes other than the point as they are
+    emitter.instruction("mov r9, QWORD PTR [rbp - 48]");                        // decimal separator pointer
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 32]");                       // decimal separator length
+    emitter.label("__rt_nf_point_copy_linux_x86_64");
+    emitter.instruction("test rdx, rdx");                                       // is every separator byte written?
+    emitter.instruction("jz __rt_nf_dec_next_linux_x86_64");                    // the point is replaced
+    emitter.instruction("movzx eax, BYTE PTR [r9]");                            // load one separator byte
+    emitter.instruction("mov BYTE PTR [rbx], al");                              // append it to the output
+    emitter.instruction("add r9, 1");                                           // advance the separator cursor
+    emitter.instruction("add rbx, 1");                                          // advance the destination cursor
+    emitter.instruction("sub rdx, 1");                                          // one byte fewer
+    emitter.instruction("jmp __rt_nf_point_copy_linux_x86_64");                 // copy the next byte
     emitter.label("__rt_nf_store_dec_linux_x86_64");
     emitter.instruction("mov BYTE PTR [rbx], al");                              // append the current decimal-part byte to the concat buffer after any separator translation
     emitter.instruction("add rbx, 1");                                          // advance the concat-buffer destination cursor after copying one decimal-part byte
+    emitter.label("__rt_nf_dec_next_linux_x86_64");
     emitter.instruction("sub rcx, 1");                                          // decrement the remaining raw decimal-part byte count after copying one byte
     emitter.instruction("jmp __rt_nf_copy_dec_linux_x86_64");                   // continue copying the decimal part until every remaining raw byte has been emitted
 
@@ -547,4 +575,36 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("pop rbx");                                             // restore the saved concat-buffer destination cursor register after the x86_64 number_format() helper finishes
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer before returning the x86_64 formatted string pair
     emitter.instruction("ret");                                                 // return the formatted string pointer and length in the standard x86_64 string result registers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen_support::platform::{Platform, Target};
+
+    /// Both arches round once, format once and run the same stages: an edit that drops a
+    /// stage of one arch leaves it assembling, so only the emitted text can tell.
+    #[test]
+    fn number_format_helper_has_every_stage_on_both_arches() {
+        for target in [
+            Target::new(Platform::MacOS, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::X86_64),
+        ] {
+            let mut emitter = Emitter::new(target);
+            emit_number_format(&mut emitter);
+            let asm = emitter.output();
+            let count = |needle: &str| asm.lines().filter(|line| line.contains(needle)).count();
+            assert_eq!(count("snprintf"), 1, "{target:?}");
+            assert_eq!(count("__rt_round_mode"), 1, "{target:?}");
+            assert_eq!(count("__rt_concat_reserve"), 1, "{target:?}");
+            assert_eq!(count("__rt_concat_publish"), 1, "{target:?}");
+            // The four precision digits and the '%', '.', 'f', NUL around them.
+            let format_bytes = count("mov BYTE PTR [rbp - 6") + count("mov BYTE PTR [rbp - 7")
+                + count("strb w9, [sp, #6") + count("strb w9, [sp, #70]")
+                + count("strb wzr, [sp, #71]") + count("strb w11, [sp, #6")
+                + count("strb w12, [sp, #6") + count("strb w13, [sp, #6")
+                + count("strb w14, [sp, #6");
+            assert_eq!(format_bytes, 8, "{target:?}");
+        }
+    }
 }
