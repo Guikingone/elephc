@@ -59,9 +59,12 @@ fn contextual_closure_sig(
         params,
         variadic,
         variadic_by_ref,
+        variadic_type,
         return_type,
         body,
         captures,
+        capture_refs,
+        is_arrow,
         ..
     } = &callback.kind
     else {
@@ -76,6 +79,26 @@ fn contextual_closure_sig(
             ));
         }
     }
+
+    // The body is checked like any other closure's, with `$matches` typed. Without it, nothing
+    // inside was seen: a library a call needs was not linked, and a parameter the body assigns
+    // another type to kept the contextual array storage.
+    let checked_captures = crate::types::checker::callables::closure_captures_for_check(
+        *is_arrow, captures, capture_refs, env,
+    );
+    checker.infer_closure_type_with_param_hints(
+        params,
+        variadic,
+        *variadic_by_ref,
+        variadic_type,
+        return_type,
+        body,
+        &checked_captures,
+        capture_refs,
+        callback,
+        env,
+        contextual_arg_types,
+    )?;
 
     let mut closure_env = env.clone();
     let mut param_types = Vec::new();
