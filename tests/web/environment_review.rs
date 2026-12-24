@@ -21,7 +21,8 @@ function hidden_compare(int $left, int $right): int {
 }
 "#;
 
-/// Compiles one observer path and verifies that consecutive requests see fresh process values.
+/// Compiles one observer path and verifies that every request ends in php's undefined-function
+/// error for the computed `eval` name.
 fn assert_callback_environment(label: &str, declarations: &str, handle: &str) {
     let dir = EnvironmentFixture(make_test_dir(label));
     let source = format!(r#"<?php
@@ -38,8 +39,9 @@ Elephc\Web\Worker::register(new ReviewApplication());
     let _server = environment_server(&binary, &addr, false);
     for _ in 0..2 {
         let response = http_get(&addr, "/");
-        assert!(response.starts_with("HTTP/1.1 200"), "{label}: {response}");
-        assert_eq!(raw_response_body(&response).trim(), "present", "{label}");
+        // `php -n`: a function name held in a string never reaches the `eval` construct.
+        assert!(raw_response_body(&response).contains("Call to undefined function eval()"),
+            "{label}: {response}");
     }
 }
 
