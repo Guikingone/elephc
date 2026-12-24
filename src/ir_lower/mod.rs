@@ -13,7 +13,7 @@
 mod array_pointer_scan;
 mod boxed_array_appends;
 pub(crate) mod builtin_datetime;
-mod class_activation_guard;
+pub(crate) mod class_activation_guard;
 mod class_scans;
 mod clone_overrides;
 mod closure_param_hints;
