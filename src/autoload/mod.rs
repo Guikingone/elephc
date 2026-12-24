@@ -28,6 +28,7 @@ mod interpret;
 pub(crate) mod lazy_init;
 mod registry;
 mod rule;
+pub(crate) mod parents_first;
 mod walk;
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
@@ -46,6 +47,8 @@ use walk::{collect_declared_fqns, collect_declared_functions, collect_reference_
 #[derive(Debug, Default, Clone)]
 pub struct DeclarationSourceFiles {
     pub class_likes: HashMap<String, String>,
+    /// Keys of the class-likes the autoload pass spliced into the program.
+    pub autoloaded_class_likes: HashSet<String>,
     pub functions: HashMap<String, String>,
     /// Parsed source inputs, independent of whether PHP has entered their files.
     pub source_units: std::collections::BTreeMap<PathBuf, crate::resolver::SourceUnit>,
@@ -349,6 +352,8 @@ fn run_collecting_included_on_compiler_stack(
     // name three times). A namespaced declaration is excluded: PHP falls back to the global
     // namespace only, never to another one.
 
+    // The class-likes the splices below bring in, as lookup keys.
+    let mut autoloaded: HashSet<String> = HashSet::default();
     while load_classes {
         let mut declared = collect_declared_fqns(&program);
         seed_builtin_declared_fqns(&mut declared);
@@ -449,6 +454,9 @@ fn run_collecting_included_on_compiler_stack(
                         declared_keys.extend(
                             bundle_names.iter().map(|name| crate::names::php_symbol_key(name)),
                         );
+                        autoloaded.extend(bundle_names.iter().map(|name| {
+                            crate::names::php_symbol_key(name.trim_start_matches('\\'))
+                        }));
                         declared.extend(bundle_names);
                         insertions.push((stmt_idx, bundle));
                     }
@@ -473,6 +481,7 @@ fn run_collecting_included_on_compiler_stack(
     for path in &deferred {
         included.remove(path);
     }
+    declaration_sources.autoloaded_class_likes = autoloaded;
     let mut loaded_files: Vec<PathBuf> = included.into_iter().collect();
     loaded_files.sort();
     Ok((program, loaded_files, declaration_sources))

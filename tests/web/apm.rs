@@ -286,7 +286,7 @@ fail_hard();
 fn web_apm_counts_requests_that_kill_their_worker() {
     let fixture = make_test_dir("web_apm_crash");
     // `exit()` ends only its request (a served one); `abort()` is the real worker crash.
-    let source = r#"<?php
+    let source = r#"<?php ini_set('display_errors', '0'); // php answers 500 only with the report hidden
 extern function abort(): void;
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 if ($path === '/throw') {
@@ -588,7 +588,7 @@ fn web_apm_groups_the_errors_of_isolated_requests() {
 /// Serves failing and succeeding requests built with `flags` and checks their errors.
 fn errors_are_grouped(flags: &[&str]) {
     let fixture = make_test_dir("web_apm_errors");
-    let source = r#"<?php
+    let source = r#"<?php ini_set('display_errors', '0'); // php answers 500 only with the report hidden
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 if ($path === '/pay') {
     throw new RuntimeException('card declined');
@@ -685,7 +685,7 @@ fn web_apm_collector_exports_otlp_metrics() {
 #[test]
 fn web_apm_propagates_the_trace_context_and_keeps_it_with_errors() {
     let fixture = make_test_dir("web_apm_trace");
-    let source = r#"<?php
+    let source = r#"<?php ini_set('display_errors', '0'); // php answers 500 only with the report hidden
 $context = (string) getenv('ELEPHC_TRACEPARENT');
 if (parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/pay') {
     throw new RuntimeException('declined under ' . $context);

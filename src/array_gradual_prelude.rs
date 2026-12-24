@@ -337,11 +337,10 @@ pub fn inject_if_used(
         }
         index += 1;
     }
-    // A program that declares one of the names itself keeps its own definition.
-    if wanted
-        .iter()
-        .any(|name| program_declares_function(&program, name))
-    {
+    // This runs again once autoloaded files are in: a helper the first run declared stays, and
+    // the ones only those files call are added. A program declaring a name keeps its definition.
+    wanted.retain(|name| !program_declares_function(&program, name));
+    if wanted.is_empty() {
         return program;
     }
     let mut combined: Program = declarations()

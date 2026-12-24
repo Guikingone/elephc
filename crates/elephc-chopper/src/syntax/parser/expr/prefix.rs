@@ -527,10 +527,12 @@ fn unary_plus(inner: Box<Expr>) -> ExprKind {
 /// argument parser. Any other operand keeps the historical unary construct, its binding
 /// power, and its `ExprKind::Clone` AST shape.
 fn parse_clone(tokens: &[SpannedToken], pos: &mut usize, span: Span) -> Result<Expr, CompileError> {
+    // `clone (object) $x` casts the operand; it is not the call form.
     if matches!(
         tokens.get(*pos + 1).map(|(token, _)| token),
         Some(Token::LParen)
-    ) {
+    ) && peek_cast(tokens, *pos + 1).is_none()
+    {
         *pos += 2;
         return parse_function_call_or_callable(tokens, pos, span, Name::unqualified("clone"));
     }

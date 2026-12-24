@@ -21,6 +21,13 @@ pub(super) fn lower_function_variant_mark(ctx: &mut FunctionContext<'_>, inst: &
     let parsed = function_variants::parse_variant_label(label).ok_or_else(|| {
         CodegenIrError::invalid_module(format!("invalid function variant label '{}'", label))
     })?;
+    // Pruning drops a declaration nothing can call. Its mark can survive inside a function body
+    // (the `opcache.preload` startup function), and would then name a symbol never emitted.
+    if let [variant] = parsed.variants.as_slice() {
+        if !ctx.module.functions.iter().any(|function| &function.name == variant) {
+            return Ok(());
+        }
+    }
     function_variants::emit_variant_mark(ctx.emitter, ctx.data, &parsed)
 }
 

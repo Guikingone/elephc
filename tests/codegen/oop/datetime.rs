@@ -4319,3 +4319,195 @@ t(1000000000, v($n), v($n), v($n), v($n));
     );
     assert_eq!(out, "04:18 16:54\n05:36 17:46\n06:23 18:59\n03:31 15:41\n03:18 03:18\n08:48 08:48 03:18 21:24 08:48\n08:48 21:24\n");
 }
+
+/// `serialize()`, `unserialize()`, `__set_state()`, `var_export()`, `var_dump()`, `clone` and
+/// `json_encode()` of a `DateTimeZone` and of a subclass, for the three `timezone_type`s: a zone
+/// unserialized as UTC with no property. Expected output is php's.
+#[test]
+fn test_datetime_zone_serialization_round_trip() {
+    let out = compile_and_run(
+        r#"<?php
+class Z extends DateTimeZone { public $extra = 1; }
+foreach (["Europe/Paris", "+05:30", "CET"] as $n) {
+    $z = new DateTimeZone($argc > 0 ? $n : "UTC");
+    $s = serialize($z);
+    echo $s, "\n", unserialize($s)->getName(), " ", (clone $z)->getName(), " ", json_encode($z), "\n";
+    var_export($z); echo "\n";
+    var_dump($z);
+    echo DateTimeZone::__set_state($z->__serialize())->getName(), "\n";
+}
+$s = serialize(new Z("UTC"));
+$u = unserialize($s);
+echo $s, "\n", get_class($u), " ", $u->getName(), " ", $u->extra, "\n";
+echo json_encode($u), "\n";
+echo get_class(Z::__set_state(["timezone_type" => 3, "timezone" => "UTC"])), "\n";
+foreach (['O:12:"DateTimeZone":2:{s:13:"timezone_type";i:3;s:8:"timezone";s:3:"Bad";}', 'O:12:"DateTimeZone":0:{}'] as $bad) {
+    try { unserialize($bad); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        r#"O:12:"DateTimeZone":2:{s:13:"timezone_type";i:3;s:8:"timezone";s:12:"Europe/Paris";}
+Europe/Paris Europe/Paris {"timezone_type":3,"timezone":"Europe\/Paris"}
+\DateTimeZone::__set_state(array(
+   'timezone_type' => 3,
+   'timezone' => 'Europe/Paris',
+))
+object(DateTimeZone)#1 (2) {
+  ["timezone_type"]=>
+  int(3)
+  ["timezone"]=>
+  string(12) "Europe/Paris"
+}
+Europe/Paris
+O:12:"DateTimeZone":2:{s:13:"timezone_type";i:1;s:8:"timezone";s:6:"+05:30";}
++05:30 +05:30 {"timezone_type":1,"timezone":"+05:30"}
+\DateTimeZone::__set_state(array(
+   'timezone_type' => 1,
+   'timezone' => '+05:30',
+))
+object(DateTimeZone)#2 (2) {
+  ["timezone_type"]=>
+  int(1)
+  ["timezone"]=>
+  string(6) "+05:30"
+}
++05:30
+O:12:"DateTimeZone":2:{s:13:"timezone_type";i:2;s:8:"timezone";s:3:"CET";}
+CET CET {"timezone_type":2,"timezone":"CET"}
+\DateTimeZone::__set_state(array(
+   'timezone_type' => 2,
+   'timezone' => 'CET',
+))
+object(DateTimeZone)#1 (2) {
+  ["timezone_type"]=>
+  int(2)
+  ["timezone"]=>
+  string(3) "CET"
+}
+CET
+O:1:"Z":3:{s:13:"timezone_type";i:3;s:8:"timezone";s:3:"UTC";s:5:"extra";i:1;}
+Z UTC 1
+{"extra":1,"timezone_type":3,"timezone":"UTC"}
+DateTimeZone
+Invalid serialization data for DateTimeZone object
+Invalid serialization data for DateTimeZone object
+"#
+    );
+}
+
+/// A subclass of `DateTimeZone` keeps its protected and private properties through `serialize()`
+/// and `__serialize()`, may declare `$name`, two zones of different kinds refuse comparison, and a
+/// `DatePeriod` subclass may declare properties named like elephc's own storage.
+#[test]
+fn test_datetime_zone_subclass_state_and_comparison() {
+    let out = compile_and_run(
+        r#"<?php
+class MyZ extends DateTimeZone { public $x = 'q'; protected $p = 7; private $y = [2]; public $name = 3; }
+class MyP extends DatePeriod { public $started = 'mine'; public $idx = 'i'; }
+function t(callable $f): void { try { echo $f(), "\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+$z = new MyZ('Asia/Tokyo');
+echo str_replace("\0", '~', serialize($z)), "\n";
+echo json_encode($z), "\n";
+foreach ($z->__serialize() as $k => $v) { echo str_replace("\0", '~', $k), '=', json_encode($v), ';'; }
+echo "\n";
+$back = unserialize(serialize($z));
+echo $back->getName(), ' ', $back->name, ' ', json_encode($back), "\n";
+$p = new MyP(new DateTime('2024-01-01', new DateTimeZone('UTC')), new DateInterval('P1D'), 2);
+foreach ($p as $d) { echo $d->format('d'), ','; }
+echo $p->started, ' ', $p->idx, ' ', $p->recurrences, "\n";
+$utc = new DateTimeZone('utc');
+$copy = unserialize(serialize($utc));
+t(fn() => var_export($utc == $copy, true));
+t(fn() => var_export($copy == new DateTimeZone('UTC'), true));
+t(fn() => var_export($utc != new DateTimeZone('UTC'), true));
+t(fn() => var_export(new DateTimeZone('+01:00') == new DateTimeZone('+01:00'), true));
+t(fn() => var_export(new DateTimeZone('+01:00') == new DateTimeZone('+02:00'), true));
+t(fn() => var_export(new DateTimeZone('EST') < new DateTimeZone('CET'), true));
+t(fn() => var_export(new DateTimeZone('UTC') > new DateTimeZone('UTC'), true));
+t(fn() => json_encode([(array) new DateTimeZone('+01:00') === [] ? 'hidden' : 'hidden', get_object_vars($copy)]));
+"#,
+    );
+    assert_eq!(
+        out,
+        concat!(
+            "O:3:\"MyZ\":6:{s:13:\"timezone_type\";i:3;s:8:\"timezone\";s:10:\"Asia/Tokyo\";s:1:\"x\";s:1:\"q\";s:4:\"~*~p\";i:7;s:6:\"~MyZ~y\";a:1:{i:0;i:2;}s:4:\"name\";i:3;}\n",
+            "{\"x\":\"q\",\"name\":3,\"timezone_type\":3,\"timezone\":\"Asia\\/Tokyo\"}\n",
+            "timezone_type=3;timezone=\"Asia\\/Tokyo\";x=\"q\";~*~p=7;~MyZ~y=[2];name=3;\n",
+            "Asia/Tokyo 3 {\"x\":\"q\",\"name\":3,\"timezone_type\":3,\"timezone\":\"Asia\\/Tokyo\"}\n",
+            "01,02,03,mine i 3\n",
+            "DateException: Cannot compare two different kinds of DateTimeZone objects\n",
+            "true\n",
+            "DateException: Cannot compare two different kinds of DateTimeZone objects\n",
+            "true\n",
+            "false\n",
+            "false\n",
+            "false\n",
+            "[\"hidden\",[]]\n",
+        )
+    );
+}
+
+/// Ordering and comparing `DateTimeZone`s, same kind and mixed kinds, under every operator: the
+/// `DateException` is catchable and nothing the comparison held stays alive.
+#[test]
+fn test_datetime_zone_comparisons_are_catchable_and_release_their_operands() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+for ($i = 0; $i < 4; $i++) try { $p = new DateTimeZone("UTC"); $q = new DateTimeZone("utc"); echo json_encode(match (true) { default => $p < $q }), json_encode($p != $q), "\n"; } catch (Throwable $e) { echo get_class($e), $e->getMessage(), "\n"; }
+foreach (["==", "<", "!="] as $op) try { $p = new DateTimeZone("UTC"); $q = new DateTimeZone("+00:00"); echo "UTC", $op, "x", " ", json_encode(match ($op) { "==" => $p == $q, "<" => $p < $q, "!=" => $p != $q }), "\n"; } catch (Throwable $e) { echo $e->getMessage(), "\n"; }
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p == $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p != $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p < $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p <= $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p > $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p >= $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p <=> $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+"#,
+    );
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        concat!(
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "UTC==x Cannot compare two different kinds of DateTimeZone objects\n",
+            "UTC<x Cannot compare two different kinds of DateTimeZone objects\n",
+            "UTC!=x Cannot compare two different kinds of DateTimeZone objects\n",
+            "true x true x true x true x true x true x \n",
+            "false x false x false x false x false x false x \n",
+            "false x false x false x false x false x false x \n",
+            "true x true x true x true x true x true x \n",
+            "false x false x false x false x false x false x \n",
+            "true x true x true x true x true x true x \n",
+            "0 x 0 x 0 x 0 x 0 x 0 x \n",
+        ),
+        "stderr={}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

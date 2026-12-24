@@ -89,7 +89,7 @@ fn parse(source: &str) -> Program {
 /// Reads the resolver's hidden include temporary from the flattened top-level statements.
 fn include_temporary_id(program: &[crate::parser::ast::Stmt]) -> Option<usize> {
     program.iter().find_map(|stmt| match &stmt.kind {
-        StmtKind::Assign { name, .. } => name.strip_prefix("__elephc_inc_")?.parse().ok(),
+        StmtKind::Assign { name, .. } => name.strip_prefix("__elephc_inc_")?.split('#').next()?.parse().ok(),
         StmtKind::NamespaceBlock { body, .. } | StmtKind::Synthetic(body) => {
             include_temporary_id(body)
         }

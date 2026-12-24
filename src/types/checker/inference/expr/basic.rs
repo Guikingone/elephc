@@ -62,6 +62,7 @@ impl Checker {
         expr: &Expr,
         env: &TypeEnv,
     ) -> Result<PhpType, CompileError> {
+        let outer_span = expr.span;
         match &expr.kind {
             ExprKind::IncludeValue { .. } => unreachable!(
                 "ExprKind::IncludeValue must be expanded by the resolver"
@@ -112,6 +113,7 @@ impl Checker {
             }
             ExprKind::Negate(inner) => {
                 let ty = self.infer_type(inner, env)?;
+                self.note_unary_throw_site(expr, false, inner, &ty);
                 if let Some(plan) = crate::types::object_operators::binary_plan_with_classes(
                     &crate::parser::ast::BinOp::Sub, &PhpType::Int, &ty, &self.classes,
                 ) {
@@ -156,7 +158,10 @@ impl Checker {
                 self.infer_type(inner, env)?;
                 Ok(PhpType::Int)
             }
-            ExprKind::PreIncrement(name) | ExprKind::PreDecrement(name) => match env.get(name) {
+            ExprKind::PreIncrement(name) | ExprKind::PreDecrement(name) => match {
+                self.note_incdec_throw_site(expr.span, env.get(name));
+                env.get(name)
+            } {
                 Some(ty) if crate::types::object_operators::binary_plan_with_classes(
                     &crate::parser::ast::BinOp::Add, ty, &PhpType::Int, &self.classes,
                 ).is_some() => {
@@ -210,7 +215,10 @@ impl Checker {
                     &format!("Undefined variable: ${}", name),
                 )),
             },
-            ExprKind::PostIncrement(name) | ExprKind::PostDecrement(name) => match env.get(name) {
+            ExprKind::PostIncrement(name) | ExprKind::PostDecrement(name) => match {
+                self.note_incdec_throw_site(expr.span, env.get(name));
+                env.get(name)
+            } {
                 Some(ty) if crate::types::object_operators::binary_plan_with_classes(
                     &crate::parser::ast::BinOp::Add, ty, &PhpType::Int, &self.classes,
                 ).is_some() => {
@@ -550,6 +558,7 @@ impl Checker {
             }
             ExprKind::Cast { target, expr } => {
                 let source_ty = self.infer_type(expr, env)?;
+                self.note_cast_throw_site(outer_span, target, &source_ty);
                 use crate::parser::ast::CastType;
                 Ok(match target {
                     CastType::Int => PhpType::Int,

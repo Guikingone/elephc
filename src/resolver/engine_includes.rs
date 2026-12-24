@@ -89,13 +89,14 @@ pub(super) fn resolve_include_stmt(
         ));
     }
 
-    let (included_stmts, source_unit) =
+    let (mut included_stmts, source_unit) =
         match parse_file_with_source(&resolved, stmt.span, &state.conditional_defines) {
             Ok(parsed) => parsed,
             Err(error) if super::skips_unparseable_include(&resolved, &error) => return Ok(None),
             Err(error) => return Err(error),
         };
     state.source_units.record(source_unit, stmt.span)?;
+    super::included_scope::apply(&mut included_stmts, state.this_bindable);
     record_declaration_sources(&included_stmts, &canonical, state)?;
 
     let included_dir = resolved.parent().unwrap_or(base_dir);
@@ -207,10 +208,10 @@ pub(super) fn expand_value_include(
     state: &mut ResolveState,
     function_variants: &FunctionVariantRegistry,
 ) -> Result<Vec<Stmt>, CompileError> {
-    let tmp = format!(
+    let tmp = crate::names::generated_local_name(&format!(
         "__elephc_inc_{}",
         VALUE_INCLUDE_COUNTER.fetch_add(1, Ordering::Relaxed)
-    );
+    ));
 
     let include_stmt = Stmt::new(
         StmtKind::Include {

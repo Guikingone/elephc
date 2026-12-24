@@ -1,0 +1,1 @@
+<?php class Reg { static function compute(callable $cb, $item, bool &$save, ?Closure $set = null) { if ($save) { $save = false; if ($set) $set($item); } return $cb($item, $save); } }  $cb = function ($i, &$s) { $s = !$s; return "$i"; }; $s = true; echo Reg::compute($cb, 'a', $s); var_dump($s);

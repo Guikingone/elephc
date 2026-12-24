@@ -599,6 +599,9 @@ pub struct ClassInfo {
     /// an untyped `$o`). The slot's `properties` entry is then `Mixed`; this record, keyed by layout
     /// slot, keeps the constraint its reference cell enforces (`property_slot_reference_guard`).
     pub boxed_property_declared_types: HashMap<usize, PhpType>,
+    /// The PHP-visible declaration of every slot such a reference widened, whatever its type,
+    /// keyed by layout slot. Reflection reports the declaration, not the boxed storage.
+    pub widened_property_declarations: HashMap<usize, PhpType>,
     pub final_static_properties: HashSet<String>,
     pub method_decls: Vec<std::sync::Arc<ClassMethod>>,
     pub methods: crate::fast_hash::FastMap<String, FunctionSig>,

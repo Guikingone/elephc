@@ -468,6 +468,7 @@ impl PostTypecheckOptimizer {
         let sites: HashSet<Span> = check
             .scalar_guard_arg_sites
             .union(&check.binding_type_error_sites)
+            .chain(&check.operand_throw_sites)
             .copied()
             .collect();
         Self::new_with_type_metadata(

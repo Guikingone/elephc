@@ -2581,6 +2581,16 @@ fn lower_body_into_function(
             ctx.mark_ref_bound_local(name);
         }
     }
+    // A by-reference parameter the body cannot rebind keeps the caller's representation.
+    for (index, (name, _)) in params.iter().enumerate() {
+        if by_ref_params.get(index).copied().unwrap_or(false)
+            && !body_contains_eval
+            && !body_can_rebind(body, name)
+        {
+            let slot = ctx.declare_local(name, ctx.local_type(name));
+            ctx.builder.pin_by_ref_parameter_slot(slot);
+        }
+    }
     // Parameter slots must remain the contiguous ABI prefix before hidden owners are appended.
     for (index, (name, _)) in params.iter().enumerate() {
         let incoming_cell = ctx.builder.function().params.get(index)
@@ -3235,6 +3245,32 @@ fn function_params(signature: &FunctionSig) -> Vec<FunctionParam> {
             variadic: signature.variadic.as_deref() == Some(name.as_str()),
         })
         .collect()
+}
+
+/// Reports whether `body` can detach `name` from the cell it came with: `unset`, `=&`,
+/// `global`, `static` or a by-reference `foreach` value.
+fn body_can_rebind(body: &[Stmt], name: &str) -> bool {
+    use crate::parser::ast::visit::{walk_nodes, Node};
+    let mut rebinds = false;
+    walk_nodes(body, &mut |node| match node {
+        Node::Stmt(stmt) => match &stmt.kind {
+            StmtKind::RefAssign { target, .. } => rebinds |= target == name,
+            StmtKind::Global { vars } => rebinds |= vars.iter().any(|var| var == name),
+            StmtKind::StaticVar { name: declared, .. } => rebinds |= declared == name,
+            StmtKind::Foreach { value_var, value_by_ref: true, .. } => rebinds |= value_var == name,
+            _ => {}
+        },
+        Node::Expr(expr) => {
+            if let ExprKind::FunctionCall { name: callee, args } = &expr.kind {
+                if callee.as_str().trim_start_matches('\\').eq_ignore_ascii_case("unset") {
+                    rebinds |= args
+                        .iter()
+                        .any(|arg| matches!(&arg.kind, ExprKind::Variable(var) if var == name));
+                }
+            }
+        }
+    });
+    rebinds
 }
 
 /// Returns an EIR ABI signature with boxed dynamic and object-reference parameters.

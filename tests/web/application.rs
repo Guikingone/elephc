@@ -491,6 +491,39 @@ Elephc\Web\Worker::register(new Application());
     }
 }
 
+/// What the preload declared and what the application's boot included stay declared in every
+/// request a retained application serves.
+#[test]
+fn web_application_keeps_boot_and_preload_declarations_between_requests() {
+    let fixture = Fixture(make_test_dir("web_application_declarations"));
+    let preload = fixture.0.join("preload.php");
+    fs::write(&preload, "<?php\nfunction from_preload() { return 'pre'; }\nclass PreC {}\n").unwrap();
+    fs::write(fixture.0.join("boot.php"), "<?php\nfunction from_boot() { return 'boot'; }\nclass BootC {}\n").unwrap();
+    let source = r#"<?php
+require __DIR__ . '/boot.php';
+class Application implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        foreach (['from_preload', 'from_boot'] as $f) echo function_exists($f) ? $f() : 'no', ' ';
+        echo class_exists('PreC', false) ? 1 : 0, class_exists('BootC', false) ? 1 : 0;
+        new BootC();
+    }
+    public function shutdown(): void {}
+}
+Elephc\Web\Worker::register(new Application());
+"#;
+    let preload_option = format!("opcache.preload={}", preload.display());
+    let binary = compile_web_with_flags(&fixture.0, source, "app", &[
+        "--web-lifecycle=application", "--ini", "opcache.enable_cli=1", "--ini", &preload_option,
+    ]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let mut server = spawn_server(&binary, &addr, "1");
+    for _ in 0..3 {
+        assert_eq!(body(&addr, "/"), "pre boot 11");
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+}
+
 /// The shipped portable application and native adapter compile and demonstrate independent requests.
 #[test]
 fn web_application_example_reuses_its_counter() {

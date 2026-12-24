@@ -4987,7 +4987,7 @@ fn datetime_debug_info_owner(
 fn is_datetime_runtime_debug_info_class(name: &str) -> bool {
     matches!(
         php_symbol_key(name).as_str(),
-        "datetime" | "datetimeimmutable"
+        "datetime" | "datetimeimmutable" | "datetimezone"
     )
 }
 
@@ -6370,6 +6370,7 @@ mod tests {
             declared_static_properties: HashSet::default(),
             boxed_static_declared_types: HashMap::default(),
             boxed_property_declared_types: HashMap::default(),
+            widened_property_declarations: HashMap::default(),
             final_static_properties: HashSet::default(),
             method_decls: Vec::new(),
             methods: crate::fast_hash::FastMap::default(),

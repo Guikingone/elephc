@@ -1,6 +1,7 @@
 //! Purpose:
-//! Finds the locals of one function body whose reference cell must hold a boxed `mixed` payload
-//! from its very first promotion, because the variable is stored as a reference array element.
+//! Finds the locals of one function body that must be boxed `mixed` from their first store,
+//! because the body later binds them by reference to a holder that reads a boxed value: an array
+//! element, a property, or a `use (&$x)` capture.
 //!
 //! Called from:
 //! - `crate::ir_lower::function`, once per lowered body (`LoweringContext::array_referenced_locals`).
@@ -25,6 +26,29 @@ pub(crate) fn array_referenced_locals(body: &[Stmt]) -> HashSet<String> {
     let mut aliases: HashMap<String, Vec<String>> = HashMap::default();
     walk_nodes(body, &mut |node| match node {
         Node::Stmt(stmt) => {
+            // A property or static element bound to a local reads its cell as a boxed value.
+            if let StmtKind::PropertyRefAssign { source, .. }
+            | StmtKind::StaticPropertyElementRefAssign { source, .. } = &stmt.kind
+            {
+                if let ExprKind::Variable(name) = &source.kind {
+                    seeds.insert(name.clone());
+                }
+            }
+            // `$o->p =& $v` parses as the pair "store the value, then bind `$v` to the
+            // property's cell".
+            if let StmtKind::Synthetic(pair) = &stmt.kind {
+                if let [first, second] = pair.as_slice() {
+                    if let (
+                        StmtKind::PropertyAssign { value, .. },
+                        StmtKind::RefAssign { target, .. },
+                    ) = (&first.kind, &second.kind)
+                    {
+                        if matches!(&value.kind, ExprKind::Variable(name) if name == target) {
+                            seeds.insert(target.clone());
+                        }
+                    }
+                }
+            }
             if let StmtKind::RefAssign { target, source } = &stmt.kind {
                 if let ExprKind::Variable(name) = &source.kind {
                     aliases.entry(target.clone()).or_default().push(name.clone());
@@ -39,6 +63,7 @@ pub(crate) fn array_referenced_locals(body: &[Stmt]) -> HashSet<String> {
                 }
             };
             match &expr.kind {
+                ExprKind::Closure { capture_refs, .. } => seeds.extend(capture_refs.iter().cloned()),
                 ExprKind::ArrayReference(inner) => seed(inner),
                 ExprKind::ArrayLiteral(items) => {
                     for item in items {

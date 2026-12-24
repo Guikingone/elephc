@@ -722,6 +722,11 @@ pub fn inject_late_if_used(
     inventory: &mut crate::optimize::reachability::PreludeInventory,
 ) -> Program {
     if inventory.groups.contains_key(PRELUDE_GROUP) {
+        // The surface is declared, but the helper an autoloaded file's `array_rand` needs is
+        // only kept once it is named required.
+        if program_references_array_rand(&program) {
+            inventory.record_required_function(PRELUDE_GROUP, ARRAY_RAND_HELPER);
+        }
         return program;
     }
     crate::compiler_stack::with_compiler_stack(|| {
@@ -1004,6 +1009,23 @@ mod tests {
         let injected = inject_if_used(Vec::new(), true, &mut inventory);
         assert!(!injected.is_empty());
         assert!(inventory.groups.contains_key(PRELUDE_GROUP));
+    }
+
+    /// `array_rand` first named by an autoloaded file keeps its helper although the early gate
+    /// already declared the surface.
+    #[test]
+    fn late_injection_requires_the_array_rand_helper() {
+        let parse = |source: &str| {
+            crate::parser::parse(&crate::lexer::tokenize(source).expect("tokenize")).expect("parse")
+        };
+        let mut inventory = crate::optimize::reachability::PreludeInventory::new();
+        let early = inject_if_used(parse("<?php echo random_int(1, 2);"), false, &mut inventory);
+        let helper = crate::names::php_symbol_key(ARRAY_RAND_HELPER);
+        assert!(!inventory.required_functions().contains(&helper));
+        let mut loaded = early;
+        loaded.extend(parse("<?php function pick(array $a) { return array_rand($a); }"));
+        inject_late_if_used(loaded, &mut inventory);
+        assert!(inventory.required_functions().contains(&helper));
     }
 
     /// An unrelated program carries no random declarations and no bridge externs.

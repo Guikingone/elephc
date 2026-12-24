@@ -629,7 +629,7 @@ fn fold_literal_path(expr: &Expr) -> Option<String> {
 /// calls on those. Nothing in that shape reads a caller's variable, depends on the calling class
 /// (`self`, `static`, `$this`, a closure's bound scope), declares a nameable symbol, or includes
 /// another file -- which are exactly the ways an include's scope shows through.
-fn unit_file_is_eligible(path: &Path, defines: &HashSet<String>) -> bool {
+pub(crate) fn unit_file_is_eligible(path: &Path, defines: &HashSet<String>) -> bool {
     parse_physical_file(path, defines).is_some_and(|program| unit_body_is_eligible(&program))
 }
 

@@ -1907,18 +1907,11 @@ fn test_null_probes_accept_a_never_declared_variable() {
     expect_no_error("<?php var_dump(isset($neverE['k']));");
 }
 
-/// Verifies a probed name that is ALSO assigned in the same scope keeps the diagnostic.
-///
-/// The tolerance is only sound while the variable stays `null` for the whole scope: main's local
-/// types come from the final global environment, so an assigned name gets that assigned type on a
-/// slot the probe would read before any store. Accepting it would miscompile, so the deferred
-/// check restores the original error.
+/// Verifies a probed top-level name that is assigned later is accepted: it is `null` until its
+/// first store, as in PHP (`tests/codegen/local_definedness.rs` checks the values).
 #[test]
-fn test_null_probe_on_a_later_assigned_variable_is_still_rejected() {
-    expect_error(
-        "<?php if (!isset($cfg)) { $cfg = 3; } var_dump($cfg);",
-        "Undefined variable: $cfg",
-    );
+fn test_null_probe_on_a_later_assigned_variable_is_accepted() {
+    expect_no_error("<?php if (!isset($cfg)) { $cfg = 3; } var_dump($cfg);");
 }
 
 /// Verifies a non-numeric string constant at an `int` parameter is rejected with PHP's

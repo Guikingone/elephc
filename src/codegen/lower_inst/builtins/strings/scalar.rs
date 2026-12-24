@@ -74,8 +74,8 @@ pub(crate) fn lower_number_format(
     abi::emit_push_float_reg(ctx.emitter, abi::float_result_reg(ctx.emitter));
 
     push_decimal_count(ctx, inst)?;
-    push_separator_byte(ctx, inst, 2, 46, false, "decimal separator")?;
-    push_separator_byte(ctx, inst, 3, 44, true, "thousands separator")?;
+    push_separator(ctx, inst, 2, b".", "decimal separator")?;
+    push_separator(ctx, inst, 3, b",", "thousands separator")?;
     pop_number_format_args(ctx);
     abi::emit_call_label(ctx.emitter, "__rt_number_format");
     store_if_result(ctx, inst)
@@ -92,100 +92,48 @@ pub(super) fn push_decimal_count(ctx: &mut FunctionContext<'_>, inst: &Instructi
     Ok(())
 }
 
-/// Pushes a one-byte separator argument, using `default_byte` when it is omitted.
-pub(super) fn push_separator_byte(
+/// Pushes a separator argument as a pointer and a length, using `default` when it is omitted.
+/// php accepts any string, including an empty one and one of several bytes.
+pub(super) fn push_separator(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
     operand_index: usize,
-    default_byte: i64,
-    empty_string_means_zero: bool,
+    default: &[u8],
     name: &str,
 ) -> Result<()> {
+    let (pointer, length) = match ctx.emitter.target.arch {
+        Arch::AArch64 => ("x1", "x2"),
+        Arch::X86_64 => ("rax", "rdx"),
+    };
     if inst.operands.len() > operand_index {
         let value = expect_operand(inst, operand_index)?;
-        load_separator_byte(ctx, value, empty_string_means_zero, name)?;
+        if ctx.value_php_type(value)? != PhpType::Str {
+            return Err(CodegenIrError::unsupported(format!(
+                "number_format {} for non-string operand",
+                name
+            )));
+        }
+        ctx.load_string_value_to_regs(value, pointer, length)?;
     } else {
-        abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), default_byte);
+        let (label, len) = ctx.data.add_string(default);
+        abi::emit_symbol_address(ctx.emitter, pointer, &label);
+        abi::emit_load_int_immediate(ctx.emitter, length, len as i64);
     }
-    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    abi::emit_push_reg(ctx.emitter, pointer);
+    abi::emit_push_reg(ctx.emitter, length);
     Ok(())
-}
-
-/// Loads the first byte of a separator string into the integer result register.
-pub(super) fn load_separator_byte(
-    ctx: &mut FunctionContext<'_>,
-    value: ValueId,
-    empty_string_means_zero: bool,
-    name: &str,
-) -> Result<()> {
-    if ctx.value_php_type(value)? != PhpType::Str {
-        return Err(CodegenIrError::unsupported(format!(
-            "number_format {} for non-string operand",
-            name
-        )));
-    }
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.load_string_value_to_regs(value, "x1", "x2")?;
-            if empty_string_means_zero {
-                emit_aarch64_empty_separator_guard(ctx);
-            } else {
-                ctx.emitter.instruction("ldrb w0, [x1]");                       // load the first byte of the separator string
-            }
-        }
-        Arch::X86_64 => {
-            ctx.load_string_value_to_regs(value, "rax", "rdx")?;
-            if empty_string_means_zero {
-                emit_x86_64_empty_separator_guard(ctx);
-            } else {
-                ctx.emitter.instruction("movzx eax, BYTE PTR [rax]");           // load the first byte of the separator string
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Emits the AArch64 empty-string fallback for the optional thousands separator.
-pub(super) fn emit_aarch64_empty_separator_guard(ctx: &mut FunctionContext<'_>) {
-    let use_zero = ctx.next_label("nf_sep_zero");
-    let done = ctx.next_label("nf_sep_done");
-    ctx.emitter.instruction(&format!("cbz x2, {}", use_zero));                  // use the no-separator sentinel when the separator string is empty
-    ctx.emitter.instruction("ldrb w0, [x1]");                                   // load the first byte of the non-empty separator string
-    ctx.emitter.instruction(&format!("b {}", done));                            // skip the empty-string separator fallback
-    ctx.emitter.label(&use_zero);
-    abi::emit_load_int_immediate(ctx.emitter, "x0", 0);
-    ctx.emitter.label(&done);
-}
-
-/// Emits the x86_64 empty-string fallback for the optional thousands separator.
-pub(super) fn emit_x86_64_empty_separator_guard(ctx: &mut FunctionContext<'_>) {
-    let use_zero = ctx.next_label("nf_sep_zero");
-    let done = ctx.next_label("nf_sep_done");
-    ctx.emitter.instruction("test rdx, rdx");                                   // check whether the separator string is empty
-    ctx.emitter.instruction(&format!("jz {}", use_zero));                       // use the no-separator sentinel for an empty separator
-    ctx.emitter.instruction("movzx eax, BYTE PTR [rax]");                       // load the first byte of the non-empty separator string
-    ctx.emitter.instruction(&format!("jmp {}", done));                          // skip the empty-string separator fallback
-    ctx.emitter.label(&use_zero);
-    abi::emit_load_int_immediate(ctx.emitter, "rax", 0);
-    ctx.emitter.label(&done);
 }
 
 /// Pops the staged arguments into the runtime helper's target ABI registers.
 pub(super) fn pop_number_format_args(ctx: &mut FunctionContext<'_>) {
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            abi::emit_pop_reg(ctx.emitter, "x3");
-            abi::emit_pop_reg(ctx.emitter, "x2");
-            abi::emit_pop_reg(ctx.emitter, "x1");
-            abi::emit_pop_float_reg(ctx.emitter, "d0");
-        }
-        Arch::X86_64 => {
-            abi::emit_pop_reg(ctx.emitter, "rdx");
-            abi::emit_pop_reg(ctx.emitter, "rsi");
-            abi::emit_pop_reg(ctx.emitter, "rdi");
-            abi::emit_pop_float_reg(ctx.emitter, "xmm0");
-        }
+    let (registers, float) = match ctx.emitter.target.arch {
+        Arch::AArch64 => (["x5", "x4", "x3", "x2", "x1"], "d0"),
+        Arch::X86_64 => (["r8", "rcx", "rdx", "rsi", "rdi"], "xmm0"),
+    };
+    for register in registers {
+        abi::emit_pop_reg(ctx.emitter, register);
     }
+    abi::emit_pop_float_reg(ctx.emitter, float);
 }
 
 /// Loads a concrete scalar value as a floating-point runtime argument.

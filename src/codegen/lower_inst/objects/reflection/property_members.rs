@@ -88,6 +88,10 @@ pub(super) fn reflection_property_type_metadata(
 ) -> Option<ReflectionParameterTypeMetadata> {
     if info.visible_property_is_declared(property_name) {
         let (_, (_, property_type)) = info.visible_property(property_name)?;
+        let property_type = info
+            .visible_property_index(property_name)
+            .and_then(|slot| info.widened_property_declarations.get(&slot))
+            .unwrap_or(property_type);
         return reflection_parameter_type_metadata(None, property_type);
     }
     if !info.declared_static_properties.contains(property_name) {

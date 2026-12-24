@@ -458,6 +458,10 @@ pub(super) fn materialized_expr_type_for_merge(ctx: &LoweringContext<'_, '_>, ex
     }
     match &expr.kind {
         ExprKind::Variable(name) => {
+            // An include compiled inside an expression: its temporary is declared later.
+            if name.starts_with("__elephc_inc") && !ctx.local_types.contains_key(name) {
+                return PhpType::Mixed;
+            }
             // A read that may find the variable unassigned lowers as a boxed `mixed`.
             if crate::ir_lower::local_definedness::read_lowers_as_boxed_mixed(ctx, name) {
                 return PhpType::Mixed;
@@ -680,6 +684,11 @@ pub(super) fn assignment_result_expr<'e>(
     let ExprKind::Variable(name) = &result.kind else {
         return result;
     };
+    // An include's temporary is stored by several statements of the file it runs; none of them
+    // stands for the value alone.
+    if name.starts_with("__elephc_inc") {
+        return result;
+    }
     prelude
         .iter()
         .rev()

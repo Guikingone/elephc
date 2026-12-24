@@ -233,9 +233,16 @@ fn web_wrap_stmt_for(dispatch_handler: bool) -> Stmt {
 /// Without `dispatch_handler` (a program that cannot register a handler, see
 /// `may_register_exception_handler`) there is no handler to call: it is the 500 alone.
 fn uncaught_dispatch(dispatch_handler: bool) -> Vec<Stmt> {
-    let fail = || s_expr(e_call("\\elephc_web_handle_uncaught_exception", vec![]));
+    // php's "Fatal error: Uncaught" report first, then the 500. The report stays silent for an
+    // `exit()` or a fatal error unwinding through here, and when `display_errors` is off.
+    let fail = || {
+        vec![
+            s_expr(e_call(&format!("\\{}", application::REPORT_UNCAUGHT), vec![e_var("__elephc_exc")])),
+            s_expr(e_call("\\elephc_web_handle_uncaught_exception", vec![])),
+        ]
+    };
     if !dispatch_handler {
-        return vec![fail()];
+        return fail();
     }
     let dispatch = vec![
         s_assign("__elephc_exc_handler", e_call("\\set_exception_handler", vec![e_null()])),
@@ -243,18 +250,18 @@ fn uncaught_dispatch(dispatch_handler: bool) -> Vec<Stmt> {
             e_binop(e_var("__elephc_exc_handler"), BinOp::StrictNotEq, e_null()),
             vec![s_try(
                 vec![s_expr(e_closure_call("__elephc_exc_handler", vec![e_var("__elephc_exc")]))],
-                vec![(vec!["\\Throwable"], Some("__elephc_exc"), vec![fail()])],
+                vec![(vec!["\\Throwable"], Some("__elephc_exc"), fail())],
                 None,
             )],
             vec![],
-            Some(vec![fail()]),
+            Some(fail()),
         ),
     ];
     // An `exit()` (and a fatal error) unwinds through this catch too. php runs no exception
     // handler for either: the bridge alone answers it, and the response stands.
     vec![s_if(
         e_binop(e_call("\\elephc_web_exit_pending", vec![]), BinOp::NotEq, e_int(0)),
-        vec![fail()],
+        fail(),
         vec![],
         Some(dispatch),
     )]
@@ -574,6 +581,9 @@ fn inject_if_web_on_compiler_stack(
     // The callable-handler drop above stays here because it is POLICY, not reachability: those
     // declarations are heavy and a program that never mentions `session_set_save_handler` cannot
     // want them, which is a different question from what it can reach.
+    let mut combined = combined;
+    // The catch-all below calls it; the application lifecycle declares its own copy.
+    combined.push(application::report_uncaught_function());
     inventory.record_program("web", &combined);
     crate::error_handling_prelude::record_internal_callable_drain(inventory, "web");
     combined.extend(program);

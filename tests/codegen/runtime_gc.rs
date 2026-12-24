@@ -20,6 +20,8 @@ mod mixed_inc_dec_in_place;
 mod case_transform_owners;
 #[path = "runtime_gc/borrowed_numeric.rs"]
 mod borrowed_numeric;
+#[path = "runtime_gc/builtin_null_split_results.rs"]
+mod builtin_null_split_results;
 mod implicit_dispatch_receiver;
 mod property_write_receiver_lease;
 #[path = "runtime_gc/print_r_capture.rs"]

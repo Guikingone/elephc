@@ -49,6 +49,12 @@ pub(super) fn resolve_expr(
             once,
             required,
         } => {
+            if let Some(expanded) = super::scoped_expression_include::expand_in_expression(
+                &path, once, required, base_dir, declared_once, include_chain, state,
+                function_variants, span,
+            )? {
+                return Ok(expanded);
+            }
             let path = resolve_expr(
                 *path,
                 base_dir,
@@ -285,7 +291,7 @@ pub(super) fn resolve_expr(
                 base_dir,
                 declared_once,
                 include_chain,
-                state,
+                &ResolveState { this_bindable: !is_static || state.this_bindable, ..state.clone() },
                 function_variants,
             )?,
             is_arrow,
@@ -475,7 +481,74 @@ pub(super) fn resolve_expr(
             receiver,
             args: resolve_exprs(args, base_dir, declared_once, include_chain, state, function_variants)?,
         },
-        other => other,
+        ExprKind::Yield { key, value } => ExprKind::Yield {
+            key: match key {
+                Some(key) => Some(Box::new(resolve_expr(*key, base_dir, declared_once, include_chain, state, function_variants)?)),
+                None => None,
+            },
+            value: match value {
+                Some(value) => Some(Box::new(resolve_expr(*value, base_dir, declared_once, include_chain, state, function_variants)?)),
+                None => None,
+            },
+        },
+        ExprKind::YieldFrom(inner) => ExprKind::YieldFrom(Box::new(resolve_expr(*inner, base_dir, declared_once, include_chain, state, function_variants)?)),
+        ExprKind::Clone(inner) => ExprKind::Clone(Box::new(resolve_expr(*inner, base_dir, declared_once, include_chain, state, function_variants)?)),
+        ExprKind::Reference(inner) => ExprKind::Reference(Box::new(resolve_expr(*inner, base_dir, declared_once, include_chain, state, function_variants)?)),
+        ExprKind::ObjectClassName { object } => ExprKind::ObjectClassName { object: Box::new(resolve_expr(*object, base_dir, declared_once, include_chain, state, function_variants)?) },
+        ExprKind::Pipe { value, callable } => ExprKind::Pipe {
+            value: Box::new(resolve_expr(*value, base_dir, declared_once, include_chain, state, function_variants)?),
+            callable: Box::new(resolve_expr(*callable, base_dir, declared_once, include_chain, state, function_variants)?),
+        },
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            ExprKind::DynamicStaticPropertyAccess { receiver, property: Box::new(resolve_expr(*property, base_dir, declared_once, include_chain, state, function_variants)?) }
+        }
+        ExprKind::DynamicScopedConstantAccess { receiver, name } => {
+            ExprKind::DynamicScopedConstantAccess { receiver: Box::new(resolve_expr(*receiver, base_dir, declared_once, include_chain, state, function_variants)?), name }
+        }
+        ExprKind::NewDynamic { name_expr, args } => ExprKind::NewDynamic {
+            name_expr: Box::new(resolve_expr(*name_expr, base_dir, declared_once, include_chain, state, function_variants)?),
+            args: resolve_exprs(args, base_dir, declared_once, include_chain, state, function_variants)?,
+        },
+        ExprKind::NewDynamicObject { class_name, fallback_class, required_parent, args } => {
+            ExprKind::NewDynamicObject {
+                class_name: Box::new(resolve_expr(*class_name, base_dir, declared_once, include_chain, state, function_variants)?),
+                fallback_class,
+                required_parent,
+                args: resolve_exprs(args, base_dir, declared_once, include_chain, state, function_variants)?,
+            }
+        }
+        ExprKind::Runtime(mut runtime) => {
+            for child in runtime.exprs_mut() {
+                let taken = std::mem::replace(child, Expr::new(ExprKind::Null, span));
+                *child = resolve_expr(taken, base_dir, declared_once, include_chain, state, function_variants)?;
+            }
+            ExprKind::Runtime(runtime)
+        }
+        ExprKind::StaticPropertyAccess {
+            receiver: crate::parser::ast::StaticReceiver::Dynamic(class),
+            property,
+        } => ExprKind::StaticPropertyAccess {
+            receiver: crate::parser::ast::StaticReceiver::Dynamic(Box::new(resolve_expr(*class, base_dir, declared_once, include_chain, state, function_variants)?)),
+            property,
+        },
+        // Leaves. Listed one by one so a new `ExprKind` fails to compile here instead of
+        // carrying an include past the resolver.
+        leaf @ (ExprKind::StringLiteral(_)
+        | ExprKind::IntLiteral(_)
+        | ExprKind::FloatLiteral(_)
+        | ExprKind::Variable(_)
+        | ExprKind::BoolLiteral(_)
+        | ExprKind::Null
+        | ExprKind::PreIncrement(_)
+        | ExprKind::PostIncrement(_)
+        | ExprKind::PreDecrement(_)
+        | ExprKind::PostDecrement(_)
+        | ExprKind::ConstRef(_)
+        | ExprKind::This
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::ClassConstant { .. }
+        | ExprKind::ScopedConstantAccess { .. }
+        | ExprKind::MagicConstant(_)) => leaf,
     };
     Ok(Expr::new(kind, span))
 }

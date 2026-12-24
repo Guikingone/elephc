@@ -1,0 +1,111 @@
+int(7)
+int(8)
+int(41)
+string(2) "ab"
+int(41)
+string(2) "st"
+string(2) "ab"
+int(41)
+string(2) "ab"
+string(1) "w"
+array(2) {
+  [0]=>
+  string(2) "ab"
+  [1]=>
+  string(1) "w"
+}
+int(41)
+m
+int(41)
+string(4) "list"
+string(2) "ab"
+int(41)
+int(41)
+string(5) "after"
+int(41)
+bool(false)
+bool(true)
+bool(true)
+int(7)
+bool(true)
+string(2) "st"
+int(7)
+bool(true)
+int(7)
+string(1) "w"
+array(2) {
+  [0]=>
+  int(7)
+  [1]=>
+  string(1) "w"
+}
+bool(true)
+m
+bool(true)
+string(4) "list"
+int(7)
+bool(true)
+bool(true)
+string(5) "after"
+bool(true)
+float(2.5)
+float(3.5)
+float(1.5)
+string(2) "cd"
+float(1.5)
+string(2) "st"
+string(2) "cd"
+float(1.5)
+string(2) "cd"
+string(1) "w"
+array(2) {
+  [0]=>
+  string(2) "cd"
+  [1]=>
+  string(1) "w"
+}
+float(1.5)
+m
+float(1.5)
+string(4) "list"
+string(2) "cd"
+float(1.5)
+float(1.5)
+string(5) "after"
+float(1.5)
+string(2) "ab"
+string(1) "z"
+string(1) "s"
+int(9)
+string(1) "s"
+string(2) "st"
+int(9)
+string(1) "s"
+int(9)
+string(1) "w"
+array(2) {
+  [0]=>
+  int(9)
+  [1]=>
+  string(1) "w"
+}
+string(1) "s"
+m
+string(1) "s"
+string(4) "list"
+int(9)
+string(1) "s"
+string(1) "s"
+string(5) "after"
+string(1) "s"
+string(2) "ef"
+int(5)
+string(2) "st"
+string(2) "ef"
+int(5)
+string(4) "list"
+string(2) "ef"
+int(5)
+int(5)
+string(5) "after"
+int(5)
