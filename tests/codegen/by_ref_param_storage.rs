@@ -65,3 +65,7 @@ fixture!(
     /// Verifies a by-ref object parameter forwarded to an unknown callee taking the class.
     test_by_ref_object_parameter_forwarded, "object_parameter_forwarded"
 );
+fixture!(
+    /// Verifies a by-ref bool parameter handed to an unknown callee taking `&$x`.
+    test_by_ref_parameter_to_untyped_reference_callee, "untyped_reference_callee"
+);
