@@ -140,7 +140,7 @@ elephc native install --locked --offline
 ## Command reference
 
 ```text
-elephc native add <package>[@<exact-version>]
+elephc native add <package>[@<exact-version>]...
     [--target TARGET] [--offline] [--manifest-path FILE]
 
 elephc native install
@@ -164,7 +164,7 @@ elephc native prune
 
 | Command | Effect |
 |---|---|
-| `add` | Add one exact catalog package and install it before publishing the manifest and lock. Re-adding the same exact version is idempotent; use `update` to change versions. |
+| `add` | Add exact catalog packages and install them before publishing the manifest and lock once. Re-adding the same exact version is idempotent; use `update` to change versions. |
 | `install` | Reconcile the lock from the manifest when allowed, then materialize and verify selected target artifacts. |
 | `update` | Refresh one package, or every package when no name is given, from the current built-in catalog. |
 | `remove` | Remove the declaration and lock entry. Shared cached artifacts are retained. |

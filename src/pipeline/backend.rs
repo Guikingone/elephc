@@ -295,6 +295,46 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
     }
     codegen::set_linked_extensions(linked_extensions);
 
+    let mut native_requirements: Vec<NativeRequirement> = runtime_link_requirements
+        .iter()
+        .filter_map(|requirement| match requirement {
+            LinkRequirement::NativePackage(package) => {
+                Some(NativeRequirement::package(*package))
+            }
+            LinkRequirement::Bridge(_) | LinkRequirement::SystemLibrary(_) => None,
+        })
+        .collect();
+    // Bridges that are thin adapters over a C library declare that library's
+    // symbols without linking them. A bridge reaches `planned_link_libraries`
+    // either because the program uses its surface (its prelude's `extern` block
+    // or a `BuiltinRequirement::Bridge`) or because `--with-<name>` forces it,
+    // and in both cases the final link resolves the library from the project's
+    // managed native package instead of failing on undefined symbols.
+    // `crate::linker::native_packages` owns the bridge-to-package table and its
+    // link order; `--print-capabilities` reports the same table.
+    native_requirements.extend(
+        crate::linker::native_packages_for_libraries(&planned_link_libraries)
+            .into_iter()
+            .map(NativeRequirement::package),
+    );
+    // Resolved before codegen: a missing package is known from the features alone, and
+    // the build must not spend code generation and assembly before saying so.
+    // Assembly-only and PHP-extension outputs never link a managed package.
+    if emit_asm || emit == Emit::Phpext {
+        native_requirements.clear();
+    }
+    let mut resolved_native = match crate::native_deps::resolve_for_compilation(
+        Path::new(filename),
+        target,
+        &native_requirements,
+    ) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            crate::progress::clear();
+            eprintln!("{error}");
+            process::exit(1);
+        }
+    };
     crate::progress::phase("codegen");
     let phase_started = Instant::now();
     // Completed text leaves memory in 32 MB steps; the spill file becomes the `.s` itself.
@@ -455,39 +495,6 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
     timings.record_since("runtime-cache", phase_started);
     timings.note(format!("Runtime cache: {}", runtime_object.status.as_str()));
 
-    let mut native_requirements: Vec<NativeRequirement> = runtime_link_requirements
-        .iter()
-        .filter_map(|requirement| match requirement {
-            LinkRequirement::NativePackage(package) => {
-                Some(NativeRequirement::package(*package))
-            }
-            LinkRequirement::Bridge(_) | LinkRequirement::SystemLibrary(_) => None,
-        })
-        .collect();
-    // Bridges that are thin adapters over a C library declare that library's
-    // symbols without linking them. A bridge reaches `planned_link_libraries`
-    // either because the program uses its surface (its prelude's `extern` block
-    // or a `BuiltinRequirement::Bridge`) or because `--with-<name>` forces it,
-    // and in both cases the final link resolves the library from the project's
-    // managed native package instead of failing on undefined symbols.
-    // `crate::linker::native_packages` owns the bridge-to-package table and its
-    // link order; `--print-capabilities` reports the same table.
-    native_requirements.extend(
-        crate::linker::native_packages_for_libraries(&planned_link_libraries)
-            .into_iter()
-            .map(NativeRequirement::package),
-    );
-    let mut resolved_native = match crate::native_deps::resolve_for_compilation(
-        Path::new(filename),
-        target,
-        &native_requirements,
-    ) {
-        Ok(resolved) => resolved,
-        Err(error) => {
-            eprintln!("{error}");
-            process::exit(1);
-        }
-    };
     if let Some(hosted) = hosted_php_ext {
         if let Err(error) = append_hosted_extensions(&mut resolved_native, hosted, target) {
             eprintln!("{error}");

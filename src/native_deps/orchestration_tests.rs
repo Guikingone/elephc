@@ -201,7 +201,7 @@ fn failed_mutations_do_not_publish_project_state() {
     let downloader = CountingDownloader { calls: Cell::new(0) };
     with_cache(&cache, || {
         let options = NativeOptions { target: Some(Target::detect_host()), manifest_path: Some(root.join("elephc.toml")), offline: false };
-        let add = NativeCommand::Add { package: "pcre2".into(), version: Some("10.47".into()), options: options.clone() };
+        let add = NativeCommand::Add { packages: vec![("pcre2".into(), Some("10.47".into()))], options: options.clone() };
         assert!(run_native_command_with(&add, &root, &downloader, &PanicRecipe, &FailingToolchains).is_err());
         let update = NativeCommand::Update { package: Some("pcre2".into()), version: Some("10.47".into()), options };
         assert!(run_native_command_with(&update, &root, &downloader, &PanicRecipe, &FailingToolchains).is_err());
