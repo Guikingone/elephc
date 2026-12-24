@@ -4733,4 +4733,36 @@ fn test_startup_declares_the_secondary_classes_of_a_file() {
     assert_eq!(run_startup("startup_secondary_classes", &files, None), expected);
     let preload = "<?php\nrequire __DIR__ . '/../autoload.php';\nrequire __DIR__ . '/../src/A.php';\n";
     assert_eq!(run_startup("startup_secondary_classes_preloaded", &files, Some(preload)), expected);
+||||||| merged common ancestors
+
+/// A gradual-array helper named only by an autoloaded file is declared although the entry program
+/// already needed another one: the Symfony Demo's dev `--web` build lowered Monolog's
+/// `pcntl_sigprocmask(SIG_SETMASK, $oldset)` into itself until memory ran out. Run through the
+/// real binary: the two injection rounds are the pipeline's.
+#[test]
+fn autoloaded_file_adds_its_gradual_array_helper() {
+    let dir = make_test_dir("cw_late_gradual_helper");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"classmap":["src/"]}}"#).unwrap();
+    fs::write(dir.join("src/Signals.php"), r#"<?php
+namespace App;
+
+class Signals
+{
+    public function restore(mixed $set): void
+    {
+        pcntl_sigprocmask(SIG_SETMASK, $set);
+        echo "restored\n";
+    }
+}
+"#).unwrap();
+    fs::write(dir.join("main.php"), r#"<?php
+$values = [3, 1, 2];
+usort($values, fn ($a, $b) => $a <=> $b);
+echo implode(',', $values), "\n";
+(new App\Signals())->restore([]);
+"#).unwrap();
+    let output = compile(&dir, &[]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&run(&dir).stdout), "1,2,3\nrestored\n");
 }
