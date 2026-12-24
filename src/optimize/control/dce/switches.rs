@@ -402,7 +402,8 @@ pub(super) fn dce_switch_stmt(
     );
     let cases = normalize_switch_cases(drop_shadowed_switch_patterns(normalize_switch_cases(cases)));
     let (mut cases, default) = prune_unreachable_switch_entries(&subject, cases, default, guards);
-    while cases.last().is_some_and(|(_, body)| body.is_empty()) {
+    let compares = switch_comparisons_matter(&subject, &cases);
+    while !compares && cases.last().is_some_and(|(_, body)| body.is_empty()) {
         cases.pop();
     }
     let default = normalize_optional_block(default.map(|body| dce_block_with_guards(body, guards.clone())));
@@ -418,7 +419,7 @@ pub(super) fn dce_switch_stmt(
         )];
     }
 
-    if cases.iter().all(|(_, body)| body.is_empty()) && default.is_none() {
+    if !compares && cases.iter().all(|(_, body)| body.is_empty()) && default.is_none() {
         return expr_to_effect_stmt(subject);
     }
 
@@ -438,6 +439,13 @@ pub(super) fn dce_switch_stmt(
         },
         span,
     )]
+}
+
+/// Whether evaluating the case expressions, or comparing them with the subject, can be observed:
+/// such cases stay even with nothing to do after them.
+fn switch_comparisons_matter(subject: &Expr, cases: &[(Vec<Expr>, Vec<Stmt>)]) -> bool {
+    crate::optimize::binding_decisions::is_scalar_guard_site(subject.span)
+        || cases.iter().flat_map(|(patterns, _)| patterns).any(expr_is_observable)
 }
 
 /// Returns whether the switch has a `default` written between cases, which falls through into
@@ -513,7 +521,7 @@ pub(super) fn dce_switch_stmt_with_tail(
     let cases = normalize_switch_cases(drop_shadowed_switch_patterns(normalize_switch_cases(cases)));
     let (cases, default) = prune_unreachable_switch_entries(&subject, cases, default, guards);
     let mut cases = cases;
-    while cases.last().is_some_and(|(_, body)| body.is_empty()) {
+    while !switch_comparisons_matter(&subject, &cases) && cases.last().is_some_and(|(_, body)| body.is_empty()) {
         cases.pop();
     }
     let mut default = normalize_optional_block(default.map(|body| dce_block_with_guards(body, guards.clone())));

@@ -1343,6 +1343,9 @@ impl ExceptionFlowAnalysis {
                 default,
             } => {
                 let mut thrown = operand(subject);
+                if crate::optimize::binding_decisions::is_scalar_guard_site(subject.span) {
+                    thrown = thrown.combined(ThrownTypes::unknown());
+                }
                 for (patterns, body) in cases {
                     for pattern in patterns {
                         thrown = thrown.combined(operand(pattern));
@@ -1777,7 +1780,9 @@ impl ExceptionFlowAnalysis {
             | ExprKind::PostIncrement(name)
             | ExprKind::PreDecrement(name)
             | ExprKind::PostDecrement(name) => typed_local_store_throws(expr)
-                .combined(if is_reference_volatile(name) {
+                .combined(if is_reference_volatile(name)
+                    || crate::optimize::binding_decisions::is_scalar_guard_site(expr.span)
+                {
                     ThrownTypes::unknown()
                 } else { ThrownTypes::default() }),
             _ if !include_operands && matches!(expr.kind,
