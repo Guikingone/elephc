@@ -51,7 +51,7 @@ pub(super) fn lower_builtin_throwable_new(
 /// chain, which only has frame readers that materialize a frame in a module that can read a trace
 /// (`frame::module_materializes_backtrace`); every other module emits nothing here and keeps the
 /// declared empty trace (its print-only readers would write `#-1 ...` to stdout). `object_reg` survives the call.
-pub(super) fn emit_throwable_trace_capture(ctx: &mut FunctionContext<'_>, object_reg: &str) {
+pub(in crate::codegen) fn emit_throwable_trace_capture(ctx: &mut FunctionContext<'_>, object_reg: &str) {
     if !ctx.module.required_runtime_features.eval_bridge
         && !crate::codegen::frame::module_materializes_backtrace(ctx.module)
     {

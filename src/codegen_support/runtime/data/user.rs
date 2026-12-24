@@ -5825,36 +5825,9 @@ fn serprop_widens_int_to_float(prop_ty: &PhpType) -> bool {
 /// inline `{payload, tag}` pair gets `TAGGED_SCALAR_PROPERTY_TAG`. A `Closure`
 /// property holds its callable descriptor directly (tag 10), never a Mixed box.
 fn prop_value_tag(class_info: &ClassInfo, prop_name: &str, prop_ty: &PhpType, index: usize) -> u64 {
-    // A Throwable's `trace` slot is declared `Mixed` but holds a raw array pointer; describe it
-    // as the array it is (see `is_raw_throwable_trace_slot`).
-    if is_raw_throwable_trace_slot(
-        prop_name,
-        prop_ty,
-        class_info
-            .property_offsets
-            .get(prop_name)
-            .copied()
-            .unwrap_or(usize::MAX),
-    ) {
-        return 4;
-    }
     property_row_payload_tag(class_info, index, prop_name, prop_ty)
         | if class_info.property_slot_is_reference(index, prop_name) { SERPROP_REFERENCE_PROPERTY_FLAG } else { 0 }
         | canonical_scalar_property_flag(class_info, index, prop_ty)
-}
-
-/// Whether this descriptor row describes a Throwable's `trace` slot.
-///
-/// PHP declares it `array`, but elephc declares it `Mixed` (stores publish a boxed cell in some
-/// paths) while `__rt_throwable_capture_trace` writes a RAW array pointer there. Describing the
-/// row as a boxed Mixed cell made every reader treat the array header as a cell: `(array)$e`
-/// reported the trace as an integer and VarDumper's `Caster::castObject` faulted on a non-empty
-/// trace. The slot is always an indexed frame list, so the array tag is the readable shape; the
-/// release side already special-cases the same slot (`PropertySlot::release_type`).
-fn is_raw_throwable_trace_slot(prop_name: &str, prop_ty: &PhpType, offset: usize) -> bool {
-    prop_name == "trace"
-        && offset == crate::codegen_support::throwable_layout::TRACE_OFFSET
-        && prop_ty.codegen_repr() == PhpType::Mixed
 }
 
 /// Returns the runtime value tag of one physical property slot.

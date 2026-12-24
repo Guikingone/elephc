@@ -239,6 +239,8 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
                 "str xzr, [x0, #{}]",
                 throwable_layout::PREVIOUS_OFFSET
             ));                                                              // previous defaults to null
+            // php records the frames of an Error it raises itself, as of a `new`.
+            crate::codegen::lower_inst::emit_throwable_trace_capture(ctx, "x0");
             abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
             abi::emit_jump(ctx.emitter, "__rt_throw_current");
         }
@@ -298,6 +300,8 @@ fn emit_static_throw_from_result(ctx: &mut FunctionContext<'_>) -> Result<()> {
                 "mov QWORD PTR [rax + {}], 0",
                 throwable_layout::PREVIOUS_OFFSET
             ));                                                              // previous defaults to null
+            // php records the frames of an Error it raises itself, as of a `new`.
+            crate::codegen::lower_inst::emit_throwable_trace_capture(ctx, "rax");
             abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
             abi::emit_jump(ctx.emitter, "__rt_throw_current");
         }

@@ -247,6 +247,7 @@ mod fixed_new;
 mod clone_and_spl;
 mod iterator_iterator;
 pub(in crate::codegen::lower_inst) mod throwable_new;
+pub(in crate::codegen) use throwable_new::emit_throwable_trace_capture;
 mod throwable_alloc_helper;
 mod fiber_dynamic_entry;
 mod constructorless_refusals;
