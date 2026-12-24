@@ -3554,3 +3554,326 @@ fn opcache_reset_is_performed_at_the_next_request_boundary() {
         "the next request must start with the restart already performed: {second:?}"
     );
 }
+
+/// Verifies a handler that calls `SessionHandler::read()` twice for one id gets
+/// the record both times: the second read used to lock the file a second time
+/// and wait on its own worker until the execution limit.
+#[test]
+fn session_handler_second_read_of_one_id_returns() {
+    let dir = make_test_dir("sess_read_twice");
+    let src = "<?php class Twice extends SessionHandler { public function read(string $id): string|false { parent::read($id); return parent::read($id); } } session_set_save_handler(new Twice(), true); session_start(); $_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1; echo 'n=' . $_SESSION['n'];";
+    let bin = compile_web(&dir, src, "app");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let mut child = spawn_server(&bin, &addr, "1");
+    let first = http_get(&addr, "/");
+    let id = extract_phpsessid(&first).expect("initial cookie");
+    let second = http_request(
+        &addr,
+        "GET",
+        "/",
+        &[("Cookie", &format!("PHPSESSID={id}"))],
+        "",
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(first.ends_with("n=1"), "first request: {first:?}");
+    assert!(second.ends_with("n=2"), "second request: {second:?}");
+}
+
+/// Verifies the files handler across one request and several, natively and through
+/// a `SessionHandler` wrapper: a second `read()` of one id, a `read()` of another id
+/// while one is held, regeneration (both forms) followed by a write,
+/// `session_create_id()`, abort, reset, and two parallel requests on one id (the
+/// second waits and sees the first one's data). The second read used to lock its
+/// own file and hang, and a write for another id went into the held file.
+/// Expected bodies and files are what `php -n -S` produces for the same script.
+#[test]
+fn session_files_handler_keeps_each_record_apart() {
+    let dir = make_test_dir("sess_records");
+    let store = dir.join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("sess_otherotherotherother00"), "n|i:7;").unwrap();
+    let src = r#"<?php
+class Wrap extends SessionHandler {
+    public function open(string $path, string $name): bool { echo "open\n"; return parent::open($path, $name); }
+    public function read(string $id): string|false {
+        $a = parent::read($id);
+        $b = parent::read($id);
+        if (isset($_GET['other'])) { echo "other=", var_export(parent::read('otherotherotherother00'), true), "\n"; $b = parent::read($id); }
+        echo "read ", $id, " ", var_export($a, true), " ", var_export($b, true), "\n";
+        return $b;
+    }
+    public function write(string $id, string $data): bool { echo "write ", $id, " ", $data, "\n"; return parent::write($id, $data); }
+    public function destroy(string $id): bool { echo "destroy ", $id, "\n"; return parent::destroy($id); }
+    public function close(): bool { echo "close\n"; return parent::close(); }
+}
+ob_start();
+session_save_path(__DIR__ . '/' . $_GET['store']);
+ini_set('session.use_strict_mode', '0');
+if (isset($_GET['wrap'])) { session_set_save_handler(new Wrap(), true); }
+session_id($_GET['id']);
+session_start();
+$case = $_GET['case'];
+echo "case $case had ", json_encode($_SESSION), "\n";
+$_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1;
+if ($case === 'regen_true' || $case === 'regen_false') {
+    var_dump(session_regenerate_id($case === 'regen_true'));
+    $_SESSION['after'] = $case;
+    echo "new ", session_id(), "\n";
+} elseif ($case === 'create_id') {
+    $new = session_create_id();
+    echo "created ", strlen($new), " ", file_exists(session_save_path() . '/sess_' . $new) ? 1 : 0, "\n";
+    $_SESSION['created'] = true;
+} elseif ($case === 'abort') {
+    session_abort();
+    echo "status ", session_status(), "\n";
+    session_start();
+    echo "again ", json_encode($_SESSION), "\n";
+    $_SESSION['aborted'] = true;
+} elseif ($case === 'reset') {
+    session_reset();
+    echo "reset ", json_encode($_SESSION), "\n";
+    $_SESSION['reset'] = true;
+} elseif ($case === 'slow') {
+    usleep(1500000);
+    $_SESSION['slow'] = true;
+}
+session_write_close();
+echo "done\n";
+ob_end_flush();
+"#;
+    let bin = compile_web(&dir, src, "app");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let mut child = spawn_server(&bin, &addr, "4");
+    let steps: &[(&str, &str, &str, &str)] = &[
+        ("", "plain", "xplainaaaaaaaaaaaaaaaaaaaa", r#"case plain had []
+done
+"#),
+        ("", "plain", "xplainaaaaaaaaaaaaaaaaaaaa", r#"case plain had {"n":1}
+done
+"#),
+        ("", "regen_true", "xregentrueaaaaaaaaaaaaaaaa", r#"case regen_true had []
+bool(true)
+new ID
+done
+"#),
+        ("", "plain", "xregentrueaaaaaaaaaaaaaaaa", r#"case plain had []
+done
+"#),
+        ("", "regen_false", "xregenfalseaaaaaaaaaaaaaaa", r#"case regen_false had []
+bool(true)
+new ID
+done
+"#),
+        ("", "plain", "xregenfalseaaaaaaaaaaaaaaa", r#"case plain had {"n":1}
+done
+"#),
+        ("", "create_id", "xcreateidaaaaaaaaaaaaaaaaa", r#"case create_id had []
+created 32 0
+done
+"#),
+        ("", "plain", "xcreateidaaaaaaaaaaaaaaaaa", r#"case plain had {"n":1,"created":true}
+done
+"#),
+        ("", "abort", "xabortaaaaaaaaaaaaaaaaaaaa", r#"case abort had []
+status 1
+again []
+done
+"#),
+        ("", "reset", "xresetaaaaaaaaaaaaaaaaaaaa", r#"case reset had []
+reset []
+done
+"#),
+        ("wrap=1&other=1&", "plain", "wrapotherxplainaaaaaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxplainaaaaaaaaaaa '' ''
+case plain had []
+write wrapotherxplainaaaaaaaaaaa n|i:1;
+close
+done
+"#),
+        ("wrap=1&other=1&", "plain", "wrapotherxplainaaaaaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxplainaaaaaaaaaaa 'n|i:1;' 'n|i:1;'
+case plain had {"n":1}
+write wrapotherxplainaaaaaaaaaaa n|i:2;
+close
+done
+"#),
+        ("wrap=1&other=1&", "regen_true", "wrapotherxregentrueaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxregentrueaaaaaaa '' ''
+case regen_true had []
+destroy wrapotherxregentrueaaaaaaa
+close
+open
+other='n|i:7;'
+read ID '' ''
+bool(true)
+new ID
+write ID n|i:1;after|s:10:"regen_true";
+close
+done
+"#),
+        ("wrap=1&other=1&", "plain", "wrapotherxregentrueaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxregentrueaaaaaaa '' ''
+case plain had []
+write wrapotherxregentrueaaaaaaa n|i:1;
+close
+done
+"#),
+        ("wrap=1&other=1&", "regen_false", "wrapotherxregenfalseaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxregenfalseaaaaaa '' ''
+case regen_false had []
+write wrapotherxregenfalseaaaaaa n|i:1;
+close
+open
+other='n|i:7;'
+read ID '' ''
+bool(true)
+new ID
+write ID n|i:1;after|s:11:"regen_false";
+close
+done
+"#),
+        ("wrap=1&other=1&", "plain", "wrapotherxregenfalseaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxregenfalseaaaaaa 'n|i:1;' 'n|i:1;'
+case plain had {"n":1}
+write wrapotherxregenfalseaaaaaa n|i:2;
+close
+done
+"#),
+        ("wrap=1&other=1&", "create_id", "wrapotherxcreateidaaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxcreateidaaaaaaaa '' ''
+case create_id had []
+created 32 0
+write wrapotherxcreateidaaaaaaaa n|i:1;created|b:1;
+close
+done
+"#),
+        ("wrap=1&other=1&", "plain", "wrapotherxcreateidaaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxcreateidaaaaaaaa 'n|i:1;created|b:1;' 'n|i:1;created|b:1;'
+case plain had {"n":1,"created":true}
+write wrapotherxcreateidaaaaaaaa n|i:2;created|b:1;
+close
+done
+"#),
+        ("wrap=1&other=1&", "abort", "wrapotherxabortaaaaaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxabortaaaaaaaaaaa '' ''
+case abort had []
+close
+status 1
+open
+other='n|i:7;'
+read wrapotherxabortaaaaaaaaaaa '' ''
+again []
+write wrapotherxabortaaaaaaaaaaa aborted|b:1;
+close
+done
+"#),
+        ("wrap=1&other=1&", "reset", "wrapotherxresetaaaaaaaaaaa", r#"open
+other='n|i:7;'
+read wrapotherxresetaaaaaaaaaaa '' ''
+case reset had []
+open
+other='n|i:7;'
+read wrapotherxresetaaaaaaaaaaa '' ''
+reset []
+write wrapotherxresetaaaaaaaaaaa reset|b:1;
+close
+done
+"#),
+    ];
+    let body_of = |response: &str| {
+        let body = response.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+        let mut masked = String::new();
+        for token in body.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
+            let word = token.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            if word.len() == 32 && word.bytes().all(|b| b.is_ascii_hexdigit()) {
+                masked.push_str("ID");
+                masked.push_str(&token[word.len()..]);
+            } else {
+                masked.push_str(token);
+            }
+        }
+        masked
+    };
+    let mut bodies = Vec::new();
+    let mut regenerated = Vec::new();
+    for (query, case, id, _) in steps {
+        let response = http_get(&addr, &format!("/?{query}store=store&case={case}&id={id}"));
+        if let Some((_, rest)) = response.split_once("\nnew ") {
+            regenerated.push((case.to_string(), rest[..32].to_string()));
+        }
+        bodies.push(body_of(&response));
+    }
+    let shared = "/?wrap=1&store=store&id=parallelaaaaaaaaaaaaaaaaaa";
+    let slow_addr = addr.clone();
+    let slow = std::thread::spawn(move || http_get(&slow_addr, &format!("{shared}&case=slow")));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let waiting = body_of(&http_get(&addr, &format!("{shared}&case=plain")));
+    let slow = body_of(&slow.join().expect("slow request"));
+    let _ = child.kill();
+    let _ = child.wait();
+
+    for ((query, case, _, expected), body) in steps.iter().zip(&bodies) {
+        assert_eq!(body.trim_end(), expected.trim_end(), "{query}{case}");
+    }
+    assert_eq!(slow.trim_end(), r#"open
+read parallelaaaaaaaaaaaaaaaaaa '' ''
+case slow had []
+write parallelaaaaaaaaaaaaaaaaaa n|i:1;slow|b:1;
+close
+done"#);
+    assert_eq!(waiting.trim_end(), r#"open
+read parallelaaaaaaaaaaaaaaaaaa 'n|i:1;slow|b:1;' 'n|i:1;slow|b:1;'
+case plain had {"n":1,"slow":true}
+write parallelaaaaaaaaaaaaaaaaaa n|i:2;slow|b:1;
+close
+done"#);
+
+    let record = |id: &str| std::fs::read_to_string(store.join(format!("sess_{id}"))).ok();
+    assert_eq!(record("otherotherotherother00").as_deref(), Some("n|i:7;"));
+    assert_eq!(record("parallelaaaaaaaaaaaaaaaaaa").as_deref(), Some("n|i:2;slow|b:1;"));
+    for (case, id) in &regenerated {
+        let expected = format!("n|i:1;after|s:{}:\"{case}\";", case.len());
+        assert_eq!(record(id), Some(expected), "{case}");
+    }
+    let mut files: Vec<String> = std::fs::read_dir(&store)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let data = std::fs::read_to_string(entry.path()).unwrap();
+            let fixed = steps.iter().any(|step| name == format!("sess_{}", step.2));
+            format!("{} = {data}", if fixed { name.as_str() } else { "sess" })
+        })
+        .collect();
+    files.sort();
+    assert_eq!(files.join("\n"), r#"sess = n|i:1;after|s:10:"regen_true";
+sess = n|i:1;after|s:10:"regen_true";
+sess = n|i:1;after|s:11:"regen_false";
+sess = n|i:1;after|s:11:"regen_false";
+sess = n|i:2;slow|b:1;
+sess = n|i:7;
+sess_wrapotherxabortaaaaaaaaaaa = aborted|b:1;
+sess_wrapotherxcreateidaaaaaaaa = n|i:2;created|b:1;
+sess_wrapotherxplainaaaaaaaaaaa = n|i:2;
+sess_wrapotherxregenfalseaaaaaa = n|i:2;
+sess_wrapotherxregentrueaaaaaaa = n|i:1;
+sess_wrapotherxresetaaaaaaaaaaa = reset|b:1;
+sess_xabortaaaaaaaaaaaaaaaaaaaa = aborted|b:1;
+sess_xcreateidaaaaaaaaaaaaaaaaa = n|i:2;created|b:1;
+sess_xplainaaaaaaaaaaaaaaaaaaaa = n|i:2;
+sess_xregenfalseaaaaaaaaaaaaaaa = n|i:2;
+sess_xregentrueaaaaaaaaaaaaaaaa = n|i:1;
+sess_xresetaaaaaaaaaaaaaaaaaaaa = reset|b:1;"#);
+}

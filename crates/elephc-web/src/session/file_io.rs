@@ -37,9 +37,10 @@ use super::state::{
 };
 use std::ffi::c_char;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::mem::ManuallyDrop;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::os::unix::io::{AsRawFd, IntoRawFd};
+use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd};
 use std::path::PathBuf;
 
 /// Result of the most recent binary-safe files-handler read operation.
@@ -54,6 +55,26 @@ pub(super) unsafe fn release_lock() {
         libc::close(fd);
         core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), -1);
     }
+}
+
+/// Returns the held descriptor when it is open on the file at `path`. A descriptor
+/// held for any other file is released, so an operation on one id can never read
+/// or write the record of another (php-src's `ps_files_open` compares the key).
+unsafe fn held_fd_for(path: &std::path::Path) -> Option<i32> {
+    let fd = *core::ptr::addr_of!(SESSION_FD);
+    if fd < 0 {
+        return None;
+    }
+    let mut held: libc::stat = core::mem::zeroed();
+    let same = libc::fstat(fd, &mut held) == 0
+        && fs::symlink_metadata(path).is_ok_and(|named| {
+            named.dev() == held.st_dev as u64 && named.ino() == held.st_ino as u64
+        });
+    if same {
+        return Some(fd);
+    }
+    release_lock();
+    None
 }
 
 /// Builds the full path for a session file: `<save_path>/sess_<id>`.
@@ -182,6 +203,8 @@ pub(super) fn try_lock_exclusive(fd: i32) -> bool {
 /// When `read_and_close=1`, releases the lock and closes the fd immediately
 /// after reading (no write will happen at handler end). Publishes the exact file
 /// bytes in the shared pointer/length transfer buffer and returns its pointer.
+/// A second read of the held file reuses its descriptor: locking a second one
+/// would wait on this process's own lock for ever.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_session_read_bytes(
     id_ptr: *const c_char,
@@ -205,33 +228,36 @@ pub unsafe extern "C" fn elephc_web_session_read_bytes(
         return publish_bytes(&[]);
     };
 
-    // Open with O_RDWR | O_CREAT, mode 0600.
-    let file = match open_session_file(&path, config.mode) {
-        Ok(f) => f,
-        Err(_) => return publish_bytes(&[]),
+    let fd = match held_fd_for(&path) {
+        Some(fd) => fd,
+        None => {
+            // Open with O_RDWR | O_CREAT, mode 0600.
+            let Ok(file) = open_session_file(&path, config.mode) else {
+                return publish_bytes(&[]);
+            };
+            // Acquire exclusive lock (blocks until the lock is available).
+            if !lock_exclusive(file.as_raw_fd()) {
+                return publish_bytes(&[]);
+            }
+            // Hold the fd open with the lock for later write/destroy/abort.
+            let fd = file.into_raw_fd();
+            core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), fd);
+            fd
+        }
     };
 
-    let fd = file.as_raw_fd();
-    // Acquire exclusive lock (blocks until the lock is available).
-    if !lock_exclusive(fd) {
-        return publish_bytes(&[]);
-    }
-
-    // Read the full content.
+    // Read the full content, leaving the descriptor owned by SESSION_FD.
+    let file = ManuallyDrop::new(fs::File::from_raw_fd(fd));
     let mut data = Vec::new();
-    if (&file).read_to_end(&mut data).is_err() {
+    let mut reader: &fs::File = &file;
+    if reader.seek(SeekFrom::Start(0)).is_err() || reader.read_to_end(&mut data).is_err() {
+        release_lock();
         return publish_bytes(&[]);
     }
 
     if read_and_close != 0 {
         // Read-and-close: release lock and close fd immediately.
-        drop(file);
-        // fd is closed by drop; flock is released on close.
-    } else {
-        // Hold the fd open with the lock for later write/destroy/abort.
-        // Convert the File into a raw fd we own (leak the File wrapper).
-        let raw_fd = file.into_raw_fd();
-        core::ptr::write(core::ptr::addr_of_mut!(SESSION_FD), raw_fd);
+        release_lock();
     }
 
     // Store the snapshot for session_reset/session_abort.
@@ -303,8 +329,7 @@ pub unsafe extern "C" fn elephc_web_session_write_bytes(
     };
     let data = input_bytes(data_ptr, data_len);
 
-    let fd = *core::ptr::addr_of!(SESSION_FD);
-    if fd >= 0 {
+    if let Some(fd) = held_fd_for(&path) {
         // Primary path (BUG-3): in-place write on the held fd/inode.
         let mut offset = 0usize;
         let mut ok = libc::ftruncate(fd, 0) == 0;
@@ -766,6 +791,40 @@ mod tests {
             elephc_web_session_read_bytes(id.as_ptr(), path.as_ptr(), 1);
             assert_eq!(elephc_web_session_last_read_ok(), 1);
             elephc_web_session_destroy(id.as_ptr(), path.as_ptr());
+        }
+    }
+
+    /// Verifies a second read of the held id returns its data instead of waiting on
+    /// this process's own lock, and that a write for another id (a regenerated one)
+    /// leaves the held record alone.
+    #[test]
+    fn held_descriptor_serves_only_its_own_id() {
+        let _g = lock();
+        unsafe {
+            elephc_web_session_reset();
+            let dir = std::env::temp_dir().join(format!(
+                "elephc_session_held_{}_{}",
+                std::process::id(),
+                read_random_u64()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let sp = std::ffi::CString::new(dir.to_string_lossy().into_owned()).unwrap();
+            let old = std::ffi::CString::new("heldold").unwrap();
+            let new = std::ffi::CString::new("heldnew").unwrap();
+            fs::write(dir.join("sess_heldold"), "v|i:1;").unwrap();
+
+            elephc_web_session_read(old.as_ptr(), sp.as_ptr(), 0);
+            elephc_web_session_read(old.as_ptr(), sp.as_ptr(), 0);
+            assert_eq!(elephc_web_session_last_read_ok(), 1);
+            assert_eq!((*tls_ptr(&SESSION_SNAPSHOT)).as_slice(), b"v|i:1;");
+
+            let data = std::ffi::CString::new("v|i:2;").unwrap();
+            assert_eq!(elephc_web_session_write(new.as_ptr(), sp.as_ptr(), data.as_ptr()), 1);
+            assert_eq!(*core::ptr::addr_of!(SESSION_FD), -1);
+            assert_eq!(fs::read_to_string(dir.join("sess_heldold")).unwrap(), "v|i:1;");
+            assert_eq!(fs::read_to_string(dir.join("sess_heldnew")).unwrap(), "v|i:2;");
+
+            let _ = fs::remove_dir_all(&dir);
         }
     }
 
