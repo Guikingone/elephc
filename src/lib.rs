@@ -11,6 +11,7 @@
 pub use elephc_chopper::syntax::{compiler_stack, lexer, names, parser, span};
 pub mod include_twins;
 mod build_include;
+mod unit_declarations;
 pub mod no_interpreter;
 mod reflection_table;
 mod mapped_file;

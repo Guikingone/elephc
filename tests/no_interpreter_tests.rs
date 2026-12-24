@@ -4185,6 +4185,87 @@ fn no_interpreter_include_list_shares_argument_introspection_with_the_closure() 
     assert_eq!(text(&ours.stdout), text(&php.stdout), "{}", text(&ours.stderr));
 }
 
+/// Builds `dir`'s `main.php`, runs it with `args` and compares its output with php's.
+fn assert_listed_output_matches_php(dir: &Path, args: &[&str]) {
+    compile_ok(dir, &[]);
+    let ours = Command::new(dir.join("main")).args(args).current_dir(dir).output().unwrap();
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    assert_eq!(text(&ours.stdout), text(&php.stdout), "{}", text(&ours.stderr));
+}
+
+/// One file is declared once however the build reaches it: a `[build] include` file that a literal
+/// require names before or after, that a function or a method requires, that an autoloader loads, and that the
+/// list itself names through `./` and a symlink. Two files declaring one class stay refused.
+#[test]
+fn no_interpreter_include_list_declares_a_file_once_however_it_is_reached() {
+    let dir = make_test_dir("list_one_file");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    for (name, class, value) in [("Before", "Before", "rb"), ("After", "After", "ra"), ("Inner", "Inner", "ri"), ("Loaded", "Loaded", "rl"), ("Method", "Method", "rm")] {
+        fs::write(
+            dir.join(format!("cache/{name}.php")),
+            format!("<?php\nclass {class} {{ public function hi() {{ return \"{value}\"; }} }}\nreturn \"{value}\";\n"),
+        )
+        .unwrap();
+    }
+    std::os::unix::fs::symlink("cache", dir.join("link")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nspl_autoload_register(function ($c) { if ($c === 'Loaded') { require __DIR__ . '/cache/Loaded.php'; } });\n$name = $argv[1] ?? 'Before';\nvar_dump(require_once __DIR__ . '/cache/Before.php');\nvar_dump(require_once __DIR__ . '/cache/' . $name . '.php');\nfunction inner() { return require __DIR__ . '/cache/Inner.php'; }\nvar_dump(inner());\nclass Loader { public static function load() { require_once __DIR__ . '/cache/Method.php'; } }\nLoader::load();\necho (new Method)->hi(), \"\\n\";\nvar_dump(require_once __DIR__ . '/cache/' . 'After.php');\necho (new Before)->hi(), (new After)->hi(), (new Inner)->hi(), (new Loaded)->hi(), \"\\n\";\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\", \"./cache\", \"link\"]\n").unwrap();
+    assert_listed_output_matches_php(&dir, &[]);
+
+    fs::write(dir.join("other.php"), "<?php\nclass Before {}\n").unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/other.php';\nrequire __DIR__ . '/cache/Before.php';\n",
+    )
+    .unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+    assert!(output.contains("Duplicate class declaration: Before"), "{output}");
+}
+
+/// The delivered Symfony recipe: `opcache.preload` names a wrapper of the generated preload, whose
+/// literal requires name files of the directory `[build] include` lists.
+#[test]
+fn no_interpreter_include_list_holds_the_files_the_preload_requires() {
+    let dir = make_test_dir("list_preload_recipe");
+    for sub in ["config", "var/cache/prod/C"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    fs::write(dir.join("var/cache/prod/C/a.php"), "<?php\nclass A { public function hi() { return 'A'; } }\n").unwrap();
+    fs::write(
+        dir.join("var/cache/prod/App.preload.php"),
+        "<?php\nif (in_array(PHP_SAPI, ['cli', 'phpdbg', 'embed'], true)) {\n    return;\n}\nrequire __DIR__.'/C/a.php';\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("config/preload.php"),
+        "<?php\nif (file_exists(dirname(__DIR__).'/var/cache/prod/App.preload.php')) {\n    require dirname(__DIR__).'/var/cache/prod/App.preload.php';\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n$n = $argv[1] ?? 'a';\nif (!class_exists('A', false)) { require __DIR__ . '/var/cache/prod/C/' . $n . '.php'; }\necho (new A)->hi(), \"\\n\";\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("elephc.toml"),
+        "[ini]\n\"opcache.enable_cli\" = true\n\"opcache.preload\" = \"config/preload.php\"\n\n[build]\ninclude = [\"var/cache/prod\"]\n",
+    )
+    .unwrap();
+    assert_listed_output_matches_php(&dir, &[]);
+}
+
 /// A `config/preload.php` that requires the generated preload under `if (file_exists(…))`, as
 /// Symfony's does: the guard is decided at build time, the generated script is followed like a
 /// preload script, and a file it shares with the program is declared once. A missing generated
