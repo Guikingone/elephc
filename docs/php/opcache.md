@@ -1241,6 +1241,13 @@ transitive, and every file it pulls in joins the script manifest. All of it
 verified against reference PHP 8.5.6 and pinned by
 `tests/opcache_preload_tests.rs`.
 
+A preload script may require the preload script a framework generates, as
+Symfony's `config/preload.php` requires `var/cache/prod/…preload.php`, behind
+`if (file_exists(…))`. The test is decided when the program is built, against the
+files it is built from. The required script is followed like the preload script
+itself only when its file name ends in `preload.php`; any other required file is
+inlined as an ordinary include.
+
 One difference, in elephc's favour and unavoidable: reference PHP does **not**
 carry the preload file's CONSTANTS into the request (verified — both `const X =
 1;` and `define('X', 1)` leave `defined('X')` false), because preloading keeps
