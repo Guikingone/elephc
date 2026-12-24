@@ -608,3 +608,22 @@ fn test_probe_only_class_is_unloaded_until_a_loading_probe_through_the_cli() {
     let output = run_binary_with_args(&dir.join("main"), dir, &[]);
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "ftt\n");
 }
+
+/// `default_socket_timeout` is a directive every PHP has, with "60" as its default. HTTP
+/// clients cast it to their idle timeout, so answering false made every request time out.
+#[test]
+fn test_default_socket_timeout_is_a_shared_ini_directive() {
+    let out = compile_and_run(
+        r#"<?php
+        var_dump((float) ini_get("default_socket_timeout"));
+        var_dump(ini_set("default_socket_timeout", 5));
+        var_dump(ini_get("default_socket_timeout"));
+        ini_restore("default_socket_timeout");
+        var_dump(ini_get("default_socket_timeout"));
+        "#,
+    );
+    assert_eq!(
+        out,
+        "float(60)\nstring(2) \"60\"\nstring(1) \"5\"\nstring(2) \"60\"\n"
+    );
+}
