@@ -791,7 +791,7 @@ fn contains_whole_word(text: &str, word: &str) -> bool {
 }
 
 /// Names a unit after its canonical path, so the same file always gets the same function.
-fn unit_function_name(canonical: &Path) -> String {
+pub(crate) fn unit_function_name(canonical: &Path) -> String {
     let hash = canonical
         .as_os_str()
         .as_encoded_bytes()
@@ -803,7 +803,7 @@ fn unit_function_name(canonical: &Path) -> String {
 }
 
 /// Builds `function <name>(): mixed { return require '<canonical>'; }`.
-fn unit_function_decl(name: &str, canonical: &Path, span: Span) -> Stmt {
+pub(crate) fn unit_function_decl(name: &str, canonical: &Path, span: Span) -> Stmt {
     let path = Expr::new(ExprKind::StringLiteral(canonical.display().to_string()), span);
     let require = Expr::new(
         ExprKind::IncludeValue {

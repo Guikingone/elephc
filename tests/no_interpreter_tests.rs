@@ -4008,3 +4008,122 @@ bool(true)
 before true
 "#);
 }
+
+/// A project whose `elephc.toml` lists `entries`, with two cache directories that declare the
+/// same function, return different data under the same relative path, and hold byte-identical
+/// files. The includes of computed paths sit in a dependency, as a framework's do.
+fn listed_cache_fixture(prefix: &str, entries: &str) -> PathBuf {
+    let dir = make_test_dir(prefix);
+    fs::write(dir.join("elephc.toml"), format!("[build]\ninclude = {entries}\n")).unwrap();
+    for env in ["dev", "test"] {
+        let cache = dir.join("var").join(env);
+        fs::create_dir_all(cache.join("nested")).unwrap();
+        fs::write(cache.join("routes.php"), format!("<?php\necho \"loading {env}\\n\";\nreturn ['env' => '{env}'];\n")).unwrap();
+        fs::write(
+            cache.join("helpers.php"),
+            format!("<?php\nfunction cache_env(): string {{ return '{env}'; }}\nreturn 'helpers {env}';\n"),
+        )
+        .unwrap();
+        fs::write(cache.join("Template.php"), "<?php\nclass Template { public function render(): string { return 'body'; } }\n").unwrap();
+        fs::write(cache.join("nested/where.php"), "<?php\nreturn [__DIR__, __FILE__];\n").unwrap();
+        fs::write(cache.join("routes.php.meta"), "not php").unwrap();
+    }
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function run(string $base, string $env): void {
+    var_dump(function_exists('cache_env'), class_exists('Template', false));
+    $cache = $base . '/var/' . $env;
+    var_dump(require $cache . '/routes.php');
+    var_dump(require $cache . '/helpers.php');
+    var_dump(function_exists('cache_env'), cache_env());
+    require_once $cache . '/Template.php';
+    var_dump(class_exists('Template', false), (new Template())->render());
+    var_dump(str_replace($base, 'DIR', require $cache . '/nested/where.php'));
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argv[1]);\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// `[build] include` compiles the listed directories, files and globs: each run-time include gets
+/// the unit of its own path, and nothing of a listed file is visible or runs before it.
+#[test]
+fn no_interpreter_include_list_compiles_two_cache_directories_as_php_runs_them() {
+    for (prefix, entries) in [("list_dirs", r#"["var/dev", "var/test"]"#), ("list_glob", r#"["var/*/*.php", "var/**/where.php"]"#)] {
+        let dir = listed_cache_fixture(prefix, entries);
+        compile_ok(&dir, &[]);
+        assert!(!links_interpreter(&dir), "listed files are compiled, not interpreted");
+        for env in ["dev", "test"] {
+            let ours = Command::new(dir.join("main")).arg(env).current_dir(&dir).output().unwrap();
+            let php = Command::new("php")
+                .args(["-n", "-d", "display_errors=stderr"])
+                .arg(dir.join("main.php"))
+                .arg(env)
+                .current_dir(&dir)
+                .output()
+                .expect("php must be installed to pin the reference behaviour");
+            assert_eq!(text(&ours.stdout), text(&php.stdout), "{entries} {env}: {}", text(&ours.stderr));
+        }
+    }
+}
+
+/// Two listed files declaring one class name with different contents stop the build, naming the
+/// class, both files and the entry that brought the second.
+#[test]
+fn no_interpreter_include_list_reports_a_class_declared_with_two_contents() {
+    let dir = listed_cache_fixture("list_clash", r#"["var/dev", "var/test/Template.php"]"#);
+    fs::write(dir.join("var/test/Template.php"), "<?php\nclass Template { public function render(): string { return 'other'; } }\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+    for needle in ["class Template ", "var/dev/Template.php", "var/test/Template.php", "entry `var/test/Template.php`", "entry `var/dev`"] {
+        assert!(output.contains(needle), "missing {needle:?} in:\n{output}");
+    }
+}
+
+/// An entry that names nothing usable, or a misspelled key, stops the build naming it.
+#[test]
+fn no_interpreter_include_list_rejects_unusable_entries() {
+    for (entries, needle) in [
+        (r#"["var/prod"]"#, "`var/prod` does not exist"),
+        (r#"["var/*/*.twig"]"#, "`var/*/*.twig` matches no PHP file"),
+        (r#"["var/dev/routes.php.meta"]"#, "`var/dev/routes.php.meta` is not a PHP file"),
+        (r#"["../outside.php"]"#, "`../outside.php` leaves the project directory"),
+    ] {
+        let dir = listed_cache_fixture("list_bad", entries);
+        fs::write(dir.parent().unwrap().join("outside.php"), "<?php\nreturn 1;\n").unwrap();
+        let refused = compile(&dir, &[]);
+        assert!(!refused.status.success(), "{entries}");
+        let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+        assert!(output.contains(needle), "missing {needle:?} in:\n{output}");
+    }
+    let dir = listed_cache_fixture("list_key", "[]");
+    fs::write(dir.join("elephc.toml"), "[build]\nincldue = []\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    assert!(format!("{}{}", text(&refused.stdout), text(&refused.stderr)).contains("incldue"));
+}
+
+/// An absent and an empty list leave the generated assembly byte-identical.
+#[test]
+fn no_interpreter_empty_include_list_changes_no_assembly() {
+    let dir = make_test_dir("list_empty");
+    fs::write(dir.join("main.php"), "<?php\nfunction f(int $n): int { return $n * 2; }\necho f($argc), \"\\n\";\n").unwrap();
+    let mut listings = Vec::new();
+    for manifest in [None, Some("[build]\n"), Some("[build]\ninclude = []\n")] {
+        if let Some(manifest) = manifest {
+            fs::write(dir.join("elephc.toml"), manifest).unwrap();
+        }
+        compile_ok(&dir, &["--emit-asm"]);
+        listings.push(fs::read(dir.join("main.s")).unwrap());
+    }
+    assert!(listings[0] == listings[1] && listings[0] == listings[2], "assembly differs");
+}
