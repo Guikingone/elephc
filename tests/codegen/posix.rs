@@ -505,6 +505,7 @@ fn test_posix_int_operands_reject_out_of_range_numeric_strings() {
 /// runtime-selected so the interpreter, not literal AOT lowering, runs them.
 #[test]
 fn test_posix_eval_int_operands_follow_strict_types() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(
         r#"<?php
 $strict = $argc > 0 ? <<<'__ELEPHC_EVAL__'

@@ -273,3 +273,21 @@ echo "end\n";
     assert_eq!(output.stdout, "r? r# r~ 1\nbefore unset\ndestruct r\nafter unset\nend\n");
     assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
 }
+
+/// Verifies reflecting a builtin that the eval bridge invokes with owned arguments returns a
+/// reflector instead of constructing itself until the stack runs out.
+#[test]
+fn test_eval_reflects_a_builtin_invoked_with_owned_arguments() {
+    let _eval = with_eval();
+    let out = compile_and_run(
+        r#"<?php
+$source = $argc > 0 ? 'foreach (["var_dump", "bin2hex", "call_user_func", "header"] as $name) {
+    $r = new ReflectionFunction($name);
+    echo $r->getName(), ":", $r->getNumberOfRequiredParameters(), "/", $r->getNumberOfParameters(), ";";
+}
+echo (new ReflectionFunction("bin2hex"))->invoke("A");' : '';
+eval($source);
+"#,
+    );
+    assert_eq!(out, "var_dump:1/2;bin2hex:1/1;call_user_func:1/2;header:1/3;41");
+}

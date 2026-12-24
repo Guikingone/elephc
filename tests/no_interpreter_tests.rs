@@ -3318,26 +3318,26 @@ fn dependencys_computed_eval_needs_the_flag() {
     assert!(links_interpreter(&dir));
 }
 
-/// A literal `eval()` that declares a class cannot be compiled natively: a default build fails
-/// with the reason and the hint, and `--with-eval` runs it (`php -n` prints hi).
+/// A literal `eval()` that declares a class is compiled natively: a default build links no
+/// interpreter and prints what `php -n` prints (hi), and so does a `--with-eval` build.
 #[test]
-fn literal_eval_declaring_a_class_needs_the_flag() {
+fn literal_eval_declaring_a_class_is_compiled_without_the_interpreter() {
     let dir = make_test_dir("cw_project_literal_eval");
     fs::write(
         dir.join("main.php"),
         "<?php\neval('class Evald { public function hi(): string { return \"hi\"; } }');\necho (new Evald())->hi(), \"\\n\";\n",
     )
     .unwrap();
-    let refused = compile(&dir, &[]);
-    assert_refused_with_eval_hint(&dir, &refused, "literal eval()");
+    compile_ok(&dir, &[]);
+    assert_eq!(text(&run(&dir).stdout), "hi\n");
+    assert!(!links_interpreter(&dir));
     compile_ok(&dir, &["--with-eval"]);
     assert_eq!(text(&run(&dir).stdout), "hi\n");
-    assert!(links_interpreter(&dir));
 }
 
-/// The same literal eval inside a dependency fails the build with the reason and the hint.
+/// The same literal eval inside a dependency is compiled natively too.
 #[test]
-fn dependencys_literal_eval_declaring_a_class_fails_the_build_with_the_reason() {
+fn dependencys_literal_eval_declaring_a_class_is_compiled_without_the_interpreter() {
     let dir = make_test_dir("cw_vendor_literal_eval");
     fs::create_dir_all(dir.join("vendor/acme/gen")).unwrap();
     fs::write(
@@ -3350,8 +3350,29 @@ fn dependencys_literal_eval_declaring_a_class_fails_the_build_with_the_reason() 
         "<?php\nrequire __DIR__ . '/vendor/acme/gen/Gen.php';\necho make_evald()->hi(), \"\\n\";\n",
     )
     .unwrap();
+    compile_ok(&dir, &[]);
+    assert_eq!(text(&run(&dir).stdout), "hi\n");
+    assert!(!links_interpreter(&dir));
+    compile_ok(&dir, &["--with-eval"]);
+    assert_eq!(text(&run(&dir).stdout), "hi\n");
+}
+
+/// A literal `eval()` that cannot be moved ahead of its call, whose callee is declared
+/// conditionally, still needs the interpreter: the default build fails with the reason and the
+/// hint, and `--with-eval` runs it (`php -n` prints 11).
+#[test]
+fn literal_eval_that_cannot_be_compiled_needs_the_flag() {
+    let dir = make_test_dir("cw_uncompilable_literal_eval");
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nif ($argc > 0) { function f($a, $b) { echo $a, $b, \"\\n\"; } }\nf($argc, eval('$argc = 5; return 1;'));\n",
+    )
+    .unwrap();
     let refused = compile(&dir, &[]);
-    assert_refused_with_eval_hint(&dir, &refused, "literal eval()");
+    assert_refused_with_eval_hint(&dir, &refused, "function that owns an eval context");
+    compile_ok(&dir, &["--with-eval"]);
+    assert_eq!(text(&run(&dir).stdout), "11\n");
+    assert!(links_interpreter(&dir));
 }
 
 /// The project's own class file reached only through the autoloader evaluates a computed string:

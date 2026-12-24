@@ -536,7 +536,17 @@ pub(super) fn dce_switch_stmt_with_tail(
     // A `break` / `continue` in the tail targets a loop around the switch; inside a case or
     // default body the same statement would target the switch itself, so such a tail stays
     // after the switch as well.
-    if default.is_none() || block_contains_loop_exit(&tail) {
+    //
+    // A body that may `break` out of the switch from inside a nested statement reaches the tail
+    // on a path no terminal effect describes: `if ($n) { break; } echo 1;` falls through, so
+    // sinking into that path alone would drop the tail from the `break` one.
+    let has_nested_break = cases
+        .iter()
+        .map(|(_, body)| body)
+        .chain(default.as_ref())
+        .flatten()
+        .any(crate::termination::stmt_may_leave_current_switch_from_nested);
+    if default.is_none() || block_contains_loop_exit(&tail) || has_nested_break {
         let mut stmts = dce_switch_stmt(subject, cases, default, span, guards);
         stmts.extend(tail);
         return stmts;

@@ -1056,7 +1056,7 @@ fn quiet_read_spans(body: &[Stmt]) -> (HashSet<Span>, HashSet<Span>) {
 }
 
 /// Names every variable the body reads (or writes as a whole) outside a nested scope.
-fn read_variable_names(body: &[Stmt]) -> HashSet<String> {
+pub(super) fn read_variable_names(body: &[Stmt]) -> HashSet<String> {
     let mut names = HashSet::default();
     walk_nodes(body, &mut |node| {
         if let Node::Expr(expr) = node {
