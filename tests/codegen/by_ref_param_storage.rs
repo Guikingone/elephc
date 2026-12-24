@@ -137,3 +137,7 @@ fixture!(
     /// Verifies a `?array &` parameter rebound to `$_SESSION` (native session storage).
     test_by_ref_parameter_rebound_to_session, "session_storage_rebind"
 );
+fixture!(
+    /// Verifies reading and rewriting an untyped property `unset()` after a by-reference bind.
+    test_unset_reference_property_reads_as_missing, "unset_reference_property"
+);
