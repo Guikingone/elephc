@@ -80,8 +80,8 @@ pub(crate) fn emit_json_throw_error(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [sp, #8]");                                    // restore the exception object after message formatting
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x1");                                    // obj.message_ptr (Exception's `message` property is the first slot)
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x2");                                   // obj.message_len
-    emitter.instruction("ldr x10, [sp, #0]");                                   // reload the saved error code for $code field
-    emitter.instruction("str x10, [x0, #24]");                                  // obj.code (matches Exception's `code` property layout)
+    emitter.instruction("ldr x1, [sp, #0]");                                    // reload the saved error code for $code field
+    emitter.instruction("bl __rt_throwable_set_int_code");                      // obj.code, boxed when the program widens the slot
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "x0");
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
 
@@ -236,8 +236,8 @@ fn emit_json_throw_error_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // restore the exception object after message formatting
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // obj.message_ptr
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r11");                       // obj.message_len
-    emitter.instruction("mov rcx, QWORD PTR [rbp - 8]");                        // reload the saved error code for $code field
-    emitter.instruction("mov QWORD PTR [rax + 24], rcx");                       // obj.code (matches Exception's `code` property layout)
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the saved error code for $code field
+    emitter.instruction("call __rt_throwable_set_int_code");                    // obj.code, boxed when the program widens the slot
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "rax");
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
 
@@ -343,4 +343,22 @@ fn emit_json_set_error_location_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rsp, rbp");                                        // release location helper frame
     emitter.instruction("pop rbp");                                             // restore caller frame pointer
     emitter.instruction("ret");                                                 // return to the JSON error path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen_support::platform::Target;
+
+    /// Verifies both arches hand the JSON error code to the routine that knows whether the
+    /// program's `$code` slot is a raw word or a box; a raw store over a box crashed.
+    #[test]
+    fn json_throw_error_sets_the_code_through_the_shared_routine() {
+        for name in ["macos-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(name).expect("supported target"));
+            emit_json_throw_error(&mut emitter);
+            let asm = emitter.output();
+            assert_eq!(asm.matches("__rt_throwable_set_int_code").count(), 1, "{name}");
+        }
+    }
 }
