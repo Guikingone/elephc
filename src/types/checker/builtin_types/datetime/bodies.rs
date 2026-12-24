@@ -3918,7 +3918,7 @@ pub(super) fn list_identifiers_grouped(default: &[&str], with_bc: &[&str]) -> Ve
 /// Reproduces `GET_LOCATION_SRC` — `DateTimeZone::getLocation()`.
 pub(super) fn tz_get_location() -> Vec<Stmt> {
     vec![
-        s_assign("raw", e_call("elephc_tz_location", vec![e_this_prop("name")])),
+        s_assign("raw", e_call("elephc_tz_location", vec![e_this_prop("__elephc_name")])),
         s_if(
             e_binop(e_var("raw"), BinOp::StrictEq, e_str("")),
             vec![
@@ -3935,7 +3935,7 @@ pub(super) fn tz_get_location() -> Vec<Stmt> {
 /// Reproduces `GET_TRANSITIONS_SRC` — `DateTimeZone::getTransitions()`.
 pub(super) fn tz_get_transitions() -> Vec<Stmt> {
     vec![
-        s_assign("raw", e_call("elephc_tz_transitions", vec![e_this_prop("name")])),
+        s_assign("raw", e_call("elephc_tz_transitions", vec![e_this_prop("__elephc_name")])),
         s_if(
             e_binop(e_var("raw"), BinOp::StrictEq, e_str("")),
             vec![

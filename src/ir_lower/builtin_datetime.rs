@@ -195,7 +195,7 @@ pub(crate) fn lower_referenced_builtin_datetime_methods(
     // one of DateTime/DateTimeImmutable is instantiated.
     let debug_key = php_method_key("__debugInfo");
     let before_debug = module.class_methods.len();
-    for class_name in ["DateTime", "DateTimeImmutable"] {
+    for class_name in ["DateTime", "DateTimeImmutable", "DateTimeZone"] {
         if check_result.classes.contains_key(class_name) {
             lower_builtin_datetime_method(
                 class_name,
@@ -209,15 +209,18 @@ pub(crate) fn lower_referenced_builtin_datetime_methods(
     }
     // json_encode() reaches a zone's `__elephc_json()` through the class JSON descriptor, which
     // has no EIR call site either. `DateTime`'s is called by its `__debugInfo()` above.
+    // The object comparators, built after this pass, call a zone's `__elephc_compare()`.
     if check_result.classes.contains_key("DateTimeZone") {
-        lower_builtin_datetime_method(
-            "DateTimeZone",
-            &php_method_key("__elephc_json"),
-            module,
-            check_result,
-            constants,
-            fiber_return_sigs,
-        );
+        for method_name in ["__elephc_json", "__elephc_compare"] {
+            lower_builtin_datetime_method(
+                "DateTimeZone",
+                &php_method_key(method_name),
+                module,
+                check_result,
+                constants,
+                fiber_return_sigs,
+            );
+        }
     }
     for method in module.class_methods.iter_mut().skip(before_debug) {
         method.flags.is_synthetic = true;
@@ -325,6 +328,9 @@ fn lower_unserialize_date_methods_if_needed(
         // The hydration hook is not part of DateTimeInterface, but the runtime
         // _class_unserialize_ptrs table dispatches to its symbol.
         methods.push((class_name.to_string(), php_method_key("__unserialize")));
+    }
+    for method_name in ["__construct", "__serialize", "__unserialize", "__elephc_json"] {
+        methods.push(("DateTimeZone".to_string(), php_method_key(method_name)));
     }
     methods.sort();
     methods.dedup();

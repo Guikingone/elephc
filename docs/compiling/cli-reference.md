@@ -1045,6 +1045,30 @@ and the other two have their own tables. `with = ["eval"]` links the interpreter
 A capability named in the file is added to the ones the command line gives; the command
 line cannot remove it.
 
+`[build] include` lists PHP files that no `include` names statically, such as the caches a
+program generates and then loads through computed paths, so they are compiled into the
+binary. An entry is a file, a directory or a glob (`*`, `?`, `**`), relative to
+`elephc.toml`:
+
+```toml
+[build]
+include = ["var/cache/dev", "var/cache/test"]
+```
+
+A listed file is compiled, not run: nothing of it happens at startup, and its classes and
+functions do not exist until a run-time `include` or `require` of its path, which runs that
+file's code. Each path has its own code, so two directories may hold different files under
+one relative name, or declare the same function with different bodies. A directory or glob
+contributes its PHP files (by `.php` name or a leading `<?php`); other files are skipped.
+The list only reads what is on disk when the program is built.
+
+The build fails when an entry is absolute, does not exist, matches no PHP file, is a file
+that is not PHP, or leaves the project directory. It also fails when two listed files with
+different contents declare the same class, interface, trait or enum name, naming both
+files and their entries: one binary holds one class of a name. A file that reads variables
+of its includer cannot be compiled this way and is left out. Without a list, or with an
+empty one, the build is unchanged.
+
 The same file holds a project's monitoring: `[monitoring]` and `[apm]` stand for
 `--instrument`, `--apm`, `--apm-collector` and `--apm-transaction`,
 with route and command `include`/`exclude` patterns and per-entry

@@ -6732,3 +6732,27 @@ fn web_autoloading_subclass_activates_parent_interface_and_trait() {
     let response = http_get(&addr, "/");
     assert_eq!(raw_response_body(&response), "0:0:0\n1:1:1:1:1\n", "{response}");
 }
+
+/// `[build] include` under `--web`: a listed file is activated by the include of each request
+/// that names it, and none of its declarations exists before that include.
+#[test]
+fn test_web_include_list_activates_the_listed_file_per_request() {
+    let dir = make_test_dir("web_include_list");
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(dir.join("cache/page.php"), "<?php\nclass Page { public function body(): string { return 'body'; } }\nreturn 'loaded';\n").unwrap();
+    fs::create_dir_all(dir.join("vendor")).unwrap();
+    fs::write(
+        dir.join("vendor/loader.php"),
+        "<?php\nfunction load(string $base, string $name): void {\n    echo (int) class_exists('Page', false), ':', require $base . '/cache/' . $name, ':', (new Page())->body(), \"\\n\";\n}\n",
+    )
+    .unwrap();
+    let source = "<?php\nrequire __DIR__ . '/vendor/loader.php';\nload(__DIR__, 'page.php');\n";
+    let bin = compile_web(&dir, source, "app");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&bin, &addr, "1");
+    for _ in 0..2 {
+        let response = http_get(&addr, "/");
+        assert_eq!(raw_response_body(&response), "0:loaded:body\n", "{response}");
+    }
+}

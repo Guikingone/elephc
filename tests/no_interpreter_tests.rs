@@ -3479,6 +3479,70 @@ fn static_literal_eval_in_a_method_with_locals_links_no_interpreter() {
     assert!(!links_interpreter(&dir), "a fully static literal eval must not link the interpreter");
 }
 
+/// A file written at run time with the bytes of a compiled unit, in a directory the build never
+/// saw, runs that unit: same value, its own `_once` identity, as php answers it. A file with other
+/// content throws an `Error` asking for a rebuild (elephc only: php would parse it).
+#[test]
+fn no_interpreter_include_of_a_rewritten_cache_file_runs_the_unit_with_the_same_bytes() {
+    let dir = make_test_dir("include_twins");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(dir.join("cache/routes.php"), "<?php\nreturn ['home' => '/', 'n' => 3];\n").unwrap();
+    fs::write(dir.join("cache/other.php"), "<?php\nreturn 'other';\n").unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nopcache_compile_file(__DIR__ . '/routes.php');\nopcache_compile_file(__DIR__ . '/other.php');\n",
+    )
+    .unwrap();
+    // The includes of computed paths sit in a dependency, as a framework's do.
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function probe(string $base, string $out, string $name): void {
+    file_put_contents($out . '/' . $name, file_get_contents($base . '/cache/' . $name));
+    var_dump(require $out . '/' . $name);
+    var_dump(include_once $out . '/' . $name);
+    var_dump(include $out . '/' . $name);
+}
+function run(string $base, int $run): void {
+    $out = $base . '/fresh' . $run;
+    @mkdir($out);
+    probe($base, $out, 'routes.php');
+    probe($base, $out, 'other.php');
+    var_dump(require_once $out . '/../fresh' . $run . '/routes.php');
+    file_put_contents($out . '/routes.php', "<?php\nreturn 'changed';\n");
+    try {
+        var_dump(require $out . '/routes.php');
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+    var_dump(@include $out . '/missing.php');
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("cache/preload.php").display());
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(!links_interpreter(&dir), "matching by content links no interpreter");
+    let ours = run(&dir);
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    let theirs = text(&php.stdout).replace(
+        "string(7) \"changed\"\n",
+        "Cannot include 'DIR/fresh1/routes.php': its content is not one this build compiled; rebuild the application\n",
+    );
+    assert_eq!(text(&ours.stdout), theirs, "{}", text(&ours.stderr));
+}
+
 /// Writes a project whose `Acme\Vault` is named only by a config file a dependency includes by a
 /// computed path, the way FrameworkBundle's `secrets.php` names `SodiumVault`.
 fn config_only_class_fixture(prefix: &str, method: &str) -> PathBuf {
@@ -3943,4 +4007,198 @@ load Known
 bool(true)
 before true
 "#);
+}
+
+/// A project whose `elephc.toml` lists `entries`, with two cache directories that declare the
+/// same function, return different data under the same relative path, and hold byte-identical
+/// files. The includes of computed paths sit in a dependency, as a framework's do.
+fn listed_cache_fixture(prefix: &str, entries: &str) -> PathBuf {
+    let dir = make_test_dir(prefix);
+    fs::write(dir.join("elephc.toml"), format!("[build]\ninclude = {entries}\n")).unwrap();
+    for env in ["dev", "test"] {
+        let cache = dir.join("var").join(env);
+        fs::create_dir_all(cache.join("nested")).unwrap();
+        fs::write(cache.join("routes.php"), format!("<?php\necho \"loading {env}\\n\";\nreturn ['env' => '{env}'];\n")).unwrap();
+        fs::write(
+            cache.join("helpers.php"),
+            format!("<?php\nfunction cache_env(): string {{ return '{env}'; }}\nreturn 'helpers {env}';\n"),
+        )
+        .unwrap();
+        fs::write(cache.join("Template.php"), "<?php\nclass Template { public function render(): string { return 'body'; } }\n").unwrap();
+        fs::write(cache.join("nested/where.php"), "<?php\nreturn [__DIR__, __FILE__];\n").unwrap();
+        fs::write(cache.join("routes.php.meta"), "not php").unwrap();
+    }
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function run(string $base, string $env): void {
+    var_dump(function_exists('cache_env'), class_exists('Template', false));
+    $cache = $base . '/var/' . $env;
+    var_dump(require $cache . '/routes.php');
+    var_dump(require $cache . '/helpers.php');
+    var_dump(function_exists('cache_env'), cache_env());
+    require_once $cache . '/Template.php';
+    var_dump(class_exists('Template', false), (new Template())->render());
+    var_dump(str_replace($base, 'DIR', require $cache . '/nested/where.php'));
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argv[1]);\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// `[build] include` compiles the listed directories, files and globs: each run-time include gets
+/// the unit of its own path, and nothing of a listed file is visible or runs before it.
+#[test]
+fn no_interpreter_include_list_compiles_two_cache_directories_as_php_runs_them() {
+    for (prefix, entries) in [("list_dirs", r#"["var/dev", "var/test"]"#), ("list_glob", r#"["var/*/*.php", "var/**/where.php"]"#)] {
+        let dir = listed_cache_fixture(prefix, entries);
+        compile_ok(&dir, &[]);
+        assert!(!links_interpreter(&dir), "listed files are compiled, not interpreted");
+        for env in ["dev", "test"] {
+            let ours = Command::new(dir.join("main")).arg(env).current_dir(&dir).output().unwrap();
+            let php = Command::new("php")
+                .args(["-n", "-d", "display_errors=stderr"])
+                .arg(dir.join("main.php"))
+                .arg(env)
+                .current_dir(&dir)
+                .output()
+                .expect("php must be installed to pin the reference behaviour");
+            assert_eq!(text(&ours.stdout), text(&php.stdout), "{entries} {env}: {}", text(&ours.stderr));
+        }
+    }
+}
+
+/// Two listed files declaring one class name with different contents stop the build, naming the
+/// class, both files and the entry that brought the second.
+#[test]
+fn no_interpreter_include_list_reports_a_class_declared_with_two_contents() {
+    let dir = listed_cache_fixture("list_clash", r#"["var/dev", "var/test/Template.php"]"#);
+    fs::write(dir.join("var/test/Template.php"), "<?php\nclass Template { public function render(): string { return 'other'; } }\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+    for needle in ["class Template ", "var/dev/Template.php", "var/test/Template.php", "entry `var/test/Template.php`", "entry `var/dev`"] {
+        assert!(output.contains(needle), "missing {needle:?} in:\n{output}");
+    }
+}
+
+/// An entry that names nothing usable, or a misspelled key, stops the build naming it.
+#[test]
+fn no_interpreter_include_list_rejects_unusable_entries() {
+    for (entries, needle) in [
+        (r#"["var/prod"]"#, "`var/prod` does not exist"),
+        (r#"["var/*/*.twig"]"#, "`var/*/*.twig` matches no PHP file"),
+        (r#"["var/dev/routes.php.meta"]"#, "`var/dev/routes.php.meta` is not a PHP file"),
+        (r#"["../outside.php"]"#, "`../outside.php` leaves the project directory"),
+    ] {
+        let dir = listed_cache_fixture("list_bad", entries);
+        fs::write(dir.parent().unwrap().join("outside.php"), "<?php\nreturn 1;\n").unwrap();
+        let refused = compile(&dir, &[]);
+        assert!(!refused.status.success(), "{entries}");
+        let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+        assert!(output.contains(needle), "missing {needle:?} in:\n{output}");
+    }
+    let dir = listed_cache_fixture("list_key", "[]");
+    fs::write(dir.join("elephc.toml"), "[build]\nincldue = []\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    assert!(format!("{}{}", text(&refused.stdout), text(&refused.stderr)).contains("incldue"));
+}
+
+/// An absent and an empty list leave the generated assembly byte-identical.
+#[test]
+fn no_interpreter_empty_include_list_changes_no_assembly() {
+    let dir = make_test_dir("list_empty");
+    fs::write(dir.join("main.php"), "<?php\nfunction f(int $n): int { return $n * 2; }\necho f($argc), \"\\n\";\n").unwrap();
+    let mut listings = Vec::new();
+    for manifest in [None, Some("[build]\n"), Some("[build]\ninclude = []\n")] {
+        if let Some(manifest) = manifest {
+            fs::write(dir.join("elephc.toml"), manifest).unwrap();
+        }
+        compile_ok(&dir, &["--emit-asm"]);
+        listings.push(fs::read(dir.join("main.s")).unwrap());
+    }
+    assert!(listings[0] == listings[1] && listings[0] == listings[2], "assembly differs");
+}
+
+/// `new $n` whose name is a constant an arrow function captured still calls the autoloaders.
+#[test]
+fn test_a_constant_class_name_captured_by_an_arrow_function_autoloads() {
+    let out = run_files(
+        "constant_class_name_capture",
+        &[
+            ("main.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    if ($c === "Child") require __DIR__ . "/src/Child.php";
+    if ($c === "Base") require __DIR__ . "/src/Base.php";
+});
+$n = "Child";
+$f = fn() => (new $n)->hi();
+echo $f(), "\n";
+"#),
+            ("src/Child.php", r#"<?php
+class Child extends Base { public function hi() { return "hi"; } }
+"#),
+            ("src/Base.php", r#"<?php
+class Base {}
+"#),
+        ],
+    );
+    assert_eq!(out, "load Child\nload Base\nhi\n");
+}
+
+/// The autoload fixture of the startup tests: a project class (compiled as a root) extends the
+/// library parent, and names the library child only inside a method. The child is referenced,
+/// the parent is compiled with the project class, and no loader is registered at startup.
+const EAGER_CHILD_FILES: &[(&str, &str)] = &[
+    ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/","Lib\\":"vendor/lib/"}}}"#),
+    ("autoload.php", r#"<?php
+spl_autoload_register(function (string $c): void {
+    echo "<$c>";
+    [$root, $name] = explode('\\', $c);
+    require __DIR__ . ($root === 'App' ? '/src/' : '/vendor/lib/') . $name . '.php';
+});
+"#),
+    ("vendor/lib/Stub.php", "<?php\nnamespace Lib;\nclass Stub { }\n"),
+    ("vendor/lib/Link.php", "<?php\nnamespace Lib;\nclass Link extends Stub { public function hi(): string { return 'link'; } }\n"),
+    ("src/Uses.php", "<?php\nnamespace App;\nclass Uses extends \\Lib\\Stub { public function make(): object { return new \\Lib\\Link(); } }\n"),
+];
+
+/// A class declared at startup has its parent declared first, never asked of a loader: none is
+/// registered yet, and the program died with `Class "Lib\Stub" not found` before its first line.
+#[test]
+fn test_a_startup_declared_child_does_not_ask_loaders_for_its_parent() {
+    let mut files = EAGER_CHILD_FILES.to_vec();
+    files.push(("main.php", "<?php\necho \"start\\n\";\nrequire __DIR__ . '/autoload.php';\necho \"done\\n\";\n"));
+    let out = run_files("a_startup_declared_child_does_not_ask_loaders", &files);
+    assert_eq!(out, "start\ndone\n");
+}
+
+/// A preload that compiles a child before its parent declares both, without any loader.
+#[test]
+fn test_a_preload_declares_a_child_compiled_before_its_parent() {
+    let dir = make_test_dir("a_preload_declares_a_child_compiled_before_its_parent");
+    let preload_script = "<?php\nopcache_compile_file(__DIR__ . '/vendor/lib/Link.php');\nopcache_compile_file(__DIR__ . '/vendor/lib/Stub.php');\n";
+    let main = r#"<?php
+echo "start\n";
+var_dump(class_exists('Lib\\Link', false), class_exists('Lib\\Stub', false));
+require __DIR__ . '/autoload.php';
+echo (new Lib\Link())->hi(), "\n";
+"#;
+    for (path, body) in EAGER_CHILD_FILES.iter().copied().chain([("pre.php", preload_script), ("main.php", main)]) {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    let preload = format!("opcache.preload={}", dir.join("pre.php").display());
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert_eq!(text(&run(&dir).stdout), "start\nbool(true)\nbool(true)\nlink\n");
 }

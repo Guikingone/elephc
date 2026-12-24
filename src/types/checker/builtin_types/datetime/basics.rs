@@ -642,7 +642,7 @@ fn valid_wire_values(timestamp: &str, timezone: &str, microsecond: &str) -> Expr
 /// three internal fields. Every other string key reaches the decoder's own property
 /// store, keeping mangled keys, visibility, and declared-type checks identical to the
 /// no-hook path. `skip` names the fields the selected wire shape consumed.
-fn restore_leftover_unserialize_properties(skip: &[&str]) -> Vec<Stmt> {
+pub(super) fn restore_leftover_unserialize_properties(skip: &[&str]) -> Vec<Stmt> {
     let mut skipped = e_not(e_call("is_string", vec![e_var("key")]));
     for name in skip {
         skipped = e_binop(

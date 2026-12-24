@@ -182,7 +182,12 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
     let not_compiled_tail = data.add_string(
         b"': it is part of this build without the interpreter but its top level cannot be run from an include\n",
     );
-    emit_runtime_include(emitter, &not_compiled_head, &not_compiled_tail);
+    let twin = module
+        .functions
+        .iter()
+        .any(|function| function.name == crate::include_twins::INCLUDE_TWIN_FUNCTION)
+        .then(|| crate::names::function_symbol(crate::include_twins::INCLUDE_TWIN_FUNCTION));
+    emit_runtime_include(emitter, &not_compiled_head, &not_compiled_tail, twin.as_deref());
     emit_include_failed(emitter, &first, &second, &middle, &tail);
 }
 
@@ -277,7 +282,15 @@ fn write_fatal_path(emitter: &mut Emitter) {
     abi::emit_fatal_write_call(emitter, abi::FatalPiece::Tail);
 }
 
-fn emit_runtime_include(emitter: &mut Emitter, not_compiled_head: &(String, usize), not_compiled_tail: &(String, usize)) {
+///
+/// `twin` is the function answering an existing file the table does not know
+/// (`crate::include_twins`); without it such a file fails to open like a missing one.
+fn emit_runtime_include(
+    emitter: &mut Emitter,
+    not_compiled_head: &(String, usize),
+    not_compiled_tail: &(String, usize),
+    twin: Option<&str>,
+) {
     let prefix = emitter.target.platform.local_label_prefix();
     let l = |name: &str| format!("{prefix}compiled_include_{name}");
     let (unknown, answer_true, dispatch, not_once, decl_done, not_decl, run, not_compiled) = (
@@ -289,6 +302,7 @@ fn emit_runtime_include(emitter: &mut Emitter, not_compiled_head: &(String, usiz
     // twentieth of a compiled Symfony request (php's realpath cache saves it the same walk). Only a
     // path the table does not spell (`..`, relative, a symlink) is canonicalized first.
     let record = l("record");
+    let foreign = if twin.is_some() { l("foreign") } else { unknown.clone() };
     emitter.blank();
     emitter.comment("--- runtime: no-interpreter include ---");
     if emitter.target.arch == Arch::AArch64 { emitter.raw(".align 2"); }
@@ -319,7 +333,7 @@ fn emit_runtime_include(emitter: &mut Emitter, not_compiled_head: &(String, usiz
             abi::emit_call_label(emitter, "__rt_heap_free");                    // the canonical path was only needed for the lookup
             emitter.label(&record);
             abi::load_at_offset(emitter, "x9", RECORD_SLOT);
-            emitter.instruction(&format!("cbz x9, {unknown}"));                 // not part of the build without the interpreter
+            emitter.instruction(&format!("cbz x9, {foreign}"));                 // an existing file the build did not see
             abi::load_at_offset(emitter, "x3", FLAGS);
             emitter.instruction("ldr x10, [x9, #16]");                          // the file's guard cell
             emitter.instruction("ldr x11, [x10]");                              // 0 until something includes the file
@@ -357,6 +371,15 @@ fn emit_runtime_include(emitter: &mut Emitter, not_compiled_head: &(String, usiz
             emit_box_current_value_as_mixed(emitter, &PhpType::Bool);
             abi::emit_frame_restore(emitter, FRAME);
             abi::emit_return(emitter);
+            if let Some(twin) = twin {
+                emitter.label(&foreign);
+                abi::load_at_offset(emitter, "x0", PATH);
+                abi::load_at_offset(emitter, "x1", LEN);
+                abi::load_at_offset(emitter, "x2", FLAGS);
+                abi::emit_call_label(emitter, twin);                            // x0 = the value of the unit with the same bytes
+                abi::emit_frame_restore(emitter, FRAME);
+                abi::emit_return(emitter);
+            }
             emitter.label(&unknown);
             abi::load_at_offset(emitter, "x1", PATH);
             abi::load_at_offset(emitter, "x2", LEN);
@@ -393,7 +416,7 @@ fn emit_runtime_include(emitter: &mut Emitter, not_compiled_head: &(String, usiz
             emitter.label(&record);
             abi::load_at_offset(emitter, "r9", RECORD_SLOT);
             emitter.instruction("test r9, r9");                                 // not part of the build without the interpreter?
-            emitter.instruction(&format!("jz {unknown}"));
+            emitter.instruction(&format!("jz {foreign}"));                      // an existing file the build did not see
             abi::load_at_offset(emitter, "rcx", FLAGS);
             emitter.instruction("mov r10, QWORD PTR [r9 + 16]");                // the file's guard cell
             emitter.instruction("mov r11, QWORD PTR [r10]");                    // 0 until something includes the file
@@ -435,6 +458,15 @@ fn emit_runtime_include(emitter: &mut Emitter, not_compiled_head: &(String, usiz
             emit_box_current_value_as_mixed(emitter, &PhpType::Bool);
             abi::emit_frame_restore(emitter, FRAME);
             abi::emit_return(emitter);
+            if let Some(twin) = twin {
+                emitter.label(&foreign);
+                abi::load_at_offset(emitter, "rdi", PATH);
+                abi::load_at_offset(emitter, "rsi", LEN);
+                abi::load_at_offset(emitter, "rdx", FLAGS);
+                abi::emit_call_label(emitter, twin);                            // rax = the value of the unit with the same bytes
+                abi::emit_frame_restore(emitter, FRAME);
+                abi::emit_return(emitter);
+            }
             emitter.label(&unknown);
             abi::load_at_offset(emitter, "rax", PATH);
             abi::load_at_offset(emitter, "rdx", LEN);
@@ -586,12 +618,16 @@ mod tests {
     fn compiled_include_tries_the_spelled_path_before_realpath() {
         for name in ["macos-aarch64", "linux-aarch64", "linux-x86_64"] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1));
+            emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1), None);
             let assembly = emitter.output();
             let lookup = assembly.find(LOOKUP).unwrap_or_else(|| panic!("{name}: lookup call"));
             let realpath = assembly.find("__rt_realpath").unwrap_or_else(|| panic!("{name}: realpath call"));
             assert!(lookup < realpath, "{name}: the spelled path is looked up before realpath()");
             assert_eq!(assembly.matches(LOOKUP).count(), 2, "{name}: one lookup as spelled, one canonical");
+
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            assert!(emitter.output().contains("_fn_twin"), "{name}: an unknown existing file asks the twin");
         }
     }
 }

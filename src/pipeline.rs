@@ -194,6 +194,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         web_application,
         web_handler,
         confine_includes,
+        build_include,
         with_crates,
         apm_collector,
         apm_transactions,
@@ -1754,6 +1755,20 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             process::exit(1);
         }
     }
+    // `[build] include`: the files the project lists are units, activated by the include that
+    // names their path. Before the computed includes, so a site reaching them is answered.
+    let listed_class_files = match crate::build_include::units(&build_include, &defines, &preload_include_units) {
+        Ok(listed) => {
+            ast.splice(0..0, listed.functions);
+            preload_include_units.extend(listed.units);
+            listed.class_files
+        }
+        Err(e) => {
+            crate::progress::clear();
+            errors::report(&e);
+            process::exit(1);
+        }
+    };
     // An include of a computed path in the project's own code reaches a finite set of files, or
     // the build fails: every file the path can name is compiled as an include unit, so the include
     // resolves natively at run time. `--with-eval` runs any include in the interpreter instead.
@@ -1813,6 +1828,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             }
         }
     }
+    // A computed include can name a file written again elsewhere with the bytes of a compiled
+    // unit: one function answers those by content (`include_twins`).
+    let twins = crate::include_twins::declarations(&ast, &preload_include_units);
+    ast.splice(0..0, twins);
     // Taken before any deferral removes a declaration: `runtime_faults` must know which compiled
     // classes a deferred class descended from, and nothing else keeps that once it is gone.
     let class_parent_edges = crate::autoload::deferral::class_parent_edges(&ast);
@@ -1831,6 +1850,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // with lines from `BlogController.php` (and `Undefined array key` warnings past its end).
     let preload_class_source_files = preload_class_files.clone();
     let mut deferral_class_files = preload_class_files;
+    deferral_class_files.extend(listed_class_files);
     let mut canonical_declaring_paths: crate::fast_hash::FastMap<String, Option<PathBuf>> =
         Default::default();
     deferral_class_files.extend(
