@@ -279,6 +279,16 @@ the status is `500` unless the script chose another one. `log_errors` sends the 
 the server's standard error (or the `error_log` file). A response already streamed to the
 client is cut off instead of being ended normally.
 
+The default therefore shows file paths and stack traces to whoever caused the error.
+Build a public server with `display_errors` off and `log_errors` on, either with
+`--ini display_errors=0 --ini log_errors=1` or in `elephc.toml`:
+
+```toml
+[ini]
+"display_errors" = false
+"log_errors" = true
+```
+
 ### `exit()` and `die()`
 
 `exit` / `die` ends the **request**, never the worker, in all three modes (default worker,
