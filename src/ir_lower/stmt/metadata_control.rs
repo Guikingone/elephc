@@ -18,6 +18,16 @@ pub(super) fn lower_class_like_activation(
     starts_inactive: bool,
     span: Span,
 ) {
+    // The event with a dummy span raises a class php binds while compiling its file. php binds
+    // it there only when the parent is already declared; otherwise the statement declares it.
+    let mut early_skip = None;
+    if !starts_inactive && kind != crate::parser::ast::ClassLikeKind::Function {
+        if span == Span::dummy() {
+            early_skip = crate::ir_lower::class_activation_guard::skip_unless_declared(ctx, name);
+        } else {
+            crate::ir_lower::class_activation_guard::load_dependencies(ctx, name, span);
+        }
+    }
     let source = ctx.source_catalog.as_ref().and_then(|catalog| catalog.id_for_path(source_path));
     let immediate = match source {
         Some(source) => {
@@ -30,6 +40,10 @@ pub(super) fn lower_class_like_activation(
         Op::ClassLikeActivate.default_effects(), Some(span));
     if !starts_inactive && kind == crate::parser::ast::ClassLikeKind::Class {
         crate::ir_lower::property_default_errors::emit_class_activation_deprecations(ctx, name, span);
+    }
+    if let Some(after) = early_skip {
+        ctx.builder.terminate(Terminator::Br { target: after, args: Vec::new() });
+        ctx.builder.position_at_end(after);
     }
 }
 
