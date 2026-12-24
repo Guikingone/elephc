@@ -239,3 +239,37 @@ boot('Missing\\Klass');
     );
     assert_eq!(out.status.code(), Some(255), "{}", out.stderr);
 }
+
+/// An exception handler that is an instance method and throws is reported as uncaught with status
+/// 255, whether it rethrows what it was given, throws another, or calls itself first. Such a
+/// handler's invoker returns with the Throwable pending, which was dropped: status 0, no output.
+/// Expected output and status are `php -n`'s (the fixture path aside).
+#[test]
+fn test_core_throwing_method_exception_handler_reports_and_exits_255() {
+    let out = compile_and_run_capture_raw(
+        r#"<?php
+final class H {
+    public function handle(Throwable $e): void {
+        echo "handle ", $e->getMessage(), "\n";
+        if ($e->getMessage() === 'first') {
+            try { $this->handle(new TypeError('second')); } finally { echo "finally\n"; }
+            return;
+        }
+        throw $e;
+    }
+}
+register_shutdown_function(function () { echo "shutdown\n"; });
+set_exception_handler([new H(), 'handle']);
+throw new Error('first');
+"#,
+    );
+    assert!(
+        out.stdout.starts_with(
+            "handle first\nhandle second\nfinally\n\nFatal error: Uncaught TypeError: second in "
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.ends_with("shutdown\n"), "{}", out.stdout);
+    assert_eq!(out.status.code(), Some(255), "{}", out.stderr);
+}

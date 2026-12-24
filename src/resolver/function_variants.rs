@@ -218,7 +218,7 @@ fn collect_function_occurrences(
 /// If any occurrence lacks `exclusive_group` or `exclusive_branch`, or if two occurrences share
 /// the same branch, the group is not supported and is skipped during rewriting.
 fn is_supported_include_loaded_function_group(occurrences: &[FunctionOccurrence]) -> bool {
-    if occurrences.len() == 1 {
+    if occurrences.len() == 1 || from_distinct_exclusive_files(occurrences) {
         return true;
     }
 
@@ -241,6 +241,31 @@ fn is_supported_include_loaded_function_group(occurrences: &[FunctionOccurrence]
         }
     }
     true
+}
+
+thread_local! {
+    /// Files the caller declares alternatives of one another, as include branches are.
+    static EXCLUSIVE_FILES: std::cell::RefCell<HashSet<PathBuf>> = std::cell::RefCell::default();
+}
+
+/// Runs `resolve` with `files` treated as alternatives of one another: a function each of them
+/// declares becomes an include variant although no branch in the source separates them.
+pub(crate) fn with_exclusive_files<T>(files: HashSet<PathBuf>, resolve: impl FnOnce() -> T) -> T {
+    let previous = EXCLUSIVE_FILES.with(|cell| cell.replace(files));
+    let result = resolve();
+    EXCLUSIVE_FILES.with(|cell| cell.replace(previous));
+    result
+}
+
+/// Whether every declaration of a name comes from a different file of the exclusive set.
+fn from_distinct_exclusive_files(occurrences: &[FunctionOccurrence]) -> bool {
+    EXCLUSIVE_FILES.with(|cell| {
+        let exclusive = cell.borrow();
+        let mut seen = HashSet::default();
+        occurrences
+            .iter()
+            .all(|occurrence| exclusive.contains(&occurrence.canonical) && seen.insert(&occurrence.canonical))
+    })
 }
 
 /// Prefix every generated include-variant symbol carries.
