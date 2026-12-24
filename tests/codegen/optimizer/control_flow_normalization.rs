@@ -324,3 +324,56 @@ var_dump($manual->current());
         )
     );
 }
+
+/// Verifies a `break` or `continue` ahead of a `return` in a loop body keeps the code after the
+/// loop: a later exit in the body does not make the loop a function exit.
+#[test]
+fn test_jump_before_return_in_a_loop_keeps_the_code_after_it() {
+    let source = r#"<?php
+function a(int $n) { do { switch ($n) { case 1: continue 2; } while (true) { return 'loop'; } } while (false); return 'after'; }
+function b(int $n) { while (true) { if ($n > 0) { break; } return 'ret'; } return 'broke'; }
+function c(int $n) { do { if ($n > 0) { continue; } return 'ret'; } while (false); return 'continued'; }
+function d(int $n) { for (;;) { try { if ($n > 0) { break; } return 'ret'; } finally { echo 'f '; } } return 'broke'; }
+function e(int $n) { do { try { if ($n > 0) { break; } return 'ret'; } catch (Exception $x) { return 'caught'; } } while (false); return 'broke'; }
+function g(int $n) { while (true) { foreach ([1] as $v) { if ($n > 0) { break 2; } } return 'ret'; } return 'broke2'; }
+function h(int $n) { do { while (true) { if ($n > 0) { continue 2; } return 'ret'; } } while (false); return 'cont2'; }
+function i(int $n) { do { if ($n > 0) { if ($n > 0) { break; } return 'x'; } return 'ret'; } while (false); return 'nested'; }
+function j(int $n) { while (true) { switch ($n) { case 1: break 2; default: return 'def'; } return 'r'; } return 'sw'; }
+echo a($argc), ' ', a($argc - 1), "\n";
+echo b($argc), ' ', b($argc - 1), "\n";
+echo c($argc), ' ', c($argc - 1), "\n";
+echo d($argc), ' ', d($argc - 1), "\n";
+echo e($argc), ' ', e($argc - 1), "\n";
+echo g($argc), ' ', g($argc - 1), "\n";
+echo h($argc), ' ', h($argc - 1), "\n";
+echo i($argc), ' ', i($argc - 1), "\n";
+echo j($argc), ' ', j($argc - 1), "\n";
+"#;
+    let expected = "after loop\nbroke ret\ncontinued ret\nf broke f ret\nbroke ret\nbroke2 ret\ncont2 ret\nnested ret\nsw def\n";
+    assert_eq!(compile_and_run(source), expected);
+    assert_eq!(without_ir_opt(|| compile_and_run(source)), expected);
+}
+
+/// Verifies code after a `switch` survives a `break` nested in a case, and code after a `try`
+/// or ahead of a `finally` never moves into the protected body.
+#[test]
+fn test_tail_sinking_keeps_every_path_and_leaves_protected_bodies_alone() {
+    let source = r#"<?php
+function boom(int $n): void { if ($n > 0) { throw new Exception('b'); } }
+function a(int $n) { switch ($n) { case 1: if ($n) { break; } default: echo 'd '; } return 'v'; }
+function b(int $n) { switch ($n) { case 1: if (true) { $x = 730; break; } default: $x = 733; } return "v$x"; }
+function c(int $n) { try { boom(0); echo 't '; } catch (Exception $e) { return 'caught'; } boom($n); return 'x'; }
+function d(int $n) { switch ($n) { case 9: echo 'nine '; break; default: try { echo 't '; } finally { echo 'f '; } } echo 'tail '; return 'v'; }
+function e(int $n) { switch ($n) { case 9: echo 'nine '; break; default: try { boom(0); echo 't '; } catch (Exception $x) { return 'caught'; } } boom($n); return 'v'; }
+function f(int $n) { switch ($n) { case 9: echo 'nine '; break; default: if ($n > 0) { echo 'pos '; } } return 'v'; }
+echo a($argc), '|', a($argc - 1), "\n";
+echo b($argc), '|', b($argc - 1), "\n";
+try { echo c($argc); } catch (Exception $x) { echo 'out'; } echo "\n";
+echo d($argc - 1), "\n";
+try { echo e($argc); } catch (Exception $x) { echo 'out'; } echo "\n";
+echo f($argc - 1), '|', f($argc), "\n";
+"#;
+    let expected = "v|d v\nv730|v733\nt out\nt f tail v\nt out\nv|pos v\n";
+    assert_eq!(compile_and_run(source), expected);
+    assert_eq!(without_ir_opt(|| compile_and_run(source)), expected);
+}

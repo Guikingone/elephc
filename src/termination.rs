@@ -33,9 +33,16 @@ pub(crate) fn block_guarantees_function_exit_with_divergence(
     stmts: &[Stmt],
     additional_expr_diverges: &dyn Fn(&Expr) -> bool,
 ) -> bool {
-    stmts
-        .iter()
-        .any(|stmt| stmt_guarantees_function_exit(stmt, additional_expr_diverges))
+    for stmt in stmts {
+        if stmt_guarantees_function_exit(stmt, additional_expr_diverges) {
+            return true;
+        }
+        // A `break` or `continue` that may fire here skips whatever exits later in the block.
+        if stmt_may_leave_current_switch(stmt, 1) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Computes the terminal effect of a block of statements.
@@ -126,30 +133,27 @@ fn stmt_terminal_effect_with_divergence(
         StmtKind::Switch { cases, default, .. } => {
             switch_terminal_effect(cases, default, additional_expr_diverges)
         }
+        // A loop is left by a `break` wherever it stands, and a `do..while` with a false
+        // condition by a `continue` too: a `return` later in the body proves nothing about them.
         StmtKind::While { condition, body }
-            if expr_is_truthy_literal(condition)
-                && (block_guarantees_function_exit_with_divergence(
-                    body,
-                    additional_expr_diverges,
-                ) || !block_may_break_current_loop(body)) =>
+            if expr_is_truthy_literal(condition) && !block_may_break_current_loop(body) =>
         {
             TerminalEffect::ExitsCurrentBlock
         }
         StmtKind::DoWhile { condition, body }
-            if block_guarantees_function_exit_with_divergence(
-                body,
-                additional_expr_diverges,
-            ) || (expr_is_truthy_literal(condition) && !block_may_break_current_loop(body)) =>
+            if (expr_is_truthy_literal(condition) && !block_may_break_current_loop(body))
+                || (!block_may_jump_out_of_current_loop(body)
+                    && block_guarantees_function_exit_with_divergence(
+                        body,
+                        additional_expr_diverges,
+                    )) =>
         {
             TerminalEffect::ExitsCurrentBlock
         }
         StmtKind::For {
             condition, body, ..
         } if condition.as_ref().is_none_or(expr_is_truthy_literal)
-            && (block_guarantees_function_exit_with_divergence(
-                body,
-                additional_expr_diverges,
-            ) || !block_may_break_current_loop(body)) =>
+            && !block_may_break_current_loop(body) =>
         {
             TerminalEffect::ExitsCurrentBlock
         }
@@ -221,26 +225,20 @@ fn stmt_guarantees_function_exit(
             switch_guarantees_function_exit(cases, default, additional_expr_diverges)
         }
         StmtKind::While { condition, body } => {
-            expr_is_truthy_literal(condition)
-                && (block_guarantees_function_exit_with_divergence(
-                    body,
-                    additional_expr_diverges,
-                ) || !block_may_break_current_loop(body))
+            expr_is_truthy_literal(condition) && !block_may_leave_loop(body)
         }
         StmtKind::DoWhile { body, condition } => {
-            block_guarantees_function_exit_with_divergence(body, additional_expr_diverges)
-                || (expr_is_truthy_literal(condition) && !block_may_break_current_loop(body))
+            (expr_is_truthy_literal(condition) && !block_may_leave_loop(body))
+                || (!block_may_jump_out_of_current_loop(body)
+                    && block_guarantees_function_exit_with_divergence(
+                        body,
+                        additional_expr_diverges,
+                    ))
         }
         StmtKind::For {
             condition, body, ..
         } => {
-            condition
-                .as_ref()
-                .is_none_or(expr_is_truthy_literal)
-                && (block_guarantees_function_exit_with_divergence(
-                    body,
-                    additional_expr_diverges,
-                ) || !block_may_break_current_loop(body))
+            condition.as_ref().is_none_or(expr_is_truthy_literal) && !block_may_leave_loop(body)
         }
         _ => false,
     }
@@ -343,6 +341,13 @@ fn block_may_break_current_loop(stmts: &[Stmt]) -> bool {
     stmts
         .iter()
         .any(|stmt| stmt_may_break_current_loop(stmt, 1))
+}
+
+/// Returns true if a jump in the block may leave the loop it is the body of: a `break`, or a
+/// `break`/`continue` aimed at a loop further out. Such a loop does not guarantee function exit.
+fn block_may_leave_loop(stmts: &[Stmt]) -> bool {
+    block_may_break_current_loop(stmts)
+        || stmts.iter().any(|stmt| stmt_may_leave_current_switch(stmt, 2))
 }
 
 /// Returns true if any statement in the block may leave the current switch before
