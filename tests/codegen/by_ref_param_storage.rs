@@ -129,3 +129,15 @@ fixture!(
     /// Verifies the property bind sitting later in a loop.
     test_reference_promotion_after_calls_property_loop, "property_bind_loop"
 );
+fixture!(
+    /// Verifies a property bound to a by-reference list a builtin has mutated (console sections).
+    test_property_bound_to_mutated_by_ref_list, "section_output_shared_list"
+);
+fixture!(
+    /// Verifies a `?array &` parameter rebound to `$_SESSION` (native session storage).
+    test_by_ref_parameter_rebound_to_session, "session_storage_rebind"
+);
+fixture!(
+    /// Verifies reading and rewriting an untyped property `unset()` after a by-reference bind.
+    test_unset_reference_property_reads_as_missing, "unset_reference_property"
+);
