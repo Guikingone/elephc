@@ -61,3 +61,7 @@ fixture!(
     /// Verifies a by-ref parameter detached by `unset` can be rebound and hold any type.
     test_detached_by_ref_parameter_takes_new_storage, "detached"
 );
+fixture!(
+    /// Verifies a by-ref object parameter forwarded to an unknown callee taking the class.
+    test_by_ref_object_parameter_forwarded, "object_parameter_forwarded"
+);
