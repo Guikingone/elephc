@@ -11,9 +11,12 @@
 
 use super::*;
 
-/// Reads and changes ENV through a later-folded eval without exposing an ENV AST node to demand.
+/// Reads and changes ENV, then calls a computed `eval` name. The function itself is only reached
+/// through each fixture's opaque route, so early demand has to keep it to populate ENV.
 const OBSERVER: &str = r#"
 function hidden_compare(int $left, int $right): int {
+    echo $_ENV["ELEPHC_WEB_TEST_ENV"] ?? "missing", "|";
+    $_ENV["ELEPHC_WEB_TEST_ENV"] = "changed";
     $prefix = 'ev';
     $fn = $prefix . 'al';
     $fn('echo $_ENV["ELEPHC_WEB_TEST_ENV"] ?? "missing"; $_ENV["ELEPHC_WEB_TEST_ENV"] = "changed";');
@@ -21,8 +24,9 @@ function hidden_compare(int $left, int $right): int {
 }
 "#;
 
-/// Compiles one observer path and verifies that every request ends in php's undefined-function
-/// error for the computed `eval` name.
+/// Compiles one observer path and verifies that every request sees the worker's own ENV value,
+/// although the previous one changed it, and then ends in php's undefined-function error for the
+/// computed `eval` name.
 fn assert_callback_environment(label: &str, declarations: &str, handle: &str) {
     let dir = EnvironmentFixture(make_test_dir(label));
     let source = format!(r#"<?php
@@ -40,7 +44,8 @@ Elephc\Web\Worker::register(new ReviewApplication());
     for _ in 0..2 {
         let response = http_get(&addr, "/");
         // `php -n`: a function name held in a string never reaches the `eval` construct.
-        assert!(raw_response_body(&response).contains("Call to undefined function eval()"),
+        let body = raw_response_body(&response);
+        assert!(body.starts_with("present|") && body.contains("Call to undefined function eval()"),
             "{label}: {response}");
     }
 }
@@ -104,6 +109,8 @@ function through_environment(callable $factory): int {{ return $factory(1, 2); }
 fn web_environment_parent_constructor_callback_retains_population() {
     let declarations = r#"
 function filter_hidden(mixed $value, mixed $key, Iterator $iterator): bool {
+    echo $_ENV["ELEPHC_WEB_TEST_ENV"] ?? "missing", "|";
+    $_ENV["ELEPHC_WEB_TEST_ENV"] = "changed";
     $prefix = 'ev'; $fn = $prefix . 'al';
     $fn('echo $_ENV["ELEPHC_WEB_TEST_ENV"] ?? "missing"; $_ENV["ELEPHC_WEB_TEST_ENV"] = "changed";');
     return true;
