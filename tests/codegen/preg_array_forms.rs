@@ -565,3 +565,28 @@ probe();
          2[{\"0\":\"1a\",\"k\":\"1\",\"1\":\"1\",\"v\":\"a\",\"2\":\"a\"},{\"0\":\"2\",\"k\":\"2\",\"1\":\"2\"}]\n"
     );
 }
+
+/// A callback written inline is type checked like any other closure. Its body was skipped, so a
+/// library needed only inside it was not linked (`iconv()`), and a `$matches` parameter assigned
+/// a string kept the array storage: `strlen($c)` then threw "array given" (Symfony's
+/// `AbstractUnicodeString::ascii()`).
+#[test]
+fn test_preg_replace_callback_inline_closure_body_is_checked() {
+    let out = compile_and_run_capture_with_regex(
+        r#"<?php
+class Translit {
+    public function run(string $s): string {
+        return preg_replace_callback('/[^\x00-\x7F]/u', static function ($c) {
+            $c = (string) iconv('UTF-8', 'ISO-8859-1', $c[0]);
+            return 1 < strlen($c) ? '?' : bin2hex($c);
+        }, $s);
+    }
+}
+echo (new Translit)->run("a é è"), "\n";
+$prefix = str_repeat('<', $argc);
+echo preg_replace_callback('/b+/', function ($m) use ($prefix) { $m = strlen($m[0]); return $prefix . ($m * 2); }, 'abbbc'), "\n";
+echo preg_replace_callback('/\d/', fn($m) => $prefix . ($m = (int) $m[0]) + 1 . '', 'x1y2'), "\n";
+"#,
+    );
+    assert_eq!(out.stdout, "a e9 e8\na<6c\nx<2y<3\n", "stderr: {}", out.stderr);
+}

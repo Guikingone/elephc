@@ -141,3 +141,27 @@ unset($case, $cases);
         assert!(diagnostic.contains("HEAP DEBUG: leak summary: clean"), "{diagnostic}");
     }
 }
+
+/// An enum reflector answers the class-level listings through the methods it inherits, whether it
+/// is read as a `ReflectionEnum` or as a plain `ReflectionClass`.
+#[test]
+fn enum_reflector_listings_match_php() {
+    let out = compile_and_run(r#"<?php
+enum ReflectedListingEnum: string {
+    case First = 'first';
+    const X = 1;
+    public function label(): string { return $this->value; }
+    public static function s(): int { return 1; }
+}
+function listReflectedEnum(ReflectionClass $r) {
+    $m = array_map(fn($x) => $x->getName(), $r->getMethods()); sort($m); echo implode(",", $m), ";";
+    echo implode(",", array_map(fn($x) => $x->getName(), $r->getProperties())), ";";
+    echo implode(",", array_keys($r->getConstants())), ";";
+    echo count($r->getStaticProperties()), "\n";
+}
+listReflectedEnum(new ReflectionEnum(ReflectedListingEnum::class));
+listReflectedEnum(new ReflectionClass(ReflectedListingEnum::class));
+"#);
+    let line = "cases,from,label,s,tryFrom;name,value;First,X;0\n";
+    assert_eq!(out, format!("{line}{line}"));
+}

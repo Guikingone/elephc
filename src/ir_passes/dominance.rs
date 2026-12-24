@@ -33,6 +33,9 @@ use super::cfg::{predecessors, reverse_postorder};
 thread_local! {
     /// Dominator analyses built on this thread, for the pass complexity test.
     pub(crate) static DOMINANCE_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Trees asked for on this thread, shared ones included: the number does not depend on what
+    /// an earlier function with the same CFG shape left in the cache.
+    pub(crate) static DOMINANCE_REQUESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Dominator-tree result for one function: the immediate dominator of every
@@ -139,6 +142,8 @@ impl DominanceInfo {
 /// Returns a [`DominanceInfo`] with the immediate dominator of every reachable
 /// block. Unreachable blocks are recorded as such and excluded from the tree.
 pub fn compute_dominance(func: &Function) -> std::rc::Rc<DominanceInfo> {
+    #[cfg(test)]
+    DOMINANCE_REQUESTS.with(|requests| requests.set(requests.get() + 1));
     let fingerprint = cfg_fingerprint(func);
     if let Some(shared) = DOMINANCE_CACHE.with(|cache| {
         cache

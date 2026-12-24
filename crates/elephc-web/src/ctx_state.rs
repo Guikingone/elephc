@@ -86,6 +86,7 @@ mod tests {
     /// A changed cwd and umask return to their snapshot values, and an unflagged item is left alone.
     #[test]
     fn restores_only_the_flagged_items() {
+        let _state = crate::test_state::lock();
         let tz = b"Europe/Paris";
         elephc_web_ctx_save_tz(tz.as_ptr(), tz.len() as u64);
         let mut len = 0u64;

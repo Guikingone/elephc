@@ -22,8 +22,9 @@ pub mod mem_stats;
 
 pub mod autoload;
 /// Gradual and associative `array_merge()` compatibility prelude.
-/// The by-reference `$count` form of `str_replace()` as an AST-built prelude declaration.
-mod str_replace_count_prelude;
+/// The `array|string` replace builtins over run-time operand shapes as prelude declarations.
+mod array_string_builtin_prelude;
+mod runtime_value_builtin_prelude;
 /// `natsort()`/`natcasesort()` over gradual arrays, rewritten into `uasort()` at the call site.
 mod natsort_gradual_prelude;
 /// `htmlspecialchars()`'s `$double_encode` parameter as AST-built prelude declarations.

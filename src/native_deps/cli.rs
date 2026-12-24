@@ -24,7 +24,7 @@ pub struct NativeOptions {
 /// A fully validated native subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeCommand {
-    Add { package: String, version: Option<String>, options: NativeOptions },
+    Add { packages: Vec<(String, Option<String>)>, options: NativeOptions },
     Install { locked: bool, options: NativeOptions },
     Update { package: Option<String>, version: Option<String>, options: NativeOptions },
     Remove { package: String, manifest_path: Option<PathBuf> },
@@ -44,7 +44,7 @@ pub enum NativeParseOutcome {
 pub fn native_help() -> String {
     concat!(
         "Usage:\n",
-        "  elephc native add <package>[@<exact-version>] [--target TARGET] [--offline] [--manifest-path FILE]\n",
+        "  elephc native add <package>[@<exact-version>]... [--target TARGET] [--offline] [--manifest-path FILE]\n",
         "  elephc native install [--target TARGET] [--locked] [--offline] [--manifest-path FILE]\n",
         "  elephc native update [<package>[@<exact-version>]] [--target TARGET] [--offline] [--manifest-path FILE]\n",
         "  elephc native remove <package> [--manifest-path FILE]\n",
@@ -58,7 +58,7 @@ pub fn native_help() -> String {
 /// Returns the one-line synopsis for a validated native verb.
 fn native_verb_help(verb: &str) -> Option<String> {
     let synopsis = match verb {
-        "add" => "elephc native add <package>[@<exact-version>] [--target TARGET] [--offline] [--manifest-path FILE]",
+        "add" => "elephc native add <package>[@<exact-version>]... [--target TARGET] [--offline] [--manifest-path FILE]",
         "install" => "elephc native install [--target TARGET] [--locked] [--offline] [--manifest-path FILE]",
         "update" => "elephc native update [<package>[@<exact-version>]] [--target TARGET] [--offline] [--manifest-path FILE]",
         "remove" => "elephc native remove <package> [--manifest-path FILE]",
@@ -124,8 +124,14 @@ pub fn parse_native_args(args: &[String]) -> Result<NativeParseOutcome, NativeEr
     let command = match verb {
         "add" => {
             require_flags(verb, locked, true, true)?;
-            let (package, version) = one_package(&positional, true)?;
-            NativeCommand::Add { package, version, options }
+            if positional.is_empty() {
+                return Err(usage("expected at least one native package"));
+            }
+            let packages = positional
+                .iter()
+                .map(|value| parse_package_selector(value, true))
+                .collect::<Result<Vec<_>, _>>()?;
+            NativeCommand::Add { packages, options }
         }
         "install" => {
             if !positional.is_empty() {
@@ -288,10 +294,24 @@ mod tests {
         assert!(parse_native_args(&args(&["install", "--target", "linux-x86_64", "--target", "linux-x86_64"])).is_err());
     }
 
+    /// `add` takes every package a build reported as missing, and none is an error.
+    #[test]
+    fn add_accepts_several_packages() {
+        let NativeParseOutcome::Command(NativeCommand::Add { packages, .. }) =
+            parse_native_args(&args(&["add", "curl", "libxml2@2.15.3", "gmp"])).unwrap()
+        else {
+            panic!("expected add");
+        };
+        let names: Vec<_> = packages.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["curl", "libxml2", "gmp"]);
+        assert!(parse_native_args(&args(&["add"])).is_err());
+        assert!(parse_native_args(&args(&["add", "curl", "PCRE2"])).is_err());
+    }
+
     /// Shared options keep their values and reject missing ones.
     #[test]
     fn shared_options_are_parsed_and_validated() {
-        let NativeParseOutcome::Command(NativeCommand::Add { package, version, options }) =
+        let NativeParseOutcome::Command(NativeCommand::Add { packages, options }) =
             parse_native_args(&args(&[
                 "add",
                 "pcre2@10.47",
@@ -305,8 +325,7 @@ mod tests {
         else {
             panic!("expected add");
         };
-        assert_eq!(package, "pcre2");
-        assert_eq!(version.as_deref(), Some("10.47"));
+        assert_eq!(packages, [("pcre2".to_string(), Some("10.47".to_string()))]);
         assert!(options.offline);
         assert_eq!(options.manifest_path, Some(PathBuf::from("e.toml")));
         assert!(options.target.is_some());

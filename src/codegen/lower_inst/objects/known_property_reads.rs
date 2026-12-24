@@ -602,6 +602,9 @@ pub(in crate::codegen::lower_inst) fn lower_bind_property_ref_cell(
     let object = expect_operand(inst, 0)?;
     let cell = expect_operand(inst, 1)?;
     let property = property_name_immediate(ctx, inst)?.to_string();
+    if matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
+        return lower_mixed_bind_property_ref_cell(ctx, inst, object, cell, &property);
+    }
     let Some(slot) = typed_receiver_reference_slot(ctx, object, &property, inst)? else {
         return Ok(());
     };
@@ -618,6 +621,61 @@ pub(in crate::codegen::lower_inst) fn lower_bind_property_ref_cell(
     ctx.load_value_to_reg(object, base_reg)?;
     abi::emit_pop_reg(ctx.emitter, pointer_reg);
     super::property_stores::emit_reference_property_bind_pointer(ctx, &slot, base_reg)
+}
+
+/// Rebinds the slot of a receiver whose class is only known at run time (a nullable or union
+/// receiver): the class id picks the arm. A receiver with no reference slot of this name, or one
+/// this scope may not reach, is left alone; the property write that follows raises php's error.
+fn lower_mixed_bind_property_ref_cell(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+    object: ValueId,
+    cell: ValueId,
+    property: &str,
+) -> Result<()> {
+    let candidates = declared_mixed_reference_property_candidates(ctx, property, inst)?
+        .into_iter()
+        .filter(|candidate| candidate.refusal.is_none())
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let done_label = ctx.next_label("mixed_propbind_done");
+    let match_labels = candidates
+        .iter()
+        .map(|candidate| {
+            ctx.next_label(&format!(
+                "mixed_propbind_{}",
+                label_fragment(&candidate.candidate.slot.class_name)
+            ))
+        })
+        .collect::<Vec<_>>();
+    ctx.load_value_to_reg(object, abi::int_result_reg(ctx.emitter))?;
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+    emit_mixed_object_payload_or_null(ctx, &done_label);
+    emit_mixed_property_class_dispatch(
+        ctx,
+        &mixed_reference_dispatch_candidates(&candidates),
+        &match_labels,
+        &done_label,
+        &done_label,
+    );
+    for (candidate, label) in candidates.iter().zip(match_labels.iter()) {
+        ctx.emitter.label(label);
+        let base_reg = abi::symbol_scratch_reg(ctx.emitter);
+        let int_reg = abi::int_result_reg(ctx.emitter);
+        abi::emit_push_reg(ctx.emitter, int_reg);
+        ctx.load_value_to_reg(cell, int_reg)?;
+        abi::emit_pop_reg(ctx.emitter, base_reg);
+        super::property_stores::emit_reference_property_bind_pointer(
+            ctx,
+            &candidate.candidate.slot,
+            base_reg,
+        )?;
+        abi::emit_jump(ctx.emitter, &done_label);
+    }
+    ctx.emitter.label(&done_label);
+    Ok(())
 }
 
 /// Lowers the guarded by-reference-return cell load for a receiver whose class is only known at

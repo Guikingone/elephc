@@ -516,6 +516,121 @@ echo implode(',', $list), "\n";
 }
 
 
+/// A reference has no type: a by-reference capture that starts as `null` and that the closure
+/// writes takes a value of any kind, and the caller reads the new one. Symfony's `RedisTrait`
+/// stores a string or an array into `use (&$auth)` from a `preg_replace_callback()` callback and was
+/// refused. Also covers int to string, array to null, object to int, nested closures, a captured
+/// parameter, `foreach` value and `static` variable, each in a loop and leak-free.
+///
+/// Oracle: `php -n` prints the asserted output.
+#[test]
+fn test_by_ref_capture_born_null_takes_every_later_type() {
+    let out = compile_and_run_with_heap_debug_and_regex(
+        r#"<?php
+class Box {}
+function dsn(string $s): void {
+    $auth = null;
+    $out = preg_replace_callback('/(\w+):?(\w*)@/', static function ($m) use (&$auth) {
+        if ('' === $m[2]) { $auth = $m[1]; } else { $auth = [$m[1], $m[2]]; }
+        if ('none' === $auth) { $auth = null; }
+        return '';
+    }, $s);
+    var_dump($out, $auth);
+}
+foreach (['secret@h', 'u:p@h', 'none@h', 'h'] as $d) { dsn($d); }
+
+function kinds(int $seed): void {
+    $n = $seed;
+    array_map(function (int $i) use (&$n) { $n = 'v' . ($i + $n); }, [1]);
+    var_dump($n);
+    $a = [$seed];
+    $drop = function () use (&$a) { $a = null; };
+    $drop();
+    var_dump($a);
+    $o = new Box();
+    $count = static function () use (&$o, $seed) { $o = $seed + 41; };
+    $count();
+    var_dump($o);
+}
+function walk(array $list): void {
+    $x = null;
+    foreach ($list as $item) {
+        array_map(function (string $v) use (&$x) {
+            $inner = function () use (&$x, $v) { $x = is_string($x) ? [$x, $v] : $v; };
+            $inner();
+        }, [$item]);
+        var_dump($x);
+    }
+}
+function params(int $p): void {
+    call_user_func(function (string $s) use (&$p) { $p = $s; }, 'now a string');
+    var_dump($p);
+    foreach ([1, 2] as $each) {
+        (function () use (&$each) { $each = "n$each"; })();
+        var_dump($each);
+    }
+    static $calls = 0;
+    (function () use (&$calls) { $calls = "call " . ((int) $calls + 1); })();
+    var_dump($calls);
+}
+for ($i = 0; $i < 2; $i++) { kinds($i + $argc); walk(['a', 'b', 'c']); params($i); }
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        r#"string(1) "h"
+string(6) "secret"
+string(1) "h"
+array(2) {
+  [0]=>
+  string(1) "u"
+  [1]=>
+  string(1) "p"
+}
+string(1) "h"
+NULL
+string(1) "h"
+NULL
+string(2) "v2"
+NULL
+int(42)
+string(1) "a"
+array(2) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+}
+string(1) "c"
+string(12) "now a string"
+string(2) "n1"
+string(2) "n2"
+string(6) "call 1"
+string(2) "v3"
+NULL
+int(43)
+string(1) "a"
+array(2) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+}
+string(1) "c"
+string(12) "now a string"
+string(2) "n1"
+string(2) "n2"
+string(6) "call 1"
+"#,
+    );
+    assert!(
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected a clean heap: {}",
+        out.stderr,
+    );
+}
+
 /// `Closure::bind($c, $newThis)` binds the receiver it was GIVEN, whatever the build knows of it.
 ///
 /// Three defects, one shape, and the gradual one was a wrong answer rather than a refusal:

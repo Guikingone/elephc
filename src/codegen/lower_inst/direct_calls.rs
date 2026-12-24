@@ -39,14 +39,32 @@ pub(in crate::codegen) fn emit_synthetic_zero_arg_call(
     emit_ref_arg_writebacks(ctx, &call_args)
 }
 
+/// Explains a call whose callee is not in the module. An `__elephc_*` helper is the compiler's
+/// own: its prelude was left out because the only caller sits in a file the usage scan did not
+/// read, so the message says what brings it in instead of naming an internal symbol alone.
+fn unknown_function(name: &str) -> String {
+    let Some(helper) = name.trim_start_matches('\\').strip_prefix("__elephc_") else {
+        return format!("call to unknown function {name}");
+    };
+    if helper.starts_with("sodium_") {
+        return format!(
+            "a sodium function ({name}) is called from a file the standard-library scan did not \
+             read; declare the native package (`elephc native add libsodium`) and build with \
+             --with-sodium"
+        );
+    }
+    format!(
+        "a standard-library helper ({name}) is called from a file the standard-library scan did \
+         not read; force its library with the matching --with-<name> option"
+    )
+}
+
 /// Lowers a direct call to a module-local user function.
 pub(super) fn lower_direct_call(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     let function_name = ctx.function_name_data(expect_data(inst)?)?.to_string();
     let callee = ctx
         .callable_function_by_name(&function_name)
-        .ok_or_else(|| {
-            CodegenIrError::unsupported(format!("call to unknown function {}", function_name))
-        })?;
+        .ok_or_else(|| CodegenIrError::unsupported(unknown_function(&function_name)))?;
     // A by-reference-returning callee hands back a single-word reference-cell pointer in the
     // integer result register (see `Terminator::Return`); capture the flag before the mutable
     // call-materialization borrows so the result is stored single-word, not split by type.

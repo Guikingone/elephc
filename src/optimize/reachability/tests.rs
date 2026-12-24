@@ -299,14 +299,16 @@ fn scan_invalidates_receiver_classes_after_reference_container_writes() {
     }
 }
 
-/// Verifies dynamic static-property and scoped-constant forms retain their receiver class.
+/// Verifies dynamic static-property and scoped-constant forms retain their receiver class, and a
+/// constant read through a string variable keeps every class.
 #[test]
 fn scan_records_dynamic_static_receivers() {
     let usage = scan_program(&parse(
         "<?php class Holder { public static int $slot = 0; public const FLAG = 1; } $name = 'slot'; Holder::${$name} = 1; echo Holder::${$name}; $class = 'Holder'; echo $class::FLAG;",
     ));
     assert!(usage.classes.contains(&php_symbol_key("Holder")));
-    assert!(!usage.hazards.dynamic_class);
+    // The string in `$class` is not tracked, so `$class::FLAG` may name any class: all are kept.
+    assert!(usage.hazards.dynamic_class);
 }
 
 /// Verifies a reachable global alias widens same-named receiver dispatch across scopes.

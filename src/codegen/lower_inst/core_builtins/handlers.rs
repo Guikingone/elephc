@@ -57,6 +57,10 @@ pub(super) fn lower_error_reporting(
         "_php_error_reporting",
         0,
     );
+    let audible = ctx.next_label("error_reporting_audible");
+    crate::codegen_support::runtime::emit_silenced_reporting_mask(
+        ctx.emitter, abi::int_result_reg(ctx.emitter), &audible,
+    );
     abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
     let source_type = ctx.raw_value_php_type(value)?.codegen_repr();
     if !matches!(source_type, PhpType::Void | PhpType::Never) {

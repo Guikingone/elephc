@@ -18,8 +18,6 @@
 //!   drift between the two sources of truth shows up as a differing pair, not as a crash.
 //! - Expected values were taken from reference PHP 8.5.6 (`php -d xdebug.mode=off`), except where
 //!   a name is outside elephc's builtin catalog; those cases are called out per test.
-//! - Compile-failure assertions filter stderr through `elephc_diagnostics` because the system
-//!   linker (GNU `ld` on Linux) emits warnings macOS does not.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -228,22 +226,6 @@ fn decode_complete_chunked_body(mut body: &[u8]) -> Option<Vec<u8>> {
         decoded.extend_from_slice(chunk);
         body = &body[2..];
     }
-}
-
-/// Keeps only elephc's own diagnostics so linker chatter (GNU `ld` on Linux emits warnings
-/// macOS does not) cannot make a stderr assertion platform-dependent.
-fn elephc_diagnostics(stderr: &str) -> String {
-    stderr
-        .lines()
-        .filter(|line| {
-            line.starts_with("Warning: ")
-                || line.starts_with("warning:")
-                || line.starts_with("warning[")
-                || line.contains("error")
-                || line.contains("Error")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// Verifies the exact program from the bug report compiles and answers like reference PHP.
@@ -513,34 +495,13 @@ fn boxed_gradual_argument_is_resolved_at_runtime() {
     );
 }
 
-/// Verifies a CONCRETE non-string argument is still rejected, with a source-located compiler
-/// diagnostic rather than a backend-internal "unsupported EIR backend feature" message.
-///
-/// The string parameter boundary converts a boxed source only (see
-/// `boxed_gradual_argument_is_resolved_at_runtime`); a value whose static representation is a raw
-/// `int` reaches the lookup unconverted, so the checker refuses it rather than letting codegen
-/// fail. PHP would answer `false` here, which is the remaining gap this diagnostic marks.
+/// A non-string name is converted as php converts it, so no function matches an int.
 #[test]
-fn non_string_argument_is_rejected_with_a_clean_diagnostic() {
+fn non_string_argument_is_converted_at_run_time() {
     let dir = make_test_dir("fnexists_nonstring");
     let src = "<?php $x = 5; var_dump(function_exists($x));";
-    let output = compile_raw(&dir, src, "app", &[]);
-    assert!(
-        !output.status.success(),
-        "a non-string function_exists() argument must fail to compile"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let diagnostics = elephc_diagnostics(&stderr);
-    assert!(
-        diagnostics.contains("function_exists() first argument must be a string in AOT mode"),
-        "expected the checker's string-argument diagnostic, got:\n{}",
-        diagnostics
-    );
-    assert!(
-        !diagnostics.contains("EIR backend error"),
-        "the rejection must come from the checker, not the backend:\n{}",
-        diagnostics
-    );
+    assert_eq!(run_binary(&compile(&dir, src, "app")), "bool(false)\n");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Verifies the procedural date/time aliases the name resolver rewrites (`date_create`, `idate`,

@@ -218,6 +218,28 @@ fn capabilities_are_global_and_machine_readable() {
     assert_eq!(success(&["capabilities"]), report);
 }
 
+/// A project missing several native packages is told all of them before code generation.
+#[test]
+fn every_undeclared_native_package_is_reported_before_codegen() {
+    let root = std::env::temp_dir().join(format!("elephc-cli-native-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("elephc.toml"), "[native]\nschema = 1\n[native.dependencies]\n").unwrap();
+    let source = root.join("main.php");
+    std::fs::write(
+        &source,
+        "<?php echo preg_match('/a/', $argv[0]); echo get_class(xml_parser_create());",
+    )
+    .unwrap();
+    let output = run(&["build", source.to_str().unwrap()]);
+    let errors = stderr(&output);
+    assert!(!output.status.success(), "{errors}");
+    assert!(errors.contains("does not declare required native packages pcre2, libxml2"), "{errors}");
+    assert!(errors.contains("elephc native add pcre2 libxml2"), "{errors}");
+    assert!(!root.join("main.s").exists(), "codegen ran before the package check");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Every command help topic prints a reference and matches its `--help` flag.
 #[test]
 fn help_topics_render_references() {

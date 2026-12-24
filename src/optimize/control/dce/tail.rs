@@ -164,7 +164,12 @@ fn sink_tail_into_terminal_stmt(stmt: Stmt, tail: Vec<Stmt>, target: TailSinkTar
                 .into_iter()
                 .map(|(condition, body)| (condition, rewrite_branch(body, target, &tail)))
                 .collect();
-            let else_body = else_body.map(|body| rewrite_branch(body, target, &tail));
+            let else_body = match else_body {
+                Some(body) => Some(rewrite_branch(body, target, &tail)),
+                // The path that takes no branch falls through to the tail as well.
+                None if matches!(target, TailSinkTarget::FallsThrough) => Some(tail),
+                None => None,
+            };
             vec![Stmt::new(
                 StmtKind::If {
                     condition,
@@ -206,6 +211,22 @@ fn sink_tail_into_terminal_stmt(stmt: Stmt, tail: Vec<Stmt>, target: TailSinkTar
             catches,
             finally_body,
         } => {
+            // A tail never moves ahead of a `finally`, nor into a body whose catches would
+            // receive what it throws; it then stays after the statement.
+            let protected = finally_body.is_some()
+                || (!catches.is_empty() && block_may_throw(&tail));
+            if protected && matches!(target, TailSinkTarget::FallsThrough) {
+                let mut stmts = vec![Stmt::new(
+                    StmtKind::Try {
+                        try_body,
+                        catches,
+                        finally_body,
+                    },
+                    span,
+                )];
+                stmts.extend(tail);
+                return stmts;
+            }
             let try_body = if block_matches_tail_target(&try_body, target) {
                 sink_tail_into_terminal_path(try_body, tail.clone(), target)
             } else {

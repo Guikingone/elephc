@@ -396,7 +396,8 @@ pub trait BuiltinLoweringContext {
     fn value_php_type(&self, value: ValueId) -> PhpType;
 
     /// Boxes one builtin operand as an owned Mixed cell. An operand that is already boxed is
-    /// cloned into a distinct owner, and an owning temporary source is released after boxing.
+    /// cloned into a distinct owner. The operand stays owned by the builtin call site, which
+    /// releases it after the hook; releasing it here too freed it twice.
     fn box_operand_as_mixed(
         &mut self,
         value: ValueId,

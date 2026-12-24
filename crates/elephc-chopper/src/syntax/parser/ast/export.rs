@@ -156,6 +156,13 @@ impl Printer {
                 self.push("&");
                 self.expr(inner, priority, indent);
             }
+            // `+$x` is parsed as `$x * 1`, the second operand carrying the first one's span, which
+            // no written `* 1` can: php-src describes the source, not the compiled form.
+            ExprKind::BinaryOp { left, op: BinOp::Mul, right }
+                if matches!(right.kind, ExprKind::IntLiteral(1)) && right.span == left.span =>
+            {
+                self.prefix("+", left, priority, indent)
+            }
             ExprKind::BinaryOp { left, op, right } => self.binary(expr, left, op, right, priority, indent),
             ExprKind::InstanceOf { value, target } => {
                 self.expr(value, 0, indent);

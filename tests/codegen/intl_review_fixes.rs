@@ -1313,3 +1313,45 @@ locale_lookup(): Argument #2 ($locale) must not contain any null bytes\n\
 done\n"
     );
 }
+
+/// Verifies an Intl call releases each string argument once. The boxing for the bridge released a
+/// temporary argument that the call site released again, so the result could take the freed block
+/// and be freed under its caller for some lengths.
+#[test]
+fn test_review_intl_call_releases_each_string_argument_once() {
+    if skip_without_intl("test_review_intl_call_releases_each_string_argument_once") { return; }
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function sub(string $s, int $n): string { $x = grapheme_substr($s, 0, $n); $y = str_repeat('q', $n); return $x . '|' . $y; }
+function str(string $s, int $n): string { $x = grapheme_strstr($s . '!', '!', true); $y = str_repeat('q', $n); return $x . '|' . $y; }
+function nfd(string $s, int $n): string { $x = normalizer_normalize($s . '', Normalizer::NFD); $y = str_repeat('q', $n); return $x . '|' . $y; }
+function tr(string $s, int $n): string { $x = transliterator_transliterate('Upper', $s . ''); $y = str_repeat('q', $n); return $x . '|' . $y; }
+$b = [0, 0, 0, 0];
+for ($n = 1; $n < 300; $n++) {
+    $want = str_repeat('Z', $n) . '|' . str_repeat('q', $n);
+    foreach (['sub', 'str', 'nfd', 'tr'] as $i => $f) {
+        if ($f(str_repeat('Z', $n), $n) !== $want) $b[$i]++;
+    }
+}
+echo implode(' ', $b), "\n";
+$local = str_repeat('é', 40 + $argc);
+echo strlen(grapheme_substr($local, 0, 30)), ' ', strlen(grapheme_substr('literal argument', 0, 7)), ' ', strlen($local), "\n";
+echo strlen(normalizer_normalize($local, Normalizer::NFD)), ' ', strlen($local), "\n";
+$parts = ['language' => 'en', 'region' => str_repeat('G', $argc) . 'B'];
+echo locale_compose($parts), ' ', locale_compose(['language' => str_repeat('f', $argc) . 'r']), ' ', count($parts), "\n";
+$ranges = ['de-DE', str_repeat('e', $argc) . 'n'];
+echo locale_lookup($ranges, 'de-DE-x', false, 'en'), ' ', locale_lookup(array_reverse($ranges), 'de-DE', true, 'en'), ' ', count($ranges), "\n";
+$fn = grapheme_substr(...);
+for ($n = 1, $bad = 0; $n < 100; $n++) {
+    $x = $fn(str_repeat('Z', $n + 1), 0, $n);
+    $y = call_user_func('grapheme_strstr', str_repeat('Z', $n) . '!', '!', true);
+    $pad = str_repeat('q', $n);
+    if ($x !== str_repeat('Z', $n) || $y !== str_repeat('Z', $n)) $bad++;
+}
+echo $bad, "\n";
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "0 0 0 0\n60 7 82\n123 82\nen_GB fr 2\nde-DE de_de 2\n0\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

@@ -32,16 +32,12 @@ fn test_forward_static_call_unknown_named_arguments_compile() {
 }
 
 /// First-class `array_reverse(...)` and `constant(...)` accept non-literal arguments, as php does
-/// (the programs match php); `str_word_count(...)` with a non-literal format is still rejected
-/// with the direct call's diagnostic.
+/// (the programs match php), and so does `str_word_count(...)` with a run-time format.
 #[test]
 fn test_first_class_builtin_non_literal_arguments() {
     expect_no_error("<?php $t = $argc > 0; $f = array_reverse(...); $f([1, 2], $t);");
     expect_no_error("<?php $n = $argc > 5 ? 'A' : 'B'; $f = constant(...); $f($n);");
-    expect_error(
-        "<?php $m = $argc > 5 ? 1 : 0; $f = str_word_count(...); $f('a b', $m);",
-        "str_word_count() format argument must be an integer literal in AOT mode",
-    );
+    expect_no_error("<?php $m = $argc > 5 ? 1 : 0; $f = str_word_count(...); $f('a b', $m);");
 }
 
 /// `str_replace()`'s fourth argument is the by-reference `$count`, so a literal there is php's
@@ -376,13 +372,10 @@ fn test_error_class_implements_rejects_known_scalar_target() {
     );
 }
 
-/// Verifies that error class parents requires literal autoload flag.
+/// A run-time autoload flag is accepted, as php accepts it.
 #[test]
-fn test_error_class_parents_requires_literal_autoload_flag() {
-    expect_error(
-        r#"<?php $autoload = true; class_parents("DateTime", $autoload);"#,
-        "class_parents() autoload argument must be a literal bool or int in AOT mode",
-    );
+fn test_class_parents_accepts_a_run_time_autoload_flag() {
+    expect_no_error(r#"<?php $autoload = $argc > 0; class_parents("DateTime", $autoload);"#);
 }
 
 /// Verifies that error class uses wrong args.

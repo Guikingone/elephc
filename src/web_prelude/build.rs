@@ -4046,6 +4046,15 @@ fn decl_fn_session_reset() -> Stmt {
             s_if(
                 e_instance_of(e_var("__elephc_h"), "SessionHandlerInterface"),
                 vec![
+                    // php opens the handler again before reading the record back.
+                    s_if(
+                        e_not(e_method_call(e_var("__elephc_h"), "open", vec![e_call("session_save_path", vec![]), e_call("elephc_web_session_get_name", vec![])])),
+                        vec![
+                            s_return(e_bool(false)),
+                        ],
+                        vec![],
+                        None,
+                    ),
                     s_assign("id", e_call("elephc_web_session_get_id", vec![])),
                     s_assign("raw", e_cast(CastType::String, e_method_call(e_var("__elephc_h"), "read", vec![e_var("id")]))),
                     s_if(

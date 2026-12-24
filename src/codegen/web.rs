@@ -80,11 +80,9 @@ mod tests {
     /// and the opposite on request 2, because the real figure had correctly restarted at zero
     /// while the live figure had not.
     ///
-    /// `_gc_peak` is asserted ABSENT on purpose: it is a process high-water mark, which is what
-    /// php's `memory_get_peak_usage()` is too, and clearing it per request would silently turn
-    /// it into something else.
+    /// `_gc_peak` is reset too: `memory_get_peak_usage()` answers per request, as php's does.
     #[test]
-    fn heap_arena_reset_clears_the_live_byte_counter_but_not_the_peak() {
+    fn heap_arena_reset_clears_the_live_byte_counter_and_the_peak() {
         for target in [
             Target::new(Platform::MacOS, Arch::AArch64),
             Target::new(Platform::Linux, Arch::X86_64),
@@ -104,7 +102,7 @@ mod tests {
             let off = asm.find("_heap_off").expect("the boundary must clear _heap_off");
             // Both belong to the same arena drop, so they are cleared together.
             assert!(live > off, "_gc_live is cleared with the arena, not before it");
-            assert!(!asm.contains("_gc_peak"), "the process peak must survive the boundary");
+            assert!(asm.contains("_gc_peak"), "the peak is a per-request figure");
         }
     }
 
@@ -283,6 +281,11 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     for (symbol, php_type) in static_properties {
         emit_static_property_release(emitter, &symbol, &php_type, &mut labels,
             module.required_runtime_features.native_reference_validation);
+    }
+    // Which declaration of a function an include or a conditional statement activated is request
+    // state too: php starts each request with none of them declared.
+    for slot in data.comm_labels_with_prefix("_fn_variant_active_") {
+        abi::emit_store_zero_to_symbol(emitter, &slot, 0);
     }
     // Every `define()` guards its constant with a BSS "seen" flag. Constants are request state, so
     // the flag has to be clear again when request N+1 runs its own `define()`: with it left set,

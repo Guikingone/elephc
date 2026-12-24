@@ -245,10 +245,13 @@ pub(crate) fn begin_body(ctx: &mut LoweringContext<'_, '_>, body: &[Stmt]) {
     if ctx.definedness.eligible.is_none() {
         let eligible = body_is_eligible(ctx, body);
         ctx.definedness.eligible = Some(eligible);
+        // Which reads are probes is a fact about the source, not about the flags: a body that
+        // gets none (it includes a file) still reads `$GLOBALS['x']` under `isset`, `empty` and
+        // `??` without a warning.
+        let (quiet, whole) = quiet_read_spans(body);
+        ctx.definedness.quiet_reads = quiet;
+        ctx.definedness.whole_probe_reads = whole;
         if eligible {
-            let (quiet, whole) = quiet_read_spans(body);
-            ctx.definedness.quiet_reads = quiet;
-            ctx.definedness.whole_probe_reads = whole;
             ctx.definedness.by_ref_arguments = by_ref_argument_names(ctx, body);
             ctx.definedness.loop_carried = loop_carried_names(body);
             let params: Vec<String> = ctx
@@ -1100,7 +1103,7 @@ fn quiet_read_spans(body: &[Stmt]) -> (HashSet<Span>, HashSet<Span>) {
 }
 
 /// Names every variable the body reads (or writes as a whole) outside a nested scope.
-fn read_variable_names(body: &[Stmt]) -> HashSet<String> {
+pub(super) fn read_variable_names(body: &[Stmt]) -> HashSet<String> {
     let mut names = HashSet::default();
     walk_nodes(body, &mut |node| {
         if let Node::Expr(expr) = node {

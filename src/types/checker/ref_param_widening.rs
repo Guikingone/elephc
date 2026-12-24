@@ -108,8 +108,11 @@ impl Checker {
         let after_stores = widened.len();
         self.widen_overflowing_int_ref_params(program, classes, &mut widened);
         let after_overflow = widened.len();
-        let (escaping, property_bound) =
+        let (escaping, property_bound, boxed_properties) =
             self.propagate_widened_ref_params(program, classes, &mut widened);
+        for (class, property) in boxed_properties {
+            self.box_reference_shared_property(&class, &property);
+        }
         let after_propagation = widened.len();
         widen_override_families(classes, &mut widened);
         if std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some() {
@@ -160,6 +163,28 @@ impl Checker {
             self.widened_ref_params
                 .insert((folded_scope_key(&scope), param.clone()));
             self.widened_ref_param_decls.push((scope, param));
+        }
+    }
+
+    /// Gives `$this->property` boxed reference-cell storage on every class that declares it,
+    /// because a callee keeps a reference to its cell through a boxed parameter.
+    fn box_reference_shared_property(&mut self, class: &str, property: &str) {
+        let Some(declaring) = self
+            .classes
+            .get(class)
+            .and_then(|info| info.property_declaring_classes.get(property).cloned())
+        else {
+            return;
+        };
+        self.reference_property_promotions
+            .insert((class.to_string(), property.to_string()));
+        for info in self.classes.values_mut() {
+            if info.property_declaring_classes.get(property) != Some(&declaring) {
+                continue;
+            }
+            if let Some(slot) = info.visible_property_index(property) {
+                info.properties[slot].1 = PhpType::Mixed;
+            }
         }
     }
 
@@ -287,6 +312,7 @@ impl Checker {
     ) -> (
         crate::fast_hash::FastSet<(String, String)>,
         crate::fast_hash::FastSet<(String, String)>,
+        Vec<(String, String)>,
     ) {
         let mut bodies: Vec<RefBody<'_>> = Vec::new();
         // By-reference parameters whose DECLARED type is already a boxed cell -- `?array &`,
@@ -410,9 +436,10 @@ impl Checker {
                 }
             }
         }
-        // Whether `body` hands its by-reference `param` to a callee parameter `is_target` names.
+        // Whether `body` hands an argument `is_forwarded` accepts to a by-reference callee
+        // parameter `is_target` names.
         let forwards_into = |body: &RefBody<'_>,
-                             param: &str,
+                             is_forwarded: &dyn Fn(&Expr) -> bool,
                              is_target: &dyn Fn(&(String, String)) -> bool|
          -> bool {
             let mut forwards = false;
@@ -426,7 +453,7 @@ impl Checker {
                         ExprKind::NamedArg { name, value } => (Some(name.as_str()), &**value),
                         _ => (None, arg),
                     };
-                    if !matches!(&forwarded.kind, ExprKind::Variable(name) if name == param) {
+                    if !is_forwarded(forwarded) {
                         continue;
                     }
                     let candidates = match &call.target {
@@ -502,7 +529,10 @@ impl Checker {
                         if !by_ref || set.contains(&key) {
                             continue;
                         }
-                        if forwards_into(body, param, &|target| {
+                        let is_param = |arg: &Expr| {
+                            matches!(&arg.kind, ExprKind::Variable(name) if name == param)
+                        };
+                        if forwards_into(body, &is_param, &|target| {
                             set.contains(target) || extra_targets.contains(target)
                         }) {
                             added.push(key);
@@ -580,7 +610,67 @@ impl Checker {
         let mut escaping = captured;
         grow(&mut escaping, &crate::fast_hash::FastSet::default());
         grow(&mut property_bound, &crate::fast_hash::FastSet::default());
-        (escaping, property_bound)
+
+        // `new Keeper($this->p)` into a parameter that is both boxed and kept by the callee: the
+        // callee binds the PROPERTY's cell, so the property needs boxed storage as well, and so
+        // does every parameter bound into that property. A raw cell there was copied into a
+        // temporary instead, and the two sides silently stopped sharing the value.
+        let mut boxed_properties: Vec<(String, String)> = Vec::new();
+        let mut seen = crate::fast_hash::FastSet::default();
+        loop {
+            let mut found = Vec::new();
+            for body in &bodies {
+                let Some(class) = body.class.as_deref() else {
+                    continue;
+                };
+                let mut properties: Vec<&str> = Vec::new();
+                for_each_this_property_argument(&body.body, &mut |name| properties.push(name));
+                for property in properties {
+                    let is_property = |arg: &Expr| is_this_property(arg, property);
+                    if !seen.contains(&(class.to_string(), property.to_string()))
+                        && forwards_into(body, &is_property, &|target| {
+                            property_bound.contains(target)
+                                && (widened_set.contains(target)
+                                    || boxed_by_declaration.contains(target))
+                        })
+                    {
+                        found.push((class.to_string(), property.to_string()));
+                    }
+                }
+            }
+            if found.is_empty() {
+                break;
+            }
+            for (class, property) in found {
+                if !seen.insert((class.clone(), property.clone())) {
+                    continue;
+                }
+                for body in &bodies {
+                    if !body.class.as_deref().is_some_and(|other| related(other, &class)) {
+                        continue;
+                    }
+                    crate::parser::ast::visit::walk_stmts(&body.body, &mut |stmt| {
+                        let Some((object, bound, param)) =
+                            crate::parser::ast::visit::param_property_reference_pair(stmt)
+                        else {
+                            return;
+                        };
+                        if bound != property || !matches!(object.kind, ExprKind::This) {
+                            return;
+                        }
+                        let key = (body.scope.clone(), param.to_string());
+                        if body.params.iter().any(|(name, by_ref)| *by_ref && name == param)
+                            && widened_set.insert(key.clone())
+                        {
+                            widened.push(key);
+                        }
+                    });
+                }
+                boxed_properties.push((class, property));
+            }
+            widened.extend(grow(&mut widened_set, &boxed_by_declaration));
+        }
+        (escaping, property_bound, boxed_properties)
     }
 
     /// Rewrites every widened by-reference parameter's type in the resolved signatures, once all
@@ -731,10 +821,15 @@ impl Checker {
         // same calls dispatch on the runtime kind, which is what `mixed &$p` already does.
         // Laravel's `ResolvesRouteDependencies::spliceIntoParameters(array &$parameters, ...)`.
         let mut positional_receivers: Vec<&str> = Vec::new();
+        // `preg_match($re, $s, $p)` stores an array into `$p`, as a plain assignment would.
+        let mut regex_outputs: Vec<&str> = Vec::new();
         for_each_call(body, &mut |call| {
             let CallTarget::Function(name) = &call.target else {
                 return;
             };
+            if let Some(output) = regex_capture_output(name, call.args) {
+                regex_outputs.push(output);
+            }
             if !POSITIONAL_ARRAY_BUILTINS
                 .contains(&name.trim_start_matches('\\').to_ascii_lowercase().as_str())
             {
@@ -807,7 +902,9 @@ impl Checker {
                     .any(|index| index_is_string_key(index, params));
             let positional_on_array = matches!(declared.codegen_repr(), PhpType::Array(_))
                 && positional_receivers.contains(&name);
-            if widens || promotes_to_hash || positional_on_array {
+            let captures_into_scalar =
+                declared_is_raw_scalar(&declared) && regex_outputs.contains(&name);
+            if widens || promotes_to_hash || positional_on_array || captures_into_scalar {
                 widened.push((scope.to_string(), name.to_string()));
             }
         }
@@ -1115,6 +1212,19 @@ fn collect_local_stores_in_stmt<'a>(stmt: &'a Stmt, out: &mut HashMap<&str, Vec<
             }
             collect_local_stores_in_expr(value, out);
         }
+        StmtKind::ListUnpack { vars, value } => {
+            // `[$a, $b] = [$b, $a]` stores the item at each position; any other source is
+            // recorded whole, so that its targets are not taken to keep a plain scalar.
+            for (position, name) in vars.iter().enumerate() {
+                if let Some(values) = out.get_mut(name.as_str()) {
+                    values.push(match &value.kind {
+                        ExprKind::ArrayLiteral(items) => items.get(position).unwrap_or(value),
+                        _ => value,
+                    });
+                }
+            }
+            collect_local_stores_in_expr(value, out);
+        }
         StmtKind::ExprStmt(expr) | StmtKind::Echo(expr) | StmtKind::Throw(expr) => {
             collect_local_stores_in_expr(expr, out)
         }
@@ -1156,7 +1266,21 @@ fn collect_local_stores_in_stmt<'a>(stmt: &'a Stmt, out: &mut HashMap<&str, Vec<
             }
             collect_local_stores(body, out);
         }
-        StmtKind::Foreach { array, body, .. } => {
+        StmtKind::Foreach {
+            array,
+            key_var,
+            value_var,
+            value_by_ref,
+            body,
+        } => {
+            // A by-value `foreach` writes its key and value variables on every turn. A
+            // by-reference value only rebinds the name, which is not a store into the cell.
+            if !value_by_ref {
+                record_foreach_stores(value_var, array, false, out);
+            }
+            if let Some(key_var) = key_var {
+                record_foreach_stores(key_var, array, true, out);
+            }
             collect_local_stores_in_expr(array, out);
             collect_local_stores(body, out);
         }
@@ -1203,6 +1327,23 @@ fn collect_local_stores_in_stmt<'a>(stmt: &'a Stmt, out: &mut HashMap<&str, Vec<
             }
         }
         _ => {}
+    }
+}
+
+/// Records what a `foreach` writes into `name`: each item of a literal subject, or the subject
+/// itself when the items (or the keys) cannot be listed.
+fn record_foreach_stores<'a>(
+    name: &str,
+    array: &'a Expr,
+    is_key: bool,
+    out: &mut HashMap<&str, Vec<&'a Expr>>,
+) {
+    let Some(values) = out.get_mut(name) else {
+        return;
+    };
+    match &array.kind {
+        ExprKind::ArrayLiteral(items) if !is_key => values.extend(items.iter()),
+        _ => values.push(array),
     }
 }
 
@@ -1505,6 +1646,25 @@ fn element_write_bucket(name: &str) -> String {
     format!("{name}\u{0}[]")
 }
 
+/// Returns the variable a `preg_match` or `preg_match_all` call writes its captures into.
+fn regex_capture_output<'a>(callee: &str, args: &'a [Expr]) -> Option<&'a str> {
+    let callee = callee.trim_start_matches('\\');
+    if !callee.eq_ignore_ascii_case("preg_match") && !callee.eq_ignore_ascii_case("preg_match_all") {
+        return None;
+    }
+    let output = args
+        .iter()
+        .find_map(|arg| match &arg.kind {
+            ExprKind::NamedArg { name, value } if name == "matches" => Some(&**value),
+            _ => None,
+        })
+        .or_else(|| args.get(2))?;
+    match &output.kind {
+        ExprKind::Variable(name) => Some(name.as_str()),
+        _ => None,
+    }
+}
+
 /// Returns whether an element write's key is a string this pass can see without checking the body.
 ///
 /// A literal, a concatenation, or a parameter declared `string`. A numeric string literal is an
@@ -1570,6 +1730,29 @@ pub(crate) fn binds_array_element_to_ref_param(body: &[Stmt], param: &str) -> bo
         }
     });
     found
+}
+
+/// Whether `expr` reads `$this->property` by its literal name.
+fn is_this_property(expr: &Expr, property: &str) -> bool {
+    matches!(&expr.kind, ExprKind::PropertyAccess { object, property: name }
+        if name == property && matches!(object.kind, ExprKind::This))
+}
+
+/// Visits the name of every `$this->name` expression that appears as a call argument.
+fn for_each_this_property_argument<'a>(body: &'a [Stmt], visit: &mut dyn FnMut(&'a str)) {
+    for_each_call(body, &mut |call| {
+        for arg in call.args {
+            let arg = match &arg.kind {
+                ExprKind::NamedArg { value, .. } => &**value,
+                _ => arg,
+            };
+            if let ExprKind::PropertyAccess { object, property } = &arg.kind {
+                if matches!(object.kind, ExprKind::This) {
+                    visit(property);
+                }
+            }
+        }
+    });
 }
 
 /// One function or method body with its parameters, for the forwarding fixpoint.

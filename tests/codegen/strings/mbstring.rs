@@ -317,7 +317,15 @@ fn check_mbstring_supported_target_lowering(target: &str) {
     assert!(assembly.contains("__rt_mbstring_native"), "{target}");
     assert!(assembly.contains("mbstring_pointers_ready"), "{target}");
     assert!(assembly.contains("__elephc_eval_builtin_throwable_getprevious"), "{target}");
-    assert!(assembly.contains("__rt_throwable_previous"), "{target}");
+    // The eval bridge reads the previous slot itself (offset 104 of the Throwable payload) and
+    // hands the value back owned: a raw object is boxed, an already boxed cell is retained.
+    let start = assembly.find("__elephc_eval_builtin_throwable_getprevious:").unwrap();
+    let body = &assembly[start..];
+    let probe = body.find("__rt_heap_kind").unwrap();
+    let slot = &body[..probe];
+    assert!(slot.contains("[x9, #104]") || slot.contains("[r10 + 104]"), "{target}: previous slot read");
+    assert!(body[probe..].contains("__rt_mixed_from_value"), "{target}: object previous is boxed");
+    assert!(body[probe..].contains("__rt_incref"), "{target}: boxed previous is retained");
     if !target.starts_with("ios-") {
         assert!(assembly.contains("__rt_mbstring_request_reset"), "{target}");
     }
