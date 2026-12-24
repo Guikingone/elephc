@@ -352,32 +352,13 @@ fn display_errors_mode() -> u64 {
     TEST_DISPLAY_ERRORS.load(core::sync::atomic::Ordering::SeqCst)
 }
 
-/// Whether the program serves with `--web-lifecycle=application`.
-#[cfg(not(test))]
-fn application_mode() -> bool {
-    crate::server::elephc_web_application_phase() != 0
-}
-
-/// The unit tests run no server: they set the lifecycle through this cell.
-#[cfg(test)]
-static TEST_APPLICATION_MODE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-
-/// The test double of the serving lifecycle.
-#[cfg(test)]
-fn application_mode() -> bool {
-    TEST_APPLICATION_MODE.load(core::sync::atomic::Ordering::SeqCst)
-}
-
-/// Sets a failed request's status. The classic `--web` lifecycle answers 500. An application
-/// worker answers as php-fpm does: a 500 only while nothing has chosen another status and
-/// `display_errors` is off, so a response that shows its error keeps its 200.
+/// Sets a failed request's status as php does: a 500 only while `display_errors` is off and
+/// nothing has chosen another status, so a response that shows its error keeps its status.
 ///
 /// # Safety
 /// Called only by a process executing one web handler at a time.
 unsafe fn answer_failed_request() {
-    if !application_mode()
-        || (display_errors_mode() == 0 && *core::ptr::addr_of!(RESPONSE_STATUS) == 200)
-    {
+    if display_errors_mode() == 0 && *core::ptr::addr_of!(RESPONSE_STATUS) == 200 {
         core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_STATUS), 500);
     }
 }
@@ -1280,21 +1261,19 @@ mod tests {
     }
 
     /// An exit in flight is not an uncaught exception: the catch-all keeps the status the script
-    /// set and clears the flag. A real failure is a 500 under the classic lifecycle; under the
-    /// application one only with `display_errors` off and no other status chosen, as php-fpm does.
+    /// set and clears the flag. A real failure is a 500 only with `display_errors` off and no
+    /// other status chosen, as php does.
     #[test]
-    fn exit_keeps_the_status_and_a_failure_status_follows_the_lifecycle() {
+    fn exit_keeps_the_status_and_a_failure_status_follows_display_errors() {
         let _state = crate::test_state::lock();
         reset_response();
         use core::sync::atomic::Ordering;
         assert_eq!(elephc_web_exit_pending(), 0);
-        for (application, mode, chosen, expected) in [
-            (false, 1, 200, 500), (false, 0, 404, 500),
-            (true, 0, 200, 500), (true, 0, 404, 404), (true, 1, 200, 200), (true, 2, 200, 200),
+        for (mode, chosen, expected) in [
+            (0, 200, 500), (0, 404, 404), (1, 200, 200), (1, 201, 201), (2, 200, 200),
         ] {
             reset_response();
             TEST_DISPLAY_ERRORS.store(mode, Ordering::SeqCst);
-            TEST_APPLICATION_MODE.store(application, Ordering::SeqCst);
             unsafe {
                 elephc_web_set_status(404);
                 elephc_web_exit_begin(3);
@@ -1304,11 +1283,10 @@ mod tests {
                 assert_eq!(take_status(), 404);
                 elephc_web_set_status(chosen);
                 elephc_web_handle_uncaught_exception();
-                assert_eq!(take_status(), expected, "application {application}, mode {mode}, chosen {chosen}");
+                assert_eq!(take_status(), expected, "mode {mode}, chosen {chosen}");
             }
         }
         TEST_DISPLAY_ERRORS.store(1, Ordering::SeqCst);
-        TEST_APPLICATION_MODE.store(false, Ordering::SeqCst);
         reset_response();
     }
 

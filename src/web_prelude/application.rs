@@ -272,9 +272,9 @@ fn uncaught_report_text(html: bool) -> Expr {
 
 /// Builds `__elephc_web_application_report_uncaught(\Throwable $e)`: php's "Fatal error: Uncaught"
 /// report as php-fpm shows it, written into the response while `display_errors` is on and `E_ERROR`
-/// is reported. php-fpm sends `stderr` to the response too (only the CLI SAPIs have a separate
+/// is reported, and into the error log while `log_errors` is on. php-fpm sends `stderr` to the response too (only the CLI SAPIs have a separate
 /// error stream there), and reads any other value as C's `atoi`. It never throws: the landing that calls it is the handler of last resort.
-fn report_uncaught_function() -> Stmt {
+pub(super) fn report_uncaught_function() -> Stmt {
     use crate::parser::ast::{BinOp, CastType, TypeExpr};
     use crate::synthetic_class::{
         e_array, e_binop, e_cast, e_ternary, s_echo, s_try, t_class,
@@ -303,6 +303,23 @@ fn report_uncaught_function() -> Stmt {
         BinOp::NotEq,
         e_int(0),
     );
+    // `ini_get()` has no `log_errors` row; the configured value is the one `--ini` set.
+    let log_mode = e_call("strtolower", vec![e_cast(CastType::String, e_call("get_cfg_var", vec![e_str("log_errors")]))]);
+    let logged = e_binop(
+        e_call("in_array", vec![
+            log_mode.clone(),
+            e_array(["on", "yes", "true"].iter().map(|mode| e_str(mode)).collect()),
+            e_bool(true),
+        ]),
+        BinOp::Or,
+        e_binop(e_cast(CastType::Int, log_mode), BinOp::NotEq, e_int(0)),
+    );
+    // What `log_errors` sends to the log whether or not the response shows the report.
+    let log_line = crate::synthetic_class::e_concat_all(vec![
+        e_str("PHP Fatal error:  Uncaught "), e_cast(CastType::String, e_var("__elephc_exc")),
+        e_str("\n  thrown in "), crate::synthetic_class::e_method_call(e_var("__elephc_exc"), "getFile", vec![]),
+        e_str(" on line "), crate::synthetic_class::e_method_call(e_var("__elephc_exc"), "getLine", vec![]),
+    ]);
     function(REPORT_UNCAUGHT)
         .param("__elephc_exc", t_class("Throwable"))
         .returns(TypeExpr::Void)
@@ -316,6 +333,12 @@ fn report_uncaught_function() -> Stmt {
             ),
             s_try(
             vec![
+                s_if(
+                    e_binop(logged, BinOp::And, reported.clone()),
+                    vec![s_expr(e_call("error_log", vec![log_line]))],
+                    vec![],
+                    None,
+                ),
                 s_assign("__elephc_mode", e_call("strtolower", vec![e_cast(CastType::String, e_call("ini_get", vec![e_str("display_errors")]))])),
                 s_if(
                     e_binop(displayed, BinOp::And, reported),
