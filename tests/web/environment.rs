@@ -165,7 +165,8 @@ eval($code);
     }
 }
 
-/// Literal and computed eval target names retain fresh environment values in AOT fragments.
+/// A string naming `eval`, literal or computed, names no function: every request throws php's
+/// "Call to undefined function eval()" and still sees the worker's own environment.
 #[test]
 fn web_environment_computed_eval_retains_population() {
     let dir = EnvironmentFixture(make_test_dir("web_environment_computed_eval"));
@@ -176,16 +177,18 @@ fn web_environment_computed_eval_retains_population() {
     ] {
         let source = format!(r#"<?php
 {binding}
-$fn('echo $_ENV["ELEPHC_WEB_TEST_ENV"]; $_ENV["ELEPHC_WEB_TEST_ENV"] = "changed";');
+try {{ $fn('echo 1;'); }} catch (\Error $e) {{ echo $e->getMessage(); }}
+echo "|", $_ENV["ELEPHC_WEB_TEST_ENV"];
+$_ENV["ELEPHC_WEB_TEST_ENV"] = "changed";
 "#);
-        // An eval reached through a function name held in a variable is not a syntactic
-        // `eval()`, so the interpreter is asked for explicitly.
+        // The interpreter is linked so only php's rule, not a missing bridge, rejects the call.
         let binary = compile_web_with_flags(&dir.0, &source, stem, &["--with-eval"]);
         let addr = format!("127.0.0.1:{}", free_port());
         let _server = environment_server(&binary, &addr, false);
         for _ in 0..2 {
             let response = http_get(&addr, "/");
-            assert_eq!(raw_response_body(&response).trim(), "present", "{stem}");
+            assert_eq!(raw_response_body(&response), "Call to undefined function eval()|present",
+                "{stem}: {response}");
         }
     }
 }
