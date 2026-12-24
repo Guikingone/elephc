@@ -2298,6 +2298,9 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             return PhpType::Mixed;
         }
         let key = (self.loop_storage_scope.clone(), name.to_string());
+        if let Some(abi_type) = self.raw_by_ref_parameter_type(name) {
+            return abi_type;
+        }
         if let Some(required) = self.by_ref_local_storage_types.get(&key) {
             return required.clone();
         }
@@ -2325,6 +2328,22 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             return PhpType::Mixed;
         }
         php_type
+    }
+
+    /// The type of a by-reference parameter whose cell holds a raw value.
+    ///
+    /// The cell is the CALLER's, laid out as the signature says, so no fact gathered inside the
+    /// body may re-type the slot: a boxed local over a raw `bool` cell handed the raw word on as
+    /// a box (`if ($save) { $save = false; }` then `$cb($item, $save)`). A parameter the body
+    /// really needs boxed is widened in the signature, where every caller sees it.
+    fn raw_by_ref_parameter_type(&self, name: &str) -> Option<PhpType> {
+        self.builder
+            .function()
+            .params
+            .iter()
+            .find(|param| param.by_ref && param.name == name)
+            .map(|param| param.php_type.codegen_repr())
+            .filter(|ty| matches!(ty, PhpType::Bool | PhpType::Int | PhpType::Float | PhpType::Str | PhpType::TaggedScalar))
     }
 
     /// Returns stable storage for a function static across all assignments in its body.

@@ -295,14 +295,35 @@ impl<'f> Builder<'f> {
 
     /// Widens an existing local slot so its frame storage can hold the incoming PHP type.
     pub fn widen_local_storage_type(&mut self, slot: LocalSlotId, php_type: PhpType) {
+        if self.slot_is_raw_by_ref_parameter(slot) {
+            return;
+        }
         let local = &mut self.func.locals[slot.as_raw() as usize];
         let storage_type = widened_slot_storage_type(local.kind, &local.php_type, &php_type);
         local.ir_type = local_storage_ir_type(&storage_type);
         local.php_type = storage_type;
     }
 
+    /// Reports a by-reference parameter whose cell holds a raw scalar.
+    ///
+    /// The cell is the caller's, laid out as the signature says, so nothing found in the body may
+    /// change the slot's representation: a slot re-typed to a box by a narrowing handed the raw
+    /// word on as a boxed value. A parameter that needs a box is widened in the signature.
+    fn slot_is_raw_by_ref_parameter(&self, slot: LocalSlotId) -> bool {
+        self.func.params.get(slot.as_raw() as usize).is_some_and(|param| {
+            param.by_ref
+                && matches!(
+                    param.php_type.codegen_repr(),
+                    PhpType::Bool | PhpType::Int | PhpType::Float | PhpType::Str | PhpType::TaggedScalar
+                )
+        })
+    }
+
     /// Replaces a slot's storage type outright, for a slot no store has yet given a real payload.
     pub fn set_local_storage_type(&mut self, slot: LocalSlotId, php_type: PhpType) {
+        if self.slot_is_raw_by_ref_parameter(slot) {
+            return;
+        }
         let local = &mut self.func.locals[slot.as_raw() as usize];
         local.ir_type = local_storage_ir_type(&php_type);
         local.php_type = php_type;
@@ -315,6 +336,9 @@ impl<'f> Builder<'f> {
     /// what the slot currently holds.
     pub fn widened_local_php_type(&self, slot: LocalSlotId, php_type: &PhpType) -> PhpType {
         let local = &self.func.locals[slot.as_raw() as usize];
+        if self.slot_is_raw_by_ref_parameter(slot) {
+            return local.php_type.clone();
+        }
         widened_slot_storage_type(local.kind, &local.php_type, php_type)
     }
 

@@ -4127,3 +4127,30 @@ fn no_interpreter_empty_include_list_changes_no_assembly() {
     }
     assert!(listings[0] == listings[1] && listings[0] == listings[2], "assembly differs");
 }
+
+/// `new $n` whose name is a constant an arrow function captured still calls the autoloaders.
+#[test]
+fn test_a_constant_class_name_captured_by_an_arrow_function_autoloads() {
+    let out = run_files(
+        "constant_class_name_capture",
+        &[
+            ("main.php", r#"<?php
+spl_autoload_register(function ($c) {
+    echo "load $c\n";
+    if ($c === "Child") require __DIR__ . "/src/Child.php";
+    if ($c === "Base") require __DIR__ . "/src/Base.php";
+});
+$n = "Child";
+$f = fn() => (new $n)->hi();
+echo $f(), "\n";
+"#),
+            ("src/Child.php", r#"<?php
+class Child extends Base { public function hi() { return "hi"; } }
+"#),
+            ("src/Base.php", r#"<?php
+class Base {}
+"#),
+        ],
+    );
+    assert_eq!(out, "load Child\nload Base\nhi\n");
+}
