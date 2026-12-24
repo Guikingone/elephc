@@ -1533,22 +1533,9 @@ fn emit_builtin_call_value_with_target(
                 );
                 crate::builtins::semantics::LoweredBuiltinValue { value: value.value }
             } else {
-                crate::builtins::semantics::lower_registry_call(
-                    ctx,
-                    def,
-                    &operands,
-                    &php_type,
-                    span,
+                super::nullable_builtin_scalars::lower_splitting_nulls(
+                    ctx, def, operands.clone(), &php_type, span,
                 )
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "checked builtin {} failed backend-neutral EIR lowering at {}:{}: {}",
-                        def.name,
-                        span.line,
-                        span.col,
-                        error,
-                    )
-                })
             };
             let raw_call = LoweredValue {
                 value: lowered.value,

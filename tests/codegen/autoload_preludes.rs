@@ -608,3 +608,25 @@ fn test_probe_only_class_is_unloaded_until_a_loading_probe_through_the_cli() {
     let output = run_binary_with_args(&dir.join("main"), dir, &[]);
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "ftt\n");
 }
+
+/// A class lookup runs the loaders only for a name php would autoload, without its leading
+/// separator: never for the empty string, which Composer's loader reads `[0]` of, nor for a name
+/// holding a byte no class name can contain.
+#[test]
+fn test_class_lookups_do_not_autoload_invalid_names() {
+    let (_, out) = compile_cli_files_and_run_with_compile_stderr(
+        &[(
+            "main.php",
+            r#"<?php
+spl_autoload_register(function (string $class) { echo "load($class)"; });
+foreach (['', '1x', 'a b', 'a-b', '\\Foo', 'Bar\\', ' ', '\\', 'é'] as $name) {
+    class_exists($name);
+    echo "|";
+}
+interface_exists(''); trait_exists(''); enum_exists('');
+"#,
+        )],
+        "main.php",
+    );
+    assert_eq!(out, "|load(1x)|||load(Foo)|load(Bar\\)||load()|load(é)|");
+}

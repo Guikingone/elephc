@@ -464,7 +464,11 @@ pub(super) fn lower_closure_with_context(
                     .get(capture)
                     .copied()
                     .is_some_and(|slot| ctx.slot_is_initialized(slot));
-                if !initialized {
+                if !initialized
+                    && !crate::ir_lower::local_definedness::define_for_reference_capture(
+                        ctx, capture, expr.span,
+                    )
+                {
                     let null = lower_boxed_null(ctx, expr);
                     ctx.store_local(capture, null, PhpType::Mixed, Some(expr.span));
                 }
@@ -485,7 +489,11 @@ pub(super) fn lower_closure_with_context(
                     .get(capture)
                     .copied()
                     .is_some_and(|slot| ctx.slot_is_initialized(slot));
-                if !initialized {
+                if !initialized
+                    && !crate::ir_lower::local_definedness::define_for_reference_capture(
+                        ctx, capture, expr.span,
+                    )
+                {
                     let null = lower_boxed_null(ctx, expr);
                     ctx.store_local(capture, null, PhpType::Mixed, Some(expr.span));
                 }

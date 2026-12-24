@@ -176,7 +176,7 @@ function __elephc_autoload_retry(string $class, int $kind): bool {
     // the same file again (a plain `require` in a loader redeclares the class on the second call).
     if (!class_exists($class, false) && !interface_exists($class, false)
         && !trait_exists($class, false) && !enum_exists($class, false)) {
-        __elephc_autoload_call($class);
+        __elephc_autoload_lookup($class);
     }
     if ($kind === 0) {
         return class_exists($class);
@@ -796,6 +796,7 @@ pub fn inject_if_used(
     let usage = crate::ast_usage::collect(&program);
     let mut sources = Vec::new();
     let mut needs_class_guard = false;
+    let mut needs_autoload_lookup = false;
     let inject_randomizer = usage.constructs(RANDOMIZER_CLASS_NAME)
         && !program.iter().any(|stmt| {
             matches!(
@@ -851,6 +852,7 @@ pub fn inject_if_used(
     {
         sources.push(AUTOLOAD_CHAIN_SRC);
         needs_class_guard = true;
+        needs_autoload_lookup = true;
     } else if !crate::no_interpreter::is_enabled() && usage.references("spl_autoload_register") {
         // A build that links the interpreter has no compiled chain: the guard asks the
         // interpreter's queue (`spl_autoload_call`).
@@ -1256,6 +1258,11 @@ pub fn inject_if_used(
         inventory.record_program(BACKEND_GAP_GROUP, &parsed);
         combined.extend(parsed);
     }
+    if needs_autoload_lookup {
+        let declarations = autoload_lookup_declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
     if needs_class_guard {
         let declarations = class_guard_declarations();
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
@@ -1269,6 +1276,58 @@ pub fn inject_if_used(
     inventory.record_array_iteration_only(BACKEND_GAP_GROUP);
     combined.extend(program);
     combined
+}
+
+/// The name of the helper [`autoload_lookup_declarations`] builds.
+const AUTOLOAD_LOOKUP_NAME: &str = "__elephc_autoload_lookup";
+
+/// Builds `__elephc_autoload_lookup(string $class): void`, the loaders as a class lookup runs them:
+/// php (`zend_lookup_class_ex`) never autoloads an empty name or one holding a byte no class name
+/// can contain, and hands the loaders the name without its leading separator. Composer's loader
+/// reads `$class[0]`, so an empty name raised `Uninitialized string offset 0` under
+/// `debug:container`. A direct `spl_autoload_call()` is not filtered.
+fn autoload_lookup_declarations() -> Program {
+    use crate::synthetic_class::{
+        e_binop, e_bool, e_call, e_int, e_str, e_var, function, php_semantics_declarations, s_assign,
+        s_expr, s_if, s_return_void,
+    };
+    let invalid: String = (0u8..128)
+        .filter(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'\\'))
+        .map(char::from)
+        .collect();
+    use crate::parser::ast::BinOp;
+    php_semantics_declarations(|| {
+        vec![function(AUTOLOAD_LOOKUP_NAME)
+            .param("class", crate::parser::ast::TypeExpr::Str)
+            .returns(crate::parser::ast::TypeExpr::Void)
+            .body(vec![
+                s_if(e_binop(e_var("class"), BinOp::StrictEq, e_str("")), vec![s_return_void()], vec![], None),
+                s_if(
+                    e_binop(
+                        e_call("strncmp", vec![e_var("class"), e_str("\\"), e_int(1)]),
+                        BinOp::StrictEq,
+                        e_int(0),
+                    ),
+                    vec![s_assign(
+                        "class",
+                        e_call("substr", vec![e_var("class"), e_int(1)]),
+                    )],
+                    vec![],
+                    None,
+                ),
+                s_if(
+                    e_binop(
+                        e_call("strpbrk", vec![e_var("class"), e_str(&invalid)]),
+                        BinOp::StrictEq,
+                        e_bool(false),
+                    ),
+                    vec![s_expr(e_call(AUTOLOAD_CALL_NAME, vec![e_var("class")]))],
+                    vec![],
+                    None,
+                ),
+            ])
+            .build()]
+    })
 }
 
 /// Builds `__elephc_class_guard(string $class): void`, the cold path of

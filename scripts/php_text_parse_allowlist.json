@@ -22,7 +22,7 @@
     "crates/elephc-readline/src/history.rs:237:parser-call": "pub fn tokenize(line: &[u8]) -> Vec<&[u8]> {",
     "src/autoload/walk.rs:792:php-text": "let source = format!(\"<?php\\n{source}\");",
     "src/autoload/walk.rs:793:parser-call": "let Ok(tokens) = crate::lexer::tokenize(&source) else {",
-    "src/backend_gap_prelude.rs:1251:parser-call": "let tokens = crate::lexer::tokenize(source).expect(\"backend gap prelude must tokenize\");",
+    "src/backend_gap_prelude.rs:1256:parser-call": "let tokens = crate::lexer::tokenize(source).expect(\"backend gap prelude must tokenize\");",
     "src/backend_gap_prelude.rs:219:php-text": "const ARRAY_SPLICE_MIXED_REPLACEMENT_SRC: &str = r#\"<?php",
     "src/backend_gap_prelude.rs:227:php-text": "const ARRAY_UNSHIFT_TRAILING_SPREAD_SRC: &str = r#\"<?php",
     "src/backend_gap_prelude.rs:249:php-text": "const PACK_INTEGER_SRC: &str = r#\"<?php",
