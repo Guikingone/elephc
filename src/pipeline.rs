@@ -238,6 +238,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // `codegen_support::prescan::collect_constants` and in the `phpversion()` const-fold.
     codegen::set_compile_profile(php_version, web);
     codegen::set_compile_target(target);
+    // Which extensions this project can carry, for every pass that answers a probe.
+    codegen::set_declared_native_packages(crate::native_deps::declared_packages(Path::new(filename)));
     let mut ini_overrides = ini_overrides.clone();
     // php's own `html_errors` default is on; an application worker starts with it like php-fpm.
     if web_application && !ini_overrides.iter().any(|(name, _)| name == "html_errors") {

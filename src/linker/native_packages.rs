@@ -63,6 +63,21 @@ pub(super) fn native_packages_for_libraries(link_libraries: &[String]) -> Vec<&'
     packages
 }
 
+/// Returns the managed native packages the PHP extension `extension` cannot exist without:
+/// those of every bridge that provides it. Empty for an extension that needs none.
+pub(super) fn native_packages_for_extension(extension: &str) -> Vec<&'static str> {
+    let bridges = BRIDGE_NATIVE_PACKAGES
+        .iter()
+        .map(|(bridge, _)| bridge.to_string())
+        .filter(|bridge| {
+            super::bridges::php_extensions_for_lib(bridge)
+                .iter()
+                .any(|provided| provided.eq_ignore_ascii_case(extension))
+        })
+        .collect::<Vec<_>>();
+    native_packages_for_libraries(&bridges)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

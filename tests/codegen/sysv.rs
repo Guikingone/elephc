@@ -124,7 +124,7 @@ fn test_sysv_opaque_eval_bundle() {
         echo (int)in_array("sysvsem", get_loaded_extensions()), (int)(phpversion("sysvshm") === phpversion());
     "#;
     let outputs = compile_cli_file_and_run_with_flags_per_argv(
-        "<?php eval($argv[1]);", &["--with-sysv"], &[&[messages], &[shared], &[probes]],
+        "<?php eval($argv[1]);", &["--with-sysv", "--with-eval"], &[&[messages], &[shared], &[probes]],
     );
     assert_eq!(outputs, [
         "SysvMessageQueue:1:1:57:1:7:23:0:0:0:0:1:1",
@@ -156,7 +156,9 @@ fn test_sysv_opaque_eval_without_bridge() {
         echo (int)function_exists("msg_send"), (int)extension_loaded("sysvmsg");
         try { msg_stat_queue(null); } catch (Error $e) { echo ":", $e->getMessage(); }
     "#;
-    let outputs = compile_cli_file_and_run_with_flags_per_argv("<?php eval($argv[1]);", &[], &[&[source]]);
+    let outputs = compile_cli_file_and_run_with_flags_per_argv(
+        "<?php eval($argv[1]);", &["--with-eval"], &[&[source]],
+    );
     assert_eq!(outputs, ["00:Call to undefined function msg_stat_queue()"]);
 }
 

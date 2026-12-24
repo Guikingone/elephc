@@ -36,6 +36,17 @@ pub use cli::{native_help, parse_native_args, NativeCommand, NativeOptions, Nati
 pub use error::{NativeError, NativeErrorKind};
 pub use orchestration::NativeRunOutput;
 pub use project::{discover_for_source, ProjectPaths};
+
+/// Returns the packages the project of `source` declares. A missing or unreadable manifest
+/// declares none here; the resolver reports it when a build needs a package.
+pub fn declared_packages(source: &std::path::Path) -> Vec<String> {
+    discover_for_source(source)
+        .ok()
+        .flatten()
+        .and_then(|project| manifest::ManifestDocument::load(&project.manifest).ok())
+        .map(|manifest| manifest.dependencies().keys().cloned().collect())
+        .unwrap_or_default()
+}
 pub use requirements::NativeRequirement;
 pub use resolver::{
     check_project_lock, resolve_for_compilation, resolve_for_compilation_in_cache,

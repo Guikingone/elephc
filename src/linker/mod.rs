@@ -176,6 +176,16 @@ pub(crate) fn native_packages_for_libraries(link_libraries: &[String]) -> Vec<&'
     native_packages::native_packages_for_libraries(link_libraries)
 }
 
+/// Whether the project being compiled declares every managed package the PHP extension
+/// `extension` cannot exist without. True for an extension that needs none. Every probe of an
+/// optional extension (`extension_loaded()`, `class_exists()` of its classes) asks this.
+pub(crate) fn extension_packages_declared(extension: &str) -> bool {
+    let declared = crate::codegen_support::declared_native_packages();
+    native_packages::native_packages_for_extension(extension)
+        .iter()
+        .all(|package| declared.iter().any(|name| name == package))
+}
+
 /// Returns bridge library/flag pairs present in one planned named-library set.
 pub(crate) fn bridges_in(
     link_libraries: &[String],

@@ -14,6 +14,7 @@ thread_local! {
     static AUTOLOAD_RULE_COUNT: Cell<usize> = const { Cell::new(0) };
     /// Canonical PHP extension names supplied by linked bridge static libraries.
     static LINKED_EXTENSIONS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static DECLARED_NATIVE_PACKAGES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// Selected PHP language profile and whether the current compilation uses web SAPI.
     static COMPILE_PROFILE: Cell<(crate::web_prelude::PhpVersion, bool)> =
         const { Cell::new((crate::web_prelude::PhpVersion::Php85, false)) };
@@ -181,6 +182,16 @@ pub fn set_linked_extensions(extensions: Vec<String>) {
 /// current compilation (empty unless [`set_linked_extensions`] ran for it).
 pub(crate) fn linked_extensions() -> Vec<String> {
     LINKED_EXTENSIONS.with(|names| names.borrow().clone())
+}
+
+/// Records the managed native packages the compiled project declares, before any pass runs.
+pub fn set_declared_native_packages(packages: Vec<String>) {
+    DECLARED_NATIVE_PACKAGES.with(|names| *names.borrow_mut() = packages);
+}
+
+/// Returns the managed native packages recorded by [`set_declared_native_packages`].
+pub(crate) fn declared_native_packages() -> Vec<String> {
+    DECLARED_NATIVE_PACKAGES.with(|names| names.borrow().clone())
 }
 
 /// Parses a PHP `memory_limit` quantity into bytes.

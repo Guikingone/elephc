@@ -475,7 +475,7 @@ echo hash("md5", "x"), "\n";
             "Core|loaded|'8.5.0'|agree\n",
             "ZEND OPCACHE|loaded|'8.5.0'|agree\n",
             "hash|loaded|'8.5.0'|agree\n",
-            "PDO|absent|false|agree\n",
+            "PDO|loaded|'8.5.0'|agree\n",
             "nope_xyz|absent|false|agree\n",
             "9dd4e461268c8034f5c8564e155c67a6\n",
         )

@@ -103,7 +103,12 @@ pub fn inject_if_used(
             Node::Expr(Expr { kind: ExprKind::FunctionCall { name, args }, .. })
                 if matches!(
                     crate::names::php_symbol_key(name.as_str().trim_start_matches('\\')).as_str(),
-                    "function_exists" | "is_callable" | "array_key_exists" | "key_exists"
+                    "function_exists"
+                        | "is_callable"
+                        | "array_key_exists"
+                        | "key_exists"
+                        | "extension_loaded"
+                        | "phpversion"
                 ) =>
             {
                 args.first()

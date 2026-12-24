@@ -25,6 +25,7 @@ pub(crate) struct CompileThreadContext {
     php_version: crate::web_prelude::PhpVersion,
     web_sapi_profile: bool,
     linked_extensions: Vec<String>,
+    declared_native_packages: Vec<String>,
     autoload_rule_count: usize,
     declared_classes: Vec<String>,
     declared_interfaces: Vec<String>,
@@ -51,6 +52,7 @@ impl CompileThreadContext {
             php_version: compilation_context::compile_php_version(),
             web_sapi_profile: compilation_context::compile_is_web_sapi(),
             linked_extensions: compilation_context::linked_extensions(),
+            declared_native_packages: compilation_context::declared_native_packages(),
             autoload_rule_count: compilation_context::autoload_rule_count(),
             declared_classes: declaration_order::declared_class_names(),
             declared_interfaces: declaration_order::declared_interface_names(),
@@ -75,6 +77,7 @@ impl CompileThreadContext {
         use crate::codegen_support::{compilation_context, declaration_order, sentinels};
         compilation_context::set_compile_profile(self.php_version, self.web_sapi_profile);
         compilation_context::set_linked_extensions(self.linked_extensions.clone());
+        compilation_context::set_declared_native_packages(self.declared_native_packages.clone());
         compilation_context::set_autoload_rule_count(self.autoload_rule_count);
         declaration_order::set_declared_name_order(
             self.declared_classes.clone(),
