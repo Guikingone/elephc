@@ -2645,6 +2645,8 @@ fn lower_body_into_function(
         ctx.privatize_container_param(name, php_type, None);
     }
     seed_recursive_closure_binding(&mut ctx, recursive_closure_binding);
+    // A by-reference argument ahead of any write must find the entry point's value, not seed null.
+    crate::ir_lower::entry_locals::prepare_read_process_locals(&mut ctx, body);
     // Before any statement: the `static` declaration's storage decision reads this, and it is
     // the first statement of the bodies that have one.
     ctx.record_non_integer_keyed_locals(body);
