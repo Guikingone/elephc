@@ -4432,6 +4432,35 @@ fn no_interpreter_include_list_accepts_listed_files_that_include_one_another() {
     }
 }
 
+/// A method family split between a `[build] include` file and the ordinary closure is widened as
+/// one: a class that counts its arguments, in either half, widens its parent and siblings of the
+/// other half, so surplus arguments reach it and the build accepts the overrides.
+#[test]
+fn no_interpreter_include_list_shares_argument_introspection_with_the_closure() {
+    let dir = make_test_dir("list_func_args");
+    fs::create_dir_all(dir.join("listed")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nclass Base { public function push($a) { return \"base:$a\"; } public function pull($a) { return \"base:$a\"; } }\nclass Near extends Base { public function push($a) { return \"near:$a\"; } public function pull($a) { return 'near:' . implode(',', func_get_args()); } }\nfunction run(Base $b): void { echo $b->push(1, 2, 3), ' ', $b->pull(4, 5), \"\\n\"; }\n$name = 'Far';\nrequire __DIR__ . '/listed/' . $name . '.php';\nrun(new Base());\nrun(new Near());\nrun(new Far());\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("listed/Far.php"),
+        "<?php\nclass Far extends Base { public function push($a) { return \"far:$a:\" . func_num_args() . ':' . implode(',', func_get_args()); } public function pull($a) { return \"far:$a\"; } }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"listed\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    let ours = Command::new(dir.join("main")).current_dir(&dir).output().unwrap();
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    assert_eq!(text(&ours.stdout), text(&php.stdout), "{}", text(&ours.stderr));
+}
+
 /// A `config/preload.php` that requires the generated preload under `if (file_exists(…))`, as
 /// Symfony's does: the guard is decided at build time, the generated script is followed like a
 /// preload script, and a file it shares with the program is declared once. A missing generated
