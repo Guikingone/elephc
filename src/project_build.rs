@@ -19,6 +19,9 @@
 //! - The `[web]` table carries `handler = "Class::method"`, the manifest spelling of
 //!   `--web-handler`: the method an application worker (`--web-lifecycle=application`) replays
 //!   per request. The command line wins; a build that is not an application worker ignores it.
+//! - `[web] static = "public"` is the manifest spelling of `--web-static`: the directory,
+//!   relative to the manifest, whose files a `--web` server answers itself. Its real absolute
+//!   path is recorded in the binary. The command line wins; other builds ignore it.
 
 use std::path::Path;
 
@@ -42,6 +45,32 @@ struct BuildTable {
 struct WebTable {
     /// `Class::method` replayed per request by an application worker.
     handler: Option<String>,
+    /// Directory (relative to the manifest) whose files the server answers itself.
+    #[serde(rename = "static")]
+    static_dir: Option<String>,
+}
+
+/// Parses `[web] static` of one manifest's text: the public directory, resolved against
+/// `manifest_dir` when relative.
+pub(crate) fn parse_web_static(text: &str, manifest_dir: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    let document: toml::Table = toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
+    let Some(value) = document.get("web") else {
+        return Ok(None);
+    };
+    let table: WebTable = value.clone().try_into().map_err(|error| format!("[web]: {error}"))?;
+    match table.static_dir {
+        None => Ok(None),
+        Some(dir) if dir.is_empty() => Err("[web] static: the directory cannot be empty".to_string()),
+        Some(dir) => Ok(Some(manifest_dir.join(dir))),
+    }
+}
+
+/// Resolves the public directory to its absolute real path, which the binary records.
+fn real_static_directory(dir: &Path) -> Result<std::path::PathBuf, String> {
+    match std::fs::canonicalize(dir) {
+        Ok(real) if real.is_dir() => Ok(real),
+        _ => Err(format!("static directory `{}` is not a directory", dir.display())),
+    }
 }
 
 /// Parses the `[web]` table of one manifest's text into its validated `handler`, if any.
@@ -162,12 +191,24 @@ pub(crate) fn apply_to_build(config: &mut crate::cli::CliConfig) -> Result<(), S
             config.web_handler = parse_web_handler(&text).map_err(|message| format!("{}: {message}", manifest.display()))?;
         }
     }
+    if config.web {
+        if config.web_static.is_none() {
+            if let Some((manifest, text)) = project_manifest(Path::new(&config.filename))? {
+                let directory = manifest.parent().unwrap_or(Path::new("."));
+                config.web_static =
+                    parse_web_static(&text, directory).map_err(|message| format!("{}: {message}", manifest.display()))?;
+            }
+        }
+        if let Some(dir) = config.web_static.take() {
+            config.web_static = Some(real_static_directory(&dir)?);
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, parse_confine_includes, parse_include, parse_web_handler};
+    use super::{parse, parse_confine_includes, parse_include, parse_web_handler, parse_web_static};
 
     /// `[build] confine_includes` resolves against the manifest directory and rejects an empty value.
     #[test]
@@ -206,5 +247,17 @@ mod tests {
         assert!(parse("[build]\nwith = [\"web\"]\n").unwrap_err().contains("--web"));
         assert!(parse("[build]\nwith = [\"apm\"]\n").unwrap_err().contains("[apm]"));
         assert!(parse("[build]\nwidth = []\n").is_err());
+    }
+
+    /// `[web] static` resolves against the manifest directory, beside `handler`.
+    #[test]
+    fn web_static_is_read_from_the_web_table() {
+        let dir = std::path::Path::new("/p");
+        let both = "[web]\nhandler = \"A::b\"\nstatic = \"public\"\n";
+        assert_eq!(parse_web_static(both, dir).unwrap(), Some("/p/public".into()));
+        assert_eq!(parse_web_handler(both).unwrap().as_deref(), Some("A::b"));
+        assert_eq!(parse_web_static("[web]\nhandler = \"A::b\"\n", dir).unwrap(), None);
+        assert!(parse_web_static("[web]\nstatic = \"\"\n", dir).is_err());
+        assert!(parse_web_static("[web]\nstatic = 1\n", dir).is_err());
     }
 }

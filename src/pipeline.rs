@@ -193,6 +193,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         web_isolation,
         web_application,
         web_handler,
+        web_static,
         confine_includes,
         build_include,
         with_crates,
@@ -2932,6 +2933,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
     };
     ir_module.web_application = web_application;
+    ir_module.web_static = web_static;
     ir_module.declared_activations = std::mem::take(&mut declared_activations);
     crate::phpext::class_helpers::lower(&mut ir_module, &exported_classes);
     ir_module.declared_class_source_files =

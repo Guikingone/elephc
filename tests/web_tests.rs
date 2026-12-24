@@ -44,6 +44,9 @@ mod request_shutdown_destructors;
 #[path = "web/runtime_warning_display.rs"]
 mod runtime_warning_display;
 
+#[path = "web/static_files.rs"]
+mod static_files;
+
 #[path = "web/trusted_proxy.rs"]
 mod trusted_proxy;
 
