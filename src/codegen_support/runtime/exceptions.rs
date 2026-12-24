@@ -24,7 +24,7 @@ mod chain;
 mod cleanup_call;
 mod cleanup_preserve;
 mod code_seed;
-pub(crate) use code_seed::emit_code_seed;
+pub(crate) use code_seed::{emit_code_seed, emit_code_set};
 mod class_implements;
 mod class_name_is_a;
 mod dynamic_instanceof;

@@ -600,3 +600,25 @@ run(fn() => meth($argc > 5 ? new stdClass : null));
 "#;
     assert_eq!(compile_and_run(source), "Error 3 2\nError 3 3\nDivisionByZeroError 3 4\nError 3 5\n");
 }
+
+/// A program that widens `Throwable::$code` to `mixed` (here by unserializing one) still reads
+/// an integer code on every error elephc raises itself; x86_64 once read `null`.
+#[test]
+fn test_native_throwables_keep_an_integer_code_when_the_slot_is_boxed() {
+    let source = r#"<?php
+function need(int $n) { return $n; }
+function show(Closure $c) {
+    try { $c(); } catch (Throwable $e) { echo get_class($e), ' ', var_export($e->getCode(), true), ' ', gettype(((array) $e)["\0*\0code"] ?? null), "\n"; }
+}
+$z = $argc - 1;
+show(fn() => 1 % $z);
+show(fn() => intdiv(1, $z));
+show(fn() => need($argc > 5 ? 1 : "abc"));
+show(fn() => str_repeat("a", $argc - 2));
+show(fn() => json_decode($argc > 5 ? "1" : "{", false, 512, JSON_THROW_ON_ERROR));
+show(fn() => throw new LogicException("own", 7));
+if ($argc > 5) var_dump(unserialize(serialize(new LogicException("ser"))));
+"#;
+    let expected = "DivisionByZeroError 0 integer\nDivisionByZeroError 0 integer\nTypeError 0 integer\nValueError 0 integer\nJsonException 4 integer\nLogicException 7 integer\n";
+    assert_eq!(compile_and_run(source), expected);
+}
