@@ -702,7 +702,10 @@ pub(super) fn compiled_call_returns_reference(ctx: &LoweringContext<'_, '_>, sou
                 })
         }
         ExprKind::StaticMethodCall { receiver, method, .. } => {
-            static_method_implementation_signature(ctx, receiver, method)
+            // `parent::m()` on an instance method is not a static implementation.
+            static_method_implementation_signature(ctx, receiver, method).or_else(|| {
+                super::static_method_calls::lexical_instance_static_call_signature(ctx, receiver, method)
+            })
         }
         _ => return Some(true),
     };
