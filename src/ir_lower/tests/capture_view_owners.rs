@@ -99,79 +99,86 @@ $callback = function (ClosureObjectReferenceContract &$value): string {
     }
 }
 
-/// Named object references keep a boxed entry ABI while the body reads a concrete object view.
+/// An interface `&` parameter keeps a boxed entry ABI. Its body reads a borrowed native object view
+/// while nothing reassigns it, and a borrowed box once an assignment may store another type.
 #[test]
 fn named_object_reference_separates_physical_and_logical_types() {
-    let source = r#"<?php
-interface NamedObjectReferenceContract { public function label(): string; }
-function readNamedObjectReference(NamedObjectReferenceContract &$value): string {
+    let fixture = |assignment: &str| format!(r#"<?php
+interface NamedObjectReferenceContract {{ public function label(): string; }}
+function readNamedObjectReference(NamedObjectReferenceContract &$value): string {{
     $label = $value->label();
-    $value = "changed";
+    {assignment}
     return $label;
-}
-"#;
+}}
+"#);
+    let object = crate::types::PhpType::Object("NamedObjectReferenceContract".to_string());
     for target in TARGETS {
-        let module = super::lower_source_at_for_target(
-            source,
-            Path::new("main.php"),
-            Path::new("."),
-            Target::parse(target).unwrap(),
-        );
-        let function = module
-            .functions
-            .iter()
-            .find(|function| function.name == "readNamedObjectReference")
-            .unwrap_or_else(|| panic!("{target}: missing named function"));
-        let parameter = function
-            .params
-            .first()
-            .unwrap_or_else(|| panic!("{target}: missing function parameter"));
-        assert!(parameter.by_ref, "{target}: parameter must remain by-reference");
-        assert_eq!(
-            parameter.php_type.codegen_repr(),
-            crate::types::PhpType::Mixed,
-            "{target}: the runtime entry keeps its boxed reference ABI",
-        );
-        let local = function
-            .locals
-            .iter()
-            .find(|local| local.name.as_deref() == Some("value"))
-            .unwrap_or_else(|| panic!("{target}: missing logical parameter local"));
-        assert_eq!(
-            local.php_type.codegen_repr(),
-            crate::types::PhpType::Mixed,
-            "{target}: the local must retain the boxed ref-cell payload ABI",
-        );
-        let loads = function
-            .instructions
-            .iter()
-            .filter(|instruction| instruction.op == Op::LoadRefCell)
-            .collect::<Vec<_>>();
-        assert!(!loads.is_empty(), "{target}: missing reference-cell loads");
-        assert!(
-            loads.iter().all(|load| {
-                load.result_php_type.codegen_repr()
-                    == crate::types::PhpType::Object(
-                        "NamedObjectReferenceContract".to_string(),
-                    )
-            }),
-            "{target}: every body read must expose the concrete object view",
-        );
-        let store = function
-            .instructions
-            .iter()
-            .find(|instruction| {
-                instruction.op == Op::StoreRefCell
-                    && instruction.immediate == Some(Immediate::LocalSlot(local.id))
-            })
-            .unwrap_or_else(|| panic!("{target}: missing replacement ref-cell store"));
-        assert_eq!(
-            store.result_php_type.codegen_repr(),
-            crate::types::PhpType::Mixed,
-            "{target}: replacement stores must follow the boxed physical payload ABI",
-        );
-        crate::codegen::generate_user_asm_from_ir(&module, false, false)
-            .unwrap_or_else(|error| panic!("{target}: {error:?}"));
+        for (assignment, expected) in [
+            ("$value = \"changed\";", crate::types::PhpType::Mixed),
+            ("", object.clone()),
+        ] {
+            let module = super::lower_source_at_for_target(
+                &fixture(assignment),
+                Path::new("main.php"),
+                Path::new("."),
+                Target::parse(target).unwrap(),
+            );
+            let function = module
+                .functions
+                .iter()
+                .find(|function| function.name == "readNamedObjectReference")
+                .unwrap_or_else(|| panic!("{target}: missing named function"));
+            let parameter = function
+                .params
+                .first()
+                .unwrap_or_else(|| panic!("{target}: missing function parameter"));
+            assert!(parameter.by_ref, "{target}: parameter must remain by-reference");
+            assert_eq!(
+                parameter.php_type.codegen_repr(),
+                crate::types::PhpType::Mixed,
+                "{target}: the runtime entry keeps its boxed reference ABI",
+            );
+            let local = function
+                .locals
+                .iter()
+                .find(|local| local.name.as_deref() == Some("value"))
+                .unwrap_or_else(|| panic!("{target}: missing logical parameter local"));
+            assert_eq!(local.php_type.codegen_repr(), expected, "{target}: body storage");
+            let loads = function
+                .instructions
+                .iter()
+                .filter(|instruction| instruction.op == Op::LoadRefCell)
+                .collect::<Vec<_>>();
+            assert!(!loads.is_empty(), "{target}: missing reference-cell loads");
+            for load in loads {
+                assert_eq!(load.result_php_type.codegen_repr(), expected, "{target}: read view");
+                let result = load.result.expect("load result");
+                assert_eq!(
+                    function.value(result).expect("loaded value").ownership,
+                    crate::ir::Ownership::Borrowed,
+                    "{target}: a body read borrows from the caller's cell",
+                );
+            }
+            let stores = function
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    instruction.op == Op::StoreRefCell
+                        && instruction.immediate == Some(Immediate::LocalSlot(local.id))
+                })
+                .collect::<Vec<_>>();
+            let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false)
+                .unwrap_or_else(|error| panic!("{target}: {error:?}"));
+            if assignment.is_empty() {
+                assert!(stores.is_empty(), "{target}: nothing replaces the reference");
+                continue;
+            }
+            assert_eq!(stores.len(), 1, "{target}: one replacement store");
+            assert_eq!(stores[0].result_php_type.codegen_repr(), expected, "{target}: boxed store");
+            super::ref_local_append::assert_write_back_releases_old_value_once(
+                &assembly, "readNamedObjectReference", target,
+            );
+        }
     }
 }
 
