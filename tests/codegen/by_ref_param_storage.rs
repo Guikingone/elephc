@@ -57,3 +57,7 @@ fixture!(
     /// into `func_get_args()` once the program uses `debug_backtrace()`.
     test_narrowed_by_ref_bool_reaches_func_args, "func_args_after_narrowing"
 );
+fixture!(
+    /// Verifies a by-ref parameter detached by `unset` can be rebound and hold any type.
+    test_detached_by_ref_parameter_takes_new_storage, "detached"
+);
