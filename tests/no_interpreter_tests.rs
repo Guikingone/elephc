@@ -3592,3 +3592,28 @@ class K {
     public function m($v) { return $v; }
     public static function n($v) { return $v; }
 }
+
+/// A vendor class named only by a file loaded with `require` is compiled with it.
+#[test]
+fn no_interpreter_walks_classes_named_by_a_required_file() {
+    let dir = make_test_dir("cw_required_file_class");
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::create_dir_all(dir.join("config")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"Acme\\":"vendor/acme/"}}}"#).unwrap();
+    fs::write(
+        dir.join("vendor/autoload.php"),
+        "<?php\nspl_autoload_register(function (string $class): void {\n    if (str_starts_with($class, 'Acme\\\\')) { require __DIR__ . '/acme/' . substr($class, 5) . '.php'; }\n});\n",
+    )
+    .unwrap();
+    fs::write(dir.join("vendor/acme/Vault.php"), "<?php\nnamespace Acme;\nclass Vault { public function keys(): int { return 64; } }\n").unwrap();
+    fs::write(dir.join("config/services.php"), "<?php\nreturn new Acme\\Vault();\n").unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/autoload.php';\necho (require __DIR__ . '/config/services.php')->keys(), \"\\n\";\n",
+    )
+    .unwrap();
+    let output = compile(&dir, &["@never-link-interpreter"]);
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(text(&run(&dir).stdout), php_stdout(&dir));
+}
