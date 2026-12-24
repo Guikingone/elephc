@@ -48,7 +48,14 @@ fn test_mbstring_array_native_operations() {
 /// Verifies boxed eval array results support iteration, indexing, and ordinary copy-on-write.
 #[test]
 fn test_mbstring_array_eval_operations() {
+    let _eval = with_eval();
     assert_eq!(compile_and_run(&opaque_eval(ARRAY_PROGRAM)), ARRAY_OUTPUT);
+}
+
+/// A default build refuses the same computed-string fixture and names the opt-in.
+#[test]
+fn test_mbstring_array_eval_operations_need_the_interpreter() {
+    assert_needs_eval_opt_in(&opaque_eval(ARRAY_PROGRAM));
 }
 
 /// Keeps eval source opaque without changing PHP string literals inside the test body.
@@ -60,6 +67,7 @@ fn opaque_eval(body: &str) -> String {
 /// Verifies split-length prechecks and metadata errors use catchable PHP diagnostics in both paths.
 #[test]
 fn test_mbstring_array_validation_order() {
+    let _eval = with_eval();
     let body = r#"
 try { mb_str_split("a", 0, "invalid"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
 try { mb_str_split("a", 1073741824, "invalid"); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
@@ -81,6 +89,7 @@ try { mb_preferred_mime_name("invalid"); } catch (ValueError $e) { echo $e->getM
 /// Verifies MIME warnings bypass, and alias lookups share, the AOT/eval deprecation cache.
 #[test]
 fn test_mbstring_array_metadata_cache_shared_with_eval() {
+    let _eval = with_eval();
     let out = compile_and_run_capture(r#"<?php
 mb_encoding_aliases("BASE64");
 $source = $argc > 0 ? '
@@ -101,6 +110,7 @@ mb_encoding_aliases("BASE64");
 /// Verifies direct array copies keep independent cells while PHP references retain shared writes.
 #[test]
 fn test_mbstring_array_eval_copy_lifetimes() {
+    let _eval = with_eval();
     let body = r#"
 $parts = mb_str_split("猫犬");
 $reference =& $parts;
@@ -149,6 +159,7 @@ fn test_mbstring_check_native_arrays() {
 /// Verifies opaque eval uses the same recursive engine and array/string argument contract.
 #[test]
 fn test_mbstring_check_eval_arrays() {
+    let _eval = with_eval();
     assert_eq!(compile_and_run(&opaque_eval(CHECK_PROGRAM)), CHECK_OUTPUT);
 }
 
@@ -172,6 +183,7 @@ try { mb_check_encoding(null, "bad"); } catch (ValueError) { echo "invalid\n"; }
 /// Verifies native and eval share the same conversion-error count for deprecated null checks.
 #[test]
 fn test_mbstring_check_request_state_shared_with_eval() {
+    let _eval = with_eval();
     let body = "var_dump(mb_check_encoding()); mb_scrub(chr(255));";
     let source = format!("<?php var_dump(mb_check_encoding()); $source = $argc > 0 ? '{body}' : ''; eval($source); var_dump(mb_check_encoding());");
     let out = compile_and_run_capture(&source);

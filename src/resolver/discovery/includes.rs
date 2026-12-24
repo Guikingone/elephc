@@ -34,7 +34,6 @@ use super::super::state::ResolveState;
 /// Inputs:
 /// - `path`: path expression evaluated via `fold_include_path`
 /// - `once`: if true, the file is included at most once per program
-/// - `required`: if true, missing files cause a compile error
 /// - `base_dir`: directory used to resolve relative paths
 /// - `loaded_paths`: canonical paths already included (accumulator)
 /// - `include_chain`: current inclusion stack for circular include detection
@@ -48,7 +47,6 @@ use super::super::state::ResolveState;
 pub(super) fn discover_include(
     path: &Expr,
     once: bool,
-    required: bool,
     span: crate::span::Span,
     base_dir: &Path,
     loaded_paths: &mut HashSet<PathBuf>,
@@ -77,12 +75,7 @@ pub(super) fn discover_include(
     let canonical = crate::source::canonical(&resolved).unwrap_or_else(|_| resolved.clone());
 
     if !resolved.exists() {
-        if required {
-            return Err(CompileError::new(
-                span,
-                &format!("Required file not found: '{}'", path_str),
-            ));
-        }
+        // A missing `require` is a run-time failure (`engine_includes::failed_require`).
         return Ok(());
     }
 

@@ -40,6 +40,7 @@ echo $result["answer"], "\n";
 /// Uses the actual shared V5 runtime in opaque eval, including a reference parameter and an alias.
 #[test]
 fn test_mbstring_parse_str_eval() {
+    let _eval = with_eval();
     let source = r#"<?php
 mb_internal_encoding("UTF-8");
 $source = $argc > 0 ? '

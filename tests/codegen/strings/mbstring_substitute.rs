@@ -66,6 +66,7 @@ fn test_mbstring_substitution_native() {
 /// Verifies opaque eval preserves integer codepoints separately from numeric string modes.
 #[test]
 fn test_mbstring_substitution_eval() {
+    let _eval = with_eval();
     let body = PROGRAM.replace('\\', "\\\\").replace('\'', "\\'");
     assert_eq!(compile_and_run(&format!("<?php $source = $argc > 0 ? '{body}' : ''; eval($source);")), OUTPUT);
 }
@@ -73,6 +74,7 @@ fn test_mbstring_substitution_eval() {
 /// Verifies setters and remembered substitution characters cross the native/eval request boundary.
 #[test]
 fn test_mbstring_substitution_shared_request() {
+    let _eval = with_eval();
     let source = r#"<?php
 mb_substitute_character(33);
 $source = $argc > 0 ? 'echo mb_substitute_character(), ":"; mb_substitute_character("none");' : '';

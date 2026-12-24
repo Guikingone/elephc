@@ -20,6 +20,7 @@ fn program(body: &str) -> String {
 /// Preserves explicit output references while warning and using temporary cells for ordinary array values.
 #[test]
 fn test_mbstring_regex_capture_callback_array_values() {
+    let _eval = with_eval();
     let body = r#"
 $matches = 7;
 $alias =& $matches;
@@ -49,6 +50,7 @@ var_dump($matches);
 /// Matches PHP's different temporary-array lifetimes for direct syntax, dynamic wrappers, and retained arrays.
 #[test]
 fn test_mbstring_regex_capture_callback_array_lifetimes() {
+    let _eval = with_eval();
     let body = r#"
 class CallbackArrayOld {
     public function __destruct() { echo "old\n"; mb_regex_set_options("i"); }
@@ -82,6 +84,7 @@ echo "done\n";
 /// Adapts evaluated callback values from reflection, array_map, and nested callback wrappers.
 #[test]
 fn test_mbstring_regex_capture_callback_value_dispatch() {
+    let _eval = with_eval();
     let body = r#"
 $reflection = new ReflectionFunction("mb_ereg");
 $matches = 7;
@@ -111,6 +114,7 @@ echo $matches[0], "\n";
 /// Preserves operand evaluation, Stringable conversion, destructor order, and scalar scratch lifetimes.
 #[test]
 fn test_mbstring_regex_capture_callback_name_order() {
+    let _eval = with_eval();
     let body = r#"
 class CallbackNamePart {
     public function __construct(public string $label, public bool $fail = false) { echo "new:", $label, "\n"; }
@@ -173,47 +177,55 @@ echo "done";
 /// Releases callback-array snapshots and temporary output references for ordinary values.
 #[test]
 fn test_mbstring_regex_capture_callback_array_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("call_user_func_array($callback, $plain);\n");
 }
 
 /// Releases call-array snapshots without retaining additional pins on the caller's output reference.
 #[test]
 fn test_mbstring_regex_capture_callback_reference_array_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("call_user_func_array($callback, $references);\n");
 }
 
 /// Releases both the dynamic wrapper's argument owners and the inner call-array snapshot.
 #[test]
 fn test_mbstring_regex_capture_callback_dynamic_array_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("$array_invoke($callback, $plain);\n");
 }
 
 /// Releases both layers of copied values through a dynamic call_user_func wrapper.
 #[test]
 fn test_mbstring_regex_capture_callback_dynamic_value_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("$value_invoke($callback, $pattern, $subject, $matches);\n");
 }
 
 /// Releases concatenated callback names and their source operands before dropping argument-array snapshots.
 #[test]
 fn test_mbstring_regex_capture_callback_computed_name_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("call_user_func_array('mb_' . 'ereg', [$pattern, $subject, null]);\n");
 }
 
 /// Releases Stringable callback fragments, converted strings, and copied callback argument arrays.
 #[test]
 fn test_mbstring_regex_capture_callback_stringable_name_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("call_user_func_array(new ComputedCallbackPart(true) . new ComputedCallbackPart(false), $plain);\n");
 }
 
 /// Releases a computed dynamic callee while keeping direct reference arguments bound to caller storage.
 #[test]
 fn test_mbstring_regex_capture_callback_computed_callee_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("('mb_' . 'ereg')($pattern, $subject, $matches);\n");
 }
 
 /// Releases array literals and temporary output references after native parameter validation fails.
 #[test]
 fn test_mbstring_regex_capture_callback_array_error_ownership() {
+    let _eval = with_eval();
     assert_callback_ownership("try { call_user_func_array($callback, [$invalid, $subject, null]); } catch (ValueError $error) {}\n");
 }

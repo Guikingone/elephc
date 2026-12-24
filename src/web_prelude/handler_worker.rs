@@ -25,7 +25,7 @@ use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
 use crate::parser::ast::{BinOp, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    class, e_array, e_binop, e_bool, e_call, e_int, e_method_call, e_new, e_null, e_not, e_static_call,
+    class, e_array, e_binop, e_bool, e_call, e_index, e_int, e_method_call, e_new, e_null, e_not, e_static_call,
     e_str, e_this, e_this_prop, e_var, function, internal_declarations, method, s_array_assign,
     s_assign, s_expr, s_foreach, s_if, s_namespace, s_prop_assign, s_return, s_try, t_array,
     t_bool, t_class, t_nullable,
@@ -85,19 +85,29 @@ pub(crate) fn declarations(env_snapshot: bool, spec: &HandlerSpec) -> Program {
 
 /// `Elephc\Web\HandlerApplication`: serves each request by replaying the retained receiver's method.
 fn application_class(spec: &HandlerSpec) -> Stmt {
+    let env_enabled = crate::superglobals::env_in_variables_order(&crate::codegen_support::ini_overrides());
+    let boot_env = if env_enabled {
+        e_binop(e_var("environment"), BinOp::Add, e_var("_ENV"))
+    } else {
+        e_var("_ENV")
+    };
     class("HandlerApplication")
         .final_()
         .implements("\\Elephc\\Web\\WorkerApplication")
         .private_prop("handler", t_class(&spec.class_fq()), None)
+        .private_prop("serverEnv", t_array(), Some(e_array(vec![])))
         .private_prop("bootServer", t_array(), Some(e_array(vec![])))
         .private_prop("bootEnv", t_array(), Some(e_array(vec![])))
         .method(
-            // The boot-time `$_SERVER` (without HTTP_ keys) and `$_ENV`, which the entry
-            // wrote there during the bootstrap, are kept for every request.
+            // The boot-time `$_SERVER` (without HTTP_ keys) is split into the environment's
+            // entries and the entry's own additions, and `$_ENV` is merged once with the
+            // process environment: every request then shares these arrays copy-on-write.
             method("__construct")
                 .param("handler", t_class(&spec.class_fq()))
                 .body(vec![
                     s_prop_assign(e_this(), "handler", e_var("handler")),
+                    s_assign("environment", e_call("\\getenv", vec![])),
+                    s_assign("serverEnv", e_array(vec![])),
                     s_assign("server", e_array(vec![])),
                     s_foreach(
                         e_var("_SERVER"),
@@ -105,13 +115,21 @@ fn application_class(spec: &HandlerSpec) -> Stmt {
                         "value",
                         vec![s_if(
                             e_not(e_call("\\str_starts_with", vec![e_var("key"), e_str("HTTP_")])),
-                            vec![s_array_assign("server", e_var("key"), e_var("value"))],
+                            vec![s_if(
+                                e_call("isset", vec![e_index(e_var("environment"), e_var("key"))]),
+                                vec![s_array_assign("serverEnv", e_var("key"), e_var("value"))],
+                                vec![],
+                                Some(vec![s_array_assign("server", e_var("key"), e_var("value"))]),
+                            )],
                             vec![],
                             None,
                         )],
                     ),
+                    s_prop_assign(e_this(), "serverEnv", e_var("serverEnv")),
                     s_prop_assign(e_this(), "bootServer", e_var("server")),
-                    s_prop_assign(e_this(), "bootEnv", e_var("_ENV")),
+                    // The request's `$_ENV` is the process environment, with the entry's
+                    // own values only where the environment has no entry of that name.
+                    s_prop_assign(e_this(), "bootEnv", boot_env),
                 ]),
         )
         .method(
@@ -119,9 +137,18 @@ fn application_class(spec: &HandlerSpec) -> Stmt {
                 .param("request", t_class("\\Elephc\\Web\\Request"))
                 .returns(t_class("void"))
                 .body(vec![
-                    // Boot-time values stay visible; request values win (the long-running worker rule).
-                    s_assign("_SERVER", e_binop(e_var("_SERVER"), BinOp::Add, e_this_prop("bootServer"))),
-                    s_assign("_ENV", e_binop(e_var("_ENV"), BinOp::Add, e_this_prop("bootEnv"))),
+                    // php-fpm's order: the environment, the request keys (which win), then
+                    // the boot-time additions.
+                    s_assign(
+                        "_SERVER",
+                        e_binop(
+                            e_call("\\array_replace", vec![e_this_prop("serverEnv"), e_var("_SERVER")]),
+                            BinOp::Add,
+                            e_this_prop("bootServer"),
+                        ),
+                    ),
+                    // Boot-time `$_ENV` is one shared template, not rebuilt per request.
+                    s_assign("_ENV", e_this_prop("bootEnv")),
                     // A handler built from request input is rebuilt for this request (see
                     // `super::handler_sites`); otherwise the retained receiver serves it.
                     s_assign(

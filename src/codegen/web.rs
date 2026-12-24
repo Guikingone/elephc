@@ -1187,6 +1187,7 @@ const REQUEST_SCOPED_RUNTIME_FLAGS: &[&str] = &[
     // (`TZ=UTC`) again; left set, a request's `date_default_timezone_set('Europe/Paris')`
     // carried into every later request, where php starts each one from the ini default.
     "_php_default_tz_len",
+    "_php_default_tz_explicit",
     // serialize()/unserialize() back-reference counters and policy fields.
     "_ser_value_counter",
     "_ser_obj_count",

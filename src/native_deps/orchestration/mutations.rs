@@ -23,33 +23,41 @@ use crate::native_deps::util::atomic_write;
 use super::support::{project_cache, publish_project, required_project, selected_target, success};
 use super::NativeRunOutput;
 
-/// Declares and materializes one exact package before publishing project files.
+/// Declares and materializes exact packages, publishing project files once for all of them.
 pub(super) fn add(
-    package: &str,
-    requested: Option<&str>,
+    packages: &[(String, Option<String>)],
     options: &NativeOptions,
     cwd: &Path,
     downloader: &dyn Downloader,
     recipes: &dyn RecipeRunner,
     toolchains: &dyn ToolchainProvider,
 ) -> Result<NativeRunOutput, NativeError> {
-    let version = catalog::version(package, requested)?;
+    let versions = packages
+        .iter()
+        .map(|(package, requested)| Ok((package.as_str(), catalog::version(package, requested.as_deref())?)))
+        .collect::<Result<Vec<_>, NativeError>>()?;
     let project = required_project(cwd, options.manifest_path.as_deref(), true)?;
     let target = selected_target(options);
+    let selectors = versions
+        .iter()
+        .map(|(package, version)| format!("{package}@{}", version.version))
+        .collect::<Vec<_>>();
     let recovery = format!(
-        "elephc native add {package}@{} --target {}",
-        version.version,
+        "elephc native add {} --target {}",
+        selectors.join(" "),
         target.as_str()
     );
     let cache = project_cache(cwd, &project, &recovery)?;
     let _project_lock = cache.lock(&cache.project_lock_path(&project.manifest), "add")?;
     let mut manifest = if project.manifest.exists() { ManifestDocument::load(&project.manifest)? } else { ManifestDocument::new() };
-    if let Some(existing) = manifest.dependencies().get(package) {
-        if existing != version.version {
-            return Err(NativeError::new(NativeErrorKind::Manifest, format!("native package '{package}' is already declared at {existing}; use elephc native update {package}@{}", version.version)));
+    for (package, version) in &versions {
+        if let Some(existing) = manifest.dependencies().get(*package) {
+            if existing != version.version {
+                return Err(NativeError::new(NativeErrorKind::Manifest, format!("native package '{package}' is already declared at {existing}; use elephc native update {package}@{}", version.version)));
+            }
         }
+        manifest.set_dependency(package, version.version)?;
     }
-    manifest.set_dependency(package, version.version)?;
     // Never require the caller to hand-list a catalog dependency (e.g. `openssl`/`zlib` for
     // `curl`): declare every transitive package directly onto the manifest that gets published.
     declare_transitive_dependencies(&mut manifest).map_err(|error| {
@@ -78,8 +86,8 @@ pub(super) fn add(
     })?;
     publish_project(&project, &manifest, &lock)?;
     Ok(success(format!(
-        "added {package}@{} for {}\nproject: {}\n",
-        version.version,
+        "added {} for {}\nproject: {}\n",
+        selectors.join(", "),
         target.as_str(),
         project.root.display()
     )))

@@ -8,6 +8,7 @@
 //! - Fixtures distinguish PHP's by-value `invoke()` forwarding from by-reference
 //!   `invokeArgs([&$value])` forwarding for eval-declared and generated/AOT callables.
 
+use crate::support::with_eval;
 use crate::support::{compile_and_run, compile_and_run_capture, compile_and_run_with_heap_debug};
 
 /// Verifies ReflectionFunction preserves PHP by-ref semantics for invoke and invokeArgs.
@@ -241,6 +242,7 @@ echo implode("|", array_keys($seen));
 /// has none and drops the receiver as php does. Expected output is `php -n` 8.5's.
 #[test]
 fn test_eval_reflection_function_releases_a_bound_closure_receiver() {
+    let _eval = with_eval();
     let output = compile_and_run_with_heap_debug(
         r##"<?php
 class ReflectedReceiver {

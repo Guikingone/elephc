@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Preserves the complete PHP catalog order, namespaced lookup, callable results, and independent arrays.
 #[test]
 fn test_mbstring_list_encodings_catalog() {
+    let _eval = with_eval();
     let baseline: serde_json::Value = serde_json::from_str(
         include_str!("../../../scripts/mbstring/php_surface.json")).unwrap();
     let names: Vec<_> = baseline["encoding_order"].as_array().unwrap().iter()
@@ -44,6 +45,7 @@ echo (string)$names[0], ":", (string)$copy[0], ":", (string)$fresh[0], ":",
 /// Evaluates excess supplied arguments before returning a catchable zero-arity PHP diagnostic.
 #[test]
 fn test_mbstring_list_encodings_eval_arity() {
+    let _eval = with_eval();
     let body = r#"
 function catalog_argument(): int { echo "argument\n"; return 1; }
 try { mb_list_encodings(catalog_argument()); }
@@ -57,6 +59,7 @@ echo count(mb_list_encodings());
 /// Releases repeated catalog results while reused mutation operands isolate array ownership.
 #[test]
 fn test_mbstring_list_encodings_ownership() {
+    let _eval = with_eval();
     for eval in [false, true] {
         let mut residual = Vec::new();
         for count in [1, 24] {

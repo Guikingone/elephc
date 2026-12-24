@@ -37,3 +37,44 @@ echo memberOnTarget($argc, ['one' => 1], $argc > 0),
         assert!(asm.contains("in_array(): Argument #2 ($haystack) must be of type array"), "{target}");
     }
 }
+
+/// A strict scan of a literal scalar list is comparisons: no array is allocated per call.
+#[test]
+fn literal_strict_membership_builds_no_array() {
+    let source = r#"<?php
+function isContentKey(string $key): bool {
+    return in_array($key, ['CONTENT_TYPE', 'CONTENT_LENGTH', 'CONTENT_MD5'], true);
+}
+echo isContentKey($argv[0]);
+"#;
+    let module = super::lower_source(source);
+    let function = module.functions.iter().find(|f| f.name == "iscontentkey" || f.name == "isContentKey").expect("function");
+    let ops: Vec<_> = function.instructions.iter().map(|inst| inst.op).collect();
+    assert!(!ops.contains(&crate::ir::Op::ArrayNew), "{ops:?}");
+    assert!(!ops.contains(&crate::ir::Op::RuntimeCall), "{ops:?}");
+    assert_eq!(ops.iter().filter(|op| **op == crate::ir::Op::StrictEq).count(), 3, "{ops:?}");
+}
+
+/// A boxed value compared with a string boxes no temporary partner, on every target.
+#[test]
+fn boxed_value_strict_string_comparison_allocates_no_box_on_every_target() {
+    let source = r#"<?php
+function isHost(mixed $key): bool {
+    return $key === 'HTTP_HOST' || 'CONTENT_TYPE' !== $key;
+}
+echo isHost($argv[0]);
+"#;
+    for target in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+        let module = super::lower_source_at_for_target(
+            source, std::path::Path::new("main.php"), std::path::Path::new("."),
+            crate::codegen::platform::Target::parse(target).unwrap(),
+        );
+        let asm = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
+        // Only the body of `isHost`: the injected PHP functions keep their own comparisons.
+        let body = asm.split_once("fn_isHost:").expect(target).1;
+        let body = body.split_once("fn_isHost_epilogue").expect(target).0;
+        assert_eq!(body.matches("__rt_str_eq").count(), 2, "{target}\n{body}");
+        assert_eq!(body.matches("__rt_mixed_unbox_lenient").count(), 2, "{target}\n{body}");
+        assert!(!body.contains("__rt_mixed_strict_eq"), "{target}\n{body}");
+    }
+}

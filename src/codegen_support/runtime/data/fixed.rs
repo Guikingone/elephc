@@ -493,6 +493,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_php_tz_env", 264, target));
     out.push_str(&comm_directive("_php_default_tz_len", 8, target));
     out.push_str(&comm_directive("_php_tz_is_utc", 8, target));
+    out.push_str(&comm_directive("_php_default_tz_explicit", 8, target));
     out.push_str(&comm_directive("_php_tz_save", 264, target));
     out.push_str(&comm_directive("_php_tz_posix", 264, target));
     out.push_str(".globl _php_tz_utc\n");
@@ -1172,6 +1173,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_web_ctx_dirty", 8, target));
     out.push_str(&comm_directive("_web_boot_error_reporting", 8, target));
     out.push_str(&comm_directive("_web_boot_tz_len", 8, target));
+    out.push_str(&comm_directive("_web_boot_tz_explicit", 8, target));
     out.push_str(&comm_directive("_web_boot_error_stack", 8, target));
     out.push_str(&comm_directive("_web_boot_error_value", 8, target));
     out.push_str(&comm_directive("_web_boot_exception_stack", 8, target));
@@ -1468,6 +1470,8 @@ pub(crate) fn emit_runtime_data_fixed(
     // PHP prefixes the report with a newline UNCONDITIONALLY — measured against 8.5 on a script
     // that writes nothing at all before throwing, where the output still begins with "\n".
     out.push_str(".globl _uncaught_exc_prefix\n_uncaught_exc_prefix:\n    .ascii \"\\nFatal error: Uncaught \"\n");
+    out.push_str(".globl _uncaught_parse_prefix\n_uncaught_parse_prefix:\n    .ascii \"\\nParse error: \"\n");
+    out.push_str(".globl _uncaught_compile_prefix\n_uncaught_compile_prefix:\n    .ascii \"\\nFatal error: \"\n");
     out.push_str(".globl _uncaught_exc_sep\n_uncaught_exc_sep:\n    .ascii \": \"\n");
     out.push_str(".globl _uncaught_exc_in\n_uncaught_exc_in:\n    .ascii \" in \"\n");
     out.push_str(".globl _uncaught_exc_colon\n_uncaught_exc_colon:\n    .ascii \":\"\n");

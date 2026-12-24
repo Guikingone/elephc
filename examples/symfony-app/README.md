@@ -74,6 +74,17 @@ Symfony's `ErrorHandler`.
 
 ## 4. Compile it with elephc
 
+### Native packages
+
+The app links managed native packages, and elephc needs them declared by the project itself.
+`SodiumVault`, which the `secrets:*` commands use, needs libsodium. Declare them once, from the
+app directory (the first command creates the manifest `native add` writes into):
+
+```sh
+printf '[native]\nschema = 1\n\n[native.dependencies]\n' > elephc.toml
+for package in pcre2 libmagic libsodium; do elephc native add "$package"; done
+```
+
 ### The preload file
 
 elephc compiles a build without the interpreter: only the code reachable from the entry point, plus what

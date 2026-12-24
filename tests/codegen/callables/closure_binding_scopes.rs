@@ -271,3 +271,27 @@ echo Closure::bind($reader, new RuntimeScopeVault(), $mixed)(), "\n";
     assert_eq!(out.stdout, "open\nother\nopen\nopen\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// `Closure::call()` takes its arguments by value: a by-reference parameter receives a copy and
+/// raises php's "must be passed by reference, value given", leaving the caller's variable alone.
+/// The argument's address used to be passed as the value. Output verified against `php -n`.
+#[test]
+fn test_closure_call_passes_by_reference_parameters_a_copy() {
+    let out = compile_and_run_capture(r#"<?php
+class CallByValueBox { public $base = 10; }
+$fn = function (int &$v, int $d) { $v = $v + $this->base + $d; return $v; };
+$box = new CallByValueBox;
+$s = "2";
+echo $fn->call($box, $s, 3), ":", gettype($s), ":", $s, "\n";
+$arr = ["k" => "4"];
+echo $fn->call($box, $arr["k"], 0), var_export($arr["k"], true), "\n";
+"#);
+    assert!(out.success, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "15:string:2\n14'4'\n");
+    assert_eq!(
+        out.stderr.matches("Argument #1 ($v) must be passed by reference, value given").count(),
+        2,
+        "{}",
+        out.stderr
+    );
+}

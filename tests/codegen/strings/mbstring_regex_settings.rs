@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Covers canonical getters, named calls, aliases, source ordering, and text-setting independence.
 #[test]
 fn test_mbstring_regex_settings_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace RegexSettings;
 echo Mb_ReGeX_EnCoDiNg(), ":", mb_regex_set_options(null), "\n";
@@ -51,6 +52,7 @@ echo mb_regex_set_options(false), ":", mb_regex_set_options(), "\n";
 /// Keeps value and dynamic arity/type errors catchable without replacing the last valid setting.
 #[test]
 fn test_mbstring_regex_settings_runtime_errors() {
+    let _eval = with_eval();
     let body = r#"
 $encoding = $argc > 0 ? "mb_regex_encoding" : "mb_internal_encoding";
 $options = $argc > 0 ? "mb_regex_set_options" : "mb_language";
@@ -86,6 +88,7 @@ echo mb_regex_encoding(), ":", mb_regex_set_options(), "\n";
 /// Observes the same session before, during, and after a runtime-unknown eval invocation.
 #[test]
 fn test_mbstring_regex_settings_share_aot_eval_state() {
+    let _eval = with_eval();
     let source = r#"<?php
 mb_regex_encoding("ASCII");
 mb_regex_set_options("j");

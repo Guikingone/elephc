@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::errors::CompileError;
-use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
+use crate::parser::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 use crate::span::Span;
 
 use super::declarations::strip_discoverable_declarations;
@@ -72,11 +72,9 @@ pub(super) fn resolve_include_stmt(
     let canonical = crate::source::canonical(&resolved).unwrap_or_else(|_| resolved.clone());
 
     if !resolved.exists() {
+        // php fails a missing `require` when the statement runs, never before.
         if required {
-            return Err(CompileError::new(
-                stmt.span,
-                &format!("Required file not found: '{}'", path_str),
-            ));
+            return Ok(Some(failed_require(stmt, &path_str, once)));
         }
         return Ok(None);
     }
@@ -806,4 +804,38 @@ pub(crate) fn inline_eval_fragment(body: Vec<Stmt>, temp: &str, span: Span) -> V
     }
     out.extend(wrapped);
     out
+}
+
+/// The statements a `require` of the missing file `path` runs: php's warning, then the `Error`
+/// it throws, both at the `require` itself.
+fn failed_require(stmt: &Stmt, path: &str, once: bool) -> Vec<Stmt> {
+    use crate::synthetic_class::{e_binop, e_call, e_new_fq, e_str, s_expr, s_throw};
+    let verb = if once { "require_once" } else { "require" };
+    let at = |mut expr: crate::parser::ast::Expr| {
+        expr.span = stmt.span;
+        expr
+    };
+    let warning = at(e_call(
+        "__elephc_builtin_warning",
+        vec![e_str(&format!("{verb}({path}): Failed to open stream: No such file or directory"))],
+    ));
+    let include_path = e_binop(
+        e_binop(
+            e_str(&format!("Failed opening required '{path}' (include_path='")),
+            BinOp::Concat,
+            at(e_call("get_include_path", Vec::new())),
+        ),
+        BinOp::Concat,
+        e_str("')"),
+    );
+    let thrown = at(e_new_fq("\\Error", vec![include_path]));
+    [s_expr(warning), s_throw(thrown)]
+        .into_iter()
+        .map(|mut part| {
+            part.span = stmt.span;
+            part.source_mode = stmt.source_mode;
+            part.strict_types = stmt.strict_types;
+            part
+        })
+        .collect()
 }

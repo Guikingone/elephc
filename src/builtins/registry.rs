@@ -1386,6 +1386,8 @@ mod tests {
             ("strtok", BuiltinArgumentLowering::PreserveNullable),
             ("http_build_query", BuiltinArgumentLowering::PreserveNullable),
             ("version_compare", BuiltinArgumentLowering::PreserveNullable),
+            ("stream_get_contents", BuiltinArgumentLowering::PreserveNullable),
+            ("stream_copy_to_stream", BuiltinArgumentLowering::PreserveNullable),
             ("pcntl_exec", BuiltinArgumentLowering::PcntlPreserveOmitted),
             ("pcntl_signal", BuiltinArgumentLowering::PcntlPreserveOmitted),
             ("pcntl_wait", BuiltinArgumentLowering::PcntlPreserveOmitted),

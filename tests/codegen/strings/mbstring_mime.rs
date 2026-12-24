@@ -12,6 +12,7 @@ use crate::support::*;
 /// Executes mail argument validation through native and opaque eval dispatch.
 #[test]
 fn test_mbstring_send_mail_rejects_nul_subject() {
+    let _eval = with_eval();
     let body = r#"
 try { mb_send_mail("to@example.test", "a\0b", "body"); }
 catch (ValueError $error) { echo $error->getMessage(); }
@@ -37,6 +38,10 @@ catch (Throwable $error) { echo get_class($error), ":", $error->getMessage(), "\
 ValueError:Header name \"Bad Name\" contains invalid characters\n\
 TypeError:Header name cannot be numeric, 42 given\n";
     for eval in [false, true] {
+        if eval {
+            assert_needs_eval_opt_in(&program(body, eval));
+        }
+        let _eval = eval.then(with_eval);
         assert_eq!(compile_and_run(&program(body, eval)), expected, "eval={eval}");
     }
 }
@@ -51,6 +56,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Shares MIME decoding across namespaced, named, first-class callable, and array calls.
 #[test]
 fn test_mbstring_mime_decode_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace MailHeaders;
 mb_internal_encoding("UTF-8");
@@ -70,6 +76,7 @@ echo mb_decode_mimeheader("=?UTF-8?B?QQ?"), "\n";
 /// Uses request encoding after Stringable conversion and ignores replacement/error-counter settings.
 #[test]
 fn test_mbstring_mime_decode_request_state() {
+    let _eval = with_eval();
     let body = r#"
 class HeaderValue {
     public function __toString(): string {
@@ -112,6 +119,7 @@ fn test_mbstring_mime_decode_runtime_errors() {
 /// Opaque eval MIME calls keep the same runtime arity/type and weak scalar checks.
 #[test]
 fn test_mbstring_mime_decode_eval_runtime_errors() {
+    let _eval = with_eval();
     check_mime_decode_runtime_errors(true);
 }
 
@@ -133,12 +141,14 @@ fn test_mbstring_mime_decode_strict_runtime_errors() {
 /// Opaque eval keeps its own weak boundary even when its native caller is strict.
 #[test]
 fn test_mbstring_mime_decode_strict_eval_runtime_errors() {
+    let _eval = with_eval();
     check_mime_decode_strict_runtime_errors(true);
 }
 
 /// Keeps known callable arity failures catchable instead of emitting invalid typed EIR.
 #[test]
 fn test_mbstring_mime_decode_known_callable_arity() {
+    let _eval = with_eval();
     let body = r#"
 function headerArgument(string $value): string { echo $value, ":"; return $value; }
 $decode = "mb_decode_mimeheader";
@@ -177,6 +187,7 @@ const MIME_CALLABLE_OWNERSHIP_CASES: [(&str, &str); 6] = [
 
 /// Releases owners for one callable path at both the one-call and repeated-call counts.
 fn check_mbstring_mime_decode_callable_ownership(eval: bool, case_index: usize) {
+    let _eval = eval.then(with_eval);
     let (case, call) = MIME_CALLABLE_OWNERSHIP_CASES[case_index];
     let mut residual = Vec::new();
     for count in [1, 16] {
@@ -226,6 +237,7 @@ mime_callable_ownership_test!(test_mbstring_mime_decode_callable_ownership_eval_
 /// Destroys temporary arguments in PHP parameter order after success, arity failure, and unpacking.
 #[test]
 fn test_mbstring_mime_decode_argument_destruction_order() {
+    let _eval = with_eval();
     let body = r#"
 class MimeArgumentOwner {
     public string $id;
@@ -252,6 +264,7 @@ echo "\n";
 /// Keeps EIR-owned named containers alive until their single release after descriptor invocation.
 #[test]
 fn test_mbstring_mime_decode_named_container_heap_debug() {
+    let _eval = with_eval();
     let body = r#"
 $decode = $argc > 0 ? "mb_decode_mimeheader" : "mb_strlen";
 echo $decode(string: "=?UTF-8?Q?A?="), "\n";
@@ -271,6 +284,7 @@ fn check_mbstring_mime_decode_call_user_func_argument_failure_ownership(
     case: &str,
     call: &str,
 ) {
+    let _eval = eval.then(with_eval);
     let mut residual = Vec::new();
     for count in [1, 4] {
         let calls = format!("try {{ {call} }} catch (Exception) {{}}").repeat(count);
@@ -334,6 +348,7 @@ mime_argument_failure_ownership_test!(
 /// Encodes the same header through named calls, closures, dynamic callbacks, and positional spreads.
 #[test]
 fn test_mbstring_mime_encode_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace MailHeaders;
 mb_internal_encoding("UTF-8");
@@ -355,6 +370,7 @@ echo mb_encode_mimeheader("café", ...$options), "\n";
 /// Reads language and encoding after Stringable callbacks and uses a fixed replacement policy.
 #[test]
 fn test_mbstring_mime_encode_request_state() {
+    let _eval = with_eval();
     let body = r#"
 class OutgoingHeader {
     public function __toString(): string {
@@ -381,6 +397,7 @@ echo mb_check_encoding() ? "clean\n" : "dirty\n";
 /// Preserves PHP's explicit-null diagnostics, named gaps, charset failures, and runtime arity.
 #[test]
 fn test_mbstring_mime_encode_runtime_errors() {
+    let _eval = with_eval();
     let body = r#"
 $encode = $argc > 0 ? "mb_encode_mimeheader" : "mb_strtoupper";
 try { $encode(); } catch (ArgumentCountError $error) { echo $error->getMessage(), "\n"; }
@@ -413,6 +430,7 @@ try { mb_encode_mimeheader("x", null); } catch (TypeError $error) { echo $error-
 /// Leaves trailing defaults absent when a runtime-selected callback receives named arguments.
 #[test]
 fn test_mbstring_mime_encode_dynamic_named_defaults() {
+    let _eval = with_eval();
     let body = r#"
 $encode = $argc > 0 ? "mb_encode_mimeheader" : "mb_strtoupper";
 echo $encode(string: "café"), "\n";
@@ -458,6 +476,7 @@ fn test_mbstring_mime_encode_named_ownership_native() {
 /// Releases the same named argument objects through opaque eval dispatch.
 #[test]
 fn test_mbstring_mime_encode_named_ownership_eval() {
+    let _eval = with_eval();
     check_mime_named_ownership("$encode(string: new OwnedOutgoingHeader(), charset: new OutgoingCharset());", true);
 }
 
@@ -470,6 +489,7 @@ fn test_mbstring_mime_encode_named_array_ownership_native() {
 /// Releases associative literal keys, values, and results through opaque eval dispatch.
 #[test]
 fn test_mbstring_mime_encode_named_array_ownership_eval() {
+    let _eval = with_eval();
     check_mime_named_ownership("call_user_func_array($encode, [\"string\" => new OwnedOutgoingHeader(), \"charset\" => new OutgoingCharset()]); call_user_func_array($encode, [0 => new OwnedOutgoingHeader(), \"charset\" => new OutgoingCharset()]);", true);
 }
 
@@ -482,6 +502,7 @@ fn test_mbstring_mime_encode_named_error_ownership_native() {
 /// Releases the named argument container after destination validation fails inside eval.
 #[test]
 fn test_mbstring_mime_encode_named_error_ownership_eval() {
+    let _eval = with_eval();
     check_mime_named_ownership("try { $encode(string: new OwnedOutgoingHeader(), charset: \"missing\"); } catch (ValueError) {}", true);
 }
 
@@ -494,5 +515,6 @@ fn test_mbstring_mime_encode_named_array_failure_ownership_native() {
 /// Releases the partial associative literal after a later argument throws inside eval.
 #[test]
 fn test_mbstring_mime_encode_named_array_failure_ownership_eval() {
+    let _eval = with_eval();
     check_mime_named_ownership("try { call_user_func_array($encode, [\"string\" => new OwnedOutgoingHeader(), \"charset\" => failingOutgoingArgument()]); } catch (Exception) {}", true);
 }

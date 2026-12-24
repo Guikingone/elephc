@@ -265,6 +265,21 @@ impl Checker {
                     );
                     return Ok(PhpType::Object(class_name));
                 }
+                let required = crate::types::call_args::required_param_count(&effective_sig);
+                // `new self`/`new static` are lowered elsewhere and keep the diagnostic.
+                if !owner_info.is_internal
+                    && matches!(expr.kind, ExprKind::NewObject { .. })
+                    && self.defer_too_few_arguments(
+                        &format!("{declaring_class}::__construct"),
+                        class_name.as_str(), args,
+                        required,
+                        effective_sig.variadic.is_none() && required == effective_sig.params.len(),
+                        expr.span,
+                        env,
+                    )?
+                {
+                    return Ok(PhpType::Object(class_name));
+                }
                 let normalized_args = self.normalize_named_call_args(
                     &effective_sig,
                     args,
@@ -1324,7 +1339,7 @@ impl Checker {
 
         let function_name = self
             .canonical_function_name_folded(name)
-            .or_else(|| crate::name_resolver::canonical_builtin_function_name(name))
+            .or_else(|| crate::types::checker::builtins::callable_builtin_function_name(name))
             .unwrap_or_else(|| name.trim_start_matches('\\').to_string());
         let target = CallableTarget::Function(Name::from(function_name));
         self.resolve_first_class_callable_sig(&target, span, env)

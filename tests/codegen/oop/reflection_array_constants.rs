@@ -96,7 +96,7 @@ echo count($reflected), ':', bin2hex($reflected[-5]), ':', bin2hex($reflected['�
 /// Scalar default and constant ABI slots carry PHP bytes rather than literal marker text.
 #[test]
 fn test_reflection_constant_bytes_keep_eval_scalar_boundaries() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 class ScalarName {}
 const SCALAR_CLASS_NAME = ScalarName::class;
 const BINARY_TEXT = "\xff\0A";
@@ -128,7 +128,7 @@ echo json_encode(array_keys((new ReflectionProperty('FloatDefaults', 'positive')
 /// Escaped byte strings keep their PHP identity in Reflection, defaults and both inventories.
 #[test]
 fn test_reflection_constant_arrays_preserve_php_string_bytes() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 const BYTE_VALUES = ["\xc3\xa9" => "old", "é" => "\xff\0A", "\xff" => "raw"];
 class ByteConstants { const VALUE = BYTE_VALUES; }
 function withBytes($value = ByteConstants::VALUE) { return $value; }
@@ -166,7 +166,7 @@ echo bin2hex((new ReflectionClass(Name::class))->getName());
 /// Native and opaque eval inventories retain the parser's negative-key constant arrays.
 #[test]
 fn test_mixed_literal_constant_inventory_and_eval_keep_negative_keys() {
-    let out = compile_and_run(r#"<?php
+    let out = compile_and_run_opting_into_eval(r#"<?php
 const X = [-5 => 'a', 'b'];
 const NESTED = ['value' => [-5 => 'a', 'b']];
 echo json_encode(get_defined_constants(true)['user']['X']), '|';

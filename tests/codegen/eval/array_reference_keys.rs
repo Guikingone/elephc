@@ -13,6 +13,7 @@ use super::*;
 /// Array references retain PHP key values while retiring their temporary runtime cells.
 #[test]
 fn test_dynamic_eval_array_reference_keys_are_snapshotted_and_released() {
+    let _eval = with_eval();
     let cases = [
         (r#"$v=[2]; $a=[&$v[0]]; unset($a); echo $v[0];"#, "2"),
         (r#"function offset() { echo "K"; return 0; }
@@ -43,6 +44,7 @@ $v=[10]; update($v[0]); echo $v[0];"#, "30"),
 /// Repeated reference copies keep their source writable without accumulating key leases.
 #[test]
 fn test_dynamic_eval_array_reference_key_copies_remain_bounded() {
+    let _eval = with_eval();
     let fragment = r#"function offset() { echo "K"; return 0; }
 $sum=0;
 for ($i=0; $i<40; $i++) {
@@ -63,6 +65,7 @@ echo "\n",$sum,"\n";"#;
 /// Each fixture disables diagnostics to isolate key conversion from offset warnings.
 #[test]
 fn test_dynamic_eval_resource_array_reference_keys_preserve_integer_ids() {
+    let _eval = with_eval();
     let cases = [
         (r#"error_reporting(0); function show($value){echo $value,"\n";} $h=fopen("php://memory","w+"); $a=[(int)$h=>"ok"]; show($a[$h]); fclose($h); unset($a,$h);"#, "ok\n"),
         (r#"error_reporting(0); function show($value){echo $value,"\n";} $h=fopen("php://memory","w+"); $a=[(int)$h=>["value"=>"nested"]]; show($a[$h]["value"]); fclose($h); unset($a,$h);"#, "nested\n"),

@@ -173,8 +173,18 @@ fn simulate_loop_stmt_constant_paths(stmt: &Stmt, env: ConstantEnv) -> ConstantL
             summary
         }
         _ => {
+            // A `break` or `continue` under a `try`, `switch` or inner loop leaves this loop
+            // from a point the walk below cannot see: every fact the statement can write is
+            // unknown on that path.
+            let nested_exit = crate::termination::stmt_may_leave_current_switch_from_nested(stmt)
+                .then(|| {
+                    let mut unknown = env.clone();
+                    crate::optimize::propagate::invalidation::stmt_invalidation(stmt)
+                        .apply(&mut unknown);
+                    unknown
+                });
             let (stmt, next_env) = propagate_stmt(stmt.clone(), env);
-            match stmt_terminal_effect(&stmt) {
+            let mut summary = match stmt_terminal_effect(&stmt) {
                 TerminalEffect::FallsThrough => ConstantLoopPathSummary {
                     fallthrough_paths: vec![next_env],
                     ..ConstantLoopPathSummary::default()
@@ -189,7 +199,12 @@ fn simulate_loop_stmt_constant_paths(stmt: &Stmt, env: ConstantEnv) -> ConstantL
                         ..ConstantLoopPathSummary::default()
                     }
                 }
+            };
+            if let Some(unknown) = nested_exit {
+                summary.break_paths.push(unknown.clone());
+                summary.continue_paths.push(unknown);
             }
+            summary
         }
     }
 }

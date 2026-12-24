@@ -13,6 +13,7 @@
 //!   container of only the supplied arguments, while a method bridge is called directly with one
 //!   argument per physical parameter, hidden slots included.
 
+use crate::support::with_eval;
 use crate::support::{
     compile_and_run, compile_and_run_capture, compile_and_run_with_heap_debug,
     compile_and_run_with_regex, compile_and_run_with_eval,
@@ -53,6 +54,7 @@ echo $sum, "\n";
 /// Native callable descriptors keep their public signature and owner across opaque eval calls.
 #[test]
 fn test_eval_native_descriptor_callable_preserves_named_refs_defaults_and_variadics() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 function eval_native_descriptor_probe(int &$value, int $delta = 2, string ...$rest): string {
@@ -3367,6 +3369,7 @@ E::run("9");
 /// the strict binding the other builtin calls of such a fragment are missing).
 #[test]
 fn test_eval_forward_static_call_binds_builtin_callbacks_coercively_in_strict_fragments() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class A {
@@ -3481,6 +3484,7 @@ g(1, 2);
 /// (`php -n` prints `a|TE`).
 #[test]
 fn test_by_reference_interface_guard_rejects_an_eval_object_missing_the_interface() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 interface C { public function label(): string; }

@@ -181,7 +181,7 @@ pub(super) fn guard_ord_empty_string(
             ctx.builder.terminate(Terminator::Br { target: done, args: Vec::new() });
             ctx.builder.position_at_end(done);
             ctx.restore_initialized_slots(initialized);
-            crate::ir_lower::ownership::release_if_owned(ctx, value, Some(arg.span));
+            release_inspected_string_arg(ctx, value, arg.span);
         }
         _ => {}
     }

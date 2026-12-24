@@ -12,6 +12,7 @@ use crate::support::*;
 /// Intermediate name captures expire after selection and before the outer compound read.
 #[test]
 fn test_eval_intermediate_property_name_expires_before_outer_write_bundle() {
+    let _eval = with_eval();
     let source = r#"<?php
 class IntermediateNameLifetime {
     public function __construct(private object $root, private bool $fail = false) {}

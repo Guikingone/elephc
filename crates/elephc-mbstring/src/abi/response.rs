@@ -32,7 +32,7 @@ pub unsafe extern "C" fn elephc_mbstring_response_header_v1(input: *const u8, le
         if host.version != 1 || host.size as usize != std::mem::size_of::<MbIniHostV1>() { return Err(1); }
         let diagnostic = host.diagnostic.ok_or(1)?;
         let line = if length == 0 { &[] } else { unsafe { std::slice::from_raw_parts(input, length as usize) } };
-        let result = REQUEST.with(|state| state.borrow_mut().response.header(line));
+        let result = REQUEST.with(|state| state.borrow_part_mut().response.header(line));
         match result {
             Ok(Some(bytes)) => Ok(Outcome { bytes, ..Outcome::empty(RESULT_STRING) }),
             Ok(None) => Ok(Outcome::boolean(false)),
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn elephc_mbstring_response_header_v1(input: *const u8, le
 pub unsafe extern "C" fn elephc_mbstring_response_origin_v1(file: *const u8, length: u64, line: u64) {
     if length > isize::MAX as u64 || (length != 0 && file.is_null()) { return; }
     let file = if length == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(file, length as usize) } };
-    let _ = catch_unwind(AssertUnwindSafe(|| REQUEST.with(|state| state.borrow_mut().response.note_origin(file, line))));
+    let _ = catch_unwind(AssertUnwindSafe(|| REQUEST.with(|state| state.borrow_part_mut().response.note_origin(file, line))));
 }
 
 /// Publishes request MIME/default metadata together with the caller's live output-handler flag.
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn elephc_mbstring_response_info_v1(context: *mut c_void, 
 #[no_mangle]
 pub extern "C" fn elephc_mbstring_response_commit_v1(length: u64) -> i32 {
     catch_unwind(AssertUnwindSafe(|| REQUEST.with(|state| {
-        state.borrow_mut().response.commit(length);
+        state.borrow_part_mut().response.commit(length);
         0
     }))).unwrap_or(1)
 }

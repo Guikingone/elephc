@@ -31,6 +31,7 @@ fn user_asm(source: &str) -> String {
 /// while the same program with a runtime-sourced eval carries it.
 #[test]
 fn test_literal_eval_leaves_unnamed_builtin_surfaces_out_of_the_binary() {
+    let _eval = with_eval();
     let literal = user_asm(
         "<?php eval('class LiteralCatalogPlain { public int $n = 2; } echo (new LiteralCatalogPlain())->n;');",
     );

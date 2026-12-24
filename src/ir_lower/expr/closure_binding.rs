@@ -71,10 +71,11 @@ pub(super) fn lower_closure_bind_method(
     );
     let result = if method == "call" {
         let call_args = &args[args.len().min(1)..];
-        let mut bound = root_descriptor_callback(ctx, bound, PhpType::Mixed, expr.span);
-        let arg_container =
-            lower_untyped_descriptor_invoker_arg_container_for_callable(ctx, &mut bound, call_args, expr.span);
-        emit_callable_descriptor_invoke(ctx, bound, arg_container, false, expr.span)
+        let bound = root_descriptor_callback(ctx, bound, PhpType::Mixed, expr.span);
+        // `call(object $newThis, mixed ...$args)` takes its arguments by value: a by-reference
+        // parameter gets a copy and raises php's "must be passed by reference, value given".
+        let arg_container = lower_untyped_descriptor_invoker_arg_container(ctx, call_args, expr.span);
+        emit_callable_descriptor_invoke(ctx, bound, arg_container, true, expr.span)
     } else {
         bound
     };

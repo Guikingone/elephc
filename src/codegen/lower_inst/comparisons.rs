@@ -113,6 +113,17 @@ pub(super) fn lower_strict_eq(
             return store_if_result(ctx, inst);
         }
     }
+    // A boxed value against a string compares its runtime tag, then the bytes. Boxing the
+    // string partner for `__rt_mixed_strict_eq` would allocate a temporary cell each time.
+    for (mixed, mixed_ty, string, string_ty) in [(lhs, &lhs_ty, rhs, &rhs_ty), (rhs, &rhs_ty, lhs, &lhs_ty)] {
+        if *mixed_ty == PhpType::Mixed
+            && *string_ty == PhpType::Str
+            && !crate::types::is_nullable_pointer_type(&ctx.raw_value_php_type(mixed)?)
+        {
+            emit_mixed_string_identity(ctx, mixed, string, is_equal)?;
+            return store_if_result(ctx, inst);
+        }
+    }
     let lhs_nullable_pointer = crate::types::is_nullable_pointer_type(&ctx.raw_value_php_type(lhs)?);
     let rhs_nullable_pointer = crate::types::is_nullable_pointer_type(&ctx.raw_value_php_type(rhs)?);
     let other_ty = if lhs_nullable_pointer { &rhs_ty } else { &lhs_ty };
@@ -400,6 +411,54 @@ fn emit_mixed_null_identity(ctx: &mut FunctionContext<'_>, value: ValueId, is_eq
             ctx.emitter.instruction("movzx eax, al");                           // widen the identity flag to a PHP bool word
         }
     }
+    Ok(())
+}
+
+/// Answers `$mixed === $string` (or `!==`): the box must unwrap to tag 1 and hold the same bytes,
+/// which is when `__rt_mixed_strict_eq` would match a boxed string partner. Both are borrowed.
+fn emit_mixed_string_identity(
+    ctx: &mut FunctionContext<'_>,
+    mixed: ValueId,
+    string: ValueId,
+    is_equal: bool,
+) -> Result<()> {
+    let miss = ctx.next_label("mixed_string_identity_miss");
+    let done = ctx.next_label("mixed_string_identity_done");
+    ctx.load_value_to_result(mixed)?;
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox_lenient");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("cmp x0, #1");                              // runtime tag 1 means the boxed value is a string
+            ctx.emitter.instruction(&format!("b.ne {miss}"));                   // any other tag is never identical to a string
+            abi::emit_push_reg(ctx.emitter, "x1");
+            abi::emit_push_reg(ctx.emitter, "x2");
+            ctx.load_string_value_to_regs(string, "x3", "x4")?;
+            abi::emit_pop_reg(ctx.emitter, "x2");
+            abi::emit_pop_reg(ctx.emitter, "x1");
+            abi::emit_call_label(ctx.emitter, "__rt_str_eq");
+            if !is_equal {
+                ctx.emitter.instruction("eor x0, x0, #1");                      // invert string identity for !==
+            }
+            abi::emit_jump(ctx.emitter, &done);
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("cmp rax, 1");                              // runtime tag 1 means the boxed value is a string
+            ctx.emitter.instruction(&format!("jne {miss}"));                    // any other tag is never identical to a string
+            abi::emit_push_reg(ctx.emitter, "rdi");
+            abi::emit_push_reg(ctx.emitter, "rdx");
+            ctx.load_string_value_to_regs(string, "rdx", "rcx")?;
+            abi::emit_pop_reg(ctx.emitter, "rsi");
+            abi::emit_pop_reg(ctx.emitter, "rdi");
+            abi::emit_call_label(ctx.emitter, "__rt_str_eq");
+            if !is_equal {
+                ctx.emitter.instruction("xor rax, 1");                          // invert string identity for !==
+            }
+            abi::emit_jump(ctx.emitter, &done);
+        }
+    }
+    ctx.emitter.label(&miss);
+    emit_bool_literal(ctx, !is_equal);
+    ctx.emitter.label(&done);
     Ok(())
 }
 

@@ -204,3 +204,144 @@ var_dump($b);
         "object(stdClass)#1 (1) {\n  [\"p\"]=>\n  &NULL\n}\narray(2) {\n  [0]=>\n  &int(1)\n  [1]=>\n  int(2)\n}\nobject(B)#2 (1) {\n  [\"q\"]=>\n  &int(7)\n}\n"
     );
 }
+
+/// A builtin string argument read from a `mixed` global stays in the global: the argument check
+/// releases only what it was handed, never the storage it read.
+#[test]
+fn test_string_builtins_do_not_free_the_mixed_global_they_read() {
+    let out = compile_and_run(r#"<?php
+$p = str_repeat("abcdefgh", 4);
+if ($argc > 100) { $p = 1; }
+function show(): void { global $p; echo bin2hex($p), "|", strlen($p), "|", $p, "\n"; }
+show();
+show();
+echo bin2hex($p), "|", bin2hex($p), "\n";
+"#);
+    let text = "abcdefgh".repeat(4);
+    let hex = "6162636465666768".repeat(4);
+    let line = format!("{hex}|32|{text}\n");
+    assert_eq!(out, format!("{line}{line}{hex}|{hex}\n"));
+}
+
+/// Verifies a declared scalar variadic converts each collected argument as a scalar parameter
+/// does: a numeric string bound to `int ...$items` used to be stored as its pointer, and a
+/// non-numeric one must raise `TypeError`.
+#[test]
+fn test_scalar_variadics_coerce_each_argument() {
+    let out = compile_and_run(
+        r#"<?php
+function v(int ...$items) { return $items[0] + $items[1]; }
+function f(float ...$items) { return $items[0] + 1; }
+function s(string ...$items) { return $items[0] . "x"; }
+function b(bool ...$items) { return $items[0] ? "t" : "f"; }
+function mix(array $a) { return v(...$a); }
+$m = json_decode('["7", 8, "abc"]');
+echo v("3", 4), " ", f("3.5"), " ", s(12), " ", b("0"), "\n";
+echo v($m[0], $m[1]), "\n";
+try { v($m[2], 1); } catch (TypeError $e) { echo get_class($e), "\n"; }
+echo mix(["5", "6"]), "\n";
+"#,
+    );
+
+    assert_eq!(out, "7 4.5 12x f\n15\nTypeError\n11\n");
+}
+
+/// A body that includes a file still reads `$GLOBALS['x']` quietly under `isset()`, `empty()`
+/// and `??`: Composer's `autoload.files` closure (`empty($GLOBALS[...][$id])` next to
+/// `require $file`) printed "Undefined global variable $__composer_autoload_files" before every
+/// Symfony console command. A plain read in such a body keeps php's warning.
+#[test]
+fn test_globals_probes_in_an_including_body_do_not_warn() {
+    let (_, out, run_stderr) = compile_cli_files_and_run_with_compile_and_run_stderr(
+        &[
+            (
+                "composer.json",
+                r#"{"autoload":{"files":["lib/a.php","lib/b.php"]}}"#,
+            ),
+            (
+                "vendor/autoload.php",
+                r#"<?php
+require_once __DIR__ . '/composer/autoload_real.php';
+return ComposerAutoloaderInitT::getLoader();
+"#,
+            ),
+            (
+                "vendor/composer/autoload_real.php",
+                r#"<?php
+class ComposerAutoloaderInitT
+{
+    public static function getLoader()
+    {
+        require __DIR__ . '/autoload_static.php';
+        $filesToLoad = \Composer\Autoload\ComposerStaticInitT::$files;
+        $requireFile = \Closure::bind(static function ($fileIdentifier, $file) {
+            if (empty($GLOBALS['__composer_autoload_files'][$fileIdentifier])) {
+                $GLOBALS['__composer_autoload_files'][$fileIdentifier] = true;
+
+                require $file;
+            }
+        }, null, null);
+        foreach ($filesToLoad as $fileIdentifier => $file) {
+            $requireFile($fileIdentifier, $file);
+        }
+    }
+}
+"#,
+            ),
+            (
+                "vendor/composer/autoload_static.php",
+                r#"<?php
+namespace Composer\Autoload;
+
+class ComposerStaticInitT
+{
+    public static $files = array (
+        'aaa' => __DIR__ . '/../../lib/a.php',
+        'bbb' => __DIR__ . '/../../lib/b.php',
+    );
+}
+"#,
+            ),
+            (
+                "lib/a.php",
+                r#"<?php
+function a_fn() { return 'a'; }
+"#,
+            ),
+            (
+                "lib/b.php",
+                r#"<?php
+function b_fn() { return 'b'; }
+"#,
+            ),
+            (
+                "lib/c.php",
+                r#"<?php
+"#,
+            ),
+            (
+                "main.php",
+                r#"<?php
+require __DIR__ . '/vendor/autoload.php';
+function probes(): void {
+    var_dump(isset($GLOBALS['late']['k']), empty($GLOBALS['late']), $GLOBALS['late']['k'] ?? 'd');
+    require __DIR__ . '/lib/c.php';
+}
+function plain(): void {
+    var_dump($GLOBALS['late']);
+    require __DIR__ . '/lib/c.php';
+}
+probes();
+plain();
+$late = 1;
+echo a_fn(), b_fn(), "\n";
+var_dump(count($GLOBALS['__composer_autoload_files']));
+"#,
+            ),
+        ],
+        "main.php",
+    );
+    assert_eq!(out, "bool(false)\nbool(true)\nstring(1) \"d\"\nNULL\nab\nint(2)\n");
+    assert!(!run_stderr.contains("$__composer_autoload_files"), "{run_stderr}");
+    assert_eq!(run_stderr.matches("Undefined global variable $late").count(), 1, "{run_stderr}");
+}

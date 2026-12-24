@@ -46,8 +46,6 @@ fn test_members_nothing_declares_raise_phps_error_when_their_line_runs() {
         "Clause.php was handed to the autoloader:\n{stderr}"
     );
     for expected in [
-        "the call to `->walkWhenClauseExpression()` is resolved by name when it runs",
-        "the call to `?->walkWhenClauseExpression()` is resolved by name when it runs",
         "php's Error `Call to undefined method Walker::nothing()` is thrown when it runs",
         "php's Error `Access to undeclared static property Walker::$count` is thrown when it runs",
     ] {
@@ -56,9 +54,11 @@ fn test_members_nothing_declares_raise_phps_error_when_their_line_runs() {
             "missing note `{expected}` in:\n{stderr}"
         );
     }
+    // The checker compiles the two undefined method calls as php's run-time `Error` itself, so
+    // nothing is demoted for them and they have no note.
     assert_eq!(
         stderr.matches("note: autoload: ").count(),
-        4,
+        2,
         "one note per demoted construct (the undefined constants need none: they are run-time lookups):\n{stderr}"
     );
 }
@@ -150,10 +150,10 @@ fn test_a_property_read_in_a_used_trait_is_demoted() {
     assert!(!stderr.contains("is not compiled"), "{stderr}");
 }
 
-/// The member is resolved against the RUN-TIME object: a subclass the compiler never saw (here
-/// declared by `eval()`, so only the interpreter has it) that declares the method or property
-/// is dispatched to, exactly as php does, while the base class still gets php's Error. This is
-/// what rules out compiling the call as an unconditional `throw`.
+/// The member is resolved against the RUN-TIME object: a subclass declaring the method or
+/// property (here declared by a literal `eval()`, which the build compiles) is dispatched to,
+/// exactly as php does, while the base class still gets php's Error. This is what rules out
+/// compiling the call as an unconditional `throw`.
 #[test]
 fn test_a_runtime_subclass_declaring_the_member_is_dispatched_to() {
     let main = format!(
@@ -170,9 +170,30 @@ fn test_a_runtime_subclass_declaring_the_member_is_dispatched_to() {
         "late-walked\nstring(4) \"late\"\nError: Call to undefined method Walker::walkWhenClauseExpression()\ndone\n"
     );
     assert!(!stderr.contains("is not compiled"), "{stderr}");
-    // One note, for the by-name property read: the undefined method call is compiled as php's
-    // run-time `Error` by the checker itself (dispatching to the run-time subclass all the same).
-    assert_eq!(stderr.matches("note: autoload: ").count(), 1, "{stderr}");
+    // No note: the undefined method call is compiled as php's run-time `Error` by the checker
+    // itself, and the property read is one a compiled subclass declares. Neither is demoted.
+    assert_eq!(stderr.matches("note: autoload: ").count(), 0, "{stderr}");
+}
+
+/// The same dispatch against a subclass the compiler really never saw: the `eval()` string is
+/// computed, so only the interpreter (asked for here) declares `LateWalker`, when it runs.
+#[test]
+fn test_a_subclass_only_the_interpreter_declares_is_dispatched_to() {
+    let _eval = with_eval();
+    let main = format!(
+        "{AUTOLOADER}$body = \"class LateWalker extends Walker {{ public \\$extra = \\\"late\\\"; public function walkWhenClauseExpression(Clause \\$c): string {{ return \\\"late-walked\\\"; }} }}\";\neval($argc > 5 ? \"\" : $body);\n$clause = new Clause();\n$late = 'Late' . ($argc > 5 ? '' : 'Walker');\necho $clause->dispatch(new $late()), \"\\n\";\nvar_dump($clause->readMissing(new $late()));\ntry {{ echo $clause->dispatch(new Walker()), \"\\n\"; }} catch (\\Error $e) {{ echo get_class($e), \": \", $e->getMessage(), \"\\n\"; }}\necho \"done\\n\";\n"
+    );
+    let walker = "<?php\nclass Walker {\n    public int $v = 3;\n}\n";
+    let clause = "<?php\nclass Clause {\n    public function dispatch(Walker $w): string { return $w->walkWhenClauseExpression($this); }\n    public function readMissing(Walker $w): mixed { return $w->extra; }\n}\n";
+    let (stderr, out) = compile_cli_files_and_run_with_compile_stderr(
+        &[("main.php", &main), ("src/Walker.php", walker), ("src/Clause.php", clause)],
+        "main.php",
+    );
+    assert_eq!(
+        out,
+        "late-walked\nstring(4) \"late\"\nError: Call to undefined method Walker::walkWhenClauseExpression()\ndone\n"
+    );
+    assert!(!stderr.contains("is not compiled"), "{stderr}");
 }
 
 /// A property read through a union of classes where one member lacks it (Doctrine's
@@ -641,4 +662,28 @@ class Pass {
     );
     assert_eq!(out, "x:A,y:A\n");
     assert!(!stderr.contains("is not compiled"), "Pass.php was handed to the autoloader:\n{stderr}");
+}
+
+/// A constructor or function call with too few arguments is php's `ArgumentCountError` when it
+/// runs, not a refused build: Symfony's generated JsonStreamer readers write `new LikeOutput()`
+/// for a class requiring arguments, in a file the application never calls. php evaluates the
+/// arguments first. Value-checked against `php -n`.
+#[test]
+fn test_too_few_constructor_and_function_arguments_throw_when_their_line_runs() {
+    let main = format!(
+        "{AUTOLOADER}function say(string $s): string {{ echo $s; return $s; }}\nfunction two(string $a, string $b): string {{ return $a . $b; }}\n$reader = require __DIR__ . '/reader.php';\necho $reader(false), \"\\n\";\ntry {{ $reader(true); }} catch (\\ArgumentCountError $e) {{ echo get_class($e), \": \", $e->getMessage(), \"\\n\"; }}\ntry {{ new Out(say('arg,')); }} catch (\\ArgumentCountError $e) {{ echo $e->getMessage(), \"\\n\"; }}\ntry {{ two(say('fn,')); }} catch (\\ArgumentCountError $e) {{ echo $e->getMessage(), \"\\n\"; }}\n"
+    );
+    let out_class = "<?php\nfinal class Out { public function __construct(public int $id, public string $name) {} }\n";
+    let reader = "<?php\nreturn static function (bool $decode): string {\n    if ($decode) {\n        return (new Out())->name;\n    }\n    return 'encode';\n};\n";
+    let out = compile_cli_files_and_run(
+        &[("main.php", &main), ("src/Out.php", out_class), ("reader.php", reader)],
+        "main.php",
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "encode", "{out}");
+    assert!(lines[1].starts_with("ArgumentCountError: Too few arguments to function Out::__construct(), 0 passed in "), "{out}");
+    assert!(lines[1].ends_with("reader.php on line 4 and exactly 2 expected"), "{out}");
+    assert!(lines[2].starts_with("arg,Too few arguments to function Out::__construct(), 1 passed in "), "{out}");
+    assert!(lines[3].starts_with("fn,Too few arguments to function two(), 1 passed in "), "{out}");
+    assert!(lines[3].ends_with("and exactly 2 expected"), "{out}");
 }

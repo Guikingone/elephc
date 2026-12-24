@@ -18,6 +18,9 @@ const USE_AFTER_FREE_FATAL: &str = "Fatal error: use of buffer after buffer_free
 /// fatal instead of reading the released allocation.
 #[test]
 fn test_eval_buffer_stale_alias_len_is_fatal() {
+    // The fragment uses `buffer_new()` without a declared element type, which only the
+    // interpreter can run: compiled code needs `buffer<T>`, with or without `eval`.
+    let _eval = with_eval();
     let err = compile_and_run_expect_failure(
         r#"<?php
 eval('$buf = buffer_new(4);
@@ -38,6 +41,9 @@ echo "unreachable";');
 /// `buffer_ptr()` of the alias aborts instead of reaching the new payload.
 #[test]
 fn test_eval_buffer_stale_alias_stays_dead_after_reuse() {
+    // The fragment uses `buffer_new()` without a declared element type, which only the
+    // interpreter can run: compiled code needs `buffer<T>`, with or without `eval`.
+    let _eval = with_eval();
     let err = compile_and_run_expect_failure(
         r#"<?php
 eval('$first = buffer_new(2);
@@ -59,6 +65,9 @@ echo "unreachable";');
 /// buffers' frees and slot reuse leave a live eval buffer's length and payload intact.
 #[test]
 fn test_eval_buffer_double_free_of_local_is_noop_and_live_buffers_survive() {
+    // The fragment uses `buffer_new()` without a declared element type, which only the
+    // interpreter can run: compiled code needs `buffer<T>`, with or without `eval`.
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 echo eval('$keep = buffer_new(3);

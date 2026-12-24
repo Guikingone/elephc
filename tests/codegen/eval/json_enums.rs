@@ -13,6 +13,7 @@ use super::*;
 /// Both native and eval-declared enum cases follow scalar and JsonSerializable rules in eval.
 #[test]
 fn test_dynamic_eval_json_enum_serialization() {
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 enum NativeJsonInt: int { case N = 7; }
 enum NativeJsonString: string { case Hi = "hi"; }
@@ -78,12 +79,14 @@ eval($code);
 /// Real bridge reads expose native enum self-return properties in PHP name/value order.
 #[test]
 fn test_dynamic_eval_json_enum_serializer_self_returns() {
+    let _eval = with_eval();
     assert_native_enum_self_return_output();
 }
 
 /// Unoptimized EIR preserves the same enum property reads and owned-value cleanup.
 #[test]
 fn test_dynamic_eval_json_enum_serializer_self_returns_without_ir_opt() {
+    let _eval = with_eval();
     without_ir_opt(assert_native_enum_self_return_output);
 }
 
@@ -161,12 +164,14 @@ echo "done";
 /// Runtime eval recovers from enum serializer depth errors with all JSON flag combinations.
 #[test]
 fn test_dynamic_eval_json_enum_depth_recovery() {
+    let _eval = with_eval();
     assert_enum_json_depth_recovery();
 }
 
 /// Optimizer-disabled builds preserve the same PHP results and balanced heap ownership.
 #[test]
 fn test_dynamic_eval_json_enum_depth_recovery_without_ir_opt() {
+    let _eval = with_eval();
     without_ir_opt(assert_enum_json_depth_recovery);
 }
 
@@ -243,12 +248,14 @@ eval($code);"#;
 /// Invalid keys retain callback order and pending errors remain visible after user exceptions.
 #[test]
 fn test_dynamic_eval_json_enum_callback_error_state() {
+    let _eval = with_eval();
     assert_enum_json_callback_error_state();
 }
 
 /// Unoptimized EIR preserves the same callback order, error state and exception recovery.
 #[test]
 fn test_dynamic_eval_json_enum_callback_error_state_without_ir_opt() {
+    let _eval = with_eval();
     without_ir_opt(assert_enum_json_callback_error_state);
 }
 
@@ -286,11 +293,13 @@ eval($code);
 /// Dynamic eval encodes deeply nested arrays and objects without native stack recursion.
 #[test]
 fn test_dynamic_eval_json_deep_containers_keep_native_stack_bounded() {
+    let _eval = with_eval();
     assert_deep_dynamic_eval_json_stack_safety();
 }
 
 /// Optimizer-disabled builds use the same stack-safe JSON traversal.
 #[test]
 fn test_dynamic_eval_json_deep_containers_keep_native_stack_bounded_without_ir_opt() {
+    let _eval = with_eval();
     without_ir_opt(assert_deep_dynamic_eval_json_stack_safety);
 }

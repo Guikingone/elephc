@@ -8,6 +8,7 @@
 //! - Fixtures compile PHP to native code, enter the eval bridge, and execute
 //!   closure callable paths through elephc-magician.
 
+use crate::support::with_eval;
 use crate::support::{
     compile_and_run, compile_and_run_capture, compile_and_run_files, compile_and_run_with_heap_debug,
 };
@@ -1744,6 +1745,7 @@ echo $r->f("/x"), "\n";
 /// Oracle: `php 8.5.10`.
 #[test]
 fn test_compiled_reflection_of_a_closure_another_context_created() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class Box {

@@ -20,6 +20,7 @@ fn program(source: &str, eval: bool) -> String {
 /// Matches PHP for signed limits, captures, encoded fields, Stringable effects, and shared cache invalidation.
 #[test]
 fn test_mbstring_regex_split_public_calls() {
+    let _eval = with_eval();
     let source = include_str!("fixtures/mbstring_split_public.php");
     for eval in [false, true] {
         assert_eq!(compile_and_run(&program(source, eval)), include_str!("fixtures/mbstring_split_public.out"), "eval={eval}");
@@ -29,6 +30,7 @@ fn test_mbstring_regex_split_public_calls() {
 /// Preserves diagnostic order and catchable dynamic signature errors before or after subject validation.
 #[test]
 fn test_mbstring_regex_split_runtime_errors() {
+    let _eval = with_eval();
     let source = include_str!("fixtures/mbstring_split_errors.php");
     for eval in [false, true] {
         let output = compile_and_run_capture(&program(source, eval));
@@ -45,6 +47,7 @@ fn test_mbstring_regex_split_runtime_errors() {
 /// Exposes the pinned version through static aliases and opaque eval without requiring a regex call.
 #[test]
 fn test_mbstring_regex_version_constant() {
+    let _eval = with_eval();
     let source = r#"<?php
 declare(strict_types=1);
 namespace RegexVersion;
@@ -59,6 +62,7 @@ eval($code);
 /// Reassigns guarded array-or-false results in loops, branches, and after an early-return guard.
 #[test]
 fn test_mbstring_regex_reassign_guarded_union() {
+    let _eval = with_eval();
     let source = r#"<?php
 mb_ereg_search_init("aab", "a");
 $result = mb_ereg_search_regs();
@@ -90,6 +94,7 @@ guarded_fields(mb_split(",", "c,d"));
 /// Keeps field-array copies independent of later splits and mutation under heap debugging.
 #[test]
 fn test_mbstring_regex_split_array_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 for ($i = 0; $i < 32; $i++) {
     $fields = mb_split(",", "a,b,,c,");

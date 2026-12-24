@@ -42,6 +42,7 @@ const OPAQUE_EVAL: &str = "$code = $argc > 5 ? 'echo 1;' : 'echo 2;';\neval($cod
 /// Six methods with one signature add at most one invoker, and every invoker is defined once.
 #[test]
 fn test_eval_invokers_are_shared_between_callees_of_one_shape() {
+    let _eval = with_eval();
     let base = user_asm(&format!("<?php\nclass SharedShape {{}}\n{OPAQUE_EVAL}"));
     let methods = (0..6)
         .map(|index| format!("    public function m{index}(int $value): int {{ return $value + {index}; }}\n"))
@@ -63,6 +64,7 @@ fn test_eval_invokers_are_shared_between_callees_of_one_shape() {
 /// Methods sharing one invoker still reach their own bodies when eval calls them.
 #[test]
 fn test_eval_calls_through_a_shared_invoker_reach_each_callee() {
+    let _eval = with_eval();
     let output = compile_and_run(r#"<?php
 class SharedShapeRun {
     public function first(int $a): int { return $a + 1; }

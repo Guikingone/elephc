@@ -109,7 +109,9 @@ fn accepts_int(ty: &PhpType) -> bool {
 /// Returns true when a type is statically compatible with an `int|null` parameter.
 fn accepts_int_or_null(ty: &PhpType) -> bool {
     match ty {
-        PhpType::Int | PhpType::Void => true,
+        // A boxed value (`min(65536, $length)` over a `?int`) is converted at the call, where
+        // runtime null means no limit.
+        PhpType::Int | PhpType::Void | PhpType::Mixed => true,
         PhpType::Union(members) => members.iter().all(accepts_int_or_null),
         _ => false,
     }

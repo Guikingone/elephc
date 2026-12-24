@@ -20,6 +20,7 @@ fn program(body: &str, eval: bool) -> String {
 /// Preserves false/null distinctions and input-list independence across every callable entry form.
 #[test]
 fn test_mbstring_http_input_public_calls() {
+    let _eval = with_eval();
     let body = r#"
 namespace RequestEncodings;
 echo json_encode([Mb_HtTp_InPuT(), mb_http_input(null), mb_http_input("g"), mb_http_input("P"),
@@ -49,6 +50,7 @@ echo json_encode(mb_http_input(new HttpInputSelector())), ":", mb_internal_encod
 /// Keeps invalid selectors catchable and nullable input free of deprecated-null diagnostics.
 #[test]
 fn test_mbstring_http_input_runtime_errors() {
+    let _eval = with_eval();
     let body = r#"
 $read = $argc > 0 ? "mb_http_input" : "mb_get_info";
 try { $read("G", "P"); } catch (ArgumentCountError $e) { echo $e->getMessage(), "\n"; }

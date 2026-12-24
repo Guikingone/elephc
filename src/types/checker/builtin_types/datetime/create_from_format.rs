@@ -374,9 +374,9 @@ if ($hasU) {
     $ts = __elephc_mktime_raw($H, $mi, $se, $mo, $da, $Y);
 } else {
     $saved = date_default_timezone_get();
-    date_default_timezone_set($__tzdisplay);
+    __elephc_date_default_timezone_set($__tzdisplay);
     $ts = __elephc_mktime_raw($H, $mi, $se, $mo, $da, $Y);
-    date_default_timezone_set($saved);
+    __elephc_date_default_timezone_set($saved);
 }
 // TZ cross-validation: when any of O/P/Z/T/e was parsed, re-render the same specifier
 // in the same zone the wall-clock was interpreted in, and compare. A mismatch (e.g.
@@ -384,7 +384,7 @@ if ($hasU) {
 if ($parsedO !== "" || $parsedP !== "" || $parsedZ !== "" || $parsedT !== "" || $parsedE !== "") {
     $__saved = date_default_timezone_get();
     if ($timezone !== null) {
-        date_default_timezone_set($__tzdisplay);
+        __elephc_date_default_timezone_set($__tzdisplay);
     }
     $__ok = true;
     if ($__ok && $parsedO !== "" && date("O", $ts) !== $parsedO) { $__ok = false; }
@@ -392,7 +392,7 @@ if ($parsedO !== "" || $parsedP !== "" || $parsedZ !== "" || $parsedT !== "" || 
     if ($__ok && $parsedZ !== "" && date("Z", $ts) !== $parsedZ) { $__ok = false; }
     if ($__ok && $parsedT !== "" && date("T", $ts) !== $parsedT) { $__ok = false; }
     if ($__ok && $parsedE !== "" && date("e", $ts) !== $parsedE) { $__ok = false; }
-    date_default_timezone_set($__saved);
+    __elephc_date_default_timezone_set($__saved);
     if (!$__ok) { return false; }
 }
 $o = new static();

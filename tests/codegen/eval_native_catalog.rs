@@ -46,6 +46,7 @@ fn check_catalog_bundle(cases: &[BundleCase<'_>], check_heap: bool) {
 /// keep PHP's process lifetime. Every case leaves the heap clean.
 #[test]
 fn test_eval_native_catalog_activations_bundle() {
+    let _eval = with_eval();
     check_catalog_bundle(
         &[
             BundleCase {
@@ -122,6 +123,7 @@ catalogAlias($code);
 /// scope tests and catalog unit tests cover ownership without freezing cells.
 #[test]
 fn test_eval_native_catalog_defaults_and_reflection() {
+    let _eval = with_eval();
     check_catalog_bundle(
         &[BundleCase {
             name: "defaults_and_reflection",

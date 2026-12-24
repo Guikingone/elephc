@@ -258,6 +258,161 @@ eval($code);
     assert!(err.contains("interpreter"), "{err}");
 }
 
+/// A literal `eval()` standing inside a larger expression compiles ahead of time, and runs where
+/// php runs it: after the operands before it, never hoisted out of an operand that might not be evaluated. A
+/// concatenation of literals is a literal source, and a `yield` inside a function the fragment
+/// declares does not keep the fragment on the interpreter (`php -n`).
+#[test]
+fn test_literal_eval_compiles_in_expression_position() {
+    let out = compile_and_run(
+        r#"<?php
+function show($v): string { return "[$v]"; }
+function side(string $s): string { echo "<$s>"; return $s; }
+echo "a" . eval('return 1;') . "b\n";
+echo show(eval('return "arg";')), "\n";
+echo side("first") . eval('echo "in"; return "r";'), "\n";
+echo show(eval('return ' . '"joined";')), "\n";
+echo eval('function inner_gen() { yield 1; yield 2; } $s = 0; foreach (inner_gen() as $v) { $s += $v; } return $s;'), "\n";
+if (eval('return 2;') > 1 && true) { echo "cond\n"; }
+foreach (eval('return [3, 4];') as $n) { echo $n; }
+echo "\n";
+"#,
+    );
+    assert_eq!(out, "a1b\n[arg]\n<first>infirstr\n[joined]\n3\ncond\n34\n");
+}
+
+/// An eval in a method call's arguments runs after php read the receiver: reassigning the
+/// variable inside it does not change the object called, and a receiver that is no object throws
+/// before the eval runs. Arguments of a function, static method or `new` the file declares compile
+/// too. The expected output is `php -n`'s.
+#[test]
+fn test_literal_eval_in_call_arguments_keeps_the_callee_php_resolved() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public function __construct(public string $n) {} public function m($x) { return $this->n . $x; }
+    public static function s($x) { return "s" . $x; } }
+function f($x) { return "f" . $x; }
+$o = new A('first'); $p = new A('second');
+echo $o->m(eval('$o = $p; return "!";')), "\n";
+echo $o->m(eval('return "?";')), "\n";
+function pick(int $k) { if ($k > 5) { return new A('x'); } if ($k > 3) { return false; } return null; }
+foreach ([$argc - 1, $argc + 3] as $k) {
+    $none = pick($k);
+    try { echo $none->m(eval('echo "ran "; return 1;')); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+}
+echo f(eval('return 1;')), A::s(eval('return 2;')), (new A(eval('return "n";')))->n, strlen(eval('return "abc";')), "\n";
+"#,
+    );
+    assert_eq!(out, "first!\nsecond?\nCall to a member function m() on null\nCall to a member function m() on false\nf1s2n3\n");
+}
+
+/// php refuses an unknown function, class or static method before it evaluates the arguments, so
+/// an eval is not moved out of the arguments of a target the file does not show to exist.
+#[test]
+fn test_literal_eval_in_arguments_of_an_unknown_callee_still_needs_the_interpreter() {
+    for call in ["nofunc", "Nope::m", "new Nope"] {
+        let source = format!("<?php\n{call}(eval('echo \"ran\"; return 1;'));\n");
+        let refused = std::panic::catch_unwind(|| compile_and_run(&source));
+        assert!(refused.is_err(), "{call} must not compile without the interpreter");
+    }
+}
+
+/// A literal `eval()` php may skip (`&&`, `||`, `??`, `?:`, a ternary branch) runs only when php
+/// runs it, and one under `@` runs with `error_reporting` masked and restored, after a throw too.
+/// The expected output is `php -n`'s.
+#[test]
+fn test_literal_eval_compiles_in_conditional_and_silenced_positions() {
+    let out = compile_and_run(
+        r#"<?php
+function t(string $s, bool $v): bool { echo "[$s]"; return $v; }
+$a = t("a", false) && eval('echo "no"; return true;');
+$b = t("b", true) && eval('echo "yes"; return true;');
+$c = t("c", true) || eval('echo "no"; return false;');
+$d = t("d", false) || eval('echo "yes"; return 0;');
+var_dump($a, $b, $c, $d);
+$x = null;
+echo $x ?? eval('echo "eval-null "; return "n";'), "\n";
+$y = "set";
+echo $y ?? eval('echo "no"; return "n";'), "\n";
+$arr = [];
+echo $arr["k"] ?? eval('return "miss";'), "\n";
+echo $argc > 0 ? eval('return "then";') : eval('echo "no";'), "\n";
+echo $argc > 9 ? eval('echo "no";') : eval('return "else";'), "\n";
+echo $y ?: eval('echo "no"; return "n";'), " ", 0 ?: eval('return "short";'), "\n";
+if ($argc > 9 && eval('echo "no"; return true;')) { echo "bad"; }
+if ($argc > 0 && eval('return true;')) { echo "good\n"; }
+$n = [];
+@eval('echo $n["nope"]; echo "silenced\n";');
+$r = @eval('echo $undefined; return 5;');
+echo $r, " ", error_reporting(), "\n";
+@eval('echo error_reporting(), "\n";');
+echo (string) @eval('return 1;') . "|" . (1 + ($argc > 0 ? eval('return 2;') : 0)), "\n";
+$z = "p" . (t("e", true) && eval('echo "<in>"; return true;'));
+echo $z, "\n";
+try { @eval('throw new Exception("boom");'); } catch (Exception $e) { echo $e->getMessage(), " ", error_reporting(), "\n"; }
+function f($argc) { return $argc > 0 && eval('return $argc + 1;') ? "in-fn" : "no"; }
+echo f($argc), "\n";
+"#,
+    );
+    assert_eq!(out, "[a][b]yes[c][d]yesbool(false)\nbool(true)\nbool(true)\nbool(false)\neval-null n\nset\nmiss\nthen\nelse\nset short\ngood\nsilenced\n5 30719\n4437\n1|3\n[e]<in>p1\nboom 30719\nin-fn\n");
+}
+
+/// A `require` of a file that does not exist compiles; php's warning and catchable `Error` come
+/// when it runs, and a `require` that never runs never fails (`php -n`).
+#[test]
+fn test_missing_literal_require_fails_when_it_runs() {
+    let out = compile_and_run_capture_raw(
+        r#"<?php
+function h($n, $m) { echo "handler:$n:$m\n"; return false; }
+set_error_handler("h");
+if ($argc > 9) { require "never.php"; }
+echo "a\n";
+try { require "nope.php"; } catch (Error $e) { echo get_class($e), ":", $e->getMessage(), ":", $e->getLine(), "\n"; }
+try { $v = require_once "nope2.php"; } catch (Error $e) { echo $e->getMessage(), "\n"; }
+$x = false && require "nope3.php";
+echo "ok\n";
+require "nope4.php";
+echo "unreached";
+"#,
+    );
+    assert!(!out.success, "{}", out.stdout);
+    for part in [
+        "a\nhandler:2:require(nope.php): Failed to open stream: No such file or directory\n",
+        "Error:Failed opening required 'nope.php' (include_path=",
+        "Failed opening required 'nope2.php'",
+        "ok\n",
+        "Fatal error: Uncaught Error: Failed opening required 'nope4.php'",
+    ] {
+        assert!(out.stdout.contains(part), "missing {part:?} in {}", out.stdout);
+    }
+    assert!(!out.stdout.contains("nope3") && !out.stdout.contains("never.php") && !out.stdout.contains("unreached"), "{}", out.stdout);
+}
+
+/// A literal fragment that declares a function or a builtin class a second time compiles, and the
+/// eval ends the program with php's fatal (`php -n`) after what came before it has printed.
+#[test]
+fn test_literal_eval_redeclaration_is_fatal_when_it_runs() {
+    for (source, message) in [
+        (
+            "<?php\nfunction twice(): int { return 1; }\necho \"a\\n\";\neval('function twice(): int { return 2; }');\necho \"no\";\n",
+            "Fatal error: Cannot redeclare function twice() (previously declared in ",
+        ),
+        (
+            "<?php\nclass Twin {}\necho \"a\\n\";\neval('class Twin {}');\necho \"no\";\n",
+            "Fatal error: Cannot redeclare class Twin (previously declared in ",
+        ),
+        (
+            "<?php\n\necho \"a\\n\";\neval('class SplStack {}');\necho \"no\";\n",
+            "Fatal error: Cannot redeclare class SplStack",
+        ),
+    ] {
+        let out = compile_and_run_capture_raw(source);
+        assert!(!out.success, "{}", out.stdout);
+        assert!(out.stdout.starts_with("a\n") && out.stdout.contains(message), "{} {}", out.stdout, out.stderr);
+        assert!(!out.stdout.ends_with("no"), "{}", out.stdout);
+    }
+}
+
 /// A literal `eval()` that fails when it runs throws at the eval, with php's class and message
 /// (`php -n`: `ParseError: syntax error, unexpected token ";"`), after the code before it has printed; the rest of the program compiles.
 #[test]
@@ -275,6 +430,58 @@ echo "after\n";
 "#,
     );
     assert_eq!(out, "before\nParseError: syntax error, unexpected token \";\"\nafter\n");
+}
+
+/// A throwable raised by a literal fragment names the fragment as its file and counts its line
+/// inside the fragment, and so does the ParseError of a fragment that does not parse (`php -n`).
+#[test]
+fn test_literal_eval_throwables_name_the_fragment_and_its_line() {
+    let out = compile_and_run(
+        r#"<?php
+function where(Throwable $e): string {
+    return basename($e->getFile()) . ":" . $e->getLine() . "|" . $e->getMessage();
+}
+try {
+    eval("\n\nthrow new RuntimeException('boom');");
+} catch (RuntimeException $e) {
+    echo where($e), "\n";
+}
+try {
+    eval("\$a = 1;\nfoo bar;\n");
+} catch (ParseError $e) {
+    echo where($e), "\n";
+}
+try {
+    eval(123);
+} catch (ParseError $e) {
+    echo where($e), "\n";
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "test.php(6) : eval()'d code:3|boom\n\
+         test.php(11) : eval()'d code:2|syntax error, unexpected identifier \"bar\"\n\
+         test.php(16) : eval()'d code:1|syntax error, unexpected end of file\n"
+    );
+}
+
+/// An uncaught `ParseError` or `CompileError` is reported as the compile diagnostic it stands for,
+/// without "Uncaught" or a trace, while a subclass keeps the ordinary report (`php -n`).
+#[test]
+fn test_uncaught_parse_and_compile_errors_are_reported_as_php_does() {
+    for (class, prefix) in [("ParseError", "Parse error"), ("CompileError", "Fatal error")] {
+        let out = compile_and_run_capture_raw(&format!(
+            "<?php\necho \"a\\n\";\nthrow new {class}(\"boom\");\n"
+        ));
+        assert!(!out.success);
+        assert!(
+            out.stdout.starts_with(&format!("a\n\n{prefix}: boom in ")) && out.stdout.ends_with("test.php on line 3\n"),
+            "{}",
+            out.stdout
+        );
+        assert!(!out.stdout.contains("Uncaught"), "{}", out.stdout);
+    }
 }
 
 /// A literal `eval()` that fails when it runs throws at the eval, with php's class and message

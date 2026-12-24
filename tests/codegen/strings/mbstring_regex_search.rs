@@ -20,6 +20,7 @@ fn program(source: &str, eval: bool) -> String {
 /// Matches PHP for byte positions, exact capture keys, nullable options, callable forms, and empty groups.
 #[test]
 fn test_mbstring_regex_search_public_calls() {
+    let _eval = with_eval();
     let source = include_str!("fixtures/mbstring_progressive_public.php");
     let expected = include_str!("fixtures/mbstring_progressive_public.out");
     for eval in [false, true] { assert_eq!(compile_and_run(&program(source, eval)), expected, "eval={eval}"); }
@@ -28,6 +29,7 @@ fn test_mbstring_regex_search_public_calls() {
 /// Preserves partial state updates, chained option errors, malformed patterns, and dynamic argument checks.
 #[test]
 fn test_mbstring_regex_search_runtime_errors() {
+    let _eval = with_eval();
     let source = include_str!("fixtures/mbstring_progressive_errors.php");
     let expected = include_str!("fixtures/mbstring_progressive_errors.out");
     for eval in [false, true] {
@@ -41,6 +43,7 @@ fn test_mbstring_regex_search_runtime_errors() {
 /// Alternates native and opaque eval searches over one retained subject, position, and capture set.
 #[test]
 fn test_mbstring_regex_search_shares_aot_eval_state() {
+    let _eval = with_eval();
     assert_eq!(compile_and_run(include_str!("fixtures/mbstring_progressive_cross_eval.php")),
         include_str!("fixtures/mbstring_progressive_cross_eval.out"));
 }
@@ -48,6 +51,7 @@ fn test_mbstring_regex_search_shares_aot_eval_state() {
 /// Keeps copied register arrays independent of later cache replacement and copy-on-write mutation.
 #[test]
 fn test_mbstring_regex_search_capture_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 for ($i = 0; $i < 32; $i++) {
     mb_ereg_search_init("ab", "(?<word>a(b)?)(?<empty>)");
@@ -73,6 +77,7 @@ for ($i = 0; $i < 32; $i++) {
 /// Returns boxed null and keeps a previous error alive after the caught chain root is released.
 #[test]
 fn test_mbstring_regex_search_exception_ownership() {
+    let _eval = with_eval();
     let source = r#"<?php
 try { mb_regex_set_options("Q"); }
 catch (ValueError $error) { var_dump($error->getPrevious()); }

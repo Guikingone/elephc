@@ -8,6 +8,7 @@
 //! - Source comes from argv to force runtime eval rather than literal AOT lowering.
 //! - Each fragment checks full stdout, successful exit and a clean final heap.
 
+use crate::support::with_eval;
 use crate::support::compile_and_run_with_heap_debug_per_argv;
 
 /// Compiles one opaque eval harness and runs each ownership scenario independently.
@@ -25,6 +26,7 @@ fn assert_receiver_cases(cases: &[(&str, &str)]) {
 /// Positional, named, argument-array and variable callbacks release every receiver read.
 #[test]
 fn test_eval_array_callback_receiver_routes() {
+    let _eval = with_eval();
     assert_receiver_cases(&[
         (r#"class C { public function f($b="b", $a="a") { return $a.$b; } public function __destruct() { echo "drop\n"; } } $c = new C(); for($i=0;$i<10;$i++){call_user_func([$c,"f"], "B", "A");} unset($c); echo "DONE\n";"#, "drop\nDONE\n"),
         (r#"class C { public function f($b="b", $a="a") { return $a.$b; } public function __destruct() { echo "drop\n"; } } $c = new C(); for($i=0;$i<10;$i++){call_user_func(a:"A", callback:[$c,"f"], b:"B");} unset($c); echo "DONE\n";"#, "drop\nDONE\n"),
@@ -36,6 +38,7 @@ fn test_eval_array_callback_receiver_routes() {
 /// Validation, argument binding and throwing bodies balance their receiver leases.
 #[test]
 fn test_eval_array_callback_receiver_errors() {
+    let _eval = with_eval();
     assert_receiver_cases(&[
         (r#"class C { private function hidden() {} public function __destruct(){echo "drop\n";} } $c=new C(); for($i=0;$i<3;$i++){try{call_user_func([$c,"hidden"]);}catch(TypeError $e){echo "caught\n";}unset($e);} unset($c); echo "DONE\n";"#, "caught\ncaught\ncaught\ndrop\nDONE\n"),
         (r#"class C { public function f($x) {} public function __destruct(){echo "drop\n";} } $c=new C(); for($i=0;$i<3;$i++){try{call_user_func([$c,"missing"]);}catch(TypeError $e){echo "caught\n";}unset($e);} unset($c); echo "DONE\n";"#, "caught\ncaught\ncaught\ndrop\nDONE\n"),
@@ -47,6 +50,7 @@ fn test_eval_array_callback_receiver_errors() {
 /// References, return aliases and deleting arguments keep the receiver alive until the correct point.
 #[test]
 fn test_eval_array_callback_receiver_lifetimes() {
+    let _eval = with_eval();
     assert_receiver_cases(&[
         (r#"class C { public function bump(&$n){$n++;} public function __destruct(){echo "drop\n";} } $c=new C(); $n=1; for($i=0;$i<10;$i++){call_user_func_array([$c,"bump"],["n"=>&$n]);} echo $n,"\n";unset($c);echo "DONE\n";"#, "11\ndrop\nDONE\n"),
         (r#"class C { public function f(){global $cb;$cb=null;echo "body\n";return $this;} public function __destruct(){echo "drop\n";} } $c=new C();$cb=[$c,"f"];unset($c);$result=$cb();echo "returned\n";unset($result);echo "DONE\n";"#, "body\nreturned\ndrop\nDONE\n"),
