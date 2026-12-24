@@ -3877,3 +3877,80 @@ sess_xregenfalseaaaaaaaaaaaaaaa = n|i:2;
 sess_xregentrueaaaaaaaaaaaaaaaa = n|i:1;
 sess_xresetaaaaaaaaaaaaaaaaaaaa = reset|b:1;"#);
 }
+
+/// Verifies the files handler follows the id it holds, not the file behind it: a record
+/// unlinked during the request stays gone after the write, one recreated by another writer
+/// keeps its content, a second `read()` of an unlinked record still answers, and the same
+/// id under another save path is another record. Creating the file again would bring a
+/// destroyed login session back. Expected bodies are what `php -n -S` prints.
+#[test]
+fn session_held_record_is_followed_by_id_and_save_path() {
+    let dir = make_test_dir("sess_unlinked");
+    for store in ["a", "b"] {
+        std::fs::create_dir_all(dir.join("store").join(store)).unwrap();
+    }
+    let src = r#"<?php
+class Wrap extends SessionHandler {
+    public function read(string $id): string|false {
+        global $base;
+        $data = parent::read($id);
+        $case = $_GET['case'];
+        if ($case === 'reread') { unlink("$base/a/sess_$id"); $data = parent::read($id); echo 'reread ', var_export($data, true), "\n"; }
+        if ($case === 'path') { parent::open("$base/b", 'PHPSESSID'); $data = parent::read($id); echo 'other path ', var_export($data, true), "\n"; }
+        return $data;
+    }
+}
+ob_start();
+$base = __DIR__ . '/' . $_GET['store'];
+$case = $_GET['case'];
+$id = str_pad($case, 26, 'a');
+$file = "$base/a/sess_$id";
+file_put_contents($file, 'n|i:1;');
+if ($case === 'path') { file_put_contents("$base/b/sess_$id", 'n|i:40;'); }
+session_save_path("$base/a");
+if ($case === 'reread' || $case === 'path') { session_set_save_handler(new Wrap(), true); }
+session_id($id);
+session_start();
+echo "had ", json_encode($_SESSION), "\n";
+$_SESSION['n']++;
+if ($case === 'unlinked' || $case === 'replaced') { unlink($file); }
+if ($case === 'replaced') { file_put_contents($file, 'theirs|i:9;'); }
+session_write_close();
+clearstatcache();
+foreach (['a', 'b'] as $dir) {
+    $f = "$base/$dir/sess_$id";
+    echo $dir, ' ', is_file($f) ? file_get_contents($f) : 'absent', "\n";
+}
+ob_end_flush();
+"#;
+    let bin = compile_web(&dir, src, "app");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let mut child = spawn_server(&bin, &addr, "1");
+    let cases: &[(&str, &str)] = &[
+        ("unlinked", r#"had {"n":1}
+a absent
+b absent"#),
+        ("replaced", r#"had {"n":1}
+a theirs|i:9;
+b absent"#),
+        ("reread", r#"reread 'n|i:1;'
+had {"n":1}
+a absent
+b absent"#),
+        ("path", r#"other path 'n|i:40;'
+had {"n":40}
+a n|i:1;
+b n|i:41;"#),
+    ];
+    let responses: Vec<String> = cases
+        .iter()
+        .map(|(case, _)| http_get(&addr, &format!("/?store=store&case={case}")))
+        .collect();
+    let _ = child.kill();
+    let _ = child.wait();
+    for ((case, expected), response) in cases.iter().zip(&responses) {
+        let body = response.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+        assert_eq!(body.trim_end(), *expected, "{case}");
+    }
+}
