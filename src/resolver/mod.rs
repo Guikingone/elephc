@@ -25,6 +25,7 @@ mod exprs;
 mod files;
 mod function_variants;
 mod include_path;
+mod included_scope;
 mod scoped_expression_include;
 pub(crate) mod path_eval;
 mod state;

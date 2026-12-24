@@ -168,10 +168,10 @@ fn hoist_leading_value_include(stmt: &Stmt) -> Option<Vec<Stmt>> {
 
 /// A fresh temporary for `hoist_leading_value_include`.
 fn next_hoist_temporary() -> String {
-    format!(
+    crate::names::generated_local_name(&format!(
         "__elephc_inc_hoist_{}",
         HOISTED_INCLUDE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    )
+    ))
 }
 
 /// Rewrites the statement `require COND ? 'a.php' : 'b.php';` into
@@ -799,6 +799,7 @@ fn resolve_methods(
     methods
         .iter()
         .map(|method| {
+            let state = &ResolveState { this_bindable: !method.is_static, ..state.clone() };
             let body = resolve_isolated(
                 method.body.clone(),
                 base_dir,

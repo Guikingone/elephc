@@ -1,122 +1,92 @@
 //! Purpose:
-//! Compiles a literal-path include left inside a larger expression (a call argument, an array
-//! element, a ternary arm, ...) whose file no include unit can answer: the file becomes the body
-//! of a closure called on the spot, so it runs where php runs it and shares the caller's scope.
+//! Compiles an `include`/`require` written inside an expression into the file's body, run in
+//! the caller's own frame where the expression is evaluated, for a build without the
+//! interpreter when the file is not one an include unit can answer.
 //!
 //! Called from:
 //! - `super::exprs::resolve_expr()` for `ExprKind::IncludeValue`.
 //!
 //! Key details:
-//! - `(function () use (&$a, &$b) { return require X; })()`: the variables the file (and the
-//!   literal includes it makes) mentions are captured by reference, so reads and writes reach
-//!   the caller; `$this`, `self` and `static` bind as in the caller. The closure's own `return
-//!   require X;` is expanded like any other, `_once` rules and declarations included.
-//! - Only a build without the interpreter needs it: elsewhere the interpreter runs the file.
-//! - Without it the include was a run-time call that found no unit, and the binary answered
-//!   "Failed to open stream" for a file that exists.
+//! - The node becomes an assignment whose prelude is the statement form's expansion
+//!   (`expand_value_include`), so it runs only when the expression is evaluated (short circuits,
+//!   ternary arms, `??`, loop conditions) and after the operands to its left.
+//! - The body shares the caller's variables, `$this`, `func_get_args()` and warnings exactly as
+//!   `$x = require X;` does.
+//! - The include-once facts of the expansion are a copy: the expression may not run, and the
+//!   runtime guard and mark decide what a later `include_once` sees.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::errors::CompileError;
 use crate::fast_hash::FastSet as HashSet;
-use crate::parser::ast::visit::{walk_nodes, Node};
-use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
+use crate::parser::ast::{Expr, ExprKind, StmtKind};
 use crate::span::Span;
 
+use super::discovery::FunctionVariantRegistry;
+use super::engine_includes::{expand_value_include, IncludeValueCapture};
 use super::files::resolve_path;
 use super::include_path::{fold_include_path, stays_runtime_include};
 use super::state::ResolveState;
 
-/// Variables php provides in every scope, and `$this`, which a closure binds by itself.
-const AUTOMATIC: &[&str] = &[
-    "GLOBALS", "_SERVER", "_GET", "_POST", "_FILES", "_COOKIE", "_SESSION", "_REQUEST", "_ENV",
-    "this",
-];
+/// Numbers the hidden temporaries of the expansions.
+static EXPRESSION_INCLUDE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// The closure call that stands for `include path`, or `None` when the include keeps its
-/// ordinary compilation: the interpreter is linked, the path is not static, the file does not
-/// exist, or an include unit can answer it.
-pub(super) fn scoped_include_call(
+/// The expression that stands for `include path`, or `None` when the include keeps its ordinary
+/// compilation: the interpreter is linked, the path is not static, the file does not exist, or
+/// an include unit can answer it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn expand_in_expression(
     path: &Expr,
     once: bool,
     required: bool,
     base_dir: &Path,
+    declared_once: &HashSet<PathBuf>,
+    include_chain: &mut Vec<PathBuf>,
     state: &ResolveState,
+    function_variants: &FunctionVariantRegistry,
     span: Span,
-) -> Option<Expr> {
+) -> Result<Option<Expr>, CompileError> {
     if !crate::no_interpreter::is_enabled() || stays_runtime_include(path, state) {
-        return None;
+        return Ok(None);
     }
-    let file = resolve_path(&fold_include_path(path, state).ok()?, base_dir);
-    let file = crate::source::canonical(&file).ok()?;
+    let Ok(folded) = fold_include_path(path, state) else {
+        return Ok(None);
+    };
+    let Ok(file) = crate::source::canonical(&resolve_path(&folded, base_dir)) else {
+        return Ok(None);
+    };
     if crate::opcache_preload_sources::unit_file_is_eligible(&file, &state.conditional_defines) {
-        return None;
+        return Ok(None);
     }
-    let names = names_of_file(&file, &state.conditional_defines);
-    let captures: Vec<String> = names
-        .into_iter()
-        .filter(|name| !AUTOMATIC.contains(&name.as_str()))
-        .collect();
-    let include = Expr::new(
-        ExprKind::IncludeValue { path: Box::new(path.clone()), once, required },
+    let result = crate::names::generated_local_name(&format!(
+        "__elephc_incx_{}",
+        EXPRESSION_INCLUDE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut prelude = expand_value_include(
         span,
-    );
-    let closure = Expr::new(
-        ExprKind::Closure {
-            params: Vec::new(),
-            param_attributes: Vec::new(),
-            variadic: None,
-            variadic_by_ref: false,
-            variadic_type: None,
-            return_type: None,
-            body: vec![Stmt::new(StmtKind::Return(Some(include)), span)],
-            is_arrow: false,
-            is_static: false,
-            capture_refs: captures.clone(),
-            captures,
-            by_ref_return: false,
+        path,
+        once,
+        required,
+        IncludeValueCapture::Assign(result.clone()),
+        base_dir,
+        &mut declared_once.clone(),
+        include_chain,
+        &mut state.clone(),
+        function_variants,
+    )?;
+    let Some(StmtKind::Assign { value, .. }) = prelude.pop().map(|stmt| stmt.kind) else {
+        return Err(CompileError::new(span, "include expansion lost its value"));
+    };
+    let target = Expr::new(ExprKind::Variable(result), span);
+    Ok(Some(Expr::new(
+        ExprKind::Assignment {
+            target: Box::new(target),
+            value: Box::new(value),
+            result_target: None,
+            prelude,
+            conditional_value_temp: None,
         },
         span,
-    );
-    Some(Expr::new(
-        ExprKind::ExprCall { callee: Box::new(closure), args: Vec::new() },
-        span,
-    ))
-}
-
-/// Every variable `file` mentions, and every one the literal includes it makes mention.
-fn names_of_file(file: &Path, defines: &HashSet<String>) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let mut seen = HashSet::default();
-    let mut pending: Vec<PathBuf> = vec![file.to_path_buf()];
-    while let Some(file) = pending.pop() {
-        if !seen.insert(file.clone()) {
-            continue;
-        }
-        let Some(program) = crate::opcache_preload_sources::parse_physical_file(&file, defines) else {
-            continue;
-        };
-        crate::scoped_include_units::collect_names(&program, &mut names);
-        walk_nodes(&program, &mut |node| {
-            let path = match node {
-                Node::Expr(expr) => match &expr.kind {
-                    ExprKind::IncludeValue { path, .. } => Some(&**path),
-                    _ => None,
-                },
-                Node::Stmt(stmt) => match &stmt.kind {
-                    StmtKind::Include { path, .. } => Some(path),
-                    _ => None,
-                },
-            };
-            if let Some(path) = path {
-                if let Ok(literal) = fold_include_path(path, &ResolveState::default()) {
-                    let base = file.parent().unwrap_or(Path::new("."));
-                    if let Ok(nested) = crate::source::canonical(&resolve_path(&literal, base)) {
-                        pending.push(nested);
-                    }
-                }
-            }
-        });
-    }
-    names
+    )))
 }
