@@ -18,3 +18,10 @@ fn test_number_format_rounds_half_away_from_zero() {
     let out = compile_and_run(include_str!("fixtures/number_format_rounding.php"));
     assert_eq!(out, include_str!("fixtures/number_format_rounding.out"));
 }
+
+/// Separators of any length, empty ones included, are written whole, and nothing else is.
+#[test]
+fn test_number_format_separators_of_any_length() {
+    let out = compile_and_run(include_str!("fixtures/number_format_separators.php"));
+    assert_eq!(out, include_str!("fixtures/number_format_separators.out"));
+}
