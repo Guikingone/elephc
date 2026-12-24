@@ -185,15 +185,14 @@ pub(crate) fn emit_file_from_published_site(
     site: &str,
     word: &str,
 ) {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let keep = format!("L__rt_throwable_file_entry_{id}");
+    // A numeric local label: a counter would name it differently each time the same runtime is
+    // generated in one process, and the runtime cache keys on the assembly text.
     let published = abi::php_site_symbol(&emitter.target);
     abi::emit_load_symbol_to_reg(emitter, site, &published, 0);
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction(&format!("ldr {site}, [{site}]"));              // the site record's file descriptor
-            emitter.instruction(&format!("cbz {site}, {keep}"));                // zero names the entry file
+            emitter.instruction(&format!("cbz {site}, 78f"));                   // zero names the entry file
             emitter.instruction(&format!("ldr {word}, [{site}]"));              // the file path pointer
             abi::emit_store_to_address(emitter, word, object, FILE_OFFSET);
             emitter.instruction(&format!("ldr {word}, [{site}, #8]"));          // the file path length
@@ -202,14 +201,14 @@ pub(crate) fn emit_file_from_published_site(
         Arch::X86_64 => {
             emitter.instruction(&format!("mov {site}, QWORD PTR [{site}]"));    // the site record's file descriptor
             emitter.instruction(&format!("test {site}, {site}"));               // is the raise outside the entry file?
-            emitter.instruction(&format!("jz {keep}"));                         // zero names the entry file
+            emitter.instruction("jz 78f");                                      // zero names the entry file
             emitter.instruction(&format!("push QWORD PTR [{site}]"));           // carry the file path pointer
             emitter.instruction(&format!("pop QWORD PTR [{object} + {FILE_OFFSET}]")); // store the file pointer
             emitter.instruction(&format!("push QWORD PTR [{site} + 8]"));       // carry the file path length
             emitter.instruction(&format!("pop QWORD PTR [{object} + {}]", FILE_OFFSET + 8)); // store the file length
         }
     }
-    emitter.label(&keep);
+    emitter.label("78");
 }
 
 /// The three words a `new $class(...)` site publishes for its shared constructor helper: the
