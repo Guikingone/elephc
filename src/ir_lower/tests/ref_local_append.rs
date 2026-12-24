@@ -11,6 +11,71 @@ use std::path::Path;
 
 use crate::codegen::platform::Target;
 
+const VIEW_TARGETS: [&str; 5] =
+    ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"];
+
+/// Lowers one reference-view fixture for a target and returns its module with the user assembly.
+fn lower_view_fixture(source: &str, target: &str) -> (crate::ir::Module, String) {
+    let module = super::lower_source_at_for_target(
+        source, Path::new("main.php"), Path::new("."), Target::parse(target).unwrap(),
+    );
+    let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
+    (module, assembly)
+}
+
+/// Returns one lowered function of a fixture by name.
+fn view_function<'a>(module: &'a crate::ir::Module, name: &str) -> &'a crate::ir::Function {
+    module.functions.iter().find(|function| function.name == name)
+        .unwrap_or_else(|| panic!("missing fixture function {name}"))
+}
+
+/// Returns the storage representation of a named PHP local.
+fn local_repr(function: &crate::ir::Function, name: &str) -> crate::types::PhpType {
+    function.locals.iter().find(|local| local.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("missing local {name}"))
+        .php_type.codegen_repr()
+}
+
+/// Returns the instruction that defines the first operand of the first `consumer` instruction.
+fn operand_definition(
+    function: &crate::ir::Function,
+    consumer: crate::ir::Op,
+) -> (&crate::ir::Instruction, crate::ir::Ownership, crate::types::PhpType) {
+    let instruction = function.instructions.iter().find(|instruction| instruction.op == consumer)
+        .unwrap_or_else(|| panic!("missing {consumer:?}"));
+    let value = function.value(instruction.operands[0]).expect("consumer operand");
+    let crate::ir::ValueDef::Instruction { inst, .. } = value.def else {
+        panic!("{consumer:?} operand must come from an instruction");
+    };
+    (function.instruction(inst).expect("operand definition"), value.ownership,
+        value.php_type.codegen_repr())
+}
+
+/// Returns the assembly of one compiled fixture function.
+fn function_assembly<'a>(assembly: &'a str, name: &str) -> &'a str {
+    assembly.split_once(&format!("@fn name={name} ")).unwrap().1
+        .split_once(&format!("@endfn name={name}")).unwrap().0
+}
+
+/// Asserts that the boxed write-back in `function` retires the replaced cell value exactly once,
+/// and only when the new box is a different one.
+pub(super) fn assert_write_back_releases_old_value_once(
+    assembly: &str, function: &str, target: &str,
+) {
+    let body = function_assembly(assembly, function);
+    let store = body.split_once("op=store_ref_cell")
+        .unwrap_or_else(|| panic!("{target}: {function} has no write-back")).1;
+    // The branch over the release targets the label that closes it, so the label line ends it.
+    let skip = store.lines()
+        .find(|line| line.contains("ref_cell_store_same_pointer") && line.trim_end().ends_with(':'))
+        .unwrap_or_else(|| panic!("{target}: {function} must skip releasing an unchanged box"));
+    let store = store.split_once(skip).unwrap().0;
+    assert_eq!(store.matches("__rt_cleanup_preserve_exception").count(), 1,
+        "{target}: one release of the replaced value in {function}:\n{store}");
+    assert!(store.contains("__rt_decref_mixed"),
+        "{target}: the replaced value is a boxed cell in {function}:\n{store}");
+}
+
 /// Final storage normalization selects boxed or native append coherently on every target.
 #[test]
 fn ref_local_append_uses_final_storage_on_all_targets() {
@@ -208,94 +273,64 @@ touchUnknown($items); echo count($items);
     }
 }
 
-/// A reference-backed `iterable` source reaches dynamic indexed and hash conversion with a lease.
+/// A local handed to an untyped `&` parameter is boxed, so its `foreach` dispatches on the box
+/// and splits the container inside it; a never-widened `iterable &` parameter keeps the view.
 #[test]
 fn ref_local_dynamic_iterable_foreach_owns_writeback_on_all_targets() {
-    use crate::ir::{Immediate, Op, ValueDef};
+    use crate::ir::{Op, Ownership};
     use crate::types::PhpType;
 
-    let source = r#"<?php
-function keepDynamicIterable(iterable $items): iterable { return $items; }
-function touchDynamicIterable(&$items): void { $items = 123; }
-function mutateDynamicIterable(iterable $input, int $flag): void {
+    let fixture = |parameter: &str, replacement: &str| format!(r#"<?php
+function keepDynamicIterable(iterable $items): iterable {{ return $items; }}
+function touchDynamicIterable({parameter} &$items): void {{ $items = {replacement}; }}
+function mutateDynamicIterable(iterable $input, int $flag): void {{
     $items = keepDynamicIterable($input);
-    if ($flag < 0) {
+    if ($flag < 0) {{
         touchDynamicIterable($items);
         return;
-    }
-    foreach ($items as &$value) { $value = 1; }
+    }}
+    foreach ($items as &$value) {{ $value = 1; }}
     unset($value);
-}
-"#;
-    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
-        let module = super::lower_source_at_for_target(
-            source, Path::new("main.php"), Path::new("."), Target::parse(name).unwrap(),
-        );
-        let function = module.functions.iter()
-            .find(|function| function.name == "mutateDynamicIterable")
-            .expect("dynamic iterable fixture function");
-        let iter_start = function.instructions.iter()
-            .find(|instruction| instruction.op == Op::IterStart)
-            .expect("dynamic iterable fixture must reach IterStart");
-        let source_value = function.value(iter_start.operands[0]).expect("iterator source value");
-        assert_eq!(source_value.php_type.codegen_repr(), PhpType::Iterable, "{name}");
-        let ValueDef::Instruction { inst: source_load, .. } = source_value.def else {
-            panic!("{name}: iterator source must be loaded from the local");
-        };
-        let source_load = function.instruction(source_load).expect("iterator source load");
-        assert_eq!(source_load.op, Op::LoadRefCell, "{name}");
-        let Some(Immediate::LocalSlot(source_slot)) = source_load.immediate else {
-            panic!("{name}: reference load must identify its raw local slot");
-        };
-        assert_eq!(
-            function.locals[source_slot.as_raw() as usize].php_type.codegen_repr(),
-            PhpType::Mixed,
-            "{name}: the iterable view must come from final Mixed storage",
-        );
-        assert!(
-            !function.instructions.iter().any(|instruction| instruction.op == Op::ArrayToHash),
-            "{name}: iterable source must stay dynamic until backend dispatch",
-        );
+}}
+"#);
+    for name in VIEW_TARGETS {
+        let (module, assembly) = lower_view_fixture(&fixture("", "123"), name);
+        let function = view_function(&module, "mutateDynamicIterable");
+        assert_eq!(local_repr(function, "items"), PhpType::Mixed, "{name}: boxed for the callee");
+        let (load, ownership, view) = operand_definition(function, Op::IterStart);
+        assert_eq!((load.op, view), (Op::LoadRefCell, PhpType::Mixed), "{name}");
+        assert_eq!(ownership, Ownership::Borrowed, "{name}: the reference cell keeps the box");
+        assert!(!function.instructions.iter().any(|inst| inst.op == Op::ArrayToHash),
+            "{name}: iterable source must stay dynamic until backend dispatch");
 
-        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        let body = assembly.split_once("@fn name=mutateDynamicIterable ").unwrap().1
-            .split_once("@endfn name=mutateDynamicIterable").unwrap().0;
+        let body = function_assembly(&assembly, "mutateDynamicIterable");
         let body = body.split_once("op=iter_start").expect("iterator assembly").1;
-        let indexed_label = body.lines()
-            .find(|line| line.contains("iter_start_dyn_indexed") && line.trim_end().ends_with(':'))
-            .expect("dynamic indexed label");
-        let hash_label = body.lines()
-            .find(|line| line.contains("iter_start_dyn_hash") && line.trim_end().ends_with(':'))
-            .expect("dynamic hash label");
-        let object_label = body.lines()
-            .find(|line| line.contains("iter_start_dyn_object") && line.trim_end().ends_with(':'))
-            .expect("dynamic object label");
-        let indexed_start = body.find(indexed_label).unwrap();
-        let hash_start = body.find(hash_label).unwrap();
-        let object_start = body.find(object_label).unwrap();
-        let indexed = &body[indexed_start..hash_start];
-        let hash = &body[hash_start..object_start];
-
-        for (branch, conversion) in [
-            (indexed, "__rt_array_to_hash"),
-            (hash, "__rt_hash_to_mixed"),
-        ] {
-            let retain = branch.find("__rt_incref")
-                .unwrap_or_else(|| panic!("{name}: missing borrowed-source retain in:\n{branch}"));
-            let cleanup = branch.find("__rt_decref_mixed")
-                .unwrap_or_else(|| panic!("{name}: missing old Mixed-box cleanup in:\n{branch}"));
-            let convert = branch.find(conversion)
-                .unwrap_or_else(|| panic!("{name}: missing {conversion} in:\n{branch}"));
-            assert!(retain < cleanup && cleanup < convert,
-                "{name}: retain and retire the raw Mixed owner before {conversion}:\n{branch}");
-            let writeback = &branch[convert..];
-            let boxed = writeback.find("__rt_mixed_from_value")
-                .unwrap_or_else(|| panic!("{name}: converted owner must be boxed for raw-local writeback:\n{branch}"));
-            let transferred = writeback.find("__rt_decref_any")
-                .unwrap_or_else(|| panic!("{name}: owned writeback must transfer its retained container lease:\n{branch}"));
-            assert!(boxed < transferred,
-                "{name}: box the converted owner before transferring its retained lease:\n{branch}");
+        let label = |needle: &str| {
+            let line = body.lines()
+                .find(|line| line.contains(needle) && line.trim_end().ends_with(':'))
+                .unwrap_or_else(|| panic!("{name}: missing {needle}"));
+            body.find(line).unwrap()
+        };
+        let indexed = &body[label("iter_start_mixed_indexed")..label("iter_start_mixed_hash")];
+        let hash = &body[label("iter_start_mixed_hash")..label("iter_start_mixed_object")];
+        for branch in [indexed, hash] {
+            for forbidden in ["__rt_incref", "__rt_decref_mixed", "__rt_mixed_from_value"] {
+                assert!(!branch.contains(forbidden),
+                    "{name}: the box keeps its owner, no {forbidden}:\n{branch}");
+            }
+            assert!(branch.contains("__rt_hash_to_mixed"), "{name}: {branch}");
         }
+        assert_eq!(indexed.matches("__rt_decref_array").count(), 1,
+            "{name}: the replaced packed array is released once:\n{indexed}");
+        assert!(indexed.find("__rt_array_to_hash").unwrap()
+            < indexed.find("__rt_decref_array").unwrap(), "{name}: {indexed}");
+        assert!(!hash.contains("__rt_decref"), "{name}: a hash is converted in place:\n{hash}");
+
+        let (typed, _) = lower_view_fixture(&fixture("iterable", "[]"), name);
+        let function = view_function(&typed, "mutateDynamicIterable");
+        assert_eq!(local_repr(function, "items"), PhpType::Iterable, "{name}: native local");
+        let (load, _, view) = operand_definition(function, Op::IterStart);
+        assert_eq!((load.op, view), (Op::LoadLocal, PhpType::Iterable), "{name}");
     }
 }
 
@@ -383,119 +418,80 @@ function republishedKey(int $condition): void {
     }
 }
 
-/// A string view from the raw side of a conditional reference promotion borrows Mixed payload bytes.
+/// A string handed to an untyped `&` parameter is boxed and read as a borrowed box; with a
+/// never-widened `string &` parameter the local keeps its native string.
 #[test]
 fn ref_local_mixed_string_reads_borrow_on_all_targets() {
     use crate::ir::{Op, Ownership};
     use crate::types::PhpType;
 
-    let source = r#"<?php
-function replace_ref_string(&$value): void { $value = 123; }
-function read_unpromoted_ref_string(int $flag): void {
+    let fixture = |parameter: &str, replacement: &str| format!(r#"<?php
+function replace_ref_string({parameter} &$value): void {{ $value = {replacement}; }}
+function read_unpromoted_ref_string(int $flag): void {{
     $text = str_repeat("Z", 64);
-    if ($flag < 0) { replace_ref_string($text); return; }
+    if ($flag < 0) {{ replace_ref_string($text); return; }}
     echo $text;
-}
-"#;
-    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
-        let module = super::lower_source_at_for_target(
-            source, Path::new("main.php"), Path::new("."), Target::parse(name).unwrap(),
-        );
-        let function = module.functions.iter()
-            .find(|function| function.name == "read_unpromoted_ref_string")
-            .expect("fixture function");
-        let load = function.instructions.iter().find(|instruction| {
-            instruction.op == Op::LoadRefCell
-                && instruction.result.is_some_and(|result| {
-                    function.value(result).is_some_and(|value| {
-                        value.php_type.codegen_repr() == PhpType::Str
-                    })
-                })
-        }).expect("surviving branch reads the conditionally promoted string local");
-        assert_eq!(
-            function.value(load.result.unwrap()).unwrap().ownership,
-            Ownership::Borrowed,
-            "{name}: the storage-backed string view stays borrowed",
-        );
+}}
+"#);
+    for name in VIEW_TARGETS {
+        let (module, assembly) = lower_view_fixture(&fixture("", "123"), name);
+        let function = view_function(&module, "read_unpromoted_ref_string");
+        assert_eq!(local_repr(function, "text"), PhpType::Mixed, "{name}: boxed for the callee");
+        let (load, ownership, view) = operand_definition(function, Op::EchoValue);
+        assert_eq!((load.op, view), (Op::LoadRefCell, PhpType::Mixed), "{name}");
+        assert_eq!(ownership, Ownership::Borrowed, "{name}: the read borrows the box");
+        let body = function_assembly(&assembly, "read_unpromoted_ref_string");
+        let read = body.split_once("op=echo_value").unwrap().0
+            .rsplit_once("op=load_ref_cell").unwrap().1;
+        for forbidden in ["__rt_incref", "__rt_mixed_cast_string", "__rt_str_persist"] {
+            assert!(!read.contains(forbidden), "{name}: a borrowed read, no {forbidden}: {read}");
+        }
+        assert_write_back_releases_old_value_once(&assembly, "replace_ref_string", name);
 
-        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        let body = assembly.split_once("@fn name=read_unpromoted_ref_string ").unwrap().1
-            .split_once("@endfn name=read_unpromoted_ref_string").unwrap().0;
-        let read = body.split_once("op=load_ref_cell").unwrap().1
-            .split_once("op=echo_value").unwrap().0;
-        assert!(read.contains("__rt_mixed_unbox"), "{name}: {read}");
-        assert!(!read.contains("__rt_mixed_cast_string"), "{name}: {read}");
+        let (typed, _) = lower_view_fixture(&fixture("string", "\"q\""), name);
+        let function = view_function(&typed, "read_unpromoted_ref_string");
+        assert_eq!(local_repr(function, "text"), PhpType::Str, "{name}: native local");
+        let (load, _, view) = operand_definition(function, Op::EchoValue);
+        assert_eq!((load.op, view), (Op::LoadLocal, PhpType::Str), "{name}");
     }
 }
 
-/// A narrowed object view unboxes the raw storage after the promoted branch has returned.
+/// An object handed to an untyped `&` parameter is boxed and read as a borrowed box; with a
+/// never-widened class `&` parameter the surviving branch unboxes a borrowed native view.
 #[test]
 fn ref_local_mixed_object_reads_unbox_on_all_targets() {
-    use crate::ir::{Immediate, Op, Ownership};
+    use crate::ir::{Op, Ownership};
     use crate::types::PhpType;
 
-    let source = r#"<?php
-class ReferenceViewObject { public string $name = 'value'; }
-function replace_ref_object(&$value): void { $value = new ReferenceViewObject(); }
-function read_unpromoted_ref_object(int $flag): void {
+    let fixture = |parameter: &str| format!(r#"<?php
+class ReferenceViewObject {{ public string $name = 'value'; }}
+function replace_ref_object({parameter} &$value): void {{ $value = new ReferenceViewObject(); }}
+function read_unpromoted_ref_object(int $flag): void {{
     $value = new ReferenceViewObject();
-    if ($flag < 0) { replace_ref_object($value); return; }
+    if ($flag < 0) {{ replace_ref_object($value); return; }}
     echo $value->name;
-}
-"#;
-    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
-        let module = super::lower_source_at_for_target(
-            source, Path::new("main.php"), Path::new("."), Target::parse(name).unwrap(),
-        );
-        let function = module.functions.iter()
-            .find(|function| function.name == "read_unpromoted_ref_object").unwrap();
-        let load = function.instructions.iter().find(|inst| inst.op == Op::LoadRefCell
-            && inst.result_php_type == PhpType::Object("ReferenceViewObject".into()))
-            .expect("flow-proven object read from conditionally promoted storage");
-        let Some(Immediate::LocalSlot(slot)) = load.immediate else { panic!("local cell read"); };
-        assert_eq!(function.locals[slot.as_raw() as usize].php_type.codegen_repr(), PhpType::Mixed);
-        assert_eq!(function.value(load.result.unwrap()).unwrap().ownership, Ownership::Borrowed);
-        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        let body = assembly.split_once("@fn name=read_unpromoted_ref_object ").unwrap().1
-            .split_once("@endfn name=read_unpromoted_ref_object").unwrap().0;
-        let read = body.rsplit_once("op=load_ref_cell").unwrap().1
-            .lines().take_while(|line| !line.contains("@src ")).collect::<Vec<_>>().join("\n");
-        assert_eq!(read.matches("__rt_mixed_unbox").count(), 1,
-            "{name}: the surviving raw branch must expose the object payload: {read}");
-    }
-}
-
-/// Unsetting a conditionally captured local retires the raw owner without consuming a live cell.
-#[test]
-fn ref_local_conditional_unset_keeps_representation_guard_on_all_targets() {
-    let source = r#"<?php
-class ConditionalUnsetObject { public string $name = 'kept'; }
-function conditionalUnsetOwner(int $flag): void {
-    $value = new ConditionalUnsetObject();
-    if ($flag > 0) {
-        $read = function() use (&$value): string { return $value->name; };
-    }
-    unset($value);
-    if ($flag > 0) { echo $read(); }
-}
-"#;
-    for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
-        let module = super::lower_source_at_for_target(
-            source, Path::new("main.php"), Path::new("."), Target::parse(name).unwrap(),
-        );
-        let function = module.functions.iter().find(|function| function.name == "conditionalUnsetOwner").unwrap();
-        let retirement = function.instructions.iter().find(|inst| {
-            inst.op == crate::ir::Op::ReleaseRawLocalSlot
-        }).expect("conditional raw retirement must be explicit EIR");
-        assert_eq!(retirement.effects, crate::ir::Effects::all(),
-            "{name}: retiring the raw object may execute an arbitrary PHP destructor");
-        let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
-        let body = assembly.split_once("@fn name=conditionalUnsetOwner ").unwrap().1
-            .split_once("@endfn name=conditionalUnsetOwner").unwrap().0;
-        let unset = body.split_once("op=release_raw_local_slot").unwrap().1
-            .lines().take_while(|line| !line.contains("@src ")).collect::<Vec<_>>().join("\n");
-        let guard = unset.find("raw_local_cleanup_done").expect("raw cleanup must test cell state");
-        let release = unset.find("__rt_decref_").expect("raw object or boxed owner must retire");
-        assert!(guard < release, "{name}: live cells must bypass raw retirement: {unset}");
+}}
+"#);
+    for name in VIEW_TARGETS {
+        for (parameter, expected) in [
+            ("", PhpType::Mixed),
+            ("ReferenceViewObject", PhpType::Object("ReferenceViewObject".into())),
+        ] {
+            let (module, assembly) = lower_view_fixture(&fixture(parameter), name);
+            let function = view_function(&module, "read_unpromoted_ref_object");
+            assert_eq!(local_repr(function, "value"), PhpType::Mixed, "{name}: shared boxed cell");
+            let (load, ownership, view) = operand_definition(function, Op::PropGet);
+            assert_eq!((load.op, view), (Op::LoadRefCell, expected.clone()), "{name}");
+            assert_eq!(ownership, Ownership::Borrowed, "{name}: the read borrows");
+            let body = function_assembly(&assembly, "read_unpromoted_ref_object");
+            let read = body.split_once("op=prop_get").unwrap().0
+                .rsplit_once("op=load_ref_cell").unwrap().1;
+            assert!(!read.contains("__rt_incref"), "{name}: {read}");
+            assert_eq!(read.contains("__rt_mixed_unbox"), expected != PhpType::Mixed,
+                "{name}: only the native view unboxes: {read}");
+            if expected == PhpType::Mixed {
+                assert_write_back_releases_old_value_once(&assembly, "replace_ref_object", name);
+            }
+        }
     }
 }

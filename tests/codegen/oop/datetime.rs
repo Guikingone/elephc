@@ -4296,3 +4296,26 @@ echo $i->format("U.u"), "\n";
         "@86400.5 1970-01-02 00:00:00.500000 86400\n@1.25 1970-01-01 00:00:01.250000 1\n@-1.5 1969-12-31 23:59:58.500000 -2\n@-0.25 1969-12-31 23:59:59.750000 -1\n@-1 1969-12-31 23:59:59.000000 -1\n@86400.123456 1970-01-02 00:00:00.123456 86400\n@5 1970-01-01 00:00:05.000000 5\n@0.000001 1970-01-01 00:00:00.000001 0\n@-0.000001 1969-12-31 23:59:59.999999 -1\n12.750000\n"
     );
 }
+
+/// Verifies `date_sunrise()`/`date_sunset()` with a null latitude, longitude, zenith or offset,
+/// literal or boxed: the ini defaults and the zone offset apply. Output matches `php -n`.
+#[test]
+fn test_date_sunrise_sunset_null_arguments() {
+    let out = compile_and_run(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED); date_default_timezone_set("UTC");
+function v(int $i): mixed { $a = [null, 31.7667, 35.2333, 90.833, 1.0, "4", 2.0]; return $a[$i]; }
+function t($ts, mixed $a, mixed $b, mixed $c, mixed $d) { echo date_sunrise($ts, 1, $a, $b, $c, $d), " ", date_sunset($ts, 1, $a, $b, $c, $d), "\n"; }
+$n = $argc - 1;
+t(1000000000, v($n+1), v($n+2), v($n+3), v($n+4));
+t(1000000000, v($n+6), v($n+5), v($n+3), v($n));
+t(1000000000, v($n), v($n+5), v($n+3), v($n+4));
+t(1000000000, v($n+6), v($n), v($n), v($n));
+echo date_sunrise(1000000000, 1, null, null, null, null), " ", date_sunrise(1000000000, 1, 31.7667, null), "\n";
+date_default_timezone_set("Asia/Kolkata");
+echo date_sunrise(1000000000), " ", date_sunrise(1000000000, 1, null, null, null, null), " ", date_sunrise(1000000000, 1, null, null, null, 0), " ", date_sunset(1000000000, 1, null, null, null, null), " ", date_sunrise(1000000000, 1, 31.7667, null), "\n";
+t(1000000000, v($n), v($n), v($n), v($n));
+"#,
+    );
+    assert_eq!(out, "04:18 16:54\n05:36 17:46\n06:23 18:59\n03:31 15:41\n03:18 03:18\n08:48 08:48 03:18 21:24 08:48\n08:48 21:24\n");
+}

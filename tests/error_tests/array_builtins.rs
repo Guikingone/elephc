@@ -86,17 +86,12 @@ fn test_error_array_reverse_wrong_args() {
     );
 }
 
-/// Verifies `array_chunk()` still rejects a run-time `preserve_keys` over a non-array source.
-///
-/// Every ARRAY shape now resolves the flag: a dense source emits both arms and branches between
-/// them, and the others answer through `__elephc_array_chunk_gradual_flagged`. A first argument
-/// that is not an array has no arm at all, and reports the flag first because that is the argument
-/// the checker reads first.
+/// Verifies `array_chunk()` rejects a non-array source whatever `preserve_keys` is.
 #[test]
-fn test_error_array_chunk_non_literal_preserve_keys() {
+fn test_error_array_chunk_non_array_receiver_with_run_time_flag() {
     expect_error(
         "<?php $t = $argc > 0; array_chunk('not an array', 1, $t);",
-        "array_chunk() preserve_keys argument must be a literal bool in AOT mode",
+        "array_chunk() first argument must be array",
     );
 }
 
@@ -143,17 +138,11 @@ fn test_error_array_slice_wrong_args() {
     );
 }
 
-/// Verifies `array_slice()` still rejects a non-literal `preserve_keys` flag over a GRADUAL source.
-///
-/// An indexed source now resolves the flag at run time: both arms are emitted and boxed, so the
-/// call answers with their union, exactly as `array_reverse()` does. A gradual source routes its
-/// key-preserving arm through the compatibility prelude rather than a native lowering, so the two
-/// arms are not both available at the branch.
+/// A run-time `preserve_keys` over a gradual source is accepted, as php accepts it.
 #[test]
-fn test_error_array_slice_non_literal_preserve_keys() {
-    expect_error(
+fn test_array_slice_accepts_a_run_time_preserve_keys() {
+    expect_no_error(
         "<?php $t = $argc > 0; $a = json_decode('[1,2]', true); array_slice($a, 0, 1, $t);",
-        "array_slice() preserve_keys argument must be a literal bool in AOT mode",
     );
 }
 

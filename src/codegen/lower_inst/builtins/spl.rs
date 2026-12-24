@@ -2428,7 +2428,14 @@ fn emit_extensions_read(ctx: &mut FunctionContext<'_>) {
 /// (`RETURN_STR_COPY` of the value just stored, never the previous one).
 fn emit_extensions_write(ctx: &mut FunctionContext<'_>, value: crate::ir::ValueId) -> Result<()> {
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    // The global outlives the operand: keep a private copy and release the one it replaces
+    // (`__rt_heap_free_safe` ignores a literal).
     ctx.load_string_value_to_regs(value, ptr_reg, len_reg)?;
+    abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    abi::emit_load_symbol_to_reg(ctx.emitter, abi::int_result_reg(ctx.emitter), EXTS_PTR_SYMBOL, 0);
+    abi::emit_call_label(ctx.emitter, "__rt_heap_free_safe");
+    abi::emit_pop_reg_pair(ctx.emitter, ptr_reg, len_reg);
     abi::emit_store_reg_to_symbol(ctx.emitter, ptr_reg, EXTS_PTR_SYMBOL, 0);
     abi::emit_store_reg_to_symbol(ctx.emitter, len_reg, EXTS_LEN_SYMBOL, 0);
     Ok(())

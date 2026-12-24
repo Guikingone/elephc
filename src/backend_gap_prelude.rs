@@ -176,7 +176,7 @@ function __elephc_autoload_retry(string $class, int $kind): bool {
     // the same file again (a plain `require` in a loader redeclares the class on the second call).
     if (!class_exists($class, false) && !interface_exists($class, false)
         && !trait_exists($class, false) && !enum_exists($class, false)) {
-        __elephc_autoload_call($class);
+        __elephc_autoload_lookup($class);
     }
     if ($kind === 0) {
         return class_exists($class);
@@ -796,6 +796,7 @@ pub fn inject_if_used(
     let usage = crate::ast_usage::collect(&program);
     let mut sources = Vec::new();
     let mut needs_class_guard = false;
+    let mut needs_autoload_lookup = false;
     let inject_randomizer = usage.constructs(RANDOMIZER_CLASS_NAME)
         && !program.iter().any(|stmt| {
             matches!(
@@ -851,6 +852,7 @@ pub fn inject_if_used(
     {
         sources.push(AUTOLOAD_CHAIN_SRC);
         needs_class_guard = true;
+        needs_autoload_lookup = true;
     } else if !crate::no_interpreter::is_enabled() && usage.references("spl_autoload_register") {
         // A build that links the interpreter has no compiled chain: the guard asks the
         // interpreter's queue (`spl_autoload_call`).
@@ -957,10 +959,16 @@ pub fn inject_if_used(
         })
         .collect();
     let needs_standard_gaps = !standard_gaps.is_empty();
-    // And so is `str_replace()`'s by-reference `$count`, which the native helper does not keep.
-    let needs_str_replace_count =
-        usage.references("str_replace") || usage.references("str_ireplace");
+    // `str_replace()`'s by-reference `$count`, which the native helper does not keep.
+    // And so are the `array|string` operands of `str_replace()` and `substr_replace()` whose
+    // shape is only known at run time.
+    let needs_array_string_builtins = usage.references("str_replace")
+        || usage.references("str_ireplace")
+        || usage.references("substr_replace");
     // And so is `implode()` over objects or floats, which the native joiners cannot render.
+    let needs_runtime_values = crate::runtime_value_builtin_prelude::HELPERS
+        .iter()
+        .any(|(_, helper)| usage.references(helper));
     let needs_implode_values = usage.references("implode") || usage.references("join");
     // And so is `array_sum()` / `array_product()` over anything but a list of ints or floats.
     let needs_array_sum_values =
@@ -1015,7 +1023,8 @@ pub fn inject_if_used(
         && !needs_count_recursive
         && !needs_numeric_string_arg
         && !needs_array_fill_keys_mixed
-        && !needs_str_replace_count
+        && !needs_array_string_builtins
+        && !needs_runtime_values
         && !needs_htmlspecialchars
         && !needs_html_entity_decode
         && !needs_strtr_pairs
@@ -1146,8 +1155,14 @@ pub fn inject_if_used(
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
         combined.extend(declarations);
     }
-    if needs_str_replace_count {
-        let declarations = crate::str_replace_count_prelude::declarations();
+    if needs_array_string_builtins {
+        let declarations = crate::array_string_builtin_prelude::declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
+    if needs_runtime_values {
+        let declarations =
+            crate::runtime_value_builtin_prelude::declarations(|helper| usage.references(helper));
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
         combined.extend(declarations);
     }
@@ -1256,6 +1271,11 @@ pub fn inject_if_used(
         inventory.record_program(BACKEND_GAP_GROUP, &parsed);
         combined.extend(parsed);
     }
+    if needs_autoload_lookup {
+        let declarations = autoload_lookup_declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
     if needs_class_guard {
         let declarations = class_guard_declarations();
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
@@ -1271,31 +1291,107 @@ pub fn inject_if_used(
     combined
 }
 
-/// Builds `__elephc_class_guard(string $class): void`, the cold path of
-/// `crate::ir_lower::class_activation_guard`: the use site found the class's declaring file not
-/// yet included, so php runs the autoloaders, and a class they leave undeclared is the
-/// `Class "X" not found` Error. BUILT with synthetic spans (not parsed), so the Error's line is
-/// the user's call site, as with every other injected helper.
-fn class_guard_declarations() -> Program {
+/// The name of the helper [`autoload_lookup_declarations`] builds.
+const AUTOLOAD_LOOKUP_NAME: &str = "__elephc_autoload_lookup";
+
+/// Builds `__elephc_autoload_lookup(string $class): void`, the loaders as a class lookup runs them:
+/// php (`zend_lookup_class_ex`) never autoloads an empty name or one holding a byte no class name
+/// can contain, and hands the loaders the name without its leading separator. Composer's loader
+/// reads `$class[0]`, so an empty name raised `Uninitialized string offset 0` under
+/// `debug:container`. A direct `spl_autoload_call()` is not filtered.
+fn autoload_lookup_declarations() -> Program {
     use crate::synthetic_class::{
-        e_bool, e_call, e_concat_all, e_new_fq, e_not, e_str, e_var, function,
+        e_binop, e_bool, e_call, e_int, e_str, e_var, function, php_semantics_declarations, s_assign,
+        s_expr, s_if, s_return_void,
+    };
+    let invalid: String = (0u8..128)
+        .filter(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'\\'))
+        .map(char::from)
+        .collect();
+    use crate::parser::ast::BinOp;
+    php_semantics_declarations(|| {
+        vec![function(AUTOLOAD_LOOKUP_NAME)
+            .param("class", crate::parser::ast::TypeExpr::Str)
+            .returns(crate::parser::ast::TypeExpr::Void)
+            .body(vec![
+                s_if(e_binop(e_var("class"), BinOp::StrictEq, e_str("")), vec![s_return_void()], vec![], None),
+                s_if(
+                    e_binop(
+                        e_call("strncmp", vec![e_var("class"), e_str("\\"), e_int(1)]),
+                        BinOp::StrictEq,
+                        e_int(0),
+                    ),
+                    vec![s_assign(
+                        "class",
+                        e_call("substr", vec![e_var("class"), e_int(1)]),
+                    )],
+                    vec![],
+                    None,
+                ),
+                s_if(
+                    e_binop(
+                        e_call("strpbrk", vec![e_var("class"), e_str(&invalid)]),
+                        BinOp::StrictEq,
+                        e_bool(false),
+                    ),
+                    vec![s_expr(e_call(AUTOLOAD_CALL_NAME, vec![e_var("class")]))],
+                    vec![],
+                    None,
+                ),
+            ])
+            .build()]
+    })
+}
+
+/// Builds `__elephc_class_guard(string $class, int $kind = 0): void`, the cold path of
+/// `crate::ir_lower::class_activation_guard`: a use site found the class's declaring file not
+/// yet included, or a declaration names a parent (`$kind` 0), an interface (1) or a trait (2)
+/// that is not declared, so php runs the autoloaders, and a name they leave undeclared is the
+/// `Class "X" not found` Error of its kind. BUILT with synthetic spans (not parsed), so the
+/// Error's line is the user's call site, as with every other injected helper.
+fn class_guard_declarations() -> Program {
+    use crate::parser::ast::{BinOp, TypeExpr};
+    use crate::synthetic_class::{
+        e_binop, e_bool, e_call, e_concat_all, e_int, e_new_fq, e_not, e_str, e_var, function,
         php_semantics_declarations, s_assign, s_expr, s_if, s_throw,
+    };
+    let declared = || {
+        let exists = |name: &str| e_call(name, vec![e_var("class"), e_bool(false)]);
+        let of_kind = |kind: i64, name: &str| {
+            e_binop(e_binop(e_var("kind"), BinOp::StrictEq, e_int(kind)), BinOp::And, exists(name))
+        };
+        e_binop(
+            e_binop(of_kind(0, "class_exists"), BinOp::Or, of_kind(1, "interface_exists")),
+            BinOp::Or,
+            of_kind(2, "trait_exists"),
+        )
+    };
+    let noun = |kind: i64, noun: &str, otherwise: Vec<crate::parser::ast::Stmt>| {
+        s_if(
+            e_binop(e_var("kind"), BinOp::StrictEq, e_int(kind)),
+            vec![s_assign("noun", e_str(noun))],
+            vec![],
+            Some(otherwise),
+        )
     };
     php_semantics_declarations(|| {
         vec![function(CLASS_GUARD_NAME)
-            .param("class", crate::parser::ast::TypeExpr::Str)
-            .returns(crate::parser::ast::TypeExpr::Void)
+            .param("class", TypeExpr::Str)
+            .param_default("kind", TypeExpr::Int, e_int(0))
+            .returns(TypeExpr::Void)
             .body(vec![s_if(
-                e_not(e_call("class_exists", vec![e_var("class"), e_bool(false)])),
+                e_not(declared()),
                 vec![
                 // The Error is built BEFORE the loaders run: its line is the call site the use
                 // published when it entered this helper, and the loaders' own calls overwrite it.
+                noun(1, "Interface", vec![noun(2, "Trait", vec![s_assign("noun", e_str("Class"))])]),
                 s_assign(
                     "error",
                     e_new_fq(
                         "Error",
                         vec![e_concat_all(vec![
-                            e_str("Class \""),
+                            e_var("noun"),
+                            e_str(" \""),
                             e_call("ltrim", vec![e_var("class"), e_str("\\")]),
                             e_str("\" not found"),
                         ])],
@@ -1307,12 +1403,7 @@ fn class_guard_declarations() -> Program {
                     if crate::no_interpreter::is_enabled() { AUTOLOAD_CALL_NAME } else { "spl_autoload_call" },
                     vec![e_var("class")],
                 )),
-                s_if(
-                    e_not(e_call("class_exists", vec![e_var("class"), e_bool(false)])),
-                    vec![s_throw(e_var("error"))],
-                    vec![],
-                    None,
-                ),
+                s_if(e_not(declared()), vec![s_throw(e_var("error"))], vec![], None),
                 ],
                 vec![],
                 None,

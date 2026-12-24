@@ -686,24 +686,100 @@ fn complex_ref_store(
             span,
         ));
     }
-    let assign = Stmt::new(
-        StmtKind::PropertyAssign {
-            object: object.clone(),
-            property: property.clone(),
-            // The copy carries the statement's own span: lowering reads it as the quiet probe of
-            // `$o->p = &$source` (an undefined source is created as null without a warning).
-            value: Expr::new(source.kind.clone(), span),
-        },
-        span,
-    );
+    // `$object->property =& $local` is the pair "write the value, then bind the local to the
+    // property's cell"; lowering detaches the property's old cell first.
+    let pair = |object: Box<Expr>| {
+        let assign = Stmt::new(
+            StmtKind::PropertyAssign {
+                object: object.clone(),
+                property: property.clone(),
+                // The copy carries the statement's own span: lowering reads it as the quiet probe
+                // of `$o->p = &$source` (an undefined source is created as null, no warning).
+                value: Expr::new(source.kind.clone(), span),
+            },
+            span,
+        );
+        let bind = Stmt::new(
+            StmtKind::RefAssign {
+                target: source_name.expect("variable reference source checked above").clone(),
+                source: Expr::new(
+                    ExprKind::PropertyAccess { object, property: property.clone() },
+                    target.span,
+                ),
+            },
+            span,
+        );
+        Stmt::new(StmtKind::Synthetic(vec![assign, bind]), span)
+    };
+    if reference_target_object_is_stable(object) {
+        return Ok(pair(object.clone()));
+    }
+    // A side-effecting receiver (`$items[index()]->p =& $x`) is evaluated once, into a hidden
+    // local the pair goes through.
+    let temp = crate::syntax::names::generated_local_name(&format!(
+        "__elephc_ref_receiver_{}_{}",
+        span.line, span.col
+    ));
     let bind = Stmt::new(
-        StmtKind::RefAssign {
-            target: source_name.expect("variable reference source checked above").clone(),
-            source: target,
+        StmtKind::Assign {
+            name: temp.clone(),
+            value: object.as_ref().clone(),
         },
+        object.span,
+    );
+    let temp_expr = Expr::new(ExprKind::Variable(temp), target.span);
+    let unbind = Stmt::new(
+        StmtKind::ExprStmt(Expr::new(
+            ExprKind::FunctionCall {
+                name: crate::syntax::names::Name::unqualified("unset"),
+                args: vec![temp_expr.clone()],
+            },
+            span,
+        )),
         span,
     );
-    Ok(Stmt::new(StmtKind::Synthetic(vec![assign, bind]), span))
+    Ok(Stmt::new(
+        StmtKind::Synthetic(vec![bind, pair(Box::new(temp_expr)), unbind]),
+        span,
+    ))
+}
+
+/// Returns whether a property-reference target's receiver names storage that outlives the
+/// assignment.
+///
+/// A call or `new` result has no stable cell to alias: the parser desugaring would evaluate it
+/// twice and the local would point into an object the temporary releases. Locals, `$this`,
+/// static properties and element chains rooted in one of those are stable.
+fn reference_target_object_is_stable(object: &Expr) -> bool {
+    match &object.kind {
+        ExprKind::Variable(_) | ExprKind::This | ExprKind::StaticPropertyAccess { .. } => true,
+        ExprKind::PropertyAccess { object, .. } => reference_target_object_is_stable(object),
+        ExprKind::ArrayAccess { array, index } => {
+            reference_target_object_is_stable(array) && reference_target_index_is_stable(index)
+        }
+        _ => false,
+    }
+}
+
+/// Returns whether an array index in a reference-property receiver is free of side effects.
+///
+/// The receiver is lowered once per step of the reference bind; an index containing a call,
+/// assignment or property read would run its side effects multiple times. Literal and variable
+/// indices are safe, and a negated numeric literal keeps the common `$items[-1]->p` shape.
+fn reference_target_index_is_stable(index: &Expr) -> bool {
+    match &index.kind {
+        ExprKind::StringLiteral(_)
+        | ExprKind::IntLiteral(_)
+        | ExprKind::FloatLiteral(_)
+        | ExprKind::BoolLiteral(_)
+        | ExprKind::Null
+        | ExprKind::Variable(_)
+        | ExprKind::ConstRef(_) => true,
+        ExprKind::Negate(inner) => {
+            matches!(inner.kind, ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_))
+        }
+        _ => false,
+    }
 }
 
 /// Builds the plain by-value store `$object->$name = $value` as a statement.

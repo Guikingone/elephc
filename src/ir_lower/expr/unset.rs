@@ -321,6 +321,10 @@ pub(super) fn lower_unset_array_access(
     expr: &Expr,
 ) -> Option<LoweredValue> {
     let can_gate = super::unset_collection::key_can_gate_removal(ctx, index);
+    if let Some(property) = uninitializable_static_root(ctx, array) {
+        lower_unset_of_static_element(ctx, &property, array, index, expr);
+        return None;
+    }
     if matches!(array.kind, ExprKind::Variable(_))
         && unset_array_access_has_object_receiver(ctx, array)
     {
@@ -341,6 +345,58 @@ pub(super) fn lower_unset_array_access(
     } else {
         lower_unset_array_access_from_key(ctx, array, index, expr, can_gate)
     }
+}
+
+/// Returns the typed static property without a default at the root of an element chain
+/// (`C::$p[$a][$b]`), which may still be uninitialized when the unset runs.
+fn uninitializable_static_root(ctx: &LoweringContext<'_, '_>, array: &Expr) -> Option<Expr> {
+    let mut root = array;
+    while let ExprKind::ArrayAccess { array, .. } = &root.kind {
+        root = array.as_ref();
+    }
+    let ExprKind::StaticPropertyAccess { receiver, property } = &root.kind else {
+        return None;
+    };
+    let class = static_receiver_class_name(ctx, receiver)?;
+    let info = ctx.classes.get(class.trim_start_matches('\\'))?;
+    let slot = info.static_properties.iter().position(|(name, _)| name == property)?;
+    info.static_defaults.get(slot)?.is_none().then(|| root.clone())
+}
+
+/// Lowers an element unset rooted at a typed static property: php does nothing while the property
+/// is uninitialized, where reading it to reach the element would throw.
+fn lower_unset_of_static_element(
+    ctx: &mut LoweringContext<'_, '_>,
+    property: &Expr,
+    array: &Expr,
+    index: &Expr,
+    expr: &Expr,
+) {
+    let initialized = lower_expr(ctx, &crate::synthetic_class::e_call("isset", vec![property.clone()]));
+    let present = ctx.builder.create_named_block("unset.static_root.present", Vec::new());
+    let absent = ctx.builder.create_named_block("unset.static_root.absent", Vec::new());
+    let merge = ctx.builder.create_named_block("unset.static_root.merge", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: initialized.value,
+        then_target: present,
+        then_args: Vec::new(),
+        else_target: absent,
+        else_args: Vec::new(),
+    });
+    let split = ctx.initialized_slots_snapshot();
+    ctx.builder.position_at_end(present);
+    let _ = lower_unset_array_access_from_key(ctx, array, index, expr, false);
+    let merged = ctx.initialized_slots_snapshot();
+    ctx.builder.terminate(Terminator::Br { target: merge, args: Vec::new() });
+    ctx.builder.position_at_end(absent);
+    ctx.restore_initialized_slots(split);
+    let key = lower_expr(ctx, index);
+    if ctx.value_is_owning_temporary(key) {
+        crate::ir_lower::ownership::release_if_owned(ctx, key, Some(expr.span));
+    }
+    ctx.builder.terminate(Terminator::Br { target: merge, args: Vec::new() });
+    ctx.builder.position_at_end(merge);
+    ctx.restore_initialized_slots(merged);
 }
 
 /// Selects storage after object-variable key side effects and returns a safe collection gate.

@@ -179,7 +179,12 @@ pub(super) fn dce_try_stmt_with_tail(
         // try/catches whose tails themselves contain try/catches. With multiple
         // fall-through paths the tail is kept as a sibling after the try instead, which
         // the EIR lowering lowers into a single shared after-block (one copy, linear).
-        if fallthrough_paths == 1 {
+        //
+        // A tail that may throw never moves into the protected body: the try's catches
+        // would then receive an exception raised after the statement.
+        let catches_would_see_tail =
+            try_falls_through && !catches.is_empty() && block_may_throw(&tail);
+        if fallthrough_paths == 1 && !catches_would_see_tail {
             let try_body = append_tail_to_fallthrough_path(try_body, tail.clone());
             let catches = catches
                 .into_iter()

@@ -88,7 +88,7 @@ fn compile_lfc_eval_project_and_run(
         descriptor_invoker: true,
         const_introspection: false,
         class_introspection: false,
-        class_relation_introspection: false,
+        class_relation_introspection: true,
         // The source-unit include lookup and the callable wrappers of an eval program probe
         // `__rt_member_exists`, restore handler state and clone objects; this hand-built set
         // has to carry what the generated code names (an unused family only leaves a
@@ -314,6 +314,7 @@ require "leaf.php";"#,
 /// Verifies runtime eval dispatch restores the caller's PHP/LFC builtin profile each time.
 #[test]
 fn lfc_and_strict_php_eval_calls_do_not_leak_profiles() {
+    let _eval = with_eval();
     let output = compile_lfc_eval_project_and_run(
         &[
             (

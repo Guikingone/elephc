@@ -42,10 +42,8 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         return Ok(PhpType::Int);
     };
     let ExprKind::IntLiteral(format) = format.kind else {
-        return Err(CompileError::aot_literal_required(
-            cx.span,
-            "str_word_count() format argument must be an integer literal in AOT mode",
-        ));
+        // The run-time helper answers whichever shape the value picks.
+        return Ok(PhpType::Mixed);
     };
     match format {
         1 => Ok(PhpType::Array(Box::new(PhpType::Str))),

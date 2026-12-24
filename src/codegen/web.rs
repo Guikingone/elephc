@@ -282,6 +282,11 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
         emit_static_property_release(emitter, &symbol, &php_type, &mut labels,
             module.required_runtime_features.native_reference_validation);
     }
+    // Which declaration of a function an include or a conditional statement activated is request
+    // state too: php starts each request with none of them declared.
+    for slot in data.comm_labels_with_prefix("_fn_variant_active_") {
+        abi::emit_store_zero_to_symbol(emitter, &slot, 0);
+    }
     // Every `define()` guards its constant with a BSS "seen" flag. Constants are request state, so
     // the flag has to be clear again when request N+1 runs its own `define()`: with it left set,
     // the second request answered "Constant already defined", kept the first request's value in

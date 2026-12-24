@@ -7,7 +7,7 @@
 //!
 //! Key details:
 //! - The by-reference `$count` (fourth argument) is routed to
-//!   `crate::str_replace_count_prelude`, exactly as `str_replace`'s is.
+//!   `crate::array_string_builtin_prelude`, exactly as `str_replace`'s is.
 //! - php's return type is subject-shaped exactly as `str_replace`'s is
 //!   (`str_ireplace(['A','B'], ['x','y'], ['ab','BA'])` answers `['xy', 'yx']`), and the same
 //!   backend path serves both, so the two share one result-type resolver.

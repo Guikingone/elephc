@@ -2466,26 +2466,16 @@ fn check_call_user_func_callback(
 /// Type-checks `function_exists`: infers the argument and, for a string-literal function
 /// name, forces resolution of a matching not-yet-instantiated declaration or variant group.
 ///
-/// The argument must be a string: a literal name const-folds at codegen, while any other
-/// `string` expression lowers to a baked case-insensitive membership test over the same set of
-/// declared functions. A non-string argument is rejected here — with a proper source-located
-/// diagnostic rather than a backend-internal message — because the lowering has no runtime
-/// string conversion.
+/// A literal name const-folds at codegen and a `string` expression lowers to a baked
+/// case-insensitive membership test; any other value is bound to `string` at run time by
+/// `crate::runtime_value_builtin_prelude`.
 pub(crate) fn check_function_exists(
     checker: &mut Checker,
     args: &[Expr],
     span: crate::span::Span,
     env: &TypeEnv,
 ) -> Result<PhpType, CompileError> {
-    let function_ty = checker.infer_type(&args[0], env)?;
-    if !matches!(args[0].kind, ExprKind::StringLiteral(_))
-        && !function_exists_argument_reaches_lookup_as_string(&function_ty)
-    {
-        return Err(CompileError::new(
-            span,
-            "function_exists() first argument must be a string in AOT mode",
-        ));
-    }
+    checker.infer_type(&args[0], env)?;
     if let ExprKind::StringLiteral(cb_name) = &args[0].kind {
         let cb_name = cb_name.trim_start_matches('\\');
         let cb_name = checker
@@ -2716,26 +2706,6 @@ fn static_array_filter_mode_value(expr: &Expr) -> Option<i64> {
         }
         _ => None,
     }
-}
-
-
-/// Returns whether a `function_exists()` argument reaches the lookup as a string.
-///
-/// The membership test the backend bakes needs a real string, and the only conversion available
-/// at a builtin argument boundary is the one `coerce_scalar_arg_to_param_storage` emits for a
-/// `string` parameter: it converts a BOXED source — `Mixed`, a tagged scalar, or a union — and
-/// leaves every concrete representation alone. This predicate lists exactly those sources, so the
-/// checker accepts precisely what the lowering can carry; widening it would trade this diagnostic
-/// for `unsupported EIR backend feature` at codegen time.
-///
-/// Accepting the boxed sources is what real code needs: Symfony's `ControllerResolver` calls
-/// `\function_exists($controller)` on a value it has just proved is neither an array nor an
-/// object, and that value's static type is `mixed`.
-fn function_exists_argument_reaches_lookup_as_string(ty: &PhpType) -> bool {
-    matches!(
-        ty.codegen_repr(),
-        PhpType::Str | PhpType::Mixed | PhpType::TaggedScalar | PhpType::Union(_)
-    )
 }
 
 /// Whether `label` names the callback of `array_walk()` or `array_walk_recursive()`.

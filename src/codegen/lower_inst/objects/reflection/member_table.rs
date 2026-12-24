@@ -21,6 +21,7 @@ use crate::fast_hash::FastMap as HashMap;
 use super::class_table::{array_node, encode_constant, encode_default, node, pool};
 use super::class_traits::reflection_class_like_is_internal;
 use super::*;
+use crate::ir::DocMemberKind;
 use crate::codegen::data_section::{DataSection, DataWord};
 use crate::codegen::shared_reflection::ReflectionOwnerKind;
 use crate::codegen::lower_inst::core_closures_php_source;
@@ -263,6 +264,9 @@ fn constant_row(
     let mut words = vec![DataWord::U64(0); ROW_WORDS];
     words[member::NAME] = pool(ctx.data, std::slice::from_ref(&listed.name));
     words[member::CLASS] = pool(ctx.data, std::slice::from_ref(&declaring.to_string()));
+    if let Some(doc) = ctx.module.doc_comments.member(declaring, DocMemberKind::Constant, &listed.name) {
+        words[member::DOC] = pool(ctx.data, std::slice::from_ref(&doc));
+    }
     words[member::MODIFIERS] = DataWord::U64(listed.modifiers as u64);
     let mut flags = visibility_bits(&listed.flags);
     if listed.is_enum_case {
@@ -322,6 +326,9 @@ fn property_row(
     let mut words = vec![DataWord::U64(0); ROW_WORDS];
     words[member::NAME] = pool(ctx.data, std::slice::from_ref(&listed.name));
     words[member::CLASS] = pool(ctx.data, std::slice::from_ref(&declaring.to_string()));
+    if let Some(doc) = ctx.module.doc_comments.member(declaring, DocMemberKind::Property, &listed.name) {
+        words[member::DOC] = pool(ctx.data, std::slice::from_ref(&doc));
+    }
     words[member::MODIFIERS] = DataWord::U64(listed.modifiers as u64);
     let mut flags = visibility_bits(&listed.flags);
     if listed.default_value.is_some() {
@@ -398,6 +405,9 @@ fn method_row(
     let mut words = vec![DataWord::U64(0); ROW_WORDS];
     words[member::NAME] = pool(ctx.data, std::slice::from_ref(&listed.name));
     words[member::CLASS] = pool(ctx.data, std::slice::from_ref(&declaring.to_string()));
+    if let Some(doc) = ctx.module.doc_comments.member(declaring, DocMemberKind::Method, &listed.name) {
+        words[member::METHOD_DOC] = pool(ctx.data, std::slice::from_ref(&doc));
+    }
     words[member::MODIFIERS] = DataWord::U64(listed.modifiers as u64);
     let mut flags = visibility_bits(&listed.flags);
     if listed.is_deprecated {
@@ -757,6 +767,9 @@ fn function_row(
         listed.type_metadata.as_ref(),
     );
     words[member::STRING] = dump_pool(ctx.data, &text);
+    if let Some(doc) = ctx.module.doc_comments.function(&listed.name) {
+        words[member::FUNCTION_DOC] = pool(ctx.data, std::slice::from_ref(&doc));
+    }
     if !listed.attr_names.is_empty() {
         let identity = format!("{}()", listed.name);
         let label = member_extras_label(

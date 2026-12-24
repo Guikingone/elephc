@@ -394,18 +394,10 @@ fn test_error_putenv_wrong_args() {
     expect_error("<?php putenv();", "putenv() takes exactly 1 argument");
 }
 
-/// Verifies that `phpversion()` with any arguments yields a no-args diagnostic.
+/// A non-string `$extension` is accepted, as php converts it at run time.
 #[test]
-fn test_error_phpversion_wrong_args() {
-    // `phpversion()` takes an optional `?string $extension`, so a non-string argument is
-    // now a TYPE diagnostic rather than an arity one. Documented divergence, shared with
-    // `extension_loaded()`: reference PHP coerces `phpversion(1)` to the string `"1"` and
-    // returns `false` for the unknown extension, while elephc rejects it because the
-    // lowering has no runtime int-to-string conversion on that path.
-    expect_error(
-        "<?php phpversion(1);",
-        "phpversion() extension argument must be string",
-    );
+fn test_phpversion_accepts_a_non_string_extension() {
+    expect_no_error("<?php phpversion(1);");
 }
 
 /// Verifies `get_loaded_extensions()` rejects more than its optional flag argument.

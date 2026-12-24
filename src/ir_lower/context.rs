@@ -8631,9 +8631,22 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         php_type: PhpType,
         span: Option<Span>,
     ) -> LoweredValue {
+        self.box_value_as_mixed_from(value, php_type, span, true)
+    }
+
+    /// Boxes `value` like `box_value_as_mixed`. With `consumes_source` false the source stays
+    /// owned by the caller, which releases it: the box takes references of its own.
+    fn box_value_as_mixed_from(
+        &mut self,
+        value: LoweredValue,
+        php_type: PhpType,
+        span: Option<Span>,
+        consumes_source: bool,
+    ) -> LoweredValue {
         // An indexed array of compact nullable scalars (`[$nullableInt]`) stores tagged scalar
         // words that no Mixed-array reader understands: boxed as is, `implode(',', [$v])` through
         // a `mixed` parameter read every element as empty. Its elements are boxed first.
+        let mut converted_here = false;
         let value = match self.builder.value_php_type(value.value).codegen_repr() {
             PhpType::Array(element) if element.codegen_repr() == PhpType::TaggedScalar => {
                 // The conversion takes its operand's reference (copying a shared array first),
@@ -8642,7 +8655,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                     self.builder.value_defining_op(value.value),
                     Some(Op::LoadLocal | Op::LoadStaticLocal | Op::LoadGlobal | Op::PropGet)
                 );
-                let value = if self.value_is_owning_temporary(value) && !reads_storage {
+                converted_here = true;
+                let value = if consumes_source && self.value_is_owning_temporary(value) && !reads_storage {
                     value
                 } else {
                     crate::ir_lower::ownership::acquire_if_refcounted(self, value, span)
@@ -8664,8 +8678,10 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // retains it again: `WeakReference::create($closure)` kept one reference forever, so the
         // closure was never reclaimed. A local that stays a plain callable lends the value, and
         // finalization prunes the provisional release.
-        let release_source = self.value_is_owning_temporary(value)
-            || (source == PhpType::Callable && self.value_needs_release_after_use(value));
+        // A converted array is this function's own temporary, whoever owns the source.
+        let release_source = (consumes_source || converted_here)
+            && (self.value_is_owning_temporary(value)
+                || (source == PhpType::Callable && self.value_needs_release_after_use(value)));
         // Boxing an existing cell is only a pointer move. Create a distinct owner
         // before releasing a temporary source or lending a borrowed caller's cell.
         let op = if matches!(source, PhpType::Mixed | PhpType::Union(_)) {
@@ -8991,7 +9007,8 @@ impl crate::builtins::semantics::BuiltinLoweringContext for LoweringContext<'_, 
         self.builder.value_php_type(value)
     }
 
-    /// Boxes an operand through the shared value-preserving Mixed boxing path.
+    /// Boxes an operand through the shared value-preserving Mixed boxing path. The builtin call
+    /// site owns its operands and releases them after the hook, so the box must not consume one.
     fn box_operand_as_mixed(
         &mut self,
         value: ValueId,
@@ -8999,11 +9016,12 @@ impl crate::builtins::semantics::BuiltinLoweringContext for LoweringContext<'_, 
         span: Option<Span>,
     ) -> crate::builtins::semantics::LoweredBuiltinValue {
         let ir_type = self.builder.value_type(value);
-        let boxed = LoweringContext::box_value_as_mixed(
+        let boxed = LoweringContext::box_value_as_mixed_from(
             self,
             LoweredValue { value, ir_type },
             php_type,
             span,
+            false,
         );
         crate::builtins::semantics::LoweredBuiltinValue { value: boxed.value }
     }
