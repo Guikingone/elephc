@@ -28,7 +28,7 @@ mod interpret;
 pub(crate) mod lazy_init;
 mod registry;
 mod rule;
-mod parents_first;
+pub(crate) mod parents_first;
 mod walk;
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
@@ -47,6 +47,8 @@ use walk::{collect_declared_fqns, collect_declared_functions, collect_reference_
 #[derive(Debug, Default, Clone)]
 pub struct DeclarationSourceFiles {
     pub class_likes: HashMap<String, String>,
+    /// Keys of the class-likes the autoload pass spliced into the program.
+    pub autoloaded_class_likes: HashSet<String>,
     pub functions: HashMap<String, String>,
     /// Parsed source inputs, independent of whether PHP has entered their files.
     pub source_units: std::collections::BTreeMap<PathBuf, crate::resolver::SourceUnit>,
@@ -479,9 +481,7 @@ fn run_collecting_included_on_compiler_stack(
     for path in &deferred {
         included.remove(path);
     }
-    if crate::backend_gap_prelude::program_guards_class_use(&crate::ast_usage::collect(&program)) {
-        program = parents_first::declare_parents_first(program, &autoloaded);
-    }
+    declaration_sources.autoloaded_class_likes = autoloaded;
     let mut loaded_files: Vec<PathBuf> = included.into_iter().collect();
     loaded_files.sort();
     Ok((program, loaded_files, declaration_sources))
