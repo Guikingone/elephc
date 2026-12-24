@@ -377,3 +377,88 @@ echo f($argc - 1), '|', f($argc), "\n";
     assert_eq!(compile_and_run(source), expected);
     assert_eq!(without_ir_opt(|| compile_and_run(source)), expected);
 }
+
+/// Builds one function per case and per way of discarding its value, each wrapping the expression in
+/// a `try`, and prints a line per case with the class that was caught in every form (`R`
+/// RuntimeException, `T` TypeError, `D` DivisionByZeroError, `A` ArithmeticError, `W`
+/// ErrorException, `n` nothing). php -n prints the same five letters on each line.
+fn operator_throw_matrix(preamble: &str, cases: &[(&str, &str, &str, char)]) -> (String, String) {
+    let forms = [
+        "{e};",
+        "$x = {e}; echo \"\";",
+        "$x = {e};",
+        "if ({e}) {}",
+        "if ({e}) { $y = 1; } else { $y = 2; }",
+    ];
+    let mut source = format!(
+        "<?php\n{preamble}function t(Throwable $t): string {{ return $t instanceof TypeError ? \"T\" : ($t instanceof DivisionByZeroError ? \"D\" : ($t instanceof ArithmeticError ? \"A\" : ($t instanceof ErrorException ? \"W\" : \"R\"))); }}\n"
+    );
+    let mut calls = String::new();
+    let mut expected = String::new();
+    for (index, (expr, a, b, caught)) in cases.iter().enumerate() {
+        for (form, template) in forms.iter().enumerate() {
+            let statement = template.replace("{e}", expr);
+            source.push_str(&format!(
+                "function c{index}_{form}(mixed $a, mixed $b): void {{ try {{ {statement} echo \"n\"; }} catch (Throwable $t) {{ echo t($t); }} }}\n"
+            ));
+            calls.push_str(&format!("c{index}_{form}({a}, {b}); "));
+        }
+        calls.push_str("echo \"\\n\";\n");
+        expected.push_str(&caught.to_string().repeat(forms.len()));
+        expected.push('\n');
+    }
+    source.push_str(&calls);
+    (source, expected)
+}
+
+/// An operator that can throw because of what its operands are at run time keeps the `catch`
+/// around it, whatever happens to its value.
+#[test]
+fn test_operators_that_can_throw_keep_their_catch() {
+    let mut cases: Vec<(String, &str, &str, char)> = Vec::new();
+    for op in ["==", "!=", "<", "<=", ">", ">=", "<=>"] {
+        cases.push((format!("$a {op} $b"), "new S", "\"x\"", 'R'));
+    }
+    for op in ["+", "-", "*", "/", "%", "**", "<<", ">>"] {
+        cases.push((format!("$a {op} $b"), "[]", "1", 'T'));
+        cases.push((format!("$a {op} $b"), "\"abc\"", "1", 'T'));
+    }
+    for op in ["/", "%"] {
+        cases.push((format!("$a {op} $b"), "1", "0", 'D'));
+    }
+    for op in ["<<", ">>"] {
+        cases.push((format!("$a {op} $b"), "1", "-1", 'A'));
+    }
+    for (expr, a, b, caught) in [
+        ("-$a", "[]", "0", 'T'),
+        ("~$a", "[]", "0", 'T'),
+        ("$a . $b", "new S", "\"\"", 'R'),
+        ("\"v$a\"", "new S", "0", 'R'),
+        ("(string) $a", "new S", "0", 'R'),
+    ] {
+        cases.push((expr.to_string(), a, b, caught));
+    }
+    let cases: Vec<(&str, &str, &str, char)> = cases.iter().map(|(e, a, b, c)| (e.as_str(), *a, *b, *c)).collect();
+    let (source, expected) = operator_throw_matrix(
+        "class S { function __toString(): string { throw new RuntimeException(\"toString\"); } }\n",
+        &cases,
+    );
+    assert_eq!(compile_and_run(&source), expected);
+}
+
+/// A warning an error handler turns into an exception is a throw too.
+#[test]
+fn test_operator_warnings_turned_into_exceptions_keep_their_catch() {
+    let (source, expected) = operator_throw_matrix(
+        "set_error_handler(function (int $no, string $msg) { throw new ErrorException($msg); });\nclass P { public $v = 1; }\n",
+        &[
+            ("$a + $b", "\"5a\"", "1", 'W'),
+            ("-$a", "\"5a\"", "0", 'W'),
+            ("(string) $a", "[]", "0", 'W'),
+            ("$a . $b", "[]", "\"\"", 'W'),
+            ("\"v$a\"", "[]", "0", 'W'),
+            ("$a == $b", "new P", "1", 'W'),
+        ],
+    );
+    assert_eq!(compile_and_run(&source), expected);
+}

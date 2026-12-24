@@ -1466,6 +1466,9 @@ pub(crate) struct Checker {
     /// when a body is visited again as types settle; the exception-flow analysis keeps a
     /// `catch (TypeError)` around exactly these sites.
     pub binding_type_error_sites: HashSet<Span>,
+    /// Spans of operators that can raise because of their operand types (an array or string in
+    /// arithmetic, an object converted to a number or a string). A `catch` around one is live.
+    pub operand_throw_sites: HashSet<Span>,
     /// Argument spans binding a `mixed`/union value to a declared scalar
     /// parameter, and returned-expression spans reaching a declared `string`/`float`/`bool`
     /// return, where EIR lowering emits the runtime `TypeError` check.
@@ -2790,6 +2793,7 @@ fn check_types_with_strategy(
         flow_typed_property_accesses: checker.flow_typed_property_accesses,
         boxed_reference_promotion_sites: checker.boxed_reference_promotion_sites,
         binding_type_error_sites: checker.binding_type_error_sites,
+        operand_throw_sites: checker.operand_throw_sites,
         buffer_read_sites: checker.buffer_read_observations.into_iter()
             .filter_map(|(span, buffer)| buffer.then_some(span)).collect(),
         scalar_guard_arg_sites: checker.scalar_guard_arg_sites,

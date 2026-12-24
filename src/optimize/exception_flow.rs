@@ -1477,7 +1477,9 @@ impl ExceptionFlowAnalysis {
                 .combined(self.thrown_value_types(inner, bindings, class_context)),
             ExprKind::Negate(inner) | ExprKind::BitNot(inner) => {
                 let thrown = operand(inner);
-                if self.has_internal_object_operators && !effects::literal_scalar_operand(inner) {
+                if crate::optimize::binding_decisions::is_scalar_guard_site(expr.span)
+                    || self.has_internal_object_operators && !effects::literal_scalar_operand(inner)
+                {
                     thrown.combined(ThrownTypes::unknown())
                 } else { thrown }
             }
@@ -1501,6 +1503,10 @@ impl ExceptionFlowAnalysis {
                     thrown = thrown.combined(self.string_conversion_throws(inner, class_context));
                 } else if matches!(target, CastType::Bool | CastType::Array) {
                     thrown = thrown.combined(self.internal_conversion_throws(inner));
+                } else if matches!(target, CastType::Int | CastType::Float)
+                    && crate::optimize::binding_decisions::is_scalar_guard_site(expr.span)
+                {
+                    thrown = thrown.combined(ThrownTypes::unknown());
                 }
                 thrown
             }
@@ -1516,7 +1522,10 @@ impl ExceptionFlowAnalysis {
                         .combined(self.internal_conversion_throws(right));
                 } else if let Some(class_name) = binary_op_exact_throw_type(left, op, right) {
                     thrown = thrown.combined(ThrownTypes::exact(class_name));
-                } else if binary_op_has_dynamic_throw(left, op, right) {
+                } else if binary_op_has_dynamic_throw(left, op, right)
+                    // The checker saw operand types that can make the operator raise.
+                    || crate::optimize::binding_decisions::is_scalar_guard_site(expr.span)
+                {
                     thrown = thrown.combined(ThrownTypes::unknown());
                 }
                 if matches!(op, BinOp::Concat) {
