@@ -99,6 +99,10 @@ impl Checker {
         // globals all live in program storage, and `name_is_seeded_program_storage` keeps the
         // marking off them outright.
         self.run_mixed_storage_scan(program, &crate::fast_hash::FastMap::default());
+        for name in &self.probed_top_level_locals {
+            global_env.insert(name.clone(), PhpType::Mixed);
+            self.mixed_storage_locals.insert(name.clone());
+        }
         // A top-level local named by a `global` statement anywhere in the program is program
         // storage another scope reaches, so it cannot carry a per-body promotion decision.
         let mut candidates = super::super::promotable_arrays::find_candidates(self, program);
@@ -127,7 +131,7 @@ impl Checker {
             );
             all_errors.push(stmt_errors);
         }
-        self.resolve_null_probe_roots(probe_roots, &mut global_env, &mut all_errors);
+        self.resolve_null_probe_roots(probe_roots, &mut global_env);
         self.top_level_env = global_env.clone();
         self.eval_barrier_active = saved_eval_barrier_active;
         self.null_probe_scope_is_top_level = saved_null_probe_scope;
@@ -139,44 +143,25 @@ impl Checker {
         (global_env, all_errors)
     }
 
-    /// Decides, with the finished `global_env` in hand, whether each tolerated null-probe root
-    /// was legitimate.
+    /// Binds each tolerated null-probe root that no statement ever assigned to `null`.
     ///
-    /// A name still absent from `global_env` was never assigned anywhere at top level, so it is
-    /// `null` for the whole scope: binding it to `PhpType::Void` both matches PHP and gives EIR
-    /// lowering a slot type it can answer `isset`/`empty`/`??` from without reading storage that
-    /// no store ever initializes. A name that *is* bound was assigned somewhere in the same
-    /// scope, so its slot carries that assigned type and the probe would read it before the
-    /// store — the original `Undefined variable` diagnostic is restored for those.
+    /// A name still absent from `global_env` is `null` for the whole scope, and EIR lowering
+    /// answers `isset`/`empty`/`??` from that type without reading storage. A name that is bound
+    /// was assigned somewhere in the same scope, so a probe may run before its first store: the
+    /// lowering's definedness flag (`ir_lower::local_definedness`) reads it as `null` there.
     fn resolve_null_probe_roots(
         &mut self,
         probe_roots: Vec<(usize, String, Span)>,
         global_env: &mut TypeEnv,
-        all_errors: &mut [Vec<CompileError>],
     ) {
-        let mut reported: crate::fast_hash::FastSet<(String, u32, u32)> =
-            crate::fast_hash::FastSet::default();
-        for (index, name, span) in probe_roots {
+        for (_, name, _) in probe_roots {
             match global_env.get(&name) {
-                // Never assigned at top level: seed the `null` binding lowering needs. The same
-                // name can be probed several times (and each probe is seen by both the
-                // assignment-effect walk and expression inference), so an already-seeded `Void`
-                // is just a repeat of this decision and stays accepted.
                 None => {
                     global_env.insert(name, PhpType::Void);
                 }
                 Some(PhpType::Void) => {}
                 Some(_) => {
-                    // One probe is visited by both the assignment-effect walk and expression
-                    // inference, so the same (name, position) can arrive several times.
-                    if !reported.insert((name.clone(), span.line, span.col)) {
-                        continue;
-                    }
-                    if let Some(stmt_errors) = all_errors.get_mut(index) {
-                        stmt_errors.push(
-                            super::super::null_probe::unrepresentable_probe_root_error(&name, span),
-                        );
-                    }
+                    self.probed_top_level_locals.insert(name);
                 }
             }
         }
