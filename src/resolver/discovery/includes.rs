@@ -154,7 +154,7 @@ pub(super) fn discover_include(
         included_dir.to_path_buf(),
         entry_declaration_state,
         entry_include_chain,
-        !once,
+        !once && !super::super::function_variants::resolving_exclusive_files(),
     );
 
     Ok(())

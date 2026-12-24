@@ -4112,6 +4112,50 @@ fn no_interpreter_include_list_rejects_unusable_entries() {
     assert!(format!("{}{}", text(&refused.stdout), text(&refused.stderr)).contains("incldue"));
 }
 
+/// Listed files include one another as a container cache does: a loader that returns early on
+/// `class_exists` or `include_once`s its siblings, requires by `__DIR__` and by a computed path,
+/// two loaders sharing a third file, and a class whose parent is a listed sibling.
+#[test]
+fn no_interpreter_include_list_accepts_listed_files_that_include_one_another() {
+    let dir = make_test_dir("list_nested");
+    fs::create_dir_all(dir.join("cache/sub")).unwrap();
+    let files = [
+        (
+            "cache/dev.php",
+            "<?php\nif (class_exists(\\N\\C::class, false)) {\n    return 'again';\n} elseif (!include __DIR__ . '/sub/C.php') {\n    return 'missing';\n}\nrequire_once __DIR__ . '/sub/Helper.php';\ninclude_once __DIR__ . '/sub/Base.php';\ninclude_once __DIR__ . '/sub/Child.php';\nreturn (new \\N\\C())->get() . (new Helper())->get() . (new Child())->both();\n",
+        ),
+        (
+            "cache/test.php",
+            "<?php\nrequire __DIR__ . '/sub/Helper.php';\n$name = 'Base';\nrequire __DIR__ . '/sub/' . $name . '.php';\nreturn (new Helper())->get() . (new Base())->name();\n",
+        ),
+        ("cache/sub/C.php", "<?php\nnamespace N;\n\nclass C\n{\n    public function get(): string { return 'got'; }\n}\n"),
+        ("cache/sub/Helper.php", "<?php\nclass Helper\n{\n    public function get(): string { return 'help'; }\n}\n"),
+        ("cache/sub/Base.php", "<?php\nclass Base\n{\n    public function name(): string { return static::class; }\n}\n"),
+        ("cache/sub/Child.php", "<?php\nclass Child extends Base\n{\n    public function both(): string { return parent::name() . get_parent_class($this); }\n}\n"),
+    ];
+    for (name, source) in files {
+        fs::write(dir.join(name), source).unwrap();
+    }
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nfunction seen(): void { var_dump(class_exists('N\\\\C', false), class_exists('Helper', false), class_exists('Base', false), class_exists('Child', false)); }\nforeach (array_slice($argv, 1) as $n) {\n    seen();\n    var_dump(require __DIR__ . '/cache/' . $n . '.php');\n    seen();\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    for envs in [&["dev", "dev"][..], &["test"][..]] {
+        let ours = Command::new(dir.join("main")).args(envs).current_dir(&dir).output().unwrap();
+        let php = Command::new("php")
+            .args(["-n", "-d", "display_errors=stderr"])
+            .arg(dir.join("main.php"))
+            .args(envs)
+            .current_dir(&dir)
+            .output()
+            .expect("php must be installed to pin the reference behaviour");
+        assert_eq!(text(&ours.stdout), text(&php.stdout), "{envs:?}: {}", text(&ours.stderr));
+    }
+}
+
 /// An absent and an empty list leave the generated assembly byte-identical.
 #[test]
 fn no_interpreter_empty_include_list_changes_no_assembly() {
