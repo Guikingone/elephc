@@ -3438,3 +3438,31 @@ fn test_random_bytes_first_named_by_an_autoloaded_class() {
     );
     assert_eq!(out, "16:543");
 }
+
+/// A call from an autoloaded namespaced class that falls back to a global function, or goes
+/// through a `use function` import, keeps php's constant lookup in its arguments: the global
+/// fallback of an unqualified constant (`Undefined constant "App\PASSWORD_BCRYPT"` before), the
+/// namespaced constant when it exists beside the global one, and `\SHADOW` for the global one.
+#[test]
+fn test_autoloaded_global_fallback_call_keeps_the_constant_fallback_of_its_arguments() {
+    let out = compile_and_run_files(
+        &[
+            ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#),
+            (
+                "src/H.php",
+                r#"<?php
+namespace App;
+use function second as imported;
+const SHADOW = 'ns';
+class H { public function f(): string { return second("x", MARK) . "|" . second("x", inner(MARK)) . "|" . PHP_INT_SIZE . "|" . imported("x", MARK) . imported("x", PHP_INT_SIZE) . "|" . second("x", SHADOW) . imported("x", SHADOW) . second("x", \SHADOW) . "|" . strlen(PHP_INT_SIZE); } }
+"#,
+            ),
+            (
+                "main.php",
+                "<?php\nconst MARK = 'm';\nconst SHADOW = 'global';\nfunction second($a, $b) { return $b; }\nfunction inner($a) { return $a . '!'; }\necho (new App\\H())->f();\n",
+            ),
+        ],
+        "main.php",
+    );
+    assert_eq!(out, "m|m!|8|m8|nsnsglobal|1");
+}

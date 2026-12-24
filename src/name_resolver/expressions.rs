@@ -460,12 +460,15 @@ pub(super) fn resolve_expr(
             // An unqualified name this file cannot bind keeps php's global fallback: the
             // namespaced constant is tried first and the global one after it, so a constant only
             // another file (or the runtime) defines still resolves. See `Name::function_fallback`.
-            let keeps_global_fallback = name.is_unqualified()
-                && resolved.contains('\\')
-                && !symbols.has_constant(&resolved)
-                && name
-                    .last_segment()
-                    .is_none_or(|segment| !imports.constants.contains_key(segment));
+            // A name that already carries the fallback is being resolved again (a call rebound
+            // to a global function after autoloading resolves its arguments once more): keep it.
+            let keeps_global_fallback = name.function_fallback().is_some()
+                || (name.is_unqualified()
+                    && resolved.contains('\\')
+                    && !symbols.has_constant(&resolved)
+                    && name
+                        .last_segment()
+                        .is_none_or(|segment| !imports.constants.contains_key(segment)));
             let resolved = resolved_name(resolved);
             let deprecated_read = (!in_constant_expression())
                 .then(|| global_constant_read_deprecation(&resolved))
