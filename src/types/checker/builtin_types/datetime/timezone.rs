@@ -214,7 +214,7 @@ pub(super) fn datetime_zone_constructor() -> ClassMethod {
                     },
                     dummy(),
                 ),
-                assign_this_property("name", var("__name")),
+                assign_this_property("__elephc_name", var("__name")),
             ]
         },
     )
@@ -266,7 +266,7 @@ pub(super) fn datetime_zone_from_parts() -> ClassMethod {
 
 /// `DateTimeZone::getName(): string` — returns the stored identifier.
 pub(super) fn datetime_zone_get_name() -> ClassMethod {
-    method("getName", Vec::new(), Some(TypeExpr::Str), vec![return_expr(this_property("name"))])
+    method("getName", Vec::new(), Some(TypeExpr::Str), vec![return_expr(this_property("__elephc_name"))])
 }
 
 /// `DateTimeZone::getOffset(DateTimeInterface $datetime): int` — UTC offset (seconds) of this zone
@@ -320,7 +320,7 @@ pub(super) fn datetime_zone_get_offset() -> ClassMethod {
             // Fixed-offset zones (`+04:05`, `GMT+04:05`) are valid DateTimeZone identifiers
             // but are not IANA names the date runtime's `TZ` switch understands. Parse them
             // directly instead of falling back to the process default.
-            Stmt::assign("__name", this_property("name")),
+            Stmt::assign("__name", this_property("__elephc_name")),
             // if (substr($__name, 0, 3) === "GMT") { $__name = substr($__name, 3); }
             Stmt::new(
                 StmtKind::If {

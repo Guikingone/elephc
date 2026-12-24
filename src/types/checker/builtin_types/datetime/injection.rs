@@ -90,7 +90,7 @@ pub(crate) fn inject_builtin_datetime(
                 is_readonly_class: false,
                 properties: vec![
                     property(
-                        "name",
+                        "__elephc_name",
                         TypeExpr::Str,
                         Expr::new(ExprKind::StringLiteral("UTC".to_string()), dummy()),
                     ),
@@ -113,6 +113,7 @@ pub(crate) fn inject_builtin_datetime(
                         datetime_zone_serialize(),
                         datetime_zone_unserialize(),
                         datetime_zone_debug_info(),
+                        datetime_zone_compare(),
                         set_state("DateTimeZone"),
                         datetime_zone_get_offset(),
                         datetime_zone_list_identifiers(),

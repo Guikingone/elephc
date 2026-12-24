@@ -191,16 +191,16 @@ pub(super) fn create_from_iso8601() -> Vec<Stmt> {
 pub(super) fn current() -> Vec<Stmt> {
     vec![
         s_if(
-            e_this_prop("startIsImmutable"),
+            e_this_prop("__elephc_startIsImmutable"),
             vec![
                 s_assign("d", e_new("DateTimeImmutable", vec![])),
-                s_return(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("curTs")])),
+                s_return(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("__elephc_curTs")])),
             ],
             vec![],
             None,
         ),
         s_assign("d", e_new("DateTime", vec![])),
-        s_expr(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("curTs")])),
+        s_expr(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("__elephc_curTs")])),
         s_return(e_var("d")),
     ]
 }
@@ -209,7 +209,7 @@ pub(super) fn current() -> Vec<Stmt> {
 pub(super) fn get_end_date() -> Vec<Stmt> {
     vec![
         s_if(
-            e_this_prop("useCount"),
+            e_this_prop("__elephc_useCount"),
             vec![
                 s_return(e_null()),
             ],
@@ -217,7 +217,7 @@ pub(super) fn get_end_date() -> Vec<Stmt> {
             None,
         ),
         s_assign("d", e_method_call(e_this(), "getStartDate", vec![])),
-        s_return(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("endTs")])),
+        s_return(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("__elephc_endTs")])),
     ]
 }
 
@@ -233,19 +233,19 @@ pub(super) fn magic_get() -> Vec<Stmt> {
             "recurrences",
             e_binop(
                 e_binop(
-                    e_binop(e_this_prop("recurrenceCount"), BinOp::Add, e_int(1)),
+                    e_binop(e_this_prop("__elephc_recurrenceCount"), BinOp::Add, e_int(1)),
                     BinOp::Sub,
-                    e_this_prop("excludeStart"),
+                    e_this_prop("__elephc_excludeStart"),
                 ),
                 BinOp::Add,
-                e_ternary(e_this_prop("includeEnd"), e_int(1), e_int(0)),
+                e_ternary(e_this_prop("__elephc_includeEnd"), e_int(1), e_int(0)),
             ),
         ),
-        answer("include_start_date", e_binop(e_this_prop("excludeStart"), BinOp::StrictEq, e_int(0))),
-        answer("include_end_date", e_binop(e_this_prop("includeEnd"), BinOp::StrictNotEq, e_int(0))),
+        answer("include_start_date", e_binop(e_this_prop("__elephc_excludeStart"), BinOp::StrictEq, e_int(0))),
+        answer("include_end_date", e_binop(e_this_prop("__elephc_includeEnd"), BinOp::StrictNotEq, e_int(0))),
         answer(
             "current",
-            e_ternary(e_this_prop("started"), e_method_call(e_this(), "current", vec![]), e_null()),
+            e_ternary(e_this_prop("__elephc_started"), e_method_call(e_this(), "current", vec![]), e_null()),
         ),
         s_return(e_null()),
     ]
@@ -255,16 +255,16 @@ pub(super) fn magic_get() -> Vec<Stmt> {
 pub(super) fn get_start_date() -> Vec<Stmt> {
     vec![
         s_if(
-            e_this_prop("startIsImmutable"),
+            e_this_prop("__elephc_startIsImmutable"),
             vec![
                 s_assign("d", e_new("DateTimeImmutable", vec![])),
-                s_return(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("startTs")])),
+                s_return(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("__elephc_startTs")])),
             ],
             vec![],
             None,
         ),
         s_assign("d", e_new("DateTime", vec![])),
-        s_expr(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("startTs")])),
+        s_expr(e_method_call(e_var("d"), "setTimestamp", vec![e_this_prop("__elephc_startTs")])),
         s_return(e_var("d")),
     ]
 }
@@ -280,42 +280,42 @@ pub(super) fn serialize() -> Vec<Stmt> {
 pub(super) fn unserialize() -> Vec<Stmt> {
     vec![
                         s_assign("start", e_index(e_var("data"), e_str("start"))),
-                        s_prop_assign(e_this(), "startTs", e_method_call(e_var("start"), "getTimestamp", vec![])),
-                        s_prop_assign(e_this(), "startIsImmutable", e_instance_of(e_var("start"), "DateTimeImmutable")),
+                        s_prop_assign(e_this(), "__elephc_startTs", e_method_call(e_var("start"), "getTimestamp", vec![])),
+                        s_prop_assign(e_this(), "__elephc_startIsImmutable", e_instance_of(e_var("start"), "DateTimeImmutable")),
                         s_assign("iv", e_index(e_var("data"), e_str("interval"))),
-                        s_prop_assign(e_this(), "iv_y", e_prop(e_var("iv"), "y")),
-                        s_prop_assign(e_this(), "iv_m", e_prop(e_var("iv"), "m")),
-                        s_prop_assign(e_this(), "iv_d", e_prop(e_var("iv"), "d")),
-                        s_prop_assign(e_this(), "iv_h", e_prop(e_var("iv"), "h")),
-                        s_prop_assign(e_this(), "iv_i", e_prop(e_var("iv"), "i")),
-                        s_prop_assign(e_this(), "iv_s", e_prop(e_var("iv"), "s")),
-                        s_prop_assign(e_this(), "iv_invert", e_prop(e_var("iv"), "invert")),
-                        s_prop_assign(e_this(), "excludeStart", e_ternary(e_index(e_var("data"), e_str("include_start_date")), e_int(0), e_int(1))),
-                        s_prop_assign(e_this(), "includeEnd", e_ternary(e_index(e_var("data"), e_str("include_end_date")), e_int(2), e_int(0))),
+                        s_prop_assign(e_this(), "__elephc_iv_y", e_prop(e_var("iv"), "y")),
+                        s_prop_assign(e_this(), "__elephc_iv_m", e_prop(e_var("iv"), "m")),
+                        s_prop_assign(e_this(), "__elephc_iv_d", e_prop(e_var("iv"), "d")),
+                        s_prop_assign(e_this(), "__elephc_iv_h", e_prop(e_var("iv"), "h")),
+                        s_prop_assign(e_this(), "__elephc_iv_i", e_prop(e_var("iv"), "i")),
+                        s_prop_assign(e_this(), "__elephc_iv_s", e_prop(e_var("iv"), "s")),
+                        s_prop_assign(e_this(), "__elephc_iv_invert", e_prop(e_var("iv"), "invert")),
+                        s_prop_assign(e_this(), "__elephc_excludeStart", e_ternary(e_index(e_var("data"), e_str("include_start_date")), e_int(0), e_int(1))),
+                        s_prop_assign(e_this(), "__elephc_includeEnd", e_ternary(e_index(e_var("data"), e_str("include_end_date")), e_int(2), e_int(0))),
                         s_assign("end", e_index(e_var("data"), e_str("end"))),
                         s_if(
                             e_binop(e_var("end"), BinOp::StrictEq, e_null()),
                             vec![
-                                s_prop_assign(e_this(), "useCount", e_int(1)),
-                                s_prop_assign(e_this(), "recurrenceCount", e_binop(e_binop(e_binop(e_cast(CastType::Int, e_index(e_var("data"), e_str("recurrences"))), BinOp::Sub, e_int(1)), BinOp::Add, e_this_prop("excludeStart")), BinOp::Sub, e_ternary(e_this_prop("includeEnd"), e_int(1), e_int(0)))),
-                                s_prop_assign(e_this(), "endTs", e_int(0)),
+                                s_prop_assign(e_this(), "__elephc_useCount", e_int(1)),
+                                s_prop_assign(e_this(), "__elephc_recurrenceCount", e_binop(e_binop(e_binop(e_cast(CastType::Int, e_index(e_var("data"), e_str("recurrences"))), BinOp::Sub, e_int(1)), BinOp::Add, e_this_prop("__elephc_excludeStart")), BinOp::Sub, e_ternary(e_this_prop("__elephc_includeEnd"), e_int(1), e_int(0)))),
+                                s_prop_assign(e_this(), "__elephc_endTs", e_int(0)),
                             ],
                             vec![],
                             Some(vec![
-                            s_prop_assign(e_this(), "useCount", e_int(0)),
-                            s_prop_assign(e_this(), "recurrenceCount", e_int(0)),
-                            s_prop_assign(e_this(), "endTs", e_method_call(e_var("end"), "getTimestamp", vec![])),
+                            s_prop_assign(e_this(), "__elephc_useCount", e_int(0)),
+                            s_prop_assign(e_this(), "__elephc_recurrenceCount", e_int(0)),
+                            s_prop_assign(e_this(), "__elephc_endTs", e_method_call(e_var("end"), "getTimestamp", vec![])),
                         ]),
                         ),
-                        s_prop_assign(e_this(), "curTs", e_this_prop("startTs")),
-                        s_prop_assign(e_this(), "idx", e_int(0)),
-                        s_prop_assign(e_this(), "started", e_int(0)),
+                        s_prop_assign(e_this(), "__elephc_curTs", e_this_prop("__elephc_startTs")),
+                        s_prop_assign(e_this(), "__elephc_idx", e_int(0)),
+                        s_prop_assign(e_this(), "__elephc_started", e_int(0)),
                         s_assign("current", e_index(e_var("data"), e_str("current"))),
                         s_if(
                             e_binop(e_var("current"), BinOp::StrictNotEq, e_null()),
                             vec![
-                                s_prop_assign(e_this(), "curTs", e_method_call(e_var("current"), "getTimestamp", vec![])),
-                                s_prop_assign(e_this(), "started", e_int(1)),
+                                s_prop_assign(e_this(), "__elephc_curTs", e_method_call(e_var("current"), "getTimestamp", vec![])),
+                                s_prop_assign(e_this(), "__elephc_started", e_int(1)),
                             ],
                             vec![],
                             None,

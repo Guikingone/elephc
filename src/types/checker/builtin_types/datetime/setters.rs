@@ -124,7 +124,7 @@ pub(super) fn var_property(var: &str, property: &str) -> Expr {
 /// Reads the public `DateTimeZone::$name`. `DateTime` mutates `$this`; `DateTimeImmutable`
 /// returns a clone of `$this` (same timestamp) carrying the new timezone name.
 pub(super) fn make_set_timezone(mutable: bool) -> ClassMethod {
-    let tz_name = var_property("timezone", "name");
+    let tz_name = var_property("timezone", "__elephc_name");
     let fixed = super::bodies::zone_is_fixed(tz_name.clone());
     // A fixed abbreviation is stored upper-cased (`cest` -> `CEST`); an identifier
     // keeps the spelling timelib resolved, which may be lower-case.

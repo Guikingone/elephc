@@ -4373,3 +4373,55 @@ Invalid serialization data for DateTimeZone object
 "#
     );
 }
+
+/// A subclass of `DateTimeZone` keeps its protected and private properties through `serialize()`
+/// and `__serialize()`, may declare `$name`, two zones of different kinds refuse comparison, and a
+/// `DatePeriod` subclass may declare properties named like elephc's own storage.
+#[test]
+fn test_datetime_zone_subclass_state_and_comparison() {
+    let out = compile_and_run(
+        r#"<?php
+class MyZ extends DateTimeZone { public $x = 'q'; protected $p = 7; private $y = [2]; public $name = 3; }
+class MyP extends DatePeriod { public $started = 'mine'; public $idx = 'i'; }
+function t(callable $f): void { try { echo $f(), "\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+$z = new MyZ('Asia/Tokyo');
+echo str_replace("\0", '~', serialize($z)), "\n";
+echo json_encode($z), "\n";
+foreach ($z->__serialize() as $k => $v) { echo str_replace("\0", '~', $k), '=', json_encode($v), ';'; }
+echo "\n";
+$back = unserialize(serialize($z));
+echo $back->getName(), ' ', $back->name, ' ', json_encode($back), "\n";
+$p = new MyP(new DateTime('2024-01-01', new DateTimeZone('UTC')), new DateInterval('P1D'), 2);
+foreach ($p as $d) { echo $d->format('d'), ','; }
+echo $p->started, ' ', $p->idx, ' ', $p->recurrences, "\n";
+$utc = new DateTimeZone('utc');
+$copy = unserialize(serialize($utc));
+t(fn() => var_export($utc == $copy, true));
+t(fn() => var_export($copy == new DateTimeZone('UTC'), true));
+t(fn() => var_export($utc != new DateTimeZone('UTC'), true));
+t(fn() => var_export(new DateTimeZone('+01:00') == new DateTimeZone('+01:00'), true));
+t(fn() => var_export(new DateTimeZone('+01:00') == new DateTimeZone('+02:00'), true));
+t(fn() => var_export(new DateTimeZone('EST') < new DateTimeZone('CET'), true));
+t(fn() => var_export(new DateTimeZone('UTC') > new DateTimeZone('UTC'), true));
+t(fn() => json_encode([(array) new DateTimeZone('+01:00') === [] ? 'hidden' : 'hidden', get_object_vars($copy)]));
+"#,
+    );
+    assert_eq!(
+        out,
+        concat!(
+            "O:3:\"MyZ\":6:{s:13:\"timezone_type\";i:3;s:8:\"timezone\";s:10:\"Asia/Tokyo\";s:1:\"x\";s:1:\"q\";s:4:\"~*~p\";i:7;s:6:\"~MyZ~y\";a:1:{i:0;i:2;}s:4:\"name\";i:3;}\n",
+            "{\"x\":\"q\",\"name\":3,\"timezone_type\":3,\"timezone\":\"Asia\\/Tokyo\"}\n",
+            "timezone_type=3;timezone=\"Asia\\/Tokyo\";x=\"q\";~*~p=7;~MyZ~y=[2];name=3;\n",
+            "Asia/Tokyo 3 {\"x\":\"q\",\"name\":3,\"timezone_type\":3,\"timezone\":\"Asia\\/Tokyo\"}\n",
+            "01,02,03,mine i 3\n",
+            "DateException: Cannot compare two different kinds of DateTimeZone objects\n",
+            "true\n",
+            "DateException: Cannot compare two different kinds of DateTimeZone objects\n",
+            "true\n",
+            "false\n",
+            "false\n",
+            "false\n",
+            "[\"hidden\",[]]\n",
+        )
+    );
+}
