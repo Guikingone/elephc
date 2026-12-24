@@ -526,3 +526,35 @@ TypeError: preg_replace(): Argument #1 ($pattern) must be of type array|string, 
 [8192 preg_replace_callback(): Passing null to parameter #3 ($subject) of type array|string is deprecated @16] ""
 "##);
 }
+
+/// Twig's `Lexer::checkBrackets()`: typed `array` properties as search and replacement, over a
+/// subject destructured from a popped entry, which only exists at run time.
+#[test]
+fn test_replace_takes_array_properties_over_a_destructured_subject() {
+    assert_clean_output(
+        r#"<?php
+class Lexer {
+    private array $openingBrackets = ['{', '(', '['];
+    private array $closingBrackets = ['}', ')', ']'];
+    private array $brackets = [];
+    public function checkBrackets(string $code): void {
+        if (\in_array($code, $this->openingBrackets, true)) {
+            $this->brackets[] = [$code, 1];
+        } elseif (\in_array($code, $this->closingBrackets, true)) {
+            [$expect, $lineno] = array_pop($this->brackets);
+            if ($code !== str_replace($this->openingBrackets, $this->closingBrackets, $expect)) {
+                echo "Unclosed $expect\n";
+            } else {
+                echo "closed $expect at $lineno\n";
+            }
+        }
+    }
+}
+$lexer = new Lexer();
+foreach (['(', '[', ']', ')', '{', ')'] as $code) {
+    $lexer->checkBrackets($code);
+}
+"#,
+        "closed [ at 1\nclosed ( at 1\nUnclosed {\n",
+    );
+}
