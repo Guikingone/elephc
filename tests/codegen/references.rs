@@ -3992,3 +3992,28 @@ mx(null, 1); mx(new A, 80); mx(new B, 90); mx(new stdClass, 100);
     );
     assert_eq!(out, "11 2\n21\n31\n41\n51\n61\n71\nError: Attempt to modify property \"v\" on null\nError: Attempt to modify property \"v\" on null\n82\n92\n102\n");
 }
+
+/// A reference taken through a nullable hop releases the hop's share with the frame: the live
+/// blocks after N calls and after 2N calls are the same, and the alias still writes the property.
+#[test]
+fn test_reference_through_a_nullable_hop_releases_the_hop() {
+    let run = |calls: u32| {
+        let out = compile_and_run_with_heap_debug(&format!(
+            r#"<?php
+class N {{ public ?N $next = null; public int $v = 0; }}
+function bump(N $o): void {{ $x =& $o->next->v; $x++; }}
+$o = new N; $o->next = new N;
+for ($i = 0; $i < {calls}; $i++) {{ bump($o); }}
+echo $o->next->v;
+"#
+        ));
+        assert!(out.success, "{}", out.stderr);
+        assert_eq!(out.stdout, calls.to_string());
+        out.stderr
+            .lines()
+            .find(|line| line.contains("leak summary"))
+            .unwrap_or_else(|| panic!("no leak summary: {}", out.stderr))
+            .to_string()
+    };
+    assert_eq!(run(100), run(200), "live blocks must not grow with the number of calls");
+}

@@ -337,6 +337,14 @@ fn bind_property_reference_cell(
     } else {
         ctx.bind_local_ref_cell_ptr(target, cell_ptr, value_type, Some(span));
     }
+    // A borrowed cell of an owned receiver temporary (`$x =& $o->next->v` on a boxed
+    // `?N`) lives only as long as that object. The frame takes over the temporary's
+    // share, so the cell stays valid and the share is released with the frame.
+    if !owns_cell && alias_object.is_none() && ctx.value_is_owning_temporary(object) {
+        let ty = ctx.builder.value_php_type(object.value).clone();
+        let holder = ctx.declare_synthetic_php_local(ty.clone());
+        store_value_into_temp(ctx, &holder, ty, object, span);
+    }
     if let Some(alias_object) = alias_object {
         ctx.property_ref_alias_sources.insert(
             target.to_string(),
