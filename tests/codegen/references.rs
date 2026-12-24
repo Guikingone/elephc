@@ -3803,3 +3803,192 @@ echo viaNullable($o), byValue($o), "\n";
     );
     assert_eq!(out, "55\n");
 }
+
+/// Verifies an integer-form numeric string binds to `int` exactly (PHP_INT_MAX, 2^53 + 1) and that
+/// one outside the range is a TypeError, for a property store and a parameter.
+#[test]
+fn test_numeric_string_bound_to_int_keeps_every_integer_digit() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $n = 0; }
+function take(int $x): void { echo $x, "\n"; }
+$cases = ["9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809",
+    "9007199254740993", " +42 ", "\n-7\t", "1e2", "12abc", "99999999999999999999999", "0"];
+foreach ($cases as $i => $v) {
+    $c = new C();
+    try { $c->n = $v; echo $i, " prop ", $c->n, "\n"; } catch (TypeError $e) { echo $i, " prop TypeError\n"; }
+    try { echo $i, " param "; take($v); } catch (TypeError $e) { echo "TypeError\n"; }
+}
+"#,
+    );
+    assert_eq!(out, "0 prop 9223372036854775807\n0 param 9223372036854775807\n1 prop TypeError\n1 param TypeError\n2 prop -9223372036854775808\n2 param -9223372036854775808\n3 prop -9223372036854775808\n3 param -9223372036854775808\n4 prop 9007199254740993\n4 param 9007199254740993\n5 prop 42\n5 param 42\n6 prop -7\n6 param -7\n7 prop 100\n7 param 100\n8 prop TypeError\n8 param TypeError\n9 prop TypeError\n9 param TypeError\n10 prop 0\n10 param 0\n");
+}
+
+/// Verifies `$receiver->p =& $x` evaluates a side-effecting receiver once and does not keep the
+/// object alive past what php does.
+#[test]
+fn test_property_reference_bind_releases_a_temporary_receiver_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class C { public int $p = 0; function __construct(public string $n = 'c') {} function __destruct(){ echo "destruct {$this->n}\n"; } }
+function make(string $n): C { echo "make $n\n"; return new C($n); }
+function run(): void {
+    $x = 1;
+    make("a")->p =& $x;
+    echo "after\n";
+    $x = 5;
+    var_dump($x);
+    $kept = [new C('k')];
+    $y = 2;
+    $kept[0 + 0]->p =& $y;
+    $y = 7;
+    var_dump($kept[0]->p);
+}
+run();
+echo "end\n";
+"#,
+    );
+    assert_eq!(out, "make a\ndestruct a\nafter\nint(5)\nint(7)\ndestruct k\nend\n");
+}
+
+/// Verifies that `foreach` and destructuring stores into a by-reference scalar parameter keep the
+/// stored value's type, as PHP does, with and without `strict_types`.
+#[test]
+fn test_foreach_and_destructuring_stores_reach_a_by_ref_scalar_parameter() {
+    for header in ["<?php", "<?php declare(strict_types=1);"] {
+        let source = format!("{header}\n{}", r#"function mixedCall(): mixed { return 'changed'; }
+function fe(int &$v) { foreach ([mixedCall()] as $v) {} echo gettype($v), ':', $v, "\n"; }
+function ld(int &$v) { [$v] = [mixedCall()]; echo gettype($v), ':', $v, "\n"; }
+function fk(int &$k) { foreach (['name' => 1] as $k => $unused) {} echo gettype($k), ':', $k, "\n"; }
+function fd(int &$v, array $items) { foreach ($items as $v) {} echo gettype($v), ':', $v, "\n"; }
+function un(float &$v, array $items) { [$v] = $items; echo gettype($v), ':', $v, "\n"; }
+function ky(int &$v) { ['n' => $v] = ['n' => mixedCall()]; echo gettype($v), ':', $v, "\n"; }
+function nest(string &$v) { [[$v]] = [[42]]; echo gettype($v), ':', $v, "\n"; }
+function swap(int &$a, int &$b) { [$a, $b] = [$b, $a]; }
+class C {
+    public static function s(bool &$v) { foreach ([mixedCall(), 3] as $v) {} }
+    public function m(int &$v) { $f = function () use (&$v) { foreach (['closure'] as $v) {} }; $f(); }
+}
+$a = 1; fe($a); var_dump($a);
+$b = 1; ld($b); var_dump($b);
+$c = 1; fk($c); var_dump($c);
+$d = 1; fd($d, ['x', 'y']); var_dump($d);
+$e = 1.5; un($e, ['z']); var_dump($e);
+$f = 1; ky($f); var_dump($f);
+$g = 'a'; nest($g); var_dump($g);
+$h = 1; $i = 2; swap($h, $i); var_dump($h, $i);
+$j = true; C::s($j); var_dump($j);
+$k = 1; (new C)->m($k); var_dump($k);"#);
+        let out = compile_and_run(&source);
+        assert_eq!(out, "string:changed\nstring(7) \"changed\"\nstring:changed\nstring(7) \"changed\"\nstring:name\nstring(4) \"name\"\nstring:y\nstring(1) \"y\"\nstring:z\nstring(1) \"z\"\nstring:changed\nstring(7) \"changed\"\ninteger:42\nint(42)\nint(2)\nint(1)\nint(3)\nstring(7) \"closure\"\n");
+    }
+}
+
+/// Verifies that `$object->property =& $local` follows PHP's order: a refused value leaves the
+/// property and its aliases untouched, `__set` does not run, and the old value is released once
+/// the property holds its successor.
+#[test]
+fn test_property_rebinding_checks_the_value_before_detaching_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class M { public ?int $p = 1; private array $d = []; public function __set($n, $v) { echo "SET $n\n"; $this->d[$n] = $v; } public function __get($n) { echo "GET $n\n"; return 0; } public function __unset($n) { echo "UNSET $n\n"; } }
+class T { public int $n = 5; public ?D $o = null; public string $s = 'old'; }
+class D { public function __construct(public string $n) {} public function __destruct() { echo "~{$this->n}\n"; } }
+function one($argc) { $m = new M; $x = $argc + 6; $m->p =& $x; $x++; echo $m->p, "\n"; }
+function two($argc) { $t = new T; $x = $argc > 0 ? 'abc' : 3; try { $t->n =& $x; } catch (TypeError $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } echo $t->n, "\n"; }
+function three($argc) { $t = new T; $t->o = new D('a'); $y = new D('b' . $argc); $t->o =& $y; echo "bound\n"; $y = null; echo $t->o === null ? "null\n" : "obj\n"; echo "end\n"; }
+function four($argc) { $t = new T; $a =& $t->s; $b = 'new' . $argc; $t->s =& $b; $b .= '!'; echo $a, ' ', $t->s, "\n"; $a = 'z'; echo $t->s, "\n"; }
+function five($argc) { $t = new T; $x = '9007199254740993'; $t->n =& $x; var_dump($t->n, $x); }
+function six($argc) { $t = new T; $x =& $t->n; $t->n =& $x; $x = 9; echo $t->n, "\n"; }
+function seven($argc) { $o = new stdClass; $x = $argc; $o->q =& $x; $x = 8; echo $o->q, "\n"; $o->q =& $x; $x = 10; echo $o->q, "\n"; }
+class H { public ?P $o = null; }
+class P { public ?H $h = null; public function __construct(public string $n) {} public function __destruct() { echo "~{$this->n} sees ", $this->h === null ? "?" : $this->h->o->n, "\n"; } }
+function eight($argc) { $h = new H; $h->o = new P('old'); $h->o->h = $h; $y = new P('new' . $argc); $h->o =& $y; echo "bound ", $h->o->n, "\n"; $h->o = null; $y = null; gc_collect_cycles(); echo "end\n"; }
+function nine($argc) { $t = new T; $a =& $t->n; $x = $argc > 0 ? 'abc' : 3; try { $t->n =& $x; } catch (TypeError $e) { echo "refused\n"; } $a = 11; echo $t->n, "\n"; }
+one($argc); two($argc); three($argc); four($argc); five($argc); six($argc); seven($argc);
+eight($argc); nine($argc);
+"#,
+    );
+    assert_eq!(out, "8\nTypeError: Cannot assign string to property T::$n of type int\n5\n~a\nbound\n~b1\nnull\nend\nold new1!\nnew1!\nint(9007199254740993)\nint(9007199254740993)\n9\n8\n10\n~old sees new1\nbound new1\n~new1 sees ?\nend\nrefused\n11\n");
+}
+
+/// Verifies `preg_match` and `preg_match_all` captures written through a by-reference scalar
+/// parameter reach the caller as arrays, as PHP does.
+#[test]
+fn test_regex_captures_widen_a_by_ref_scalar_parameter() {
+    let out = compile_and_run(
+        r#"<?php
+function one(int &$p) { preg_match('/b+/', 'abbbc', $p); echo json_encode($p), "\n"; }
+function all(string &$p) { preg_match_all('/b/', 'abbbc', matches: $p); echo json_encode($p), "\n"; }
+$a = 3; one($a); var_dump($a);
+$b = 's'; all($b); echo json_encode($b), "\n";
+"#,
+    );
+    assert_eq!(out, "[\"bbb\"]\narray(1) {\n  [0]=>\n  string(3) \"bbb\"\n}\n[[\"b\",\"b\",\"b\"]]\n[[\"b\",\"b\",\"b\"]]\n");
+}
+
+/// Verifies `$o->next->v =& $x` through a nullable receiver, with an unset loop, a method result,
+/// an element, numeric conversion, a sort through the reference, clone and a closure capture.
+#[test]
+fn test_property_rebinding_through_a_nullable_receiver_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class N { public ?N $next = null; public int $v = 0; public static int $made = 0; public array $a = []; public function __construct(int $v) { $this->v = $v; self::$made++; } }
+function mk(int $v): N { echo "mk$v "; return new N($v); }
+$o = new N(1); $o->next = new N(2);
+for ($i = 0; $i < 3; $i++) { $x = $i * 10 + $argc; $o->next->v =& $x; $x++; echo $o->next->v, ' '; unset($x); } echo $o->next->v, "\n";
+$y = $argc; mk(5)->v =& $y; $y = 7; echo $y, ' ', N::$made, "\n";
+$arr = ['k' => $o]; $z = 'zz'; try { $arr['k']->v =& $z; } catch (TypeError $e) { echo $e->getMessage(), "\n"; } echo $o->v, "\n";
+$f = 2.0 * $argc; $o->v =& $f; var_dump($o->v, $f);
+$list = [3, 1, 2]; $o->a =& $list; sort($list); echo implode(',', $o->a), "\n"; $o->a[] = 9; echo implode(',', $list), "\n";
+$c = clone $o; $c->a[] = 10; echo count($o->a), ' ', count($list), "\n";
+function g(N $n) { $l = 40; $n->v =& $l; $fn = function () use (&$l) { $l++; }; $fn(); return $n->v; } echo g($o), ' ', $o->v, "\n";
+"#,
+    );
+    assert_eq!(out, "2 12 22 22\nmk5 7 3\nCannot assign string to property N::$v of type int\n1\nint(2)\nint(2)\n1,2,3\n1,2,3,9\n5 5\n41 41\n");
+}
+
+/// Verifies the same rebinding forms when the nullable receiver is first copied into a local.
+#[test]
+fn test_property_rebinding_through_a_nullable_local_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class N { public ?N $next = null; public int $v = 0; public static int $made = 0; public array $a = []; public function __construct(int $v) { $this->v = $v; self::$made++; } }
+function mk(int $v): N { echo "mk$v "; return new N($v); }
+$o = new N(1); $o->next = new N(2);
+for ($i = 0; $i < 3; $i++) { $x = $i * 10 + $argc; $t = $o->next; $t->v =& $x; $x++; echo $t->v, ' '; unset($x); } echo $t->v, "\n";
+$y = $argc; mk(5)->v =& $y; $y = 7; echo $y, ' ', N::$made, "\n";
+$arr = ['k' => $o]; $z = 'zz'; try { $o->v =& $z; } catch (TypeError $e) { echo $e->getMessage(), "\n"; } echo $o->v, "\n";
+$f = 2.0 * $argc; $o->v =& $f; var_dump($o->v, $f);
+$list = [3, 1, 2]; $o->a =& $list; sort($list); echo implode(',', $o->a), "\n"; $o->a[] = 9; echo implode(',', $list), "\n";
+$c = clone $o; $c->a[] = 10; echo count($o->a), ' ', count($list), "\n";
+function g(N $n) { $l = 40; $n->v =& $l; $fn = function () use (&$l) { $l++; }; $fn(); return $n->v; } echo g($o), ' ', $o->v, "\n";
+"#,
+    );
+    assert_eq!(out, "2 12 22 22\nmk5 7 3\nCannot assign string to property N::$v of type int\n1\nint(2)\nint(2)\n1,2,3\n1,2,3,9\n5 5\n41 41\n");
+}
+
+/// Verifies `=&` on a property of a receiver whose class is known only at run time (a union, an
+/// untyped or `mixed` parameter, `stdClass`, a static property, an element) and on `null`.
+#[test]
+fn test_property_rebinding_on_boxed_receivers_matches_php() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public int $v = 1; public ?A $next = null; public static ?A $inst = null; public ?A $self = null; public function get(): ?A { return $this->self; } }
+class B { public int $v = 2; public ?A $next = null; }
+function pick(int $n): A|B { return $n > 0 ? new B : new A; }
+function untyped($o, int $n) { $x = $n; $o->v =& $x; $x++; echo $o->v, "\n"; }
+function nul(?A $o) { $x = 5; try { $o->v =& $x; } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+function mx(mixed $o, int $n) { $x = $n; try { $o->v =& $x; $x += 2; echo $o->v, "\n"; } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+$u = pick($argc); $a = $u->v; $x = 10; $u->v =& $x; $x++; echo $u->v, ' ', $a, "\n";
+untyped(new A, 20); untyped(new B, 30);
+$s = new stdClass; $s->v = 3; untyped($s, 40);
+A::$inst = new A; $y = 50; A::$inst->v =& $y; $y++; echo A::$inst->v, "\n";
+$r = new A; $r->self = new A; $z = 60; $r->get()->v =& $z; $z++; echo $r->get()->v, "\n";
+$arr = [new A]; $w = 70; $arr[0]->v =& $w; $w++; echo $arr[0]->v, "\n";
+nul(null); nul(new A);
+mx(null, 1); mx(new A, 80); mx(new B, 90); mx(new stdClass, 100);
+"#,
+    );
+    assert_eq!(out, "11 2\n21\n31\n41\n51\n61\n71\nError: Attempt to modify property \"v\" on null\nError: Attempt to modify property \"v\" on null\n82\n92\n102\n");
+}

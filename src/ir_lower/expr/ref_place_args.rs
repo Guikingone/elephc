@@ -1876,7 +1876,7 @@ fn untyped_property_place(ctx: &LoweringContext<'_, '_>, place: &Expr) -> bool {
         .is_some_and(|index| !info.property_slot_is_declared(index, property))
 }
 
-fn place_object_class_name(ctx: &LoweringContext<'_, '_>, object: &Expr) -> Option<String> {
+pub(in crate::ir_lower) fn place_object_class_name(ctx: &LoweringContext<'_, '_>, object: &Expr) -> Option<String> {
     if let Some(PhpType::Object(class_name)) =
         static_place_type(ctx, object).map(|ty| ty.codegen_repr())
     {
