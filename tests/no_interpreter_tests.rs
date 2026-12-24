@@ -4733,7 +4733,7 @@ fn test_startup_declares_the_secondary_classes_of_a_file() {
     assert_eq!(run_startup("startup_secondary_classes", &files, None), expected);
     let preload = "<?php\nrequire __DIR__ . '/../autoload.php';\nrequire __DIR__ . '/../src/A.php';\n";
     assert_eq!(run_startup("startup_secondary_classes_preloaded", &files, Some(preload)), expected);
-||||||| merged common ancestors
+}
 
 /// A gradual-array helper named only by an autoloaded file is declared although the entry program
 /// already needed another one: the Symfony Demo's dev `--web` build lowered Monolog's
