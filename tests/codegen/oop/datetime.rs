@@ -4425,3 +4425,66 @@ t(fn() => json_encode([(array) new DateTimeZone('+01:00') === [] ? 'hidden' : 'h
         )
     );
 }
+
+/// Ordering and comparing `DateTimeZone`s, same kind and mixed kinds, under every operator: the
+/// `DateException` is catchable and nothing the comparison held stays alive.
+#[test]
+fn test_datetime_zone_comparisons_are_catchable_and_release_their_operands() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+for ($i = 0; $i < 4; $i++) try { $p = new DateTimeZone("UTC"); $q = new DateTimeZone("utc"); echo json_encode(match (true) { default => $p < $q }), json_encode($p != $q), "\n"; } catch (Throwable $e) { echo get_class($e), $e->getMessage(), "\n"; }
+foreach (["==", "<", "!="] as $op) try { $p = new DateTimeZone("UTC"); $q = new DateTimeZone("+00:00"); echo "UTC", $op, "x", " ", json_encode(match ($op) { "==" => $p == $q, "<" => $p < $q, "!=" => $p != $q }), "\n"; } catch (Throwable $e) { echo $e->getMessage(), "\n"; }
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p == $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p != $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p < $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p <= $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p > $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p >= $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+for ($i = 0; $i < 3; $i++) { foreach ([["UTC", "UTC"], ["UTC", "utc"], ["+01:00", "+01:00"], ["+01:00", "Europe/Paris"]] as [$a, $b]) {
+    try { $p = new DateTimeZone($a); $q = new DateTimeZone($b); echo json_encode($p <=> $q), ' '; } catch (DateException $e) { echo 'x '; }
+} }
+echo "\n";
+"#,
+    );
+    assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        concat!(
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "DateExceptionCannot compare two different kinds of DateTimeZone objects\n",
+            "UTC==x Cannot compare two different kinds of DateTimeZone objects\n",
+            "UTC<x Cannot compare two different kinds of DateTimeZone objects\n",
+            "UTC!=x Cannot compare two different kinds of DateTimeZone objects\n",
+            "true x true x true x true x true x true x \n",
+            "false x false x false x false x false x false x \n",
+            "false x false x false x false x false x false x \n",
+            "true x true x true x true x true x true x \n",
+            "false x false x false x false x false x false x \n",
+            "true x true x true x true x true x true x \n",
+            "0 x 0 x 0 x 0 x 0 x 0 x \n",
+        ),
+        "stderr={}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
