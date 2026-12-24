@@ -72,19 +72,43 @@ pub fn preload_declarations(
     let parsed =
         crate::source::finalize_physical_program(parsed, &content, preload_path, source_mode, defines)?;
     let preload_dir = preload_path.parent().unwrap_or(base_dir);
-    let mut requires = include_statements(&parsed);
-    let (unit_functions, mut include_units) = compile_file_units(&parsed, preload_dir, defines);
-    requires.extend(unit_functions);
-    let (directory_requires, directory_units, directory_unit_functions) =
-        preload_directory_closure(preload_path, preload_dir, defines, &include_units);
-    requires.extend(directory_requires);
-    requires.extend(directory_unit_functions);
-    include_units.extend(directory_units);
+    let parsed = decide_file_exists(parsed);
+    // The preload scripts this one requires are preload scripts too, not files to inline: their
+    // includes join this script's, and their directories hold the generated code.
+    let mut nested = Vec::new();
+    let (mut requires, only_wraps) = preload_includes(preload_path, &parsed, defines, &mut nested);
+    let mut scripts = Vec::new();
+    if !only_wraps {
+        scripts.push((preload_path.to_path_buf(), parsed.clone()));
+    }
+    scripts.append(&mut nested);
+    let mut include_units: Vec<crate::ir::IncludeUnit> = Vec::new();
+    for (script, program) in &scripts {
+        let directory = script.parent().unwrap_or(base_dir);
+        let (unit_functions, units) = compile_file_units(program, directory, defines);
+        requires.extend(unit_functions);
+        include_units.extend(units);
+    }
+    let mut closed = HashSet::default();
+    for (script, _) in &scripts {
+        let directory = script.parent().unwrap_or(base_dir);
+        if !closed.insert(directory.to_path_buf()) {
+            continue;
+        }
+        let (directory_requires, directory_units, directory_unit_functions) =
+            preload_directory_closure(script, directory, defines, &include_units);
+        requires.extend(directory_requires);
+        requires.extend(directory_unit_functions);
+        include_units.extend(directory_units);
+    }
     // The classes the script itself names -- Symfony's generated
     // `App_Kernel*Container.preload.php` lists them as `$classes[] = '…';` after its requires --
     // join the first pass like the requires do. Only requires reach `resolved`, so a scan of it
     // alone never saw them, and a script made of nothing but that list returned here empty.
-    requires.extend(named_class_requires(&[&parsed], autoload, &HashSet::default()));
+    let programs: Vec<&[Stmt]> = std::iter::once(parsed.as_slice())
+        .chain(scripts.iter().map(|(_, program)| program.as_slice()))
+        .collect();
+    requires.extend(named_class_requires(&programs, autoload, &HashSet::default()));
     if requires.is_empty() {
         return Ok(PreloadedDeclarations::default());
     }
@@ -580,6 +604,19 @@ fn fold_literal_path(expr: &Expr) -> Option<String> {
             op: crate::parser::ast::BinOp::Concat,
             right,
         } => Some(fold_literal_path(left)? + &fold_literal_path(right)?),
+        ExprKind::FunctionCall { name, args } if name.as_str().trim_start_matches('\\').eq_ignore_ascii_case("dirname") => {
+            let (first, rest) = args.split_first()?;
+            let levels = match rest {
+                [] => 1,
+                [Expr { kind: ExprKind::IntLiteral(levels), .. }] => usize::try_from(*levels).ok()?,
+                _ => return None,
+            };
+            let mut path = PathBuf::from(fold_literal_path(first)?);
+            for _ in 0..levels {
+                path.pop();
+            }
+            Some(path.to_string_lossy().into_owned())
+        }
         _ => None,
     }
 }
@@ -1402,6 +1439,112 @@ fn collect_include_exprs(expr: &Expr, span: Span, out: &mut Program) {
     }
 }
 
+/// Decides every `if (file_exists(<constant path>))` of a preload script now: preloading runs
+/// once, at startup, against the files the binary was built from.
+fn decide_file_exists(program: Program) -> Program {
+    let mut out = Vec::new();
+    for mut stmt in program {
+        match stmt.kind {
+            StmtKind::NamespaceBlock { name, body } => {
+                stmt.kind = StmtKind::NamespaceBlock { name, body: decide_file_exists(body) };
+                out.push(stmt);
+            }
+            StmtKind::Synthetic(body) => {
+                stmt.kind = StmtKind::Synthetic(decide_file_exists(body));
+                out.push(stmt);
+            }
+            StmtKind::If { condition, then_body, elseif_clauses, else_body }
+                if elseif_clauses.is_empty() && constant_file_test(&condition).is_some() =>
+            {
+                let taken = if constant_file_test(&condition) == Some(true) {
+                    then_body
+                } else {
+                    else_body.unwrap_or_default()
+                };
+                out.extend(decide_file_exists(taken));
+            }
+            kind => {
+                stmt.kind = kind;
+                out.push(stmt);
+            }
+        }
+    }
+    out
+}
+
+/// The value of `file_exists(<constant path>)`, `is_file(…)` or their negation, when it has one
+/// at build time.
+fn constant_file_test(condition: &Expr) -> Option<bool> {
+    if let ExprKind::Not(inner) = &condition.kind {
+        return constant_file_test(inner).map(|value| !value);
+    }
+    let ExprKind::FunctionCall { name, args } = &condition.kind else {
+        return None;
+    };
+    let name = name.as_str().trim_start_matches('\\').to_ascii_lowercase();
+    let [argument] = args.as_slice() else {
+        return None;
+    };
+    let path = PathBuf::from(fold_literal_path(argument)?);
+    if !path.is_absolute() {
+        return None;
+    }
+    match name.as_str() {
+        "file_exists" => Some(path.exists()),
+        "is_file" => Some(path.is_file()),
+        _ => None,
+    }
+}
+
+/// Parses `path` when it is a preload script a preload script requires: named `…preload.php`, it
+/// declares nothing and requires files. `vendor/autoload.php` is an ordinary required file.
+fn nested_preload_script(path: &Path, defines: &HashSet<String>) -> Option<Program> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    if !name.ends_with("preload.php") {
+        return None;
+    }
+    let program = decide_file_exists(parse_physical_file(path, defines)?);
+    (declared_names(&program).is_empty() && !include_statements(&program).is_empty()).then_some(program)
+}
+
+/// The includes of a preload script, with each required preload script replaced by its own,
+/// recursively; `nested` collects those scripts. The flag says the script does nothing but
+/// require preload scripts, so its directory holds no generated code of its own.
+fn preload_includes(
+    script: &Path,
+    program: &[Stmt],
+    defines: &HashSet<String>,
+    nested: &mut Vec<(PathBuf, Program)>,
+) -> (Program, bool) {
+    let mut includes = Vec::new();
+    let mut ordinary = 0;
+    let mut wrapped = 0;
+    for stmt in include_statements(program) {
+        let target = match &stmt.kind {
+            StmtKind::Include { path, .. } => fold_literal_path(path)
+                .map(PathBuf::from)
+                .filter(|target| target.is_absolute())
+                .and_then(|target| crate::source::canonical(&target).ok()),
+            _ => None,
+        };
+        let inner = target
+            .filter(|target| target != script && nested.iter().all(|(seen, _)| seen != target))
+            .and_then(|target| nested_preload_script(&target, defines).map(|program| (target, program)));
+        match inner {
+            Some((target, program)) => {
+                wrapped += 1;
+                nested.push((target.clone(), program.clone()));
+                includes.extend(preload_includes(&target, &program, defines, nested).0);
+            }
+            None => {
+                ordinary += 1;
+                includes.push(stmt);
+            }
+        }
+    }
+    (includes, ordinary == 0 && wrapped > 0)
+}
+
 /// Returns the directories of generated code a preload script stands for: its own, and that of
 /// every preload script it requires, followed transitively.
 ///
@@ -1427,7 +1570,9 @@ pub fn preload_script_directories(script: &Path, defines: &HashSet<String>) -> V
         {
             continue;
         }
-        if let Some(directory) = script.parent() {
+        let program = decide_file_exists(program);
+        let only_wraps = preload_includes(&script, &program, defines, &mut Vec::new()).1;
+        if let Some(directory) = script.parent().filter(|_| !only_wraps) {
             directories.push(directory.to_path_buf());
         }
         for include in include_statements(&program) {

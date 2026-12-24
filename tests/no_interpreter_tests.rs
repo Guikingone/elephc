@@ -4156,6 +4156,65 @@ fn no_interpreter_include_list_accepts_listed_files_that_include_one_another() {
     }
 }
 
+/// A `config/preload.php` that requires the generated preload under `if (file_exists(…))`, as
+/// Symfony's does: the guard is decided at build time, the generated script is followed like a
+/// preload script, and a file it shares with the program is declared once. A missing generated
+/// script runs the other arm, or preloads nothing.
+#[test]
+fn no_interpreter_preload_wrapper_follows_the_generated_preload_behind_file_exists() {
+    let dir = make_test_dir("preload_wrapper");
+    for sub in ["config", "var/cache/prod/C", "vendor/composer"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    let generated = "var/cache/prod/App.preload.php";
+    let files = [
+        (
+            "config/preload.php",
+            "<?php\nif (file_exists(dirname(__DIR__) . '/var/cache/prod/App.preload.php')) {\n    require dirname(__DIR__) . '/var/cache/prod/App.preload.php';\n} else {\n    require dirname(__DIR__) . '/fallback.php';\n}\n",
+        ),
+        (
+            generated,
+            "<?php\nif (in_array(PHP_SAPI, ['nothing'], true)) {\n    return;\n}\nrequire dirname(__DIR__, 3) . '/vendor/autoload.php';\nrequire __DIR__ . '/C/Service.php';\n$classes = [];\n$classes[] = 'Composer\\Autoload\\ClassLoader';\n",
+        ),
+        (
+            "vendor/autoload.php",
+            "<?php\nrequire_once __DIR__ . '/composer/ClassLoader.php';\nreturn new \\Composer\\Autoload\\ClassLoader();\n",
+        ),
+        (
+            "vendor/composer/ClassLoader.php",
+            "<?php\nnamespace Composer\\Autoload;\nclass ClassLoader { public function name(): string { return 'loader'; } }\n",
+        ),
+        ("var/cache/prod/C/Service.php", "<?php\nclass Service { public function name(): string { return 'service'; } }\n"),
+        ("fallback.php", "<?php\nclass Fallback {}\n"),
+        (
+            "main.php",
+            "<?php\n$loader = require __DIR__ . '/vendor/autoload.php';\necho $loader->name(), \"\\n\";\nvar_dump(class_exists('Service'), class_exists('Fallback'));\n",
+        ),
+        (
+            "elephc.toml",
+            "[ini]\n\"opcache.enable_cli\" = true\n\"opcache.preload\" = \"config/preload.php\"\n",
+        ),
+    ];
+    for (name, source) in files {
+        fs::write(dir.join(name), source).unwrap();
+    }
+    for present in [true, false] {
+        if !present {
+            fs::remove_file(dir.join(generated)).unwrap();
+        }
+        compile_ok(&dir, &[]);
+        let ours = Command::new(dir.join("main")).current_dir(&dir).output().unwrap();
+        let php = Command::new("php")
+            .args(["-n", "-d", "display_errors=stderr", "-d", "opcache.enable_cli=1", "-d"])
+            .arg(format!("opcache.preload={}", dir.join("config/preload.php").display()))
+            .arg(dir.join("main.php"))
+            .current_dir(&dir)
+            .output()
+            .expect("php must be installed to pin the reference behaviour");
+        assert_eq!(text(&ours.stdout), text(&php.stdout), "generated preload present: {present}: {}", text(&ours.stderr));
+    }
+}
+
 /// An absent and an empty list leave the generated assembly byte-identical.
 #[test]
 fn no_interpreter_empty_include_list_changes_no_assembly() {
