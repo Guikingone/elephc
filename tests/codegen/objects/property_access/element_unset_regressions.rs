@@ -312,3 +312,34 @@ echo "done\n";
     assert_eq!(out.stdout, "kept|drop|after|".repeat(20) + "done\n");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// `unset()` of an element of a typed static property that was never assigned is a no-op in PHP,
+/// not an "accessed before initialization" error (Symfony's `LoggerListener` shape).
+#[test]
+fn test_unset_element_of_uninitialized_typed_static_property() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class UninitializedStaticElements {
+    private static \WeakMap $map;
+    private static array $list;
+    public static function drop(object $object, string $key): void {
+        unset(self::$map[$object]);
+        echo "w;";
+        unset(self::$list[$key]);
+        echo "a;\n";
+    }
+    public static function fill(object $object, string $key): void {
+        self::$map = new \WeakMap();
+        self::$map[$object] = 1;
+        self::$list = [$key => 1, "keep" => 2];
+        unset(self::$map[$object]);
+        unset(self::$list[$key]);
+        echo count(self::$map), ":", implode(",", array_keys(self::$list)), "\n";
+    }
+}
+UninitializedStaticElements::drop(new stdClass(), "k" . $argc);
+UninitializedStaticElements::fill(new stdClass(), "k" . $argc);
+"#);
+    assert!(out.success, "stdout: {}\nstderr: {}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "w;a;\n0:keep\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
