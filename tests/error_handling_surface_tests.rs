@@ -592,3 +592,31 @@ fn a_program_that_names_nothing_emits_no_error_handling_code() {
         using.len()
     );
 }
+
+/// php narrows `error_reporting()` to the fatal levels while `@` runs, which is how a user error
+/// handler (Symfony's, for one) ignores a silenced diagnostic. The full mask was read instead,
+/// so every silenced notice was logged.
+#[test]
+fn error_reporting_read_under_silence_keeps_only_the_fatal_levels() {
+    let (stdout, _) = compile_and_run(
+        "errsurface_silenced",
+        r#"<?php
+set_error_handler(function (int $level, string $message) {
+    echo (error_reporting() & $level) ? "reported " : "silenced ", error_reporting(), " $message\n";
+    return true;
+});
+function raise(): string { trigger_error('inside', E_USER_WARNING); return "r\n"; }
+function thrower(): void { throw new RuntimeException('x'); }
+echo error_reporting(), "\n";
+echo @raise();
+echo raise();
+@fopen('/nonexistent/x', 'r');
+echo @error_reporting(), " ", error_reporting(), "\n";
+error_reporting(E_ERROR | E_WARNING);
+echo @error_reporting(), " ", error_reporting(), "\n";
+error_reporting(E_ALL);
+try { @thrower(); } catch (RuntimeException $e) { echo "caught ", error_reporting(), "\n"; }
+"#,
+    );
+    assert_eq!(stdout, "30719\nsilenced 4437 inside\nr\nreported 30719 inside\nr\nsilenced 4437 fopen(/nonexistent/x): Failed to open stream: No such file or directory\n4437 30719\n1 3\ncaught 30719\n");
+}
