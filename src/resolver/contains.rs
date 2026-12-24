@@ -263,6 +263,9 @@ fn expr_has_includes(expr: &Expr) -> bool {
             expr_has_includes(object)
         }
         ExprKind::ObjectClassName { object } => expr_has_includes(object),
+        ExprKind::StaticPropertyAccess { receiver: crate::parser::ast::StaticReceiver::Dynamic(class), .. } => {
+            expr_has_includes(class)
+        }
         ExprKind::StringLiteral(_)
         | ExprKind::IntLiteral(_)
         | ExprKind::FloatLiteral(_)

@@ -524,6 +524,13 @@ pub(super) fn resolve_expr(
             }
             ExprKind::Runtime(runtime)
         }
+        ExprKind::StaticPropertyAccess {
+            receiver: crate::parser::ast::StaticReceiver::Dynamic(class),
+            property,
+        } => ExprKind::StaticPropertyAccess {
+            receiver: crate::parser::ast::StaticReceiver::Dynamic(Box::new(resolve_expr(*class, base_dir, declared_once, include_chain, state, function_variants)?)),
+            property,
+        },
         // Leaves. Listed one by one so a new `ExprKind` fails to compile here instead of
         // carrying an include past the resolver.
         leaf @ (ExprKind::StringLiteral(_)

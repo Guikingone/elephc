@@ -138,6 +138,25 @@ fn intl_deprecated_class_constant_read(
     }
 }
 
+/// The receivers no name rule rewrites, except `(expr)::`, whose class expression holds names of
+/// its own.
+fn resolve_other_receiver(
+    receiver: &StaticReceiver,
+    current_namespace: Option<&str>,
+    imports: &Imports,
+    symbols: &Symbols,
+) -> StaticReceiver {
+    match receiver {
+        StaticReceiver::Dynamic(class) => StaticReceiver::Dynamic(Box::new(resolve_expr(
+            class,
+            current_namespace,
+            imports,
+            symbols,
+        ))),
+        _ => receiver.clone(),
+    }
+}
+
 /// Recursively resolves names in an expression, returning a new expression with
 /// all name references rewritten according to namespace and import rules.
 ///
@@ -576,7 +595,7 @@ pub(super) fn resolve_expr(
                 StaticReceiver::Generic(class_type) => StaticReceiver::Generic(
                     resolve_type_expr(class_type, current_namespace, imports, symbols),
                 ),
-                _ => receiver.clone(),
+                _ => resolve_other_receiver(receiver, current_namespace, imports, symbols),
             },
             property: property.clone(),
         },
@@ -590,7 +609,7 @@ pub(super) fn resolve_expr(
                 StaticReceiver::Generic(class_type) => StaticReceiver::Generic(
                     resolve_type_expr(class_type, current_namespace, imports, symbols),
                 ),
-                _ => receiver.clone(),
+                _ => resolve_other_receiver(receiver, current_namespace, imports, symbols),
             },
         },
         ExprKind::ObjectClassName { object } => ExprKind::ObjectClassName {
@@ -606,7 +625,7 @@ pub(super) fn resolve_expr(
                 StaticReceiver::Generic(class_type) => StaticReceiver::Generic(
                     resolve_type_expr(class_type, current_namespace, imports, symbols),
                 ),
-                _ => receiver.clone(),
+                _ => resolve_other_receiver(receiver, current_namespace, imports, symbols),
             };
             if !in_constant_expression() {
                 if let StaticReceiver::Named(class) = &resolved_receiver {
@@ -626,6 +645,12 @@ pub(super) fn resolve_expr(
                 name: name.clone(),
             }
         }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            ExprKind::DynamicStaticPropertyAccess {
+                receiver: resolve_other_receiver(receiver, current_namespace, imports, symbols),
+                property: Box::new(resolve_expr(property, current_namespace, imports, symbols)),
+            }
+        }
         ExprKind::DynamicScopedConstantAccess { receiver, name } => {
             ExprKind::DynamicScopedConstantAccess {
                 receiver: Box::new(resolve_expr(receiver, current_namespace, imports, symbols)),
@@ -642,7 +667,7 @@ pub(super) fn resolve_expr(
                 StaticReceiver::Generic(class_type) => StaticReceiver::Generic(
                     resolve_type_expr(class_type, current_namespace, imports, symbols),
                 ),
-                _ => receiver.clone(),
+                _ => resolve_other_receiver(receiver, current_namespace, imports, symbols),
             },
             args: args
                 .iter()
@@ -695,7 +720,7 @@ pub(super) fn resolve_expr(
                 StaticReceiver::Generic(class_type) => StaticReceiver::Generic(
                     resolve_type_expr(class_type, current_namespace, imports, symbols),
                 ),
-                _ => receiver.clone(),
+                _ => resolve_other_receiver(receiver, current_namespace, imports, symbols),
             };
             // Keep the source spelling: dispatch lookups fold case at lookup
             // time, and `__callStatic` must receive the as-written name.
@@ -777,7 +802,7 @@ pub(super) fn resolve_expr(
                 StaticReceiver::Generic(class_type) => StaticReceiver::Generic(
                     resolve_type_expr(class_type, current_namespace, imports, symbols),
                 ),
-                _ => receiver.clone(),
+                _ => resolve_other_receiver(receiver, current_namespace, imports, symbols),
                 },
                 method: super::generic_calls::resolve_method_reference(
                     method, current_namespace, imports, symbols, true,

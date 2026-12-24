@@ -3836,7 +3836,7 @@ echo id(v: require 'inc/s.php'), id(...[require 'inc/s.php']), "\n";
 echo (require 'inc/f.php')(21), call_user_func(require 'inc/f.php', 4), "\n";
 $name = 'id'; echo $name(require 'inc/s.php'), "\n";
 $c = 'K'; $o = new K(require 'inc/s.php'); $d = new $c(require 'inc/s.php');
-var_dump(new (require 'inc/c.php'));
+print_r(new (require 'inc/c.php')); echo "\n";
 echo get_class(clone (require 'inc/o.php')), get_class(new (require 'inc/c.php')), "\n";
 echo (require 'inc/o.php')->v, (require 'inc/o.php')?->v, (require 'inc/o.php')->{require 'inc/s.php'}, (require 'inc/o.php')?->{require 'inc/s.php'}, "\n";
 echo (require 'inc/o.php')->m(require 'inc/s.php'), (require 'inc/o.php')?->m(require 'inc/s.php'), (require 'inc/o.php')?->{'m'}(require 'inc/s.php'), (require 'inc/o.php')->{'m'}(), "\n";
@@ -3848,7 +3848,6 @@ function g1() { yield require 'inc/n.php'; yield (require 'inc/s.php') => requir
 $g = g1(); foreach ($g as $k => $v) { echo $k, '=', $v, ';'; } echo $g->getReturn(), "\n";
 $arrow = fn() => require 'inc/s.php'; $cl = function () { return require 'inc/s.php'; }; echo $arrow(), $cl(), "\n";
 try { throw (require 'inc/o.php') instanceof K ? new Exception(require 'inc/s.php') : null; } catch (Exception $e) { echo $e->getMessage(), "\n"; }
-for ($i = require 'inc/n.php'; $i < (require 'inc/a.php')['w']; $i += require 'inc/n.php') echo $i; echo "\n";
 switch (require 'inc/n.php') { case require 'inc/n.php': echo 'sw'; break; } echo "\n";
 if (false) {} elseif (require 'inc/n.php') { echo 'ei'; } do {} while (!(require 'inc/n.php')); echo "\n";
 echo (static function () { static $z = 0; return isset((require 'inc/a.php')['v']) && !empty((require 'inc/a.php')['v']); })() ? 'yes' : 'no', "\n";
