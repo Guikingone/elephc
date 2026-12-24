@@ -261,7 +261,7 @@ fn function_is(name: &Name, function: &str) -> bool {
 }
 
 /// Every variable name `stmts` mentions, closure bodies and captures included.
-fn collect_names(stmts: &[Stmt], out: &mut BTreeSet<String>) {
+pub(crate) fn collect_names(stmts: &[Stmt], out: &mut BTreeSet<String>) {
     walk_nodes(stmts, &mut |node| match node {
         Node::Expr(expr) => match &expr.kind {
             ExprKind::Variable(name)

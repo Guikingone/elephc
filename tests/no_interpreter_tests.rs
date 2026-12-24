@@ -3573,3 +3573,22 @@ fn default_build_stays_closed_when_a_root_preload_requires_the_generated_one() {
     assert!(!links_interpreter(&dir), "the preload's computed include linked the interpreter");
     assert_eq!(text(&run(&dir).stdout), "factory\n");
 }
+
+/// A literal include is compiled wherever it stands in an expression, when its file is not one
+/// an include unit can answer (here it writes locals the caller then reads).
+#[test]
+fn no_interpreter_literal_include_is_found_in_every_expression_position() {
+    let dir = make_test_dir("cw_include_positions");
+    fs::write(dir.join("o.php"), "<?php\n$c = 'stdClass';\n$o = new $c();\n$seen = ($seen ?? 0) + 1;\nreturn get_class($o);\n").unwrap();
+    fs::write(dir.join("once.php"), "<?php\n$c = 'stdClass';\n$o = new $c();\nreturn get_class($o);\n").unwrap();
+    let main = r#"<?php
+function id($v) { return $v; }
+function two($a, $b) { echo $a, ' ', $b, "\n"; }
+function first() { echo "first "; return 'x'; }
+class K {
+    public $v;
+    public static $s;
+    public function __construct($v = null) { $this->v = $v ?? require __DIR__ . '/o.php'; }
+    public function m($v) { return $v; }
+    public static function n($v) { return $v; }
+}

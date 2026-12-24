@@ -49,6 +49,11 @@ pub(super) fn resolve_expr(
             once,
             required,
         } => {
+            if let Some(call) = super::scoped_expression_include::scoped_include_call(
+                &path, once, required, base_dir, state, span,
+            ) {
+                return resolve_expr(call, base_dir, declared_once, include_chain, state, function_variants);
+            }
             let path = resolve_expr(
                 *path,
                 base_dir,
