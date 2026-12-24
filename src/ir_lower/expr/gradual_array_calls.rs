@@ -71,6 +71,17 @@ fn filed_type<'a>(ctx: &'a LoweringContext<'_, '_>, expr: &Expr) -> Option<&'a P
         .get(&(ctx.loop_storage_scope.clone(), expr.span))
 }
 
+/// Fails the build, naming the helper, when the prelude did not declare one the rewrite calls:
+/// the call would otherwise die at run time as an undefined function.
+fn require_helper(ctx: &LoweringContext<'_, '_>, helper: &str, expr: &Expr) {
+    if !ctx.functions.contains_key(helper) {
+        crate::ir_lower::diagnostics::refuse(
+            expr.span,
+            &format!("internal compiler error: the array helper {helper}() is not declared"),
+        );
+    }
+}
+
 /// Lowers a call to one of the prelude helpers.
 fn call_helper(
     ctx: &mut LoweringContext<'_, '_>,
@@ -78,6 +89,7 @@ fn call_helper(
     args: &[Expr],
     expr: &Expr,
 ) -> LoweredValue {
+    require_helper(ctx, helper, expr);
     lower_function_call(ctx, &crate::names::Name::unqualified(helper), args, expr)
 }
 
@@ -143,6 +155,7 @@ fn lower_flagged_sort(
     }
     let reverse = matches!(builtin, "rsort" | "arsort");
     let keeps_keys = matches!(builtin, "asort" | "arsort");
+    require_helper(ctx, prelude::SORT_COMPARATOR_NAME, expr);
     let comparator = synthetic_call(
         prelude::SORT_COMPARATOR_NAME,
         vec![(*flags).clone(), e_bool(reverse)],
@@ -320,12 +333,17 @@ fn lower_gradual_signal_set(
     }
     let position = if builtin == "pcntl_sigprocmask" { 1 } else { 0 };
     let signals = args.get(position)?;
-    if !matches!(
+    // The rewritten call comes back here; it is left to the native lowering whatever type the
+    // helper's result has, or the rewrite would recurse without end.
+    let rewritten_before = matches!(&signals.kind, ExprKind::FunctionCall { name, .. }
+        if name.as_str().trim_start_matches('\\') == prelude::SIGNAL_SET_NAME);
+    if rewritten_before || !matches!(
         materialized_expr_type_for_merge(ctx, signals).codegen_repr(),
         PhpType::Mixed | PhpType::Union(_)
     ) {
         return None;
     }
+    require_helper(ctx, prelude::SIGNAL_SET_NAME, expr);
     let checked = synthetic_call(
         prelude::SIGNAL_SET_NAME,
         vec![
