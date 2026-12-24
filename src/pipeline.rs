@@ -1704,6 +1704,13 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     );
     decl_trace("after conditional-classes", &ast);
 
+    // Every activation event is in place: declare each startup class's parents before it.
+    let ast = if crate::backend_gap_prelude::program_guards_class_use(&crate::ast_usage::collect(&ast)) {
+        crate::autoload::parents_first::declare_parents_first(ast, &declaration_source_files.autoloaded_class_likes)
+    } else {
+        ast
+    };
+
     // `$class::$property` through a run-time class resolves over the classes the program declares.
     let ast = crate::dynamic_static_props::rewrite(ast);
 
