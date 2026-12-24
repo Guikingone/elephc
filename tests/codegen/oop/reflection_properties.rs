@@ -671,3 +671,33 @@ $b->x = 10; echo $b->x, ",", $b->y, "\n";
     );
     assert_eq!(out, "7\nhookX hookY 8,10\n9\n1,9\nhookX hookY 10,12\n");
 }
+
+/// A by-reference bind whose property name is only known at run time stores the slot boxed;
+/// reflection must still report the declaration (Symfony's PropertyAccessor does this to
+/// component properties, and `debug:live-component` printed `mixed`).
+#[test]
+fn test_reflection_property_type_survives_a_dynamic_reference_bind() {
+    let out = compile_and_run(
+        r#"<?php
+class Dep {}
+final class C {
+    public string $query = '';
+    public ?string $action = null;
+    public ?Dep $dep = null;
+    public int|string $id = 0;
+    public array $items = [];
+}
+$c = new C();
+$names = ['query', 'action', 'dep', 'id', 'items'];
+for ($i = 0; $i < count($names); $i++) {
+    $k = $names[$i];
+    $x = &$c->$k;
+    unset($x);
+}
+$n = [C::class][$argc - 1];
+foreach ((new ReflectionClass($n))->getProperties() as $p) echo $p->getType(), " ", $p->getName(), "\n";
+echo (new ReflectionProperty($n, 'query'))->getType(), "\n";
+"#,
+    );
+    assert_eq!(out, "string query\n?string action\n?Dep dep\nstring|int id\narray items\nstring\n");
+}

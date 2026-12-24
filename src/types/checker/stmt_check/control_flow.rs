@@ -377,7 +377,12 @@ pub(in crate::types::checker) fn widen_properties_for_receiver_reference(
                     && declared != PhpType::Mixed
                     && crate::types::param_binding::property_ref_type_code(&declared).is_some()
                 {
-                    info.boxed_property_declared_types.entry(slot).or_insert(declared);
+                    info.boxed_property_declared_types.entry(slot).or_insert(declared.clone());
+                }
+                if declared != PhpType::Mixed
+                    && info.property_slot_is_declared(slot, &info.properties[slot].0.clone())
+                {
+                    info.widened_property_declarations.entry(slot).or_insert(declared);
                 }
                 info.properties[slot].1 = PhpType::Mixed;
             }

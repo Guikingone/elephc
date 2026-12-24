@@ -296,6 +296,7 @@ fn class_info(_class_name: &str) -> ClassInfo {
         declared_static_properties: Default::default(),
         boxed_static_declared_types: HashMap::default(),
         boxed_property_declared_types: HashMap::default(),
+        widened_property_declarations: HashMap::default(),
         final_static_properties: Default::default(),
         method_decls: Vec::new(),
         methods,

@@ -303,6 +303,7 @@ impl ClassBuildState {
             declared_static_properties: self.declared_static_properties,
             boxed_static_declared_types: HashMap::default(),
             boxed_property_declared_types: HashMap::default(),
+            widened_property_declarations: HashMap::default(),
             final_static_properties: self.final_static_properties,
             method_decls: class.methods.iter().cloned().map(std::sync::Arc::new).collect(),
             methods: self.method_sigs,
