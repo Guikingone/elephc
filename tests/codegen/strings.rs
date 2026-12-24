@@ -9,6 +9,8 @@
 
 use crate::support::*;
 
+#[path = "strings/number_format_rounding.rs"]
+mod number_format_rounding;
 #[path = "strings/mbstring_regex_match.rs"]
 mod mbstring_regex_match;
 #[path = "strings/mbstring_regex_capture.rs"]

@@ -15,9 +15,11 @@
 //!   itself. That keeps a format that lands near the end of the 64 KiB concat scratch buffer from
 //!   spilling past it into the adjacent BSS globals, and lets a huge `$decimals` reach the
 //!   allocator's own "Allowed memory size" fatal exactly where php does.
+//! - The number goes through `__rt_round_mode` (PHP_ROUND_HALF_UP) before `snprintf`, which on
+//!   its own rounds an exact half to even. A zero or non-finite result loses its sign.
 //! - `$decimals` is a PHP integer, not a digit. A negative value is not an error in PHP: the
-//!   number is pre-rounded to that power of ten (half away from zero, on the magnitude) and then
-//!   formatted with no decimals, so `number_format(1234.5678, -1)` is `"1,230"`. The precision
+//!   number is rounded to that power of ten and then formatted with no decimals, so
+//!   `number_format(1234.5678, -1)` is `"1,230"`. The precision
 //!   actually handed to `snprintf` is therefore always in `0..=MAX_FORMAT_PRECISION` and is
 //!   written as four ASCII digits; the previous single-digit `'0' + N` shortcut turned `-1` into
 //!   `"%./f"` and `10` into `"%.:f"`, which is where the `"/f"` garbage came from.
@@ -56,8 +58,6 @@ const MAX_FORMAT_PRECISION: i64 = 1074;
 /// Output registers (x86_64 SysV): `rax` = string pointer, `rdx` = string length
 ///
 /// Stack frame layout (ARM64, 1536 bytes):
-///   `[sp+48]`     pre-round magnitude scratch (negative `$decimals` only)
-///   `[sp+56]`     pre-round sign flag (negative `$decimals` only)
 ///   `[sp+64..71]` format string `"%.NNNNf\0"`
 ///   `[sp+72]`     result start ptr
 ///   `[sp+80]`     raw snprintf length
@@ -74,8 +74,6 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     }
 
     // Stack frame layout (1536 bytes):
-    //   [sp+48]     pre-round magnitude / scale scratch (negative $decimals only)
-    //   [sp+56]     pre-round sign flag (negative $decimals only)
     //   [sp+64..71] format string "%.NNNNf\0"
     //   [sp+72]     result start ptr
     //   [sp+80]     raw_len
@@ -100,37 +98,28 @@ pub fn emit_number_format(emitter: &mut Emitter) {
     emitter.instruction("strb w2, [sp, #104]");                                 // save decimal point character as a byte so it cannot overlap the decimals slot
     emitter.instruction("strb w3, [sp, #105]");                                 // save thousands separator character as its own byte
 
-    // -- negative $decimals: pre-round the magnitude to that power of ten, then use no decimals --
+    // -- round with PHP_ROUND_HALF_UP exactly like round(), negative $decimals included --
+    emitter.instruction("ldr d0, [sp, #88]");                                   // the number to round
+    emitter.instruction("ldr x0, [sp, #96]");                                   // precision is the requested decimals count
+    emitter.instruction("mov x1, #1");                                          // PHP_ROUND_HALF_UP
+    emitter.instruction("bl __rt_round_mode");                                  // d0 = round($num, $decimals)
+
+    // -- php prints no sign on a zero or a non-finite result --
+    emitter.instruction("str d0, [sp, #88]");                                   // publish the rounded number for snprintf
+    emitter.instruction("fabs d1, d0");                                         // magnitude of the rounded number
+    emitter.instruction("movz x9, #0x7ff0, lsl #48");                           // bit pattern of +INF
+    emitter.instruction("fmov d2, x9");                                         // d2 = +INF
+    emitter.instruction("fcmp d1, d2");                                         // is the result infinite or NAN (unordered)?
+    emitter.instruction("b.hs __rt_nf_drop_sign");                              // php prints inf/nan without a sign
+    emitter.instruction("fcmp d0, #0.0");                                       // is the result a zero of either sign?
+    emitter.instruction("b.ne __rt_nf_sign_ready");                             // a finite non-zero number keeps its sign
+    emitter.label("__rt_nf_drop_sign");
+    emitter.instruction("str d1, [sp, #88]");                                   // keep the magnitude only, so -0 prints as 0
+    emitter.label("__rt_nf_sign_ready");
     emitter.instruction("ldr x9, [sp, #96]");                                   // load the requested decimals count
-    emitter.instruction("cmp x9, #0");                                          // is the caller asking for fewer significant digits?
+    emitter.instruction("cmp x9, #0");                                          // did rounding consume a negative precision?
     emitter.instruction("b.ge __rt_nf_precision_ready");                        // a non-negative precision goes straight to snprintf
-    emitter.instruction("ldr d0, [sp, #88]");                                   // reload the caller's number
-    emitter.instruction("fabs d1, d0");                                         // PHP rounds the magnitude, then reapplies the sign
-    emitter.instruction("str d1, [sp, #48]");                                   // park the magnitude across the libm calls
-    emitter.instruction("fcmp d0, #0.0");                                       // was the caller's number negative?
-    emitter.instruction("cset x10, mi");                                        // remember the sign so it can be restored after rounding
-    emitter.instruction("str x10, [sp, #56]");                                  // park the sign flag across the libm calls
-    emitter.instruction("neg x9, x9");                                          // the power of ten to round to is -$decimals
-    emitter.instruction("scvtf d1, x9");                                        // pass that power as the libm pow() exponent
-    emitter.instruction("mov x10, #10");                                        // the rounding base is ten
-    emitter.instruction("scvtf d0, x10");                                       // pass the base as the libm pow() mantissa argument
-    emitter.bl_c("pow");                                                        // d0 = 10 ** -$decimals
-    emitter.instruction("ldr d1, [sp, #48]");                                   // reload the parked magnitude
-    emitter.instruction("fdiv d1, d1, d0");                                     // scale the magnitude down to the requested precision
-    emitter.instruction("str d0, [sp, #48]");                                   // park the scale for the rescale step
-    emitter.instruction("fmov d2, #0.5");                                       // half-away-from-zero rounding adds a half before flooring
-    emitter.instruction("fadd d0, d1, d2");                                     // bias the scaled magnitude for PHP_ROUND_HALF_UP
-    emitter.instruction("frintm d0, d0");                                       // floor the biased magnitude, matching PHP on exact halves
-    emitter.instruction("fcmp d0, #0.0");                                       // did the requested precision round the value away entirely?
-    emitter.instruction("b.eq __rt_nf_precision_zero");                         // PHP prints a plain "0", never "-0", in that case
-    emitter.instruction("ldr d1, [sp, #48]");                                   // reload the parked scale
-    emitter.instruction("fmul d0, d0, d1");                                     // rescale the rounded magnitude back up
-    emitter.instruction("ldr x10, [sp, #56]");                                  // reload the parked sign flag
-    emitter.instruction("cbz x10, __rt_nf_precision_zero");                     // a positive number needs no sign restored
-    emitter.instruction("fneg d0, d0");                                         // restore the caller's sign on the rounded magnitude
-    emitter.label("__rt_nf_precision_zero");
-    emitter.instruction("str d0, [sp, #88]");                                   // publish the pre-rounded number for snprintf
-    emitter.instruction("str xzr, [sp, #96]");                                  // a pre-rounded value is formatted with no decimals
+    emitter.instruction("str xzr, [sp, #96]");                                  // a value rounded left of the point prints no decimals
     emitter.label("__rt_nf_precision_ready");
 
     // -- build format string "%.NNNNf" at [sp+64] --
@@ -331,45 +320,26 @@ fn emit_number_format_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 40], rdx");                       // preserve the thousands-separator byte across the intermediate formatting and copy loops
     emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // park the caller's number so the pre-round libm calls cannot lose it
 
-    // -- negative $decimals: pre-round the magnitude to that power of ten, then use no decimals --
-    emitter.instruction("cmp QWORD PTR [rbp - 56], 0");                         // is the caller asking for fewer significant digits?
+    // -- round with PHP_ROUND_HALF_UP exactly like round(), negative $decimals included --
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 56]");                       // precision is the requested decimals count
+    emitter.instruction("mov esi, 1");                                          // PHP_ROUND_HALF_UP
+    emitter.instruction("call __rt_round_mode");                                // xmm0 = round($num, $decimals); the number is still in xmm0
+
+    // -- php prints no sign on a zero or a non-finite result --
+    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // publish the rounded number for snprintf
+    emitter.instruction("movq rax, xmm0");                                      // inspect the rounded double's bits
+    emitter.instruction("shl rax, 1");                                          // shift the sign out: zero is left with all bits clear
+    emitter.instruction("jz __rt_nf_drop_sign_linux_x86_64");                   // a zero of either sign prints as 0
+    emitter.instruction("mov rcx, 0xffe0000000000000");                         // +INF with its sign shifted out
+    emitter.instruction("cmp rax, rcx");                                        // is the result infinite or NAN?
+    emitter.instruction("jb __rt_nf_sign_ready_linux_x86_64");                  // a finite non-zero number keeps its sign
+    emitter.label("__rt_nf_drop_sign_linux_x86_64");
+    emitter.instruction("shr rax, 1");                                          // shift back with the sign bit clear
+    emitter.instruction("mov QWORD PTR [rbp - 128], rax");                      // keep the magnitude only, so -0 prints as 0
+    emitter.label("__rt_nf_sign_ready_linux_x86_64");
+    emitter.instruction("cmp QWORD PTR [rbp - 56], 0");                         // did rounding consume a negative precision?
     emitter.instruction("jge __rt_nf_precision_ready_linux_x86_64");            // a non-negative precision goes straight to snprintf
-    emitter.instruction("movq rax, xmm0");                                      // inspect the raw double bits to split off the sign
-    emitter.instruction("mov r9, rax");                                         // copy the bits before the sign bit is cleared
-    emitter.instruction("shr r9, 63");                                          // isolate the sign bit as a 0/1 flag
-    emitter.instruction("mov QWORD PTR [rbp - 32], r9");                        // park the sign flag so it can be reapplied after rounding
-    emitter.instruction("btr rax, 63");                                         // clear the sign bit to obtain the magnitude, which PHP rounds
-    emitter.instruction("movq xmm0, rax");                                      // move the magnitude back into the floating-point register
-    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // park the magnitude across the libm calls
-    emitter.instruction("mov rax, QWORD PTR [rbp - 56]");                       // reload the negative decimals count
-    emitter.instruction("neg rax");                                             // the power of ten to round to is -$decimals
-    emitter.instruction("cvtsi2sd xmm1, rax");                                  // pass that power as the libm pow() exponent
-    emitter.instruction("mov eax, 10");                                         // the rounding base is ten
-    emitter.instruction("cvtsi2sd xmm0, eax");                                  // pass the base as the libm pow() mantissa argument
-    emitter.bl_c("pow");                                                        // xmm0 = 10 ** -$decimals
-    emitter.instruction("movsd xmm2, QWORD PTR [rbp - 128]");                   // reload the parked magnitude
-    emitter.instruction("divsd xmm2, xmm0");                                    // scale the magnitude down to the requested precision
-    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // park the scale for the rescale step
-    emitter.instruction("mov eax, 1");                                          // build 0.5 without an immediate double load
-    emitter.instruction("cvtsi2sd xmm1, eax");                                  // xmm1 = 1.0
-    emitter.instruction("mov eax, 2");                                          // the divisor that turns 1.0 into 0.5
-    emitter.instruction("cvtsi2sd xmm3, eax");                                  // xmm3 = 2.0
-    emitter.instruction("divsd xmm1, xmm3");                                    // xmm1 = 0.5, the half-away-from-zero bias
-    emitter.instruction("addsd xmm2, xmm1");                                    // bias the scaled magnitude for PHP_ROUND_HALF_UP
-    emitter.instruction("movapd xmm0, xmm2");                                   // hand the biased magnitude to libm floor()
-    emitter.bl_c("floor");                                                      // floor the biased magnitude, matching PHP on exact halves
-    emitter.instruction("xorpd xmm1, xmm1");                                    // build a zero to test the rounded magnitude against
-    emitter.instruction("ucomisd xmm0, xmm1");                                  // did the requested precision round the value away entirely?
-    emitter.instruction("je __rt_nf_precision_zero_linux_x86_64");              // PHP prints a plain "0", never "-0", in that case
-    emitter.instruction("mulsd xmm0, QWORD PTR [rbp - 128]");                   // rescale the rounded magnitude back up
-    emitter.instruction("cmp QWORD PTR [rbp - 32], 0");                         // was the caller's number negative?
-    emitter.instruction("je __rt_nf_precision_zero_linux_x86_64");              // a positive number needs no sign restored
-    emitter.instruction("movq rax, xmm0");                                      // inspect the rounded magnitude bits to restore the sign
-    emitter.instruction("btc rax, 63");                                         // flip the sign bit back on for a negative input
-    emitter.instruction("movq xmm0, rax");                                      // move the signed rounded value back into the floating-point register
-    emitter.label("__rt_nf_precision_zero_linux_x86_64");
-    emitter.instruction("movsd QWORD PTR [rbp - 128], xmm0");                   // publish the pre-rounded number for snprintf
-    emitter.instruction("mov QWORD PTR [rbp - 56], 0");                         // a pre-rounded value is formatted with no decimals
+    emitter.instruction("mov QWORD PTR [rbp - 56], 0");                         // a value rounded left of the point prints no decimals
     emitter.label("__rt_nf_precision_ready_linux_x86_64");
 
     emitter.instruction("mov BYTE PTR [rbp - 72], 37");                         // seed the mini format string with the leading '%' introducer
