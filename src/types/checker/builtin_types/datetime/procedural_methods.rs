@@ -100,8 +100,8 @@ pub(super) fn datetime_sun_info() -> ClassMethod {
 
 /// Builds the internal static `__elephc_date_sunfunc(...)` method on `DateTime` backing both
 /// `date_sunrise()` (`$which == 0`) and `date_sunset()` (`$which == 1`). See `SUNFUNC_SRC`. The
-/// optional latitude/longitude/zenith parameters default to a `-999` sentinel so the body can
-/// substitute PHP's ini defaults; `$returnFormat` defaults to `SUNFUNCS_RET_STRING` (1).
+/// optional latitude/longitude/zenith/offset parameters are `?float` defaulting to null, which the
+/// body replaces by PHP's defaults; `$returnFormat` defaults to `SUNFUNCS_RET_STRING` (1).
 pub(super) fn datetime_sunfunc() -> ClassMethod {
     let body = super::bodies::sunfunc();
     ClassMethod {
@@ -123,26 +123,26 @@ pub(super) fn datetime_sunfunc() -> ClassMethod {
             ),
             (
                 "latitude".to_string(),
-                Some(TypeExpr::Float),
-                Some(Expr::new(ExprKind::FloatLiteral(-1000.0), dummy())),
+                Some(TypeExpr::Nullable(Box::new(TypeExpr::Float))),
+                Some(Expr::new(ExprKind::Null, dummy())),
                 false,
             ),
             (
                 "longitude".to_string(),
-                Some(TypeExpr::Float),
-                Some(Expr::new(ExprKind::FloatLiteral(-1000.0), dummy())),
+                Some(TypeExpr::Nullable(Box::new(TypeExpr::Float))),
+                Some(Expr::new(ExprKind::Null, dummy())),
                 false,
             ),
             (
                 "zenith".to_string(),
-                Some(TypeExpr::Float),
-                Some(Expr::new(ExprKind::FloatLiteral(-1000.0), dummy())),
+                Some(TypeExpr::Nullable(Box::new(TypeExpr::Float))),
+                Some(Expr::new(ExprKind::Null, dummy())),
                 false,
             ),
             (
                 "utcOffset".to_string(),
-                Some(TypeExpr::Float),
-                Some(Expr::new(ExprKind::FloatLiteral(0.0), dummy())),
+                Some(TypeExpr::Nullable(Box::new(TypeExpr::Float))),
+                Some(Expr::new(ExprKind::Null, dummy())),
                 false,
             ),
         ],

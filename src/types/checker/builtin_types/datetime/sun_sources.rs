@@ -128,13 +128,15 @@ return [
 /// or `_DOUBLE` (2). The zenith parameter (default 90°50′) becomes the altitude `90 - zenith` with
 /// the upper-limb correction applied by the core. Returns `false` when the sun never reaches the
 /// altitude; otherwise the Unix timestamp, an `"HH:MM"` string (with `$utcOffset` hours applied), or
-/// the hour-of-day float. Negative `$latitude`/`$longitude`/`$zenith` sentinels select PHP's ini
-/// defaults (latitude 31.7667, longitude 35.2333, zenith 90+50/60).
+/// the hour-of-day float. A null `$latitude`/`$longitude`/`$zenith` selects PHP's ini default
+/// (latitude 31.7667, longitude 35.2333, zenith 90+50/60); a null `$utcOffset` is the default time
+/// zone's offset at `$timestamp`.
 #[cfg(test)]
 pub(super) const SUNFUNC_SRC: &str = r#"<?php
-$lat = ($latitude <= -999.0) ? 31.7667 : $latitude;
-$lon = ($longitude <= -999.0) ? 35.2333 : $longitude;
-$zen = ($zenith <= -999.0) ? (90.0 + 50.0 / 60.0) : $zenith;
+$lat = ($latitude === null) ? 31.7667 : $latitude;
+$lon = ($longitude === null) ? 35.2333 : $longitude;
+$zen = ($zenith === null) ? (90.0 + 50.0 / 60.0) : $zenith;
+$off = ($utcOffset === null) ? date("Z", $timestamp) / 3600 : $utcOffset;
 $y = intval(gmdate("Y", $timestamp));
 $mo = intval(gmdate("n", $timestamp));
 $dy = intval(gmdate("j", $timestamp));
@@ -153,9 +155,9 @@ if ($returnFormat == 0) {
     return intval($r["hs"] * 3600 + $u);
 }
 if ($which == 0) {
-    $N = $r["hr"] + $utcOffset;
+    $N = $r["hr"] + $off;
 } else {
-    $N = $r["hs"] + $utcOffset;
+    $N = $r["hs"] + $off;
 }
 if ($returnFormat == 2) {
     return $N;
