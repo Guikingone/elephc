@@ -272,7 +272,8 @@ fn dynamic_receiver(expr: &Expr) -> Option<&Expr> {
         _ => return None,
     };
     let simple = match &receiver.kind {
-        ExprKind::Variable(_) => true,
+        // Constant propagation turns `new $n` into a literal name, which still loads the class.
+        ExprKind::Variable(_) | ExprKind::StringLiteral(_) => true,
         ExprKind::PropertyAccess { object, .. } => matches!(object.kind, ExprKind::This),
         _ => false,
     };
