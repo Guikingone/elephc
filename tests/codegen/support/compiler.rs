@@ -28,6 +28,26 @@ thread_local! {
 /// Clears [`WITH_EVAL`] on every exit path, including a panicking compile.
 pub(crate) struct WithEvalGuard;
 
+thread_local! {
+    static REQUIRE_NO_INTERPRETER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Restores the previous [`REQUIRE_NO_INTERPRETER`] value on every exit path.
+struct RequireNoInterpreterGuard(bool);
+
+impl Drop for RequireNoInterpreterGuard {
+    /// Reinstates the value the guard replaced.
+    fn drop(&mut self) {
+        REQUIRE_NO_INTERPRETER.with(|flag| flag.set(self.0));
+    }
+}
+
+/// Asks for a build without the interpreter whatever the program contains, so a computed
+/// `eval()` is refused as `elephc build` refuses it instead of linking the interpreter.
+fn require_no_interpreter() -> RequireNoInterpreterGuard {
+    RequireNoInterpreterGuard(REQUIRE_NO_INTERPRETER.with(|flag| flag.replace(true)))
+}
+
 /// Whether the calling test asked for the interpreter (`with_eval`, `compile_and_run_with_eval`).
 pub(crate) fn eval_requested() -> bool {
     WITH_EVAL.with(Cell::get)
@@ -35,7 +55,8 @@ pub(crate) fn eval_requested() -> bool {
 
 /// Asks for the interpreter for every compile the calling test makes until the guard drops, the
 /// harness's `--with-eval`. A test whose fixtures need it (a computed `eval()`, an eval the
-/// compiler cannot lower natively) begins with `let _eval = with_eval();`.
+/// compiler cannot lower natively) begins with `let _eval = with_eval();`. A fixture with a
+/// computed `eval()` compiles with it anyway (see the pipeline's interpreter reasons).
 pub(crate) fn with_eval() -> WithEvalGuard {
     WITH_EVAL.with(|flag| flag.set(true));
     WithEvalGuard
@@ -50,9 +71,9 @@ impl Drop for WithEvalGuard {
 
 /// Compiles and runs a fixture with the interpreter linked, as `elephc build --with-eval` does.
 ///
-/// The explicit opt-in for fixtures whose subject is the interpreter (`eval()` of a computed
-/// string, an `eval()` the compiler cannot lower natively). Every other fixture compiles
-/// without it and fails when it would need it.
+/// The explicit opt-in for fixtures whose subject is the interpreter (an `eval()` the
+/// compiler cannot lower natively). A computed `eval()` gets it without asking; every other
+/// fixture compiles without it and fails when it would need it.
 pub(crate) fn compile_and_run_with_eval(source: &str) -> String {
     WITH_EVAL.with(|flag| flag.set(true));
     let _guard = WithEvalGuard;
@@ -71,6 +92,7 @@ pub(crate) fn compile_and_run_capture_with_eval(source: &str) -> ProgramOutput {
 /// The twin of an opted-in test: the same source, compiled as `elephc build` compiles it.
 pub(crate) fn assert_needs_eval_opt_in(source: &str) {
     assert!(!eval_requested(), "the refusal is asserted on a default build");
+    let _strict = require_no_interpreter();
     let refused = std::panic::catch_unwind(|| compile_and_run(source))
         .expect_err("a default build must refuse a fixture that needs the interpreter");
     let message = refused.downcast_ref::<String>().map(String::as_str).unwrap_or_default();
@@ -462,9 +484,10 @@ fn try_compile_source_to_asm_with_capabilities(
 ) {
     elephc::compiler_stack::with_compiler_stack(|| {
         // Mirrors the CLI: the program is compiled without an interpreter unless the fixture asked
-        // for it (`compile_and_run_with_eval`, the harness's `--with-eval`). Any reason the
-        // lowered module still needs the interpreter for
-        // (`ir_lower::no_interpreter_bridge_reasons`, a computed eval) fails the fixture.
+        // for it (`compile_and_run_with_eval`, the harness's `--with-eval`) or contains a
+        // computed `eval()`, which only the interpreter runs. Any other reason the lowered
+        // module still needs the interpreter for
+        // (`ir_lower::no_interpreter_bridge_reasons`) fails the fixture.
         try_compile_source_to_asm_with_defines_repr_inner(
             source,
             dir,
@@ -1040,6 +1063,24 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         }
         let mut reasons = elephc::ir_lower::no_interpreter_bridge_reasons(&ir_module);
         let eval_sites = elephc::no_interpreter::computed_eval_sites(&optimized);
+        // A computed `eval()` is the fixture's subject: compile it as `--with-eval` does,
+        // unless the test asserts the default build's refusal.
+        if !eval_sites.is_empty() && !REQUIRE_NO_INTERPRETER.with(Cell::get) {
+            return try_compile_source_to_asm_with_defines_repr_inner(
+                source,
+                dir,
+                defines,
+                heap_size,
+                gc_stats,
+                counters,
+                heap_debug,
+                null_repr,
+                with_regex,
+                with_native_reference_validation,
+                php_version,
+                false,
+            );
+        }
         if !eval_sites.is_empty() {
             reasons.push(format!("eval() of a computed string ({})", eval_sites.join(", ")));
         }
