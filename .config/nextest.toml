@@ -292,6 +292,9 @@ relative-to = "target"
 path = "debug/libelephc_uri.a"
 relative-to = "target"
 [[profile.ci.archive.include]]
+path = "debug/libelephc_datafile.a"
+relative-to = "target"
+[[profile.ci.archive.include]]
 path = "debug/libelephc_mbstring.a"
 relative-to = "target"
 [[profile.ci.archive.include]]

@@ -28,6 +28,13 @@ pub(crate) fn set_root(root: Option<&Path>) {
     *ROOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = canonical;
 }
 
+/// The bytes of the confinement root, for the run-time data-file include of the program being
+/// compiled; empty when includes are unconfined.
+pub(crate) fn root_bytes() -> Vec<u8> {
+    let guard = ROOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.as_ref().map(|root| root.as_os_str().as_encoded_bytes().to_vec()).unwrap_or_default()
+}
+
 /// Whether `canonical` (a canonical file path) lies under `root`.
 pub(crate) fn is_inside(root: &Path, canonical: &Path) -> bool {
     canonical.starts_with(root)

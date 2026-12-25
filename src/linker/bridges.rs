@@ -365,6 +365,20 @@ pub(super) const BRIDGES: &[BridgeStaticlib] = &[
         monitoring: MonitoringPolicy::GenericTiming,
     },
     BridgeStaticlib {
+        lib_name: "elephc_datafile",
+        env_var: "ELEPHC_DATAFILE_LIB_DIR",
+        crate_name: "elephc-datafile",
+        flag_name: "datafile",
+        whole_archive: false,
+        apple_frameworks: &[],
+        apple_libraries: &[],
+        needs_libdl: false,
+        // It backs `include`, a language construct: no extension.
+        php_extensions: &[],
+        // It reads one local file, neither database nor network work.
+        monitoring: MonitoringPolicy::GenericTiming,
+    },
+    BridgeStaticlib {
         lib_name: "elephc_ini",
         env_var: "ELEPHC_INI_LIB_DIR",
         crate_name: "elephc-ini",
