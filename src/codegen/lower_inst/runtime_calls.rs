@@ -32,6 +32,8 @@ pub(super) fn lower(
         }
         RuntimeCallTarget::CallableParameterIsByRef =>
             super::builtins::eval::lower_callable_parameter_is_by_ref(ctx, inst),
+        RuntimeCallTarget::ConstructorParameterIsByRef { position, name, kept } =>
+            super::objects::lower_constructor_parameter_is_by_ref(ctx, inst, position, name, kept),
         RuntimeCallTarget::SplStorageHasAttachedWriteFetch => super::spl_storage_write_fetch::lower(ctx, inst),
         RuntimeCallTarget::PhpextObjectRelease => {
             ctx.load_value_to_result(expect_operand(inst, 0)?)?;

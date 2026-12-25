@@ -167,10 +167,28 @@ fn copy_in_place(ctx: &mut LoweringContext<'_, '_>, place: &Expr, alias: &str, f
 /// Whether an element of `receiver` can be bound by reference without changing the receiver's
 /// storage: a boxed (`mixed`-element) array, an erased value, or anything not a concrete array.
 fn element_binding_is_safe(ctx: &LoweringContext<'_, '_>, receiver: &Expr) -> bool {
+    if roots_in_plain_property(ctx, receiver) {
+        return false;
+    }
     match super::array_cast_source::array_cast_source_type_for_ir(ctx, receiver).codegen_repr() {
         PhpType::Array(element) => element.codegen_repr() == PhpType::Mixed,
         PhpType::AssocArray { value, .. } => value.codegen_repr() == PhpType::Mixed,
         _ => true,
+    }
+}
+
+/// Whether `receiver` is (an element of) an instance property the checker left without a reference
+/// cell, which `load_prop_ref_cell` cannot address: its elements are bound by copy-in/write-back.
+fn roots_in_plain_property(ctx: &LoweringContext<'_, '_>, receiver: &Expr) -> bool {
+    match &receiver.kind {
+        ExprKind::ArrayAccess { array, .. } => roots_in_plain_property(ctx, array),
+        ExprKind::PropertyAccess { object, property } => instance_object_class_for_ir(ctx, object)
+            .and_then(|class| ctx.classes.get(class.trim_start_matches('\\')))
+            .is_some_and(|info| {
+                info.properties.iter().any(|(name, _)| name == property)
+                    && !info.reference_properties.contains(property)
+            }),
+        _ => false,
     }
 }
 

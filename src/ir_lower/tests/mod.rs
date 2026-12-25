@@ -38,6 +38,7 @@ macro_rules! supported_target_cases {
 }
 
 mod aggregate_operand_owners;
+mod dynamic_new_site_size;
 mod nullable_builtin_scalars;
 mod region_lowering_complexity;
 mod boxed_operators;

@@ -27,75 +27,25 @@ pub(super) fn lower_new_dynamic_planned_dispatch(
     args: &[Expr],
     expr: &Expr,
 ) -> Option<LoweredValue> {
+    // A large program stays off the per-class branch ladder: the shared runtime-container
+    // dynamic-new table binds every constructor, so a site costs the same whatever the class
+    // count. The floor keeps small and medium programs on the planned form and its
+    // helper-sharing shape. The count is of declared classes, not of planning candidates: a
+    // program that reads backtraces gives constructors a hidden collector, which empties the
+    // candidate set while the positional fallback still grows one backend arm per class.
+    const PLANNED_NEW_RUNTIME_CONTAINER_MIN: usize = 256;
+    let declared = ctx.classes.values().filter(|class| class.declaration_span != Span::dummy());
+    if declared.count() > PLANNED_NEW_RUNTIME_CONTAINER_MIN {
+        return Some(super::object_construction::lower_new_dynamic_generic_with_container(
+            ctx, name_value, args, expr,
+        ));
+    }
     let candidates = dynamic_new_planned_candidate_classes(ctx, args, false);
     if candidates.is_empty() {
         return None;
     }
-    // Large candidate sets stay off the per-class EIR branch ladder: every class whose
-    // constructor needs no positional lvalue reference or Throwable creation site can bind
-    // its arguments through the shared runtime-container dynamic-new table. Only the few
-    // classes that need special positional semantics keep an explicit planned branch. The
-    // floor keeps small and medium programs (whose builtin/prelude classes already form a
-    // candidate set of dozens) on the existing planned form and its helper-sharing shape.
-    const PLANNED_NEW_RUNTIME_CONTAINER_MIN: usize = 256;
-    if candidates.len() > PLANNED_NEW_RUNTIME_CONTAINER_MIN {
-        let explicit: Vec<String> = candidates
-            .into_iter()
-            .filter(|class_name| dynamic_new_candidate_needs_planned_branch(ctx, class_name))
-            .collect();
-        if explicit.is_empty() {
-            return Some(super::object_construction::lower_new_dynamic_generic_with_container(
-                ctx, name_value, args, expr,
-            ));
-        }
-        return Some(lower_new_dynamic_planned_value(
-            ctx, name_value, &explicit, args, expr, true,
-        ));
-    }
 
-    Some(lower_new_dynamic_planned_value(ctx, name_value, &candidates, args, expr, false))
-}
-
-/// Whether a planned dynamic-new candidate cannot ride the runtime-container table path.
-///
-/// By-reference constructor parameters and promoted reference properties need the positional
-/// lvalue binding only the explicit planned branch performs for property/array/static-property
-/// arguments. Throwable subclasses keep their explicit arm because their construction site is
-/// published in the planned branch (the container path still leaks a constructor-read string).
-fn dynamic_new_candidate_needs_planned_branch(
-    ctx: &LoweringContext<'_, '_>,
-    class_name: &str,
-) -> bool {
-    if super::array_access_types::class_implements_interface_for_ir(ctx, class_name, "Throwable") {
-        return true;
-    }
-    let constructor_key = php_symbol_key("__construct");
-    let Some((owner_name, constructor_owner)) = crate::types::constructor_owner(ctx.classes, class_name) else {
-        return false;
-    };
-    let Some(sig) = constructor_owner.methods.get(&constructor_key) else {
-        return false;
-    };
-    if sig.ref_params.iter().any(|by_ref| *by_ref) {
-        return true;
-    }
-    let implementation = constructor_owner
-        .method_impl_classes
-        .get(&constructor_key)
-        .map(String::as_str)
-        .unwrap_or(owner_name);
-    let Some(body_owner) = ctx.classes.get(implementation) else {
-        return true;
-    };
-    body_owner
-        .constructor_param_to_prop
-        .iter()
-        .flatten()
-        .any(|property| {
-            body_owner
-                .visible_property_index(property)
-                .is_some_and(|slot| body_owner.property_slot_owns_reference(slot))
-        })
+    Some(lower_new_dynamic_planned_value(ctx, name_value, &candidates, args, expr))
 }
 
 /// Dispatches a retained runtime class name without consuming it on nonmatching branches.
@@ -105,7 +55,6 @@ pub(super) fn lower_new_dynamic_planned_value(
     candidates: &[String],
     args: &[Expr],
     expr: &Expr,
-    container_fallback: bool,
 ) -> LoweredValue {
     let name_type = match ctx.builder.value_php_type(name_value.value).codegen_repr() {
         PhpType::Str => PhpType::Str,
@@ -158,13 +107,7 @@ pub(super) fn lower_new_dynamic_planned_value(
     ctx.builder.position_at_end(fallback_block);
 
     let name_value = ctx.load_local(&name_temp, Some(expr.span));
-    let fallback = if container_fallback {
-        super::object_construction::lower_new_dynamic_generic_with_container(
-            ctx, name_value, args, expr,
-        )
-    } else {
-        super::object_construction::lower_new_dynamic_generic(ctx, name_value, args, expr)
-    };
+    let fallback = super::object_construction::lower_new_dynamic_generic(ctx, name_value, args, expr);
     store_value_into_temp(ctx, &result_temp, PhpType::Mixed, fallback, expr.span);
     let mut joined_initialized = ctx.initialized_slots_snapshot();
     for arm in branches.initialized_exits.take() {

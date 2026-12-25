@@ -87,6 +87,11 @@ pub enum RuntimeCallTarget {
     SplStorageHasAttachedWriteFetch,
     /// Snapshots whether a selected callable parameter binds by reference before argument effects.
     CallableParameterIsByRef,
+    /// Whether the constructor of the class named by the operand binds one argument of a
+    /// `new $class(...)` site by reference: the argument at `position`, or the named argument
+    /// `name` (an interned string). With `kept`, only a promoted parameter whose property keeps the
+    /// reference counts: a site asks that for a place it can only bind through a temporary cell.
+    ConstructorParameterIsByRef { position: u32, name: Option<crate::ir::DataId>, kept: bool },
     /// Initializes a builtin Throwable constructor without assuming a compact receiver layout.
     ThrowableInitialize,
     /// Appends an exception to the END of another's `previous` chain, as php-src's
@@ -256,6 +261,10 @@ impl RuntimeCallTarget {
                 min_operands: 3,
                 max_operands: Some(3),
             }),
+            RuntimeCallTarget::ConstructorParameterIsByRef { .. } => Some(RuntimeCallSignature::Polymorphic {
+                min_operands: 1,
+                max_operands: Some(1),
+            }),
             RuntimeCallTarget::SplStorageHasAttachedWriteFetch => Some(RuntimeCallSignature::Fixed {
                 parameters: &[IrType::Heap(IrHeapKind::Object)], result: IrType::I64,
         }),
@@ -424,6 +433,7 @@ impl RuntimeCallTarget {
             RuntimeCallTarget::ReferenceCellMutationLayout => "reference.mutation_layout",
             RuntimeCallTarget::ReferencePropertyCoerce { .. } => "reference.property_coerce",
             RuntimeCallTarget::CallableParameterIsByRef => "callable.parameter_is_by_ref",
+            RuntimeCallTarget::ConstructorParameterIsByRef { .. } => "object.constructor_parameter_is_by_ref",
             RuntimeCallTarget::SplStorageHasAttachedWriteFetch => "object.spl_has_attached_write_fetch",
             RuntimeCallTarget::PhpextObjectRelease => "phpext.object_release",
             RuntimeCallTarget::PhpextPublishObjectRoots => "phpext.publish_object_roots",

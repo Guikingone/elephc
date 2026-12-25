@@ -86,10 +86,20 @@ pub(super) fn lower_untyped_descriptor_invoker_arg_container_for_callable(
     let Some(modes) = descriptor_native_selections::query_modes(ctx, callback, args, span) else {
         return lower_untyped_descriptor_invoker_arg_container(ctx, args, span);
     };
-    // The passing modes are tested once per call. The by-value path is the ordinary container
-    // (no selection cell, no per-argument branch); only the by-reference path builds cells.
+    lower_selected_descriptor_arg_container(ctx, &mut callback.selection_aliases, args, modes, span)
+}
+
+/// Builds the argument container for arguments whose passing modes were queried at run time.
+///
+/// The modes are tested once per call: the by-value path is the ordinary container (no selection
+/// cell, no per-argument branch) and only the by-reference path builds cells, which are recorded in
+/// `aliases` for the caller to write back and retire after the invocation.
+pub(super) fn lower_selected_descriptor_arg_container(
+    ctx: &mut LoweringContext<'_, '_>, aliases: &mut Vec<descriptor_invoke::SelectionAlias>,
+    args: &[Expr], modes: Vec<Option<LoweredValue>>, span: Span,
+) -> LoweredValue {
     let any_by_reference = descriptor_native_selections::any_by_reference(ctx, &modes, span);
-    let selections = descriptor_native_selections::declare_selections(ctx, callback, args, modes);
+    let selections = descriptor_native_selections::declare_selections(ctx, aliases, args, modes);
     let initial = ctx.initialized_slots_snapshot();
     let by_value = ctx.builder.create_named_block("call.byvalue", Vec::new());
     let by_reference = ctx.builder.create_named_block("call.byref", Vec::new());
