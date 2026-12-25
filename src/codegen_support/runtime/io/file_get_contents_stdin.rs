@@ -2,6 +2,7 @@
 //! A pure URL probe preserves the filename; the reader owns only a duplicated descriptor.
 
 use crate::codegen_support::{abi, emit::Emitter, platform::{Arch, Platform}};
+use crate::codegen_support::fd_tables::{self, FdTable};
 use super::file_get_contents_range::FILE_GET_CONTENTS_SEEK_MESSAGES;
 use super::file_get_contents::FILE_GET_CONTENTS_FAILED_WARNING;
 
@@ -91,8 +92,8 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cset w9, eq");                                         // remember whether PHP needs the extra warning
     emitter.instruction("str w9, [sp, #48]");                                   // preserve the warning flag across close
     emitter.instruction("ldr x0, [sp, #24]");                                   // close the owned duplicate before diagnostics
-    abi::emit_symbol_address(emitter, "x9", "_eof_flags");
-    emitter.instruction("strb wzr, [x9, x0]");                                  // retire EOF state for the private duplicate
+    fd_tables::emit_fd_slot_address(emitter, FdTable::EofFlags, "x0", "x9", "x10");
+    emitter.instruction("strb wzr, [x9]");                                      // retire EOF state for the private duplicate
     emitter.bl_c("close");                                                     // close only the duplicated descriptor
     emitter.instruction("ldr w9, [sp, #48]");                                   // reload the non-seekable marker
     emitter.instruction("cbz w9, __rt_fgc_stdin_seek_message");                 // ordinary seek errors need only the position warning
@@ -129,8 +130,8 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_str_persist_owned");                           // transfer heap results or persist concat scratch
     emitter.instruction("stp x1, x2, [sp, #32]");                               // preserve the owned result while closing the duplicate
     emitter.instruction("ldr x0, [sp, #24]");                                   // reload the duplicated descriptor
-    abi::emit_symbol_address(emitter, "x9", "_eof_flags");
-    emitter.instruction("strb wzr, [x9, x0]");                                  // retire EOF state for the private duplicate
+    fd_tables::emit_fd_slot_address(emitter, FdTable::EofFlags, "x0", "x9", "x10");
+    emitter.instruction("strb wzr, [x9]");                                      // retire EOF state for the private duplicate
     emitter.bl_c("close");                                                     // close only the duplicated descriptor
     emitter.instruction("ldp x1, x2, [sp, #32]");                               // restore the owned pointer and byte count
     emitter.instruction("b __rt_fgc_stdin_return");                             // return the completed read
@@ -232,8 +233,8 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("movzx eax, al");                                       // normalize the warning marker
     emitter.instruction("mov QWORD PTR [rbp - 56], rax");                       // preserve the marker across close
     emitter.instruction("mov rdi, QWORD PTR [rbp - 32]");                       // close the owned duplicate before diagnostics
-    abi::emit_symbol_address(emitter, "r10", "_eof_flags");
-    emitter.instruction("mov BYTE PTR [r10 + rdi], 0");                         // retire EOF state for the private duplicate
+    fd_tables::emit_fd_slot_address(emitter, FdTable::EofFlags, "rdi", "r10", "r11");
+    emitter.instruction("mov BYTE PTR [r10], 0");                               // retire EOF state for the private duplicate
     emitter.instruction("call close");                                          // close only the duplicated descriptor
     emitter.instruction("cmp QWORD PTR [rbp - 56], 0");                         // does PHP need the non-seekable diagnostic
     emitter.instruction("je __rt_fgc_stdin_seek_message_x86");                  // ordinary seek errors need only the position warning
@@ -273,8 +274,8 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 40], rax");                       // preserve the owned result pointer
     emitter.instruction("mov QWORD PTR [rbp - 48], rdx");                       // preserve its byte count across close
     emitter.instruction("mov rdi, QWORD PTR [rbp - 32]");                       // reload the duplicated descriptor
-    abi::emit_symbol_address(emitter, "r10", "_eof_flags");
-    emitter.instruction("mov BYTE PTR [r10 + rdi], 0");                         // retire EOF state for the private duplicate
+    fd_tables::emit_fd_slot_address(emitter, FdTable::EofFlags, "rdi", "r10", "r11");
+    emitter.instruction("mov BYTE PTR [r10], 0");                               // retire EOF state for the private duplicate
     emitter.instruction("call close");                                          // close only the duplicated descriptor
     emitter.instruction("mov rax, QWORD PTR [rbp - 40]");                       // restore the owned result pointer
     emitter.instruction("mov rdx, QWORD PTR [rbp - 48]");                       // restore the returned byte count
@@ -350,5 +351,22 @@ mod tests {
         }
         assert!(block.iter().any(|line| *line == "mov rdi, rax"), "digits pointer into rdi");
         assert!(block.iter().any(|line| *line == "mov rsi, rdx"), "digits length into rsi");
+    }
+
+    /// `_eof_flags` is a growable table descriptor: writing `_eof_flags + fd` as a flat byte
+    /// array overwrites the pointer to the table's block.
+    #[test]
+    fn test_stdin_reader_clears_eof_state_through_the_fd_table_on_every_target() {
+        for (target, flat) in [
+            (Target::new(Platform::MacOS, Arch::AArch64), "[x9, x0]"),
+            (Target::new(Platform::Linux, Arch::AArch64), "[x9, x0]"),
+            (Target::new(Platform::Linux, Arch::X86_64), "[r10 + rdi]"),
+        ] {
+            let mut emitter = Emitter::new(target);
+            emit_file_get_contents_stdin(&mut emitter);
+            let asm = emitter.output();
+            assert!(asm.contains("_eof_flags"), "{target:?}: {asm}");
+            assert!(!asm.contains(flat), "{target:?} indexes the descriptor: {asm}");
+        }
     }
 }
