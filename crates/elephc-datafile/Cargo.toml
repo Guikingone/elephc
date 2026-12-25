@@ -1,0 +1,13 @@
+[package]
+name = "elephc-datafile"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Reads a PHP file that only returns a literal, for run-time includes of programs compiled by elephc"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+# No dependencies: a byte scanner over the file that needs only std.
+[dependencies]

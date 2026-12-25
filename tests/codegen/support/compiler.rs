@@ -1036,6 +1036,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         // table, and whatever still needs the bridge fails the build with the reasons.
         if elephc::ir_lower::module_has_dynamic_include(&ir_module) {
             ir_module.compiled_includes = Some(elephc::no_interpreter::include_table(&ir_module));
+            check_result.required_libraries.push("elephc_datafile".to_string());
         }
         let mut reasons = elephc::ir_lower::no_interpreter_bridge_reasons(&ir_module);
         let eval_sites = elephc::no_interpreter::computed_eval_sites(&optimized);

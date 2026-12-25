@@ -3018,6 +3018,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         // must not need the interpreter at all, and the build says why when it does.
         if ir_lower::module_has_dynamic_include(&ir_module) {
             ir_module.compiled_includes = Some(crate::no_interpreter::include_table(&ir_module));
+            // A path no compiled file answers may name a data file written after the build.
+            check_result.required_libraries.push("elephc_datafile".to_string());
         }
         let mut reasons = Vec::new();
         let refused_class_files: Vec<&PathBuf> = deferred_class_files

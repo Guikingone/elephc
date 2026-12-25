@@ -136,6 +136,12 @@ const TEST_BRIDGE_STATICLIBS: &[TestBridgeStaticlib] = &[
         php_extensions: &[],
     },
     TestBridgeStaticlib {
+        lib_name: "elephc_datafile",
+        package: "elephc-datafile",
+        apple_libraries: &[],
+        php_extensions: &[],
+    },
+    TestBridgeStaticlib {
         lib_name: "elephc_crypto",
         package: "elephc-crypto",
         apple_libraries: &[],

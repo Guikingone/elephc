@@ -828,6 +828,7 @@ dependencies = [
  "elephc-chopper",
  "elephc-crypto",
  "elephc-curl",
+ "elephc-datafile",
  "elephc-ffi",
  "elephc-filter",
  "elephc-ftp",
@@ -940,6 +941,10 @@ dependencies = [
  "libc",
  "serde_json",
 ]
+
+[[package]]
+name = "elephc-datafile"
+version = "0.1.0"
 
 [[package]]
 name = "elephc-ffi"
