@@ -150,8 +150,10 @@ elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" --output-di
 build refuses. The binary prints its own path where php prints
 `bin/console`, as both print the path they were started with.
 
-`cache:clear` does not work yet in the compiled console: the container it writes again is not one
-the build compiled. Clear the cache with php, then rebuild.
+`cache:clear` works in the compiled console as long as what it writes is what the build compiled,
+up to the values of the container (its build id and time) and the directory it is written in.
+After a change of code or configuration the new container holds other code, which the binary
+refuses by file name: clear the cache with php, then rebuild.
 
 For a console that answers both `dev` and `prod`, give the build both preloads on the command
 line, the `dev` one first and the `prod` one last. They replace the `opcache.preload` of
