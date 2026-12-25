@@ -27,8 +27,12 @@ struct Boot {
 }
 
 static BOOT: Mutex<Option<Boot>> = Mutex::new(None);
-/// The boot default-timezone identifier (the generated code saves it at the snapshot).
-static BOOT_TZ: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+thread_local! {
+    /// The boot default-timezone identifier (the generated code saves it at the snapshot), one
+    /// per serving thread: its pointer is handed to the generated code, which no other thread's
+    /// save may free.
+    static BOOT_TZ: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// Reads the live umask without changing it.
 fn current_umask() -> libc::mode_t {
@@ -61,16 +65,18 @@ pub(crate) fn apply(mask: u64) {
 #[no_mangle]
 pub extern "C" fn elephc_web_ctx_save_tz(ptr: *const u8, len: u64) {
     let bytes = if ptr.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec() };
-    *BOOT_TZ.lock().unwrap_or_else(|e| e.into_inner()) = bytes;
+    BOOT_TZ.with(|tz| *tz.borrow_mut() = bytes);
 }
 
-/// Returns the boot timezone bytes and stores their length through `out_len`. The buffer lives
-/// as long as the worker (the snapshot is taken once), so the pointer stays valid.
+/// Returns this thread's boot timezone bytes and stores their length through `out_len`. The
+/// pointer stays valid until this thread saves again (the snapshot is taken once).
 #[no_mangle]
 pub extern "C" fn elephc_web_ctx_boot_tz(out_len: *mut u64) -> *const u8 {
-    let guard = BOOT_TZ.lock().unwrap_or_else(|e| e.into_inner());
-    unsafe { *out_len = guard.len() as u64 };
-    guard.as_ptr()
+    BOOT_TZ.with(|tz| {
+        let tz = tz.borrow();
+        unsafe { *out_len = tz.len() as u64 };
+        tz.as_ptr()
+    })
 }
 
 /// Entry point for the generated request-begin code.
