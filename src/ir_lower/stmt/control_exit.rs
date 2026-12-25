@@ -1271,13 +1271,17 @@ pub(crate) fn lower_throw_access_class_expr_as(
         Op::ThrowException.default_effects(),
         Some(span),
     );
+    // A caller with no expected type gets a boxed null: the value is never produced, but every
+    // later coercion (an object return, a typed argument) must accept it, and a `void` value
+    // converts to nothing.
+    let untyped = matches!(php_type, PhpType::Void);
     let ir_type = crate::ir_lower::context::value_ir_type(&php_type);
     let ownership = if matches!(Ownership::for_php_type(&php_type), Ownership::NonHeap) {
         Ownership::NonHeap
     } else {
         Ownership::Borrowed
     };
-    LoweredValue {
+    let placeholder = LoweredValue {
         value: ctx
             .builder
             .emit_with_effects(
@@ -1292,7 +1296,11 @@ pub(crate) fn lower_throw_access_class_expr_as(
             )
             .expect("const_null produces a value"),
         ir_type,
+    };
+    if untyped {
+        return ctx.box_value_as_mixed(placeholder, PhpType::Mixed, Some(span));
     }
+    placeholder
 }
 
 /// Returns how many inner loop cleanups a multi-level branch skips.

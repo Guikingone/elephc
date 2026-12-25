@@ -305,6 +305,9 @@ const MAX_ASSEMBLER_JOBS: usize = 64;
 /// 192 MB a slice stays under ~77 MB of code even at that density.
 const MAX_SLICE_SOURCE_BYTES: usize = 192 << 20;
 
+/// How far an AArch64 `b` or `bl` reaches, so the most code one function may hold.
+const BRANCH_RANGE_BYTES: usize = 128 << 20;
+
 /// Slice budget the in-tree assembler cuts to by default. A worker holds one slice's bytes and
 /// relocations while it assembles and again while it writes, so the footprint of the whole
 /// assembly is (workers x slice) plus the label tables. The Symfony demo's 2.8 GB console listing
@@ -483,6 +486,24 @@ pub(crate) fn assemble_parallel(
         plan.compact(target.line_comment_prefix());
     }
     let slice_count = plan.slices();
+    // A function too large for any cut is this build's error, said here: the linker would only
+    // report an unreachable branch.
+    if target.arch == crate::codegen::platform::Arch::AArch64 {
+        for index in 0..slice_count {
+            let (_, body, _) = plan.assembler_parts(index);
+            if body.len() <= MAX_SLICE_SOURCE_BYTES {
+                continue;
+            }
+            if let Some((name, bytes)) = asm_split::oversize_function(body, BRANCH_RANGE_BYTES) {
+                eprintln!(
+                    "Assembler: the function `{name}` holds {} MB of code, more than a branch reaches ({} MB), so it cannot be linked",
+                    bytes >> 20,
+                    BRANCH_RANGE_BYTES >> 20
+                );
+                process::exit(1);
+            }
+        }
+    }
     if trace_enabled() {
         eprintln!("asm-trace plan: {:.2}s, {slice_count} slices", plan_started.elapsed().as_secs_f64());
     }

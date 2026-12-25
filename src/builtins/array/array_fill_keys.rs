@@ -21,7 +21,7 @@ builtin! {
     ),
 }
 
-/// Validates `keys` is an indexed or gradual array and returns the resulting assoc-array type.
+/// Validates `keys` is an array or a gradual value and returns the resulting assoc-array type.
 ///
 /// The registry's `check_arity` handles arity enforcement (exactly 2 arguments).
 /// The key type of the resulting assoc array is derived via `array_key_type_from_value_type`
@@ -31,6 +31,8 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     let val_ty = cx.checker.infer_type(&cx.args[1], cx.env)?;
     let (key_elem, result_value_ty) = match keys_ty {
         PhpType::Array(elem) => (*elem, val_ty),
+        // php reads only the values of an associative `$keys`.
+        PhpType::AssocArray { value, .. } => (*value, val_ty),
         PhpType::Mixed | PhpType::Union(_) => (PhpType::Mixed, PhpType::Mixed),
         _ => {
             return Err(CompileError::new(

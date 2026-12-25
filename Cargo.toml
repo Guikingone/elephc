@@ -322,3 +322,7 @@ elephc-proc = { path = "crates/elephc-proc" }
 # mysql 28.0.4 with those methods added (see third_party/mysql-28.0.4/ELEPHC_PATCH.md).
 [patch.crates-io]
 mysql = { path = "third_party/mysql-28.0.4" }
+
+[[test]]
+name = "asm_split_text_tests"
+path = "tests/asm_split_text_tests.rs"
