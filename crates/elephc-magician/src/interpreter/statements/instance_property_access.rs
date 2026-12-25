@@ -610,52 +610,27 @@ pub(super) fn eval_property_read_result(
     )
 }
 
-/// Maps native Reflection owner public read-only fields onto their private metadata slots.
+/// Maps a native Reflection owner's public `->class` onto its private metadata slot.
 ///
-/// Eval materializes Reflection owners through a generated object helper, which stores metadata
-/// in private slots. PHP exposes a small public read-only view of those slots; mapping the reads
-/// here keeps eval-owned owners consistent with AOT reflection lowering without permitting
-/// ordinary dynamic-property creation.
+/// Every owner declares a real public `name` property, which reads and writes use directly: php
+/// refuses a plain assignment to it (see `validate_reflection_public_mirror_direct_write`) but
+/// lets a compound assignment through. `class` has only a private slot, so it is mapped here.
 fn eval_reflection_public_property_storage_name(
     class_name: &str,
     property_name: &str,
 ) -> Option<&'static str> {
     let class_name = class_name.trim_start_matches('\\');
-    match property_name {
-        "name"
-            if [
-                "ReflectionAttribute",
-                "ReflectionClass",
-                "ReflectionObject",
-                "ReflectionEnum",
-                "ReflectionFunction",
-                "ReflectionMethod",
-                "ReflectionProperty",
-                "ReflectionParameter",
-                "ReflectionClassConstant",
-                "ReflectionEnumUnitCase",
-                "ReflectionEnumBackedCase",
-            ]
-            .iter()
-            .any(|owner| class_name.eq_ignore_ascii_case(owner)) =>
-        {
-            Some("__name")
-        }
-        "class"
-            if [
-                "ReflectionMethod",
-                "ReflectionProperty",
-                "ReflectionClassConstant",
-                "ReflectionEnumUnitCase",
-                "ReflectionEnumBackedCase",
-            ]
-            .iter()
-            .any(|owner| class_name.eq_ignore_ascii_case(owner)) =>
-        {
-            Some("__class")
-        }
-        _ => None,
-    }
+    (property_name == "class"
+        && [
+            "ReflectionMethod",
+            "ReflectionProperty",
+            "ReflectionClassConstant",
+            "ReflectionEnumUnitCase",
+            "ReflectionEnumBackedCase",
+        ]
+        .iter()
+        .any(|owner| class_name.eq_ignore_ascii_case(owner)))
+    .then_some("__class")
 }
 
 /// Rejects null write receivers before a native property bridge can report a runtime fatal.
