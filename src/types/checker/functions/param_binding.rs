@@ -1113,6 +1113,24 @@ impl Checker {
         {
             return given_scalar(actual);
         }
+        // `string` takes an object only through `__toString()`: one whose class and subclasses
+        // have none is a certain run-time `TypeError` (`curl_escape($h, new stdClass())`).
+        // `?string` takes an object the same way.
+        let only_string = match expected {
+            PhpType::Str => true,
+            PhpType::Union(members) => {
+                members.contains(&PhpType::Str)
+                    && members.iter().all(|m| matches!(m, PhpType::Str | PhpType::Void))
+            }
+            _ => false,
+        };
+        if only_string && actual_is_object {
+            if let PhpType::Object(name) = actual {
+                if self.object_can_never_be_stringable(name) {
+                    return Some(name.clone());
+                }
+            }
+        }
         let given = if literal_null {
             "null".to_string()
         } else if actual_is_array {
@@ -1237,6 +1255,19 @@ impl Checker {
             current = class_info.parent.as_deref();
         }
         false
+    }
+
+    /// Returns whether no value typed as this class can convert to a string: a declared class
+    /// (not an interface) where neither it nor any subclass is `Stringable`.
+    fn object_can_never_be_stringable(&self, class_name: &str) -> bool {
+        self.classes.contains_key(class_name)
+            && !self.interfaces.contains_key(class_name)
+            && !class_name.contains('<')
+            && !self.object_supports_weak_string_coercion(class_name)
+            && !self.classes.keys().any(|other| {
+                self.is_subclass_of(other, class_name)
+                    && self.object_supports_weak_string_coercion(other)
+            })
     }
 
     /// Returns whether a by-reference property argument addresses an UNTYPED declaration.
