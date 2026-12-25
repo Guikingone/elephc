@@ -1727,9 +1727,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &defines,
         &preload_include_units,
     ) {
-        Ok((functions, units)) => {
+        Ok((mut functions, units)) => {
             // At the FRONT: the optimizer drops what follows a top-level `return`, and an entry
             // such as `bin/console` ends with one.
+            crate::unit_declarations::drop_held_declarations(&ast, &mut functions);
             ast.splice(0..0, functions);
             preload_include_units.extend(units);
         }
@@ -1747,7 +1748,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // names their path. Before the computed includes, so a site reaching them is answered.
     let listed_class_files = match crate::build_include::units(&build_include, &defines, &preload_include_units) {
         Ok(listed) => {
-            ast.splice(0..0, listed.functions);
+            let mut functions = listed.functions;
+            crate::unit_declarations::drop_held_declarations(&ast, &mut functions);
+            ast.splice(0..0, functions);
             preload_include_units.extend(listed.units);
             listed.class_files
         }
@@ -1785,7 +1788,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             &defines,
             &preload_include_units,
         ) {
-            Ok((functions, units)) => {
+            Ok((mut functions, units)) => {
+                crate::unit_declarations::drop_held_declarations(&ast, &mut functions);
                 ast.splice(0..0, functions);
                 preload_include_units.extend(units);
             }

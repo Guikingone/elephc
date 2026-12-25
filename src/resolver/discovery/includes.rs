@@ -140,7 +140,7 @@ pub(super) fn discover_include(
     include_chain.pop();
     loaded_paths.insert(canonical.clone());
     if once {
-        output.extend_once_guarded(nested_output);
+        output.extend_once_body(&canonical, nested_output);
     } else {
         output.extend(nested_output);
     }

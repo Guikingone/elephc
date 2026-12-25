@@ -90,6 +90,8 @@ pub(in crate::resolver) struct DiscoveryEntry {
     explicitly_once: bool,
     pub(in crate::resolver) exclusive_group: Option<String>,
     pub(in crate::resolver) exclusive_branch: Option<usize>,
+    /// The once-included files whose own guarded body reached this entry.
+    once_owners: Vec<PathBuf>,
 }
 
 /// Accumulates all discovery entries from a single include-walk pass.
@@ -98,6 +100,10 @@ pub(in crate::resolver) struct DiscoveryEntry {
 #[derive(Default)]
 pub(super) struct DiscoveryOutput {
     entries: Vec<DiscoveryEntry>,
+    /// The once-included files these entries were walked under. Their body runs one time, so
+    /// what it declares through any include is not declared again by walking it a second time
+    /// (a `require_once` met again after a branch, where the walk's once state was cloned).
+    once_bodies: HashSet<PathBuf>,
 }
 
 impl DiscoveryOutput {
@@ -133,12 +139,16 @@ impl DiscoveryOutput {
             explicitly_once: !repeatable,
             exclusive_group: None,
             exclusive_branch: None,
+            once_owners: Vec::new(),
         });
     }
 
     /// Merges declarations in order, sharing each explicit once file across nested outputs.
     pub(super) fn extend(&mut self, other: DiscoveryOutput) {
         for entry in other.entries {
+            if entry.once_owners.iter().any(|owner| self.once_bodies.contains(owner)) {
+                continue;
+            }
             // An enclosing once guard only limits repetition of its own body: a plain child
             // include can still redeclare an earlier file and must retain that diagnosis.
             if entry.explicitly_once && self.contains_canonical(&entry.canonical) {
@@ -146,6 +156,7 @@ impl DiscoveryOutput {
             }
             self.entries.push(entry);
         }
+        self.once_bodies.extend(other.once_bodies);
     }
 
     /// Returns true if any entry in this output has the given canonical path.
@@ -153,6 +164,16 @@ impl DiscoveryOutput {
         self.entries
             .iter()
             .any(|entry| entry.canonical.as_path() == canonical)
+    }
+
+    /// Merges what walking the once-included file `owner` found: every entry belongs to its
+    /// guarded body.
+    pub(super) fn extend_once_body(&mut self, owner: &Path, mut other: DiscoveryOutput) {
+        for entry in &mut other.entries {
+            entry.once_owners.push(owner.to_path_buf());
+        }
+        other.once_bodies.insert(owner.to_path_buf());
+        self.extend_once_guarded(other);
     }
 
     /// Merges entries from a branch that should only contribute once.
@@ -187,7 +208,9 @@ impl DiscoveryOutput {
         let mut order: Vec<PathBuf> = Vec::new();
         let mut merged: HashMap<PathBuf, (DiscoveryEntry, usize)> = HashMap::default();
 
+        let mut once_bodies = HashSet::default();
         for (branch_idx, alternative) in alternatives.into_iter().enumerate() {
+            once_bodies.extend(alternative.once_bodies);
             let mut branch_order: Vec<PathBuf> = Vec::new();
             let mut branch: HashMap<PathBuf, (DiscoveryEntry, usize)> = HashMap::default();
 
@@ -218,7 +241,7 @@ impl DiscoveryOutput {
             }
         }
 
-        let mut output = DiscoveryOutput::default();
+        let mut output = DiscoveryOutput { entries: Vec::new(), once_bodies };
         for key in order {
             let (entry, count) = merged.remove(&key).expect("merged key should exist");
             for _ in 0..count {
