@@ -4432,6 +4432,35 @@ fn no_interpreter_include_list_accepts_listed_files_that_include_one_another() {
     }
 }
 
+/// A method family split between a `[build] include` file and the ordinary closure is widened as
+/// one: a class that counts its arguments, in either half, widens its parent and siblings of the
+/// other half, so surplus arguments reach it and the build accepts the overrides.
+#[test]
+fn no_interpreter_include_list_shares_argument_introspection_with_the_closure() {
+    let dir = make_test_dir("list_func_args");
+    fs::create_dir_all(dir.join("listed")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nclass Base { public function push($a) { return \"base:$a\"; } public function pull($a) { return \"base:$a\"; } }\nclass Near extends Base { public function push($a) { return \"near:$a\"; } public function pull($a) { return 'near:' . implode(',', func_get_args()); } }\nfunction run(Base $b): void { echo $b->push(1, 2, 3), ' ', $b->pull(4, 5), \"\\n\"; }\n$name = 'Far';\nrequire __DIR__ . '/listed/' . $name . '.php';\nrun(new Base());\nrun(new Near());\nrun(new Far());\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("listed/Far.php"),
+        "<?php\nclass Far extends Base { public function push($a) { return \"far:$a:\" . func_num_args() . ':' . implode(',', func_get_args()); } public function pull($a) { return \"far:$a\"; } }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"listed\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    let ours = Command::new(dir.join("main")).current_dir(&dir).output().unwrap();
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    assert_eq!(text(&ours.stdout), text(&php.stdout), "{}", text(&ours.stderr));
+}
+
 /// A `config/preload.php` that requires the generated preload under `if (file_exists(…))`, as
 /// Symfony's does: the guard is decided at build time, the generated script is followed like a
 /// preload script, and a file it shares with the program is declared once. A missing generated
@@ -4580,4 +4609,160 @@ echo (new Lib\Link())->hi(), "\n";
     let preload = format!("opcache.preload={}", dir.join("pre.php").display());
     compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
     assert_eq!(text(&run(&dir).stdout), "start\nbool(true)\nbool(true)\nlink\n");
+}
+
+/// Compiles `files` with `preload_script` as `opcache.preload`, when there is one, and returns
+/// what the program prints.
+fn run_startup(name: &str, files: &[(&str, &str)], preload_script: Option<&str>) -> String {
+    let dir = make_test_dir(name);
+    let mut files = files.to_vec();
+    files.extend(preload_script.map(|body| ("pre/pre.php", body)));
+    for (path, body) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    let preload = format!("opcache.preload={}", dir.join("pre/pre.php").display());
+    let flags: &[&str] = match preload_script {
+        Some(_) => &["--ini", "opcache.enable_cli=1", "--ini", &preload],
+        None => &[],
+    };
+    compile_ok(&dir, flags);
+    text(&run(&dir).stdout)
+}
+
+/// The composer layout and echoing loader of the startup tests.
+const STARTUP_FILES: &[(&str, &str)] = &[
+    ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/","Lib\\":"vendor/lib/"}}}"#),
+    ("autoload.php", r#"<?php
+spl_autoload_register(function (string $c): void {
+    echo "<$c>";
+    [$root, $name] = explode('\\', $c);
+    require __DIR__ . ($root === 'App' ? '/src/' : '/vendor/lib/') . $name . '.php';
+});
+"#),
+    ("main.php", "<?php\necho \"start\\n\";\nrequire __DIR__ . '/autoload.php';\necho \"done\\n\";\n"),
+];
+
+/// Every ancestor of a startup class is declared before it, however far up the chain.
+#[test]
+fn test_startup_declares_a_chain_of_four_from_the_top() {
+    let mut files = STARTUP_FILES.to_vec();
+    files.extend([
+        ("vendor/lib/D.php", "<?php\nnamespace Lib;\nclass D { }\n"),
+        ("vendor/lib/C.php", "<?php\nnamespace Lib;\nclass C extends D { }\n"),
+        ("vendor/lib/B.php", "<?php\nnamespace Lib;\nclass B extends C { }\n"),
+        ("vendor/lib/A.php", "<?php\nnamespace Lib;\nclass A extends B { }\n"),
+        ("src/Uses.php", "<?php\nnamespace App;\nclass Uses extends \\Lib\\B { public function make(): object { return new \\Lib\\A(); } }\n"),
+    ]);
+    assert_eq!(run_startup("startup_chain_of_four", &files, None), "start\ndone\n");
+}
+
+/// The interface and the trait a startup class names are declared before it.
+#[test]
+fn test_startup_declares_the_trait_and_interface_of_a_class_first() {
+    let mut files = STARTUP_FILES.to_vec();
+    files.extend([
+        ("vendor/lib/Face.php", "<?php\nnamespace Lib;\ninterface Face { }\n"),
+        ("vendor/lib/Part.php", "<?php\nnamespace Lib;\ntrait Part { }\n"),
+        ("vendor/lib/Link.php", "<?php\nnamespace Lib;\nclass Link implements Face { use Part; }\n"),
+        ("src/Uses.php", "<?php\nnamespace App;\nclass Uses implements \\Lib\\Face { use \\Lib\\Part; public function make(): object { return new \\Lib\\Link(); } }\n"),
+    ]);
+    assert_eq!(run_startup("startup_trait_and_interface", &files, None), "start\ndone\n");
+}
+
+/// A parent the preload script brought is declared before a child the autoload pass spliced.
+#[test]
+fn test_startup_orders_a_preloaded_parent_before_a_spliced_child() {
+    let mut files = STARTUP_FILES.to_vec();
+    files.extend([
+        ("vendor/lib/Stub.php", "<?php\nnamespace Lib;\nclass Stub { }\n"),
+        ("vendor/lib/Link.php", "<?php\nnamespace Lib;\nclass Link extends Stub { }\n"),
+        ("src/Uses.php", "<?php\nnamespace App;\nclass Uses { public function make(): object { return new \\Lib\\Link(); } }\n"),
+    ]);
+    let preload = "<?php\nopcache_compile_file(__DIR__ . '/../vendor/lib/Stub.php');\n";
+    assert_eq!(run_startup("startup_preloaded_parent", &files, Some(preload)), "start\ndone\n");
+}
+
+/// A child the preload script brought finds a parent only the autoload pass would splice.
+#[test]
+fn test_startup_orders_a_spliced_parent_before_a_preloaded_child() {
+    let mut files = STARTUP_FILES.to_vec();
+    files.extend([
+        ("vendor/lib/Stub.php", "<?php\nnamespace Lib;\nclass Stub { }\n"),
+        ("vendor/lib/Link.php", "<?php\nnamespace Lib;\nclass Link extends Stub { }\n"),
+        ("src/Uses.php", "<?php\nnamespace App;\nclass Uses extends \\Lib\\Stub { }\n"),
+    ]);
+    let preload = "<?php\nrequire __DIR__ . '/../vendor/lib/Link.php';\n";
+    assert_eq!(run_startup("startup_preloaded_child", &files, Some(preload)), "start\ndone\n");
+}
+
+/// The skeleton's shape: the preload script runs a file of its cache that builds a child only the
+/// autoload pass splices, then requires the parent. The program died before its first line with
+/// `Class "Lib\Base" not found`.
+#[test]
+fn test_startup_orders_a_later_preload_parent_before_a_child_of_a_cache_file() {
+    let mut files = STARTUP_FILES.to_vec();
+    files.retain(|(path, _)| *path != "main.php");
+    files.extend([
+        ("vendor/lib/Face.php", "<?php\nnamespace Lib;\ninterface Face { public function hi(): string; }\n"),
+        ("vendor/lib/Base.php", "<?php\nnamespace Lib;\nabstract class Base implements Face { public function hi(): string { return static::class; } }\n"),
+        ("vendor/lib/Sandbox.php", "<?php\nnamespace Lib;\nfinal class Sandbox extends Base { }\n"),
+        ("src/Uses.php", "<?php\nnamespace App;\nclass Uses extends \\Lib\\Base { }\n"),
+        ("pre/cache/get.php", "<?php\nreturn new \\Lib\\Sandbox();\n"),
+        ("main.php", "<?php\necho \"start\\n\";\nrequire __DIR__ . '/autoload.php';\necho (new \\Lib\\Sandbox())->hi(), \"\\n\";\n"),
+    ]);
+    let preload = "<?php\nrequire __DIR__ . '/../autoload.php';\nrequire __DIR__ . '/cache/get.php';\nrequire __DIR__ . '/../vendor/lib/Base.php';\n";
+    assert_eq!(run_startup("startup_later_preload_parent", &files, Some(preload)), "start\nLib\\Sandbox\n");
+}
+
+/// A file of three classes, two of which no loader can find by name, whose parents are also
+/// required by a function body: symfony's `MergeExtensionConfigurationPass.php`. The secondary
+/// classes stayed lazy and died with `Class "App\B" not found`.
+#[test]
+fn test_startup_declares_the_secondary_classes_of_a_file() {
+    let mut files = STARTUP_FILES.to_vec();
+    files.retain(|(path, _)| *path != "main.php" && !path.starts_with("src/"));
+    files.extend([
+        ("src/P1.php", "<?php\nnamespace App;\nclass P1 { public function hi(): string { return static::class; } }\n"),
+        ("src/P2.php", "<?php\nnamespace App;\nclass P2 extends P1 { }\n"),
+        ("src/A.php", "<?php\nnamespace App;\nclass A { public function go(): string { return (new B())->hi() . ' ' . (new C())->hi(); } }\nclass B extends P1 { }\nclass C extends P2 { }\n"),
+        ("main.php", "<?php\necho \"start\\n\";\nrequire __DIR__ . '/autoload.php';\nfunction boot(): void { require_once __DIR__ . '/src/P1.php'; }\nif (getenv('NEVER')) { boot(); }\necho (new \\App\\A())->go(), \"\\n\";\necho class_exists(\\App\\C::class, false) ? \"declared\\n\" : \"missing\\n\";\n"),
+    ]);
+    let expected = "start\nApp\\B App\\C\ndeclared\n";
+    assert_eq!(run_startup("startup_secondary_classes", &files, None), expected);
+    let preload = "<?php\nrequire __DIR__ . '/../autoload.php';\nrequire __DIR__ . '/../src/A.php';\n";
+    assert_eq!(run_startup("startup_secondary_classes_preloaded", &files, Some(preload)), expected);
+}
+
+/// A gradual-array helper named only by an autoloaded file is declared although the entry program
+/// already needed another one: the Symfony Demo's dev `--web` build lowered Monolog's
+/// `pcntl_sigprocmask(SIG_SETMASK, $oldset)` into itself until memory ran out. Run through the
+/// real binary: the two injection rounds are the pipeline's.
+#[test]
+fn autoloaded_file_adds_its_gradual_array_helper() {
+    let dir = make_test_dir("cw_late_gradual_helper");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("composer.json"), r#"{"autoload":{"classmap":["src/"]}}"#).unwrap();
+    fs::write(dir.join("src/Signals.php"), r#"<?php
+namespace App;
+
+class Signals
+{
+    public function restore(mixed $set): void
+    {
+        pcntl_sigprocmask(SIG_SETMASK, $set);
+        echo "restored\n";
+    }
+}
+"#).unwrap();
+    fs::write(dir.join("main.php"), r#"<?php
+$values = [3, 1, 2];
+usort($values, fn ($a, $b) => $a <=> $b);
+echo implode(',', $values), "\n";
+(new App\Signals())->restore([]);
+"#).unwrap();
+    let output = compile(&dir, &[]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&run(&dir).stdout), "1,2,3\nrestored\n");
 }

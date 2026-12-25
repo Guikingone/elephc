@@ -587,10 +587,10 @@ $result = match($x) {
 echo $result; // two
 ```
 
-If no arm matches and there is no `default`, elephc aborts with a fatal runtime error.
-That implicit path does not currently construct a catchable `UnhandledMatchError`;
-the builtin class is available for explicit `new`, `throw`, `catch`, and `instanceof`
-expressions.
+If no arm matches and there is no `default`, a catchable `UnhandledMatchError` is thrown,
+with php's message (`Unhandled match case 'z'`, `Unhandled match case of type Foo`).
+Strings in the message are always cut at 15 bytes: the
+`zend.exception_string_param_max_len` INI setting is not supported.
 
 Arms may produce values of different types (objects, arrays, strings, ints, `null`),
 and an arm may be a `throw` expression. When the arm types are heterogeneous, the
@@ -648,7 +648,7 @@ Divergences in the `Error` hierarchy:
 
 - **Static rejection instead of a runtime `ArgumentCountError`/`TypeError`.** elephc is an AOT compiler: a call whose arity or argument types are provably wrong is a COMPILE error, not a runtime throw. `opcache_reset(1)` fails the build with `Function 'opcache_reset' expects 0 arguments, got 1`, where PHP 8.5 would compile it and throw `ArgumentCountError: opcache_reset() expects exactly 0 arguments, 1 given` when the line executes. The `catch (\ArgumentCountError $e)` clause itself compiles fine — only the statically provable error is reported earlier and more loudly. Wrap a genuinely dynamic call if you need the runtime behavior.
 - `assert()` raises `AssertionError` with code `1` when an assertion fails under the default `zend.assertions=1` and `assert.exception=1`; the message is the description, or the source of the assertion. A compiled program reads no `php.ini`, so it starts from that default, as `php -n` does, and not from the `-1` of PHP's `php.ini-production`: build production binaries with `--ini zend.assertions=-1` to compile the assertions away. See [Assertions](system-and-io.md#assertions).
-- `UnhandledMatchError` can be thrown and caught from userland, but an unmatched `match` arm is still a fatal terminator rather than a constructed, catchable `UnhandledMatchError` (see the `match` section above).
+- An unmatched `match` without `default` throws `UnhandledMatchError` (see the `match` section above).
 - `$a / 0` and `$a % 0` do NOT throw. `/` yields `INF` and `%` yields `0`, where PHP 8 raises `DivisionByZeroError` with `Division by zero` / `Modulo by zero`. Use `intdiv()` when you need the catchable error.
 - An UNCAUGHT throwable prints PHP's full report on stdout and exits `255`: `Fatal error: Uncaught <Class>: <message> in <file>:<line>`, `Stack trace:`, one `#<n> <file>(<line>): <call>(<args>)` line per live frame (arguments formatted as in PHP: strings quoted and cut to 15 bytes plus `...`, `Array`, `Object(<Class>)`, `NULL`, floats with `.0`), the closing `#<n> {main}` and `  thrown in <file> on line <n>`. A previous exception is printed first, each outer one after a `Next ` separator, exactly as PHP does. The file and line are the CONSTRUCTION site, as in PHP: an exception built on line 2 and thrown on line 5 reports line 2. `getFile()` and `getLine()` return the same pair; `getTrace()` and `getTraceAsString()` remain an empty array and an empty string.
 - The stack trace is taken from the activation chain when the exception is REPORTED, not when it is constructed, so every exception of a `Next` chain prints the frames live at the uncaught throw; a previous exception built in a callee that has since returned prints a shorter trace than PHP. Frames of internal functions (`#0 [internal function]: ...`, `intdiv(1, 0)`) are not listed, a program with no `throw` statement prints only `#0 {main}`, and the errors synthesized by a codegen guard (`intdiv($n, 0)`) keep their location-free one-line report.

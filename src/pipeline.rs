@@ -193,6 +193,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         web_isolation,
         web_application,
         web_handler,
+        web_static,
         confine_includes,
         build_include,
         with_crates,
@@ -1356,6 +1357,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     let ast = crate::assert_prelude::inject_if_used(ast, &mut prelude_inventory);
+    let ast = crate::unhandled_match_prelude::inject_if_used(ast, &mut prelude_inventory);
     // PDO and mysqli, which php loads as extensions: Doctrine DBAL is autoloaded, so the early
     // gates saw only the entry program, and symfony/demo's `PDO::connect()` became a static call
     // to a class the build without the interpreter does not define. Both preludes carry `namespace`/`use`
@@ -1592,25 +1594,6 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     };
     timings.record_since("apm-prelude", phase_started);
 
-    // Desugar PHP's argument-introspection constructs (`func_num_args`, `func_get_args`,
-    // `func_get_arg`) into plain PHP: every function scope that uses one gains the hidden
-    // `mixed ...$__elephc_func_args` parameter, so the surplus positional arguments PHP
-    // allows are collected by the existing variadic machinery. Runs after `autoload::run`
-    // so autoloaded declarations are covered too — which means call names are already
-    // resolved here and are matched on their unqualified last segment — and before the AST
-    // optimizer and the checker, which then only ever see ordinary PHP.
-    crate::progress::phase("func-args");
-    let phase_started = Instant::now();
-    let ast = match func_args::desugar(ast) {
-        Ok(desugared) => desugared,
-        Err(e) => {
-            crate::progress::clear();
-            errors::report(&e);
-            process::exit(1);
-        }
-    };
-    timings.record_since("func-args", phase_started);
-    decl_trace("after func-args", &ast);
     // A static default naming a class only the run time knows is evaluated at first use.
     let ast = crate::lazy_static_defaults::apply(ast);
 
@@ -1703,6 +1686,13 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &entry_source_unit.canonical_path,
     );
     decl_trace("after conditional-classes", &ast);
+
+    // Every activation event is in place: declare each startup class's parents before it.
+    let ast = if crate::backend_gap_prelude::program_guards_class_use(&crate::ast_usage::collect(&ast)) {
+        crate::autoload::parents_first::declare_parents_first(ast, &declaration_source_files.autoloaded_class_likes)
+    } else {
+        ast
+    };
 
     // `$class::$property` through a run-time class resolves over the classes the program declares.
     let ast = crate::dynamic_static_props::rewrite(ast);
@@ -1830,6 +1820,28 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // unit: one function answers those by content (`include_twins`).
     let twins = crate::include_twins::declarations(&ast, &preload_include_units);
     ast.splice(0..0, twins);
+    // Desugar PHP's argument-introspection constructs (`func_num_args`, `func_get_args`,
+    // `func_get_arg`) into plain PHP: every function scope that uses one gains the hidden
+    // `mixed ...$__elephc_func_args` parameter, so the surplus positional arguments PHP
+    // allows are collected by the existing variadic machinery. Runs after `autoload::run`
+    // so autoloaded declarations are covered too — which means call names are already
+    // resolved here and are matched on their unqualified last segment — and before the AST
+    // optimizer and the checker, which then only ever see ordinary PHP.
+    // It also runs after every include unit has joined the program: a method family is widened
+    // as a whole, so a class of a `[build] include` file that counts its arguments widens its
+    // parent and siblings of the ordinary closure, and the other way round.
+    crate::progress::phase("func-args");
+    let func_args_started = Instant::now();
+    let mut ast = match func_args::desugar(ast) {
+        Ok(desugared) => desugared,
+        Err(e) => {
+            crate::progress::clear();
+            errors::report(&e);
+            process::exit(1);
+        }
+    };
+    timings.record_since("func-args", func_args_started);
+    decl_trace("after func-args", &ast);
     // Taken before any deferral removes a declaration: `runtime_faults` must know which compiled
     // classes a deferred class descended from, and nothing else keeps that once it is gone.
     let class_parent_edges = crate::autoload::deferral::class_parent_edges(&ast);
@@ -2657,6 +2669,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // names the helper in the AST, so without a root the pruner removed it and the compiled binary
     // died with `Call to undefined function __elephc_assert_one_arg()`.
     exported_function_names.insert(crate::assert_prelude::ASSERT_ONE_ARG_NAME.to_string());
+    // The unhandled-match throw names its message helper from code generation only.
+    exported_function_names
+        .insert(crate::unhandled_match_prelude::UNHANDLED_MATCH_MESSAGE.to_string());
     // A promotable clone is reachable the same way: only lowering's redirect names it.
     exported_function_names.extend(crate::generics::promotable_clones::promotable_clone_roots(
         &check_result.requested_promotable_clones,
@@ -2922,6 +2937,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
     };
     ir_module.web_application = web_application;
+    ir_module.web_static = web_static;
     ir_module.declared_activations = std::mem::take(&mut declared_activations);
     crate::phpext::class_helpers::lower(&mut ir_module, &exported_classes);
     ir_module.declared_class_source_files =

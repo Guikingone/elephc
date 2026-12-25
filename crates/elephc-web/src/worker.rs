@@ -31,6 +31,7 @@ use crate::listener::{ListenSource, Listener};
 use crate::probe_route;
 use crate::request_state;
 use crate::session::upload_progress;
+use crate::static_files;
 
 /// Number of requests this worker has served, used by `--max-requests` recycling.
 /// Process-local (each forked worker has its own copy starting at 0).
@@ -279,11 +280,17 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
             let mut connection_recycle = recycle.subscribe();
             let served = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let served_request = served.clone();
+            let static_connection = static_files::Connection {
+                served: served.clone(),
+                recycle: recycle.clone(),
+                access_log,
+                peer,
+            };
             connections.push(tokio::task::spawn_local(async move {
                 let connection = http1::Builder::new()
                     .timer(TokioTimer::new())
                     .header_read_timeout(Duration::from_secs(30))
-                    .serve_connection(io, service_fn(move |req: Request<hyper::body::Incoming>| {
+                    .serve_connection(io, static_files::front(static_connection, service_fn(move |req: Request<hyper::body::Incoming>| {
                         let request_recycle = request_recycle.clone();
                         let served_request = served_request.clone();
                         let trusted = trusted.clone();
@@ -602,7 +609,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     }
                     record_completed_request(max_requests, &request_recycle);
                     Ok::<_, Infallible>(response)
-                }}));
+                }})));
                 tokio::pin!(connection);
                 tokio::select! {
                     _ = &mut connection => {}

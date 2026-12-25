@@ -108,6 +108,17 @@ elephc build --web --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
 The binary is `public/index`. Run it from the app directory with the same `APP_ENV` and
 `APP_DEBUG`.
 
+`php -S -t public` also serves the files of `public/` (the installed assets, for instance). The
+binary does so when the build asks for it, with `--web-static=public` or in `elephc.toml`:
+
+```toml
+[web]
+static = "public"
+```
+
+See [Static files](../../docs/beyond-php/web.md#static-files) for what differs from `php -S`; a
+front server such as nginx works as well.
+
 For `bin/console`, add `--ini opcache.enable_cli=1` (php ignores `opcache.preload` on the command
 line without it) and give the build both preloads, the `dev` one first and the `prod` one last.
 Clear both caches before every build: a stale container dump from another debug mode is compiled

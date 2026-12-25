@@ -2083,31 +2083,37 @@ function roundtrip(string $input): string {
     );
 }
 
-/// Rejects a reachable EIR `Fatal` terminator produced by an unhandled match case.
+/// Rejects a reachable EIR `Fatal` terminator, produced here by reflective argument forwarding the
+/// compiler does not support.
 ///
-/// An implicitly returning `never` body is a catchable `TypeError` now, matching PHP, so it
-/// must not be used to exercise the cdylib fatal boundary.
+/// An implicitly returning `never` body is a catchable `TypeError` and an unmatched `match` a
+/// catchable `UnhandledMatchError`, matching PHP, so neither exercises the cdylib fatal boundary.
 #[test]
 fn test_cdylib_export_rejects_reachable_fatal_terminator() {
     let stderr = compile_cdylib_failure(
         "elephc_cdylib_fatal_terminator",
         r#"<?php
-function never_returns(int $input): never {
-    $value = match ($input) {
-        1 => 1,
-    };
-    echo $value;
+class Target {
+    static function run(int $value = 0): int {
+        return $value;
+    }
+}
+
+function forward(array $values): int {
+    $method = new ReflectionMethod("Target", "run");
+    return $method->invokeArgs(null, $values);
 }
 
 #[Export]
 function roundtrip(string $input): string {
-    never_returns(0);
+    echo forward($input === "" ? [1] : [1, 2]);
+    return $input;
 }
 "#,
     );
     assert!(
         stderr.contains("fatal terminator")
-            && stderr.contains("roundtrip -> never_returns"),
+            && stderr.contains("roundtrip -> forward"),
         "expected the fatal terminator and complete call path, got:\n{stderr}"
     );
 }

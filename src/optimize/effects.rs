@@ -521,7 +521,8 @@ pub(super) fn expr_effect(expr: &Expr) -> Effect {
         | ExprKind::PostDecrement(name) => {
             // A declared `int` local refuses an overflowed step (the checker records it).
             let effect = typed_local_store_effect(expr, Effect::PURE.with_side_effects());
-            if is_reference_volatile(name) {
+            // An array or an object refuses the step with a `TypeError`.
+            if is_reference_volatile(name) || super::binding_decisions::is_scalar_guard_site(expr.span) {
                 effect.with_may_throw().with_writes_globals()
             } else { effect }
         }
@@ -630,7 +631,8 @@ pub(super) fn expr_effect(expr: &Expr) -> Effect {
                 default
                     .as_ref()
                     .map(|expr| expr_effect(expr))
-                    .unwrap_or(Effect::PURE),
+                    // Without `default` an unhandled subject raises `UnhandledMatchError`.
+                    .unwrap_or_else(|| Effect::PURE.with_side_effects().with_may_throw()),
             ),
         ExprKind::ArrayAccess { array, index } => {
             let evaluated = expr_effect(array).combine(expr_effect(index));
