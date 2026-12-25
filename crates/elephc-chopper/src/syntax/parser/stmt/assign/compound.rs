@@ -115,7 +115,11 @@ fn parse_ref_assign(
     // not have. Report a runtime `Error` for the array/scalar case, but keep PHP's
     // ArrayAccess object diagnostic (`Cannot apply [] to <Class> object`) for objects. Calling
     // `get_class()` only inside the object arm avoids the old TypeError on null/scalars.
-    if let Some((Token::Variable(name), name_meta)) = tokens.get(*pos) {
+    // A runtime fragment does have it: the interpreter binds the append slot itself.
+    let plain_local = (!crate::syntax::parser::runtime_fragment())
+        .then(|| tokens.get(*pos))
+        .flatten();
+    if let Some((Token::Variable(name), name_meta)) = plain_local {
         if matches!(tokens.get(*pos + 1).map(|(token, _)| token), Some(Token::LBracket))
             && matches!(tokens.get(*pos + 2).map(|(token, _)| token), Some(Token::RBracket))
         {
