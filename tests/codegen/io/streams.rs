@@ -4020,9 +4020,10 @@ fn test_stream_socket_server_by_ref_error_outputs_are_declared() {
 $server = stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr);
 echo is_resource($server) ? "ok" : "fail";
 echo ":", $errno === null && $errstr === null ? "unset" : "set";
+echo ":", var_export($errno, true), ":", var_export($errstr, true);
 "#,
     );
-    assert_eq!(out, "ok:unset");
+    assert_eq!(out, "ok:set:0:''");
 }
 
 /// Verifies compiled PHP output for stream socket client connects to server.
