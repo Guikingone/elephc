@@ -1,5 +1,6 @@
 //! Purpose:
-//! Heap ownership of `file_put_contents()` data that reaches the writer boxed.
+//! Heap ownership of the file writers: `file_put_contents()` data that reaches the writer boxed,
+//! and the source bytes `copy()` reads.
 //!
 //! Called from:
 //! - `cargo test` through Rust's test harness.
@@ -33,5 +34,28 @@ echo "\n", file_get_contents('to.txt');
     );
     assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
     assert_eq!(out.stdout, format!("{}\nnnn", "441!443!".repeat(5)));
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// `copy()` reads the source into the heap and releases it once written; an empty source is
+/// copied, and a source that cannot be read answers false without creating or truncating the
+/// destination.
+#[test]
+fn copy_releases_the_source_it_read() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+file_put_contents('from.txt', 'xyz');
+for ($i = 0; $i < 10; $i++) {
+    echo copy('from.txt', 'to.txt') ? 1 : 0;
+    echo @copy('missing.txt', 'none.txt') ? 1 : 0;
+}
+echo "\n", file_get_contents('to.txt'), @copy('missing.txt', 'to.txt') ? 1 : 0;
+echo file_get_contents('to.txt'), file_exists('none.txt') ? 1 : 0;
+file_put_contents('empty.txt', '');
+echo copy('empty.txt', 'to.txt') ? 1 : 0, filesize('to.txt');
+"#,
+    );
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, format!("{}\nxyz0xyz010", "10".repeat(10)));
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }

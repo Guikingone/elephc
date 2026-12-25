@@ -248,15 +248,26 @@ pub fn emit_fs(emitter: &mut Emitter) {
     emitter.instruction("mov x9, #0");                                          // back to the fopen() wording for the next opener
     abi::emit_store_reg_to_symbol(emitter, "x9", "_wrapper_open_fn", 0);
 
-    // -- write contents to destination file --
+    // -- write contents to destination file, unless the source could not be read --
+    emitter.instruction("mov x0, #0");                                          // false when the read failed (warned)
+    emitter.instruction("cbz x1, __rt_copy_done");                              // leave the destination alone
+    emitter.instruction("str x1, [sp, #0]");                                    // keep the source bytes to release after writing
     emitter.instruction("mov x3, x1");                                          // move data ptr to x3 (data arg)
     emitter.instruction("mov x4, x2");                                          // move data len to x4 (data arg)
     emitter.instruction("ldp x1, x2, [sp, #16]");                               // reload destination path ptr and len
     emitter.instruction("bl __rt_file_put_contents");                           // write data to dest file, x0=bytes written
 
-    // -- return 1 if bytes were written --
+    // -- release the source bytes the reader allocated --
+    emitter.instruction("str x0, [sp, #8]");                                    // keep the byte count across the release
+    emitter.instruction("ldr x0, [sp, #0]");                                    // the source bytes
+    emitter.instruction("bl __rt_heap_free_safe");                              // a failed read's sentinel is ignored
+    emitter.instruction("ldr x0, [sp, #8]");                                    // restore the byte count
+
+    // -- return 1 unless the write failed --
     emitter.instruction("cmp x0, #0");                                          // check if any bytes were written
-    emitter.instruction("cset x0, gt");                                         // x0 = 1 if bytes written > 0
+    emitter.instruction("cset x0, ge");                                         // an empty source writes 0 bytes and succeeds
+
+    emitter.label("__rt_copy_done");
 
     // -- restore frame and return --
     emitter.instruction("ldp x29, x30, [sp, #32]");                             // restore frame pointer and return address
@@ -336,6 +347,8 @@ fn emit_fs_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_file_read_payload");                         // read the source file (a data: URL decodes in memory) into an owned elephc string before writing it to the destination path
     emitter.instruction("xor r10d, r10d");                                      // back to the fopen() wording for the next opener
     abi::emit_store_reg_to_symbol(emitter, "r10", "_wrapper_open_fn", 0);
+    emitter.instruction("test rax, rax");                                       // a failed read (warned) is a null payload
+    emitter.instruction("jz __rt_copy_done");                                   // answer false and leave the destination alone
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // preserve the copied file payload pointer across the destination-path reload and write helper call
     emitter.instruction("mov QWORD PTR [rbp - 32], rdx");                       // preserve the copied file payload length across the destination-path reload and write helper call
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the destination elephc path pointer into the primary x86_64 string argument register
@@ -343,9 +356,14 @@ fn emit_fs_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rdi, QWORD PTR [rbp - 24]");                       // pass the copied file payload pointer as the data pointer argument to file_put_contents()
     emitter.instruction("mov rsi, QWORD PTR [rbp - 32]");                       // pass the copied file payload length as the data length argument to file_put_contents()
     emitter.instruction("call __rt_file_put_contents");                         // write the copied file payload into the destination path through the shared file_put_contents() helper
+    emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // keep the byte count across the release
+    emitter.instruction("mov rax, QWORD PTR [rbp - 24]");                       // the source bytes the reader allocated
+    emitter.instruction("call __rt_heap_free_safe");                            // a failed read's sentinel is ignored
+    emitter.instruction("mov rax, QWORD PTR [rbp - 32]");                       // restore the byte count
     emitter.instruction("cmp rax, 0");                                          // treat zero-byte writes as success so empty files can still be copied correctly
     emitter.instruction("setge al");                                            // convert the signed write result into a boolean success byte where any non-negative byte count is success
     emitter.instruction("movzx rax, al");                                       // widen the boolean success byte into the canonical integer result register
+    emitter.label("__rt_copy_done");
     emitter.instruction("add rsp, 32");                                         // release the aligned stack locals used by copy()
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer before returning the copy() success predicate
     emitter.instruction("ret");                                                 // return the copy() success predicate to the caller
