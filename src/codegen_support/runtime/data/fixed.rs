@@ -2692,6 +2692,10 @@ pub(crate) fn emit_runtime_data_fixed(
         ("_meta_glob", "glob"),
         ("_meta_uri_memory", "php://memory"),
         ("_meta_uri_temp", "php://temp"),
+        ("_meta_uri_stdin", "php://stdin"),
+        ("_meta_uri_stdout", "php://stdout"),
+        ("_meta_uri_stderr", "php://stderr"),
+        ("_meta_mode_wb", "wb"),
     ] {
         out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii \"{text}\"\n"));
     }

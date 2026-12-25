@@ -10326,3 +10326,29 @@ var_dump(@fwrite($h, "0123456789ab"));
     );
     assert_eq!(out, "bool(false)\n");
 }
+
+/// Verifies `stream_get_meta_data()` describes STDIN, STDOUT, STDERR and their `php://`
+/// duplicates as php does, and a plain file reopened on descriptor 0 as a plain file.
+/// Symfony's hidden prompt only checks for a pending Ctrl-C when STDIN's `uri` is
+/// `php://stdin`.
+#[test]
+fn test_stream_get_meta_data_describes_the_standard_streams() {
+    let out = compile_and_run(
+        r#"<?php
+foreach ([STDIN, STDOUT, STDERR] as $h) {
+    $m = stream_get_meta_data($h);
+    echo implode(' ', array_keys($m)), "\n";
+    echo $m['wrapper_type'], ' ', $m['stream_type'], ' ', $m['mode'], ' ', var_export($m['seekable'], true), ' ', $m['uri'], "\n";
+}
+foreach (['php://stdin' => 'r', 'php://stdout' => 'w', 'php://stderr' => 'w'] as $url => $mode) {
+    $m = stream_get_meta_data(fopen($url, $mode));
+    echo $m['wrapper_type'], ' ', $m['stream_type'], ' ', var_export($m['seekable'], true), ' ', $m['uri'], "\n";
+}
+file_put_contents('meta.txt', 'x');
+fclose(STDIN);
+$m = stream_get_meta_data(fopen('meta.txt', 'r'));
+echo $m['wrapper_type'], ' ', $m['stream_type'], ' ', var_export($m['seekable'], true), "\n";
+"#,
+    );
+    assert_eq!(out, "timed_out blocked eof wrapper_type stream_type mode unread_bytes seekable uri\nPHP STDIO rb false php://stdin\ntimed_out blocked eof wrapper_type stream_type mode unread_bytes seekable uri\nPHP STDIO wb false php://stdout\ntimed_out blocked eof wrapper_type stream_type mode unread_bytes seekable uri\nPHP STDIO wb false php://stderr\nPHP STDIO false php://stdin\nPHP STDIO false php://stdout\nPHP STDIO false php://stderr\nplainfile STDIO true\n");
+}
