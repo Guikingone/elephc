@@ -1,27 +1,24 @@
 //! Purpose:
-//! Hoists a loop-invariant `count(json_decode($s, true))` probe into the loop preheader.
+//! Runs a loop-invariant `count(json_decode($s, true))` probe once instead of per iteration.
 //!
 //! Called from:
 //! - The EIR fixed-point driver after the JSON count sink and loop scalarization.
 //!
 //! Key details:
-//! - The matched loop must execute at least once (an `argc + positive constant` runtime bound
-//!   or a positive constant bound) and the decode must be the first observable effect in the
-//!   body, so running the probe in the preheader has the same side effects as the first
-//!   iteration.
+//! - The result is cached in a hidden slot, filled by the first iteration that reaches the
+//!   decode. Every per-iteration guard before it (php's null deprecation, the `TypeError` for an
+//!   array) stays where it is, so it keeps its order and its diagnostics.
 //! - The source must be a stable PHP local that is neither written nor address-escaping in the
-//!   loop. A body `load_local` is duplicated in the preheader; a value defined outside the loop
-//!   is reused directly.
-//! - The body call result is replaced by the preheader probe result and the body call is
-//!   neutralized. The probe uses the existing count lowering, so invalid JSON, scalar roots and
-//!   numeric/escaped-key fallbacks keep their original errors and fallback behaviour.
-//! - Exception handlers, generators, fibers, dynamic eval, nested loops and any earlier body
-//!   effect reject the rewrite.
+//!   loop. The loop must execute at least once (an `argc + positive constant` runtime bound or a
+//!   positive constant bound).
+//! - A loop holding any instruction outside `runs_no_php_code` is left alone: user code or
+//!   another JSON call could change the source or observe the JSON error state.
+//! - Exception handlers, generators, fibers, dynamic eval and nested loops reject the rewrite.
 
 use crate::fast_hash::{FastMap as HashMap};
 
 use crate::ir::{
-    BlockId, CmpPredicate, DataPool, Function, Immediate, InstId, Instruction, IrType, LocalKind,
+    BasicBlock, BlockId, CmpPredicate, DataPool, Function, Immediate, InstId, Instruction, IrType, LocalKind,
     LocalSlotId, Op, Ownership, PassOrigin, RuntimeCallTarget, RuntimeFnId, Terminator, ValueDef,
     ValueId,
 };
@@ -33,7 +30,7 @@ use super::dominance::compute_dominance;
 use super::driver::IrPass;
 use super::integer_range::main_argc_slot;
 use super::loops::{compute_loops, NaturalLoop};
-use super::rewrite::{defining_instruction, neutralize_to_nop, replace_all_uses};
+use super::rewrite::{defining_instruction, replace_all_uses};
 
 /// Hoists loop-invariant count-only JSON decodes into their preheader.
 pub struct JsonDecodeCountHoist;
@@ -82,24 +79,14 @@ impl IrPass for JsonDecodeCountHoist {
     }
 }
 
-/// The proven probe/cached-call rewrite for one loop.
+/// The proven run-once rewrite for one loop.
 struct Plan {
     preheader: BlockId,
+    block: BlockId,
     call: InstId,
-    source: ValueId,
-    assoc: ValueId,
-    source_load: Option<SourceLoad>,
 }
 
-/// A body `load_local` that must be duplicated in the preheader.
-struct SourceLoad {
-    slot: LocalSlotId,
-    ir_type: IrType,
-    php_type: PhpType,
-    ownership: Ownership,
-}
-
-/// Recovers one loop-invariant JSON count decode from a two-block natural loop.
+/// Recovers one loop-invariant JSON count decode from a counted natural loop.
 fn plan_loop(
     function: &Function,
     loop_ref: &NaturalLoop,
@@ -162,15 +149,31 @@ fn plan_loop(
     if constant_i64(function, *preheader_args.get(counter_position)?)? != 0 {
         return None;
     }
+    // A bound the loop only carries around arrives as a header parameter: judge the value the
+    // preheader passes in.
+    let bound = match header.params.iter().position(|&param| param == bound) {
+        Some(position) => {
+            let latch = loop_ref.latches.first()?;
+            let carried = edge_args(function, *latch, loop_ref.header)?;
+            if !carries(function, loop_ref, *carried.first()?.get(position)?, bound, 0) {
+                return None;
+            }
+            *preheader_args.get(position)?
+        }
+        None => bound,
+    };
     if !bound_is_positive(function, bound, loop_ref, preheader) {
         return None;
     }
     if !dominance.dominates(preheader, *else_target) {
         return None;
     }
-    let call = json_count_call(function, body)?;
+    let (block, call) = json_count_call(function, loop_ref)?;
     let call_inst = function.instruction(call)?;
-    if call_inst.operands.len() < 2 || call_inst.result.is_none() {
+    if call_inst.operands.len() < 2
+        || call_inst.result.is_none()
+        || call_inst.origin == Some(PassOrigin::JsonDecodeCountHoist)
+    {
         return None;
     }
     let source = call_inst.operands[0];
@@ -182,7 +185,7 @@ fn plan_loop(
     if def_block(function, assoc).is_some_and(|block| loop_ref.contains(block)) {
         return None;
     }
-    let source_load = match function.value(source)?.def {
+    match function.value(source)?.def {
         ValueDef::Instruction { inst, .. } => {
             let load = function.instruction(inst)?;
             if load.op != Op::LoadLocal {
@@ -199,47 +202,87 @@ fn plan_loop(
             {
                 return None;
             }
-            Some(SourceLoad {
-                slot,
-                ir_type: load.result_type,
-                php_type: load.result_php_type.to_php(),
-                ownership: load.result_ownership,
-            })
         }
         ValueDef::BlockParam { block, .. } => {
             if loop_ref.contains(block) || !dominance.dominates(block, preheader) {
                 return None;
             }
-            None
         }
-    };
-    if !first_effect_is_call(function, body, call) {
+    }
+    if !loop_runs_no_php_code(function, loop_ref, call) {
         return None;
     }
     Some(Plan {
         preheader,
+        block,
         call,
-        source,
-        assoc,
-        source_load,
     })
 }
 
-/// Returns the unique count-only JSON decode call in one body block.
-fn json_count_call(function: &Function, body: BlockId) -> Option<InstId> {
-    let block = function.block(body)?;
+/// Returns the argument lists `from` passes to `to`, one per edge.
+fn edge_args(function: &Function, from: BlockId, to: BlockId) -> Option<Vec<&[ValueId]>> {
+    let edges: Vec<&[ValueId]> = match function.block(from)?.terminator.as_ref()? {
+        Terminator::Br { target, args } if *target == to => vec![args],
+        Terminator::CondBr {
+            then_target,
+            then_args,
+            else_target,
+            else_args,
+            ..
+        } => [(then_target, then_args), (else_target, else_args)]
+            .into_iter()
+            .filter(|(target, _)| **target == to)
+            .map(|(_, args)| args.as_slice())
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some(edges)
+}
+
+/// Returns whether `value` is `origin` itself, handed along unchanged through the parameters of
+/// the loop's blocks.
+fn carries(
+    function: &Function,
+    loop_ref: &NaturalLoop,
+    value: ValueId,
+    origin: ValueId,
+    depth: usize,
+) -> bool {
+    if value == origin {
+        return true;
+    }
+    let Some(ValueDef::BlockParam { block, index }) = function.value(value).map(|value| value.def)
+    else {
+        return false;
+    };
+    if depth > loop_ref.blocks.len() || !loop_ref.contains(block) || block == loop_ref.header {
+        return false;
+    }
+    let mut incoming = 0;
+    for &from in &loop_ref.blocks {
+        let Some(edges) = edge_args(function, from, block) else {
+            return false;
+        };
+        for args in edges {
+            let Some(&arg) = args.get(index as usize) else {
+                return false;
+            };
+            if !carries(function, loop_ref, arg, origin, depth + 1) {
+                return false;
+            }
+            incoming += 1;
+        }
+    }
+    incoming > 0
+}
+
+/// Returns the unique count-only JSON decode call of a loop and the block holding it.
+fn json_count_call(function: &Function, loop_ref: &NaturalLoop) -> Option<(BlockId, InstId)> {
     let mut found = None;
-    for &id in &block.instructions {
-        let inst = function.instruction(id)?;
-        if inst.op == Op::RuntimeCall
-            && matches!(
-                inst.immediate,
-                Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(
-                    RuntimeFnId::JsonDecodeCount
-                )))
-            )
-        {
-            if found.replace(id).is_some() {
+    for &block_id in &loop_ref.blocks {
+        for &id in &function.block(block_id)?.instructions {
+            let inst = function.instruction(id)?;
+            if is_json_count(inst) && found.replace((block_id, id)).is_some() {
                 return None;
             }
         }
@@ -247,32 +290,64 @@ fn json_count_call(function: &Function, body: BlockId) -> Option<InstId> {
     found
 }
 
-/// Returns true when every instruction before `call` is a local load, constant or nop.
-fn first_effect_is_call(function: &Function, body: BlockId, call: InstId) -> bool {
-    let Some(block) = function.block(body) else {
-        return false;
-    };
-    for &id in &block.instructions {
-        if id == call {
-            return true;
-        }
-        let Some(inst) = function.instruction(id) else {
-            return false;
-        };
-        if !matches!(
-            inst.op,
-            Op::Nop
-                | Op::LoadLocal
-                | Op::ConstI64
-                | Op::ConstF64
-                | Op::ConstBool
-                | Op::ConstNull
-                | Op::ConstStr
-        ) {
-            return false;
-        }
-    }
-    false
+/// Returns whether `inst` is the count-only JSON decode.
+fn is_json_count(inst: &Instruction) -> bool {
+    inst.op == Op::RuntimeCall
+        && matches!(
+            inst.immediate,
+            Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(
+                RuntimeFnId::JsonDecodeCount
+            )))
+        )
+}
+
+/// Returns whether every instruction of the loop, besides the probe, is one that cannot run
+/// user code or touch the JSON state.
+fn loop_runs_no_php_code(function: &Function, loop_ref: &NaturalLoop, call: InstId) -> bool {
+    loop_ref.blocks.iter().all(|&block| {
+        function.block(block).is_some_and(|block| {
+            block.instructions.iter().all(|&id| {
+                id == call
+                    || function
+                        .instruction(id)
+                        .is_some_and(|inst| runs_no_php_code(inst.op))
+            })
+        })
+    })
+}
+
+/// The opcodes a counted accumulation loop is made of, its string-argument guard included.
+fn runs_no_php_code(op: Op) -> bool {
+    matches!(
+        op,
+        Op::Nop
+            | Op::LoadLocal
+            | Op::StoreLocal
+            | Op::UnsetLocal
+            | Op::ReleaseLocalSlot
+            | Op::ConstI64
+            | Op::ConstF64
+            | Op::ConstBool
+            | Op::ConstNull
+            | Op::ConstStr
+            | Op::IsNull
+            | Op::TypePredicate
+            | Op::Warn
+            | Op::ConcatReset
+            | Op::MixedBox
+            | Op::MixedUnbox
+            | Op::MixedClone
+            | Op::Acquire
+            | Op::Release
+            | Op::MixedNumericBinop
+            | Op::IAdd
+            | Op::ISub
+            | Op::IMul
+            | Op::IOverflows
+            | Op::ICmp
+            | Op::PushCallOperandOwner
+            | Op::PopCallOperandOwner
+    )
 }
 
 /// Rejects a loop whose source local is written, unset or released.
@@ -359,58 +434,134 @@ fn constant_i64(function: &Function, value: ValueId) -> Option<i64> {
     }
 }
 
-/// Emits the preheader probe and retargets the body call to the cached helper.
+/// Caches the probe: the preheader marks the slot unfilled, and the block of the call is split
+/// into the code before it, a block that runs the call when the slot is unfilled, and the rest,
+/// which reads the slot.
 fn apply(function: &mut Function, plan: Plan) -> bool {
-    let probe_source = if let Some(load) = plan.source_load {
-        let Some(value) = push_instruction(
-            function,
-            plan.preheader,
-            Op::LoadLocal,
-            Vec::new(),
-            Some(Immediate::LocalSlot(load.slot)),
-            load.ir_type,
-            load.php_type,
-            load.ownership,
-            Op::LoadLocal.default_effects(),
-            PassOrigin::JsonDecodeCountHoist,
-        ) else {
-            return false;
-        };
-        value
-    } else {
-        plan.source
-    };
-    let Some(probe) = push_instruction(
-        function,
-        plan.preheader,
-        Op::RuntimeCall,
-        vec![probe_source, plan.assoc],
-        Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(
-            RuntimeFnId::JsonDecodeCount,
-        ))),
-        IrType::I64,
-        PhpType::Int,
-        Ownership::NonHeap,
-        RuntimeFnId::JsonDecodeCount.intrinsic_effects(),
-        PassOrigin::JsonDecodeCountHoist,
-    ) else {
+    let block_index = plan.block.as_raw() as usize;
+    let Some(position) = function.blocks[block_index]
+        .instructions
+        .iter()
+        .position(|&id| id == plan.call)
+    else {
         return false;
     };
     let Some(call_result) = function.instruction(plan.call).and_then(|call| call.result) else {
         return false;
     };
-    replace_all_uses(
+    let cache = function.add_local(None, IrType::I64, PhpType::Int, LocalKind::BorrowedTemp);
+    let unfilled = push_int(function, plan.preheader, -1);
+    push_store(function, plan.preheader, cache, unfilled);
+
+    let rest = function.blocks[block_index].instructions.split_off(position + 1);
+    function.blocks[block_index].instructions.pop();
+    let terminator = function.blocks[block_index].terminator.take();
+    let probe = new_block(function, "json.count.probe");
+    let cont = new_block(function, "json.count.cont");
+
+    let cached = push_load(function, plan.block, cache);
+    let zero = push_int(function, plan.block, 0);
+    let missing = push_instruction(
         function,
-        &HashMap::from_iter([(call_result, probe)]),
+        plan.block,
+        Op::ICmp,
+        vec![cached, zero],
+        Some(Immediate::CmpPredicate(CmpPredicate::Slt)),
+        IrType::I64,
+        PhpType::Bool,
     );
+    function.blocks[block_index].terminator = missing.map(|cond| Terminator::CondBr {
+        cond,
+        then_target: probe,
+        then_args: Vec::new(),
+        else_target: cont,
+        else_args: Vec::new(),
+    });
+
+    move_instruction(function, probe, plan.call);
     if let Some(call) = function.instruction_mut(plan.call) {
-        neutralize_to_nop(call);
+        call.origin = Some(PassOrigin::JsonDecodeCountHoist);
     }
+    let result = push_load(function, cont, cache);
+    for id in rest {
+        move_instruction(function, cont, id);
+    }
+    let cont_index = cont.as_raw() as usize;
+    function.blocks[cont_index].terminator = terminator;
+    replace_all_uses(function, &HashMap::from_iter([(call_result, result)]));
+    push_store(function, probe, cache, call_result);
+    function.blocks[probe.as_raw() as usize].terminator = Some(Terminator::Br {
+        target: cont,
+        args: Vec::new(),
+    });
     true
 }
 
-/// Appends one instruction to a block and materializes a result value when typed.
-#[allow(clippy::too_many_arguments)]
+/// Appends an empty, parameterless block.
+fn new_block(function: &mut Function, name: &str) -> BlockId {
+    let id = BlockId::from_raw(function.blocks.len() as u32);
+    function
+        .blocks
+        .push(BasicBlock::new(id, format!("{name}_{}", id.as_raw()), Vec::new()));
+    id
+}
+
+/// Appends an existing instruction to `block` and rebinds its result's definition site.
+fn move_instruction(function: &mut Function, block: BlockId, id: InstId) {
+    let block_index = block.as_raw() as usize;
+    let index = function.blocks[block_index].instructions.len() as u32;
+    function.blocks[block_index].instructions.push(id);
+    if let Some(result) = function.instruction(id).and_then(|inst| inst.result) {
+        function.values[result.as_raw() as usize].def = ValueDef::Instruction {
+            block,
+            index,
+            inst: id,
+        };
+    }
+}
+
+/// Appends an integer constant.
+fn push_int(function: &mut Function, block: BlockId, value: i64) -> ValueId {
+    push_instruction(
+        function,
+        block,
+        Op::ConstI64,
+        Vec::new(),
+        Some(Immediate::I64(value)),
+        IrType::I64,
+        PhpType::Int,
+    )
+    .expect("an integer constant has a result")
+}
+
+/// Appends a load of the integer cache slot.
+fn push_load(function: &mut Function, block: BlockId, slot: LocalSlotId) -> ValueId {
+    push_instruction(
+        function,
+        block,
+        Op::LoadLocal,
+        Vec::new(),
+        Some(Immediate::LocalSlot(slot)),
+        IrType::I64,
+        PhpType::Int,
+    )
+    .expect("a load has a result")
+}
+
+/// Appends a store into the integer cache slot.
+fn push_store(function: &mut Function, block: BlockId, slot: LocalSlotId, value: ValueId) {
+    push_instruction(
+        function,
+        block,
+        Op::StoreLocal,
+        vec![value],
+        Some(Immediate::LocalSlot(slot)),
+        IrType::Void,
+        PhpType::Void,
+    );
+}
+
+/// Appends one non-heap instruction to a block and materializes a result value when typed.
 fn push_instruction(
     function: &mut Function,
     block: BlockId,
@@ -419,9 +570,6 @@ fn push_instruction(
     immediate: Option<Immediate>,
     result_type: IrType,
     result_php_type: PhpType,
-    ownership: Ownership,
-    effects: crate::ir::Effects,
-    origin: PassOrigin,
 ) -> Option<ValueId> {
     let block_index = block.as_raw() as usize;
     let position = function.blocks.get(block_index)?.instructions.len();
@@ -435,7 +583,7 @@ fn push_instruction(
                 index: position as u32,
                 inst: InstId::from_raw(function.instructions.len() as u32),
             },
-            ownership,
+            ownership: Ownership::NonHeap,
         });
         value
     });
@@ -446,11 +594,11 @@ fn push_instruction(
         result,
         result_type,
         result_php_type,
-        ownership,
-        effects,
+        Ownership::NonHeap,
+        op.default_effects(),
         None,
     );
-    inst.origin = Some(origin);
+    inst.origin = Some(PassOrigin::JsonDecodeCountHoist);
     let id = InstId::from_raw(function.instructions.len() as u32);
     function.instructions.push(inst);
     function.blocks[block_index].instructions.push(id);
