@@ -93,20 +93,30 @@ A build that misses one stops before code generation and names every missing pac
 
 ### Build
 
-Symfony's own preload of the DI container is the only preload a build needs. Rebuild the cache,
-then compile from the app directory. With `elephc` on the `PATH`:
+Symfony's own `config/preload.php` is the only preload a build needs. Add the two settings php
+itself reads, and the directory of generated PHP files, to the `elephc.toml` of the app:
+
+```toml
+[ini]
+"opcache.enable_cli" = true
+"opcache.preload" = "config/preload.php"
+
+[build]
+include = ["var/cache/prod"]
+```
+
+Rebuild the cache, then compile from the app directory. With `elephc` on the `PATH`:
 
 ```sh
 cd examples/symfony-app
 export APP_ENV=prod APP_DEBUG=0
 php bin/console cache:clear
-elephc build --web --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
-  --ini opcache.preload="$PWD/var/cache/prod/App_KernelProdContainer.preload.php" \
-  public/index.php
+elephc build --web --timings --php-version "$(php -r 'echo PHP_VERSION;')" public/index.php
 ```
 
 The binary is `public/index`. Run it from the app directory with the same `APP_ENV` and
-`APP_DEBUG`.
+`APP_DEBUG`. `var/cache/prod` must have been generated in that same directory: the cache holds
+absolute paths, so a cache copied from another checkout does not build a working binary.
 
 `php -S -t public` also serves the files of `public/` (the installed assets, for instance). The
 binary does so when the build asks for it, with `--web-static=public` or in `elephc.toml`:

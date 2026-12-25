@@ -25,10 +25,12 @@ pub(super) fn guard_runtime_function_binding(
     }
     use crate::parser::ast::{Stmt, StmtKind};
     let span = call.span;
+    // The probe must not take the call's span: span-keyed call facts belong to the user's call,
+    // and a generic call with written type arguments swapped this probe for the function itself.
     let condition = Expr::new(ExprKind::FunctionCall {
         name: Name::unqualified("function_exists"),
         args: vec![Expr::new(ExprKind::StringLiteral(name.to_string()), span)],
-    }, span);
+    }, crate::span::Span::dummy());
     let error = Expr::new(ExprKind::NewObject {
         class_name: Name::unqualified("Error"),
         args: vec![Expr::new(ExprKind::StringLiteral(

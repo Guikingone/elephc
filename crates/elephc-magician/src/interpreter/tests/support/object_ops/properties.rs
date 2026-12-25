@@ -62,7 +62,19 @@ impl FakeOps {
         // value through `__rt_mixed_from_value` and giving back the cell it displaces. Storing an
         // unretained handle made a caller that correctly released its own reference look like the
         // one at fault, and dropping the previous handle silently hid the release the slot owed.
-        let stored = self.runtime_retain(value)?;
+        // A Throwable's `message`, `code`, `file` and `line` are the exception: the generated
+        // object keeps them as raw payload words (as `runtime_construct_object` stores its
+        // arguments here), so the slot is counted but takes no lease.
+        let throwable_word = matches!(property, "message" | "code" | "file" | "line")
+            && self.object_classes.get(&id).is_some_and(|class| {
+                super::relations::fake_runtime_object_is_a(class, "Throwable", false)
+            });
+        let stored = if throwable_word {
+            self.adjust_refcount(value, 1);
+            value.owned()
+        } else {
+            self.runtime_retain(value)?
+        };
         let Some(FakeValue::Object(properties)) = self.values.get_mut(&id) else {
             return Err(EvalStatus::UnsupportedConstruct);
         };
@@ -77,7 +89,11 @@ impl FakeOps {
             properties.push((property.to_string(), stored));
         }
         if let Some(replaced) = replaced {
-            self.runtime_release(replaced)?;
+            if throwable_word {
+                self.adjust_refcount(replaced, -1);
+            } else {
+                self.runtime_release(replaced)?;
+            }
         }
         Ok(())
     }

@@ -157,3 +157,38 @@ fn conditional_string_release_pruning_respects_final_local_storage() {
         }
     }
 }
+
+/// A pin note taken in a discarded speculative lowering must not retype the load that reuses its
+/// value id: `HeaderUtils::groupParts` handed a boxed load to the hash write emitted before it.
+#[test]
+fn a_restored_snapshot_forgets_the_retirement_pins_it_discards() {
+    let mut function = Function::new("discarded_pin".to_string(), IrType::Void, PhpType::Void);
+    let array = PhpType::Array(Box::new(PhpType::Int));
+    let loaded = {
+        let mut builder = Builder::new(&mut function);
+        let entry = builder.create_named_block("entry", Vec::new());
+        builder.set_entry(entry);
+        builder.position_at_end(entry);
+        let slot = builder.add_local(
+            Some("value".to_string()), IrType::from_php(&PhpType::Mixed), PhpType::Mixed,
+            LocalKind::PhpLocal,
+        );
+        let load = |builder: &mut Builder<'_>| {
+            builder.emit(
+                Op::LoadLocal, Vec::new(), Some(Immediate::LocalSlot(slot)),
+                IrType::from_php(&array), array.clone(), Ownership::MaybeOwned,
+            ).expect("a local load returns a value")
+        };
+        let snapshot = builder.snapshot_function();
+        let pin = load(&mut builder);
+        builder.note_retirement_pin_load(pin);
+        builder.restore_function(snapshot);
+        builder.restore_insertion_cursor(Some(entry));
+        let reused = load(&mut builder);
+        assert_eq!(reused, pin, "the discarded id is handed out again");
+        builder.retype_retirement_pin_loads();
+        builder.terminate(Terminator::Return { value: None });
+        reused
+    };
+    assert_eq!(function.values[loaded.as_raw() as usize].php_type, array);
+}

@@ -170,6 +170,10 @@ pub fn emit_load_extern_symbol_to_reg(
 ) {
     let scratch = symbol_scratch_reg(emitter);
     emit_extern_symbol_address(emitter, scratch, symbol);
+    let byte_offset = match emitter.target.arch {
+        Arch::AArch64 => advance_past_unencodable_offset(emitter, scratch, reg, byte_offset),
+        Arch::X86_64 => byte_offset,
+    };
     emit_load_from_address(emitter, reg, scratch, byte_offset);
 }
 
@@ -189,7 +193,38 @@ pub fn emit_store_reg_to_extern_symbol(
         _ => symbol_scratch_reg(emitter),
     };
     emit_extern_symbol_address(emitter, scratch, symbol);
+    let byte_offset = match emitter.target.arch {
+        Arch::AArch64 => advance_past_unencodable_offset(emitter, scratch, reg, byte_offset),
+        Arch::X86_64 => byte_offset,
+    };
     emit_store_to_address(emitter, reg, scratch, byte_offset);
+}
+
+/// Moves an AArch64 symbol address forward when `byte_offset` does not fit the load/store
+/// immediate of `reg`'s width (12 bits, scaled), and returns the offset still to be encoded.
+/// A table of more than 4095 pointer slots, such as the preload activation record of a large
+/// application, otherwise assembles to nothing.
+fn advance_past_unencodable_offset(
+    emitter: &mut Emitter,
+    address: &str,
+    reg: &str,
+    byte_offset: usize,
+) -> usize {
+    let scale = match reg.as_bytes().first() {
+        Some(b'x' | b'd') => 8,
+        Some(b'w' | b's') => 4,
+        _ => 1,
+    };
+    // An offset that is not a multiple of the width only has the unscaled form, up to 255.
+    if byte_offset <= 255 || (byte_offset % scale == 0 && byte_offset <= 4095 * scale) {
+        return byte_offset;
+    }
+    assert!(byte_offset < 1 << 24, "symbol offset {byte_offset} exceeds two add immediates");
+    emitter.instruction(&format!("add {address}, {address}, #{}, lsl #12", byte_offset >> 12)); // advance over the whole pages of the offset
+    if byte_offset & 0xfff != 0 {
+        emitter.instruction(&format!("add {address}, {address}, #{}", byte_offset & 0xfff)); // advance over the remainder of the offset
+    }
+    0
 }
 
 /// Loads a value from a local/internal symbol into `reg`.
@@ -231,6 +266,7 @@ pub fn emit_load_symbol_to_reg(emitter: &mut Emitter, reg: &str, symbol: &str, b
                 return;
             }
             emit_symbol_address(emitter, "x9", symbol);
+            let byte_offset = advance_past_unencodable_offset(emitter, "x9", reg, byte_offset);
             if byte_offset == 0 {
                 emitter.instruction(&format!("ldr {}, [x9]", reg));             // load the symbol payload directly from its base address
             } else {
@@ -303,6 +339,7 @@ pub fn emit_store_reg_to_symbol(
                 return;
             }
             emit_symbol_address(emitter, scratch, symbol);
+            let byte_offset = advance_past_unencodable_offset(emitter, scratch, reg, byte_offset);
             if byte_offset == 0 {
                 emitter.instruction(&format!("str {}, [{}]", reg, scratch));    // store the register payload directly into the symbol base slot
             } else {
@@ -384,6 +421,7 @@ pub fn emit_store_imm_to_symbol(emitter: &mut Emitter, symbol: &str, byte_offset
         Arch::AArch64 => {
             emit_symbol_address(emitter, "x9", symbol); // resolve the symbol address into the x9 scratch register
             emit_load_int_immediate(emitter, "x10", imm);
+            let byte_offset = advance_past_unencodable_offset(emitter, "x9", "x10", byte_offset);
             if byte_offset == 0 {
                 emitter.instruction("str x10, [x9]");                           // store the immediate payload into the symbol base slot
             } else {
