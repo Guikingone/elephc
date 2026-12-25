@@ -1975,8 +1975,12 @@ echo 'body-after';
         "the handler must not disturb the response body: {resp:?}"
     );
     assert!(
-        !resp.contains("absent-two"),
+        !resp.contains(r#"HANDLER[2]:Undefined array key "absent-two""#),
         "a diagnostic raised after restore_error_handler() must not reach the handler: {resp:?}"
+    );
+    assert!(
+        resp.contains(r#"Undefined array key "absent-two" in "#) && resp.contains("on line 9\n"),
+        "without a handler the warning is displayed, as php does: {resp:?}"
     );
 
     let logged = fs::read_to_string(&stderr_file).unwrap_or_default();
@@ -1985,9 +1989,8 @@ echo 'body-after';
         "a handler returning true suppresses the default display entirely: {logged:?}"
     );
     assert!(
-        logged.contains(r#"Warning: Undefined array key "absent-two" in "#)
-            && logged.contains("on line 9"),
-        "once the handler is restored the diagnostic is displayed with php's file and line: {logged:?}"
+        !logged.contains("absent-two"),
+        "`php -n -S` shows the warning in the response and logs nothing: {logged:?}"
     );
 }
 
