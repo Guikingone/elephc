@@ -1822,7 +1822,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     }
     // A computed include can name a file written again elsewhere with the bytes of a compiled
     // unit: one function answers those by content (`include_twins`).
-    let twins = crate::include_twins::declarations(&ast, &preload_include_units);
+    let (twins, include_templates) =
+        crate::include_twins::declarations(&ast, &preload_include_units, &defines);
     ast.splice(0..0, twins);
     // Desugar PHP's argument-introspection constructs (`func_num_args`, `func_get_args`,
     // `func_get_arg`) into plain PHP: every function scope that uses one gains the hidden
@@ -3034,6 +3035,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         // must not need the interpreter at all, and the build says why when it does.
         if ir_lower::module_has_dynamic_include(&ir_module) {
             ir_module.compiled_includes = Some(crate::no_interpreter::include_table(&ir_module));
+            ir_module.include_templates = include_templates;
             // A path no compiled file answers may name a data file written after the build.
             check_result.required_libraries.push("elephc_datafile".to_string());
         }

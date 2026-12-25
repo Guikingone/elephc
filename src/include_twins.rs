@@ -31,9 +31,13 @@ pub(crate) const TWIN_RECORD: i64 = 16;
 
 /// Builds the function for `units`, or nothing when the program has no computed include or no
 /// unit can be matched by content.
-pub(crate) fn declarations(program: &[Stmt], units: &[crate::ir::IncludeUnit]) -> Program {
+pub(crate) fn declarations(
+    program: &[Stmt],
+    units: &[crate::ir::IncludeUnit],
+    defines: &crate::fast_hash::FastSet<String>,
+) -> (Program, Vec<u8>) {
     if !crate::no_interpreter::is_enabled() || !has_computed_include(program) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut ordered: Vec<&crate::ir::IncludeUnit> = units.iter().collect();
     ordered.sort_by(|left, right| left.canonical_path.cmp(&right.canonical_path));
@@ -51,10 +55,15 @@ pub(crate) fn declarations(program: &[Stmt], units: &[crate::ir::IncludeUnit]) -
             twins.push((key, unit.function.clone()));
         }
     }
-    if twins.is_empty() {
-        return Vec::new();
+    // A file that reads its location, or differs from the compiled one in its values, is answered
+    // by the variant of its unit (`crate::include_templates`).
+    let variants = crate::include_templates::variants(units, defines);
+    if twins.is_empty() && variants.table.is_empty() {
+        return (Vec::new(), Vec::new());
     }
-    internal_declarations(|| vec![twin_function(&twins)])
+    let mut declarations = internal_declarations(|| vec![twin_function(&twins)]);
+    declarations.extend(variants.declarations);
+    (declarations, variants.table)
 }
 
 /// Whether the program includes a path it only knows when it runs.
@@ -107,7 +116,12 @@ fn twin_function(twins: &[(String, String)]) -> Stmt {
         e_binop(flag(1), BinOp::And, e_call("isset", vec![e_index(e_var("included"), e_var("real"))]))
     };
     let hash = || e_call("hash_file", vec![e_str("sha256"), e_var("real")]);
-    let known = e_array_assoc(twins.iter().map(|(key, _)| (e_str(key), e_bool(true))).collect());
+    // Seeded with a key no hash equals: an empty literal has no key type.
+    let known = e_array_assoc(
+        std::iter::once((e_str(""), e_bool(true)))
+            .chain(twins.iter().map(|(key, _)| (e_str(key), e_bool(true))))
+            .collect(),
+    );
     let mut body = vec![
         // Seeded with a key no `realpath()` returns: an empty literal has no key type.
         s_static("included", e_array_assoc(vec![(e_str(""), e_bool(true))])),

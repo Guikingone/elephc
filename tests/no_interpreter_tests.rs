@@ -3647,6 +3647,138 @@ function run(string $base, int $run): void {
     assert_eq!(text(&ours.stdout), theirs, "{}", text(&ours.stderr));
 }
 
+/// A cache entry written again with other scalar values, in another directory, runs the variant of
+/// the compiled file with the values and the location of the file that was included
+/// (Symfony's `cache:clear` dumps its container again with another build id and time).
+/// Anything else changed -- a statement, a key, a condition, an include path, a class name, the
+/// body of a method -- is refused by name.
+#[test]
+fn no_interpreter_include_of_a_dumped_again_file_reads_its_new_values() {
+    let dir = make_test_dir("include_templates");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    let entry = r#"<?php
+if (class_exists('Nothing\\Missing', false)) {
+} elseif (!include __DIR__.'/sub.php') {
+    return;
+}
+return new ArrayObject([
+    'build.id' => 'a1b2',
+    'build.time' => 1700000000,
+    'ratio' => 1.5,
+    'debug' => false,
+    'none' => null,
+    'mode' => \PHP_SAPI === 'cli' ? 'web=0' : 'web=1',
+    'parts' => ['dir' => __DIR__, 'file' => basename(__FILE__), 'negative' => -5],
+]);
+"#;
+    fs::write(dir.join("cache/entry.php"), entry).unwrap();
+    fs::write(dir.join("cache/sub.php"), "<?php\nreturn 'sub';\n").unwrap();
+    fs::write(
+        dir.join("cache/Dumped.php"),
+        "<?php\nfinal class Dumped {\n    public function id(): string { return __DIR__ . 'a1'; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nopcache_compile_file(__DIR__ . '/entry.php');\nopcache_compile_file(__DIR__ . '/sub.php');\nrequire_once __DIR__ . '/Dumped.php';\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function show(string $base, mixed $value): void {
+    // `serialize()` is exact in both, NUL bytes included.
+    echo str_replace($base, 'DIR', serialize($value->getArrayCopy())), "\n";
+}
+function dump(string $base, string $out, array $changes): string {
+    @mkdir($out);
+    copy($base . '/cache/sub.php', $out . '/sub.php');
+    $source = file_get_contents($base . '/cache/entry.php');
+    foreach ($changes as $from => $to) {
+        $source = str_replace($from, $to, $source);
+    }
+    file_put_contents($out . '/entry.php', $source);
+    return $out . '/entry.php';
+}
+function refused(string $base, string $path): void {
+    try {
+        require $path;
+        echo "included\n";
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+}
+function run(string $base, int $run): void {
+    $values = [
+        "'a1b2'" => '"c3\t\0d4"', '1700000000' => '1800000007', '1.5' => '2.5',
+        "'debug' => false" => "'debug' => true", "'none' => null" => "'none' => 'some'",
+        "'web=0'" => "'it\\'s'", '-5' => '-6',
+    ];
+    $first = dump($base, $base . '/fresh' . $run, $values);
+    show($base, require $first);
+    show($base, include $first);
+    var_dump(include_once $first);
+    show($base, require dump($base, $base . '/renamed' . $run, ['1700000000' => '1900000000']));
+    echo "---\n";
+    $i = 0;
+    foreach ([
+        ["return new ArrayObject([" => "echo 'added';\nreturn new ArrayObject(["],
+        ["'build.id'" => "'build.ID'"],
+        ["'Nothing\\\\Missing'" => "'Nothing\\\\Other'"],
+        ["'/sub.php'" => "'/other.php'"],
+        ["new ArrayObject(" => "new ArrayIterator("],
+        ["1700000000" => "time()"],
+        ["1700000000" => " 1700000000"],
+        ["]);\n" => "]);\necho 'after';\n"],
+        ["]);\n" => "]"],
+    ] as $change) {
+        refused($base, dump($base, $base . '/refused' . $run . '_' . $i++, $change));
+    }
+    @mkdir($base . '/method' . $run);
+    $class = str_replace("'a1'", "'b2'", file_get_contents($base . '/cache/Dumped.php'));
+    file_put_contents($base . '/method' . $run . '/Dumped.php', $class);
+    refused($base, $base . '/method' . $run . '/Dumped.php');
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("cache/preload.php").display());
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(!links_interpreter(&dir), "matching a template links no interpreter");
+    let ours = run(&dir);
+    for entry in fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("fresh") || name.starts_with("renamed") || name.starts_with("refused") {
+            fs::remove_dir_all(dir.join(&*name)).unwrap();
+        }
+    }
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    let ours = text(&ours.stdout);
+    let (accepted, refusals) = ours.split_once("---\n").unwrap_or_else(|| panic!("{ours}"));
+    let theirs = text(&php.stdout);
+    assert_eq!(Some(accepted), theirs.split_once("---\n").map(|(before, _)| before));
+    let message = |path: &str| {
+        format!("Cannot include 'DIR/{path}': its content is not one this build compiled; rebuild the application\n")
+    };
+    let expected: String = (0..9)
+        .map(|index| message(&format!("refused1_{index}/entry.php")))
+        .chain([message("method1/Dumped.php")])
+        .collect();
+    assert_eq!(refusals, expected);
+}
+
 /// Writes a project whose `Acme\Vault` is named only by a config file a dependency includes by a
 /// computed path, the way FrameworkBundle's `secrets.php` names `SodiumVault`.
 fn config_only_class_fixture(prefix: &str, method: &str) -> PathBuf {

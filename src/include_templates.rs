@@ -17,12 +17,15 @@
 
 use std::path::Path;
 
-use elephc_datafile::{read_scalar, Scalar, Template};
+use elephc_datafile::{encode_table, read_scalar, Scalar, Template};
 
 use crate::fast_hash::FastSet as HashSet;
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
-use crate::parser::ast::{ArrayEntry, Expr, ExprKind, Stmt, StmtKind};
-use crate::synthetic_class::{function, t_mixed};
+use crate::parser::ast::{ArrayEntry, BinOp, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
+use crate::synthetic_class::{
+    e_assign, e_binop, e_call, e_concat_all, e_index, e_int, e_new_fq, e_str, e_var, function,
+    internal_declarations, s_expr, s_if, s_return, s_throw, t_mixed,
+};
 
 /// What stands for `__DIR__` and `__FILE__` until they become variables; no file spells a NUL.
 const DIR_MARK: &str = "\u{0}__elephc_dir";
@@ -34,6 +37,88 @@ pub(crate) struct Variant {
     pub holes: usize,
     pub template: Template,
     pub declaration: Stmt,
+}
+
+/// Name of the generated function dispatching a matched file to its variant.
+pub(crate) const INCLUDE_TEMPLATE_FUNCTION: &str = "__elephc_include_template";
+
+/// The variants of a program: their functions, the dispatch function, and the table the run-time
+/// reader matches a file against. Empty when no unit has a variant.
+#[derive(Default)]
+pub(crate) struct Variants {
+    pub declarations: Program,
+    pub table: Vec<u8>,
+}
+
+/// Builds the variant of every unit whose file admits one.
+pub(crate) fn variants(units: &[crate::ir::IncludeUnit], defines: &HashSet<String>) -> Variants {
+    let mut ordered: Vec<&crate::ir::IncludeUnit> = units.iter().collect();
+    ordered.sort_by(|left, right| left.canonical_path.cmp(&right.canonical_path));
+    let mut built: Vec<Variant> = Vec::new();
+    for unit in ordered {
+        let Some(next) = variant(built.len() as u32, &unit.canonical_path, defines) else { continue };
+        // Two files with the same fixed bytes are one variant: the values come from the file.
+        if !built.iter().any(|kept| kept.template.chunks == next.template.chunks) {
+            built.push(next);
+        }
+    }
+    if built.is_empty() {
+        return Variants::default();
+    }
+    let table = encode_table(&built.iter().map(|variant| variant.template.clone()).collect::<Vec<_>>());
+    let dispatch = internal_declarations(|| vec![dispatch_function(&built)]);
+    let base_dir = units[0].canonical_path.parent().unwrap_or(Path::new("/")).to_path_buf();
+    let functions = built.into_iter().map(|variant| variant.declaration).collect();
+    let Ok((resolved, _, _)) =
+        crate::resolver::resolve_collecting_includes_continuing(functions, &base_dir, defines)
+    else {
+        return Variants::default();
+    };
+    let Ok(mut declarations) = crate::name_resolver::resolve(resolved) else {
+        return Variants::default();
+    };
+    declarations.extend(dispatch);
+    Variants { declarations, table }
+}
+
+/// ```php
+/// function __elephc_include_template(string $path, mixed $match): mixed {
+///     $real = realpath($path);
+///     $values = $match[1];
+///     if ($match[0] === <id>) { return <variant>(dirname($real), $real, $values[0], ...); }
+///     throw new \Error("Cannot include '" . $path . "': ...");
+/// }
+/// ```
+fn dispatch_function(built: &[Variant]) -> Stmt {
+    let mut body = vec![
+        s_expr(e_assign(e_var("real"), e_call("realpath", vec![e_var("path")]))),
+        s_expr(e_assign(e_var("values"), e_index(e_var("match"), e_int(1)))),
+    ];
+    body.extend(built.iter().map(|variant| {
+        let id = variant.template.id;
+        let mut args = vec![e_call("dirname", vec![e_var("real")]), e_var("real")];
+        args.extend((0..variant.holes).map(|index| e_index(e_var("values"), e_int(index as i64))));
+        s_if(
+            e_binop(e_index(e_var("match"), e_int(0)), BinOp::StrictEq, e_int(id.into())),
+            vec![s_return(e_call(&variant_name(id), args))],
+            Vec::new(),
+            None,
+        )
+    }));
+    body.push(s_throw(e_new_fq(
+        "Error",
+        vec![e_concat_all(vec![
+            e_str("Cannot include '"),
+            e_var("path"),
+            e_str("': its content is not one this build compiled; rebuild the application"),
+        ])],
+    )));
+    function(INCLUDE_TEMPLATE_FUNCTION)
+        .param("path", TypeExpr::Str)
+        .param("match", t_mixed())
+        .returns(t_mixed())
+        .body(body)
+        .build()
 }
 
 /// Name of the variant numbered `id`.
@@ -78,8 +163,8 @@ pub(crate) fn variant(id: u32, path: &Path, defines: &HashSet<String>) -> Option
         crate::span::Span::dummy(),
     ));
     let mut declaration = function(&variant_name(id))
-        .param("__elephc_dir", crate::parser::ast::TypeExpr::Str)
-        .param("__elephc_file", crate::parser::ast::TypeExpr::Str)
+        .param("__elephc_dir", t_mixed())
+        .param("__elephc_file", t_mixed())
         .returns(t_mixed());
     for index in 0..holes.len() {
         declaration = declaration.param(&hole_name(index), t_mixed());

@@ -188,9 +188,18 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
         .iter()
         .any(|function| function.name == crate::include_twins::INCLUDE_TWIN_FUNCTION)
         .then(|| crate::names::function_symbol(crate::include_twins::INCLUDE_TWIN_FUNCTION));
+    let template = module
+        .functions
+        .iter()
+        .any(|function| function.name == crate::include_templates::INCLUDE_TEMPLATE_FUNCTION)
+        .then(|| TemplateGlue {
+            function: crate::names::function_symbol(crate::include_templates::INCLUDE_TEMPLATE_FUNCTION),
+            table: data.add_string(&module.include_templates),
+        });
+    let twin = twin.map(|function| TwinGlue { function, template });
     let root = crate::resolver::confinement::root_bytes();
     let root = data.add_string(&root);
-    emit_runtime_include(emitter, &root, &not_compiled_head, &not_compiled_tail, twin.as_deref());
+    emit_runtime_include(emitter, &root, &not_compiled_head, &not_compiled_tail, twin.as_ref());
     emit_include_failed(emitter, &first, &second, &middle, &tail);
 }
 
@@ -265,6 +274,18 @@ fn lexically_normalized(path: &str) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
+/// The include twin's symbol, and the variants of the units when the program has any.
+struct TwinGlue {
+    function: String,
+    template: Option<TemplateGlue>,
+}
+
+/// The dispatch function of the unit variants and the table a file is matched against.
+struct TemplateGlue {
+    function: String,
+    table: (String, usize),
+}
+
 /// Displays one piece of the no-interpreter include fatal where `display_errors` says.
 fn write_fatal(emitter: &mut Emitter, label: &str, length: usize, piece: abi::FatalPiece) {
     abi::emit_fatal_write_piece(emitter, label, length, piece);
@@ -293,7 +314,7 @@ fn emit_runtime_include(
     root: &(String, usize),
     not_compiled_head: &(String, usize),
     not_compiled_tail: &(String, usize),
-    twin: Option<&str>,
+    twin: Option<&TwinGlue>,
 ) {
     let prefix = emitter.target.platform.local_label_prefix();
     let l = |name: &str| format!("{prefix}compiled_include_{name}");
@@ -481,7 +502,7 @@ fn emit_runtime_include(
 ///
 /// With a twin the data reader also answers `_once` forms, because the twin keeps the record of
 /// what was included; without one nothing is kept and `_once` goes to `failed`.
-fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &str, twin: Option<&str>) {
+fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &str, twin: Option<&TwinGlue>) {
     let prefix = emitter.target.platform.local_label_prefix();
     let data = format!("{prefix}compiled_include_data");
     let refused = format!("{prefix}compiled_include_refused");
@@ -489,7 +510,8 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     let result = abi::int_result_reg(emitter);
     match twin {
         Some(twin) => {
-            emit_twin_call(emitter, twin, crate::include_twins::TWIN_PROBE);    // boxed bool: does a unit answer it?
+            let name = twin.function.as_str();
+            emit_twin_call(emitter, name, crate::include_twins::TWIN_PROBE);    // boxed bool: does a unit answer it?
             match arch {
                 Arch::AArch64 => emitter.instruction("ldr x9, [x0, #8]"),       // the bool's payload
                 Arch::X86_64 => emitter.instruction("mov r9, QWORD PTR [rax + 8]"), // the bool's payload
@@ -508,10 +530,13 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
                     emitter.instruction(&format!("jz {data}"));
                 }
             }
-            emit_twin_call(emitter, twin, 0);
+            emit_twin_call(emitter, name, 0);
             abi::emit_frame_restore(emitter, FRAME);
             abi::emit_return(emitter);
             emitter.label(&data);
+            if let Some(template) = &twin.template {
+                emit_template_include(emitter, root, name, template);
+            }
         }
         None => {
             abi::load_at_offset(emitter, result, FLAGS);
@@ -527,7 +552,7 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     emit_data_file_read(emitter, root, if twin.is_some() { &refused } else { failed });
     if let Some(twin) = twin {
         abi::store_at_offset(emitter, result, RECORD_SLOT);
-        emit_twin_call(emitter, twin, crate::include_twins::TWIN_RECORD);
+        emit_twin_call(emitter, &twin.function, crate::include_twins::TWIN_RECORD);
         abi::emit_call_label(emitter, "__rt_decref_mixed");                     // release its boxed true
         abi::load_at_offset(emitter, result, RECORD_SLOT);
     }
@@ -535,10 +560,70 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     abi::emit_return(emitter);
     if let Some(twin) = twin {
         emitter.label(&refused);
-        emit_twin_call(emitter, twin, 0);                                       // throws: no unit has these bytes
+        emit_twin_call(emitter, &twin.function, 0);                             // throws: no unit has these bytes
         abi::emit_frame_restore(emitter, FRAME);
         abi::emit_return(emitter);
     }
+}
+
+/// Answers a file that matches a unit variant: the reader matches the bytes and takes the hole
+/// values from the one buffer it read, the twin records the path, and the dispatch function runs
+/// the variant with them. A file matching none falls through.
+fn emit_template_include(emitter: &mut Emitter, root: &(String, usize), twin: &str, template: &TemplateGlue) {
+    let prefix = emitter.target.platform.local_label_prefix();
+    let unmatched = format!("{prefix}compiled_include_unmatched");
+    let arch = emitter.target.arch;
+    let result = abi::int_result_reg(emitter);
+    let args = match arch {
+        Arch::AArch64 => ["x0", "x1", "x2", "x3", "x4", "x5", "x6"],
+        Arch::X86_64 => ["rdi", "rsi", "rdx", "rcx", "r8", "r9", ""],
+    };
+    if arch == Arch::X86_64 {
+        // The seventh argument travels on the stack, which stays 16-byte aligned.
+        abi::emit_frame_slot_address(emitter, "rax", CANON_LEN);
+        emitter.instruction("sub rsp, 8");                                      // keep the call aligned
+        emitter.instruction("push rax");                                        // seventh argument: out length
+    }
+    abi::load_at_offset(emitter, args[0], PATH);
+    abi::load_at_offset(emitter, args[1], LEN);
+    abi::emit_symbol_address(emitter, args[2], &root.0);
+    abi::emit_load_int_immediate(emitter, args[3], root.1 as i64);
+    abi::emit_symbol_address(emitter, args[4], &template.table.0);
+    abi::emit_load_int_immediate(emitter, args[5], template.table.1 as i64);
+    if arch == Arch::AArch64 {
+        abi::emit_frame_slot_address(emitter, args[6], CANON_LEN);
+    }
+    emitter.bl_c("elephc_datafile_match");                                      // serialized (id, values), or null
+    if arch == Arch::X86_64 {
+        emitter.instruction("add rsp, 16");                                     // drop the stacked argument
+    }
+    match arch {
+        Arch::AArch64 => emitter.instruction(&format!("cbz x0, {unmatched}")),  // no variant has these bytes
+        Arch::X86_64 => {
+            emitter.instruction("test rax, rax");                               // no variant has these bytes
+            emitter.instruction(&format!("jz {unmatched}"));
+        }
+    }
+    abi::store_at_offset(emitter, result, CANON);
+    emit_unserialize_value(emitter);
+    abi::store_at_offset(emitter, result, RECORD_SLOT);                         // the owned (id, values) box
+    emit_twin_call(emitter, twin, crate::include_twins::TWIN_RECORD);
+    abi::emit_call_label(emitter, "__rt_decref_mixed");                         // release its boxed true
+    abi::load_at_offset(emitter, args[0], PATH);
+    abi::load_at_offset(emitter, args[1], LEN);
+    abi::load_at_offset(emitter, args[2], RECORD_SLOT);
+    match arch {
+        Arch::AArch64 => emitter.instruction("mov x3, #0"),                     // null func_get_args collector
+        Arch::X86_64 => emitter.instruction("xor ecx, ecx"),                    // null func_get_args collector
+    }
+    abi::emit_call_label(emitter, &template.function);                          // the file's boxed value
+    abi::store_at_offset(emitter, result, CANON);
+    abi::load_at_offset(emitter, result, RECORD_SLOT);
+    abi::emit_call_label(emitter, "__rt_decref_mixed");                         // release the match
+    abi::load_at_offset(emitter, result, CANON);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(&unmatched);
 }
 
 /// Calls the include twin with the path and flags saved in the frame, plus `extra` flag bits.
@@ -587,6 +672,11 @@ fn emit_data_file_read(emitter: &mut Emitter, root: &(String, usize), refused: &
         }
     }
     abi::store_at_offset(emitter, abi::int_result_reg(emitter), CANON);
+    emit_unserialize_value(emitter);
+}
+
+/// Unserializes the reader's answer saved at `CANON`/`CANON_LEN` into the result register.
+fn emit_unserialize_value(emitter: &mut Emitter) {
     abi::emit_call_label(emitter, "__rt_unserialize_begin");
     abi::emit_call_label(emitter, "__rt_unserialize_inherit_policy");
     let (text, text_len) = abi::string_result_regs(emitter);
@@ -741,11 +831,43 @@ mod tests {
             assert!(reader < parsed, "{name}: the file is read before its value is rebuilt");
 
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some(&TwinGlue { function: "_fn_twin".to_string(), template: None }));
             let assembly = emitter.output();
             let twin = assembly.find("_fn_twin").unwrap_or_else(|| panic!("{name}: an unknown existing file asks the twin"));
             let reader = assembly.find("elephc_datafile_read").unwrap_or_else(|| panic!("{name}: data reader"));
             assert!(twin < reader, "{name}: the reader only answers what no unit can run");
+        }
+    }
+
+    /// A file the twin's bytes do not answer is matched against the unit variants before the data
+    /// reader, and the variant runs with a cleared collector. On x86_64 the seventh argument is
+    /// stacked with the stack kept 16-byte aligned.
+    #[test]
+    fn a_changed_file_is_matched_before_the_data_reader() {
+        for (name, clear, call) in [
+            ("macos-aarch64", "mov x3, #0", "bl _fn_template"),
+            ("linux-aarch64", "mov x3, #0", "bl _fn_template"),
+            ("linux-x86_64", "xor ecx, ecx", "call _fn_template"),
+        ] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            let glue = TwinGlue {
+                function: "_fn_twin".to_string(),
+                template: Some(TemplateGlue { function: "_fn_template".to_string(), table: ("_table".to_string(), 3) }),
+            };
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some(&glue));
+            let assembly = emitter.output();
+            let matched = assembly.find("elephc_datafile_match").unwrap_or_else(|| panic!("{name}: matcher"));
+            let reader = assembly.find("elephc_datafile_read").unwrap_or_else(|| panic!("{name}: data reader"));
+            assert!(assembly.find("_fn_twin").unwrap() < matched && matched < reader, "{name}: order");
+            let at = assembly.find(call).unwrap_or_else(|| panic!("{name}: variant call"));
+            let cleared = assembly[..at].rfind(clear).unwrap_or_else(|| panic!("{name}: collector cleared"));
+            assert!(assembly[cleared..at].lines().count() <= 2, "{name}: cleared right before the call");
+            if name == "linux-x86_64" {
+                let call_at = assembly[..reader].rfind("elephc_datafile_match").unwrap();
+                let before = &assembly[..call_at];
+                assert!(before.rfind("sub rsp, 8").is_some_and(|at| before[at..].contains("push rax")), "{name}: stacked argument");
+                assert!(assembly[call_at..].contains("add rsp, 16"), "{name}: stack restored");
+            }
         }
     }
 
@@ -760,7 +882,7 @@ mod tests {
             ("linux-x86_64", "xor ecx, ecx", "call _fn_twin"),
         ] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some(&TwinGlue { function: "_fn_twin".to_string(), template: None }));
             let assembly = emitter.output();
             let calls = assembly.match_indices(call).map(|(at, _)| at).collect::<Vec<_>>();
             assert_eq!(calls.len(), 4, "{name}: probe, run, record and refusal");

@@ -255,6 +255,9 @@ pub struct Module {
     /// Files the build without the interpreter compiled as callable units (`opcache_compile_file()` in the preload
     /// script), so a runtime `include` of one calls compiled code instead of interpreting it.
     pub include_units: Vec<IncludeUnit>,
+    /// The encoded table of the unit variants a runtime include matches a changed file against
+    /// (`crate::include_templates`); empty without any.
+    pub include_templates: Vec<u8>,
     /// The build links no interpreter: a runtime `include`/`require` is
     /// answered from the compiled-source table (`__rt_compiled_include`) and never reaches the
     /// eval bridge.
@@ -751,6 +754,7 @@ impl Module {
             preincluded_sources: Default::default(),
             carried_unprimed_sources: Default::default(),
             include_units: Vec::new(),
+            include_templates: Vec::new(),
             no_interpreter: false,
             compiled_includes: None,
             deferred_class_loads: Default::default(),
