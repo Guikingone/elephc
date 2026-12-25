@@ -590,3 +590,53 @@ echo preg_replace_callback('/\d/', fn($m) => $prefix . ($m = (int) $m[0]) + 1 . 
     );
     assert_eq!(out.stdout, "a e9 e8\na<6c\nx<2y<3\n", "stderr: {}", out.stderr);
 }
+
+/// A NUL is an ordinary subject byte: `preg_replace_callback()` kept nothing after the first NUL
+/// past the last match, `preg_replace_callback_array()` likewise, and `preg_grep()` matched
+/// subject and pattern only up to their first NUL. The expected bytes are PHP's.
+#[test]
+fn test_preg_subjects_and_patterns_keep_their_nul_bytes() {
+    let out = compile_and_run(
+        r##"<?php
+$s = "xa\0b\0c"; $j = fn($v) => addcslashes(is_string($v) ? $v : json_encode($v), "\0");
+echo 1, $j(preg_replace_callback('/a/', fn($m) => 'B', $s)), "\n";
+echo 2, $j(preg_replace_callback('/zz/', fn($m) => 'B', $s)), "\n";
+echo 3, $j(preg_replace_callback('/a/', fn($m) => 'B', [$s, 'k' => $s])), "\n";
+echo 4, $j(preg_replace_callback('/b/', fn($m) => "B\0Q", $s)), "\n";
+echo 5, $j(preg_replace_callback_array(['/a/' => fn($m) => 'B', '/c/' => fn($m) => 'C'], $s)), "\n";
+echo 6, $j(preg_replace('/a/', "B\0", $s)), "\n"; echo 7, $j(preg_replace('/(b)/', '[$1]', $s)), "\n";
+echo 8, $j(preg_split('/a/', $s)), $j(preg_split('/(b)/', $s, -1, PREG_SPLIT_DELIM_CAPTURE|PREG_SPLIT_OFFSET_CAPTURE)), "\n";
+echo 9, preg_match('/c$/', $s, $m, PREG_OFFSET_CAPTURE), $j($m), "\n"; echo 10, preg_match_all('/[bc]/', $s, $m, PREG_OFFSET_CAPTURE), $j($m), "\n";
+echo 11, $j(preg_quote($s)), "\n"; echo 12, $j(preg_grep('/c/', [$s, "q"])), "\n"; echo 13, $j(preg_filter('/a/', 'B', $s)), "\n";
+echo 14, $j(preg_replace_callback('/a/u', fn($m) => 'B', $s, -1, $n)), $n, "\n"; echo 15, $j(preg_replace_callback('/./s', 'strtoupper_', $s) ), "\n";
+function strtoupper_($m) { return strtoupper($m[0]); }
+echo 16, $j(preg_replace_callback("/\0b/", fn($m) => '#', $s)), "\n"; echo 17, $j(preg_replace_callback('/b/', fn($m) => 'B', $s, 1)), "\n";
+$cb = fn($m) => 'B'; echo 18, $j(preg_replace_callback('/a/', $cb, $s . $argc)), "\n"; $f = 'preg_replace_callback'; echo 19, $j($f('/a/', $cb, $s)), "\n";
+echo 20, $j(preg_grep("/\0b/", [$s, "b", "a\0bz"])), $j(preg_grep('/b\z/', ["a\0b", "b\0a"], PREG_GREP_INVERT)), "\n";
+"##,
+    );
+    assert_eq!(
+        out,
+        r##"1xB\000b\000c
+2xa\000b\000c
+3{"0":"xB\u0000b\u0000c","k":"xB\u0000b\u0000c"}
+4xa\000B\000Q\000c
+5xB\000b\000C
+6xB\000\000b\000c
+7xa\000[b]\000c
+8["x","\u0000b\u0000c"][["xa\u0000",0],["b",3],["\u0000c",4]]
+91[["c",5]]
+102[[["b",3],["c",5]]]
+11xa\000b\000c
+12["xa\u0000b\u0000c"]
+13xB\000b\000c
+14xB\000b\000c1
+15XA\000B\000C
+16xa#\000c
+17xa\000B\000c
+18xB\000b\000c1
+19xB\000b\000c
+20{"0":"xa\u0000b\u0000c","2":"a\u0000bz"}{"1":"b\u0000a"}
+"##
+    );
+}

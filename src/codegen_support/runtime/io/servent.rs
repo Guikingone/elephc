@@ -56,7 +56,7 @@ pub fn emit_servent_load(emitter: &mut Emitter) {
     abi::emit_symbol_address(emitter, "x1", "_servent_buf");
     emitter.instruction("add x1, x1, x20");                                     // write position = buffer base + total
     emitter.instruction("mov x0, x19");                                         // file descriptor for the read
-    emitter.syscall(3);
+    emitter.syscall_value(3);
     emitter.instruction("cmp x0, #0");                                          // did read reach end-of-file or fail?
     emitter.instruction("b.le __rt_servent_load_close");                        // stop on end-of-file or a read error
     emitter.instruction("add x20, x20, x0");                                    // total += bytes read this chunk

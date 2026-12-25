@@ -551,6 +551,23 @@ impl Checker {
             env,
         )?;
         if self.reflection_constructor_uses_runtime_metadata(&normalized_args, env)? {
+            // The declared scalar parameters are still bound at run time: record the arguments
+            // lowering has to check, or a `mixed` array is cast to the string "Array".
+            for (index, arg) in normalized_args.iter().enumerate() {
+                let Some(declared) =
+                    crate::types::param_binding::runtime_scalar_guard_param(&sig, index)
+                else {
+                    continue;
+                };
+                let actual = self.infer_type(arg, env)?;
+                if crate::types::param_binding::runtime_scalar_guard_needed(
+                    declared,
+                    &actual,
+                    self.strict_types,
+                ) {
+                    self.record_scalar_guard_arg_site(arg.span);
+                }
+            }
             return Ok(());
         }
         self.check_user_declared_call(

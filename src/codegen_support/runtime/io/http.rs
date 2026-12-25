@@ -109,7 +109,7 @@ pub fn emit_http(emitter: &mut Emitter) {
     emitter.instruction(&format!("mov x2, #{}", HTTP_RESP_BUF_SIZE));           // response buffer capacity
     emitter.instruction("subs x2, x2, x9");                                     // remaining buffer capacity
     emitter.instruction("b.le __rt_http_open_read_done");                       // stop when the response buffer is full
-    emitter.syscall(3);
+    emitter.syscall_value(3);
     emitter.instruction("cmp x0, #0");                                          // did the read hit EOF or fail?
     emitter.instruction("b.le __rt_http_open_read_done");                       // the server closed the connection
     emitter.instruction("ldr x9, [sp, #24]");                                   // reload the accumulated response length

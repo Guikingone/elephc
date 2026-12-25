@@ -810,28 +810,16 @@ pub(super) fn emit_callable_descriptor_invoke_as(
         }),
         None => callable_invoke_immediate(warn_by_ref),
     };
-    // A write-back owed to a property place also runs when the callee throws: php's binding is a
-    // real reference, so what the callee wrote before it threw is already in the property.
-    let owed: Vec<(String, SelectionWriteBack)> = selection_aliases.iter()
-        .filter_map(|selection| selection.write_back.clone().map(|wb| (selection.alias.clone(), wb)))
-        .collect();
-    let unwind = (!owed.is_empty())
-        .then(|| crate::ir_lower::stmt::begin_unwind_cleanup(ctx, span));
-    let result = emit_descriptor_invoker_value(
-        ctx,
-        Op::CallableDescriptorInvoke,
-        vec![callback.value, arg_container.value, strict_types],
-        immediate,
-        result_type,
-        span,
-    );
-    if let Some(unwind) = unwind {
-        crate::ir_lower::stmt::end_unwind_cleanup(ctx, unwind, span, |ctx| {
-            for (alias, wb) in &owed {
-                emit_selection_write_back(ctx, alias, wb, span);
-            }
-        });
-    }
+    let result = with_selection_write_backs(ctx, &selection_aliases, span, |ctx| {
+        emit_descriptor_invoker_value(
+            ctx,
+            Op::CallableDescriptorInvoke,
+            vec![callback.value, arg_container.value, strict_types],
+            immediate,
+            result_type,
+            span,
+        )
+    });
     // Retiring the container or the callback destroys a captured object or an argument the
     // container still owns, and those destructors run PHP code that can throw into a catch in
     // this same frame. The result is already staged when they do.
@@ -841,7 +829,39 @@ pub(super) fn emit_callable_descriptor_invoke_as(
     } else if ctx.value_is_owning_temporary(arg_container) {
         crate::ir_lower::ownership::release_if_owned(ctx, arg_container, Some(span));
     }
-    for SelectionAlias { alias, span: alias_span, write_back, by_reference } in selection_aliases.into_iter().rev() {
+    retire_selection_aliases(ctx, selection_aliases);
+    if let Some(slot) = callback_owner {
+        retire_owned_call_operand(ctx, slot, span);
+    }
+    take_prepublished_call_result(ctx, result_staging, result, span)
+}
+
+/// Runs `invoke` with the write-backs owed by the selection cells also armed on the exceptional
+/// edge: php's binding is a real reference, so what the callee wrote before it threw is already in
+/// the property.
+pub(super) fn with_selection_write_backs(
+    ctx: &mut LoweringContext<'_, '_>, aliases: &[SelectionAlias], span: Span,
+    invoke: impl FnOnce(&mut LoweringContext<'_, '_>) -> LoweredValue,
+) -> LoweredValue {
+    let owed: Vec<(String, SelectionWriteBack)> = aliases.iter()
+        .filter_map(|selection| selection.write_back.clone().map(|wb| (selection.alias.clone(), wb)))
+        .collect();
+    let unwind = (!owed.is_empty())
+        .then(|| crate::ir_lower::stmt::begin_unwind_cleanup(ctx, span));
+    let result = invoke(ctx);
+    if let Some(unwind) = unwind {
+        crate::ir_lower::stmt::end_unwind_cleanup(ctx, unwind, span, |ctx| {
+            for (alias, wb) in &owed {
+                emit_selection_write_back(ctx, alias, wb, span);
+            }
+        });
+    }
+    result
+}
+
+/// Writes back and retires every selection cell, on the normal edge of the invocation.
+pub(super) fn retire_selection_aliases(ctx: &mut LoweringContext<'_, '_>, aliases: Vec<SelectionAlias>) {
+    for SelectionAlias { alias, span: alias_span, write_back, by_reference } in aliases.into_iter().rev() {
         // The cell was allocated on the by-reference edge only (see `descriptor_native_selections::prepare`).
         let retire = ctx.builder.create_named_block("selection.retire", Vec::new());
         let retired = ctx.builder.create_named_block("selection.retired", Vec::new());
@@ -872,10 +892,6 @@ pub(super) fn emit_callable_descriptor_invoke_as(
         ctx.builder.position_at_end(retired);
         ctx.restore_initialized_slots(initial);
     }
-    if let Some(slot) = callback_owner {
-        retire_owned_call_operand(ctx, slot, span);
-    }
-    take_prepublished_call_result(ctx, result_staging, result, span)
 }
 
 /// Assigns a selection cell back to the place it was copied from, when the by-reference edge

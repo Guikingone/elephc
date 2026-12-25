@@ -1000,6 +1000,8 @@ fn emit_dynamic_tail_wrapper_aarch64(emitter: &mut Emitter) {
     emitter.comment("--- runtime: json_encode_object (dynamic-property entry) ---");
     emitter.label_global("__rt_json_encode_object");
     emitter.instruction("ldr x12, [x0]");                                       // load class_id from the object header
+    emitter.instruction("cmn x12, #2");                                         // class id -2 marks an incomplete object
+    emitter.instruction("b.eq __rt_json_encode_object_project");                // its properties come from the projection
     abi::emit_symbol_address(emitter, "x13", "_class_gc_desc_count");
     emitter.instruction("ldr x13, [x13]");                                      // load the number of registered class descriptors
     emitter.instruction("cmp x12, x13");                                        // is the class id a registered one?
@@ -1020,6 +1022,7 @@ fn emit_dynamic_tail_wrapper_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cbz x1, __rt_json_encode_object_miss");                // never written: keep the walker
     emitter.instruction("ldr x9, [x1]");                                        // load the dynamic hash entry count
     emitter.instruction("cbz x9, __rt_json_encode_object_miss");                // emptied: keep the walker
+    emitter.label("__rt_json_encode_object_project");
     emitter.instruction("sub sp, sp, #64");                                     // reserve the wrapper frame and recursion record
     emitter.instruction("stp x29, x30, [sp, #32]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #32");                                    // establish the wrapper frame pointer
@@ -1028,7 +1031,7 @@ fn emit_dynamic_tail_wrapper_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cbnz x2, __rt_json_obj_wrapper_recursion_found");      // duplicate identity reports JSON_ERROR_RECURSION
     emitter.instruction("mov x1, #0");                                          // non-cast mode: visible names, not mangled keys
     emitter.instruction("mov x2, #-1");                                         // global scope: public properties only
-    emitter.instruction("bl __rt_object_to_hash");                              // project public and dynamic properties into a fresh hash
+    emitter.instruction("bl __rt_object_to_public_hash");                       // project public and dynamic properties into a fresh hash
     emitter.instruction("str x0, [sp, #0]");                                    // keep the owned projection for its release
     emitter.instruction("bl __rt_json_encode_stdclass");                        // encode the projection as a JSON object
     emitter.instruction("str x1, [sp, #8]");                                    // keep the encoded string pointer across the release
@@ -1057,6 +1060,8 @@ fn emit_dynamic_tail_wrapper_x86_64(emitter: &mut Emitter) {
     emitter.comment("--- runtime: json_encode_object (dynamic-property entry) ---");
     emitter.label_global("__rt_json_encode_object");
     emitter.instruction("mov r10, QWORD PTR [rax]");                            // load class_id from the object header
+    emitter.instruction("cmp r10, -2");                                         // class id -2 marks an incomplete object
+    emitter.instruction("je __rt_json_encode_object_project_x");                  // its properties come from the projection
     abi::emit_symbol_address(emitter, "r11", "_class_gc_desc_count");
     emitter.instruction("cmp r10, QWORD PTR [r11]");                            // is the class id a registered one?
     emitter.instruction("jae __rt_json_encode_object_miss_x");                    // unknown ids keep the descriptor walker
@@ -1078,6 +1083,7 @@ fn emit_dynamic_tail_wrapper_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_json_encode_object_miss_x");                     // never written: keep the walker
     emitter.instruction("cmp QWORD PTR [r11], 0");                              // does the hash hold any entry?
     emitter.instruction("je __rt_json_encode_object_miss_x");                     // emptied: keep the walker
+    emitter.label("__rt_json_encode_object_project_x");
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the wrapper frame
     emitter.instruction("sub rsp, 48");                                         // reserve the projection, result slots, and recursion record
@@ -1087,7 +1093,7 @@ fn emit_dynamic_tail_wrapper_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jnz __rt_json_obj_wrapper_recursion_found_x");         // duplicate identity reports JSON_ERROR_RECURSION
     emitter.instruction("mov rdx, 0");                                          // non-cast mode: visible names, not mangled keys
     emitter.instruction("mov rcx, -1");                                         // global scope: public properties only
-    abi::emit_call_label(emitter, "__rt_object_to_hash");                       // project public and dynamic properties into a fresh hash
+    abi::emit_call_label(emitter, "__rt_object_to_public_hash");                // project public and dynamic properties into a fresh hash
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // keep the owned projection for its release
     abi::emit_call_label(emitter, "__rt_json_encode_stdclass");                 // encode the projection as a JSON object
     emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // keep the encoded string pointer across the release

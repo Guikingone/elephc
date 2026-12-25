@@ -24,6 +24,11 @@ use sha2::{Digest, Sha256};
 /// Name of the generated function, taking the path as written and the include flags.
 pub(crate) const INCLUDE_TWIN_FUNCTION: &str = "__elephc_include_twin";
 
+/// Flag asking the function only whether it answers a path: no unit runs, nothing is recorded.
+pub(crate) const TWIN_PROBE: i64 = 8;
+/// Flag asking the function only to remember a path the data reader answered.
+pub(crate) const TWIN_RECORD: i64 = 16;
+
 /// Builds the function for `units`, or nothing when the program has no computed include or no
 /// unit can be matched by content.
 pub(crate) fn declarations(program: &[Stmt], units: &[crate::ir::IncludeUnit]) -> Program {
@@ -82,6 +87,11 @@ fn reads_its_location(content: &[u8]) -> bool {
 /// function __elephc_include_twin(string $path, int $flags): mixed {
 ///     static $included = [];
 ///     $real = realpath($path);
+///     if (($flags & 16) === 16) { $included[$real] = true; return true; }
+///     if (($flags & 8) === 8) {
+///         return (($flags & 1) === 1 && isset($included[$real]))
+///             || isset(['<sha256>' => true][hash_file('sha256', $real)]);
+///     }
 ///     if (($flags & 1) === 1 && isset($included[$real])) { return true; }
 ///     $key = hash_file('sha256', $real);
 ///     $included[$real] = true;
@@ -90,24 +100,35 @@ fn reads_its_location(content: &[u8]) -> bool {
 /// }
 /// ```
 fn twin_function(twins: &[(String, String)]) -> Stmt {
-    let once = e_binop(
-        e_binop(
-            e_binop(e_var("flags"), BinOp::BitAnd, e_int(1)),
-            BinOp::StrictEq,
-            e_int(1),
-        ),
-        BinOp::And,
-        e_call("isset", vec![e_index(e_var("included"), e_var("real"))]),
-    );
+    let flag = |bit: i64| {
+        e_binop(e_binop(e_var("flags"), BinOp::BitAnd, e_int(bit)), BinOp::StrictEq, e_int(bit))
+    };
+    let once = || {
+        e_binop(flag(1), BinOp::And, e_call("isset", vec![e_index(e_var("included"), e_var("real"))]))
+    };
+    let hash = || e_call("hash_file", vec![e_str("sha256"), e_var("real")]);
+    let known = e_array_assoc(twins.iter().map(|(key, _)| (e_str(key), e_bool(true))).collect());
     let mut body = vec![
         // Seeded with a key no `realpath()` returns: an empty literal has no key type.
         s_static("included", e_array_assoc(vec![(e_str(""), e_bool(true))])),
         s_expr(e_assign(e_var("real"), e_call("realpath", vec![e_var("path")]))),
-        s_if(once, vec![s_return(e_bool(true))], Vec::new(), None),
-        s_expr(e_assign(
-            e_var("key"),
-            e_call("hash_file", vec![e_str("sha256"), e_var("real")]),
-        )),
+        s_if(
+            flag(TWIN_RECORD),
+            vec![s_expr(e_assign(e_index(e_var("included"), e_var("real")), e_bool(true))), s_return(e_bool(true))],
+            Vec::new(),
+            None,
+        ),
+        s_if(
+            flag(TWIN_PROBE),
+            vec![
+                s_expr(e_assign(e_var("known"), known)),
+                s_return(e_binop(once(), BinOp::Or, e_call("isset", vec![e_index(e_var("known"), hash())]))),
+            ],
+            Vec::new(),
+            None,
+        ),
+        s_if(once(), vec![s_return(e_bool(true))], Vec::new(), None),
+        s_expr(e_assign(e_var("key"), hash())),
         s_expr(e_assign(e_index(e_var("included"), e_var("real")), e_bool(true))),
     ];
     body.extend(twins.iter().map(|(key, unit)| {

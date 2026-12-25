@@ -1097,8 +1097,9 @@ pub(super) fn lower_new_dynamic_generic(
 }
 
 /// Lowers generic dynamic construction through the runtime argument container even when the
-/// call shape is positional. Callers use this only after proving no candidate constructor binds
-/// a positional lvalue by reference or needs an explicit Throwable construction site.
+/// call shape is positional. An argument that names a property or element some constructor takes
+/// by reference asks the class named at run time for its passing mode, and binds it by reference
+/// only when that constructor does.
 pub(super) fn lower_new_dynamic_generic_with_container(
     ctx: &mut LoweringContext<'_, '_>,
     name_value: LoweredValue,
@@ -1131,6 +1132,12 @@ fn lower_new_dynamic_generic_mode(
     // its arguments by reference. The site's argument count travels as `I64` for the arity check.
     let positional_container =
         !spread_or_named && (force_container || !any_constructor_binds_site_argument_by_reference(ctx, args));
+    // Which place arguments the constructor named at run time takes by reference. Asked before any
+    // argument runs; `None` when no place argument can be bound that way.
+    let reference_modes = force_container
+        .then(|| query_constructor_reference_modes(ctx, name_value, args))
+        .flatten();
+    let mut selection_aliases = Vec::new();
     let uses_runtime_arg_container = spread_or_named || positional_container;
     let result_staging = if uses_runtime_arg_container { None } else {
         prepublish_call_result(ctx, &PhpType::Mixed, expr.span)
@@ -1139,7 +1146,11 @@ fn lower_new_dynamic_generic_mode(
     let mut intermediates = Vec::new();
     let mut roots = Vec::new();
     let arg_container = if uses_runtime_arg_container {
-        let arg_container = lower_untyped_descriptor_invoker_arg_container(ctx, args, expr.span);
+        let arg_container = match reference_modes {
+            Some(modes) => lower_selected_descriptor_arg_container(
+                ctx, &mut selection_aliases, args, modes, expr.span),
+            None => lower_untyped_descriptor_invoker_arg_container(ctx, args, expr.span),
+        };
         // A variadic parameter that received a named argument is typed `iterable` (its storage
         // may be a list or a hash), and the invoker normalizes only arrays and boxed values. The
         // box carries the run-time kind; it is owned here and released with the container below.
@@ -1167,18 +1178,21 @@ fn lower_new_dynamic_generic_mode(
     // Arguments are fully evaluated above; a nested construction cannot overwrite the
     // published strictness before this constructor runs.
     publish_call_strictness(ctx, expr.span);
-    let result = ctx.emit_value(
-        Op::DynamicObjectNewMixed,
-        operands,
-        if positional_container {
-            Some(Immediate::I64(args.len() as i64))
-        } else {
-            uses_runtime_arg_container.then_some(Immediate::Bool(true))
-        },
-        PhpType::Mixed,
-        Op::DynamicObjectNewMixed.default_effects(),
-        Some(expr.span),
-    );
+    let immediate = if positional_container {
+        Some(Immediate::I64(args.len() as i64))
+    } else {
+        uses_runtime_arg_container.then_some(Immediate::Bool(true))
+    };
+    let result = with_selection_write_backs(ctx, &selection_aliases, expr.span, |ctx| {
+        ctx.emit_value(
+            Op::DynamicObjectNewMixed,
+            operands,
+            immediate,
+            PhpType::Mixed,
+            Op::DynamicObjectNewMixed.default_effects(),
+            Some(expr.span),
+        )
+    });
     stage_call_result(ctx, result_staging.as_ref(), result, expr.span);
     if let Some((arg_container, true)) = arg_container {
         let guard_result = ctx.value_is_owning_temporary(result);
@@ -1187,6 +1201,7 @@ fn lower_new_dynamic_generic_mode(
         }
         ctx.unguard_call_argument(arg_container.value, expr.span);
         crate::ir_lower::ownership::release_if_owned(ctx, arg_container, Some(expr.span));
+        retire_selection_aliases(ctx, selection_aliases);
         if guard_result {
             ctx.unguard_call_argument(result.value, expr.span);
         }
@@ -1196,6 +1211,135 @@ fn lower_new_dynamic_generic_mode(
         retire_call_argument_intermediates(ctx, &intermediates);
     }
     take_prepublished_call_result(ctx, result_staging, result, expr.span)
+}
+
+/// Asks, once per place argument of a `new $class(...)` site that some constructor of the program
+/// takes by reference, whether the constructor of the class named at run time does. A variable
+/// needs no question: it travels as a reference marker the invoker binds either way.
+fn query_constructor_reference_modes(
+    ctx: &mut LoweringContext<'_, '_>,
+    class_name: LoweredValue,
+    args: &[Expr],
+) -> Option<Vec<Option<LoweredValue>>> {
+    let key = php_symbol_key("__construct");
+    let mut queries: Vec<Option<(u32, Option<String>, bool)>> = Vec::with_capacity(args.len());
+    let mut spread_seen = false;
+    for (position, arg) in args.iter().enumerate() {
+        let (value, name) = match &arg.kind {
+            ExprKind::NamedArg { name, value } => (value.as_ref(), Some(name.clone())),
+            _ => (arg, None),
+        };
+        spread_seen |= is_spread_arg(arg);
+        let place = matches!(
+            value.kind,
+            ExprKind::ArrayAccess { .. }
+                | ExprKind::PropertyAccess { .. }
+                | ExprKind::DynamicPropertyAccess { .. }
+                | ExprKind::StaticPropertyAccess { .. }
+        );
+        // After a spread a positional argument's parameter is only known at run time.
+        let askable = place
+            && (name.is_some() || !spread_seen)
+            && ctx.classes.values().any(|class| {
+                class.methods.get(&key).is_some_and(|sig| {
+                    let regular = crate::types::call_args::regular_param_count(sig);
+                    let variadic_by_ref = sig.variadic.is_some()
+                        && sig.ref_params.last().copied().unwrap_or(false);
+                    match &name {
+                        Some(name) => crate::types::call_args::named_param_index(sig, regular, name)
+                            .map_or(variadic_by_ref, |index| {
+                                sig.ref_params.get(index).copied().unwrap_or(false)
+                            }),
+                        None if position >= regular => variadic_by_ref,
+                        None => sig.ref_params.get(position).copied().unwrap_or(false),
+                    }
+                })
+            });
+        queries.push(askable.then_some((position as u32, name, binds_by_copy_in(ctx, value))));
+    }
+    if queries.iter().all(Option::is_none) {
+        return None;
+    }
+    let modes: Vec<_> = queries
+        .into_iter()
+        .zip(args)
+        .map(|(query, arg)| {
+            query.map(|(position, name, copy_in)| {
+                let name = name.map(|name| ctx.intern_string(&name));
+                if copy_in {
+                    refuse_temporary_cell_kept_by_constructor(ctx, class_name, position, name, arg.span);
+                }
+                emit_constructor_by_ref_query(ctx, class_name, position, name, false, arg.span)
+            })
+        })
+        .collect();
+    // The by-reference edge binds an element of a local array, which needs `mixed` element
+    // storage: converted once here so both edges of every argument read the same layout.
+    for (mode, arg) in modes.iter().zip(args) {
+        if mode.is_some() {
+            descriptor_native_selections::widen_element_root_local(ctx, arg);
+        }
+    }
+    Some(modes)
+}
+
+/// Whether the site can only bind the place `value` through a temporary cell written back after
+/// the call: a property, a static property, or an element of an array that cannot hold a reference.
+/// An element of a local array is widened to hold one.
+fn binds_by_copy_in(ctx: &LoweringContext<'_, '_>, value: &Expr) -> bool {
+    let mut root = value;
+    while let ExprKind::ArrayAccess { array, .. } = &root.kind {
+        root = array;
+    }
+    match value.kind {
+        ExprKind::ArrayAccess { .. } => {
+            !matches!(root.kind, ExprKind::Variable(_))
+                && property_access::element_needs_copy_in(ctx, value)
+        }
+        _ => true,
+    }
+}
+
+/// Emits one run-time question about the constructor of the class named by `class_name`.
+fn emit_constructor_by_ref_query(
+    ctx: &mut LoweringContext<'_, '_>,
+    class_name: LoweredValue,
+    position: u32,
+    name: Option<crate::ir::DataId>,
+    kept: bool,
+    span: Span,
+) -> LoweredValue {
+    ctx.emit_value(
+        Op::RuntimeCall,
+        vec![class_name.value],
+        Some(Immediate::RuntimeCall(
+            crate::ir::RuntimeCallTarget::ConstructorParameterIsByRef { position, name, kept },
+        )),
+        PhpType::Bool,
+        Op::RuntimeCall.default_effects(),
+        Some(span),
+    )
+}
+
+/// Throws an `Error` when the class named at run time would KEEP a reference to the temporary cell
+/// a copy-in binding uses (a by-reference promoted property): the cell is freed after the call.
+fn refuse_temporary_cell_kept_by_constructor(
+    ctx: &mut LoweringContext<'_, '_>,
+    class_name: LoweredValue,
+    position: u32,
+    name: Option<crate::ir::DataId>,
+    span: Span,
+) {
+    let kept = emit_constructor_by_ref_query(ctx, class_name, position, name, true, span);
+    let reject = ctx.builder.create_named_block("new.dynamic.kept.rejected", Vec::new());
+    let accept = ctx.builder.create_named_block("new.dynamic.kept.accepted", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr { cond: kept.value,
+        then_target: reject, then_args: Vec::new(), else_target: accept, else_args: Vec::new() });
+    ctx.builder.position_at_end(reject);
+    let message = Expr::new(ExprKind::StringLiteral(
+        "Cannot bind this argument to a by-reference promoted constructor property".to_string()), span);
+    crate::ir_lower::stmt::lower_throw_access_error_message(ctx, &message, span);
+    ctx.builder.position_at_end(accept);
 }
 
 /// Whether any class of the program declares a constructor parameter that a `new $c(...)` site
@@ -1290,7 +1434,7 @@ pub(super) fn lower_planned_collector_new(
         candidates.retain(|class| is_same_or_descendant_class(ctx, class, parent));
     }
     if candidates.is_empty() { return None; }
-    let mixed = lower_new_dynamic_planned_value(ctx, class_name, &candidates, args, expr, false);
+    let mixed = lower_new_dynamic_planned_value(ctx, class_name, &candidates, args, expr);
     let ty = PhpType::Object(fallback.to_string());
     let object = ctx.emit_owned_value(Op::MixedUnbox, vec![mixed.value], None, ty.clone(),
         Op::mixed_unbox_effects(&ty), Some(expr.span));

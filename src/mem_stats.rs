@@ -611,6 +611,17 @@ fn report_biggest_body(module: &Module) {
             .collect::<Vec<_>>()
             .join(" ")
     );
+    let mut by_size: Vec<(usize, &str)> = module
+        .functions
+        .iter()
+        .chain(&module.class_methods)
+        .chain(&module.closures)
+        .map(|function| (function.instructions.len(), function.name.as_str()))
+        .collect();
+    by_size.sort_by(|a, b| b.0.cmp(&a.0));
+    for (instructions, name) in by_size.iter().take(20) {
+        eprintln!("[mem]   big body {instructions} {name}");
+    }
     let Some(function) = biggest else { return };
     let mut blocks: std::collections::BTreeMap<String, usize> = Default::default();
     for block in &function.blocks {

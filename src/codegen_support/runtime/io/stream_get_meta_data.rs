@@ -19,6 +19,7 @@
 //!   and the canonical `php://memory` / `php://temp` URI; `TEMP` omits the
 //!   `timed_out` / `blocked` / `eof` keys exactly like php-src.
 
+use super::fread::FSTAT_BUF_SIZE;
 use crate::codegen_support::{emit::Emitter, platform::Arch};
 use crate::codegen_support::abi;
 use crate::codegen_support::fd_tables::{self, FdTable};
@@ -136,7 +137,18 @@ pub fn emit_stream_get_meta_data(emitter: &mut Emitter, user_stream_wrapper: boo
     emitter.instruction("cbnz x10, __rt_sgmd_dir");                             // opendir() handle
     fd_tables::emit_fd_slot_address(emitter, FdTable::StreamOrigin, "x0", "x9", "x10");
     emitter.instruction("ldrb w10, [x9]");                                      // php:// origin stamp for this descriptor (0 past the table)
+    emitter.instruction("str xzr, [sp, #72]");                                  // not a standard stream unless shown below
+    emitter.instruction("tbnz w10, #4, __rt_sgmd_std_dup");                     // fopen('php://stdin'|'stdout'|'stderr') duplicate
+    emitter.instruction("tbnz w10, #5, __rt_sgmd_probe");                       // a plain file reopened on descriptor 0, 1 or 2
     emitter.instruction("cbnz w10, __rt_sgmd_php");                             // php://memory or php://temp stream
+    emitter.instruction("ldr x10, [sp, #0]");                                   // reload the stream descriptor
+    emitter.instruction("cmp x10, #2");                                         // STDIN, STDOUT and STDERR borrow descriptors 0..2
+    emitter.instruction("b.hi __rt_sgmd_probe");                                // every other unstamped descriptor is a plain stream
+    emitter.instruction("orr x10, x10, #0x40");                                 // standard-stream constant, with its descriptor
+    emitter.instruction("str x10, [sp, #72]");                                  // remember it for the metadata shape
+    emitter.instruction("b __rt_sgmd_probe");                                   // probe the blocking flag like any descriptor
+    emitter.label("__rt_sgmd_std_dup");
+    emitter.instruction("str x10, [sp, #72]");                                  // the stamp already names the standard stream
 
     emitter.label("__rt_sgmd_probe");
     // -- seekability: lseek(fd, 0, SEEK_CUR) --
@@ -210,6 +222,9 @@ pub fn emit_stream_get_meta_data(emitter: &mut Emitter, user_stream_wrapper: boo
     emitter.instruction("bl __rt_hash_new");                                    // allocate the hash; x0 = hash pointer
     emitter.instruction("str x0, [sp, #8]");                                    // save the hash pointer
 
+    emitter.instruction("ldr x10, [sp, #72]");                                  // is this one of the standard streams?
+    emitter.instruction("cbnz x10, __rt_sgmd_std");                             // they report the PHP wrapper and their URI
+
     // -- keys in php-src's insertion order --
     emit_set_bool_const(emitter, "_meta_key_timed_out", 9, 0);
     emit_set_bool_slot(emitter, "_meta_key_blocked", 7, 24);
@@ -220,6 +235,41 @@ pub fn emit_stream_get_meta_data(emitter: &mut Emitter, user_stream_wrapper: boo
     emit_set_int_const(emitter, "_meta_key_unread_bytes", 12);
     emit_set_bool_slot(emitter, "_meta_key_seekable", 8, 16);
     emit_set_str_const(emitter, "_meta_key_uri", 3, "_meta_wrapper_plainfile", 0);
+    emitter.instruction("b __rt_sgmd_return");                                  // return the completed hash
+
+    // -- php://stdin, stdout and stderr: never seekable, "rb"/"wb" for the constants --
+    emitter.label("__rt_sgmd_std");
+    emit_set_bool_const(emitter, "_meta_key_timed_out", 9, 0);
+    emit_set_bool_slot(emitter, "_meta_key_blocked", 7, 24);
+    emit_set_bool_slot(emitter, "_meta_key_eof", 3, 32);
+    emit_set_str_const(emitter, "_meta_key_wrapper_type", 12, "_meta_wrapper_php", 3);
+    emit_set_str_const(emitter, "_meta_key_stream_type", 11, "_meta_stype_stdio", 5);
+    emitter.instruction("ldr x10, [sp, #72]");                                  // standard-stream marker
+    emitter.instruction("tbz x10, #6, __rt_sgmd_std_mode");                     // an fopen() duplicate keeps its probed mode
+    abi::emit_symbol_address(emitter, "x9", "_meta_mode_rb");
+    abi::emit_symbol_address(emitter, "x11", "_meta_mode_wb");
+    emitter.instruction("tst x10, #3");                                         // STDIN is the readable one
+    emitter.instruction("csel x9, x9, x11, eq");                                // "rb" for STDIN, "wb" for STDOUT and STDERR
+    emitter.instruction("str x9, [sp, #40]");                                   // mode pointer
+    emitter.instruction("mov x11, #2");                                         // both modes are two bytes
+    emitter.instruction("str x11, [sp, #48]");                                  // mode length
+    emitter.label("__rt_sgmd_std_mode");
+    emit_set_str_slots(emitter, "_meta_key_mode", 4, 40, 48);
+    emit_set_int_const(emitter, "_meta_key_unread_bytes", 12);
+    emit_std_stream_seekable_aarch64(emitter);
+    emit_set_bool_slot(emitter, "_meta_key_seekable", 8, 16);
+    emitter.instruction("ldr x10, [sp, #72]");                                  // standard-stream marker
+    emitter.instruction("and x10, x10, #3");                                    // descriptor 0, 1 or 2
+    emitter.instruction("cmp x10, #1");                                         // which URI?
+    emitter.instruction("b.eq __rt_sgmd_std_out");                              // php://stdout
+    emitter.instruction("b.hi __rt_sgmd_std_err");                              // php://stderr
+    emit_set_str_const(emitter, "_meta_key_uri", 3, "_meta_uri_stdin", 11);
+    emitter.instruction("b __rt_sgmd_return");                                  // return the completed hash
+    emitter.label("__rt_sgmd_std_out");
+    emit_set_str_const(emitter, "_meta_key_uri", 3, "_meta_uri_stdout", 12);
+    emitter.instruction("b __rt_sgmd_return");                                  // return the completed hash
+    emitter.label("__rt_sgmd_std_err");
+    emit_set_str_const(emitter, "_meta_key_uri", 3, "_meta_uri_stderr", 12);
     emitter.instruction("b __rt_sgmd_return");                                  // return the completed hash
 
     // -- opendir() handles: php-src's dir stream shape, which has no uri key --
@@ -289,6 +339,38 @@ pub fn emit_stream_get_meta_data(emitter: &mut Emitter, user_stream_wrapper: boo
     emitter.instruction("ldp x29, x30, [sp, #80]");                             // restore frame pointer and return address
     emitter.instruction("add sp, sp, #96");                                     // release the metadata frame
     emitter.instruction("ret");                                                 // return the metadata hash pointer
+}
+
+/// Clears the probed seekable flag at `[sp, #16]` for a standard stream on a character
+/// device: `lseek()` succeeds on `/dev/null`, yet php reports it as not seekable.
+fn emit_std_stream_seekable_aarch64(emitter: &mut Emitter) {
+    emitter.instruction(&format!("sub sp, sp, #{}", FSTAT_BUF_SIZE));           // reserve the struct stat buffer
+    emitter.instruction(&format!("ldr x0, [sp, #{}]", FSTAT_BUF_SIZE));         // the stream descriptor, saved at [sp, #0] of the frame
+    emitter.instruction("mov x1, sp");                                          // stat buffer argument for fstat
+    emitter.syscall(339);
+    emitter.instruction(&emitter.platform.stat_mode_load_instr("w9", "sp", emitter.platform.stat_mode_offset())); // load st_mode
+    emitter.instruction(&format!("add sp, sp, #{}", FSTAT_BUF_SIZE));           // release the struct stat buffer
+    emitter.instruction("and w9, w9, #0xF000");                                 // keep the S_IFMT file-type bits
+    emitter.instruction("cmp w9, #2, lsl #12");                                 // S_IFCHR (0x2000)?
+    emitter.instruction("ldr x9, [sp, #16]");                                   // what lseek() reported
+    emitter.instruction("csel x9, xzr, x9, eq");                                // a character device is never seekable
+    emitter.instruction("str x9, [sp, #16]");                                   // keep the corrected flag
+}
+
+/// The x86_64 form of [`emit_std_stream_seekable_aarch64`], on the flag at `[rbp - 24]`.
+fn emit_std_stream_seekable_x86(emitter: &mut Emitter) {
+    emitter.instruction(&format!("sub rsp, {}", FSTAT_BUF_SIZE));               // reserve the struct stat buffer (keeps rsp aligned)
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // fd argument for libc fstat()
+    emitter.instruction("mov rsi, rsp");                                        // stat buffer argument
+    emitter.instruction("call fstat");                                          // fill the stat buffer
+    emitter.instruction("mov ecx, DWORD PTR [rsp + 24]");                       // st_mode in the x86_64 Linux struct stat
+    emitter.instruction(&format!("add rsp, {}", FSTAT_BUF_SIZE));               // release the struct stat buffer
+    emitter.instruction("and ecx, 0xF000");                                     // keep the S_IFMT file-type bits
+    emitter.instruction("mov rax, QWORD PTR [rbp - 24]");                       // what lseek() reported
+    emitter.instruction("xor edx, edx");                                        // the value for a character device
+    emitter.instruction("cmp ecx, 0x2000");                                     // S_IFCHR?
+    emitter.instruction("cmove rax, rdx");                                      // a character device is never seekable
+    emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // keep the corrected flag
 }
 
 /// Builds php-src's directory-stream metadata (no `uri` key) into a fresh hash at `[sp, #8]`.
@@ -488,8 +570,19 @@ fn emit_stream_get_meta_data_linux_x86_64(emitter: &mut Emitter, user_stream_wra
     emitter.instruction("jne __rt_sgmd_dir_x86");                               // opendir() handle
     fd_tables::emit_fd_slot_address(emitter, FdTable::StreamOrigin, "rdi", "r10", "r11");
     emitter.instruction("movzx r11d, BYTE PTR [r10]");                          // php:// origin stamp for this descriptor (0 past the table)
+    emitter.instruction("mov QWORD PTR [rbp - 96], 0");                         // not a standard stream unless shown below
+    emitter.instruction("test r11d, 0x10");                                     // an fopen('php://stdin'|'stdout'|'stderr') duplicate?
+    emitter.instruction("jnz __rt_sgmd_std_dup_x86");                           // the stamp names it
+    emitter.instruction("test r11d, 0x20");                                     // a plain file reopened on descriptor 0, 1 or 2?
+    emitter.instruction("jnz __rt_sgmd_probe_x86");                             // it is an ordinary stream
     emitter.instruction("test r11d, r11d");                                     // is this a php://memory or php://temp stream?
     emitter.instruction("jnz __rt_sgmd_php_x86");                               // build the php:// shape
+    emitter.instruction("mov r11, QWORD PTR [rbp - 8]");                        // reload the stream descriptor
+    emitter.instruction("cmp r11, 2");                                          // STDIN, STDOUT and STDERR borrow descriptors 0..2
+    emitter.instruction("ja __rt_sgmd_probe_x86");                              // every other unstamped descriptor is a plain stream
+    emitter.instruction("or r11, 0x40");                                        // standard-stream constant, with its descriptor
+    emitter.label("__rt_sgmd_std_dup_x86");
+    emitter.instruction("mov QWORD PTR [rbp - 96], r11");                       // remember it for the metadata shape
 
     emitter.label("__rt_sgmd_probe_x86");
     // -- seekability: lseek(fd, 0, SEEK_CUR) --
@@ -560,6 +653,9 @@ fn emit_stream_get_meta_data_linux_x86_64(emitter: &mut Emitter, user_stream_wra
     emitter.instruction("call __rt_hash_new");                                  // allocate the hash; rax = hash pointer
     emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // save the hash pointer
 
+    emitter.instruction("cmp QWORD PTR [rbp - 96], 0");                         // is this one of the standard streams?
+    emitter.instruction("jne __rt_sgmd_std_x86");                               // they report the PHP wrapper and their URI
+
     // -- keys in php-src's insertion order --
     emit_set_bool_const_x86(emitter, "_meta_key_timed_out", 9, 0);
     emit_set_bool_slot_x86(emitter, "_meta_key_blocked", 7, 32);
@@ -570,6 +666,40 @@ fn emit_stream_get_meta_data_linux_x86_64(emitter: &mut Emitter, user_stream_wra
     emit_set_int_const_x86(emitter, "_meta_key_unread_bytes", 12);
     emit_set_bool_slot_x86(emitter, "_meta_key_seekable", 8, 24);
     emit_set_str_const_x86(emitter, "_meta_key_uri", 3, "_meta_wrapper_plainfile", 0);
+    emitter.instruction("jmp __rt_sgmd_return_x86");                            // return the completed hash
+
+    // -- php://stdin, stdout and stderr: never seekable, "rb"/"wb" for the constants --
+    emitter.label("__rt_sgmd_std_x86");
+    emit_set_bool_const_x86(emitter, "_meta_key_timed_out", 9, 0);
+    emit_set_bool_slot_x86(emitter, "_meta_key_blocked", 7, 32);
+    emit_set_bool_slot_x86(emitter, "_meta_key_eof", 3, 40);
+    emit_set_str_const_x86(emitter, "_meta_key_wrapper_type", 12, "_meta_wrapper_php", 3);
+    emit_set_str_const_x86(emitter, "_meta_key_stream_type", 11, "_meta_stype_stdio", 5);
+    emitter.instruction("test QWORD PTR [rbp - 96], 0x40");                     // a standard-stream constant?
+    emitter.instruction("jz __rt_sgmd_std_mode_x86");                           // an fopen() duplicate keeps its probed mode
+    abi::emit_symbol_address(emitter, "r10", "_meta_mode_rb");
+    abi::emit_symbol_address(emitter, "r11", "_meta_mode_wb");
+    emitter.instruction("test QWORD PTR [rbp - 96], 3");                        // STDIN is the readable one
+    emitter.instruction("cmovnz r10, r11");                                     // "rb" for STDIN, "wb" for STDOUT and STDERR
+    emitter.instruction("mov QWORD PTR [rbp - 48], r10");                       // mode pointer
+    emitter.instruction("mov QWORD PTR [rbp - 56], 2");                         // both modes are two bytes
+    emitter.label("__rt_sgmd_std_mode_x86");
+    emit_set_str_slots_x86(emitter, "_meta_key_mode", 4, 48, 56);
+    emit_set_int_const_x86(emitter, "_meta_key_unread_bytes", 12);
+    emit_std_stream_seekable_x86(emitter);
+    emit_set_bool_slot_x86(emitter, "_meta_key_seekable", 8, 24);
+    emitter.instruction("mov r11, QWORD PTR [rbp - 96]");                       // standard-stream marker
+    emitter.instruction("and r11, 3");                                          // descriptor 0, 1 or 2
+    emitter.instruction("cmp r11, 1");                                          // which URI?
+    emitter.instruction("je __rt_sgmd_std_out_x86");                            // php://stdout
+    emitter.instruction("ja __rt_sgmd_std_err_x86");                            // php://stderr
+    emit_set_str_const_x86(emitter, "_meta_key_uri", 3, "_meta_uri_stdin", 11);
+    emitter.instruction("jmp __rt_sgmd_return_x86");                            // return the completed hash
+    emitter.label("__rt_sgmd_std_out_x86");
+    emit_set_str_const_x86(emitter, "_meta_key_uri", 3, "_meta_uri_stdout", 12);
+    emitter.instruction("jmp __rt_sgmd_return_x86");                            // return the completed hash
+    emitter.label("__rt_sgmd_std_err_x86");
+    emit_set_str_const_x86(emitter, "_meta_key_uri", 3, "_meta_uri_stderr", 12);
     emitter.instruction("jmp __rt_sgmd_return_x86");                            // return the completed hash
 
     // -- opendir() handles: php-src's dir stream shape, which has no uri key --
@@ -722,4 +852,28 @@ fn emit_set_str_slots_x86(emitter: &mut Emitter, key_sym: &str, key_len: i64, pt
     emitter.instruction(&format!("mov r8, QWORD PTR [rbp - {}]", len_slot));    // value_hi = string length
     emitter.instruction("mov r9, 1");                                           // value tag = string
     emit_hash_put_x86(emitter, key_sym, key_len);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::emit_stream_get_meta_data;
+    use crate::codegen_support::emit::Emitter;
+    use crate::codegen_support::platform::{Arch, Platform, Target};
+
+    /// Every target builds the standard-stream shape with the three `php://` URIs.
+    #[test]
+    fn test_stream_get_meta_data_names_the_standard_streams_on_every_target() {
+        for target in [
+            Target::new(Platform::MacOS, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::X86_64),
+        ] {
+            let mut emitter = Emitter::new(target);
+            emit_stream_get_meta_data(&mut emitter, false);
+            let asm = emitter.output();
+            for name in ["__rt_sgmd_std", "_meta_uri_stdin", "_meta_uri_stdout", "_meta_uri_stderr"] {
+                assert!(asm.contains(name), "{target:?} lacks {name}: {asm}");
+            }
+        }
+    }
 }

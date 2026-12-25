@@ -235,6 +235,8 @@ pub fn emit_print_r_object(emitter: &mut Emitter) {
     emitter.instruction("mov x1, #0");                                          // get_object_vars-style visibility mode
     emitter.instruction("mov x2, #-1");                                         // global lexical scope
     emitter.instruction("bl __rt_object_to_hash");                              // project the synthetic name and opaque properties
+    emitter.instruction("mov x1, #2");                                          // print_r spells mangled keys name:Class:private
+    emitter.instruction("bl __rt_incomplete_view");                             // x0 = rewritten projection
     emitter.instruction("str x0, [sp, #24]");                                   // preserve the projected hash for release
     emitter.instruction("ldr x1, [sp, #16]");                                   // entry indent
     emitter.instruction("bl __rt_print_r_hash_entries");                        // write one `[name] => value` line per row
@@ -401,6 +403,8 @@ fn emit_print_r_object_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor edx, edx");                                        // get_object_vars-style visibility mode
     emitter.instruction("mov rcx, -1");                                         // global lexical scope
     emitter.instruction("call __rt_object_to_hash");                            // project the synthetic name and opaque properties
+    emitter.instruction("mov rdx, 2");                                          // print_r spells mangled keys name:Class:private
+    emitter.instruction("call __rt_incomplete_view");                           // rax = rewritten projection
     emitter.instruction("mov QWORD PTR [rbp - 56], rax");                       // preserve the projected hash for release
     emitter.instruction("mov rdi, rax");                                        // pass the projected hash to the entry walker
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // entry indent

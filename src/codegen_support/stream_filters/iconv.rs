@@ -66,7 +66,7 @@ pub(crate) fn emit_read_arm64<F>(
     emitter.instruction("add x1, x1, x9");                                      // write pointer = scratch base + length
     emitter.instruction(&format!("mov x2, #{}", FILTER_BUF_SIZE));              // scratch capacity
     emitter.instruction("sub x2, x2, x9");                                      // remaining scratch capacity
-    emitter.syscall(3);
+    emitter.syscall_value(3);
     emitter.instruction("cmp x0, #0");                                          // did the read hit EOF or fail?
     emitter.instruction(&format!("b.le {}", slurp_done));                       // stop slurping at EOF or on error
     emitter.instruction("ldr x9, [sp, #8]");                                    // reload the input length
@@ -139,7 +139,7 @@ pub(crate) fn emit_read_arm64<F>(
     emitter.instruction("ldr x1, [sp, #16]");                                   // output buffer pointer
     emitter.instruction("add x1, x1, x9");                                      // write pointer = buffer + offset
     emitter.instruction("sub x2, x10, x9");                                     // remaining bytes to write
-    emitter.syscall(4);
+    emitter.syscall_value(4);
     emitter.instruction("cmp x0, #0");                                          // did the write make progress?
     emitter.instruction(&format!("b.le {}", write_done));                       // stop on a write error
     emitter.instruction("ldr x9, [sp, #88]");                                   // reload the write offset

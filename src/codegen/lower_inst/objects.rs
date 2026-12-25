@@ -343,6 +343,8 @@ pub(in crate::codegen) mod arm_groups;
 mod dyn_prop_rows;
 mod readonly_guard;
 mod dynamic_new_table;
+mod constructor_by_ref;
+pub(in crate::codegen::lower_inst) use constructor_by_ref::lower_constructor_parameter_is_by_ref;
 pub(in crate::codegen) use dynamic_new_table::emit_too_few_routine as emit_dynamic_new_too_few_routine;
 
 #[allow(unused_imports)]

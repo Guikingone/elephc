@@ -121,7 +121,7 @@ pub(crate) fn lower_ftell(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> 
             ctx.emitter.instruction(&format!("b.ge {}", wrapper_label));        // dispatch synthetic handles to stream_tell
             ctx.emitter.instruction("mov x1, #0");                              // use offset 0 for the ftell lseek probe
             ctx.emitter.instruction("mov x2, #1");                              // use SEEK_CUR for the ftell lseek probe
-            ctx.emitter.syscall(199);
+            ctx.emitter.syscall_value(199);
             ctx.emitter.instruction(&format!("b {}", after_dispatch_label));    // skip wrapper stream_tell after the native probe
             ctx.emitter.label(&wrapper_label);
             abi::emit_call_label(ctx.emitter, "__rt_user_wrapper_ftell");
