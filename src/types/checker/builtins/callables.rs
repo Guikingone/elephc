@@ -2399,7 +2399,12 @@ fn check_call_user_func_callback(
             checker.record_unresolved_callee_argument_aliases(&args[1..]);
             return Ok(PhpType::Mixed);
         }
-        let target = CallableTarget::Function(Name::from(cb_name.clone()));
+        // php's `'Class::method'` names a static method, not a function of that name.
+        let target = match cb_name.rsplit_once("::") {
+            Some(_) => crate::types::param_binding::callable_target_from_name(&cb_name),
+            None => None,
+        }
+        .unwrap_or_else(|| CallableTarget::Function(Name::from(cb_name.clone())));
         let sig = checker.resolve_first_class_callable_sig(&target, span, env)?;
         let ret_ty = checker.check_known_callable_call_by_value(
             &sig,
