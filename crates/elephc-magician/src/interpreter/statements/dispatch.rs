@@ -523,12 +523,15 @@ pub(in crate::interpreter) fn execute_stmt(
             let mut entry_owns = false;
             if let Some(target) = reference_target {
                 entry_owns = super::reference_writeback::written_value_is_owned_by_entry(&target, values)?;
-                write_back_method_ref_target(&target, value, context, values).map_err(|status| {
+                if let Err(status) = write_back_method_ref_target(&target, value, context, values) {
                     if trace {
                         eprintln!("[elephc-eval-trace] phase=store_var_error stage=writeback name={name:?} status={status:?} target={}", target.kind_name());
                     }
-                    status
-                })?;
+                    // The refused write (a typed element's TypeError) stored nothing: the
+                    // evaluated value still has its one owner here.
+                    let _ = eval_release_value(context, values, value);
+                    return Err(status);
+                }
             }
             let wrote_through = scope.reference_target(name).is_some();
             let replaced = if wrote_through {
