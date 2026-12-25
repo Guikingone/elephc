@@ -2525,6 +2525,77 @@ fn no_interpreter_runtime_computed_path_reaches_a_project_data_file() {
     assert!(text(&output.stderr).contains("leak summary: clean"), "{}", text(&output.stderr));
 }
 
+/// A data file the build compiled and the program writes again is read again, as
+/// `SodiumVault::seal()`, `remove()` and a key rotation do (the compiled value would drop the
+/// names written since the build); one that now holds code is a failed `include` (a warning and
+/// `false`) rather than the old value, and fatal under `require`; and `opcache.validate_timestamps=0` keeps the compiled value, as php does.
+#[test]
+fn no_interpreter_built_data_file_is_read_again_once_rewritten() {
+    let dir = make_test_dir("cw_data_rewritten");
+    fs::create_dir_all(dir.join("vault")).unwrap();
+    let seed = || {
+        fs::write(dir.join("vault/list.php"), "<?php\n\nreturn ['A' => null];\n").unwrap();
+        fs::write(dir.join("vault/key.php"), "<?php\n\nreturn \"initial-key\";\n").unwrap();
+        fs::write(dir.join("vault/other.php"), "<?php\n\nreturn str_repeat('o', 2);\n").unwrap();
+    };
+    seed();
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+function load(string $name): mixed { return include __DIR__.'/vault/'.$name.'.php'; }
+function store(string $name, string $value): void { file_put_contents(__DIR__.'/vault/'.$name.'.php', "<?php\n\nreturn $value;\n"); }
+echo json_encode(load('list')), ' ', load('key'), "\n";
+store('list', "['A' => null, 'B' => null]");
+echo json_encode(load('list')), "\n";
+store('list', "['A' => null, 'B' => null, 'C' => null]");
+echo json_encode(load('list')), "\n";
+store('list', "['A' => null, 'C' => null]");
+echo json_encode(load('list')), "\n";
+store('key', '"rotated-key"');
+echo load('key'), "\n";
+// The bytes of `other.php`, a unit: the twin runs it for this path too.
+store('list', "str_repeat('o', 2)");
+echo json_encode(load('list')), "\n";
+if ($argc > 1) {
+    store('list', '[PHP_VERSION]');
+    echo json_encode($argv[1] === 'require' ? require __DIR__.'/vault/list.php' : load('list')), "\n";
+}
+"#,
+    )
+    .unwrap();
+    let expected = "{\"A\":null} initial-key\n{\"A\":null,\"B\":null}\n{\"A\":null,\"B\":null,\"C\":null}\n{\"A\":null,\"C\":null}\nrotated-key\n\"oo\"\n";
+
+    compile_ok(&dir, &["@never-link-interpreter", "--heap-debug"]);
+    let output = run(&dir);
+    assert_eq!(text(&output.stdout), expected);
+    assert!(text(&output.stderr).contains("leak summary: clean"), "{}", text(&output.stderr));
+    seed();
+    assert_eq!(php_stdout(&dir), expected);
+
+    seed();
+    let refused = Command::new(dir.join("main")).arg("code").current_dir(&dir).output().unwrap();
+    assert!(refused.status.success());
+    let stdout = text(&refused.stdout);
+    assert!(stdout.contains("list.php): the file's content was not compiled into this program, rebuild it"), "{stdout}");
+    assert!(stdout.ends_with("false\n"), "{stdout}");
+    seed();
+    let required = Command::new(dir.join("main")).arg("require").current_dir(&dir).output().unwrap();
+    assert!(!required.status.success());
+    assert!(text(&required.stdout).contains("it changed since the build"), "{}", text(&required.stdout));
+    assert!(text(&required.stdout).ends_with("rebuild the program\n"), "{}", text(&required.stdout));
+
+    seed();
+    compile_ok(
+        &dir,
+        &["@never-link-interpreter", "--ini", "opcache.enable_cli=1", "--ini", "opcache.validate_timestamps=0"],
+    );
+    let cached = run(&dir);
+    assert_eq!(
+        text(&cached.stdout),
+        "{\"A\":null} initial-key\n{\"A\":null}\n{\"A\":null}\n{\"A\":null}\ninitial-key\n{\"A\":null}\n"
+    );
+}
+
 /// The order a path the build never saw is answered in: the unit compiled from the same bytes,
 /// else the data reader, and either way the path counts as included for `_once` afterwards.
 /// Compared with php for `_once` after plain forms, a data file read twice, and copies rewritten
@@ -3645,6 +3716,455 @@ function run(string $base, int $run): void {
     // The rewritten literal is read as php reads it; rewritten code (below) is refused.
     let theirs = text(&php.stdout);
     assert_eq!(text(&ours.stdout), theirs, "{}", text(&ours.stderr));
+}
+
+/// A cache entry written again with other scalar values, in another directory, runs the variant of
+/// the compiled file with the values and the location of the file that was included
+/// (Symfony's `cache:clear` dumps its container again with another build id and time).
+/// Anything else changed -- a statement, a key, a condition, an include path, a class name, the
+/// body of a method -- is refused by name.
+#[test]
+fn no_interpreter_include_of_a_dumped_again_file_reads_its_new_values() {
+    let dir = make_test_dir("include_templates");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    let entry = r#"<?php
+if (class_exists('Nothing\\Missing', false)) {
+} elseif (!include __DIR__.'/sub.php') {
+    return;
+}
+return new ArrayObject([
+    'build.id' => 'a1b2',
+    'build.time' => 1700000000,
+    'ratio' => 1.5,
+    'debug' => false,
+    'none' => null,
+    'mode' => \PHP_SAPI === 'cli' ? 'web=0' : 'web=1',
+    'parts' => ['dir' => __DIR__, 'file' => basename(__FILE__), 'negative' => -5],
+]);
+"#;
+    fs::write(dir.join("cache/entry.php"), entry).unwrap();
+    fs::write(dir.join("cache/sub.php"), "<?php\nreturn 'sub';\n").unwrap();
+    fs::write(
+        dir.join("cache/Dumped.php"),
+        "<?php\nfinal class Dumped {\n    public function id(): string { return __DIR__ . 'a1'; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nopcache_compile_file(__DIR__ . '/entry.php');\nopcache_compile_file(__DIR__ . '/sub.php');\nrequire_once __DIR__ . '/Dumped.php';\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function show(string $base, mixed $value): void {
+    // `serialize()` is exact in both, NUL bytes included.
+    echo str_replace($base, 'DIR', serialize($value->getArrayCopy())), "\n";
+}
+function dump(string $base, string $out, array $changes): string {
+    @mkdir($out);
+    copy($base . '/cache/sub.php', $out . '/sub.php');
+    $source = file_get_contents($base . '/cache/entry.php');
+    foreach ($changes as $from => $to) {
+        $source = str_replace($from, $to, $source);
+    }
+    file_put_contents($out . '/entry.php', $source);
+    return $out . '/entry.php';
+}
+function refused(string $base, string $path): void {
+    try {
+        require $path;
+        echo "included\n";
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+}
+function run(string $base, int $run): void {
+    $values = [
+        "'a1b2'" => '"c3\t\0d4"', '1700000000' => '1800000007', '1.5' => '2.5',
+        "'debug' => false" => "'debug' => true", "'none' => null" => "'none' => 'some'",
+        "'web=0'" => "'it\\'s'", '-5' => '-6',
+    ];
+    $first = dump($base, $base . '/fresh' . $run, $values);
+    show($base, require $first);
+    show($base, include $first);
+    var_dump(include_once $first);
+    show($base, require dump($base, $base . '/renamed' . $run, ['1700000000' => '1900000000']));
+    echo "---\n";
+    $i = 0;
+    foreach ([
+        ["return new ArrayObject([" => "echo 'added';\nreturn new ArrayObject(["],
+        ["'build.id'" => "'build.ID'"],
+        ["'Nothing\\\\Missing'" => "'Nothing\\\\Other'"],
+        ["'/sub.php'" => "'/other.php'"],
+        ["new ArrayObject(" => "new ArrayIterator("],
+        ["1700000000" => "time()"],
+        ["1700000000" => " 1700000000"],
+        ["]);\n" => "]);\necho 'after';\n"],
+        ["]);\n" => "]"],
+    ] as $change) {
+        refused($base, dump($base, $base . '/refused' . $run . '_' . $i++, $change));
+    }
+    @mkdir($base . '/method' . $run);
+    $class = str_replace("'a1'", "'b2'", file_get_contents($base . '/cache/Dumped.php'));
+    file_put_contents($base . '/method' . $run . '/Dumped.php', $class);
+    refused($base, $base . '/method' . $run . '/Dumped.php');
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n",
+    )
+    .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("cache/preload.php").display());
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    assert!(!links_interpreter(&dir), "matching a template links no interpreter");
+    let ours = run(&dir);
+    for entry in fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("fresh") || name.starts_with("renamed") || name.starts_with("refused") {
+            fs::remove_dir_all(dir.join(&*name)).unwrap();
+        }
+    }
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .current_dir(&dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    let ours = text(&ours.stdout);
+    let (accepted, refusals) = ours.split_once("---\n").unwrap_or_else(|| panic!("{ours}"));
+    let theirs = text(&php.stdout);
+    assert_eq!(Some(accepted), theirs.split_once("---\n").map(|(before, _)| before));
+    let message = |path: &str| {
+        format!("Cannot include 'DIR/{path}': its content is not one this build compiled; rebuild the application\n")
+    };
+    let expected: String = (0..9)
+        .map(|index| message(&format!("refused1_{index}/entry.php")))
+        .chain([message("method1/Dumped.php")])
+        .collect();
+    assert_eq!(refusals, expected);
+}
+
+/// A declaring file under `[build] include` that the program writes into another directory runs
+/// its compiled class there, and `__DIR__` / `__FILE__` in its methods, closures and parameter
+/// defaults name the file that was included. A class already declared keeps its location, a
+/// file that fixes `__DIR__` in a constant answers its own path only, and a `[build] include`-less
+/// file gets no copy.
+#[test]
+fn no_interpreter_declaring_file_written_elsewhere_reads_its_new_location() {
+    let dir = make_test_dir("include_relocation");
+    fs::create_dir_all(dir.join("cache/prod")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("cache/prod/Factory.php"),
+        r#"<?php
+namespace Gen;
+final class Factory {
+    public function __construct(public string $base = __DIR__) {}
+    public function dir(): string { return __DIR__; }
+    public function file(): \Closure { return function (): string { return __FILE__; }; }
+    public static function up(): string { return \dirname(__DIR__, 2) . '/x'; }
+}
+"#,
+    )
+    .unwrap();
+    // Each fixes `__DIR__` where php evaluates it with the declaration: these keep their constants.
+    for (name, body) in [
+        ("Kept", "public const DIR = __DIR__;"),
+        ("Prop", "public string $dir = __DIR__;"),
+        ("Stat", "public function f(): string { static $d = __DIR__; return $d; }"),
+        ("AnonProp", "public function f(): object { return new class { public string $d = __DIR__; }; }"),
+        ("AnonConst", "public function f(): object { return new class { public const D = __DIR__; }; }"),
+        ("AnonStatic", "public function f(): object { return new class { public static string $d = __DIR__; }; }"),
+        ("Attr", "public function f(): \\Closure { return #[Marked(__DIR__)] static fn (): int => 1; }"),
+    ] {
+        fs::write(
+            dir.join(format!("cache/prod/{name}.php")),
+            format!("<?php\nfinal class {name} {{\n    {body}\n}}\n"),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function copied(string $base, string $name): string {
+    @mkdir($base . '/cache/pro_');
+    copy($base . '/cache/prod/' . $name, $base . '/cache/pro_/' . $name);
+    return $base . '/cache/pro_/' . $name;
+}
+function run(string $base, int $mode): void {
+    if ($mode > 1) {
+        // The class is declared from its own path: the other copy redeclares it, as in php, and
+        // the location stays.
+        require $base . '/cache/prod/Factory.php';
+        register_shutdown_function(function () use ($base) {
+            echo "\n", str_replace($base, 'DIR', (new Gen\Factory())->dir()), "\n";
+        });
+        require copied($base, 'Factory.php');
+        echo "not reached\n";
+    }
+    require copied($base, 'Factory.php');
+    $factory = new Gen\Factory();
+    foreach ([$factory->base, $factory->dir(), $factory->file()(), Gen\Factory::up()] as $value) {
+        echo str_replace($base, 'DIR', $value), "\n";
+    }
+    // Declared now: the guard of a generated loader skips the other copy.
+    class_exists('Gen\\Factory', false) || require $base . '/cache/prod/Factory.php';
+    echo str_replace($base, 'DIR', (new Gen\Factory())->dir()), "\n";
+    foreach (['Kept', 'Prop', 'Stat', 'AnonProp', 'AnonConst', 'AnonStatic', 'Attr'] as $name) {
+        try {
+            require copied($base, $name . '.php');
+            echo "included $name\n";
+        } catch (Error $e) {
+            echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n")
+        .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    assert!(!links_interpreter(&dir), "relocation links no interpreter");
+    let refused: String = ["Kept", "Prop", "Stat", "AnonProp", "AnonConst", "AnonStatic", "Attr"]
+        .iter()
+        .map(|name| {
+            format!(
+                "Cannot include 'DIR/cache/pro_/{name}.php': its content is not one this build \
+                 compiled; rebuild the application\n"
+            )
+        })
+        .collect();
+    assert_eq!(
+        text(&run(&dir).stdout),
+        format!("DIR/cache/pro_\nDIR/cache/pro_\nDIR/cache/pro_/Factory.php\nDIR/x\nDIR/cache/pro_\n{refused}")
+    );
+    fs::remove_dir_all(dir.join("cache/pro_")).unwrap();
+    let redeclared = text(&Command::new(dir.join("main")).arg("again").output().unwrap().stdout);
+    assert!(redeclared.contains("Cannot redeclare class Gen\\Factory"), "{redeclared}");
+    assert!(redeclared.ends_with("\nDIR/cache/prod\n"), "{redeclared}");
+}
+
+/// A variant that throws strands nothing: the values it was handed are the dispatch function's
+/// own locals, so thirty throwing includes leave as many live blocks as one.
+#[test]
+fn no_interpreter_variant_that_throws_releases_the_matched_values() {
+    let dir = make_test_dir("include_templates_throw");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("cache/entry.php"),
+        "<?php\nreturn new Boom(['id' => 'a1', 'dir' => __DIR__]);\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+class Boom {
+    public function __construct(array $values) { throw new RuntimeException($values['id']); }
+}
+function run(string $base, int $times): void {
+    @mkdir($base . '/copy');
+    $path = $base . '/copy/entry.php';
+    file_put_contents($path, str_replace("'a1'", "'b2'", file_get_contents($base . '/cache/entry.php')));
+    $last = '';
+    for ($i = 0; $i < $times; $i++) {
+        try {
+            require $path;
+        } catch (RuntimeException $e) {
+            $last = $e->getMessage();
+        }
+    }
+    echo $times, ' ', $last, "\n";
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc > 1 ? 30 : 1);\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &["--heap-debug"]);
+    let live = |args: &[&str]| {
+        let output = Command::new(dir.join("main")).args(args).output().unwrap();
+        let stderr = text(&output.stderr);
+        let line = stderr.lines().find(|line| line.contains("live_blocks=")).unwrap_or_else(|| panic!("{stderr}"));
+        let count = line.split("live_blocks=").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+        (text(&output.stdout), count)
+    };
+    let (once, live_once) = live(&[]);
+    let (often, live_often) = live(&["many"]);
+    assert_eq!((once.as_str(), often.as_str()), ("1 b2\n", "30 b2\n"));
+    assert_eq!(live_often, live_once, "each thrown include must release what it was handed");
+}
+
+/// The bound location is a value of one request: after a request that ran the copy, the next one
+/// that runs the compiled path names the compiled path again.
+#[test]
+fn no_interpreter_web_request_resets_the_location_of_a_relocated_file() {
+    let dir = make_test_dir("include_relocation_web");
+    fs::create_dir_all(dir.join("cache/prod")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("cache/prod/Factory.php"),
+        "<?php\nfinal class Factory {\n    public function dir(): string { return __DIR__; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function web(string $base): void {
+    if (($_GET['from'] ?? '') === 'copy') {
+        @mkdir($base . '/cache/pro_');
+        copy($base . '/cache/prod/Factory.php', $base . '/cache/pro_/Factory.php');
+        require $base . '/cache/pro_/Factory.php';
+    } else {
+        require $base . '/cache/prod/Factory.php';
+    }
+    echo basename((new Factory())->dir());
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nweb(__DIR__);\n")
+        .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &["--web"]);
+    let address = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        free.local_addr().unwrap().to_string()
+    };
+    let mut server = Command::new(dir.join("main"))
+        .args(["--listen", &address, "--workers", "1"])
+        .spawn()
+        .unwrap();
+    let get = |from: &str| web_get(&address, &format!("/?from={from}"));
+    let seen = [get("copy"), get("compiled"), get("copy"), get("compiled")];
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert_eq!(seen.map(|body| body.contains("pro_")), [true, false, true, false]);
+}
+
+/// Content nothing compiled answers is a failed open to `include`: an `E_WARNING` through the
+/// program's error handler and `false`, so a cache that catches it takes a miss. The file is not
+/// recorded as included, `require` fails as before, and it holds in a web request too.
+#[test]
+fn no_interpreter_include_of_uncompiled_content_warns_and_answers_false() {
+    let dir = make_test_dir("include_refused");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(dir.join("cache/sub.php"), "<?php\nreturn 'sub';\n").unwrap();
+    fs::write(dir.join("cache/list.php"), "<?php\nreturn 'built';\n").unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function attempt(string $path, bool $once): string {
+    set_error_handler(function (int $level, string $message): bool {
+        throw new ErrorException($message, 0, $level);
+    });
+    try {
+        $value = $once ? include_once $path : include $path;
+        return 'value ' . var_export($value, true);
+    } catch (ErrorException $e) {
+        return ($e->getSeverity() === E_WARNING ? 'miss ' : 'other ') . $e->getMessage();
+    } finally {
+        restore_error_handler();
+    }
+}
+function run(string $base): void {
+    foreach (['/out.php', '/cache/list.php'] as $name) {
+        $path = $base . $name;
+        file_put_contents($path, "<?php\nreturn new ArrayObject([time()]);\n");
+        echo str_replace($base, 'DIR', attempt($path, false)), "\n";
+        echo str_replace($base, 'DIR', attempt($path, true)), "\n";
+        echo var_export(@include $path, true), "\n";
+        echo var_export(@include_once $path, true), "\n";
+        file_put_contents($path, "<?php\nreturn 'readable';\n");
+        echo attempt($path, true), "\n";
+        echo var_export(include_once $path, true), "\n";
+    }
+    echo str_replace($base, 'DIR', var_export(include $base . '/cache/sub.php', true)), "\n";
+    file_put_contents($base . '/out.php', "<?php\nreturn time() + 1;\n");
+    $seen = include $base . '/out.php';
+    echo var_export($seen, true), "\n";
+    try {
+        require $base . '/out.php';
+        echo "required\n";
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+    file_put_contents($base . '/cache/list.php', "<?php\nreturn 'built';\n");
+    @unlink($base . '/out.php');
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__);\n")
+        .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    let warning = |path: &str| {
+        format!("include(DIR/{path}): the file's content was not compiled into this program, rebuild it")
+    };
+    let block = |name: &str| {
+        format!(
+            "miss {}\nmiss include_once(DIR/{name}): the file's content was not compiled into this program, rebuild it\n\
+             false\nfalse\nvalue 'readable'\ntrue\n",
+            warning(name)
+        )
+    };
+    let output = run(&dir);
+    let stdout = text(&output.stdout);
+    let stdout = stdout.replace(&dir.canonicalize().unwrap().display().to_string(), "DIR");
+    assert!(stdout.starts_with(&format!("{}{}'sub'\n", block("out.php"), block("cache/list.php"))), "{stdout}");
+    assert!(stdout.contains(&format!("Warning: {} in DIR/vendor/acme/Loader.php on line ", warning("out.php"))), "{stdout}");
+    assert!(stdout.ends_with("false\nCannot include 'DIR/out.php': its content is not one this build compiled; rebuild the application\n"), "{stdout}");
+
+    fs::write(dir.join("cache/list.php"), "<?php\nreturn 'built';\n").unwrap();
+    compile_ok(&dir, &["--web"]);
+    let address = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        free.local_addr().unwrap().to_string()
+    };
+    let mut server = Command::new(dir.join("main"))
+        .args(["--listen", &address, "--workers", "1"])
+        .spawn()
+        .unwrap();
+    let bodies = [web_get(&address, "/"), web_get(&address, "/")];
+    server.kill().unwrap();
+    server.wait().unwrap();
+    for body in bodies {
+        let body = body.replace(&dir.canonicalize().unwrap().display().to_string(), "DIR");
+        assert!(body.starts_with(&format!("{}{}'sub'\n", block("out.php"), block("cache/list.php"))), "{body}");
+    }
+}
+
+/// One `GET` of `query` from the web program at `address`, once it listens: the response body.
+fn web_get(address: &str, query: &str) -> String {
+    use std::io::{Read, Write};
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut stream = loop {
+        match std::net::TcpStream::connect(address) {
+            Ok(stream) => break stream,
+            Err(error) => assert!(std::time::Instant::now() < deadline, "{error}"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    write!(stream, "GET {query} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default()
 }
 
 /// Writes a project whose `Acme\Vault` is named only by a config file a dependency includes by a
@@ -4983,4 +5503,35 @@ echo implode(',', $values), "\n";
     let output = compile(&dir, &[]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(text(&run(&dir).stdout), "1,2,3\nrestored\n");
+}
+
+/// The include table holds what the data files contain, not when they were written: two builds of
+/// the same sources under other modification times emit the same assembly, and a copy made after
+/// the build (the same bytes, a new time) still runs the compiled value.
+#[test]
+fn no_interpreter_data_file_times_do_not_reach_the_binary() {
+    let dir = make_test_dir("cw_data_times");
+    fs::create_dir_all(dir.join("vault")).unwrap();
+    let list = dir.join("vault/list.php");
+    let write_at = |seconds: u64| {
+        fs::write(&list, "<?php\nreturn ['A' => null];\n").unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        fs::File::options().write(true).open(&list).unwrap().set_modified(time).unwrap();
+    };
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nfunction load(string $n): mixed { return include __DIR__.'/vault/'.$n.'.php'; }\necho json_encode(load('list')), \"\\n\";\n",
+    )
+    .unwrap();
+    let assembly = |seconds| {
+        write_at(seconds);
+        compile_ok(&dir, &["@never-link-interpreter", "--emit-asm"]);
+        fs::read_to_string(dir.join("main.s")).unwrap()
+    };
+    let first = assembly(1_000);
+    assert!(first.contains("__rt_data_include_"), "the data file is compared at its include");
+    assert!(first == assembly(2_000), "a modification time reached the assembly");
+    compile_ok(&dir, &["@never-link-interpreter"]);
+    write_at(3_000);
+    assert_eq!(text(&run(&dir).stdout), "{\"A\":null}\n");
 }

@@ -415,6 +415,25 @@ fn write_string(text: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(b"\";");
 }
 
+/// Appends the `serialize()` text of `array(0 => id, 1 => array(values...))`.
+pub(crate) fn write_match(id: u32, values: Vec<Scalar>, out: &mut Vec<u8>) {
+    let mut list = Array::default();
+    for (index, value) in values.into_iter().enumerate() {
+        let value = match value {
+            Scalar::Null => Value::Null,
+            Scalar::Bool(flag) => Value::Bool(flag),
+            Scalar::Int(int) => Value::Int(int),
+            Scalar::Float(float) => Value::Float(float),
+            Scalar::Str(text) => Value::Str(text),
+        };
+        list.set(Key::Int(index as i64), value);
+    }
+    let mut answer = Array::default();
+    answer.set(Key::Int(0), Value::Int(id.into()));
+    answer.set(Key::Int(1), Value::Array(list));
+    write(&Value::Array(answer), out);
+}
+
 /// The serialized value a data file returns, or `None` when the file is anything else.
 pub fn serialize_return(source: &[u8]) -> Option<Vec<u8>> {
     let mut cursor = Cursor { rest: source.strip_prefix(b"<?php")? };

@@ -45,6 +45,14 @@ pub fn substitute_file_constants(stmts: Vec<Stmt>, file_path: &Path) -> Vec<Stmt
     file_pass::substitute_file_constants(stmts, file_path)
 }
 
+/// Replaces every `__FILE__` / `__DIR__` by the expression `replacement` builds for it.
+pub(crate) fn replace_file_constants(
+    stmts: Vec<Stmt>,
+    replacement: &dyn Fn(crate::parser::ast::MagicConstant) -> crate::parser::ast::Expr,
+) -> Vec<Stmt> {
+    file_pass::replace_file_constants(stmts, replacement)
+}
+
 /// Replaces `__FILE__` and `__DIR__` with the given strings. A literal `eval` fragment names
 /// itself `<file>(<line>) : eval()'d code` and keeps the directory of the file that evals it.
 pub fn substitute_literal_file_constants(stmts: Vec<Stmt>, file: String, dir: String) -> Vec<Stmt> {

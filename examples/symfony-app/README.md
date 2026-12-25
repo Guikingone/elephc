@@ -118,6 +118,12 @@ The binary is `public/index`. Run it from the app directory with the same `APP_E
 `APP_DEBUG`. `var/cache/prod` must have been generated in that same directory: the cache holds
 absolute paths, so a cache copied from another checkout does not build a working binary.
 
+Generate `var/cache` with the PHP version the binary targets. elephc takes that version from
+`--php-version`, then from `composer.lock` / `composer.json` (`config.platform.php`),
+`.php-version` and `require.php`; `elephc.toml` has no key for it. A project that pins an older
+version than the `php` that dumped the cache is refused ("this program needs PHP 8.5") unless
+`--php-version` names the one that did, as above.
+
 `php -S -t public` also serves the files of `public/` (the installed assets, for instance). The
 binary does so when the build asks for it, with `--web-static=public` or in `elephc.toml`:
 
@@ -144,8 +150,15 @@ elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" --output-di
 build refuses. The binary prints its own path where php prints
 `bin/console`, as both print the path they were started with.
 
-`cache:clear` does not work yet in the compiled console: the container it writes again is not one
-the build compiled. Clear the cache with php, then rebuild.
+`cache:clear` works in the compiled console as long as what it writes is what the build compiled,
+up to the values of the container (its build id and time) and the directory it is written in.
+After a change of code or configuration the new container holds other code, which the binary
+refuses by file name: clear the cache with php, then rebuild.
+
+A file the binary holds no code for is a failed open to `include`: a warning and `false`. Symfony's
+file-backed cache pools take that as a miss, so an entry that holds objects and was written after
+the build is computed again by each process: correct, but slower, unless the pools already exist at
+build time under `[build] include`.
 
 For a console that answers both `dev` and `prod`, give the build both preloads on the command
 line, the `dev` one first and the `prod` one last. They replace the `opcache.preload` of
