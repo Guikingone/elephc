@@ -1129,6 +1129,7 @@ pub(crate) struct LoweringContext<'m, 'f> {
     speculating: bool,
     /// Whether the no-interpreter `class_exists()` retry rewrite is lowering its own native probe.
     autoload_hook_active: bool,
+    native_fgetcsv_active: bool,
     /// PHP scalar-parameter coercion mode at the current call site.
     pub(crate) php_strict_types: bool,
     /// While set, the next array read lowers without the missing-key warning (the bucket read of
@@ -1442,6 +1443,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             array_conversions: HashMap::default(),
             speculating: false,
             autoload_hook_active: false,
+            native_fgetcsv_active: false,
             php_strict_types: false,
             reference_marker_array_locals: HashSet::default(),
             quiet_array_reads: false,
@@ -2633,6 +2635,16 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     /// Whether a program function of this name is part of the module being lowered.
     pub(crate) fn module_declares_function(&self, name: &str) -> bool {
         self.functions.contains_key(name)
+    }
+
+    /// Returns whether the `fgetcsv()` being lowered must stay the native call.
+    pub(crate) fn native_fgetcsv_active(&self) -> bool {
+        self.native_fgetcsv_active
+    }
+
+    /// Marks the lowering of the blank-record adapter's own `fgetcsv()` operand.
+    pub(crate) fn set_native_fgetcsv_active(&mut self, active: bool) -> bool {
+        std::mem::replace(&mut self.native_fgetcsv_active, active)
     }
 
     /// Whether the no-interpreter `class_exists()` retry rewrite is lowering its own native probe.
