@@ -22,7 +22,7 @@
 use crate::parser::ast::{BinOp, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array, e_binop, e_bool, e_call, e_int, e_not, e_null, e_str, e_ternary, e_var, function,
-    php_semantics_declarations, s_array_push, s_assign, s_expr, s_if, s_return, s_while,
+    php_semantics_declarations, s_array_push, s_assign, s_expr, s_reject_nul_byte, s_if, s_return, s_while,
 };
 
 /// Reserved helper the multi-argument `exec()` call is routed to.
@@ -46,6 +46,11 @@ fn decl_fn_passthru_full() -> Stmt {
         .param("command", TypeExpr::Str)
         .param_by_ref_default("result_code", None, e_null())
         .body(vec![
+            s_reject_nul_byte(
+                "command",
+                "ValueError",
+                "passthru(): Argument #1 ($command) must not contain any null bytes",
+            ),
             s_assign("handle", e_call("popen", vec![e_var("command"), e_str("r")])),
             s_if(
                 e_binop(e_var("handle"), BinOp::StrictEq, e_bool(false)),
@@ -84,6 +89,11 @@ fn decl_fn_exec_full() -> Stmt {
         .param_by_ref_default("result_code", None, e_null())
         .returns(TypeExpr::Str)
         .body(vec![
+            s_reject_nul_byte(
+                "command",
+                "ValueError",
+                "exec(): Argument #1 ($command) must not contain any null bytes",
+            ),
             s_assign("handle", e_call("popen", vec![e_var("command"), e_str("r")])),
             s_if(
                 e_binop(e_var("handle"), BinOp::StrictEq, e_bool(false)),

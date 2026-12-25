@@ -596,8 +596,8 @@ foreach (['headers', 'name', 'code', 'count', 'shared', 'missing', 'Headers'] as
 "#;
 
 /// A `ReflectionProperty` naming a compiled class is built from compile-time metadata: a literal
-/// property directly, a runtime name by matching it against the declared properties. Only a name
-/// the class does not declare reaches the interpreter, which raises php's exception. Every
+/// property directly, a runtime name through the compiled constructor, which also raises php's
+/// exception for a name the class does not declare when the build has no interpreter. Every
 /// Reflection construction used to go through the interpreter once the lowering had reserved an
 /// eval context for it -- `Response::setHeaders()` and `Request::setProperty()` on each request.
 #[test]
@@ -625,6 +625,9 @@ fn reflection_property_of_a_compiled_class_is_built_natively() {
     let interpreted = |body: &str| body.matches("eval_reflection_new_object").count();
     assert_eq!(interpreted(&body("Resp::literal")), 0, "a literal member is metadata");
     let by_name = body("Resp::byName");
-    assert_eq!(interpreted(&by_name), 1, "only the unmatched name may reach the interpreter");
-    assert!(by_name.contains("__rt_str_eq"), "the runtime name is matched natively");
+    assert_eq!(interpreted(&by_name), 0, "no name reaches the interpreter in this build");
+    assert!(
+        by_name.contains("ReflectionProperty____u__u_construct"),
+        "the runtime name is answered by the compiled constructor"
+    );
 }

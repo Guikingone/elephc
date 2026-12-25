@@ -60,6 +60,7 @@ fn native_class_default_error_static_access_preserves_owners_and_visibility() {
         let expected = if operation == 3 { "Cannot access private property Probe::$secret" }
             else { "class initialization" };
         assert_eq!(values.get(message), FakeValue::String(expected.into()));
+        values.release(message).unwrap();
         eval_release_value(&mut context, &mut values, error).unwrap();
         assert_eq!(values.cell_owners.values().sum::<usize>(), 0);
     }

@@ -1980,7 +1980,6 @@ fn decl_class_sessionhandler() -> Stmt {
 fn decl_class_elephcsessionstate() -> Stmt {
     class("__ElephcSessionState")
         .static_prop("handler", t_nullable(t_class("SessionHandlerInterface")), Some(e_null()))
-        .static_prop("shutdown", TypeExpr::Bool, Some(e_bool(true)))
         .static_prop("snapshot", TypeExpr::Str, Some(e_str("")))
         .static_prop("snapshotValid", TypeExpr::Bool, Some(e_bool(false)))
         .static_prop("sendCookie", TypeExpr::Bool, Some(e_bool(false)))
@@ -4361,9 +4360,8 @@ fn decl_fn_session_commit() -> Stmt {
 fn decl_fn_session_register_shutdown() -> Stmt {
     function("session_register_shutdown")
         .returns(TypeExpr::Void)
-        .body(vec![
-            s_static_prop_assign("__ElephcSessionState", "shutdown", e_bool(true)),
-        ])
+        // Nothing to record: the request end closes an active session in any case.
+        .body(vec![])
         .build()
 }
 
@@ -4451,7 +4449,6 @@ fn decl_fn_session_set_save_handler() -> Stmt {
                 e_instance_of(e_var("handler_or_open"), "SessionHandlerInterface"),
                 vec![
                     s_static_prop_assign("__ElephcSessionState", "handler", e_var("handler_or_open")),
-                    s_static_prop_assign("__ElephcSessionState", "shutdown", e_cast(CastType::Bool, e_var("register_or_close"))),
                     s_return(e_bool(true)),
                 ],
                 vec![],
@@ -4474,7 +4471,6 @@ fn decl_fn_session_set_save_handler() -> Stmt {
                 None,
             ),
             s_static_prop_assign("__ElephcSessionState", "handler", e_new("__ElephcCallableSessionHandler", vec![e_var("handler_or_open"), e_var("register_or_close"), e_var("read"), e_var("write"), e_var("destroy"), e_var("gc"), e_var("create_sid"), e_var("validate_id"), e_var("update_timestamp")])),
-            s_static_prop_assign("__ElephcSessionState", "shutdown", e_bool(true)),
             s_return(e_bool(true)),
         ])
         .build()
@@ -5941,11 +5937,6 @@ fn decl_stmt_bootstrap_39() -> Stmt {
     s_static_prop_assign("__ElephcSessionState", "handler", e_null())
 }
 
-/// `bootstrap 40` — transcribed from the PHP form.
-fn decl_stmt_bootstrap_40() -> Stmt {
-    s_static_prop_assign("__ElephcSessionState", "shutdown", e_bool(true))
-}
-
 /// `bootstrap 41` — transcribed from the PHP form.
 fn decl_stmt_bootstrap_41() -> Stmt {
     s_static_prop_assign("__ElephcSessionState", "snapshot", e_str(""))
@@ -6312,7 +6303,6 @@ pub(crate) fn web_declarations_with_environment(
             decl_fn_elephc_ini_all_plain(),
             decl_fn_ini_get_all(),
             decl_stmt_bootstrap_39(),
-            decl_stmt_bootstrap_40(),
             decl_stmt_bootstrap_41(),
             decl_stmt_bootstrap_42(),
             decl_stmt_bootstrap_43(),

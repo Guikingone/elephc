@@ -882,7 +882,7 @@ pub fn inject_if_used(
         sources.push(CALLBACK_SORT_MIXED_SRC);
     }
     let needs_csv_long_forms = usage.references(crate::csv_prelude::FPUTCSV_FULL_NAME)
-        || usage.references(crate::csv_prelude::FGETCSV_FULL_NAME);
+        || usage.references(crate::csv_prelude::FGETCSV_BLANK_NAME);
     // Natural-order comparison is BUILT rather than parsed, so it never joins `sources`.
     // `natsort()`/`natcasesort()` over a gradual array compare through them too.
     let needs_natural_order = usage.references("strnatcmp")

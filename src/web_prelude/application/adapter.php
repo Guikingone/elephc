@@ -159,8 +159,7 @@ namespace {
             elephc_web_handle_uncaught_exception();
         } finally {
             try {
-                if (elephc_web_session_get_status() === PHP_SESSION_ACTIVE
-                    && \__ElephcSessionState::$shutdown) {
+                if (elephc_web_session_get_status() === PHP_SESSION_ACTIVE) {
                     session_write_close();
                 }
             } catch (\Throwable) {
