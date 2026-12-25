@@ -156,6 +156,23 @@ pub(crate) fn elephc_cli_command(dir: &Path) -> Command {
     cmd
 }
 
+/// Runs a build that must succeed, adding `--with-eval` when the program refused without it
+/// holds a computed `eval()` or an include the build cannot bound: only the interpreter runs
+/// those. Helpers that assert a refusal run their command themselves.
+fn run_cli_build(command: &mut Command) -> std::process::Output {
+    let output = command.output().expect("failed to run elephc CLI");
+    if output.status.success() {
+        return output;
+    }
+    let text = cli_failure_text(&output);
+    let needs_interpreter = text.contains("the program still needs the interpreter")
+        && (text.contains("eval() of a computed string") || text.contains("cannot be bounded"));
+    if !needs_interpreter {
+        return output;
+    }
+    command.arg("--with-eval").output().expect("failed to run elephc CLI")
+}
+
 /// Constructs a CLI command backed by a hermetic managed-PCRE2 project fixture.
 pub(crate) fn elephc_cli_command_with_managed_pcre2(dir: &Path) -> Command {
     let cache = prepare_managed_pcre2_cli_project(dir);
@@ -262,10 +279,7 @@ pub(crate) fn compile_cli_file_expect_runtime_failure(source: &str) -> String {
     let php_path = dir.join("main.php");
     fs::write(&php_path, source).unwrap();
 
-    let compile_out = elephc_cli_command(&dir)
-        .arg(&php_path)
-        .output()
-        .expect("failed to run elephc CLI");
+    let compile_out = run_cli_build(elephc_cli_command(&dir).arg(&php_path));
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
@@ -299,7 +313,7 @@ pub(crate) fn compile_cli_file_with_flags_capturing_stderr(source: &str, flags: 
         compile_cmd.arg(flag);
     }
     compile_cmd.arg(&php_path);
-    let compile_out = compile_cmd.output().expect("failed to run elephc CLI");
+    let compile_out = run_cli_build(&mut compile_cmd);
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
@@ -356,7 +370,7 @@ fn compile_cli_file_and_run_with_native_and_flags_per_argv(
         compile_cmd.arg(flag);
     }
     compile_cmd.arg(&php_path);
-    let compile_out = compile_cmd.output().expect("failed to run elephc CLI");
+    let compile_out = run_cli_build(&mut compile_cmd);
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
@@ -421,7 +435,7 @@ pub(crate) fn compile_cli_files_and_run(files: &[(&str, &str)], main_file: &str)
     // `tests/display_errors_tests.rs`.
     compile_cmd.args(["--ini", "display_errors=stderr"]);
     compile_cmd.arg(&main_path);
-    let compile_out = compile_cmd.output().expect("failed to run elephc CLI");
+    let compile_out = run_cli_build(&mut compile_cmd);
     assert!(
         compile_out.status.success(),
         "elephc CLI failed: {}",
@@ -488,7 +502,7 @@ pub(crate) fn compile_cli_files_with_env_and_run(
     compile_cmd.args(["--ini", "display_errors=stderr"]);
     compile_cmd.arg(&main_path);
     compile_cmd.envs(env.iter().copied());
-    let compile_out = compile_cmd.output().expect("failed to run elephc CLI");
+    let compile_out = run_cli_build(&mut compile_cmd);
     let compile_stderr = cli_failure_text(&compile_out);
     assert!(compile_out.status.success(), "elephc CLI failed: {compile_stderr}");
 

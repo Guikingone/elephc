@@ -240,22 +240,13 @@ echo inside(), "\n";
 /// proven constant: such an `eval($var)` is not inlined and, without the interpreter, refuses.
 #[test]
 fn test_eval_of_a_reassigned_local_still_needs_the_interpreter() {
-    let refused = std::panic::catch_unwind(|| {
-        compile_and_run(
-            r#"<?php
+    assert_needs_eval_opt_in(
+        r#"<?php
 $code = 'echo 1;';
 if ($argc > 5) { $code = 'echo 2;'; }
 eval($code);
 "#,
-        )
-    });
-    let payload = refused.expect_err("an eval of a reassigned local must not compile without the interpreter");
-    let err = payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
-        .unwrap_or_default();
-    assert!(err.contains("interpreter"), "{err}");
+    );
 }
 
 /// A literal `eval()` standing inside a larger expression compiles ahead of time, and runs where
@@ -584,14 +575,8 @@ fn test_eval_of_a_local_with_another_binding_or_use_is_not_inlined() {
     ];
     for (shape, extra) in shapes {
         let source = format!("<?php\n$code = 'echo 1;';\n{extra}\neval($code);\n");
-        let refused = std::panic::catch_unwind(|| compile_and_run(&source));
-        let payload = refused.expect_err(&format!("{shape}: must not compile without the interpreter"));
-        let err = payload
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
-            .unwrap_or_default();
-        assert!(err.contains("interpreter"), "{shape}: {err}");
+        println!("shape: {shape}");
+        assert_needs_eval_opt_in(&source);
     }
 }
 
