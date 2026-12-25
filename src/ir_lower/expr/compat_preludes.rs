@@ -290,20 +290,20 @@ pub(super) fn lower_backend_gap_builtin_shape(
             expr,
         ));
     }
-    // `array_fill_keys()` over keys known only at run time goes to `crate::array_fill_keys_prelude`:
-    // the native lowering reads int or string keys. The helper's own body never calls it.
+    // `array_fill_keys()` over keys that are not statically strings goes to
+    // `crate::array_fill_keys_prelude`: the native lowering reads string keys only. The helper's
+    // own body never calls it.
     if builtin == "array_fill_keys"
         && args.len() == 2
         && !args.iter().any(is_spread_arg)
         && !args.iter().any(|arg| matches!(arg.kind, ExprKind::NamedArg { .. }))
         && match materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr() {
-            PhpType::Array(element) => {
-                matches!(element.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
-            }
-            PhpType::AssocArray { value, .. } => {
-                matches!(value.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
-            }
-            PhpType::Mixed | PhpType::Union(_) => true,
+            PhpType::Array(element) => !matches!(
+                element.codegen_repr(),
+                PhpType::Str | PhpType::Void | PhpType::Never
+            ),
+            // The native lowering walks a list; an associative `$keys` goes to the helper.
+            PhpType::AssocArray { .. } | PhpType::Mixed | PhpType::Union(_) => true,
             _ => false,
         }
     {
@@ -1217,21 +1217,17 @@ pub(super) fn lower_backend_gap_builtin_shape(
         ));
     }
     // `fputcsv()` with a field list the native writer cannot render -- anything but an array of
-    // strings: ints, floats, bools and null fields, or a gradual array -- takes the same prelude
-    // as the long forms, which converts each field as php does.
+    // strings: ints, floats, bools and null fields, or a gradual array -- takes a prelude that
+    // converts each field as php does.
     if builtin == "fputcsv"
-        && (2..=4).contains(&args.len())
+        && (2..=6).contains(&args.len())
         && !crate::types::call_args::has_named_args(args)
         && !args.iter().any(is_spread_arg)
         && !matches!(
             materialized_expr_type_for_merge(ctx, &args[1]).codegen_repr(),
             PhpType::Array(element) if element.codegen_repr() == PhpType::Str
         )
-        && !ctx
-            .builder
-            .function()
-            .name
-            .eq_ignore_ascii_case(crate::csv_prelude::FPUTCSV_FULL_NAME)
+        && !keeps_native_csv(&ctx.builder.function().name)
     {
         return Some(lower_function_call(
             ctx,
@@ -1239,6 +1235,42 @@ pub(super) fn lower_backend_gap_builtin_shape(
             args,
             expr,
         ));
+    }
+    // The `$enclosure` / `$escape` forms of `fgetcsv()` answer a blank record through an adapter
+    // that receives the native call's result, so that call keeps its own line and frame.
+    if builtin == "fgetcsv"
+        && (4..=5).contains(&args.len())
+        && matches!(args[0].kind, ExprKind::Variable(_))
+        && !crate::types::call_args::has_named_args(args)
+        && !args.iter().any(is_spread_arg)
+        && !ctx.native_fgetcsv_active()
+        && !keeps_native_csv(&ctx.builder.function().name)
+    {
+        // Synthesized calls take a dummy span: the checker's result types are keyed by span, so
+        // reusing the `fgetcsv()` one would type them as its row. `ftell()` is skipped for a
+        // non-stream, which leaves the error to the native `fgetcsv()`.
+        let call = |name: &str, args: Vec<Expr>, span: crate::span::Span| {
+            let name = crate::names::Name::unqualified(name);
+            Expr::new(ExprKind::FunctionCall { name, args }, span)
+        };
+        let dummy = crate::span::Span::dummy();
+        let start = Expr::new(
+            ExprKind::Ternary {
+                condition: Box::new(call("is_resource", vec![args[0].clone()], dummy)),
+                then_expr: Box::new(call("ftell", vec![args[0].clone()], dummy)),
+                else_expr: Box::new(Expr::new(ExprKind::BoolLiteral(false), dummy)),
+            },
+            dummy,
+        );
+        let adapted = call(
+            crate::csv_prelude::FGETCSV_BLANK_NAME,
+            vec![start, call("fgetcsv", args.to_vec(), expr.span), args[0].clone()],
+            dummy,
+        );
+        let previous = ctx.set_native_fgetcsv_active(true);
+        let value = lower_expr(ctx, &adapted);
+        ctx.set_native_fgetcsv_active(previous);
+        return Some(value);
     }
     // `stream_select()` goes to `crate::stream_select_prelude`; the helper's own call of the native
     // select (over flattened descriptor lists) must stay native or it would recurse forever.
@@ -1382,6 +1414,16 @@ pub(super) fn lower_backend_gap_builtin_shape(
     ))
 }
 
+/// Whether the CSV calls of one function stay native: the CSV adapters themselves, and
+/// `SplFileObject`'s own methods, whose errors name the method and which no prelude scan sees.
+fn keeps_native_csv(function: &str) -> bool {
+    function.eq_ignore_ascii_case(crate::csv_prelude::FPUTCSV_FULL_NAME)
+        || function
+            .split_once("::")
+            .is_some_and(|(class, _)| class.eq_ignore_ascii_case("SplFileObject")
+                || class.eq_ignore_ascii_case("SplTempFileObject"))
+}
+
 /// The prelude helper a direct call of `builtin` with `argc` arguments is routed to by arity.
 fn backend_gap_arity_helper(builtin: &str, argc: usize) -> Option<&'static str> {
     Some(match (builtin, argc) {
@@ -1389,8 +1431,6 @@ fn backend_gap_arity_helper(builtin: &str, argc: usize) -> Option<&'static str> 
         ("str_ireplace", 4) => crate::array_string_builtin_prelude::STR_IREPLACE_COUNT_NAME,
         ("exec", 1..=3) => crate::exec_prelude::EXEC_FULL_NAME,
         ("passthru", 2) => crate::exec_prelude::PASSTHRU_FULL_NAME,
-        ("fputcsv", 5..=6) => crate::csv_prelude::FPUTCSV_FULL_NAME,
-        ("fgetcsv", 4..=5) => crate::csv_prelude::FGETCSV_FULL_NAME,
         ("cli_set_process_title" | "setproctitle", 1) => {
             crate::backend_gap_prelude::CLI_SET_PROCESS_TITLE_NAME
         }

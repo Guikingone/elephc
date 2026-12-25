@@ -100,10 +100,10 @@ echo $b - $a, "|", $c - $b, "|", $d - $c, "|", live() - $d, "\n";
     );
     assert_eq!(
         out,
-        "array_udiff_assoc(): Argument #3 must be a valid callback\n\
-         array_udiff_uassoc(): Argument #3 must be a valid callback\n\
-         array_udiff_uassoc(): Argument #4 must be a valid callback\n\
-         array_udiff_uassoc(): Argument #3 must be a valid callback\n\
+        "array_udiff_assoc(): Argument #3 must be a valid callback, no array or string given\n\
+         array_udiff_uassoc(): Argument #3 must be a valid callback, no array or string given\n\
+         array_udiff_uassoc(): Argument #4 must be a valid callback, no array or string given\n\
+         array_udiff_uassoc(): Argument #3 must be a valid callback, no array or string given\n\
          {\"a\":1}\n\
          0|0|0|0\n"
     );
@@ -130,4 +130,29 @@ echo "uintersect ", json_encode($intersect($a, $b, $ci, $cmp)), "\n";
     );
     // `php -n` 8.5.10 prints exactly this.
     assert_eq!(out, "udiff []\nuintersect {\"a\":\"green\",\"b\":\"brown\"}\n");
+}
+
+/// A callable string naming a comparator set operation (with a tail of further arrays) or `json_validate` works as in php.
+#[test]
+fn test_set_operations_and_json_validate_named_by_a_runtime_string() {
+    let out = compile_and_run(
+        r#"<?php
+$a = ["x" => 1, "y" => 2, "z" => 3]; $b = ["x" => 1, "w" => 3]; $c = ["z" => 3, "q" => 9];
+$vc = fn($p, $q) => $p <=> $q; $kc = fn($p, $q) => strcmp((string) $p, (string) $q);
+$pick = $argc > 100 ? "x" : "";
+foreach (["array_diff_uassoc", "array_diff_ukey", "array_intersect_uassoc", "array_intersect_ukey", "array_udiff_assoc", "array_uintersect_assoc"] as $n) {
+    $f = $n . $pick; $cb = str_contains($n, "udiff") || str_contains($n, "uintersect") ? $vc : $kc;
+    echo $n, " ", json_encode($f($a, $b, $cb)), json_encode($f($a, $b, $c, $cb)), json_encode(call_user_func_array($f, [$a, $b, $cb])), "\n";
+}
+foreach (["array_udiff_uassoc", "array_uintersect_uassoc"] as $n) {
+    $f = $n . $pick;
+    echo $n, " ", json_encode($f($a, $b, $vc, $kc)), json_encode($f($a, $b, $c, $vc, $kc)), json_encode(call_user_func($f, $a, $b, $vc, $kc)), "\n";
+}
+$g = "array_diff_ukey" . $pick;
+$j = "json_validate" . $pick;
+$d = $argc > 100 ? "1" : 5;
+var_dump($j('[[1]]'), $j('[[1]]', $d), $j('[[1]]', 1), call_user_func_array($j, ['{"a":1}', $d, 0]));
+"#,
+    );
+    assert_eq!(out, "array_diff_uassoc {\"y\":2,\"z\":3}{\"y\":2}{\"y\":2,\"z\":3}\narray_diff_ukey {\"y\":2,\"z\":3}{\"y\":2}{\"y\":2,\"z\":3}\narray_intersect_uassoc {\"x\":1}[]{\"x\":1}\narray_intersect_ukey {\"x\":1}[]{\"x\":1}\narray_udiff_assoc {\"y\":2,\"z\":3}{\"y\":2}{\"y\":2,\"z\":3}\narray_uintersect_assoc {\"x\":1}[]{\"x\":1}\narray_udiff_uassoc {\"y\":2,\"z\":3}{\"y\":2}{\"y\":2,\"z\":3}\narray_uintersect_uassoc {\"x\":1}[]{\"x\":1}\nbool(true)\nbool(true)\nbool(false)\nbool(true)\n");
 }

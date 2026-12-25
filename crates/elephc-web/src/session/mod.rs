@@ -24,6 +24,14 @@ mod state;
 pub(crate) mod upload_progress;
 mod wire_format;
 
+/// Closes and unlocks a session file the request left open, writing nothing. The request's own
+/// end writes and closes the session; this keeps a path that missed it from holding the lock in
+/// a worker that waits for its next request.
+pub(crate) fn release_leftover_lock() {
+    // SAFETY: a worker runs one request at a time, and its handler has returned.
+    unsafe { file_io::release_lock() }
+}
+
 // Session state getters/setters + per-request reset (owns SESSION_NAME,
 // SESSION_ID, SESSION_STATUS, SESSION_SAVE_PATH, cache limiter/expire, all six
 // cookie parameters, the v3 strict-mode/serialize-handler/GC/SID config, and the

@@ -35,7 +35,25 @@ pub(super) fn emit_object_storage(emitter: &mut Emitter) {
     crate::codegen_support::abi::emit_load_symbol_to_reg(emitter, "r10", "_stdclass_class_id", 0);
     emitter.instruction("cmp QWORD PTR [rdi], r10");                            // is the receiver a stdClass instance?
     emitter.instruction("jne __rt_obj_store_prop_declared");                    // declared-layout classes keep the slot matcher
+    emitter.instruction("cmp rdx, -1");                                         // does the wire spell this property as an integer key?
+    emitter.instruction("je __rt_obj_store_prop_int_key");                      // property names are strings, whatever the wire used
     emitter.instruction("jmp __rt_stdclass_set");                               // tail-call the hash-backed property store
+    emitter.label("__rt_obj_store_prop_int_key");
+    emitter.instruction("push rbp");                                            // save the caller frame pointer
+    emitter.instruction("mov rbp, rsp");                                        // establish the conversion frame
+    emitter.instruction("sub rsp, 48");                                         // object, value box and 21-byte digit window
+    emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // save the receiver
+    emitter.instruction("mov QWORD PTR [rbp - 16], rcx");                       // save the value box
+    emitter.instruction("mov rdi, rsi");                                        // integer key to format
+    emitter.instruction("lea rsi, [rbp - 48]");                                 // digit window on the stack
+    emitter.instruction("call __rt_itoa_into");                                 // rax = digits, rdx = length
+    emitter.instruction("mov rsi, rax");                                        // property name bytes (the hash copies the key)
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the receiver
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 16]");                       // reload the value box
+    emitter.instruction("call __rt_stdclass_set");                              // store under the string name
+    emitter.instruction("mov rsp, rbp");                                        // release the frame
+    emitter.instruction("pop rbp");                                             // restore the caller frame pointer
+    emitter.instruction("ret");                                                 // return to the decoder
     emitter.label("__rt_obj_store_prop_declared");
     emitter.instruction("push rbp");                                            // save the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the store frame

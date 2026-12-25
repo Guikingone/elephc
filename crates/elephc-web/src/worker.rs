@@ -778,6 +778,7 @@ fn run_handler(handler: extern "C" fn()) -> Vec<u8> {
     if secs > 0 {
         crate::worker_ready::clear_deadline();
     }
+    crate::session::release_leftover_lock();
     // Every way out of the handler (normal end, `exit`, an uncaught exception) lands
     // here, so the request's spooled upload files are removed exactly once.
     request_state::release_uploads();

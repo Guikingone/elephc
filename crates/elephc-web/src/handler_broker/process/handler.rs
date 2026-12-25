@@ -125,6 +125,7 @@ pub(super) unsafe fn execute_handler_request(handler: extern "C" fn(), mut strea
     if seconds > 0 {
         libc::alarm(0);
     }
+    crate::session::release_leftover_lock();
     // The request's spooled upload files end with the handler, whichever way PHP left it.
     request_state::release_uploads();
     // A pool child serves many requests: undo this one's putenv()s, as php does.

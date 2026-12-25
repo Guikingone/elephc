@@ -3206,7 +3206,7 @@ echo $p["a.txt"]->getContent();
         path.display()
     );
 
-    // php prints the uncaught report on stdout; the default harness keeps it on stderr.
+    // php prints the uncaught report on stdout, so capture it as php would show it.
     let strict = compile_and_run_capture_php_stdout(&source);
     let relaxed = compile_and_run_capture_with_env(
         &source,
@@ -3215,7 +3215,7 @@ echo $p["a.txt"]->getContent();
     std::fs::remove_file(&path).ok();
 
     assert!(
-        !strict.success && strict.stderr.contains("UnexpectedValueException"),
+        !strict.success && strict.stdout.contains("Uncaught UnexpectedValueException"),
         "default policy must reject the unsigned archive: status={:?} stdout={:?} stderr={:?}",
         strict.status,
         strict.stdout,

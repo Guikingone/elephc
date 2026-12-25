@@ -1169,17 +1169,8 @@ fn visit_identifiers<'a>(line: &'a str, mut visit: impl FnMut(&'a str)) {
     let mut index = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        if byte == b'"' {
-            index += 1;
-            let mut escaped = false;
-            while index < bytes.len() {
-                let byte = bytes[index];
-                index += 1;
-                if byte == b'\n' || (!escaped && byte == b'"') {
-                    break;
-                }
-                escaped = !escaped && byte == b'\\';
-            }
+        if let Some(end) = skip_non_code(bytes, index) {
+            index = end;
         } else if is_identifier_start(byte) {
             let start = index;
             while index < bytes.len() && is_identifier_byte(bytes[index]) {
@@ -1190,6 +1181,48 @@ fn visit_identifiers<'a>(line: &'a str, mut visit: impl FnMut(&'a str)) {
             index += 1;
         }
     }
+}
+
+/// Returns the index just past the text starting at `index` when it is not code: a string
+/// literal, or a comment (`;`, `//`, `# `) running to the end of the line.
+///
+/// Every token scan of a listing asks this, so that a path, a UUID or a hash in `.ascii "...3b..."`
+/// is never read as a reference. Reading one as `3b` made a hard interval from the last `3:` to
+/// the data section, 109 M lines of the Symfony demo in which no slice could be cut: one object of
+/// 391 MB of code, which the linker cannot lay out.
+fn skip_non_code(bytes: &[u8], index: usize) -> Option<usize> {
+    match bytes[index] {
+        b'"' => {
+            let mut at = index + 1;
+            while at < bytes.len() {
+                match bytes[at] {
+                    b'\\' => at += 2,
+                    b'"' | b'\n' => return Some(at + 1),
+                    _ => at += 1,
+                }
+            }
+            Some(bytes.len())
+        }
+        b';' => Some(bytes.len()),
+        b'/' if bytes.get(index + 1) == Some(&b'/') => Some(bytes.len()),
+        // `#1` is an AArch64 immediate; `# text` is the x86_64 comment.
+        b'#' if bytes.get(index + 1) == Some(&b' ') => Some(bytes.len()),
+        _ => None,
+    }
+}
+
+/// Returns the line up to its comment, strings included.
+fn code_part(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match skip_non_code(bytes, index) {
+            Some(end) if bytes[index] == b'"' => index = end,
+            Some(_) => return line[..index].trim_ascii_end(),
+            None => index += 1,
+        }
+    }
+    line
 }
 
 /// Returns whether a byte may begin an identifier token.
@@ -1220,6 +1253,7 @@ fn conditional_branch_target(line: &str) -> Option<&str> {
     if !conditional {
         return None;
     }
+    let operands = code_part(operands);
     let target = operands.rsplit(',').next()?.trim();
     is_label_name(target).then_some(target)
 }
@@ -1246,6 +1280,10 @@ fn numeric_references(line: &str) -> Vec<(&str, u8)> {
     let mut out = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
+        if let Some(end) = skip_non_code(bytes, index) {
+            index = end;
+            continue;
+        }
         if !bytes[index].is_ascii_digit() || (index > 0 && is_identifier_byte(bytes[index - 1])) {
             index += 1;
             continue;
@@ -1512,34 +1550,93 @@ fn stable_stride(candidates: usize, jobs: usize) -> u64 {
     stride.max(1)
 }
 
-/// Picks up to `jobs - 1` cut lines, each as close as the legal boundaries allow
-/// to an equal split of the body's bytes.
+/// Picks up to `jobs - 1` cut lines, each as close as the legal boundaries allow to an equal
+/// split of the bytes still uncut, then cuts again any slice above the size limit.
 fn choose_cuts(analysis: &Analysis<'_>, jobs: usize) -> Vec<usize> {
+    choose_cuts_capped(analysis, jobs, super::MAX_SLICE_SOURCE_BYTES)
+}
+
+/// [`choose_cuts`] with an explicit largest slice, in source bytes.
+///
+/// The ideal offset of each cut is recomputed from the previous one: with fixed ideals, one long
+/// stretch without a legal cut swallowed the ideals of every slice it covered, which then came out
+/// empty while the slice behind the stretch got all the rest.
+fn choose_cuts_capped(analysis: &Analysis<'_>, jobs: usize, cap: usize) -> Vec<usize> {
     let total = analysis.total();
     if total == 0 || analysis.candidates.is_empty() {
         return Vec::new();
     }
+    let candidates = &analysis.candidates;
+    // Index of the candidate in `range` nearest `ideal`; offsets ascend with the index.
+    let nearest = |range: std::ops::Range<usize>, ideal: usize| -> Option<usize> {
+        let slice = &candidates[range.clone()];
+        let at = slice.partition_point(|&line| analysis.offset(line) < ideal);
+        [at.checked_sub(1), (at < slice.len()).then_some(at)]
+            .into_iter()
+            .flatten()
+            .min_by_key(|&i| analysis.offset(slice[i]).abs_diff(ideal))
+            .map(|i| range.start + i)
+    };
     let mut cuts: Vec<usize> = Vec::new();
+    let mut next = 0usize;
+    let mut start = 0usize;
     for part in 1..jobs {
-        let ideal = total * part / jobs;
-        let mut best: Option<usize> = None;
-        for &candidate in &analysis.candidates {
-            if cuts.last().is_some_and(|&last| candidate <= last) {
+        let ideal = start + (total - start) / (jobs - part + 1);
+        let Some(best) = nearest(next..candidates.len(), ideal) else {
+            break;
+        };
+        cuts.push(candidates[best]);
+        start = analysis.offset(candidates[best]);
+        next = best + 1;
+    }
+    let mut part = 0usize;
+    while part <= cuts.len() {
+        let low_line = part.checked_sub(1).map(|previous| cuts[previous]);
+        let low = low_line.map_or(0, |line| analysis.offset(line));
+        let high_line = cuts.get(part).copied();
+        let high = high_line.map_or(total, |line| analysis.offset(line));
+        if high.saturating_sub(low) > cap {
+            let from = low_line.map_or(0, |low| candidates.partition_point(|&line| line <= low));
+            let to = high_line.map_or(candidates.len(), |high| {
+                candidates.partition_point(|&line| line < high)
+            });
+            if let Some(middle) = nearest(from..to, low + (high - low) / 2) {
+                cuts.insert(part, candidates[middle]);
                 continue;
             }
-            let distance = analysis.offset(candidate).abs_diff(ideal);
-            let keep = best.is_some_and(|current| {
-                analysis.offset(current).abs_diff(ideal) <= distance
-            });
-            if !keep {
-                best = Some(candidate);
-            }
         }
-        if let Some(candidate) = best {
-            cuts.push(candidate);
-        }
+        part += 1;
     }
     cuts
+}
+
+/// Returns the largest function of a slice body whose instructions alone exceed `limit` bytes:
+/// its label and code size. No cut can make such a function reachable by the linker's branches.
+pub(super) fn oversize_function(body: &str, limit: usize) -> Option<(&str, usize)> {
+    let mut name = "";
+    let mut bytes = 0usize;
+    let mut largest: Option<(&str, usize)> = None;
+    for line in body.lines() {
+        if line.starts_with(' ') || line.starts_with('\t') {
+            let text = line.trim_start();
+            if !text.is_empty() && !text.starts_with(['.', ';', '/', '#']) && !text.ends_with(':') {
+                bytes += 4;
+                if bytes > limit && largest.is_none_or(|(_, size)| bytes > size) {
+                    largest = Some((name, bytes));
+                }
+            }
+        } else if let Some(label) = line.trim_end().strip_suffix(':') {
+            let inner = label.starts_with('L')
+                || label.bytes().all(|byte| byte.is_ascii_digit())
+                || label.ends_with("_epilogue")
+                || label.contains("__bt_");
+            if !inner {
+                name = label;
+                bytes = 0;
+            }
+        }
+    }
+    largest
 }
 
 /// Returns the section directive in effect at `line`.
@@ -1565,19 +1662,9 @@ fn push_compacted(
     let mut index = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        if byte == b'"' {
-            let start = index;
-            index += 1;
-            let mut escaped = false;
-            while index < bytes.len() {
-                let byte = bytes[index];
-                index += 1;
-                if byte == b'\n' || (!escaped && byte == b'"') {
-                    break;
-                }
-                escaped = !escaped && byte == b'\\';
-            }
-            out.push_str(&line[start..index]);
+        if let Some(end) = skip_non_code(bytes, index) {
+            out.push_str(&line[index..end]);
+            index = end;
         } else if is_identifier_start(byte) {
             let start = index;
             while index < bytes.len() && is_identifier_byte(bytes[index]) {
@@ -1596,7 +1683,10 @@ fn push_compacted(
             }
         } else {
             let start = index;
-            while index < bytes.len() && bytes[index] != b'"' && !is_identifier_start(bytes[index]) {
+            while index < bytes.len()
+                && skip_non_code(bytes, index).is_none()
+                && !is_identifier_start(bytes[index])
+            {
                 index += 1;
             }
             out.push_str(&line[start..index]);
@@ -1619,19 +1709,9 @@ fn push_renamed(
     let mut index = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        if byte == b'"' {
-            let start = index;
-            index += 1;
-            let mut escaped = false;
-            while index < bytes.len() {
-                let byte = bytes[index];
-                index += 1;
-                if byte == b'\n' || (!escaped && byte == b'"') {
-                    break;
-                }
-                escaped = !escaped && byte == b'\\';
-            }
-            out.push_str(&line[start..index]);
+        if let Some(end) = skip_non_code(bytes, index) {
+            out.push_str(&line[index..end]);
+            index = end;
         } else if is_identifier_start(byte) {
             let start = index;
             while index < bytes.len() && is_identifier_byte(bytes[index]) {
@@ -1646,7 +1726,10 @@ fn push_renamed(
             }
         } else {
             let start = index;
-            while index < bytes.len() && bytes[index] != b'"' && !is_identifier_start(bytes[index]) {
+            while index < bytes.len()
+                && skip_non_code(bytes, index).is_none()
+                && !is_identifier_start(bytes[index])
+            {
                 index += 1;
             }
             out.push_str(&line[start..index]);
@@ -1916,6 +1999,84 @@ mod tests {
             eprintln!("plan {:.2}s, render {:.2}s, {} slices, {} bytes", planned.as_secs_f64(),
                 (started.elapsed() - planned).as_secs_f64(), plan.slices(), bytes);
         }
+    }
+
+    /// Strings and comments are not code, for every scan of a line.
+    #[test]
+    fn strings_and_comments_hold_no_reference() {
+        let data = "    .ascii \"/a/3b/4f\\\" 5b Ltmp1: _fn_x ; 6f // 7f # 8b\"";
+        assert!(numeric_references(data).is_empty());
+        for line in ["    mov x0, x1    ; see 3b", "    mov x0, x1 // 3b", "    mov rax, rcx # 3b"] {
+            assert!(numeric_references(line).is_empty(), "{line}");
+        }
+        assert_eq!(numeric_references("    b.ne 1f"), vec![("1", b'f')]);
+        assert_eq!(numeric_references("    .ascii \"#\"\n    mov x0, #1"), vec![]);
+        assert_eq!(conditional_branch_target("cbz x0, Lout   ; 3b"), Some("Lout"));
+        let mut tokens = Vec::new();
+        visit_identifiers(data, |token| tokens.push(token));
+        assert_eq!(tokens, vec![".ascii"]);
+        let mut promoted: FastMap<&str, String> = FastMap::default();
+        promoted.insert("Ltmp1", "Lrenamed".to_string());
+        let mut out = String::new();
+        push_renamed(&mut out, data, &promoted, "L");
+        assert_eq!(out, data, "a string literal is the program's data");
+    }
+
+    /// A data string that looks like a reference to an early `3:` leaves every later cut legal.
+    #[test]
+    fn a_string_that_reads_like_a_reference_forbids_no_cut() {
+        let mut source = String::from("_first:\n3:\n    cbz x0, 3b\n    ret\n");
+        for index in 0..8 {
+            source.push_str(&format!("_fn{index}:\n    add x0, x0, #1\n    ret\n"));
+        }
+        source.push_str(".data\n_text:\n    .ascii \"uuid-3b-x\"\n");
+        let analysis = analyze(&source, MACOS_LOCAL);
+        assert!(analysis.candidates.len() >= 8, "{:?}", analysis.candidates);
+    }
+
+    /// One very large function in the middle swallows the ideals behind it: the cuts still
+    /// ascend, the slices after it stay balanced, and an over-limit slice is cut again.
+    #[test]
+    fn a_large_function_in_the_middle_leaves_the_rest_balanced() {
+        let mut source = String::new();
+        let small = |source: &mut String, name: String| {
+            source.push_str(&format!("{name}:\n    add x0, x0, #1\n    ret\n"));
+        };
+        for index in 0..100 {
+            small(&mut source, format!("_before{index}"));
+        }
+        source.push_str("_huge:\n");
+        source.push_str(&"    add x0, x0, #1\n".repeat(3000));
+        source.push_str("    ret\n");
+        for index in 0..400 {
+            small(&mut source, format!("_after{index}"));
+        }
+        let analysis = analyze(&source, MACOS_LOCAL);
+        let jobs = 10;
+        let cuts = choose_cuts_capped(&analysis, jobs, usize::MAX);
+        assert_eq!(cuts.len(), jobs - 1, "{cuts:?}");
+        assert!(cuts.windows(2).all(|pair| pair[0] < pair[1]), "{cuts:?}");
+        let mut offsets: Vec<usize> = cuts.iter().map(|&cut| analysis.offset(cut)).collect();
+        offsets.push(analysis.total());
+        let after: Vec<usize> = offsets
+            .windows(2)
+            .filter(|pair| pair[0] > analysis.total() * 7 / 10)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        let (low, high) = (after.iter().min().unwrap(), after.iter().max().unwrap());
+        assert!(*high <= low * 2, "unbalanced after the large function: {after:?}");
+
+        let capped = choose_cuts_capped(&analysis, 2, 2048);
+        let mut start = 0usize;
+        for end in capped.iter().map(|&cut| analysis.offset(cut)).chain([analysis.total()]) {
+            let inside = analysis.candidates.iter().any(|&line| {
+                analysis.offset(line) > start && analysis.offset(line) < end
+            });
+            assert!(end - start <= 2048 || !inside, "slice {start}..{end} could have been cut");
+            start = end;
+        }
+        assert_eq!(oversize_function(&source, 4000), Some(("_huge", 12004)));
+        assert_eq!(oversize_function(&source, 1 << 20), None);
     }
 
     /// Concatenating the sliced line ranges must reproduce the body of the input.

@@ -133,6 +133,44 @@ fn manifest_declares_the_handler() {
     assert!(body(&addr, "/?q=n").contains(" served=2 q=n "));
 }
 
+/// The declared handler path closes an active session at the end of each request too, also when
+/// the handler throws and when `register_shutdown` is false (the Symfony session storage). The
+/// session stayed open and locked in the idle worker, and nothing was written.
+#[test]
+fn declared_handler_writes_the_session_at_each_request_end() {
+    let fixture = Fixture(make_test_dir("web_application_runner_session"));
+    fs::write(fixture.0.join("elephc.toml"), format!("[web]\nhandler = \"{}\"\n", HANDLER.replace('\\', "\\\\"))).unwrap();
+    let source = r#"<?php
+namespace Symfony\Component\Runtime {
+    interface RunnerInterface { public function run(): int; }
+}
+namespace App {
+    final class KernelRunner implements \Symfony\Component\Runtime\RunnerInterface {
+        public function run(): int {
+            session_set_save_handler(new \SessionHandler(), false);
+            session_start();
+            $_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1;
+            echo 'n=' . $_SESSION['n'];
+            if (isset($_GET['fail'])) { throw new \RuntimeException('handler failure'); }
+            return 0;
+        }
+    }
+    exit((new KernelRunner())->run());
+}
+"#;
+    let binary = compile_web_with_flags(&fixture.0, source, "app", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&binary, &addr, "2");
+    let first = http_get(&addr, "/");
+    let sid = first.split("PHPSESSID=").nth(1).and_then(|rest| rest.split(';').next())
+        .expect("first request sets the session cookie");
+    let cookie = format!("PHPSESSID={sid}");
+    for (path, expected) in [("/", "n=2"), ("/?fail=1", "n=3"), ("/", "n=4"), ("/", "n=5")] {
+        let response = http_request(&addr, "GET", path, &[("Cookie", &cookie)], "");
+        assert!(response.contains(expected), "{path}: {response}");
+    }
+}
+
 /// Without a declared handler nothing is intercepted, whatever interface the classes implement.
 #[test]
 fn program_without_a_declared_handler_gets_no_interception() {
