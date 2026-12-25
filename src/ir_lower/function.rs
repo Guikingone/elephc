@@ -379,16 +379,6 @@ pub(crate) fn lower_user_function(
         None,
         web,
     );
-    // A prelude function keeps the call site it was entered from: a warning it raises after
-    // running user code still names the user's call.
-    if is_internal && !signature.is_generator {
-        function.add_local(
-            Some(crate::names::ERASED_WRITE_SITE_LOCAL.to_string()),
-            crate::ir::IrType::I64,
-            PhpType::Int,
-            crate::ir::LocalKind::PhpLocal,
-        );
-    }
     add_closures(module, closures);
     module.add_function(function);
 }

@@ -204,11 +204,13 @@ fn publish_call_site(
     // file or line of their own, and a warning raised inside one names the user call that reached
     // it. Publishing line 0 here made `highlight_file()`'s warnings say "on line 0".
     let from_source = inst.span.is_some_and(|span| span.is_from_source());
-    // A prelude function and an outlined property-write helper publish nothing of their own, and
-    // user code they ran (a stream wrapper's method, `__get`, an error handler) left ITS line
-    // published: put the site they were entered from back before an instruction that can warn or
-    // run user code.
-    if !from_source && (instruction_may_enter_php_frame(ctx, inst) || warns_at_call_site) {
+    // An outlined property-write helper publishes nothing of its own, and user code it ran
+    // (`__get`, `offsetSet()`, an error handler) left ITS line published: put the call site the
+    // helper was entered from back before an instruction that can warn or run user code.
+    if !from_source
+        && (instruction_may_enter_php_frame(ctx, inst) || warns_at_call_site)
+        && ctx.function.name.starts_with(crate::names::ERASED_WRITE_HELPER_PREFIX)
+    {
         if let Some(slot) = ctx.local_slot_by_name(crate::names::ERASED_WRITE_SITE_LOCAL) {
             let scratch = abi::int_result_reg(ctx.emitter);
             let offset = ctx.local_offset(slot)?;
