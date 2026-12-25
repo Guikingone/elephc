@@ -233,13 +233,18 @@ pub(super) fn lower_hash_file_aarch64(
     ctx.emitter.instruction("mov x3, x1");                                      // pass file bytes as the hash data pointer
     ctx.emitter.instruction("mov x4, x2");                                      // pass file byte count as the hash data length
     ctx.emitter.instruction("ldr x5, [sp]");                                    // restore the raw-output flag into the hash ABI register
+    ctx.emitter.instruction("str x1, [sp, #16]");                               // keep the file bytes to release after hashing (the path slot is done)
     ctx.emitter.instruction("ldp x1, x2, [sp, #32]");                           // restore the hash algorithm string
-    ctx.emitter.instruction("add sp, sp, #48");                                 // discard saved algorithm, filename, and flag slots
     crate::codegen::hash_crypto::publish_elephc_crypto_function_pointers(
         ctx.emitter,
     );
     abi::emit_call_label(ctx.emitter, "__rt_hash");
     abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    abi::emit_push_reg_pair(ctx.emitter, "x1", "x2");
+    ctx.emitter.instruction("ldr x0, [sp, #32]");                               // the file bytes the reader allocated
+    abi::emit_call_label(ctx.emitter, "__rt_heap_free_safe");
+    abi::emit_pop_reg_pair(ctx.emitter, "x1", "x2");
+    ctx.emitter.instruction("add sp, sp, #48");                                 // discard saved algorithm, bytes, and flag slots
     ctx.emitter.instruction(&format!("b {}", done));                            // proceed to box the digest string
     ctx.emitter.label(fail);
     ctx.emitter.instruction("add sp, sp, #48");                                 // discard saved hash_file arguments on the failure path
@@ -270,14 +275,19 @@ pub(super) fn lower_hash_file_x86_64(
     ctx.emitter.instruction("mov rdi, rax");                                    // pass file bytes as the hash data pointer
     ctx.emitter.instruction("mov rsi, rdx");                                    // pass file byte count as the hash data length
     ctx.emitter.instruction("mov r10, QWORD PTR [rsp]");                        // restore the raw-output flag into the hash ABI register
+    ctx.emitter.instruction("mov QWORD PTR [rsp + 16], rdi");                   // keep the file bytes to release after hashing (the path slot is done)
     ctx.emitter.instruction("mov rax, QWORD PTR [rsp + 32]");                   // restore the algorithm string pointer
     ctx.emitter.instruction("mov rdx, QWORD PTR [rsp + 40]");                   // restore the algorithm string length
-    ctx.emitter.instruction("add rsp, 48");                                     // discard saved algorithm, filename, and flag slots
     crate::codegen::hash_crypto::publish_elephc_crypto_function_pointers(
         ctx.emitter,
     );
     abi::emit_call_label(ctx.emitter, "__rt_hash");
     abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    abi::emit_push_reg_pair(ctx.emitter, "rax", "rdx");
+    ctx.emitter.instruction("mov rax, QWORD PTR [rsp + 32]");                   // the file bytes the reader allocated
+    abi::emit_call_label(ctx.emitter, "__rt_heap_free_safe");
+    abi::emit_pop_reg_pair(ctx.emitter, "rax", "rdx");
+    ctx.emitter.instruction("add rsp, 48");                                     // discard saved algorithm, bytes, and flag slots
     ctx.emitter.instruction(&format!("jmp {}", done));                          // proceed to box the digest string
     ctx.emitter.label(fail);
     ctx.emitter.instruction("add rsp, 48");                                     // discard saved hash_file arguments on the failure path

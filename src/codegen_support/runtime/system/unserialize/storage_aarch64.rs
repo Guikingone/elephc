@@ -39,7 +39,25 @@ pub(super) fn emit_object_storage(emitter: &mut Emitter) {
     emitter.instruction("ldr x10, [x10]");                                      // compile-time stdClass class id
     emitter.instruction("cmp x9, x10");                                         // is the receiver a stdClass instance?
     emitter.instruction("b.ne __rt_obj_store_prop_declared");                   // declared-layout classes keep the slot matcher
+    emitter.instruction("cmn x2, #1");                                          // does the wire spell this property as an integer key?
+    emitter.instruction("b.eq __rt_obj_store_prop_int_key");                    // property names are strings, whatever the wire used
     emitter.instruction("b __rt_stdclass_set");                                 // tail-call the hash-backed property store
+    emitter.label("__rt_obj_store_prop_int_key");
+    emitter.instruction("sub sp, sp, #64");                                     // frame: digit window, object, value box, linkage
+    emitter.instruction("stp x29, x30, [sp, #48]");                             // save frame pointer and return address
+    emitter.instruction("str x0, [sp, #32]");                                   // save the receiver
+    emitter.instruction("str x3, [sp, #40]");                                   // save the value box
+    emitter.instruction("mov x0, x1");                                          // integer key to format
+    emitter.instruction("mov x1, sp");                                          // 21-byte digit window on the stack
+    emitter.instruction("bl __rt_itoa_into");                                   // x0 = digits, x1 = length
+    emitter.instruction("mov x2, x1");                                          // property name length
+    emitter.instruction("mov x1, x0");                                          // property name bytes (the hash copies the key)
+    emitter.instruction("ldr x0, [sp, #32]");                                   // reload the receiver
+    emitter.instruction("ldr x3, [sp, #40]");                                   // reload the value box
+    emitter.instruction("bl __rt_stdclass_set");                                // store under the string name
+    emitter.instruction("ldp x29, x30, [sp, #48]");                             // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #64");                                     // release the frame
+    emitter.instruction("ret");                                                 // return to the decoder
     emitter.label("__rt_obj_store_prop_declared");
     emitter.instruction("ldr x9, [x0]");                                        // reload the class id for the declared-slot matcher
     crate::codegen_support::abi::emit_symbol_address(emitter, "x10", "_class_serprop_ptrs");

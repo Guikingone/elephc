@@ -53,6 +53,10 @@ mod dynamic_class_receivers;
 mod static_reference_returns;
 #[path = "oop/dynamic_dispatch.rs"]
 mod dynamic_dispatch;
+#[path = "oop/dynamic_new_many_classes.rs"]
+mod dynamic_new_many_classes;
+#[path = "oop/undefined_call_results.rs"]
+mod undefined_call_results;
 #[path = "oop/optional_parameter_widening.rs"]
 mod optional_parameter_widening;
 #[path = "oop/misc.rs"]

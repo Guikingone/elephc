@@ -88,16 +88,16 @@ impl Drop for Fixture {
 
 /// Compiles a fixture and compares its actual exit status and stdout with PHP.
 fn assert_php_native(source: &str, include_unit: bool, no_interpreter: bool) {
-    assert_php_native_with_capabilities(source, include_unit, no_interpreter, false);
+    assert_php_native_with_capabilities(source, include_unit, no_interpreter, false, false);
 }
 
 /// Compares a regex fixture using the repository's isolated managed-PCRE2 provider.
 fn assert_php_native_regex(source: &str) {
-    assert_php_native_with_capabilities(source, false, false, true);
+    assert_php_native_with_capabilities(source, false, false, true, false);
 }
 
 /// Selects only the runtime capabilities needed by one real CLI fixture.
-fn assert_php_native_with_capabilities(source: &str, include_unit: bool, no_interpreter: bool, regex: bool) {
+fn assert_php_native_with_capabilities(source: &str, include_unit: bool, no_interpreter: bool, regex: bool, with_eval: bool) {
     let fixture = Fixture::new(source, include_unit);
     let php = Command::new("php").args(["-n", "main.php"]).current_dir(&fixture.0)
         .output().expect("run PHP reference");
@@ -114,6 +114,9 @@ fn assert_php_native_with_capabilities(source: &str, include_unit: bool, no_inte
     if regex {
         managed_pcre2::configure_host_managed_pcre2(&mut command, &fixture.0);
     }
+    if with_eval {
+        command.arg("--with-eval");
+    }
     if no_interpreter {
         command.env("ELEPHC_NEVER_LINK_INTERPRETER", "1");
     }
@@ -122,7 +125,8 @@ fn assert_php_native_with_capabilities(source: &str, include_unit: bool, no_inte
             .arg(format!("opcache.preload={}", fixture.0.join("preload.php").display()));
     }
     let compiled = command.arg("main.php").output().expect("compile ABI fixture");
-    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    assert!(compiled.status.success(), "{}{}", String::from_utf8_lossy(&compiled.stdout),
+        String::from_utf8_lossy(&compiled.stderr));
     let native = Command::new(fixture.0.join("main")).current_dir(&fixture.0)
         .output().expect("execute ABI fixture");
     assert!(native.status.success(), "status {:?}, stdout {}, stderr {}", native.status,
@@ -143,10 +147,13 @@ fn symfony_native_abi_mixed_array_union_uses_runtime_value_register() {
 /// A boxed include path keeps the string length returned by the runtime unbox helper.
 #[test]
 fn symfony_native_abi_boxed_include_path_keeps_payload_length() {
-    assert_php_native(
+    // The path is only known at run time, so the include goes through the interpreter.
+    assert_php_native_with_capabilities(
         "<?php function paths(): array { return ['file' => __DIR__.'/value.php', 'other' => 42]; } $paths = paths(); $path = $paths['file']; echo require $path;",
         true,
         false,
+        false,
+        true,
     );
 }
 
@@ -163,10 +170,13 @@ fn symfony_native_abi_compiled_include_keeps_payload_length() {
 /// A compiled once-include reached through the bridge receives the actual string length.
 #[test]
 fn symfony_native_abi_boxed_compiled_include_bridge_keeps_payload_length() {
-    assert_php_native(
+    // The path is only known at run time, so the include goes through the interpreter.
+    assert_php_native_with_capabilities(
         "<?php require_once __DIR__.'/decl.php'; function paths(): array { return ['file' => __DIR__.'/decl.php', 'other' => 42]; } $paths = paths(); $path = $paths['file']; require_once $path; echo NativeAbiDecl::value();",
         false,
         false,
+        false,
+        true,
     );
 }
 
