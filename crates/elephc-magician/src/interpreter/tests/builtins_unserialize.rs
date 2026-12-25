@@ -37,6 +37,17 @@ fn out_with_warnings(fragment: &[u8]) -> (String, Vec<String>) {
     (values.output.clone(), values.warnings.clone())
 }
 
+/// The warning `php -n` 8.5.10 raises for a property read on an incomplete object in top-level
+/// eval'd code.
+fn incomplete_access_warning(class: &str) -> String {
+    format!(
+        "Unknown: The script tried to access a property on an incomplete object. Please ensure \
+         that the class definition \"{class}\" of the object you are trying to operate on was \
+         loaded _before_ unserialize() gets called or provide an autoloader to load the class \
+         definition"
+    )
+}
+
 /// THE FIRST TEST, PLAN.md's own priority: an unmangled `O:` payload key for a DECLARED private
 /// property must bind the private slot itself, readable only from a method ON the class -- not a
 /// same-named dynamic public property beside a still-default private one.
@@ -192,12 +203,11 @@ var_dump($n[0]["x"][0]);"#),
 /// string(1) "P" ["a"]=> string(2) "AA" }`.
 #[test]
 fn unserialize_with_allowed_classes_false_builds_an_incomplete_class() {
-    assert_eq!(
-        out(br#"class P { private string $a = 'x'; }
+    let (output, warnings) = out_with_warnings(br#"class P { private string $a = 'x'; }
 $obj = unserialize('O:1:"P":1:{s:1:"a";s:2:"AA";}', ['allowed_classes' => false]);
-echo get_class($obj), "|", $obj->__PHP_Incomplete_Class_Name, "|", $obj->a;"#),
-        "__PHP_Incomplete_Class|P|AA",
-    );
+echo get_class($obj), "|", $obj->__PHP_Incomplete_Class_Name, "|", $obj->a;"#);
+    assert_eq!(output, "__PHP_Incomplete_Class||");
+    assert_eq!(warnings, vec![incomplete_access_warning("P"), incomplete_access_warning("P")]);
 }
 
 /// Verifies an unknown class name is ALWAYS an incomplete class, regardless of `allowed_classes`
@@ -210,8 +220,8 @@ fn unserialize_an_unknown_class_name_is_silently_incomplete() {
     let (output, warnings) =
         out_with_warnings(br#"$obj = unserialize('O:9:"NoSuchCls":0:{}');
 echo get_class($obj), "|", $obj->__PHP_Incomplete_Class_Name;"#);
-    assert_eq!(output, "__PHP_Incomplete_Class|NoSuchCls");
-    assert!(warnings.is_empty(), "expected no warning, got {warnings:?}");
+    assert_eq!(output, "__PHP_Incomplete_Class|");
+    assert_eq!(warnings, vec![incomplete_access_warning("NoSuchCls")]);
 }
 
 /// Verifies `unserialize('')` is `false` with NO warning -- load-bearing because Symfony reads
