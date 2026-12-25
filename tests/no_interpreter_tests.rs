@@ -2525,6 +2525,71 @@ fn no_interpreter_runtime_computed_path_reaches_a_project_data_file() {
     assert!(text(&output.stderr).contains("leak summary: clean"), "{}", text(&output.stderr));
 }
 
+/// A data file the build compiled and the program writes again is read again, as
+/// `SodiumVault::seal()`, `remove()` and a key rotation do (the compiled value would drop the
+/// names written since the build); one that now holds code stops the program rather than answer
+/// the old value; and `opcache.validate_timestamps=0` keeps the compiled value, as php does.
+#[test]
+fn no_interpreter_built_data_file_is_read_again_once_rewritten() {
+    let dir = make_test_dir("cw_data_rewritten");
+    fs::create_dir_all(dir.join("vault")).unwrap();
+    let seed = || {
+        fs::write(dir.join("vault/list.php"), "<?php\n\nreturn ['A' => null];\n").unwrap();
+        fs::write(dir.join("vault/key.php"), "<?php\n\nreturn \"initial-key\";\n").unwrap();
+        fs::write(dir.join("vault/other.php"), "<?php\n\nreturn str_repeat('o', 2);\n").unwrap();
+    };
+    seed();
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+function load(string $name): mixed { return include __DIR__.'/vault/'.$name.'.php'; }
+function store(string $name, string $value): void { file_put_contents(__DIR__.'/vault/'.$name.'.php', "<?php\n\nreturn $value;\n"); }
+echo json_encode(load('list')), ' ', load('key'), "\n";
+store('list', "['A' => null, 'B' => null]");
+echo json_encode(load('list')), "\n";
+store('list', "['A' => null, 'B' => null, 'C' => null]");
+echo json_encode(load('list')), "\n";
+store('list', "['A' => null, 'C' => null]");
+echo json_encode(load('list')), "\n";
+store('key', '"rotated-key"');
+echo load('key'), "\n";
+// The bytes of `other.php`, a unit: the twin runs it for this path too.
+store('list', "str_repeat('o', 2)");
+echo json_encode(load('list')), "\n";
+if ($argc > 1) {
+    store('list', '[PHP_VERSION]');
+    echo json_encode(load('list')), "\n";
+}
+"#,
+    )
+    .unwrap();
+    let expected = "{\"A\":null} initial-key\n{\"A\":null,\"B\":null}\n{\"A\":null,\"B\":null,\"C\":null}\n{\"A\":null,\"C\":null}\nrotated-key\n\"oo\"\n";
+
+    compile_ok(&dir, &["@never-link-interpreter", "--heap-debug"]);
+    let output = run(&dir);
+    assert_eq!(text(&output.stdout), expected);
+    assert!(text(&output.stderr).contains("leak summary: clean"), "{}", text(&output.stderr));
+    seed();
+    assert_eq!(php_stdout(&dir), expected);
+
+    seed();
+    let refused = Command::new(dir.join("main")).arg("code").current_dir(&dir).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(text(&refused.stdout).contains("it changed since the build"), "{}", text(&refused.stdout));
+    assert!(text(&refused.stdout).ends_with("rebuild the program\n"), "{}", text(&refused.stdout));
+
+    seed();
+    compile_ok(
+        &dir,
+        &["@never-link-interpreter", "--ini", "opcache.enable_cli=1", "--ini", "opcache.validate_timestamps=0"],
+    );
+    let cached = run(&dir);
+    assert_eq!(
+        text(&cached.stdout),
+        "{\"A\":null} initial-key\n{\"A\":null}\n{\"A\":null}\n{\"A\":null}\ninitial-key\n{\"A\":null}\n"
+    );
+}
+
 /// The order a path the build never saw is answered in: the unit compiled from the same bytes,
 /// else the data reader, and either way the path counts as included for `_once` afterwards.
 /// Compared with php for `_once` after plain forms, a data file read twice, and copies rewritten
@@ -3803,11 +3868,22 @@ final class Factory {
 "#,
     )
     .unwrap();
-    fs::write(
-        dir.join("cache/prod/Kept.php"),
-        "<?php\nfinal class Kept {\n    public const DIR = __DIR__;\n}\n",
-    )
-    .unwrap();
+    // Each fixes `__DIR__` where php evaluates it with the declaration: these keep their constants.
+    for (name, body) in [
+        ("Kept", "public const DIR = __DIR__;"),
+        ("Prop", "public string $dir = __DIR__;"),
+        ("Stat", "public function f(): string { static $d = __DIR__; return $d; }"),
+        ("AnonProp", "public function f(): object { return new class { public string $d = __DIR__; }; }"),
+        ("AnonConst", "public function f(): object { return new class { public const D = __DIR__; }; }"),
+        ("AnonStatic", "public function f(): object { return new class { public static string $d = __DIR__; }; }"),
+        ("Attr", "public function f(): \\Closure { return #[Marked(__DIR__)] static fn (): int => 1; }"),
+    ] {
+        fs::write(
+            dir.join(format!("cache/prod/{name}.php")),
+            format!("<?php\nfinal class {name} {{\n    {body}\n}}\n"),
+        )
+        .unwrap();
+    }
     fs::write(
         dir.join("vendor/acme/Loader.php"),
         r#"<?php
@@ -3835,11 +3911,13 @@ function run(string $base, int $mode): void {
     // Declared now: the guard of a generated loader skips the other copy.
     class_exists('Gen\\Factory', false) || require $base . '/cache/prod/Factory.php';
     echo str_replace($base, 'DIR', (new Gen\Factory())->dir()), "\n";
-    try {
-        require copied($base, 'Kept.php');
-        echo str_replace($base, 'DIR', Kept::DIR), "\n";
-    } catch (Error $e) {
-        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    foreach (['Kept', 'Prop', 'Stat', 'AnonProp', 'AnonConst', 'AnonStatic', 'Attr'] as $name) {
+        try {
+            require copied($base, $name . '.php');
+            echo "included $name\n";
+        } catch (Error $e) {
+            echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+        }
     }
 }
 "#,
@@ -3850,11 +3928,18 @@ function run(string $base, int $mode): void {
     fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
     compile_ok(&dir, &[]);
     assert!(!links_interpreter(&dir), "relocation links no interpreter");
+    let refused: String = ["Kept", "Prop", "Stat", "AnonProp", "AnonConst", "AnonStatic", "Attr"]
+        .iter()
+        .map(|name| {
+            format!(
+                "Cannot include 'DIR/cache/pro_/{name}.php': its content is not one this build \
+                 compiled; rebuild the application\n"
+            )
+        })
+        .collect();
     assert_eq!(
         text(&run(&dir).stdout),
-        "DIR/cache/pro_\nDIR/cache/pro_\nDIR/cache/pro_/Factory.php\nDIR/x\nDIR/cache/pro_\n\
-         Cannot include 'DIR/cache/pro_/Kept.php': its content is not one this build compiled; \
-         rebuild the application\n"
+        format!("DIR/cache/pro_\nDIR/cache/pro_\nDIR/cache/pro_/Factory.php\nDIR/x\nDIR/cache/pro_\n{refused}")
     );
     fs::remove_dir_all(dir.join("cache/pro_")).unwrap();
     let redeclared = text(&Command::new(dir.join("main")).arg("again").output().unwrap().stdout);
@@ -5315,4 +5400,35 @@ echo implode(',', $values), "\n";
     let output = compile(&dir, &[]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(text(&run(&dir).stdout), "1,2,3\nrestored\n");
+}
+
+/// The include table holds what the data files contain, not when they were written: two builds of
+/// the same sources under other modification times emit the same assembly, and a copy made after
+/// the build (the same bytes, a new time) still runs the compiled value.
+#[test]
+fn no_interpreter_data_file_times_do_not_reach_the_binary() {
+    let dir = make_test_dir("cw_data_times");
+    fs::create_dir_all(dir.join("vault")).unwrap();
+    let list = dir.join("vault/list.php");
+    let write_at = |seconds: u64| {
+        fs::write(&list, "<?php\nreturn ['A' => null];\n").unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        fs::File::options().write(true).open(&list).unwrap().set_modified(time).unwrap();
+    };
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nfunction load(string $n): mixed { return include __DIR__.'/vault/'.$n.'.php'; }\necho json_encode(load('list')), \"\\n\";\n",
+    )
+    .unwrap();
+    let assembly = |seconds| {
+        write_at(seconds);
+        compile_ok(&dir, &["@never-link-interpreter", "--emit-asm"]);
+        fs::read_to_string(dir.join("main.s")).unwrap()
+    };
+    let first = assembly(1_000);
+    assert!(first.contains("__rt_data_include_"), "the data file is compared at its include");
+    assert!(first == assembly(2_000), "a modification time reached the assembly");
+    compile_ok(&dir, &["@never-link-interpreter"]);
+    write_at(3_000);
+    assert_eq!(text(&run(&dir).stdout), "{\"A\":null}\n");
 }

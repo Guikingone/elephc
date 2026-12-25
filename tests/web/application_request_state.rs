@@ -63,6 +63,31 @@ fn web_application_request_restores_default_timezone() {
     assert_state_restored("tz", "date_default_timezone_set('Asia/Tokyo');", "date_default_timezone_get() . date('H:i', 0)");
 }
 
+/// A zone the bootstrap set with `date_default_timezone_set()` is the boot value of every worker:
+/// with several of them, each request starts from it whichever process serves it.
+#[test]
+fn web_application_workers_start_each_request_from_the_bootstrap_timezone() {
+    let dir = make_test_dir("web_app_state_tz_workers");
+    let source = r#"<?php
+class ZoneApplication implements Elephc\Web\WorkerApplication {
+    public function handle(Elephc\Web\Request $request): void {
+        echo getmypid(), '|', date_default_timezone_get();
+        date_default_timezone_set('Asia/Tokyo');
+    }
+    public function shutdown(): void {}
+}
+date_default_timezone_set('Europe/Paris');
+Elephc\Web\Worker::register(new ZoneApplication());
+"#;
+    let binary = compile_web_with_flags(&dir, source, "tz_workers", &["--web-lifecycle=application"]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server_with_args(&binary, &addr, "4", &[]);
+    for _ in 0..40 {
+        let body = raw_response_body(&http_get(&addr, "/z")).trim().to_owned();
+        assert!(body.ends_with("|Europe/Paris"), "{body}");
+    }
+}
+
 /// The "default zone is UTC" fact `strtotime("now")` reads follows the restored zone.
 #[test]
 fn web_application_request_restores_the_utc_fact_for_strtotime() {

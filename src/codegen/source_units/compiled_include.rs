@@ -115,10 +115,127 @@ fn emit_declaration_activation(
     label
 }
 
+/// Whether an include of a compiled data file looks at the file again. php serves its cached
+/// copy without looking when opcache is on and `opcache.validate_timestamps` is `0`.
+fn revalidates_data_files() -> bool {
+    let config = crate::opcache::runtime_cache::runtime_cache_config(
+        crate::codegen::compile_php_version().version_id(),
+        crate::codegen_support::compile_is_web_sapi(),
+        &crate::codegen_support::ini_overrides(),
+    );
+    !config.enabled || config.validate_timestamps
+}
+
+/// Emits the routine a data file's record runs in place of its unit: a file holding the bytes it
+/// was built from, or absent, runs the unit; a changed one (`elephc_datafile_changed`) is answered as an unknown path
+/// is: by the include twin when a unit was compiled from its new bytes, else by the value read
+/// again, and what both refuse stops the program rather than answer the build's old value.
+fn emit_data_revalidation(
+    emitter: &mut Emitter,
+    index: usize,
+    (path, length): (&str, usize),
+    (size, digest): (u64, &str),
+    unit: &str,
+    fatal: &[(String, usize); 2],
+    twin: Option<&str>,
+) -> String {
+    let label = format!("__rt_data_include_{index}");
+    let prefix = emitter.target.platform.local_label_prefix();
+    let unchanged = format!("{prefix}compiled_include_unchanged_{index}");
+    let refused = format!("{prefix}compiled_include_refused_{index}");
+    let arch = emitter.target.arch;
+    let args = match arch {
+        Arch::AArch64 => ["x0", "x1", "x2", "x3", "x4"],
+        Arch::X86_64 => ["rdi", "rsi", "rdx", "rcx", "r8"],
+    };
+    emitter.blank();
+    if arch == Arch::AArch64 { emitter.raw(".align 2"); }
+    emitter.label_global(&label);
+    abi::emit_frame_prologue(emitter, FRAME);
+    abi::emit_symbol_address(emitter, args[0], path);
+    abi::store_at_offset(emitter, args[0], PATH);
+    abi::emit_load_int_immediate(emitter, args[1], length as i64);
+    abi::store_at_offset(emitter, args[1], LEN);
+    abi::emit_load_int_immediate(emitter, args[2], size as i64);
+    abi::emit_symbol_address(emitter, args[3], digest);
+    abi::emit_frame_slot_address(emitter, args[4], CANON_LEN);
+    emitter.bl_c("elephc_datafile_changed");                                    // null: the build's value stands
+    let new_length = match arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cbz x0, {unchanged}"));               // unchanged or absent file
+            "x9"
+        }
+        Arch::X86_64 => {
+            emitter.instruction("test rax, rax");                               // unchanged or absent file
+            emitter.instruction(&format!("jz {unchanged}"));
+            "r9"
+        }
+    };
+    abi::store_at_offset(emitter, abi::int_result_reg(emitter), CANON);
+    if let Some(twin) = twin {
+        let not_mine = format!("{prefix}compiled_include_changed_{index}");
+        abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 0);
+        abi::store_at_offset(emitter, abi::int_result_reg(emitter), FLAGS); // the routine already resolved `_once`
+        emit_twin_dispatch(emitter, twin, &not_mine);
+    }
+    abi::load_at_offset(emitter, new_length, CANON_LEN);
+    match arch {
+        Arch::AArch64 => emitter.instruction(&format!("cbz x9, {refused}")),    // no literal any more
+        Arch::X86_64 => {
+            emitter.instruction("test r9, r9");                                 // no literal any more
+            emitter.instruction(&format!("jz {refused}"));
+        }
+    }
+    emit_unserialize_value(emitter);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(&refused);
+    write_fatal(emitter, &fatal[0].0, fatal[0].1, abi::FatalPiece::Head);
+    write_fatal_path(emitter);
+    write_fatal(emitter, &fatal[1].0, fatal[1].1, abi::FatalPiece::Tail);
+    abi::emit_exit(emitter, 255);
+    emitter.label(&unchanged);
+    abi::emit_frame_restore(emitter, FRAME);
+    match arch {
+        Arch::AArch64 => {
+            emitter.instruction("mov x0, #0");                                  // null func_get_args collector
+            emitter.instruction(&format!("b {unit}"));                          // run the compiled unit
+        }
+        Arch::X86_64 => {
+            emitter.instruction("xor edi, edi");                                // null func_get_args collector
+            emitter.instruction(&format!("jmp {unit}"));                        // run the compiled unit
+        }
+    }
+    label
+}
+
+/// Unserializes the reader's answer saved at `CANON`/`CANON_LEN` into the result register.
+fn emit_unserialize_value(emitter: &mut Emitter) {
+    abi::emit_call_label(emitter, "__rt_unserialize_begin");
+    abi::emit_call_label(emitter, "__rt_unserialize_inherit_policy");
+    let (text, text_len) = abi::string_result_regs(emitter);
+    abi::load_at_offset(emitter, text, CANON);
+    abi::load_at_offset(emitter, text_len, CANON_LEN);
+    abi::emit_call_label(emitter, "__rt_unserialize_mixed");                    // an owned boxed value
+    abi::emit_call_label(emitter, "__rt_unserialize_end");
+}
+
 /// Emits the include table, its lookup, `__rt_compiled_include` and `__rt_include_failed`.
 pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data: &mut DataSection) {
     let Some(includes) = module.compiled_includes.as_ref() else { return };
     let activations = declaration_activation_cells(module);
+    let revalidate = revalidates_data_files();
+    let twin = module
+        .functions
+        .iter()
+        .any(|function| function.name == crate::include_twins::INCLUDE_TWIN_FUNCTION)
+        .then(|| crate::names::function_symbol(crate::include_twins::INCLUDE_TWIN_FUNCTION));
+    let changed = [
+        data.add_string(b"\nFatal error: Uncaught Error: Cannot include '"),
+        data.add_string(
+            b"': it changed since the build and no longer only returns a literal; rebuild the program\n",
+        ),
+    ];
     let mut words = Vec::new();
     let mut keys = Vec::new();
     let aliases = spelled_aliases(&program_literals(module), includes);
@@ -143,7 +260,17 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
             },
             CompiledIncludeKind::NotCompiled => DataWord::U64(1),
             CompiledIncludeKind::Unit(function) => {
-                DataWord::Symbol(crate::names::function_symbol(function))
+                let unit = crate::names::function_symbol(function);
+                match include.data_stamp.filter(|_| revalidate) {
+                    Some((size, digest)) => {
+                        let (digest, _) = data.add_string(&digest);
+                        DataWord::Symbol(emit_data_revalidation(
+                            emitter, keys.len(), (path.as_str(), length), (size, &digest), &unit, &changed,
+                            twin.as_deref(),
+                        ))
+                    }
+                    None => DataWord::Symbol(unit),
+                }
             }
         };
         words.extend([
@@ -183,11 +310,6 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
     let not_compiled_tail = data.add_string(
         b"': it is part of this build without the interpreter but its top level cannot be run from an include\n",
     );
-    let twin = module
-        .functions
-        .iter()
-        .any(|function| function.name == crate::include_twins::INCLUDE_TWIN_FUNCTION)
-        .then(|| crate::names::function_symbol(crate::include_twins::INCLUDE_TWIN_FUNCTION));
     let template = module
         .functions
         .iter()
@@ -511,29 +633,7 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     match twin {
         Some(twin) => {
             let name = twin.function.as_str();
-            emit_twin_call(emitter, name, crate::include_twins::TWIN_PROBE);    // boxed bool: does a unit answer it?
-            match arch {
-                Arch::AArch64 => emitter.instruction("ldr x9, [x0, #8]"),       // the bool's payload
-                Arch::X86_64 => emitter.instruction("mov r9, QWORD PTR [rax + 8]"), // the bool's payload
-            }
-            let scratch = match arch {
-                Arch::AArch64 => "x9",
-                Arch::X86_64 => "r9",
-            };
-            abi::store_at_offset(emitter, scratch, RECORD_SLOT);
-            abi::emit_call_label(emitter, "__rt_decref_mixed");                 // release the probe's box
-            abi::load_at_offset(emitter, scratch, RECORD_SLOT);
-            match arch {
-                Arch::AArch64 => emitter.instruction(&format!("cbz x9, {data}")), // no unit has these bytes
-                Arch::X86_64 => {
-                    emitter.instruction("test r9, r9");                         // no unit has these bytes
-                    emitter.instruction(&format!("jz {data}"));
-                }
-            }
-            emit_twin_call(emitter, name, 0);
-            abi::emit_frame_restore(emitter, FRAME);
-            abi::emit_return(emitter);
-            emitter.label(&data);
+            emit_twin_dispatch(emitter, name, &data);
             if let Some(template) = &twin.template {
                 emit_template_include(emitter, root, name, template);
             }
@@ -622,6 +722,35 @@ fn emit_template_include(emitter: &mut Emitter, root: &(String, usize), twin: &s
     emitter.label(&unmatched);
 }
 
+/// Asks the twin whether a unit has the bytes of the file named in the frame: if so runs it and
+/// returns its value from the routine; else continues at `not_mine`, which it places.
+fn emit_twin_dispatch(emitter: &mut Emitter, twin: &str, not_mine: &str) {
+    let arch = emitter.target.arch;
+    let scratch = match arch {
+        Arch::AArch64 => "x9",
+        Arch::X86_64 => "r9",
+    };
+    emit_twin_call(emitter, twin, crate::include_twins::TWIN_PROBE);            // boxed bool: does a unit answer it?
+    match arch {
+        Arch::AArch64 => emitter.instruction("ldr x9, [x0, #8]"),               // the bool's payload
+        Arch::X86_64 => emitter.instruction("mov r9, QWORD PTR [rax + 8]"),     // the bool's payload
+    }
+    abi::store_at_offset(emitter, scratch, RECORD_SLOT);
+    abi::emit_call_label(emitter, "__rt_decref_mixed");                         // release the probe's box
+    abi::load_at_offset(emitter, scratch, RECORD_SLOT);
+    match arch {
+        Arch::AArch64 => emitter.instruction(&format!("cbz x9, {not_mine}")),   // no unit has these bytes
+        Arch::X86_64 => {
+            emitter.instruction("test r9, r9");                                 // no unit has these bytes
+            emitter.instruction(&format!("jz {not_mine}"));
+        }
+    }
+    emit_twin_call(emitter, twin, 0);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(not_mine);
+}
+
 /// Calls the include twin with the path and flags saved in the frame, plus `extra` flag bits.
 fn emit_twin_call(emitter: &mut Emitter, twin: &str, extra: i64) {
     let (path, length, flags) = match emitter.target.arch {
@@ -669,17 +798,6 @@ fn emit_data_file_read(emitter: &mut Emitter, root: &(String, usize), refused: &
     }
     abi::store_at_offset(emitter, abi::int_result_reg(emitter), CANON);
     emit_unserialize_value(emitter);
-}
-
-/// Unserializes the reader's answer saved at `CANON`/`CANON_LEN` into the result register.
-fn emit_unserialize_value(emitter: &mut Emitter) {
-    abi::emit_call_label(emitter, "__rt_unserialize_begin");
-    abi::emit_call_label(emitter, "__rt_unserialize_inherit_policy");
-    let (text, text_len) = abi::string_result_regs(emitter);
-    abi::load_at_offset(emitter, text, CANON);
-    abi::load_at_offset(emitter, text_len, CANON_LEN);
-    abi::emit_call_label(emitter, "__rt_unserialize_mixed");                    // an owned boxed value
-    abi::emit_call_label(emitter, "__rt_unserialize_end");
 }
 
 /// `__rt_include_failed`: php's failed-open for a path nothing compiled answers.
@@ -795,6 +913,7 @@ mod tests {
         let canonical = std::fs::canonicalize(dir.join("vendor/poly/bootstrap.php")).unwrap();
         let root = canonical.parent().unwrap().parent().unwrap().display().to_string();
         let includes = vec![crate::ir::CompiledInclude {
+            data_stamp: None,
             canonical_path: canonical.clone(),
             kind: CompiledIncludeKind::Declarations,
         }];
@@ -886,6 +1005,27 @@ mod tests {
                 let cleared = assembly[..at].rfind(clear).unwrap_or_else(|| panic!("{name}: collector cleared"));
                 assert!(assembly[cleared..at].lines().count() <= 2, "{name}: cleared right before the call");
             }
+        }
+    }
+
+    /// A data file's record compares the file with the build's stamp before it runs the unit; a
+    /// changed one asks the twin first and is read again only when no unit has its bytes.
+    #[test]
+    fn data_file_records_look_at_the_file_before_running_the_unit() {
+        for name in ["macos-aarch64", "linux-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            let fatal = [("_h".to_string(), 1), ("_t".to_string(), 1)];
+            let stamp = (10, "_digest");
+            emit_data_revalidation(&mut emitter, 7, ("_p", 2), stamp, "_fn_unit", &fatal, Some("_fn_twin"));
+            let assembly = emitter.output();
+            let check = assembly.find("elephc_datafile_changed").unwrap_or_else(|| panic!("{name}: check"));
+            let unit = assembly.rfind("_fn_unit").unwrap_or_else(|| panic!("{name}: unit"));
+            assert!(check < unit, "{name}: the file is looked at before the unit runs");
+            let twin = assembly.find("_fn_twin").unwrap_or_else(|| panic!("{name}: a changed file asks the twin"));
+            let reread = assembly.find("__rt_unserialize_mixed").unwrap_or_else(|| panic!("{name}: reread"));
+            assert!(twin < reread, "{name}: the reader only answers what no unit can run");
+            let same = assembly.find("compiled_include_unchanged_7").unwrap_or_else(|| panic!("{name}: same"));
+            assert!(same < twin, "{name}: unchanged bytes leave for the unit without asking the twin");
         }
     }
 }

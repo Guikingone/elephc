@@ -90,19 +90,30 @@ fn declared_name(path: &Path) -> Option<String> {
     crate::build_include::declared_class_likes(&program).into_iter().next()
 }
 
-/// Counts the location constants inside the bodies and parameter defaults of the declarations.
+/// Counts the location constants inside the bodies and parameter defaults of the declarations
+/// that can become a read at run time. A `static` initialiser cannot: it is left uncounted, as
+/// are the positions the walk never enters (properties, class constants, attributes).
 fn count_in_bodies(stmts: &[Stmt]) -> usize {
-    let mut found = 0;
-    let mut count = |node: Node<'_>| {
-        if let Node::Expr(Expr { kind, .. }) = node {
-            found += usize::from(matches!(
-                kind,
-                ExprKind::MagicConstant(MagicConstant::Dir | MagicConstant::File)
-            ));
+    let (mut found, mut fixed) = (0, 0);
+    let mut count = |node: Node<'_>| match node {
+        Node::Expr(expr) => found += usize::from(is_location(expr)),
+        Node::Stmt(stmt) => {
+            if let StmtKind::StaticVar { init, .. } = &stmt.kind {
+                walk_expr_nodes(init, &mut |node| {
+                    if let Node::Expr(expr) = node {
+                        fixed += usize::from(is_location(expr));
+                    }
+                });
+            }
         }
     };
     visit_declarations(stmts, &mut count);
-    found
+    found - fixed
+}
+
+/// Whether the expression is `__DIR__` or `__FILE__`.
+fn is_location(expr: &Expr) -> bool {
+    matches!(expr.kind, ExprKind::MagicConstant(MagicConstant::Dir | MagicConstant::File))
 }
 
 /// Calls `visit` for every node of every method and function body and parameter default.

@@ -21,7 +21,7 @@ thread_local! { static MATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
 /// The serialized `array(0 => id, 1 => values)` for the file at `path` under `root`, or `None`
 /// when it is unreadable or matches no template of `table`.
 pub fn read_match(path: &[u8], root: &[u8], table: &[u8]) -> Option<Vec<u8>> {
-    let (id, values) = match_table(table, &crate::load(path, root)?)?;
+    let (id, values) = match_table(table, &crate::source(path, root)?)?;
     let mut out = Vec::new();
     write_match(id, values, &mut out);
     Some(out)
