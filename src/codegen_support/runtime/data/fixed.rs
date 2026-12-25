@@ -2338,6 +2338,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // key bytes and `"]=>\n` after, matching PHP's `["key"]=>` line format.
     out.push_str(".globl _vd_str_key_open\n_vd_str_key_open:\n    .ascii \"[\\\"\"\n");
     out.push_str(".globl _vd_str_key_close\n_vd_str_key_close:\n    .ascii \"\\\"]=>\\n\"\n");
+    // visibility words of the incomplete-object key views (print_r and var_dump).
+    out.push_str(".globl _incomplete_view_protected\n_incomplete_view_protected:\n    .ascii \"protected\"\n");
+    out.push_str(".globl _incomplete_view_private\n_incomplete_view_private:\n    .ascii \":private\"\n");
     // var_dump nested-container delimiters: `array(` + count + `) {\n` opens a
     // nested array/hash on its value line, `}\n` closes it at the same indent.
     out.push_str(".globl _vd_array_prefix\n_vd_array_prefix:\n    .ascii \"array(\"\n");
