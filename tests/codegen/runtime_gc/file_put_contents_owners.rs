@@ -59,3 +59,46 @@ echo copy('empty.txt', 'to.txt') ? 1 : 0, filesize('to.txt');
     assert_eq!(out.stdout, format!("{}\nxyz0xyz010", "10".repeat(10)));
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A `string|false` argument is cast at the call by several writers and string functions; none of
+/// them keeps the cast (`file_put_contents()` did, once its `$data` became `mixed`).
+#[test]
+fn string_or_false_arguments_of_string_builtins_bundle() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function boxed(int $i): string|false { return $i < 0 ? false : str_repeat('a', 4); }
+$h = fopen('out.txt', 'w');
+for ($i = 0; $i < 10; $i++) {
+    $s = boxed($i);
+    fwrite($h, $s);
+    fputs($h, $s);
+    header($s);
+    setcookie('a', $s);
+    setrawcookie('b', $s);
+    $r = str_replace($s, 'b', 'aaaaaaaa');
+    $r = str_replace('a', $s, $s);
+    $r = str_pad($s, 9);
+    $r = trim($s);
+    $r = strtoupper($s);
+    $r = implode($s, ['x', 'y']);
+    $r = explode($s, 'xaaaay');
+    file_exists($s);
+    @mkdir($s);
+    @rmdir($s);
+    @touch($s);
+    @chmod($s, 0644);
+    realpath($s);
+    @rename($s, $s . 'x');
+    @unlink($s . 'x');
+    @fopen($s, 'r');
+    @file_get_contents($s);
+    echo $s;
+    print $s;
+}
+echo "\n", filesize('out.txt');
+"#,
+    );
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, format!("{}\n80", "a".repeat(80)));
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
