@@ -567,3 +567,23 @@ echo file_get_contents("eval-flags.txt");');
     );
     assert_eq!(out, "int(2)\nint(2)\nint(3)\nbool(false)\nefghxy3");
 }
+
+/// `hash_file()` releases the bytes it read: it kept the whole file per call, so a loop (or a
+/// web worker's include of a rewritten cache file) grew by the file size every time.
+#[test]
+fn test_hash_file_releases_the_file_it_read() {
+    let output = compile_and_run_with_heap_debug(
+        r#"<?php
+file_put_contents("hashed.txt", str_repeat("z", 5000));
+for ($i = 0; $i < 5; $i++) {
+    $digest = hash_file("md5", "hashed.txt");
+    $raw = hash_file("sha256", "hashed.txt", true);
+}
+echo $digest === md5(str_repeat("z", 5000)) ? "ok " : "bad ";
+echo $raw === hash("sha256", str_repeat("z", 5000), true) ? "ok" : "bad";
+unlink("hashed.txt");
+"#,
+    );
+    assert_eq!(output.stdout, "ok ok");
+    assert!(output.stderr.contains("leak summary: clean"), "{}", output.stderr);
+}
