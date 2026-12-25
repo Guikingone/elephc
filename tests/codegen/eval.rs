@@ -2255,6 +2255,11 @@ echo eval('return EvalAotStaticMethodBox::join("A", "B")
         !user_asm.contains("__elephc_eval_execute"),
         "literal eval static method calls should not call the bridge:\n{user_asm}"
     );
+    // The "no helper, no interpreter library" claim belongs to the default build: one that
+    // allows the interpreter carries every class surface an eval() could reach.
+    let _default = require_no_interpreter();
+    let (user_asm, runtime_asm, required_libraries) =
+        compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
     assert!(
         !user_asm.contains("__elephc_eval_"),
         "native-only static method eval should not reference eval helpers:\n{user_asm}"
@@ -2375,6 +2380,11 @@ echo eval('return call_user_func("eval_cuf_join", "A", "B")
         !user_asm.contains("__elephc_eval_execute"),
         "static call_user_func user callbacks should not call the bridge:\n{user_asm}"
     );
+    // The "no helper, no interpreter library" claim belongs to the default build: one that
+    // allows the interpreter carries every class surface an eval() could reach.
+    let _default = require_no_interpreter();
+    let (user_asm, runtime_asm, required_libraries) =
+        compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
     assert!(
         !user_asm.contains("__elephc_eval_"),
         "static call_user_func user callbacks should not reference eval helpers:\n{user_asm}"
@@ -2435,6 +2445,11 @@ echo eval('return call_user_func("EvalAotStaticMethodCallbackBox::join", "A", "B
         !user_asm.contains("__elephc_eval_execute"),
         "static method callbacks should not call the bridge:\n{user_asm}"
     );
+    // The "no helper, no interpreter library" claim belongs to the default build: one that
+    // allows the interpreter carries every class surface an eval() could reach.
+    let _default = require_no_interpreter();
+    let (user_asm, runtime_asm, required_libraries) =
+        compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
     assert!(
         !user_asm.contains("__elephc_eval_"),
         "native-only static method callback eval should not reference eval helpers:\n{user_asm}"
@@ -10244,6 +10259,8 @@ Error:Object of class Closure could not be converted to string|"
     let messages = output
         .stderr
         .lines()
+        // php starts each diagnostic with a blank line.
+        .filter(|line| !line.is_empty())
         .map(|line| {
             let (message, location) = line.rsplit_once(" in ").expect("a warning carries its location");
             assert!(location.contains("eval()'d code on line "), "{line}");
@@ -27224,11 +27241,17 @@ echo $typed->getValue($object);
         "program unexpectedly succeeded: stdout={:?}",
         out.stdout
     );
+    // php 8.5 names the throw location after the message and again in `thrown in`; the path is
+    // temporary, so both are checked around it. php also lists the getValue() and eval() frames,
+    // which an eval() fragment's trace does not carry yet.
+    let (head, location) = out.stdout.split_once(" in ").expect("the error names its location");
     assert_eq!(
-        out.stdout,
+        head,
         "Ada:\nFatal error: Uncaught Error: Typed property \
-EvalAotReflectUninitializedGetTarget::$typed must not be accessed before initialization\nStack trace:\n#0 {main}\n"
+EvalAotReflectUninitializedGetTarget::$typed must not be accessed before initialization"
     );
+    assert!(location.contains("(7) : eval()'d code:4\nStack trace:\n"), "{}", out.stdout);
+    assert!(out.stdout.ends_with("(7) : eval()'d code on line 4\n"), "{}", out.stdout);
     assert_eq!(out.stderr, "");
 }
 
@@ -36222,16 +36245,14 @@ fn assert_global_label(user_asm: &str, symbol: &str, context: &str) {
 
 /// Builds a program whose method performs an eval that needs the BRIDGE, repeated `sites` times.
 ///
-/// `$GLOBALS` inside the fragment is what forces the bridge path: a plain literal
+/// The fragment source arrives as a parameter, so only the interpreter can run it: a literal
 /// fragment compiles to an internal EIR function and never registers an inventory.
 fn eval_bridge_source(sites: usize) -> String {
-    let mut source = String::from("<?php\nclass Demo {\n    public int $n = 0;\n    public function run(): void {\n");
-    for index in 0..sites {
-        source.push_str(&format!(
-            "        eval('$GLOBALS[\"slot{index}\"] = {index};');\n"
-        ));
+    let mut source = String::from("<?php\nclass Demo {\n    public int $n = 0;\n    public function run(string $code): void {\n");
+    for _ in 0..sites {
+        source.push_str("        eval($code);\n");
     }
-    source.push_str("    }\n}\n$d = new Demo();\n$d->run();\necho $d->n, \"\\n\";\n");
+    source.push_str("    }\n}\n$d = new Demo();\n$d->run($argc > 9 ? $argv[1] : '1;');\necho $d->n, \"\\n\";\n");
     source
 }
 

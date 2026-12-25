@@ -33,7 +33,7 @@ thread_local! {
 }
 
 /// Restores the previous [`REQUIRE_NO_INTERPRETER`] value on every exit path.
-struct RequireNoInterpreterGuard(bool);
+pub(crate) struct RequireNoInterpreterGuard(bool);
 
 impl Drop for RequireNoInterpreterGuard {
     /// Reinstates the value the guard replaced.
@@ -44,7 +44,7 @@ impl Drop for RequireNoInterpreterGuard {
 
 /// Asks for a build without the interpreter whatever the program contains, so a computed
 /// `eval()` is refused as `elephc build` refuses it instead of linking the interpreter.
-fn require_no_interpreter() -> RequireNoInterpreterGuard {
+pub(crate) fn require_no_interpreter() -> RequireNoInterpreterGuard {
     RequireNoInterpreterGuard(REQUIRE_NO_INTERPRETER.with(|flag| flag.replace(true)))
 }
 
